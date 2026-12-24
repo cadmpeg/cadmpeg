@@ -1499,6 +1499,7 @@ impl Parser<'_, '_, '_> {
         };
         let mut omissions = ExpansionOmissions::default();
         if !anchors.is_empty() {
+            null_circular_anchor_references(&mut anchors);
             let mut anchor_bindings = BTreeMap::new();
             for anchor in &anchors {
                 let value = try_clone_value(&anchor.value, self.budget)?;
@@ -2933,6 +2934,114 @@ impl ExpansionBounds {
     }
 }
 
+/// The anchor that the resource `uri` names in this exchange.
+fn local_anchor(uri: &str, anchors: &BTreeMap<&str, usize>) -> Option<usize> {
+    anchors.get(uri.strip_prefix('#')?).copied()
+}
+
+/// Sets each circular reference between anchor values to `$`, as ISO
+/// 10303-21:2016 clause 10.2 requires. A reference is circular when the
+/// anchor that it names leads back to the anchor that holds it.
+fn null_circular_anchor_references(anchors: &mut [AnchorEntry]) {
+    fn targets(value: &Value, anchors: &BTreeMap<&str, usize>, found: &mut Vec<usize>) {
+        match value {
+            Value::Resource(uri) => found.extend(local_anchor(uri, anchors)),
+            Value::List(values) => {
+                for value in values {
+                    targets(value, anchors, found);
+                }
+            }
+            Value::Typed(_, value) => targets(value, anchors, found),
+            _ => {}
+        }
+    }
+    fn null(value: &mut Value, circular: &impl Fn(&str) -> bool) {
+        match value {
+            Value::Resource(uri) if circular(uri) => *value = Value::Omitted,
+            Value::List(values) => {
+                for value in values {
+                    null(value, circular);
+                }
+            }
+            Value::Typed(_, value) => null(value, circular),
+            _ => {}
+        }
+    }
+    let names = anchors
+        .iter()
+        .map(|anchor| anchor.name.clone())
+        .collect::<Vec<_>>();
+    let indices = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.as_str(), index))
+        .collect::<BTreeMap<_, _>>();
+    let edges = anchors
+        .iter()
+        .map(|anchor| {
+            let mut found = Vec::new();
+            targets(&anchor.value, &indices, &mut found);
+            found
+        })
+        .collect::<Vec<_>>();
+    let components = strong_components(&edges);
+    for (index, anchor) in anchors.iter_mut().enumerate() {
+        null(&mut anchor.value, &|uri| {
+            local_anchor(uri, &indices)
+                .is_some_and(|target| components[target] == components[index])
+        });
+    }
+}
+
+/// The strongly connected component of each node of the graph whose node `i`
+/// leads to the nodes `edges[i]`. Two nodes have the same component when each
+/// leads to the other.
+fn strong_components(edges: &[Vec<usize>]) -> Vec<Option<usize>> {
+    let mut entered = edges.iter().map(|_| None).collect::<Vec<Option<usize>>>();
+    let mut lowest = edges.iter().map(|_| 0).collect::<Vec<usize>>();
+    let mut components = edges.iter().map(|_| None).collect::<Vec<Option<usize>>>();
+    let mut open = Vec::new();
+    let mut walk = Vec::new();
+    let mut count = 0;
+    for root in 0..edges.len() {
+        if entered[root].is_some() {
+            continue;
+        }
+        walk.push((root, 0));
+        while let Some((node, edge)) = walk.pop() {
+            if edge == 0 {
+                entered[node] = Some(count);
+                lowest[node] = count;
+                count += 1;
+                open.push(node);
+            }
+            if let Some(target) = edges[node].get(edge).copied() {
+                walk.push((node, edge + 1));
+                match entered[target] {
+                    None => walk.push((target, 0)),
+                    Some(at) if components[target].is_none() => {
+                        lowest[node] = lowest[node].min(at);
+                    }
+                    Some(_) => {}
+                }
+                continue;
+            }
+            if let Some((parent, _)) = walk.last() {
+                lowest[*parent] = lowest[*parent].min(lowest[node]);
+            }
+            if entered[node] == Some(lowest[node]) {
+                while let Some(member) = open.pop() {
+                    components[member] = Some(node);
+                    if member == node {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    components
+}
+
 struct AnchorResolver<'a, 'ctx, 'arena> {
     anchors: &'a BTreeMap<String, Value>,
     /// Each expanded anchor with its value nodes and payload octets.
@@ -3063,8 +3172,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
     }
 
     fn resolve_root(&mut self, value: &Value) -> Result<Value, ResolveError> {
-        let mut stack = Vec::new();
-        let (value, _, expanded_nodes) = self.resolve(value, &mut stack, self.remaining_nodes)?;
+        let (value, _, expanded_nodes) = self.resolve(value, false, self.remaining_nodes)?;
         self.remaining_nodes = self
             .remaining_nodes
             .checked_sub(expanded_nodes)
@@ -3106,10 +3214,12 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         }
     }
 
+    /// Resolves `value`, which is the value of an anchor or a part of one
+    /// when `in_anchor`.
     fn resolve(
         &mut self,
         value: &Value,
-        stack: &mut Vec<&'a str>,
+        in_anchor: bool,
         budget: usize,
     ) -> Result<(Value, usize, usize), ResolveError> {
         let _nested = self.budget.enter_nested("step_anchor_reference")?;
@@ -3131,13 +3241,8 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                     self.count_item_nodes(nodes)?;
                     return Ok((value, nodes, nodes));
                 }
-                if stack.contains(&name) {
-                    let message = format!("cyclic anchor binding <{name}>");
-                    return Err(message.into());
-                }
-                let top_level = stack.is_empty();
-                let expanded = self.expand(name, source, stack, budget);
-                if top_level {
+                let expanded = self.expand(name, source, budget);
+                if !in_anchor {
                     if let Err(ResolveError::Bounded(bound)) = &expanded {
                         self.bounds.entry(name).or_default().record(
                             budget,
@@ -3159,7 +3264,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                         .checked_sub(expanded_nodes)
                         .ok_or_else(Self::node_limit_error)?;
                     let (value, child_nodes, child_expanded_nodes) =
-                        self.resolve(value, stack, remaining)?;
+                        self.resolve(value, in_anchor, remaining)?;
                     nodes = nodes
                         .checked_add(child_nodes)
                         .ok_or_else(Self::node_limit_error)?;
@@ -3171,10 +3276,10 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                 Ok((Value::List(resolved.into()), nodes, expanded_nodes))
             }
             Value::Typed(name, nested) => {
-                if !stack.is_empty() {
+                if in_anchor {
                     self.charge_payload(node_payload(value))?;
                 }
-                let (value, nodes, expanded_nodes) = self.resolve(nested, stack, budget)?;
+                let (value, nodes, expanded_nodes) = self.resolve(nested, in_anchor, budget)?;
                 let value = Value::Typed(name.to_owned(), Box::new(value));
                 Ok((
                     value,
@@ -3183,7 +3288,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                 ))
             }
             value => {
-                if !stack.is_empty() {
+                if in_anchor {
                     self.charge_payload(node_payload(value))?;
                 }
                 Ok((try_clone_value(value, self.budget)?, 1, 0))
@@ -3191,12 +3296,11 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         }
     }
 
-    /// Expands anchor `name`, which is not memoized and not on `stack`.
+    /// Expands anchor `name`, which is not memoized.
     fn expand(
         &mut self,
         name: &'a str,
         source: &Value,
-        stack: &mut Vec<&'a str>,
         budget: usize,
     ) -> Result<(Value, usize, usize), ResolveError> {
         let counted = value_node_count(source, Self::MAX_EXPANDED_NODES, self.budget);
@@ -3207,10 +3311,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         )?;
         counted?;
         let payload_before = self.payload.remaining;
-        stack.push(name);
-        let resolved = self.resolve(source, stack, budget);
-        stack.pop();
-        let (value, nodes, _) = resolved?;
+        let (value, nodes, _) = self.resolve(source, true, budget)?;
         if nodes > budget {
             return Err(Self::node_limit_error());
         }

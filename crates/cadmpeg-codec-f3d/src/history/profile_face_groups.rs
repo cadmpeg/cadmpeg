@@ -3,10 +3,7 @@
 
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::historical_face_id;
-use crate::history_records::states::{
-    bound_history_state_pair, bound_scope_history, effective_scope_previous_history_state_id,
-    unique_history_state_pair,
-};
+use crate::history_records::states::{histories_of_scope, scope_state_pair};
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{HashMap, HashSet};
 
@@ -20,15 +17,10 @@ pub(super) fn bind_profile_face_group_cardinality(
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) -> Result<(), cadmpeg_core::CodecError> {
     for scope in scopes {
-        let scoped_history = if scope_histories.contains_key(&scope.id) {
-            let Some(history) = bound_scope_history(&scope.id, scope_histories, histories) else {
-                continue;
-            };
-            Some(history)
-        } else {
-            None
-        };
-        let scoped_histories = scoped_history.map_or(histories, std::slice::from_ref);
+        let histories = histories_of_scope(&scope.id, scope_histories, histories);
+        if histories.is_empty() {
+            continue;
+        }
         let Some(profile_groups) = crate::design::face_resolve::extrude_profile_group_roots(
             decode,
             scope,
@@ -56,26 +48,10 @@ pub(super) fn bind_profile_face_group_cardinality(
             {
                 continue;
             }
-            let (Some(state_id), Some(previous_state_id)) = (
-                scope.history_state_id(),
-                effective_scope_previous_history_state_id(scope, scoped_histories),
-            ) else {
+            let Some((history, state, previous)) = scope_state_pair(scope, histories) else {
                 continue;
             };
-            let history_pair = if scoped_history.is_some() {
-                bound_history_state_pair(
-                    &scope.id,
-                    state_id,
-                    previous_state_id,
-                    scope_histories,
-                    histories,
-                )
-            } else {
-                unique_history_state_pair(histories, state_id, previous_state_id)
-            };
-            let Some((history, state, previous)) = history_pair else {
-                continue;
-            };
+            let previous_state_id = previous.state_id;
             let changed_faces = face_changes_across_state_chain(history, state, previous_state_id);
             let (Some(topology), Some(changed_faces)) = (history.topology(previous), changed_faces)
             else {

@@ -19,7 +19,7 @@ use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::DesignFaceOperand;
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 
 /// One extrusion. The resolvers narrow its profile to what the sketches and
 /// the states of the design show that it selects.
@@ -65,7 +65,7 @@ pub(crate) fn read<'a>(
     sources: &Sources<'_>,
 ) -> Result<Vec<Extrusion<'a>>, CodecError> {
     let authored = crate::design::features::ordinals(scopes, sources.timelines).positions;
-    let parameters = unique_values(sources.parameters.iter().map(|parameter| {
+    let parameters = unique_index(sources.parameters.iter().map(|parameter| {
         let key = (native_stream(&parameter.id), parameter.record_index);
         (key, parameter)
     }));

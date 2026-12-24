@@ -204,12 +204,6 @@ pub(crate) fn transfer<'a>(
         }
         match super::array_layout::read(record, document.owned(&record.object)) {
             Ok(pattern) => {
-                if pattern.layout.is_full_turn() {
-                    losses.push(FreecadLossCode::FeatureArrayFullTurnAssumed.note(format!(
-                        "array {}: an Angle of 360 degrees is read as a full turn of NumberPolar equal steps",
-                        record.object
-                    )));
-                }
                 nodes.patterns.push(pattern);
             }
             Err(Refusal::Reason(reason)) => {
@@ -307,9 +301,12 @@ fn array(
         parse_placement_list(property, document.entries)
     }))?
     .unwrap_or_default();
-    let (copies, root) = match (list.is_empty(), document.shape(object)) {
-        (false, None) => (list, None),
-        (true, Some(shape)) => {
+    let (copies, root) = match document.shape(object) {
+        None if list.is_empty() => {
+            return Err("it stores no PlacementList and no shape".into());
+        }
+        None => (list, None),
+        Some(shape) => {
             if let Some(taker) = document.takers.get(object) {
                 return Err(Refusal::Reason(format!("{taker} takes its shape")));
             }
@@ -333,10 +330,11 @@ fn array(
                 .into_iter()
                 .map(frame)
                 .collect::<Result<Vec<_>, _>>()?;
+            if !list.is_empty() && !same_copies(&list, &copies) {
+                return Err("its PlacementList and its shape place different copies".into());
+            }
             (copies, Some(frame(stored.root)?))
         }
-        (false, Some(_)) => return Err("it stores both a PlacementList and a shape".into()),
-        (true, None) => return Err("it stores no PlacementList and no shape".into()),
     };
     if u64_from_index(copies.len()) != count {
         return Err(Refusal::Reason(format!(
@@ -371,6 +369,15 @@ fn array(
         copy_on_change: None,
         scale,
     })
+}
+
+/// Whether `list` and `shape` place the same copies in the same order.
+fn same_copies(list: &[FiniteFrame], shape: &[FiniteFrame]) -> bool {
+    list.len() == shape.len()
+        && list
+            .iter()
+            .zip(shape)
+            .all(|(left, right)| crate::brep::copies::agrees(left.transform(), right.transform()))
 }
 
 fn value<T>(value: Stored<'_, T>) -> Result<Option<T>, Refusal> {

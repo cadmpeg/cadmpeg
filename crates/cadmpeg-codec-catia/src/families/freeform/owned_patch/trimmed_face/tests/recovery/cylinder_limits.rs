@@ -165,7 +165,7 @@ fn omitted_cylinder_coordinates_preserve_a_contradictory_upper_trim() {
         let before = endpoints(&face.outer.trims);
         let mut candidate = face.outer.trims.clone();
         assert!(
-            restore_cylinder_lower_trim(&mut candidate, [2.0, 5.0], |trim| compact_line_control(
+            restore_cylinder_lower_trim(&mut candidate, [2.0, 5.0], |trim| line_record(
                 &bytes,
                 &records[trim.source]
             ))

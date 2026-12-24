@@ -801,41 +801,6 @@ fn non_resource_error(error: CodecError) -> Result<String, CodecError> {
     }
 }
 
-fn directed_cycle<I: DoubleEndedIterator<Item = u32>>(
-    sequence: u32,
-    visited: &mut BTreeSet<u32>,
-    successors: impl Fn(u32) -> I,
-) -> bool {
-    if visited.contains(&sequence) {
-        return false;
-    }
-    let mut active = BTreeSet::new();
-    let mut stack = vec![(sequence, false)];
-    while let Some((current, expanded)) = stack.pop() {
-        if expanded {
-            active.remove(&current);
-            visited.insert(current);
-            continue;
-        }
-        if visited.contains(&current) {
-            continue;
-        }
-        if !active.insert(current) {
-            return true;
-        }
-        stack.push((current, true));
-        for target in successors(current).rev() {
-            if active.contains(&target) {
-                return true;
-            }
-            if !visited.contains(&target) {
-                stack.push((target, false));
-            }
-        }
-    }
-    false
-}
-
 fn pointer(record: &ParameterRecord, index: usize) -> Option<u32> {
     record.integer(index).and_then(|value| {
         let sequence = u32::try_from(value).ok()?;

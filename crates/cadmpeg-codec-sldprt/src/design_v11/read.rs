@@ -138,15 +138,16 @@ impl<'a> Read<'a> {
         owner: &records::Feature,
         property: &str,
     ) -> Option<&'a records::Feature> {
-        let source = owner.properties.get(property)?.trim().parse::<u32>().ok()?;
-        let mut records = self
-            .histories
-            .iter()
-            .filter(|history| history.id == owner.parent)
-            .flat_map(|history| &history.features)
-            .filter(|record| record.source_value() == Some(source));
-        let record = records.next()?;
-        records.next().is_none().then_some(record)
+        self.record_beside(owner, owner.properties.get(property)?.trim().parse().ok()?)
+    }
+
+    /// The one record whose source id is `source` in the history of `record`.
+    pub(super) fn record_beside(
+        &self,
+        record: &records::Feature,
+        source: u32,
+    ) -> Option<&'a records::Feature> {
+        self.unique(|other| other.source_value() == Some(source) && other.parent == record.parent)
     }
 
     /// The operation of the extrusion `record`: the one that it or its lanes
@@ -221,12 +222,7 @@ impl<'a> Read<'a> {
     }
 
     fn unique(&self, holds: impl Fn(&records::Feature) -> bool) -> Option<&'a records::Feature> {
-        let mut found = self
-            .histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .filter(|record| holds(record));
-        let record = found.next()?;
-        found.next().is_none().then_some(record)
+        let records = self.histories.iter().flat_map(|history| &history.features);
+        crate::sole::sole(records.filter(|record| holds(record)))
     }
 }

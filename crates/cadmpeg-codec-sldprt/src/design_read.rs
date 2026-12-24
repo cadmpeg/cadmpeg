@@ -2,7 +2,7 @@
 //! What the decode reads of a part's design: the codec's own records, from
 //! which the design layer is stated.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
@@ -56,4 +56,39 @@ pub(crate) struct DesignRead {
     pub(crate) flag_fields: HashMap<String, crate::resolved_features::suppression::WalkedFields>,
     /// The start class tags and the end specs that the archive walk of each lane read.
     pub(crate) walked_starts: crate::resolved_features::extrusion_start::WalkedStartTags,
+}
+
+impl DesignRead {
+    /// The ids of the sketch records that the design read made.
+    pub(crate) fn sketch_record_ids(&self) -> HashSet<&str> {
+        self.sketches
+            .iter()
+            .map(|sketch| sketch.id.as_str())
+            .chain(
+                self.sketch_entities
+                    .iter()
+                    .map(|entity| entity.id().as_str()),
+            )
+            .chain(
+                self.sketch_constraints
+                    .iter()
+                    .map(|constraint| constraint.id.as_str()),
+            )
+            .chain(
+                self.spatial_sketches
+                    .iter()
+                    .map(|sketch| sketch.id.as_str()),
+            )
+            .chain(
+                self.spatial_sketch_entities
+                    .iter()
+                    .map(|entity| entity.id().as_str()),
+            )
+            .chain(
+                self.spatial_sketch_constraints
+                    .iter()
+                    .map(|constraint| constraint.id.as_str()),
+            )
+            .collect()
+    }
 }

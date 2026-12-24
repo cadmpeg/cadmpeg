@@ -17046,7 +17046,7 @@ Record 0 in the 515-byte form: the long run lies between the named-view slot and
 | 341 | 8 | `grid_scale` | `f64` | little | spec | `asset_settings_v18` · value `1.0` |
 | 349 | 1 | `null_slot` | `u8` | little | spec | `asset_settings_v18` · value `0` |
 | 350 | 11 | `named_views` | `bytes[11]` | little | spec | `asset_settings_v18` |
-| 361 | 1 | `zero_e` | `u8` | little | spec | `asset_settings_v18` · value `0` |
+| 361 | 1 | `separator_flag` | `u8` | little | spec | `asset_settings_v18` |
 | 362 | 11 | `settings_reference` | `bytes[11]` | little | spec | `asset_settings_v18` |
 | 373 | 4 | `zero_f` | `u32` | little | spec | `asset_settings_v18` · value `0` |
 | 377 | 11 | `settings_reference_b` | `bytes[11]` | little | spec | `asset_settings_v18` |
