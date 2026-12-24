@@ -777,6 +777,36 @@ fn writer_places_a_nested_override_in_a_definition_of_its_own() {
 }
 
 #[test]
+fn a_split_definition_steps_over_the_product_id_of_another_definition() {
+    let mut ir = placed_subassembly();
+    for (key, number) in [("assembly", "A"), ("other", "A-variant-2")] {
+        ir.model
+            .product_definitions
+            .iter_mut()
+            .find(|row| row.id.as_str() == format!("test:model:product-definition#{key}"))
+            .expect("definition")
+            .part_number = Some(number.into());
+    }
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
+        .expect("second assembly")
+        .overrides
+        .push(nested_override(
+            Some(translation(5.0, 0.0, 0.0)),
+            None,
+            None,
+        ));
+    let mut ids = record_ids(&write_named(&ir, "Assembly model"), "PRODUCT");
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        ["A", "A-variant-2", "A-variant-3", "Component", "model"]
+    );
+}
+
+#[test]
 fn metadata_and_unchanged_nested_values_do_not_split_the_definition() {
     let mut ir = placed_subassembly();
     let occurrence = ir
