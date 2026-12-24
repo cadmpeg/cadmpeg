@@ -34,6 +34,7 @@ fn simple_recipe_faces(
         selector: 1,
         token,
         token_integer: 0,
+        discriminator: 0,
         design_references: vec![reference],
         ordinal: 0,
     };
