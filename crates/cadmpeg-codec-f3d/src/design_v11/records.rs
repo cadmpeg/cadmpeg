@@ -13,6 +13,9 @@ use crate::design::decode::placement_construction::work_planes::foot_origin_plac
 use crate::design::features::Feature;
 use crate::design::sketches::{Sketches, Sources};
 use crate::history_records::fast_map::{FastMap, FastSet};
+use crate::history_records::states::{
+    effective_scope_previous_history_state_id, histories_of_scope, pair_holders, HistoryLinks,
+};
 use crate::history_records::AsmHistory;
 use crate::ids::{document_prefix, native_stream};
 use crate::native::F3dNative;
@@ -68,56 +71,14 @@ pub(crate) struct BodySlotIndex {
 #[derive(Clone, Debug)]
 pub(super) struct IndexedHistoryBodySlots {
     pub(super) id: String,
-    by_state_id: FastMap<i64, Option<usize>>,
+    pub(super) links: HistoryLinks,
     pub(super) states: Vec<IndexedStateBodySlots>,
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct IndexedStateBodySlots {
-    pub(super) state_id: i64,
-    pub(super) previous_state_id: Option<i64>,
     pub(super) inserted: Vec<i64>,
     pub(super) bodies: Option<Vec<i64>>,
-}
-
-impl IndexedHistoryBodySlots {
-    pub(super) fn unique_state(&self, state_id: i64) -> Option<usize> {
-        self.by_state_id.get(&state_id).copied().flatten()
-    }
-
-    fn reaches(&self, start_idx: usize, previous_state_id: i64) -> bool {
-        let mut current = start_idx;
-        for _ in 0..=self.states.len() {
-            if self.states[current].state_id == previous_state_id {
-                return true;
-            }
-            let Some(prev_id) = self.states[current].previous_state_id else {
-                return false;
-            };
-            let Some(prev_idx) = self.unique_state(prev_id) else {
-                return false;
-            };
-            current = prev_idx;
-        }
-        false
-    }
-
-    pub(super) fn state_pair(
-        &self,
-        state_id: i64,
-        previous_state_id: i64,
-        require_direct: bool,
-    ) -> Option<(usize, usize)> {
-        let state_idx = self.unique_state(state_id)?;
-        if require_direct && self.states[state_idx].previous_state_id != Some(previous_state_id) {
-            return None;
-        }
-        let prev_idx = self.unique_state(previous_state_id)?;
-        if !require_direct && !self.reaches(state_idx, previous_state_id) {
-            return None;
-        }
-        Some((state_idx, prev_idx))
-    }
 }
 
 impl BodySlotIndex {
@@ -145,73 +106,43 @@ impl BodySlotIndex {
         }
     }
 
-    pub(super) fn effective_scope_previous_history_state_id(
+    /// The state that `scope` stores as its preceding state, else the one
+    /// that its state follows in the one history that holds it: the history
+    /// `bound` where the scope is bound to one.
+    pub(super) fn previous_state(
         &self,
         scope: &DesignParameterScope,
+        bound: Option<&String>,
     ) -> Option<i64> {
         scope.previous_history_state_id().or_else(|| {
             let state_id = scope.history_state_id()?;
-            let mut matches = self.histories.iter().filter_map(|history| {
-                let idx = history.unique_state(state_id)?;
-                Some(&history.states[idx])
+            let mut holders = self.histories.iter().filter(|history| {
+                bound.is_none_or(|id| *id == history.id) && history.links.state(state_id).is_some()
             });
-            let state = matches.next()?;
-            matches
+            let holder = holders.next()?;
+            holders
                 .next()
                 .is_none()
-                .then_some(state.previous_state_id)
-                .flatten()
+                .then(|| holder.links.previous(state_id))?
         })
     }
 
-    pub(super) fn unique_history_state_pair_index(
-        &self,
-        state_id: i64,
-        previous_state_id: i64,
-    ) -> Option<(usize, usize, usize)> {
-        for require_direct in [true, false] {
-            let mut matches = self
-                .histories
-                .iter()
-                .enumerate()
-                .filter_map(|(h_idx, history)| {
-                    history
-                        .state_pair(state_id, previous_state_id, require_direct)
-                        .map(|(state_idx, prev_idx)| (h_idx, state_idx, prev_idx))
-                });
-            if let Some(first) = matches.next() {
-                return matches.next().is_none().then_some(first);
-            }
-        }
-        None
-    }
-
+    /// The one history that links the state `state_id` to the state
+    /// `previous_state_id`, with the indexes of both states.
     pub(super) fn unique_history_state_pair(
         &self,
         state_id: i64,
         previous_state_id: i64,
-    ) -> Option<(&IndexedHistoryBodySlots, usize, usize)> {
-        let (h_idx, state_idx, prev_idx) =
-            self.unique_history_state_pair_index(state_id, previous_state_id)?;
-        Some((&self.histories[h_idx], state_idx, prev_idx))
-    }
-
-    pub(super) fn unique_history_with_states(
-        &self,
-        state_id: i64,
-        previous_state_id: i64,
-    ) -> Option<usize> {
-        let mut matches = self
-            .histories
-            .iter()
-            .enumerate()
-            .filter(|(_, history)| {
-                history.unique_state(state_id).is_some()
-                    && history.unique_state(previous_state_id).is_some()
-            })
-            .map(|(h_idx, _)| h_idx);
-        let first = matches.next()?;
-        matches.next().is_none().then_some(first)
+    ) -> Option<(usize, usize, usize)> {
+        let histories = self.histories.iter().map(|history| &history.links);
+        let holders = pair_holders(histories.enumerate(), state_id, previous_state_id);
+        let &[index] = holders.as_slice() else {
+            return None;
+        };
+        let (state, previous) = self.histories[index]
+            .links
+            .pair(state_id, previous_state_id)?;
+        Some((index, state, previous))
     }
 
     pub(super) fn build(
@@ -221,56 +152,18 @@ impl BodySlotIndex {
         tail_nodes: Option<&[TailBodyNodes]>,
     ) -> Self {
         let build_history = |history: &AsmHistory| {
-            let states = history.states();
-            let mut nodes: FastMap<i64, Option<i64>> = FastMap::with_capacity_and_hasher(
-                states.len(),
-                std::hash::BuildHasherDefault::default(),
-            );
-            let mut by_state_id: FastMap<i64, Option<usize>> = FastMap::with_capacity_and_hasher(
-                states.len(),
-                std::hash::BuildHasherDefault::default(),
-            );
-            for (idx, state) in states.iter().enumerate() {
-                nodes
-                    .entry(state.node_index)
-                    .and_modify(|v| *v = None)
-                    .or_insert(Some(state.state_id));
-                by_state_id
-                    .entry(state.state_id)
-                    .and_modify(|v| *v = None)
-                    .or_insert(Some(idx));
-            }
-            let mut indexed_states = Vec::with_capacity(states.len());
-            for state in states {
-                let linked = state
-                    .next_ref
-                    .and_then(|node_index| nodes.get(&node_index).copied().flatten());
-                let derived = state
-                    .transition
-                    .as_ref()
-                    .and_then(|transition| transition.previous_state_id);
-                let previous_state_id = match (derived, linked) {
-                    (Some(derived), Some(linked)) if derived != linked => None,
-                    (Some(derived), _) => Some(derived),
-                    (None, Some(linked)) => Some(linked),
-                    (None, None) => None,
-                };
-                let inserted = state
+            let states = history.states().iter().map(|state| IndexedStateBodySlots {
+                inserted: state
                     .transition
                     .as_ref()
                     .map(|transition| transition.topology.bodies.inserted.clone())
-                    .unwrap_or_default();
-                indexed_states.push(IndexedStateBodySlots {
-                    state_id: state.state_id,
-                    previous_state_id,
-                    inserted,
-                    bodies: None,
-                });
-            }
+                    .unwrap_or_default(),
+                bodies: None,
+            });
             IndexedHistoryBodySlots {
                 id: history.id.clone(),
-                by_state_id,
-                states: indexed_states,
+                links: HistoryLinks::new(history),
+                states: states.collect(),
             }
         };
         let indexed = if cadmpeg_core::parallelism() > 1 && histories.len() > 1 {
@@ -387,11 +280,13 @@ impl BodySlotIndex {
             if !may_query_tails {
                 continue;
             }
-            let Some(previous) = out.effective_scope_previous_history_state_id(scope) else {
-                continue;
-            };
             for (h_idx, indexed_history) in out.histories.iter_mut().enumerate() {
-                let Some((_, prev_idx)) = indexed_history.state_pair(state_id, previous, false)
+                let links = &indexed_history.links;
+                let previous = scope
+                    .previous_history_state_id()
+                    .or_else(|| links.previous(state_id));
+                let Some((_, prev_idx)) =
+                    previous.and_then(|previous| links.pair(state_id, previous))
                 else {
                     continue;
                 };
@@ -406,7 +301,7 @@ impl BodySlotIndex {
         if !creator_state_ids.is_empty() {
             for (h_idx, indexed_history) in out.histories.iter_mut().enumerate() {
                 for &state_id in &creator_state_ids {
-                    let Some(state_idx) = indexed_history.unique_state(state_id) else {
+                    let Some(state_idx) = indexed_history.links.state(state_id) else {
                         continue;
                     };
                     if indexed_history.states[state_idx].bodies.is_none() {
@@ -622,17 +517,20 @@ impl<'a, T: Clone> ByDocument<'a, T> {
 }
 
 impl Records {
-    pub(super) fn effective_scope_previous_history_state_id(
+    /// The state that the state of `scope` follows, in the history that
+    /// `scope_histories` binds the scope to where it binds it to one.
+    pub(super) fn previous_state(
         &self,
         scope: &DesignParameterScope,
+        scope_histories: &HashMap<String, String>,
     ) -> Option<i64> {
         if self.body_slots.is_populated() {
             self.body_slots
-                .effective_scope_previous_history_state_id(scope)
+                .previous_state(scope, scope_histories.get(&scope.id))
         } else {
-            crate::history_records::states::effective_scope_previous_history_state_id(
+            effective_scope_previous_history_state_id(
                 scope,
-                &self.histories,
+                histories_of_scope(&scope.id, scope_histories, &self.histories),
             )
         }
     }
@@ -649,47 +547,34 @@ impl Records {
             },
         );
         for scope in &self.design_parameter_scopes {
-            let is_combine = scope_needs_combine_history(scope);
-            let is_move_face = scope_needs_move_face_history(scope);
-            if !is_combine && !is_move_face {
+            if !scope_needs_combine_history(scope) && !scope_needs_move_face_history(scope) {
                 continue;
             }
-            let Some(state_id) = scope.history_state_id() else {
+            let bound = scope_histories.get(&scope.id);
+            let states = scope
+                .history_state_id()
+                .zip(self.body_slots.previous_state(scope, bound));
+            let Some((state_id, previous_state_id)) = states else {
                 continue;
             };
-            let Some(previous_state_id) = self
-                .body_slots
-                .effective_scope_previous_history_state_id(scope)
-            else {
-                continue;
+            let index = if let Some(bound) = bound {
+                by_id
+                    .get(bound.as_str())
+                    .copied()
+                    .flatten()
+                    .filter(|&index| {
+                        self.body_slots.histories[index]
+                            .links
+                            .pair(state_id, previous_state_id)
+                            .is_some()
+                    })
+            } else {
+                self.body_slots
+                    .unique_history_state_pair(state_id, previous_state_id)
+                    .map(|(index, _, _)| index)
             };
-            if let Some(bound) = scope_histories.get(&scope.id) {
-                let Some(Some(h_idx)) = by_id.get(bound.as_str()).copied() else {
-                    continue;
-                };
-                let indexed = &self.body_slots.histories[h_idx];
-                if indexed.unique_state(state_id).is_some()
-                    && indexed.unique_state(previous_state_id).is_some()
-                {
-                    keep[h_idx] = true;
-                }
-                continue;
-            }
-            if is_combine {
-                if let Some((h_idx, _, _)) = self
-                    .body_slots
-                    .unique_history_state_pair_index(state_id, previous_state_id)
-                {
-                    keep[h_idx] = true;
-                }
-            }
-            if is_move_face {
-                if let Some(h_idx) = self
-                    .body_slots
-                    .unique_history_with_states(state_id, previous_state_id)
-                {
-                    keep[h_idx] = true;
-                }
+            if let Some(index) = index {
+                keep[index] = true;
             }
         }
         keep
@@ -878,6 +763,48 @@ mod tests {
         )
     }
 
+    /// A Move Face scope that stores the state `state_id` and, as the state
+    /// before it, `previous_state_id`.
+    fn move_face_scope(
+        record_index: u32,
+        state_id: i64,
+        previous_state_id: i64,
+    ) -> DesignParameterScope {
+        let mut scope = DesignParameterScope::empty(
+            &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record_index}"),
+            DesignFeatureKind::MoveFace,
+            record_index,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(state_id);
+                draft.previous_history_state_id = Some(previous_state_id);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let DesignScopePayloadMut::MoveFace(slot) = scope.payload_mut() else {
+            panic!("move_face scope");
+        };
+        *slot = Some(DesignMoveOperation::default());
+        scope
+    }
+
+    #[test]
+    fn a_history_that_links_the_states_of_a_scope_in_reverse_is_not_retained() {
+        for (state_id, previous_state_id, retained) in [(11, 10, 1), (10, 11, 0)] {
+            let history = make_history("f3d:BREP.move.smbh:asm-history#1", 11, 10);
+            let scope = move_face_scope(1, state_id, previous_state_id);
+            let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
+            let mut records = Records {
+                design_parameter_scopes: vec![scope],
+                histories: vec![history],
+                ..Default::default()
+            };
+            records.compact_histories(&[], Some(&scope_histories));
+            assert_eq!(records.histories.len(), retained);
+        }
+    }
+
     #[test]
     fn selective_compact_histories_retains_only_referenced_histories() {
         let h_move = make_history("f3d:BREP.move.smbh:asm-history#1", 11, 10);
@@ -886,22 +813,7 @@ mod tests {
         let h_ambiguous_a = make_history("f3d:BREP.ambig_a.smbh:asm-history#4", 41, 40);
         let h_ambiguous_b = make_history("f3d:BREP.ambig_b.smbh:asm-history#5", 41, 40);
 
-        let mut move_scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#1",
-            DesignFeatureKind::MoveFace,
-            1,
-        );
-        move_scope
-            .try_edit(|draft| {
-                draft.history_state_id = Some(11);
-                draft.previous_history_state_id = Some(10);
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        let DesignScopePayloadMut::MoveFace(slot) = move_scope.payload_mut() else {
-            panic!("move_face scope");
-        };
-        *slot = Some(DesignMoveOperation::default());
+        let move_scope = move_face_scope(1, 11, 10);
 
         let mut combine_scope = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#2",
@@ -953,22 +865,7 @@ mod tests {
             })
             .unwrap();
 
-        let mut ambiguous_move = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#4",
-            DesignFeatureKind::MoveFace,
-            4,
-        );
-        ambiguous_move
-            .try_edit(|draft| {
-                draft.history_state_id = Some(41);
-                draft.previous_history_state_id = Some(40);
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        let DesignScopePayloadMut::MoveFace(slot) = ambiguous_move.payload_mut() else {
-            panic!("ambiguous move_face scope");
-        };
-        *slot = Some(DesignMoveOperation::default());
+        let ambiguous_move = move_face_scope(4, 41, 40);
 
         let mut records = Records {
             design_parameter_scopes: vec![
@@ -998,10 +895,10 @@ mod tests {
         assert_eq!(records.histories[1].id, h_combine.id);
         assert!(records
             .body_slots
-            .unique_history_with_states(41, 40)
+            .unique_history_state_pair(41, 40)
             .is_none());
         assert_eq!(
-            records.effective_scope_previous_history_state_id(&ambiguous_move),
+            records.previous_state(&ambiguous_move, &scope_histories),
             Some(40)
         );
     }

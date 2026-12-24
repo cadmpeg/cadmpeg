@@ -1019,3 +1019,41 @@ fn pmi_mesh_is_not_written_as_geometry() {
         .iter()
         .any(|loss| loss.code == UsdLossCode::ExportDisplayMeshNotWritten.kind()));
 }
+
+/// A material that a folded `BrepArray` binds and the layer does not hold is
+/// reported as one that an occurrence binds is.
+#[test]
+fn a_missing_material_of_a_folded_brep_is_reported_as_a_material() {
+    let text = std::fs::read_to_string(format!(
+        "{}/tests/golden/fixtures/brep_array_box.usda",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("fixture");
+    let bound = text
+        .replacen(
+            "def Xform \"Occurrence\"\n{\n",
+            "def Xform \"Occurrence\"\n{\n    rel material:binding = </Looks/Absent>\n",
+            1,
+        )
+        .replacen(
+            "        float3[] extent = [",
+            "        rel material:binding = </Looks/Absent>\n        float3[] extent = [",
+            1,
+        );
+    assert_eq!(bound.matches("</Looks/Absent>").count(), 2, "{bound}");
+    let result = decode(&bound);
+    let messages: Vec<&str> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == UsdLossCode::MaterialNotTransferred.kind())
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "material bindings were not transferred: /Occurrence/Brep: material /Looks/Absent, \
+          /Occurrence: material /Looks/Absent"
+        ]
+    );
+}
