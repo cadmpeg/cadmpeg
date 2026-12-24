@@ -42,22 +42,10 @@ pub(super) fn mirror(
         dropped.push("mirror source");
     }
     stating.note(&dropped, losses);
-    let mirror = Construction::<kinds::Plane> {
-        inputs: read
-            .plane
-            .iter()
-            .map(|selection| ConstructionInput {
-                role: None,
-                reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
-                value: None,
-                reversed: None,
-            })
-            .collect(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: Some(plane(read.origin, read.normal)),
-        resolved_in: BTreeMap::new(),
+    let resolved = Some(plane(read.origin, read.normal));
+    let mirror = match &read.plane {
+        Some(read) => stating.mirror_plane(stating.ordered_selection(read), resolved),
+        None => Construction::new(Vec::new(), resolved),
     };
     let operation = FeatureOperation::Pattern(Box::new(Pattern {
         seeds: PatternSeeds::Bodies {

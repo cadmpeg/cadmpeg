@@ -7,7 +7,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
-use cadmpeg_ir::design::ops::shared::{LinearRun, PatternLayout, Spacing};
+use cadmpeg_ir::design::ops::shared::{InstanceOrientation, LinearRun, PatternLayout, Spacing};
 use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, Selection};
 use serde_json::Value;
@@ -15,6 +15,7 @@ use serde_json::Value;
 use super::lower::Lineage;
 use super::planes::{fixed, has_native_options};
 
+/// Radians. How far from a full turn an angle may round and still be one.
 const FULL_TURN_ROUNDING: f64 = 1.0e-9;
 
 fn refuse() -> CodecError {
@@ -233,7 +234,7 @@ pub(super) fn pattern(
         }
         PatternLayout::Circular(layout)
             if layout.radial.is_none()
-                && layout.orientation.is_none()
+                && matches!(layout.orientation, None | Some(InstanceOrientation::Follow))
                 && !has_native_options(&layout.axis)
                 && run_supported(&layout.angular) =>
         {
@@ -255,12 +256,20 @@ pub(super) fn pattern(
                     count: Some(cadmpeg_ir::design::dimension::Dimension::Literal(c)),
                     pitch: Some(cadmpeg_ir::design::dimension::Dimension::Literal(p)),
                 } if *c > 1 => {
+                    let full = |angle: f64| {
+                        (angle.abs() - std::f64::consts::TAU).abs() < FULL_TURN_ROUNDING
+                    };
                     let pitch = p.get();
-                    let total = pitch * f64::from(*c);
-                    let angle = if (total - std::f64::consts::TAU).abs() < FULL_TURN_ROUNDING {
-                        "360 deg".to_owned()
+                    let last = pitch * f64::from(*c - 1);
+                    if full(last) {
+                        return Err(CodecError::NotImplemented(
+                            "SolidCraft circular pattern spreads a full turn evenly and places no instance on its seed".into(),
+                        ));
+                    }
+                    let angle = if full(last + pitch) {
+                        format!("{} deg", 360.0_f64.copysign(pitch))
                     } else {
-                        format!("{} rad", pitch * f64::from(*c - 1))
+                        format!("{last} rad")
                     };
                     (c.to_string(), angle)
                 }
@@ -671,5 +680,81 @@ mod tests {
         assert!(write(axis(None, 1, pitch.clone())).is_err());
         let output = write(axis(Some(UnitVector3::Y_AXIS), 1, pitch)).unwrap();
         assert_eq!(output["pattern"]["spacing2"], "pitch");
+    }
+
+    #[test]
+    fn a_circular_pattern_writes_the_total_angle_of_its_spacing() {
+        use cadmpeg_ir::design::construction::AxisValue;
+        use cadmpeg_ir::design::ops::shared::CircularLayout;
+        use cadmpeg_ir::scalar::Angle;
+        use cadmpeg_ir::units::FinitePoint3;
+        use std::f64::consts::{FRAC_PI_2, TAU};
+
+        let mut ir = design::cube();
+        let bound = design::push_length::<Angle>(&mut ir, "Pattern", "turn", TAU);
+        let Dimension::Parameter(id) = &bound else {
+            panic!()
+        };
+        let seed = design::feature_id("Box");
+        let mut lineage = Lineage {
+            active_bodies: vec!["Body1".into()],
+            feature_bodies: [(seed.clone(), "Body1".into())].into(),
+            parameters: [(id.clone(), "turn".into())].into(),
+            ..Default::default()
+        };
+        let feature = design::feature_id("Pattern");
+        let mut write = |spacing, orientation| {
+            let value = Pattern {
+                seeds: PatternSeeds::Bodies {
+                    bodies: design::picked(PickTarget::FeatureResult(seed.clone())),
+                    join: Some(false),
+                },
+                layout: PatternLayout::Circular(CircularLayout {
+                    axis: Construction::new(
+                        Vec::new(),
+                        Some(AxisValue {
+                            origin: FinitePoint3::ZERO,
+                            direction: UnitVector3::Z_AXIS,
+                        }),
+                    ),
+                    angular: PatternRun::new(spacing, None),
+                    radial: None,
+                    orientation,
+                }),
+                instances: PatternInstances::Implicit(vec![]),
+                native_options: std::collections::BTreeMap::new(),
+                source_settings: std::collections::BTreeMap::new(),
+            };
+            pattern(&ir, &mut lineage, &value, 2, &feature, "Pattern", true)
+                .map(|record| record["pattern"]["angle"].clone())
+        };
+        let step = |count, angle: f64| Spacing::Pitch {
+            count: Some(Dimension::Literal(count)),
+            pitch: Some(Dimension::Literal(Angle::new(angle).unwrap())),
+        };
+        let span = |span| Spacing::Span {
+            count: Some(Dimension::Literal(4)),
+            span: Some(span),
+        };
+        assert_eq!(write(step(4, FRAC_PI_2), None).unwrap(), "360 deg");
+        assert_eq!(write(step(4, -FRAC_PI_2), None).unwrap(), "-360 deg");
+        assert_eq!(
+            write(step(3, FRAC_PI_2), None).unwrap(),
+            format!("{} rad", 2.0 * FRAC_PI_2)
+        );
+        assert_eq!(
+            write(span(Dimension::Literal(Angle::FULL_TURN)), None).unwrap(),
+            format!("{TAU} rad")
+        );
+        assert_eq!(
+            write(span(bound), Some(InstanceOrientation::Follow)).unwrap(),
+            "turn"
+        );
+        // The fifth instance of a quarter-turn step lies on the seed, and a
+        // written full turn would move the instances apart.
+        for pitch in [FRAC_PI_2, -FRAC_PI_2] {
+            assert!(write(step(5, pitch), None).is_err());
+        }
+        assert!(write(step(4, FRAC_PI_2), Some(InstanceOrientation::Fixed)).is_err());
     }
 }

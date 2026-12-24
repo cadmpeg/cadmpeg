@@ -1957,5 +1957,6 @@ fn generated_primitive_keeps_its_parameter_binding() {
 }
 
 mod live_chain;
+mod patterns;
 mod sketch_constructs;
 pub(crate) mod sketch_writer;

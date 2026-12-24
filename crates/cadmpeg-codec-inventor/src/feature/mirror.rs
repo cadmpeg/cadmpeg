@@ -8,9 +8,9 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::units::FinitePoint3;
 
-use super::operation::{Operation, PatternLaw, Seed};
+use super::operation::{MirrorPlane, Operation, PatternLaw, Seed};
 use super::result::FeatureResult;
 use super::{
     history_feature_id, ClassId, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
@@ -418,19 +418,17 @@ impl<'a> MirrorIndex<'a> {
         {
             return None;
         }
-        let unit_normal = cadmpeg_ir::units::UnitVector3::normalized(u.cross(v))?;
-        let normal = NonzeroVector3::from(unit_normal);
+        let normal = cadmpeg_ir::units::UnitVector3::normalized(u.cross(v))?;
         let origin = plane.origin.map(cadmpeg_ir::scalar::FiniteReal::get);
         let origin = FinitePoint3::new(Point3::new(
             origin[0] * 10.0,
             origin[1] * 10.0,
             origin[2] * 10.0,
         ))?;
-        let mirror_bodies = |source| Operation::MirrorBodies {
-            source,
+        let mirror_plane = MirrorPlane {
             origin,
-            normal: unit_normal,
-            plane: Some(plane.id()),
+            normal,
+            record: plane.id(),
         };
         let collection = self.property(token, slot(if bodies_mode { 10 } else { 9 })?)?;
         let PmDcFeaturePropertyKind::References {
@@ -446,11 +444,10 @@ impl<'a> MirrorIndex<'a> {
         if let Some(output) = replacement {
             let bodies = vec![NonBlankString::new(output.id())?];
             return Some(ResolvedMirror {
-                operation: mirror_bodies(self.body_operand(
-                    token,
-                    collection,
-                    items.references(),
-                )?),
+                operation: Operation::MirrorBodies {
+                    source: self.body_operand(token, collection, items.references())?,
+                    plane: mirror_plane,
+                },
                 result_native: collection.id(),
                 bodies,
             });
@@ -469,11 +466,10 @@ impl<'a> MirrorIndex<'a> {
             };
             let bodies = vec![NonBlankString::new(output.id())?];
             return Some(ResolvedMirror {
-                operation: mirror_bodies(self.body_operand(
-                    token,
-                    collection,
-                    items.references(),
-                )?),
+                operation: Operation::MirrorBodies {
+                    source: self.body_operand(token, collection, items.references())?,
+                    plane: mirror_plane,
+                },
                 result_native: map.id(),
                 bodies,
             });
@@ -530,7 +526,7 @@ impl<'a> MirrorIndex<'a> {
         Some(ResolvedMirror {
             operation: Operation::Pattern {
                 seeds,
-                law: PatternLaw::Mirror { origin, normal },
+                law: PatternLaw::Mirror(mirror_plane),
             },
             result_native,
             bodies,
@@ -643,7 +639,7 @@ pub(super) fn native_losses(
                 operation,
                 Operation::MirrorBodies { .. }
                     | Operation::Pattern {
-                        law: PatternLaw::Mirror { .. },
+                        law: PatternLaw::Mirror(_),
                         ..
                     }
             )

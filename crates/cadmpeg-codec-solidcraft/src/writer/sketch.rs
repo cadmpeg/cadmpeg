@@ -2750,43 +2750,76 @@ mod tests {
             SketchPattern, SketchPatternInstance, SketchPatternLayout,
         };
         use cadmpeg_test_support::design;
-        let mut ir = line_sketch(
+        let ir = line_sketch(
             [[10.0, 0.0], [0.0, 10.0], [-10.0, 0.0], [0.0, -10.0]]
                 .map(|p| design::circle(p, 1.0))
                 .to_vec(),
         );
-        design::push_constraint(
-            &mut ir,
-            "Sketch",
-            "turn",
-            SketchRelation::Pattern(Box::new(SketchPattern {
-                seeds: vec![design::entity_id("Sketch-0")],
-                layout: SketchPatternLayout::Circular {
-                    center: Operand::Frame(PrincipalEntity::Origin),
-                    spacing: Spacing::Fit {
-                        count: Some(Dimension::Literal(4)),
-                    },
-                    sides: None,
+        let mut turned = ir.clone();
+        let span = design::push_length(&mut turned, "Sketch", "alpha", std::f64::consts::TAU);
+        turned.design.parameters[0].kind = Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+            cadmpeg_ir::design::units::Quantity::ANGLE,
+        ));
+        let count = Some(Dimension::Literal(4));
+        for (mut ir, spacing, expression) in [
+            (
+                ir.clone(),
+                Spacing::Fit {
+                    count: count.clone(),
                 },
-                instances: (1..=3)
-                    .map(|i| SketchPatternInstance {
-                        index: InstanceIndex(vec![i]),
-                        entities: vec![design::entity_id(&format!("Sketch-{i}"))],
-                        suppressed: None,
-                    })
-                    .collect(),
-            })),
-        );
-        let record = write_sketch(&ir, "Sketch").unwrap();
-        let kind = &record["sketch"]["patterns"][0]["kind"];
-        assert_eq!(kind["angle"], 360.0);
-        assert_eq!(kind["center"], "origin");
-        assert_eq!(kind["count"], 4);
-        let SketchRelation::Pattern(pattern) = &mut ir.design.sketch_constraints[0].relation else {
-            panic!("unexpected branch")
-        };
-        pattern.instances[0].suppressed = Some(true);
-        refused(&ir);
+                None,
+            ),
+            (
+                ir,
+                Spacing::Span {
+                    count: count.clone(),
+                    span: Some(Dimension::Literal(cadmpeg_ir::scalar::Angle::FULL_TURN)),
+                },
+                None,
+            ),
+            (
+                turned,
+                Spacing::Span {
+                    count,
+                    span: Some(span),
+                },
+                Some("alpha"),
+            ),
+        ] {
+            design::push_constraint(
+                &mut ir,
+                "Sketch",
+                "turn",
+                SketchRelation::Pattern(Box::new(SketchPattern {
+                    seeds: vec![design::entity_id("Sketch-0")],
+                    layout: SketchPatternLayout::Circular {
+                        center: Operand::Frame(PrincipalEntity::Origin),
+                        spacing,
+                        sides: None,
+                    },
+                    instances: (1..=3)
+                        .map(|i| SketchPatternInstance {
+                            index: InstanceIndex(vec![i]),
+                            entities: vec![design::entity_id(&format!("Sketch-{i}"))],
+                            suppressed: None,
+                        })
+                        .collect(),
+                })),
+            );
+            let record = write_sketch(&ir, "Sketch").unwrap();
+            let pattern = &record["sketch"]["patterns"][0];
+            let kind = &pattern["kind"];
+            assert_eq!(kind["angle"], 360.0);
+            assert_eq!(kind["center"], "origin");
+            assert_eq!(kind["count"], 4);
+            assert_eq!(pattern["expressions"]["angle"].as_str(), expression);
+            let SketchRelation::Pattern(pattern) = &mut ir.design.sketch_constraints[0].relation
+            else {
+                panic!("unexpected branch")
+            };
+            pattern.instances[0].suppressed = Some(true);
+            refused(&ir);
+        }
     }
 
     fn offset_sketch(curves: Vec<PlanarCurve>) -> CadIr {

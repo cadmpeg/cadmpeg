@@ -415,6 +415,22 @@ fn a_suppressed_profile_sketch_still_precedes_its_extrude() {
     }
 }
 
+/// The picked direction is +Z. An opposite direction is a `Flip` step, and
+/// `resolved` is the value after it.
+fn assert_turned(construction: &Value, direction: &Value, reversed: bool) {
+    assert_eq!(construction["inputs"][0]["reversed"], Value::Null);
+    let (after, z) = if reversed {
+        (
+            json!([{"kind": "flip", "value": {"kind": "literal", "value": true}}]),
+            -1.0,
+        )
+    } else {
+        (json!([]), 1.0)
+    };
+    assert_eq!(construction["after"], after);
+    assert_eq!(direction["z"], z);
+}
+
 #[test]
 fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
     for kind in ["linearPattern", "circularPattern"] {
@@ -435,7 +451,7 @@ fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
             if kind == "linearPattern" {
                 for name in ["first", "second"] {
                     let run = &layout[name];
-                    assert_eq!(run["direction"]["inputs"][0]["reversed"], reversed);
+                    assert_turned(&run["direction"], &run["direction"]["resolved"], reversed);
                     assert_eq!(run["run"]["spacing"]["value"]["pitch"]["kind"], "parameter");
                     assert_eq!(run["run"]["spacing"]["value"]["count"]["kind"], "parameter");
                     assert_eq!(run["run"]["sides"]["kind"], "one");
@@ -467,7 +483,8 @@ fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
                     layout["second"]["run"]["spacing"]["value"]["pitch"]
                 );
             } else {
-                assert_eq!(layout["axis"]["inputs"][0]["reversed"], reversed);
+                let axis = &layout["axis"];
+                assert_turned(axis, &axis["resolved"]["direction"], reversed);
                 assert_eq!(
                     layout["angular"]["spacing"]["value"]["pitch"]["kind"],
                     "parameter"
@@ -762,7 +779,7 @@ fn split_tool_consumption_reports_retained_bodies() {
 fn circular_feature_patterns_account_for_whole_feature_selection() {
     for whole in [None, Some(true), Some(false)] {
         for (equal, angle, spacing) in [
-            (true, "360 deg", "fit"),
+            (true, "360 deg", "span"),
             (true, "120 deg", "span"),
             (false, "30 deg", "pitch"),
         ] {
