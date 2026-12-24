@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::design::decode::property_block::PropertyBlock;
 use crate::ids::{document_prefix, native_stream};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut, DesignWorkPlaneTransform,
@@ -256,8 +257,7 @@ fn constructed_plane_scope(
     use crate::layout::constructed_plane_entity_without_id as body;
     match version {
         PLANE_ENTITY_VERSION_WITHOUT_ID => {
-            let mut body_start = prefix::PROPERTY_PRESENCE;
-            crate::design::decode::sketch::read_property_block(framed_bytes, &mut body_start)?;
+            let body_start = PropertyBlock::read(framed_bytes, prefix::PROPERTY_PRESENCE)?.end();
             if framed_bytes.get(body_start.checked_add(body::ZERO_BYTE)?) != Some(&0) {
                 return None;
             }
@@ -278,8 +278,7 @@ fn parse_constructed_plane_display_name(
     use crate::layout::constructed_plane_entity_body as body;
     use crate::layout::constructed_plane_entity_prefix as prefix;
 
-    let mut body_start = prefix::PROPERTY_PRESENCE;
-    crate::design::decode::sketch::read_property_block(framed_bytes, &mut body_start)?;
+    let body_start = PropertyBlock::read(framed_bytes, prefix::PROPERTY_PRESENCE)?.end();
     let (entity_id_str, mut cursor) = crate::bytes::lp_utf16_bounded(
         framed_bytes,
         body_start.checked_add(body::ENTITY_ID_CODE_UNIT_COUNT)?,

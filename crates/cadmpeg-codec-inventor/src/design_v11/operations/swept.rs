@@ -85,10 +85,8 @@ pub(super) fn plane(
         }),
         resolved: Some(PlaneValue {
             origin: value.origin,
-            normal: UnitVector3::normalized_nonzero(value.normal.into())
-                .ok_or("the plane normal is degenerate")?,
-            x_axis: UnitVector3::normalized_nonzero(value.u_axis.into())
-                .ok_or("the plane x axis is degenerate")?,
+            normal: value.normal,
+            x_axis: value.u_axis,
         }),
         after: Vec::new(),
         solution: None,

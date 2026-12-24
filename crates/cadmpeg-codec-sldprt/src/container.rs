@@ -391,11 +391,15 @@ pub(crate) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> b
 /// file. The `ISolidWorksInformation` stream identifies one. A document without
 /// that stream is identified by the root `Header2` stream together with a
 /// `Contents/*-ResolvedFeatures` stream or an `_MO_VERSION_<n>` storage.
-pub(crate) fn compound_paths_are_sldprt<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
+/// `visit` calls its argument with each path until the argument accepts one,
+/// and returns whether it did.
+pub(crate) fn compound_paths_are_sldprt(
+    visit: impl FnOnce(&mut dyn FnMut(&str) -> bool) -> bool,
+) -> bool {
     let mut header = false;
     let mut resolved_features = false;
     let mut model_version = false;
-    for path in paths {
+    let information = visit(&mut |path| {
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
         if name.eq_ignore_ascii_case("ISolidWorksInformation") {
             return true;
@@ -413,8 +417,9 @@ pub(crate) fn compound_paths_are_sldprt<'a>(paths: impl IntoIterator<Item = &'a 
             .is_some_and(|version| {
                 !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit())
             });
-    }
-    header && (resolved_features || model_version)
+        false
+    });
+    information || (header && (resolved_features || model_version))
 }
 
 const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
@@ -430,7 +435,7 @@ pub(crate) fn looks_like_sldprt(
         let probe = CompoundPrefixProbe::inspect(ctx, View::over_retained(prefix))?;
         return Ok(probe
             .paths()
-            .is_some_and(compound_paths_identify_solidworks));
+            .is_some_and(|paths| compound_paths_are_sldprt(|test| paths.any(test))));
     }
     if prefix.len() < outer_hdr::LEN + MARKER.len() {
         return Ok(false);
@@ -446,12 +451,6 @@ pub(crate) fn looks_like_sldprt(
     Ok(prefix[outer_hdr::LEN..]
         .windows(MARKER.len())
         .any(|w| w == MARKER))
-}
-
-/// Test whether compound-document directory paths identify a `SolidWorks`
-/// document; [`compound_paths_are_sldprt`] states the streams.
-fn compound_paths_identify_solidworks(paths: &[String]) -> bool {
-    compound_paths_are_sldprt(paths.iter().map(String::as_str))
 }
 
 fn completed_scan<'a>(
@@ -639,7 +638,9 @@ fn walk_native_markers_with_workers(
         }
     }
     let workers = max_workers.min(cands.len());
-    let mut forks = if workers > 1 && cands.len() >= 4 {
+    // `None` where no block is read on a fork, and from the first block whose
+    // fork is missing or refused.
+    let mut forks = (workers > 1 && cands.len() >= 4).then(|| {
         ctx.fork_each(workers, &cands, |fork_ctx, &(_, off)| {
             fork_ctx
                 .run_part(|| Ok(try_block_fork(fork_ctx, root, off)))
@@ -647,62 +648,47 @@ fn walk_native_markers_with_workers(
                 .ok()?
         })
         .into_iter()
-    } else {
-        Vec::new().into_iter()
-    };
+    });
+    let mut cands = cands.iter().peekable();
     let mut cursor = outer_hdr::LEN;
-    let mut cand_pos = 0usize;
-    let mut fallback_from: Option<usize> = None;
     for (off_idx, &off) in offsets.iter().enumerate() {
+        let candidate = cands.next_if(|&&(ci, _)| ci == off_idx).is_some();
+        let fork = forks
+            .as_mut()
+            .filter(|_| candidate)
+            .and_then(Iterator::next);
         if off < cursor {
-            if cands.get(cand_pos).is_some_and(|&(ci, _)| ci == off_idx) {
-                // Skip speculative fork whose offset fell inside an earlier valid block.
-                cand_pos += 1;
-                // discarded-value: speculative fork inside an earlier valid block has no reader
-                let _ = forks.next();
-            }
+            // The speculative fork of a mark inside an earlier block has no use.
             continue;
         }
-        if cands.get(cand_pos).is_some_and(|&(ci, _)| ci == off_idx) {
-            cand_pos += 1;
-            let Some(fork) = forks.next() else {
-                fallback_from = Some(off);
-                break;
-            };
-            if !ctx.commit_fork(&fork) {
-                fallback_from = Some(off);
-                break;
-            }
-            if let ForkedBlock::Ready(block) = fork.value {
-                cursor = block.offset
-                    + block_hdr::LEN
-                    + block.preamble_len
-                    + index_from_u32(block.comp_sz);
-                blocks.push(block.into_block());
-                continue;
-            }
-        } else {
-            match ctx.run_part(|| try_block(ctx, root, off, &mut given_up))? {
-                Ok(Some(block)) => {
-                    cursor = block.offset
-                        + block_hdr::LEN
-                        + block.preamble_len
-                        + index_from_u32(block.comp_sz);
-                    blocks.push(block.into_block());
+        let fork = fork.filter(|fork| ctx.commit_fork(fork));
+        if candidate && fork.is_none() {
+            forks = None;
+        }
+        let block = match fork {
+            Some(fork) => match fork.value {
+                ForkedBlock::Ready(block) => Some(block),
+                ForkedBlock::Skip => None,
+            },
+            None => match ctx.run_part(|| try_block(ctx, root, off, &mut given_up))? {
+                Ok(block) => block,
+                Err(error) => {
+                    let Some((_, _, end)) = read_block_frame(bytes, off) else {
+                        return Err(error);
+                    };
+                    let cause = Cause::Unreadable.of(&error);
+                    let part = native_block_part(bytes, off, end);
+                    given_up.push(ctx.give_up_part(part, cause, error)?);
+                    cursor = end;
                     continue;
                 }
-                Ok(None) => {}
-                Err(error) => {
-                    if let Some((_, _, end)) = read_block_frame(bytes, off) {
-                        let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
-                        let part = native_block_part(bytes, off, end);
-                        given_up.push(ctx.give_up_part(part, cause, error)?);
-                        cursor = end;
-                        continue;
-                    }
-                    return Err(error);
-                }
-            }
+            },
+        };
+        if let Some(block) = block {
+            cursor =
+                block.offset + block_hdr::LEN + block.preamble_len + index_from_u32(block.comp_sz);
+            blocks.push(block.into_block());
+            continue;
         }
         if let Some(cell) = try_cache_cell(bytes, off) {
             cache_cells.push(cell);
@@ -718,46 +704,6 @@ fn walk_native_markers_with_workers(
             );
         }
         cursor = off + 1;
-    }
-    if let Some(mut i) = fallback_from {
-        while let Some(rel) = memchr::memmem::find(&bytes[i..], &MARKER) {
-            i += rel;
-            match ctx.run_part(|| try_block(ctx, root, i, &mut given_up))? {
-                Ok(Some(block)) => {
-                    i = block.offset
-                        + block_hdr::LEN
-                        + block.preamble_len
-                        + index_from_u32(block.comp_sz);
-                    blocks.push(block.into_block());
-                    continue;
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    if let Some((_, _, end)) = read_block_frame(bytes, i) {
-                        let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
-                        let part = native_block_part(bytes, i, end);
-                        given_up.push(ctx.give_up_part(part, cause, error)?);
-                        i = end;
-                        continue;
-                    }
-                    return Err(error);
-                }
-            }
-            if let Some(cell) = try_cache_cell(bytes, i) {
-                cache_cells.push(cell);
-            } else if let Some(entry) = try_directory_entry(bytes, i) {
-                directory.push(entry);
-            } else {
-                record_unadmitted_frame(
-                    bytes,
-                    i,
-                    per_expand,
-                    &mut unreadable_frames,
-                    &mut oversized_frames,
-                );
-            }
-            i += 1;
-        }
     }
     let tail_start = native_layout::validate(
         bytes,

@@ -1293,12 +1293,7 @@ pub(crate) fn looks_like_legacy_nx(
     let CompoundPrefixProbe::DirectoryEvidence { paths, .. } = probe else {
         return Ok(false);
     };
-    for path in &paths {
-        if path.eq_ignore_ascii_case("UG_PART/UG_PART") {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(paths.has("UG_PART/UG_PART"))
 }
 
 fn u24_le(d: &[u8], at: usize) -> u32 {

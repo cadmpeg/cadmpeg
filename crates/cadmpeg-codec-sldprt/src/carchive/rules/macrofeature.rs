@@ -110,9 +110,7 @@ pub(crate) fn macrofeature(r: &mut Reader<'_>) -> Res<V> {
             r.skip(z);
             break;
         }
-        let saved = r.snapshot();
-        if block(r, "moMacroFeature_c", false).is_err() {
-            r.restore(saved);
+        if r.attempt(|r| block(r, "moMacroFeature_c", false))?.is_err() {
             break;
         }
         parts.push(macro_part(r)?);

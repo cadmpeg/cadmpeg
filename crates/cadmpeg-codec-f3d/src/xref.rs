@@ -41,6 +41,7 @@ use crate::layout::legacy_attributed_external_placement_matrix_tail as legacy_ma
 use crate::layout::legacy_attributed_external_placement_members as legacy_members;
 use crate::layout::legacy_attributed_external_placement_prefix as legacy_prefix;
 use crate::layout::root_instance_prefix as root_instance;
+use crate::metastream::RecordIndex;
 use crate::records::scene::ROOT_INSTANCE_NAME;
 use crate::records::{
     feature::{assembly_features::DesignComponentInsertConstruction, scope::DesignParameterScope},
@@ -69,6 +70,9 @@ pub(crate) struct XrefTable {
     /// Outgoing XREF placements in source order; empty for a leaf document.
     pub(crate) references: Vec<XrefReference>,
     pub(crate) derived_references: Vec<DerivedReference>,
+    /// The Design asset GUID of the source document of a derived reference, by
+    /// its ordinal, where the table states one.
+    pub(crate) derived_assets: std::collections::BTreeMap<u32, String>,
     pub(crate) unplaced_references: Vec<String>,
     /// Type-admitted placements that do not close under their generation grammar.
     pub(crate) placement_failures: Vec<OccurrencePlacementFailure>,
@@ -224,6 +228,18 @@ impl ReferenceFieldsJson {
             neutron_role,
             neutron_data,
             transform: None,
+        })
+    }
+
+    fn into_derived(self, ordinal: usize) -> Result<DerivedReference, CodecError> {
+        let reference = self.into_record(ordinal)?;
+        Ok(DerivedReference {
+            id: format!("f3d:derived:reference#{ordinal}"),
+            ordinal: reference.ordinal,
+            from: reference.from,
+            relative_path: reference.relative_path,
+            neutron_role: reference.neutron_role,
+            neutron_data: reference.neutron_data,
         })
     }
 }
@@ -532,15 +548,7 @@ fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<XrefTable, CodecError>
         match reference {
             ReferenceJson::Xref(fields) => admitted_references.push(fields.into_record(ordinal)?),
             ReferenceJson::Derived(fields) => {
-                let reference = fields.into_record(ordinal)?;
-                derived_references.push(DerivedReference {
-                    id: format!("f3d:derived:reference#{ordinal}"),
-                    ordinal: reference.ordinal,
-                    from: reference.from,
-                    relative_path: reference.relative_path,
-                    neutron_role: reference.neutron_role,
-                    neutron_data: reference.neutron_data,
-                });
+                derived_references.push(fields.into_derived(ordinal)?);
             }
         }
     }
@@ -1115,12 +1123,12 @@ fn occurrence_records<'a>(
         let meta_bytes = scan.entry_bytes(&meta_entry.name).map_err(in_meta)?;
         let serializer_magic =
             crate::metastream::serializer_magic(meta_bytes, &meta_entry.name).map_err(in_meta)?;
+        let index = RecordIndex::new(bytes, &meta).map_err(in_stream)?;
         (
             Some(serializer_magic),
-            typed_occurrence_placement_records(bytes, &meta).map_err(in_stream)?,
-            typed_records(bytes, &meta, "CommonData", COMPONENT_PATH_TYPE_GUID)
-                .map_err(in_stream)?,
-            operation_table_targets(bytes, &meta).map_err(in_stream)?,
+            typed_occurrence_placement_records(&index),
+            typed_records(&index, "CommonData", COMPONENT_PATH_TYPE_GUID),
+            operation_table_targets(&index),
         )
     } else {
         (None, Vec::new(), Vec::new(), HashSet::new())
@@ -1308,80 +1316,42 @@ fn superseded_placement_count(
 
 /// The occurrence-placement records that the admitted direct operation tables
 /// of one Design stream name.
-fn operation_table_targets(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<HashSet<u64>, CodecError> {
-    let mut versions = std::collections::HashMap::new();
-    for design_type in meta.types.iter().filter(|design_type| {
-        design_type.module == "Fusion"
-            && design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(operation_pose::TYPE_GUID)
-    }) {
-        for &entity in design_type.entities.values() {
-            versions.insert(entity, design_type.version);
-        }
-    }
-    if versions.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let frames = crate::metastream::primary_record_frames(meta, bytes.len())?;
-    Ok(operation_pose::direct_table_targets(
-        frames.iter().filter_map(|frame| {
-            let version = *versions.get(&frame.entity_id)?;
-            let body = bytes.get(frame.start..frame.member_end)?;
-            (View::u64_le_at(body, 7) == Some(frame.entity_id)).then_some((version, body))
-        }),
-    ))
+fn operation_table_targets(index: &RecordIndex<'_>) -> HashSet<u64> {
+    operation_pose::direct_table_targets(
+        index
+            .typed("Fusion", operation_pose::TYPE_GUID)
+            .iter()
+            .map(|record| (record.design_type.version, record.members)),
+    )
 }
 
 /// Return the `BulkStream` offsets whose type-table identity is the stable
 /// occurrence-placement type. Dynamic class tags and record shape are not
 /// sufficient because unrelated component records can share that shape.
-fn typed_occurrence_placement_records(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<Vec<IndexedRecord>, CodecError> {
-    typed_records(bytes, meta, "Component", OCCURRENCE_PLACEMENT_TYPE_GUID)
+fn typed_occurrence_placement_records(index: &RecordIndex<'_>) -> Vec<IndexedRecord> {
+    typed_records(index, "Component", OCCURRENCE_PLACEMENT_TYPE_GUID)
 }
 
 /// Return the `BulkStream` record extents registered to one type-table
 /// identity, checking each primary header against its registration.
-fn typed_records(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-    module: &str,
-    type_guid: &str,
-) -> Result<Vec<IndexedRecord>, CodecError> {
-    let frames = crate::metastream::typed_record_frames(
-        bytes,
-        meta,
-        module,
-        type_guid,
-        format_args!("{module} record"),
-    )?;
-    Ok(frames
+fn typed_records(index: &RecordIndex<'_>, module: &str, type_guid: &str) -> Vec<IndexedRecord> {
+    index
+        .typed(module, type_guid)
         .into_iter()
-        .map(|frame| IndexedRecord {
-            offset: frame.start,
-            end: frame.member_end,
+        .map(|record| IndexedRecord {
+            offset: record.frame.start,
+            end: record.frame.member_end,
         })
-        .collect())
+        .collect()
 }
 
 /// The record bytes that the type table of one Design stream registers as
 /// component paths.
-fn component_path_bodies<'a>(
-    bytes: &'a [u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<impl Iterator<Item = &'a [u8]>, CodecError> {
-    Ok(
-        typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?
-            .into_iter()
-            .filter_map(move |record| bytes.get(record.offset..record.end)),
-    )
+fn component_path_bodies<'a>(index: &RecordIndex<'a>) -> impl Iterator<Item = &'a [u8]> {
+    index
+        .typed("CommonData", COMPONENT_PATH_TYPE_GUID)
+        .into_iter()
+        .map(|record| record.members)
 }
 
 #[derive(Debug)]
@@ -3719,13 +3689,12 @@ pub(crate) fn local_component_path_pose(
 /// The local component-path poses of one Design stream, from the records its
 /// type table registers as component paths.
 pub(crate) fn local_component_path_poses(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
+    index: &RecordIndex<'_>,
     serializer_magic: Option<u32>,
-) -> Result<Vec<LocalComponentPathPose>, CodecError> {
-    Ok(component_path_bodies(bytes, meta)?
+) -> Vec<LocalComponentPathPose> {
+    component_path_bodies(index)
         .filter_map(|body| local_component_path_pose(body, serializer_magic))
-        .collect())
+        .collect()
 }
 
 /// A component-path carrier whose path elements are all local records.
@@ -3792,50 +3761,44 @@ pub(crate) fn component_path_carrier(
 /// The component-path carriers of one Design stream, from the records its
 /// type table registers as component paths.
 pub(crate) fn component_path_carriers(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
+    index: &RecordIndex<'_>,
     serializer_magic: Option<u32>,
-) -> Result<Vec<ComponentPathCarrier>, CodecError> {
-    Ok(component_path_bodies(bytes, meta)?
+) -> Vec<ComponentPathCarrier> {
+    component_path_bodies(index)
         .filter_map(|body| component_path_carrier(body, serializer_magic))
-        .collect())
+        .collect()
 }
 
 /// Count the component-path records of one Design stream whose path elements
 /// are all local references but that neither the two-element current-pose form
 /// nor the any-length local form admits.
 pub(crate) fn unadmitted_local_component_paths(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
+    index: &RecordIndex<'_>,
     serializer_magic: Option<u32>,
-) -> Result<usize, CodecError> {
-    Ok(component_path_bodies(bytes, meta)?
+) -> usize {
+    component_path_bodies(index)
         .filter(|body| local_component_path_unadmitted(body, serializer_magic))
-        .count())
+        .count()
 }
 
 /// Count the component-path records of one Design stream, whatever their form.
-pub(crate) fn stored_component_paths(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<usize, CodecError> {
-    Ok(typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?.len())
+pub(crate) fn stored_component_paths(index: &RecordIndex<'_>) -> usize {
+    component_path_bodies(index).count()
 }
 
 /// Count the component-path records of one Design stream that neither the
 /// two-element current-pose form nor the any-length local form reads, whatever
 /// their path elements are.
 pub(crate) fn unread_component_paths(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
+    index: &RecordIndex<'_>,
     serializer_magic: Option<u32>,
-) -> Result<usize, CodecError> {
-    Ok(component_path_bodies(bytes, meta)?
+) -> usize {
+    component_path_bodies(index)
         .filter(|body| {
             local_component_path_pose(body, serializer_magic).is_none()
                 && component_path_carrier(body, serializer_magic).is_none()
         })
-        .count())
+        .count()
 }
 
 /// Whether a component-path record has only local path elements and matches
