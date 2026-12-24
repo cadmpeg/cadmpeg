@@ -16,7 +16,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::Exactness;
 
-use crate::design_v11::body::tests::{group, names, scope, Document, Stated};
+use crate::design_v11::body::tests::{group, names, scope, state, Document, Stated};
 use crate::loss::F3dLossCode;
 use crate::records::feature::coil::{
     DesignCoilExtent, DesignCoilScope, DesignCoilSection, DesignCoilSectionPlacement,
@@ -372,6 +372,31 @@ fn a_coil_that_cuts_states_its_target_bodies() {
     let stated = document(coil, None).stated();
     assert!(stated.lost("the target bodies"));
     assert_eq!(targets(&stated).picks, Picks::Unread);
+}
+
+#[test]
+fn a_new_body_with_a_body_group_names_the_group() {
+    let stated = document(stored(), None)
+        .groups([group(0, 100, &[101], DesignOperandRole::BODIES_B)])
+        .stated();
+    assert!(stated.marked && stated.lost("the bodies of a new body"));
+    assert_eq!(swept(&stated).output.boolean, Some(Boolean::NewBody));
+}
+
+/// The first feature of a design joins its bodies with an empty state.
+#[test]
+fn a_join_with_an_empty_state_makes_a_new_body_and_misses_no_target() {
+    let mut coil = stored();
+    coil.operation = Some(RecordedValue {
+        value: DesignExtrudeOperation::Join,
+        offset: 62,
+    });
+    let mut document = document(coil, None);
+    assert!(document.stated().lost("the target bodies"));
+    document.records.design_parameter_scopes[0].input_states = vec![state(4, Vec::new())];
+    let stated = document.stated();
+    assert!(stated.complete());
+    assert_eq!(swept(&stated).output.boolean, Some(Boolean::NewBody));
 }
 
 #[test]

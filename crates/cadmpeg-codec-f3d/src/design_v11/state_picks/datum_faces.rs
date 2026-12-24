@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, InputReference,
     PlaneValue, Relation, ScalarDimension,
@@ -19,7 +20,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::Exactness;
 
-use super::{integer_native_record, EntityKind, FeatureWalker, LiveState, Mark};
+use super::{integer_native_record, EntityKind, FeatureWalker, LiveState, Mark, MarkOwner};
 
 /// The number that each evaluated parameter holds.
 pub(super) fn evaluated(parameters: &[DesignParameter]) -> HashMap<&ParameterId, f64> {
@@ -125,7 +126,7 @@ impl FeatureWalker<'_, '_> {
             self.changed = true;
             for pick in 0..chosen.len() {
                 self.marks.push(Mark {
-                    feature: self.feature.clone(),
+                    owner: MarkOwner::Feature(self.feature.clone()),
                     field: format!(
                         "value.element.value.inputs.{index}.reference.value.picks.value.{pick}.resolved"
                     ),
@@ -146,7 +147,7 @@ impl FeatureWalker<'_, '_> {
         let Picks::Named(members) = &selection.picks else {
             return None;
         };
-        let stored = self.states.anchored_states(self.feature, &selection.at);
+        let stored = self.states.of_feature(self.feature).anchored(&selection.at);
         if stored.is_empty() {
             return None;
         }

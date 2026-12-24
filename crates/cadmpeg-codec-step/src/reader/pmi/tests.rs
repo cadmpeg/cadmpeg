@@ -403,13 +403,21 @@ fn step_dimension_rejects_incompatible_tolerance_quantities_as_malformed() {
 #13=TOLERANCE_VALUE(#11,#12);
 #14=PLUS_MINUS_TOLERANCE(#13,#10);
 #99=UNRESOLVED_PRODUCT();";
-    let error = crate::test_support::exchange::decode_inline_result(bytes)
-        .expect_err("mixed tolerance quantities");
-    assert!(
-        matches!(&error, cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(message))
-        if message.contains("dimension tolerance quantities disagree")),
-        "{error:?}"
-    );
+    let result = decode_inline(bytes);
+    assert!(matches!(
+        result.ir().model.pmi.as_slice(),
+        [annotation] if matches!(
+            &annotation.definition,
+            cadmpeg_ir::pmi::PmiDefinition::Dimension(dimension)
+                if dimension.dimension == cadmpeg_ir::pmi::PmiDimensionKind::Size
+                    && dimension.tolerance.is_none()
+        )
+    ));
+    assert!(has_loss(
+        &result.report().losses,
+        cadmpeg_ir::unknown::part::record_unreadable_kind(),
+        &["PLUS_MINUS_TOLERANCE #14: dimension tolerance quantities disagree"]
+    ));
 }
 
 #[test]

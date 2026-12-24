@@ -138,6 +138,7 @@ fn shell_recipe_reads_tags_before_later_face_deletion() {
             selector: 1,
             token: "7".into(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![113],
             ordinal: 0,
         });
@@ -259,6 +260,7 @@ fn bounded_shell_input() -> (
                 selector: 1,
                 token,
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![10 + ordinal],
                 ordinal: 0,
             });

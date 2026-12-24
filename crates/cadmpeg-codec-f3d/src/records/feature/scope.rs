@@ -441,9 +441,9 @@ cadmpeg_core::named_optional_field!(
     "path_pattern_settings"
 );
 cadmpeg_core::named_optional_field!(
-    deserialize_linked_rotations,
-    super::motion_link::DesignLinkedRotations,
-    "linked_rotations"
+    deserialize_linked_motions,
+    super::motion_link::DesignLinkedMotions,
+    "linked_motions"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_geometric_relationship,
@@ -1113,7 +1113,7 @@ design_feature_kinds! {
         SurfaceUntrim => "SurfaceUntrim": Option<DesignSurfaceUntrimOperation>,
         Hole => "Hole": crate::records::feature::hole::DesignHoleScope,
         Scale => "Scale": Option<DesignScaleOperation>,
-        MotionLink => "MotionLink": Option<super::motion_link::DesignLinkedRotations>,
+        MotionLink => "MotionLink": Option<super::motion_link::DesignLinkedMotions>,
         GeometricRelationship => "GeometricRelationship": Option<super::geometric_relationship::DesignGeometricRelationship>,
         SilhouetteSplit => "SilhouetteSplit": Option<super::silhouette_split::DesignSilhouetteSplit>,
         Rib => "Rib": Option<super::rib::DesignRibOperation>,
@@ -1644,9 +1644,9 @@ struct DesignParameterScopeSerde {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_linked_rotations"
+        deserialize_with = "deserialize_linked_motions"
     )]
-    linked_rotations: Option<super::motion_link::DesignLinkedRotations>,
+    linked_motions: Option<super::motion_link::DesignLinkedMotions>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2705,8 +2705,8 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         if wire.scale_operation.is_some() {
             present.push("scale_operation");
         }
-        if wire.linked_rotations.is_some() {
-            present.push("linked_rotations");
+        if wire.linked_motions.is_some() {
+            present.push("linked_motions");
         }
         if wire.geometric_relationship.is_some() {
             present.push("geometric_relationship");
@@ -3027,7 +3027,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             }),
             DesignFeatureKind::Scale => DesignScopePayload::Scale(wire.scale_operation.take()),
             DesignFeatureKind::MotionLink => {
-                DesignScopePayload::MotionLink(wire.linked_rotations.take())
+                DesignScopePayload::MotionLink(wire.linked_motions.take())
             }
             DesignFeatureKind::GeometricRelationship => {
                 DesignScopePayload::GeometricRelationship(wire.geometric_relationship.take())
@@ -3190,7 +3190,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.move_operation.is_some()
             || wire.modify_operation.is_some()
             || wire.scale_operation.is_some()
-            || wire.linked_rotations.is_some()
+            || wire.linked_motions.is_some()
             || wire.geometric_relationship.is_some()
             || wire.silhouette_split_operation.is_some()
             || wire.rib_operation.is_some()
@@ -3585,7 +3585,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             move_operation: None,
             modify_operation: None,
             scale_operation: None,
-            linked_rotations: None,
+            linked_motions: None,
             geometric_relationship: None,
             silhouette_split_operation: None,
             rib_operation: None,
@@ -3718,7 +3718,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::Scale(value) => {
                 wire.scale_operation = value;
             }
-            DesignScopePayload::MotionLink(value) => wire.linked_rotations = value,
+            DesignScopePayload::MotionLink(value) => wire.linked_motions = value,
             DesignScopePayload::GeometricRelationship(value) => {
                 wire.geometric_relationship = value;
             }
@@ -3873,7 +3873,7 @@ impl DesignParameterScope {
                 || draft.byte_offset
                     < u64_from_index(crate::layout::motion_link_rotation_relation::LEN)
             {
-                return Err(fail("linked_rotations"));
+                return Err(fail("linked_motions"));
             }
         }
         if let DesignScopePayload::GeometricRelationship(Some(relationship)) = &draft.payload {
@@ -5158,6 +5158,11 @@ impl DesignParameterScope {
             && self.reference_members().len() == 10
             && (self.coil_operation_at(crate::layout::coil_long_scope_fixed_prologue::OPERATION)
                 || self.coil_has_ten_reference_compact_prologue())
+    }
+
+    /// Whether the feature starts from a state with no body.
+    pub(crate) fn enters_empty_state(&self) -> bool {
+        self.input_states.iter().any(|state| state.empty)
     }
 
     /// Whether `role` at `scope_reference_ordinal` is the Boolean target group

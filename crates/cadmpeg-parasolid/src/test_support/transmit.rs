@@ -325,6 +325,222 @@ pub fn push_transform(
     }
 }
 
+/// Layout of the `SHELL.vertex` chain in [`general_acorn_and_wire_stream`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellVertexCase {
+    /// Two shell-owned free vertices chained into body-owned wire-edge vertices.
+    SharedBodyList,
+    /// A shell's `vertex` pointer names a shell-owned vertex used by a wire edge.
+    ShellOwnedEdgeVertex,
+    /// A shell's `vertex` pointer names a body-owned vertex used by a wire edge.
+    BodyOwnedEdgeVertex,
+    /// Free vertices carry null owners and chain together without edge vertices.
+    NullOwnerChain,
+}
+
+/// One transmit stream holding a general BODY (`body_type = 6`) with a void
+/// REGION, two shells, and a wire shell whose EDGE uses vertices `10` and `11`.
+#[must_use]
+pub fn general_acorn_and_wire_stream(case: ShellVertexCase) -> Vec<u8> {
+    struct VertexRow {
+        xmt: u16,
+        fin: u16,
+        previous: u16,
+        next: u16,
+        point: u16,
+        owner: u16,
+    }
+    struct PointRow {
+        xmt: u16,
+        xyz: [f64; 3],
+    }
+    struct Fixture {
+        body_vertex: u16,
+        shell4_vertex: u16,
+        shell5_vertex: u16,
+        vertices: Vec<VertexRow>,
+        points: Vec<PointRow>,
+    }
+    const fn v(xmt: u16, fin: u16, previous: u16, next: u16, point: u16, owner: u16) -> VertexRow {
+        VertexRow {
+            xmt,
+            fin,
+            previous,
+            next,
+            point,
+            owner,
+        }
+    }
+    const fn p(xmt: u16, xyz: [f64; 3]) -> PointRow {
+        PointRow { xmt, xyz }
+    }
+
+    let fixture = match case {
+        ShellVertexCase::SharedBodyList => Fixture {
+            body_vertex: 20,
+            shell4_vertex: 20,
+            shell5_vertex: 21,
+            vertices: vec![
+                v(20, 1, 1, 21, 30, 4),
+                v(21, 1, 20, 10, 31, 5),
+                v(10, 8, 21, 11, 32, 2),
+                v(11, 9, 10, 1, 33, 2),
+            ],
+            points: vec![
+                p(30, [0.0, 0.003, 0.0]),
+                p(31, [0.0, 0.004, 0.0]),
+                p(32, [0.0, 0.0, 0.0]),
+                p(33, [0.01, 0.0, 0.0]),
+            ],
+        },
+        ShellVertexCase::ShellOwnedEdgeVertex => Fixture {
+            body_vertex: 10,
+            shell4_vertex: 10,
+            shell5_vertex: 1,
+            vertices: vec![v(10, 8, 1, 11, 32, 4), v(11, 9, 10, 1, 33, 2)],
+            points: vec![p(32, [0.0, 0.0, 0.0]), p(33, [0.01, 0.0, 0.0])],
+        },
+        ShellVertexCase::BodyOwnedEdgeVertex => Fixture {
+            body_vertex: 10,
+            shell4_vertex: 10,
+            shell5_vertex: 1,
+            vertices: vec![v(10, 8, 1, 11, 32, 2), v(11, 9, 10, 1, 33, 2)],
+            points: vec![p(32, [0.0, 0.0, 0.0]), p(33, [0.01, 0.0, 0.0])],
+        },
+        ShellVertexCase::NullOwnerChain => Fixture {
+            body_vertex: 20,
+            shell4_vertex: 20,
+            shell5_vertex: 1,
+            vertices: vec![
+                v(20, 1, 1, 21, 30, 1),
+                v(21, 1, 20, 1, 31, 1),
+                v(10, 8, 1, 11, 32, 1),
+                v(11, 9, 10, 1, 33, 1),
+            ],
+            points: vec![
+                p(30, [0.0, 0.003, 0.0]),
+                p(31, [0.0, 0.004, 0.0]),
+                p(32, [0.0, 0.0, 0.0]),
+                p(33, [0.01, 0.0, 0.0]),
+            ],
+        },
+    };
+
+    let mut stream = transmit_header();
+
+    // BODY (12): general body (`body_type = 6`) with shell 4, region 3.
+    node_head(&mut stream, 12, true, 2);
+    stream.extend_from_slice(&20_u32.to_be_bytes());
+    for _ in 0..6 {
+        tx_pointer(&mut stream, 1);
+    }
+    tx_real(&mut stream, 1000.0);
+    tx_real(&mut stream, 1.0e-8);
+    for _ in 0..3 {
+        tx_pointer(&mut stream, 1);
+    }
+    stream.push(1);
+    tx_pointer(&mut stream, 1);
+    stream.push(6);
+    stream.push(1);
+    tx_pointer(&mut stream, 4);
+    for _ in 0..3 {
+        tx_pointer(&mut stream, 1);
+    }
+    tx_pointer(&mut stream, 3);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, fixture.body_vertex);
+
+    // REGION (19): void region owning shell chain starting at shell 4.
+    node_head(&mut stream, 19, true, 3);
+    stream.extend_from_slice(&30_u32.to_be_bytes());
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 2);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 4);
+    stream.push(b'V');
+
+    // SHELL (13): two acorn shells (4, 5) and one wire shell (6).
+    for (index, (shell, next, edge, vertex)) in [
+        (4_u16, 5_u16, 1_u16, fixture.shell4_vertex),
+        (5, 6, 1, fixture.shell5_vertex),
+        (6, 1, 7, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        node_head(&mut stream, 13, index == 0, shell);
+        stream.extend_from_slice(&u32::from(shell).to_be_bytes());
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, 2);
+        tx_pointer(&mut stream, next);
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, edge);
+        tx_pointer(&mut stream, vertex);
+        tx_pointer(&mut stream, 3);
+        tx_pointer(&mut stream, 1);
+    }
+
+    // EDGE (16): wire edge owned by shell 6.
+    node_head(&mut stream, 16, true, 7);
+    stream.extend_from_slice(&70_u32.to_be_bytes());
+    tx_pointer(&mut stream, 1);
+    tx_real(&mut stream, 3.0e-4);
+    tx_pointer(&mut stream, 8);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 1);
+    tx_pointer(&mut stream, 6);
+
+    // FIN (17): paired wire-edge fins referencing vertices 10 and 11.
+    for (index, (fin, vertex, other)) in
+        [(8_u16, 10_u16, 9_u16), (9, 11, 8)].into_iter().enumerate()
+    {
+        node_head(&mut stream, 17, index == 0, fin);
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, fin);
+        tx_pointer(&mut stream, fin);
+        tx_pointer(&mut stream, vertex);
+        tx_pointer(&mut stream, other);
+        tx_pointer(&mut stream, 7);
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, 1);
+        stream.push(b'+');
+    }
+
+    // VERTEX (18).
+    for (index, vertex) in fixture.vertices.iter().enumerate() {
+        node_head(&mut stream, 18, index == 0, vertex.xmt);
+        stream.extend_from_slice(&u32::from(vertex.xmt).to_be_bytes());
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, vertex.fin);
+        tx_pointer(&mut stream, vertex.previous);
+        tx_pointer(&mut stream, vertex.next);
+        tx_pointer(&mut stream, vertex.point);
+        tx_real(&mut stream, 1.0e-4);
+        tx_pointer(&mut stream, vertex.owner);
+    }
+
+    // POINT (29).
+    for (index, point) in fixture.points.iter().enumerate() {
+        node_head(&mut stream, 29, index == 0, point.xmt);
+        stream.extend_from_slice(&u32::from(point.xmt).to_be_bytes());
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, 1);
+        tx_pointer(&mut stream, 1);
+        for value in point.xyz {
+            tx_real(&mut stream, value);
+        }
+    }
+
+    stream
+}
+
 /// The text tokens of [`transferable_wire_stream`] and its terminator
 /// (`parasolid.md` §3.2), unwrapped.
 pub const TRANSFERABLE_WIRE_TEXT: &str = concat!(
