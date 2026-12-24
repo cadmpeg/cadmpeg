@@ -1131,6 +1131,30 @@ sha256 = "364b6fdc3758de5543441d6a17028e640d72235f45fe75f8870e12466abbb9ca"
 notes = "CC0 Fusion API save. Body Mirror across the YZ origin plane, then RemoveBody of the original body; the final model omits Body1."
 
 [[file]]
+filename = "f3d/mirror_two_components.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "b1aa0eb8ba53dc71954a7a9facdcc66253b2904473fed86237400b838eae6508"
+notes = "CC0 Fusion API save. Three components with four box bodies, then one component Mirror of two of them across the YZ origin plane."
+
+[[file]]
+filename = "f3d/mirror_two_components_rolled.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "a8a3dabf61492897fc070ce39adbcb8764bed7efb202cadaa23fb9bdb898b80c"
+notes = "CC0 Fusion API save. mirror_two_components.f3d with the timeline marker before the component Mirror."
+
+[[file]]
 filename = "f3d/motion_link_reversed.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

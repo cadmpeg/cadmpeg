@@ -12346,6 +12346,32 @@ Unstated regions:
 - `434..438` (4 B): The specification states no field in this range.
 - `487..491` (4 B): The specification states no field in this range.
 
+## `component_record_with_item`
+
+Spec §3.1 · layout: byte offsets · size: 88 B
+
+The typed-reference form and the form with three bytes after the aggregate store the fields after the aggregate reference at other offsets.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/component_items.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | Ten zero bytes follow the indexed header, and offset 21 stores the byte `1` |
+| 21 | 1 | `marker` | `u8` | little | spec | Ten zero bytes follow the indexed header, and offset 21 stores the byte `1` · value `1` |
+| 22 | 11 | `aggregate_reference` | `bytes[11]` | little | spec | A reference to the component aggregate begins at offset 22 |
+| 35 | 11 | `timestamp_reference` | `bytes[11]` | little | spec | the record-timestamp reference begins at offset 35 |
+| 46 | 11 | `item_reference` | `bytes[11]` | little | spec | the item reference at offset 46 |
+| 58 | 11 | `paired_header` | `bytes[11]` | little | spec | the paired header at offset 58 |
+| 77 | 11 | `owner_collection_reference` | `bytes[11]` | little | spec | the owner collection reference at offset 77 |
+
+Unstated regions:
+
+- `0..11` (11 B): Indexed header.
+- `33..35` (2 B): Two bytes after the component aggregate reference.
+- `57..58` (1 B): One zero byte.
+- `69..77` (8 B): Eight zero bytes.
+
 ## `derived_base_owner_reference`
 
 Spec §3.1 · layout: byte offsets · size: 70 B

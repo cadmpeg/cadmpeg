@@ -991,6 +991,10 @@ pub(crate) enum F3dLossCode {
     /// A fillet with no bound history takes the one history, among several
     /// that hold its state pair, in which every edge group resolves.
     HistoricalEdgeHistoryInferred,
+    /// A derived base scope takes a history among several that neither its
+    /// persistent identities select nor the body map names for all its saved
+    /// result bodies, or a sole history where the body map names another blob.
+    DerivedBaseHistoryAssumed,
     /// A scope takes the unique history whose blob agrees with its edge recipe faces.
     HistoricalEdgeRecipeHistoryInferred,
     /// A body-recipe operand takes an assumed history: the unique one whose BREP
@@ -2348,6 +2352,7 @@ impl F3dLossCode {
                 "history.edge-face-member-changed-face-assumed"
             }
             Self::HistoricalEdgeHistoryInferred => "history.edge-history-inferred",
+            Self::DerivedBaseHistoryAssumed => "history.derived-base-history-assumed",
             Self::HistoricalEdgeRecipeHistoryInferred => "history.edge-recipe-history-inferred",
             Self::HistoricalBodyRecipeHistoryInferred => "history.body-recipe-history-inferred",
             Self::HistoricalFilletEdgeAmbiguous => "history.fillet-edge-ambiguous",
@@ -3368,6 +3373,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
             | Self::HistoricalEdgeHistoryInferred
+            | Self::DerivedBaseHistoryAssumed
             | Self::HistoricalEdgeRecipeHistoryInferred
             | Self::HistoricalBodyRecipeHistoryInferred
             | Self::BodyRecipeSerializationFormAssumed
@@ -4090,6 +4096,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
             | Self::HistoricalEdgeHistoryInferred
+            | Self::DerivedBaseHistoryAssumed
             | Self::HistoricalEdgeRecipeHistoryInferred
             | Self::HistoricalBodyRecipeHistoryInferred
             | Self::BodyRecipeSerializationFormAssumed
@@ -5026,6 +5033,7 @@ mod tests {
                 "history.edge-continuity-assumed-sharp",
                 "history.edge-face-member-changed-face-assumed",
                 "history.edge-history-inferred",
+                "history.derived-base-history-assumed",
                 "history.edge-recipe-history-inferred",
                 "history.body-recipe-history-inferred",
                 "history.fillet-edge-ambiguous",

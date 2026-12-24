@@ -399,6 +399,50 @@ fn a_history_that_shares_a_consumed_body_stops_with_the_contradicted_one() {
 }
 
 #[test]
+fn an_item_with_several_states_links_each_history_to_a_body_that_it_consumes() {
+    let design = design(&["a", "b", "c"], "c", Vec::new());
+    let stored = ["BREP.x", "BREP.y", "BREP.z", "BREP.w"].map(|name| Stored {
+        name,
+        states: &[1, 2, 3],
+    });
+    let part = |history| super::super::Part {
+        history,
+        state: 2,
+        previous: Some(1),
+    };
+    let (mut entries, _) = walk(
+        &design,
+        vec![
+            bound(0, 2, Some(1)),
+            Kind::Owned {
+                parts: vec![part(1), part(2)],
+                open: None,
+            },
+            bound(3, 2, Some(1)),
+        ],
+        &stored,
+    );
+    for entry in &mut entries {
+        entry.stream = BULK;
+    }
+    let links = super::super::history_links(
+        &[binding(100, "BREP.x", 1, &[11])],
+        "",
+        &["BREP.x", "BREP.y", "BREP.z", "BREP.w"],
+        &entries,
+    );
+    assert_eq!(
+        links,
+        [
+            BTreeSet::from([1, 2]),
+            BTreeSet::from([0]),
+            BTreeSet::from([0]),
+            BTreeSet::new()
+        ]
+    );
+}
+
+#[test]
 fn an_entity_suffix_links_the_histories_whose_body_maps_hold_it() {
     let names = ["BREP.x", "BREP.y", "BREP.z", "BREP.w"];
     let links = super::super::history_links(
