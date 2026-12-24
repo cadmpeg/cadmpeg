@@ -10,14 +10,14 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    ConstructionInput, PlaneValue, Relation, ScalarDimension, Subject,
+    ConstructionInput, InputReference, PlaneValue, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::names::{CodecName, NativeNameValue};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::OrderedSelection;
+use cadmpeg_ir::design::selection::{Members, OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -25,6 +25,7 @@ use super::body::{self, Source};
 use super::{read, selections};
 use crate::design::datum::{axis, position, Frame};
 use crate::loss::F3dLossCode;
+use crate::records::feature::datum_input::DesignDatumInput;
 use crate::records::feature::scope::{DesignJointOriginTransform, DesignParameterScope};
 use crate::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
 use crate::records::feature::work_geometry::{
@@ -79,6 +80,15 @@ pub(super) fn joint_origin(
             ))
         })
         .collect::<NativeOptions>();
+    let picks = if scope.datum_inputs.is_empty() {
+        vec![None]
+    } else {
+        scope
+            .datum_inputs
+            .iter()
+            .map(|input| Some(frame_input(input, source)))
+            .collect()
+    };
     losses.push(F3dLossCode::CoordinateSystemConstructionNative.note(format!(
         "feature {feature} transfers its solved coordinate frame; construction references and parameter expressions retain their source meanings"
     )));
@@ -87,11 +97,32 @@ pub(super) fn joint_origin(
             "feature {feature} reads the frame of a carrier with {inputs} inputs by the layout of the carriers with one and two inputs"
         )));
     }
-    let input = body::input(selections::unread(), None);
+    let inputs = picks
+        .into_iter()
+        .map(|pick| {
+            let reference = pick
+                .and_then(|pick| selections::selection(vec![pick]).ok())
+                .unwrap_or_else(selections::unread);
+            body::input(reference, None)
+        })
+        .collect();
     Some(datum(
-        DatumElement::Frame(Construction::new(vec![input], Some(resolved))),
+        DatumElement::Frame(Construction::new(inputs, Some(resolved))),
         native_options,
     ))
+}
+
+/// The pick of one input record of a coordinate frame.
+fn frame_input(input: &DesignDatumInput, source: &Source<'_>) -> Picked {
+    sketch_point(input, source).map_or_else(
+        || source.read.pick(source.scope, input.record_index),
+        |target| read::named(target, input.record_index),
+    )
+}
+
+/// The sketch point that a datum input selects.
+fn sketch_point(input: &DesignDatumInput, source: &Source<'_>) -> Option<PickTarget> {
+    source.read.sketch_entity(input.point_native_id.as_deref()?)
 }
 
 /// The input count of the carrier of a `CoordinateSystem` scope, where its
@@ -1439,15 +1470,26 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
     ))
 }
 
-/// Sets the target of an axis input to the sketch point that its selection
-/// names.
-fn name_sketch_point(source: &Source<'_>, input: &mut ConstructionInput) {
-    use cadmpeg_ir::design::construction::InputReference;
-    use cadmpeg_ir::design::names::NativeNameValue;
-    use cadmpeg_ir::design::selection::{Members, Picks};
-    let Some(axis) = source.scope.work_axis_construction() else {
-        return;
-    };
+/// A work axis with the references of its one stored reading.
+pub(super) fn axis(
+    ctx: &DecodeContext<'_>,
+    source: &mut Source<'_>,
+) -> Result<Option<FeatureOperation>, CodecError> {
+    let mut axis = axis::read(ctx, source.scope, &mut source.assumed)?;
+    if axis.line.is_none() && axis.inputs.is_empty() {
+        return Ok(None);
+    }
+    for input in &mut axis.inputs {
+        name_sketch_point(input, source);
+    }
+    Ok(Some(datum(
+        DatumElement::Axis(Construction::new(axis.inputs, axis.line)),
+        axis.native_options,
+    )))
+}
+
+/// Name the sketch point that the record of an axis input selects.
+fn name_sketch_point(input: &mut ConstructionInput, source: &Source<'_>) {
     let Some(InputReference::Picks(selection)) = &mut input.reference else {
         return;
     };
@@ -1461,37 +1503,21 @@ fn name_sketch_point(source: &Source<'_>, input: &mut ConstructionInput) {
     else {
         return;
     };
-    let Some(target) = axis
-        .sketch_points
+    let target = source
+        .scope
+        .datum_inputs
         .iter()
-        .find(|named| record.as_slice() == [i64::from(named.record_index)])
-        .and_then(|named| source.read.sketch_entity(&named.point_native_id))
-    else {
-        return;
-    };
-    let mut pick = pick.clone();
-    pick.target = target;
-    if let Ok(named) = Members::new(vec![pick]) {
-        *members = named;
+        .find(|held| record.as_slice() == [i64::from(held.record_index)])
+        .and_then(|held| sketch_point(held, source));
+    if let Some(target) = target {
+        let named = Picked {
+            target,
+            ..pick.clone()
+        };
+        if let Ok(named) = Members::new(vec![named]) {
+            *members = named;
+        }
     }
-}
-
-/// A work axis with the references of its one stored reading.
-pub(super) fn axis(
-    ctx: &DecodeContext<'_>,
-    source: &mut Source<'_>,
-) -> Result<Option<FeatureOperation>, CodecError> {
-    let mut axis = axis::read(ctx, source.scope, &mut source.assumed)?;
-    for input in &mut axis.inputs {
-        name_sketch_point(source, input);
-    }
-    if axis.line.is_none() && axis.inputs.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(datum(
-        DatumElement::Axis(Construction::new(axis.inputs, axis.line)),
-        axis.native_options,
-    )))
 }
 
 /// A work point: its stored position and the references of its rule.

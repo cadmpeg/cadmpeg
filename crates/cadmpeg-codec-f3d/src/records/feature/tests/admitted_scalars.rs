@@ -81,6 +81,7 @@ fn shell_operation_refuses_a_nonpositive_thickness() {
             tangent_chain: false,
             rounded_corners: None,
             outside: None,
+            group_record_index: None,
             auxiliary_references: Vec::new(),
         },
         "thickness",

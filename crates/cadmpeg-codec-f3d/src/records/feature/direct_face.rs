@@ -36,6 +36,7 @@ pub(crate) struct DesignOffsetFacesOperation {
     pub(crate) distance_offset: u64,
 }
 
+cadmpeg_core::named_optional_field!(deserialize_shell_group, u32, "group_record_index");
 cadmpeg_core::named_optional_field!(deserialize_outside_wall, DesignShellOutsideWall, "outside");
 cadmpeg_core::named_optional_field!(deserialize_rounded_corners, bool, "rounded_corners");
 
@@ -69,6 +70,13 @@ pub(crate) struct DesignShellOperation {
         deserialize_with = "deserialize_outside_wall"
     )]
     pub(crate) outside: Option<DesignShellOutsideWall>,
+    /// Construction group that the scope frame names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_shell_group"
+    )]
+    pub(crate) group_record_index: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) auxiliary_references: Vec<u32>,
 }
@@ -494,6 +502,7 @@ mod tests {
             tangent_chain: true,
             rounded_corners: Some(false),
             outside,
+            group_record_index: None,
             auxiliary_references: Vec::new(),
         }
     }
@@ -510,7 +519,11 @@ mod tests {
             rounded_corners: None,
             ..one.clone()
         };
-        for value in [both, one, without_corners] {
+        let grouped = DesignShellOperation {
+            group_record_index: Some(290),
+            ..one.clone()
+        };
+        for value in [both, one, without_corners, grouped] {
             let wire = json::to_value(&value).unwrap();
             assert_eq!(
                 json::from_value::<DesignShellOperation>(wire).unwrap(),

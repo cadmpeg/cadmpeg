@@ -274,6 +274,7 @@ fn each_wall_slot_selects_its_direction_and_scalar() {
     assert_eq!(inside.thickness_record_index, INSIDE);
     assert!(!inside.outward);
     assert_eq!(inside.outward_offset, 23);
+    assert_eq!(inside.group_record_index, Some(GROUP));
     assert_eq!(inside.outside, None);
 
     let outside = Fixture::new(None, Some(OUTSIDE)).decode().unwrap();

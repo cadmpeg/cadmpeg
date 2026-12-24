@@ -852,6 +852,9 @@ fn operation(
         DesignScopePayload::Unfold(stored) => Some(sheet_metal::unfold(stored.as_ref(), source)),
         DesignScopePayload::Refold(stored) => Some(sheet_metal::refold(stored.as_ref(), source)),
         DesignScopePayload::Bend(_) => Some(sheet_metal::bend(source)),
+        DesignScopePayload::ConvertToSheetMetal(stored) => {
+            Some(sheet_metal::convert(stored.as_ref(), source))
+        }
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,
         DesignScopePayload::WorkPoint(Some(stored)) => super::datum::point(stored, source),
@@ -1468,34 +1471,40 @@ fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
     }))
 }
 
-/// A shell reads one group although the reference table of its scope differs
-/// from the members of that group.
+/// The reference table of a shell lists its body and removed-face groups, their
+/// members and its walls. The shell is read from them although the table
+/// differs.
 fn assume_table(
     stored: &crate::records::feature::direct_face::DesignShellOperation,
-    group: Option<&DesignConstructionOperandGroup>,
     source: &mut Source<'_>,
 ) {
-    let Some(group) = group else {
-        return;
-    };
-    let table = source
-        .scope
-        .reference_members()
-        .values()
-        .copied()
-        .filter(|record| {
-            ![group.record_index, stored.thickness_record_index].contains(record)
-                && stored
-                    .outside
-                    .as_ref()
-                    .is_none_or(|outside| outside.thickness_record_index != *record)
-        });
-    if !table.eq(group.members().iter().map(|member| member.value)) {
+    let outside = stored
+        .outside
+        .as_ref()
+        .map(|wall| wall.thickness_record_index);
+    let groups = source.read.groups(source.scope).iter().filter(|group| {
+        matches!(
+            group.role(),
+            DesignOperandRole::BODIES_A | DesignOperandRole::ROLE_0X10
+        )
+    });
+    let listed = groups
+        .flat_map(|group| {
+            std::iter::once(group.record_index)
+                .chain(group.members().iter().map(|member| member.value))
+        })
+        .chain([stored.thickness_record_index])
+        .chain(outside)
+        .collect::<BTreeSet<_>>();
+    let table = source.scope.reference_members().values();
+    let table = table.copied().collect::<BTreeSet<_>>();
+    if table != listed {
+        let others = table.difference(&listed).collect::<BTreeSet<_>>();
+        let missing = listed.difference(&table).collect::<BTreeSet<_>>();
         source.assume(
             F3dLossCode::FeatureShellTableMembersAssumed,
             format_args!(
-                "the shell is read from group {} although the reference table differs from its members",
-                group.record_index
+                "the shell is read from its body and removed-face groups and its walls although the reference table also names the records {others:?} and leaves out {missing:?} (DR-330)"
             ),
         );
     }
@@ -1542,7 +1551,7 @@ fn shell(
     let removed = source.group(DesignOperandRole::ROLE_0X10);
     let mut native_options = NativeOptions::new();
     let bodies = body_group.map(|group| source.members(Some(group), "the shelled bodies"));
-    assume_table(stored, removed.or(body_group), source);
+    assume_table(stored, source);
     if body_group.is_some() && removed.is_some() {
         source.assume(
             F3dLossCode::FeatureShellGroupRolesAssumed,
@@ -1553,13 +1562,22 @@ fn shell(
         !source.read.groups(source.scope).iter().any(|group| {
             group.role() == DesignOperandRole::ROLE_0X10 && !group.members().is_empty()
         });
+    // The frame names one group. Another group of the table that does not close
+    // leaves the operand that the named group states.
+    let unclosed_groups = &source.scope.unclosed_construction_operand_groups;
+    let unclosed = match stored.group_record_index {
+        Some(group) => unclosed_groups.contains(&group),
+        None => !unclosed_groups.is_empty(),
+    };
     let removed = match removed {
-        None if bodies.is_some() && removes_nothing => {
+        None if bodies.is_some() && removes_nothing && !unclosed => {
             selections::selection(Vec::new()).unwrap_or_else(|_| selections::unread())
         }
         removed => {
             let operand = if removed.is_none() && !removes_nothing {
                 "the removed faces (DR-3805)"
+            } else if removed.is_none() && unclosed {
+                "the removed faces, because the construction group that can hold them does not close"
             } else {
                 "the removed faces"
             };

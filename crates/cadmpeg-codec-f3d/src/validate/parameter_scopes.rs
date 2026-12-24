@@ -8,9 +8,7 @@ use super::assembly::{
     valid_class_363_operand_path_link, valid_component_insert_role,
     valid_component_pattern_occurrences,
 };
-use super::work_geometry::{
-    valid_work_axis_sketch_points, valid_work_plane_construction, valid_work_point_construction,
-};
+use super::work_geometry::{valid_work_plane_construction, valid_work_point_construction};
 use super::{
     design_stream, push_constant_finding, Ctx, EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E10,
     EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E8,
@@ -19,6 +17,7 @@ use crate::design::decode::scopes::extrude::{
     is_class_296_legacy_one_sided_distance_layout, is_class_296_legacy_one_sided_to_face_layout,
     is_class_296_one_sided_to_face_layout, is_class_296_symmetric_distance_layout,
     is_class_296_two_sided_to_faces_layout,
+    place_words::extrude_target_words_admitted,
     side_controls::{extrude_side_controls_admitted, shape_target_ordinal_admitted},
     through_all,
 };
@@ -1686,7 +1685,6 @@ pub(super) fn validate_parameter_scopes(
                 || placement.as_ref() == Some(origin)
         });
         let work_point_link = valid_work_point_construction(ctx, scope, native_stream)?;
-        let work_axis_link = valid_work_axis_sketch_points(ctx, scope, native_stream);
         let work_plane_link = valid_work_plane_construction(ctx, scope, native_stream);
         let record_offset = |index| {
             records_by_index
@@ -2677,7 +2675,6 @@ pub(super) fn validate_parameter_scopes(
             && design::assembly::joint_code_holds(scope)
             && work_point_link
             && work_plane_link
-            && work_axis_link
             && super::sketch_scope::placement_link(ctx, scope)
             && scope.extrude_side_controls().is_none_or(|controls| {
                 scope.extrude_prologue().is_some_and(|prologue| {
@@ -2687,6 +2684,11 @@ pub(super) fn validate_parameter_scopes(
                         scope.reference_members().len(),
                     )
                 })
+            })
+            && scope.extrude_target_words().is_none_or(|words| {
+                scope
+                    .extrude_prologue()
+                    .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
             })
             && unique_index;
         if !valid {

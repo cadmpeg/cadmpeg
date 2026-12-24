@@ -4,9 +4,10 @@ use super::*;
 #[test]
 fn a_work_axis_names_the_sketch_point_that_its_selection_identifies() {
     use crate::bytes::reference_fields::ReadField;
+    use crate::records::feature::datum_input::DesignDatumInput;
     use crate::records::feature::work_axes::{
         AxisReference, AxisReferenceRun, DesignWorkAxisCandidate, DesignWorkAxisConstruction,
-        DesignWorkAxisSketchPoint, DesignWorkAxisSource,
+        DesignWorkAxisSource,
     };
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};
     use cadmpeg_ir::math::Point2;
@@ -44,6 +45,14 @@ fn a_work_axis_names_the_sketch_point_that_its_selection_identifies() {
         (None, [(); 2].map(|()| PickTarget::Native { within: None })),
     ] {
         let mut scope = scope(DesignFeatureKind::WorkAxis);
+        scope.datum_inputs = named
+            .map(|record_index| DesignDatumInput {
+                record_index,
+                entity: None,
+                point_native_id: Some(point_native_id.to_owned()),
+            })
+            .into_iter()
+            .collect();
         let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
             panic!("axis payload")
         };
@@ -64,13 +73,6 @@ fn a_work_axis_names_the_sketch_point_that_its_selection_identifies() {
                 }),
                 ..Default::default()
             }],
-            sketch_points: named
-                .map(|record_index| DesignWorkAxisSketchPoint {
-                    record_index,
-                    point_native_id: point_native_id.to_owned(),
-                })
-                .into_iter()
-                .collect(),
             ..Default::default()
         });
         let mut document = Document::new([scope]);

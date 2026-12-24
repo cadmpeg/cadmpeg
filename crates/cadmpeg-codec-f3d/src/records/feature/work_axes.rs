@@ -9,16 +9,6 @@ pub(crate) type AxisReference = ReferenceFields<String, String>;
 pub(crate) struct DesignWorkAxisConstruction {
     pub(crate) scope_references: Vec<AxisReference>,
     pub(crate) candidates: Vec<DesignWorkAxisCandidate>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) sketch_points: Vec<DesignWorkAxisSketchPoint>,
-}
-
-/// The sketch point that an input selection of a `WorkAxis` names.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct DesignWorkAxisSketchPoint {
-    pub(crate) record_index: u32,
-    pub(crate) point_native_id: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -153,22 +143,4 @@ pub(crate) struct AxisEndpointReading {
     pub(crate) complete: bool,
 }
 
-impl DesignWorkAxisConstruction {
-    /// The records that the input references of every reading name in the
-    /// Design stream, in ascending order.
-    pub(crate) fn input_records(&self) -> std::collections::BTreeSet<u32> {
-        self.candidates
-            .iter()
-            .filter_map(|candidate| match candidate.source.as_ref()? {
-                DesignWorkAxisSource::PointDirection { inputs, .. }
-                | DesignWorkAxisSource::TwoPoint { inputs, .. } => Some(inputs),
-                DesignWorkAxisSource::DirectCarrier { .. } => None,
-            })
-            .flat_map(|run| &run.references)
-            .filter_map(|reference| u32::try_from(reference.local()?.0).ok())
-            .collect()
-    }
-}
-
-rewrite_native_record!(DesignWorkAxisConstruction, []; {sketch_points});
-rewrite_native_record!(DesignWorkAxisSketchPoint, []; {point_native_id});
+rewrite_native_scalar!(DesignWorkAxisConstruction);

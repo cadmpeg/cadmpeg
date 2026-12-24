@@ -468,6 +468,7 @@ pub(super) fn exact_shell_wall_slots(
             tangent_chain: frame.tangent_chain,
             rounded_corners: frame.rounded_corners,
             outside,
+            group_record_index: Some(frame.group),
             auxiliary_references: frame.auxiliary,
         },
     ))

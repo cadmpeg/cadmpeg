@@ -1022,6 +1022,7 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
         tangent_chain: false,
         rounded_corners: None,
         outside: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     let document =
@@ -1097,6 +1098,7 @@ fn unequal_decoded_wall_slots_project_without_a_symmetric_thickness() {
                 thickness_offset: 0,
             },
         ),
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     let stated = Document::new([scope])

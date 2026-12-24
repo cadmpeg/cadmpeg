@@ -626,6 +626,7 @@ pub(super) fn fixed_kind_tail_operations(
             tangent_chain: false,
             rounded_corners: None,
             outside: None,
+            group_record_index: None,
             auxiliary_references: Vec::new(),
         });
     }
@@ -657,6 +658,7 @@ pub(super) fn fixed_kind_tail_operations(
             tangent_chain: false,
             rounded_corners: None,
             outside: None,
+            group_record_index: None,
             auxiliary_references: Vec::new(),
         });
     }

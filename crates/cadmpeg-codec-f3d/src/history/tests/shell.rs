@@ -507,6 +507,7 @@ fn a_partial_shell_recipe_does_not_claim_a_wall_dispute() {
         tangent_chain: false,
         rounded_corners: None,
         outside: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     let group = group(42, &[110, 111]);
@@ -569,6 +570,7 @@ fn shell_wall_selection_binds_only_unresolved_groups() {
         tangent_chain: false,
         rounded_corners: None,
         outside: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     let mut output = topology(true);

@@ -122,27 +122,6 @@ pub(super) fn valid_work_point_construction(
         })
 }
 
-/// Whether each sketch point of a `WorkAxis` belongs to an input of the axis
-/// and to its Design stream.
-pub(super) fn valid_work_axis_sketch_points(
-    ctx: &Ctx,
-    scope: &records::feature::scope::DesignParameterScope,
-    native_stream: &str,
-) -> bool {
-    scope.work_axis_construction().is_none_or(|axis| {
-        let inputs = axis.input_records();
-        axis.sketch_points.iter().all(|named| {
-            inputs.contains(&named.record_index)
-                && design_stream(&named.point_native_id) == native_stream
-                && ctx
-                    .native
-                    .sketch_points
-                    .iter()
-                    .any(|point| point.id == named.point_native_id)
-        })
-    })
-}
-
 /// Whether the inputs of a `WorkPlane` frame are members of its reference
 /// table in table order and of the one form that its placement `refType`
 /// reads: for `refType` 2 and 3 entity selections, each registered as an input

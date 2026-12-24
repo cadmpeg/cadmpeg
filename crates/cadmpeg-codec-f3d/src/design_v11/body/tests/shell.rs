@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{face_at, group, picks, scope, state, unextended, Document};
+use super::{face_at, group, noted_with, picks, referring, scope, state, unextended, Document};
 use crate::loss::F3dLossCode;
-use crate::records::feature::direct_face::DesignShellOperation;
+use crate::records::feature::direct_face::{DesignShellOperation, DesignShellOutsideWall};
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::identity::ReferenceRun;
 use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
@@ -30,6 +30,7 @@ fn shell_removed_face_group_selection_supplies_input_witness_and_sides() {
         tangent_chain: false,
         rounded_corners: None,
         outside: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     shell_scope
@@ -101,6 +102,7 @@ fn body_shell() -> Document {
         tangent_chain: false,
         rounded_corners: None,
         outside: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     Document::new([shell_scope]).groups([group(0, 100, &[101], DesignOperandRole::BODIES_A)])
@@ -143,4 +145,134 @@ fn a_shell_with_several_removed_face_groups_leaves_its_removed_faces_unread() {
             |loss| loss.code == omitted && loss.message.contains("the removed faces (DR-3805)")
         ));
     }
+}
+
+/// A body shell with an inside and an outside wall, whose reference table holds
+/// `records`.
+fn two_wall_body_shell(records: &[u32]) -> Document {
+    let mut document = body_shell();
+    let scope = &mut document.records.design_parameter_scopes[0];
+    let DesignScopePayloadMut::Shell(Some(stored)) = scope.payload_mut() else {
+        panic!("shell scope")
+    };
+    stored.tangent_chain = true;
+    stored.outside = Some(DesignShellOutsideWall {
+        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.1).unwrap(),
+        thickness_record_index: 301,
+        thickness_offset: 0,
+    });
+    *scope = referring(scope.clone(), records);
+    document
+}
+
+#[test]
+fn a_shell_whose_table_holds_its_groups_and_walls_charges_no_assumption() {
+    let stated = two_wall_body_shell(&[100, 101, 300, 301]).stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    assert!(!stated.noted(F3dLossCode::FeatureShellTableMembersAssumed));
+    let FeatureOperation::Shell(shell) = stated.operation else {
+        panic!("expected a shell")
+    };
+    assert!(picks(&shell.removed).is_empty());
+}
+
+#[test]
+fn a_shell_names_the_table_references_outside_its_groups_and_walls() {
+    let stated = two_wall_body_shell(&[100, 101, 102, 300, 301]).stated();
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::FeatureShellTableMembersAssumed,
+        "{102}"
+    ));
+    let FeatureOperation::Shell(shell) = stated.operation else {
+        panic!("expected a shell")
+    };
+    assert!(matches!(shell.removed.picks, Picks::Named(_)));
+    assert!(picks(&shell.removed).is_empty());
+}
+
+/// `document` with the group `named` in the frame of its shell and with the
+/// groups `unclosed` that do not close.
+fn framed(mut document: Document, named: Option<u32>, unclosed: &[u32]) -> Document {
+    let scope = &mut document.records.design_parameter_scopes[0];
+    scope.unclosed_construction_operand_groups = unclosed.to_vec();
+    let DesignScopePayloadMut::Shell(Some(stored)) = scope.payload_mut() else {
+        panic!("shell scope")
+    };
+    stored.group_record_index = named;
+    document
+}
+
+#[test]
+fn a_shell_whose_frame_names_an_unclosed_group_leaves_its_removed_faces_unread() {
+    for named in [Some(102), None] {
+        for document in [
+            body_shell(),
+            two_wall_body_shell(&[102, 100, 101, 300, 301]),
+        ] {
+            let stated = framed(document, named, &[102]).stated();
+            assert!(noted_with(
+                &stated,
+                F3dLossCode::FeatureDesignOperandOmitted,
+                "the removed faces, because the construction group that can hold them does not close"
+            ));
+            let FeatureOperation::Shell(shell) = stated.operation else {
+                panic!("expected a shell")
+            };
+            assert_eq!(picks(shell.bodies.as_ref().unwrap()).len(), 1);
+            assert!(matches!(shell.removed.picks, Picks::Unread));
+        }
+    }
+}
+
+#[test]
+fn a_shell_whose_frame_names_its_body_group_stays_closed_beside_an_unclosed_group() {
+    let one_wall = {
+        let mut document = body_shell();
+        let scope = &mut document.records.design_parameter_scopes[0];
+        *scope = referring(scope.clone(), &[100, 101, 102, 300]);
+        document
+    };
+    for document in [one_wall, two_wall_body_shell(&[100, 101, 102, 300, 301])] {
+        let stated = framed(document, Some(100), &[102]).stated();
+        assert!(stated.noted(F3dLossCode::FeatureShellTableMembersAssumed));
+        assert!(!noted_with(
+            &stated,
+            F3dLossCode::FeatureDesignOperandOmitted,
+            "the removed faces"
+        ));
+        let FeatureOperation::Shell(shell) = stated.operation else {
+            panic!("expected a shell")
+        };
+        assert!(matches!(shell.removed.picks, Picks::Named(_)));
+        assert!(picks(&shell.removed).is_empty());
+    }
+}
+
+#[test]
+fn a_shell_keeps_the_removed_faces_that_it_reads_beside_an_unclosed_group() {
+    let mut document = two_wall_body_shell(&[100, 101, 102, 103, 104, 300, 301]).groups([group(
+        2,
+        102,
+        &[103],
+        DesignOperandRole::ROLE_0X10,
+    )]);
+    document.records.design_parameter_scopes[0].unclosed_construction_operand_groups = vec![104];
+    let stated = document.stated();
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::FeatureShellTableMembersAssumed,
+        "{104}"
+    ));
+    let FeatureOperation::Shell(shell) = stated.operation else {
+        panic!("expected a shell")
+    };
+    let Picks::Rule {
+        resolved: Some(removed),
+        ..
+    } = &shell.removed.picks
+    else {
+        panic!("expected the stored set")
+    };
+    assert_eq!(removed.as_slice().len(), 1);
 }
