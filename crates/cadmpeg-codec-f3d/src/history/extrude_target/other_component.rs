@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 use super::{changed_faces, crosses_travel, exact_plane, profile_frame, sole, transitions};
@@ -23,7 +22,6 @@ use crate::history::recipe_index::RecipeTopologyCache;
 use crate::history_records::states::unique_history_state;
 use crate::history_records::{AsmDeltaState, AsmHistoricalPlane, AsmHistory};
 use crate::ids::{document_prefix, native_stream};
-use crate::loss::F3dLossCode;
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
@@ -59,11 +57,10 @@ pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     operands: &mut [DesignFaceOperand],
     inputs: &Inputs<'_>,
-) -> Result<(LimitFaces, Vec<LossNote>), CodecError> {
+) -> Result<LimitFaces, CodecError> {
     let mut found = Vec::new();
-    let mut losses = Vec::new();
     if inputs.places.is_empty() {
-        return Ok((found, losses));
+        return Ok(found);
     }
     let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines).positions;
     for extrusion in extrusions {
@@ -89,13 +86,7 @@ pub(crate) fn bind(
             })) else {
                 continue;
             };
-            let face = inputs.face(
-                extrusion,
-                (group, places, *offset),
-                operand,
-                &ordinals,
-                &mut losses,
-            )?;
+            let face = inputs.face(extrusion, (group, places, *offset), operand, &ordinals)?;
             if let Some(face) = face {
                 operand.resolved_face_slots.clear();
                 operand.resolved_active_face = None;
@@ -103,7 +94,7 @@ pub(crate) fn bind(
             }
         }
     }
-    Ok((found, losses))
+    Ok(found)
 }
 
 /// State `faces` on their scopes.
@@ -125,7 +116,6 @@ impl Inputs<'_> {
         (group, places, offset): (&DesignConstructionOperandGroup, &LimitPlaces, f64),
         operand: &DesignFaceOperand,
         ordinals: &Ordinals<'_>,
-        losses: &mut Vec<LossNote>,
     ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
         if operand
             .recipe_references
@@ -186,12 +176,6 @@ impl Inputs<'_> {
         let Some(sample) = sample else {
             return Ok(None);
         };
-        if confirmed.is_none() {
-            losses.push(F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
-                "Extrude termination {} selects face {} of state {state_id} of BREP stream {brep_source} by the names of the first prefix operand of its recipe; the face lies in another component, and no stored cap confirms it alone.",
-                operand.id, sample.face
-            )));
-        }
         Ok(Some(DesignExtrudeLimitFace {
             group_record_index: group.record_index,
             record_index: operand.record_index(),
@@ -200,6 +184,7 @@ impl Inputs<'_> {
             brep_source: brep_source.to_owned(),
             state_id,
             face: crate::history::input_states::face(sample),
+            by_own_name: confirmed.is_none(),
         }))
     }
 

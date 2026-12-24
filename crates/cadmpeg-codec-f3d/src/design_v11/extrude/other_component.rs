@@ -11,6 +11,7 @@ use cadmpeg_ir::units::UnitVector3;
 use super::super::body::Source;
 use super::super::read::{LimitReach, Read};
 use super::Group;
+use crate::loss::F3dLossCode;
 
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
 const POSE_ROTATION: f64 = 1.0e-9;
@@ -47,6 +48,15 @@ pub(super) fn state(
         return;
     };
     target.picks = Picks::Named(members);
+    if limit.by_own_name {
+        source.assume(
+            F3dLossCode::FeatureFaceRecipeOwnNameAssumed,
+            format_args!(
+                "a side of the extent ends at face {} of state {} of BREP stream {} by the names of the first prefix operand of its recipe; the face lies in another component, and no stored cap confirms it alone",
+                limit.face.slot, limit.state_id, limit.brep_source
+            ),
+        );
+    }
     let Some(picked) = limit.target.placement_in(&limit.own) else {
         return;
     };

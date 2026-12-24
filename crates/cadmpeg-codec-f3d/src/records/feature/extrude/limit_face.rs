@@ -58,4 +58,8 @@ pub(crate) struct DesignExtrudeLimitFace {
     pub(crate) state_id: i64,
     /// The face in that state, in the frame of its component.
     pub(crate) face: DesignInputEntity,
+    /// Whether the face is selected by the names of its recipe, and no end cap
+    /// of the Extrude confirms it alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) by_own_name: bool,
 }
