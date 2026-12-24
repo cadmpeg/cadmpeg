@@ -1822,8 +1822,8 @@ pub(crate) use partitions::{
     intersection_ring_partition, intersection_swept_support_partition, older_body_entry,
     role_partition, role_partition_with_identifier, solid_regions_with_void_shell_partition,
     solid_with_cavity_partition, sphere_partition, spun_partition, swept_ring_partition,
-    two_solid_regions_partition, uncarried_ring_partition, uncarried_swept_ring_partition,
-    wire_members_partition,
+    two_solid_regions_partition, two_sphere_bodies_partition, uncarried_ring_partition,
+    uncarried_swept_ring_partition, wire_members_partition,
 };
 use partitions::{integer, node, partition_header, pointer, pointers, real, vector};
 

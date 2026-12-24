@@ -2384,10 +2384,13 @@ not. Each stream has its own transmit header and node-index space.
 A partition with the path `PARASOLID/CNSTRCT<n>.P_B` has the same envelope and
 node grammar and holds construction bodies (§12.1) apart from the design
 bodies. A document can store it without a primary partition. The decoder
-transfers its bodies as construction bodies. It charges `body.construction` for
-each body with the construction role, and one time for a partition that holds a
-body without that role. These bodies do not enter the count of design bodies
-that §12.2 uses.
+transfers its bodies as construction bodies. It charges `body.construction` one
+time for each body of such a partition, with or without the construction role.
+The note names the node of the body and the position of the partition stream in
+the compound directory, because each partition has its own node-index space. The
+body identity holds that position in the upper 32 bits of its key and the node
+in the lower 32 bits. These bodies do not enter the count of design bodies that
+§12.2 uses.
 
 Other `.P_B` streams of the storage are partitions of another role:
 `SKETCH.P_B` holds sketch geometry, and `STREAM<n>FLAT<m>.P_B` holds a flat

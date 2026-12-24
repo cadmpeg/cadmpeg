@@ -489,7 +489,7 @@ impl Partitions {
                 cadmpeg_core::decode::u64_from_index(candidate.geometry.entity_count()),
                 "admit Solid Edge partition entities",
             )?;
-            let bodies = candidate
+            let bodies: Vec<_> = candidate
                 .geometry
                 .bodies
                 .iter()
@@ -503,11 +503,14 @@ impl Partitions {
                 |_| Ok(Ok::<_, CodecError>(())),
             )??;
             let (design, construction) = brep::body_roles(&records, displays);
-            if !primary && design > 0 {
-                partition_losses.push(SolidEdgeLossCode::BodyConstruction.note(
-                    "a construction partition holds a body without the construction role; each \
-                     of its bodies is a construction body, not design geometry",
-                ));
+            if !primary {
+                brep::construction_partition_losses(
+                    &records,
+                    stream,
+                    displays,
+                    &bodies,
+                    &mut partition_losses,
+                );
             }
             Ok::<_, CodecError>(Admitted {
                 keys: brep::body_keys(&records, stream),
