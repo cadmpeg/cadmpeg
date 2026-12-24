@@ -59,7 +59,7 @@ impl NurbsCurve {
         &mut self,
         scale: crate::scalar::PositiveReal,
     ) -> Result<(), NurbsError> {
-        match &mut self.poles {
+        match &mut std::sync::Arc::make_mut(&mut self.inner).poles {
             NurbsPoles3::Polynomial { points } => scale_points(points.iter_mut(), scale),
             NurbsPoles3::Rational { points } => {
                 scale_points(points.iter_mut().map(|pole| &mut pole.point), scale)
@@ -73,7 +73,7 @@ impl NurbsSurface {
         &mut self,
         scale: crate::scalar::PositiveReal,
     ) -> Result<(), NurbsError> {
-        match &mut self.poles {
+        match &mut std::sync::Arc::make_mut(&mut self.inner).poles {
             NurbsPoleGrid::Polynomial { rows } => scale_points(rows.iter_mut().flatten(), scale),
             NurbsPoleGrid::Rational { rows } => {
                 scale_points(rows.iter_mut().flatten().map(|pole| &mut pole.point), scale)

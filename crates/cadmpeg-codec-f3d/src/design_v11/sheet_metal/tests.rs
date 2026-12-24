@@ -24,6 +24,7 @@ use cadmpeg_ir::Exactness;
 mod bend;
 mod bend_radius;
 mod contour;
+mod convert;
 mod fold;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
