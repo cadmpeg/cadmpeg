@@ -399,6 +399,7 @@ fn a_chained_pose_is_placed_below_the_operation_pose_of_its_owner() {
             path_record_indices: vec![9222],
             path_ordinal: None,
             table_version: Some(1),
+            overruled: false,
         },
     )]);
     let mut ir = placed_reference_edit(with_owned(Vec::new(), Vec::new()), 10.0, |_, _| {}).0;

@@ -2,6 +2,7 @@
 //! A design parameter's value in a configuration (§5.11, §5.12, §5.13), and
 //! the references its expression reads.
 
+use super::expressions::measures;
 use super::records::DesignRecords;
 use crate::design::configuration::{
     DesignConfiguration, ParameterCaches, ParameterOverride, Stated,
@@ -44,6 +45,10 @@ pub(super) fn boolean_in<'a>(
     let Expression::Neutral(Neutral(root)) = expression else {
         return None;
     };
+    // The cache of a measure is that of the base.
+    if !measures(root).is_empty() {
+        return None;
+    }
     let value = evaluate(root, &mut |reference| match &reference.target {
         RefTarget::Parameter(target) if reference.through.is_none() => {
             let kind = index.parameters.get(target.as_str())?.kind.as_ref()?;

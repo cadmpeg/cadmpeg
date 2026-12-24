@@ -333,15 +333,13 @@ fn a_full_turn_spreads_the_count_of_a_circular_pattern_over_the_turn() {
             assert!(reference_unread(&layout.axis));
             assert_eq!(
                 layout.angular.spacing,
-                Spacing::Fit {
-                    count: Some(Dimension::Parameter(parameter("D1")))
+                Spacing::Span {
+                    count: Some(Dimension::Parameter(parameter("D1"))),
+                    span: Some(Dimension::Parameter(parameter("D3"))),
                 }
             );
             assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
-            let options = pattern.native_options.iter().collect::<Vec<_>>();
-            assert!(matches!(options.as_slice(),
-                [(name, NativeOption::Angle(Dimension::Parameter(angle)))]
-                    if name.as_str() == "sldprt:D3" && *angle == parameter("D3")));
+            assert!(pattern.native_options.is_empty());
         },
     );
 }
@@ -401,6 +399,32 @@ fn an_angle_that_is_no_full_turn_keeps_the_spacing_and_its_dimensions_native() {
             );
         },
     );
+}
+
+/// The second direction of a circular pattern turns against the first.
+#[test]
+fn a_circular_pattern_of_two_directions_has_a_reverse_arm() {
+    let first = [("D1", "2"), ("D2", "15deg")];
+    for (second, arms) in [(vec![("D4", "3"), ("D5", "20deg")], true), (vec![], false)] {
+        let dimensions = [&first[..], &second].concat();
+        pattern(
+            "moCirPattern_c",
+            &dimensions,
+            Stored::default(),
+            |pattern, _, id| {
+                let PatternLayout::Circular(layout) = &pattern.layout else {
+                    panic!("the layout is circular");
+                };
+                let arm = |number: &str, step: &str| Spacing::Pitch {
+                    count: Some(Dimension::Parameter(id(number))),
+                    pitch: Some(Dimension::Parameter(id(step))),
+                };
+                assert_eq!(layout.angular.spacing, arm("D1", "D2"));
+                let reverse = arms.then(|| RunSides::Reverse(Box::new(arm("D4", "D5"))));
+                assert_eq!(layout.angular.sides, reverse);
+            },
+        );
+    }
 }
 
 #[test]
@@ -652,11 +676,12 @@ fn the_count_of_a_pattern_is_an_integer_parameter() {
     let PatternLayout::Circular(layout) = &pattern.layout else {
         panic!("the layout is circular");
     };
-    let Spacing::Fit {
+    let Spacing::Span {
         count: Some(Dimension::Parameter(count)),
+        ..
     } = &layout.angular.spacing
     else {
-        panic!("the count fits the turn");
+        panic!("the count divides the turn");
     };
     let parameter = ir
         .design

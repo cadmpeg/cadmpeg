@@ -56,6 +56,9 @@ pub(super) struct Out {
     /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
+    /// The body splits taken to keep every piece.
+    split_pieces: Vec<FeatureId>,
+    body_deletions: Vec<FeatureId>,
     /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
     /// The chamfers whose two distances come from the record order.
@@ -272,10 +275,29 @@ impl Out {
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
+        if !self.split_pieces.is_empty() {
+            let features = self.split_pieces.iter();
+            notes.push(SldprtLossCode::DesignSplitPiecesAssumed.note(format!(
+                "no field that states whether a body split consumes a piece is known; {} body \
+                 splits are taken to keep every piece: {}",
+                self.split_pieces.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
                 "Sweep guide curves, orientation, twist, thin-wall and cap settings remain in native records: {}",
                 listed(self.sweep_options.iter().map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.body_deletions.is_empty() {
+            let features = self.body_deletions.iter();
+            notes.push(SldprtLossCode::DesignBodyRetentionAssumed.note(format!(
+                "{} body deletions store no compact mode field, and no other field that states \
+                 whether they delete or keep their selected bodies is known; they are taken to \
+                 delete them: {}",
+                self.body_deletions.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
         if !self.sweep_merges.is_empty() {

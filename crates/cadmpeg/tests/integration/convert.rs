@@ -411,6 +411,67 @@ fn curveless_faces_keep_their_source_vertices_as_points() {
     }
 }
 
+/// The formats below have no offset curve. An edge on the offset of a spline
+/// reaches them as the solved spline of the offset, and its body stays whole.
+#[cfg(all(
+    feature = "f3d",
+    feature = "sldprt",
+    feature = "step",
+    feature = "usd",
+    feature = "xt"
+))]
+#[test]
+fn an_edge_on_the_offset_of_a_spline_keeps_its_body_in_every_format() {
+    let sheet = include_str!("../../../cadmpeg-codec-step/tests/fixtures/ap214_sheet.p21");
+    let offset = "#16=OFFSET_CURVE_3D('',#70,-2.,.F.,#9);
+#70=B_SPLINE_CURVE_WITH_KNOTS('',3,(#71,#72,#73,#74,#75),.UNSPECIFIED.,.F.,.F.,(4,1,4),(0.,0.5,1.),.UNSPECIFIED.);
+#71=CARTESIAN_POINT('',(0.,2.,0.));
+#72=CARTESIAN_POINT('',(3.,2.,0.));
+#73=CARTESIAN_POINT('',(5.,3.,0.));
+#74=CARTESIAN_POINT('',(7.,2.,0.));
+#75=CARTESIAN_POINT('',(10.,2.,0.));
+";
+    let trim =
+        "#57=TRIMMED_CURVE('',#16,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.)),.T.,.PARAMETER.);
+";
+    let sheet = sheet
+        .replace("#16=LINE('',#3,#13);\n", offset)
+        .replace("#56=PCURVE('',#28,#55);\n", "");
+    let edge_curve = "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);\n";
+    let dir = tempdir().unwrap();
+    let count =
+        |ir: &serde_json::Value, arena: &str| ir["geometry"][arena].as_array().unwrap().len();
+    for (name, source) in [
+        (
+            "offset",
+            sheet
+                .replace(edge_curve, "")
+                .replace("#6,#7,#57,", "#6,#7,#16,"),
+        ),
+        ("trimmed", sheet.replace(edge_curve, trim)),
+    ] {
+        let input = dir.path().join(format!("{name}.step"));
+        fs::write(&input, source).unwrap();
+        for extension in ["x_b", "sldprt", "f3d", "usda"] {
+            let output = dir.path().join(format!("{name}.{extension}"));
+            let read = dir.path().join(format!("{name}.{extension}.cadir.json"));
+            for (command, from, to) in [("convert", &input, &output), ("dump", &output, &read)] {
+                cadmpeg()
+                    .arg(command)
+                    .arg(from)
+                    .arg("-o")
+                    .arg(to)
+                    .assert()
+                    .success();
+            }
+            let read: serde_json::Value = read_json(read);
+            assert_eq!(count(&read, "bodies"), 1, "{name} to {extension}");
+            assert_eq!(count(&read, "faces"), 1, "{name} to {extension}");
+            assert_eq!(count(&read, "edges"), 3, "{name} to {extension}");
+        }
+    }
+}
+
 #[cfg(all(feature = "f3d", feature = "step"))]
 #[test]
 fn pcurves_recover_edges_even_when_the_face_cannot_be_written() {

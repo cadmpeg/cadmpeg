@@ -20,7 +20,9 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 
 use super::source::{self, Graph};
-use crate::design::cell_content::formula::{self, Kind, Path, Python, Reference, Scope, Value};
+use crate::design::cell_content::formula::{
+    self, Kind, Path, Python, Reference, Scope, Unparsed, Value,
+};
 use crate::design::neutral::{self, stored_unit, Assigned, Operand, Operands};
 use crate::design::v11::parameters::{property_kind, property_python, property_quantity};
 use crate::loss::FreecadLossCode;
@@ -482,8 +484,18 @@ impl<'a> Parameters<'a> {
     }
 
     fn charge_unresolved(&mut self, object: &'a ObjectRecord, path: &str, text: &str) {
-        let Ok(node) = formula::parse(text) else {
-            return;
+        let node = match formula::parse(text) {
+            Ok(node) => node,
+            Err(Unparsed::Syntax) => return,
+            Err(Unparsed::Limit) => {
+                self.losses
+                    .push(FreecadLossCode::ParameterDependencyDropped.note(format!(
+                        "FCStd CAM value {}.{path} has a formula larger than the reader parses; \
+                         its dependencies are not stated",
+                        object.name()
+                    )));
+                return;
+            }
         };
         let dropped = node
             .references()

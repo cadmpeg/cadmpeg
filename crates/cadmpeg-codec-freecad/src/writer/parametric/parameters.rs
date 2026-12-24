@@ -627,18 +627,19 @@ mod tests {
         let codes = losses.iter().map(|loss| loss.code.local_code());
         assert_eq!(codes.collect::<Vec<_>>(), ["dependency.cycle-broken"]);
         records[2].value = None;
+        let parameters = Parameters::lower(records, scope, &mut Vec::new()).unwrap();
+        assert!(parameters.holds_stored_value(&records[1].id));
+        assert_eq!(parameters.length(&first).unwrap().mm, 2.0);
+        for record in records.iter_mut() {
+            record.value = None;
+        }
         let mut losses = Vec::new();
         let parameters = Parameters::lower(records, scope, &mut losses).unwrap();
         let refused = parameters.length(&first).unwrap_err().to_string();
         assert!(refused.contains("cyclic reference"), "{refused}");
-        assert!(!parameters.holds(&records[2].id));
-        assert!(parameters.holds_stored_value(&records[0].id));
-        assert!(!parameters.holds_stored_value(&records[1].id));
+        assert!(records.iter().all(|record| !parameters.holds(&record.id)));
         let codes = losses.iter().map(|loss| loss.code.local_code());
-        assert_eq!(
-            codes.collect::<Vec<_>>(),
-            ["parameter.flattened", "parameter.flattened"]
-        );
+        assert_eq!(codes.collect::<Vec<_>>(), ["parameter.flattened"]);
         records.remove(0);
         assert!(matches!(
             Parameters::lower(records, scope, &mut Vec::new()),

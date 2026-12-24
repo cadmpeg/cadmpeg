@@ -724,13 +724,7 @@ pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut
             }
             Expression::Source { tokens, .. } => {
                 check_tokens(entity, tokens, findings);
-                tokens
-                    .iter()
-                    .filter_map(|token| match token {
-                        ExpressionToken::Reference(reference) => Some(reference),
-                        ExpressionToken::Text(_) => None,
-                    })
-                    .collect()
+                expression.references()
             }
         };
         for reference in refs {
@@ -816,7 +810,7 @@ fn check_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
             .into_iter()
             .filter_map(|reference| match &reference.target {
                 RefTarget::Parameter(target) => Some(target.as_str()),
-                _ => None,
+                RefTarget::External { .. } => None,
             });
         (id, parameters)
     });

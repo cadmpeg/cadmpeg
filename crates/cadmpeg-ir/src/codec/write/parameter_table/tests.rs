@@ -94,6 +94,20 @@ fn one_member_of_a_cycle_takes_its_value_and_a_reader_of_the_cycle_does_not() {
 }
 
 #[test]
+fn a_cycle_is_closed_at_its_first_parameter_with_a_stored_value() {
+    let list = [
+        parameter(0, &[1]),
+        parameter(1, &[2]),
+        parameter(2, &[0]),
+        parameter(3, &[0]),
+    ];
+    let (rows, omitted, broken) = table(&list, &[1, 2]);
+    assert_eq!(rows, [(1, false), (0, true), (2, true), (3, true)]);
+    assert!(omitted.is_empty());
+    assert_eq!(broken, [1]);
+}
+
+#[test]
 fn a_parameter_without_a_form_closes_no_cycle() {
     let list = [parameter(0, &[1]), parameter(1, &[0])];
     let list = list

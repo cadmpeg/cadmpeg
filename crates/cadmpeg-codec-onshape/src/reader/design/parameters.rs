@@ -404,7 +404,7 @@ fn neutral<'a>(
         &expected.kind(),
         &|reference| match &reference.target {
             RefTarget::Parameter(id) => kinds.get(id),
-            _ => None,
+            RefTarget::External { .. } => None,
         },
     )
     .then_some(tree)

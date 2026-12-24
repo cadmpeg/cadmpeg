@@ -39,7 +39,7 @@ pub(super) fn resolve(
             match &found.definition.operation {
                 FeatureOperation::Stored {
                     bodies: Some(bodies),
-                    origin: StoredOrigin::Base {},
+                    origin: StoredOrigin::Base {} | StoredOrigin::Linked(_),
                     ..
                 } => Some(bodies.clone()),
                 _ => None,
@@ -139,7 +139,7 @@ pub(super) fn resolve(
                 losses,
             ) {
                 marks.push(super::exactness::Mark {
-                    feature: feature.clone(),
+                    owner: super::exactness::MarkOwner::Feature(feature.clone()),
                     field: format!("value.face.picks.value.{position}.resolved"),
                     exactness: cadmpeg_ir::Exactness::Inferred,
                 });

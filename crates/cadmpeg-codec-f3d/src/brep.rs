@@ -181,20 +181,11 @@ fn model_graph(
     Ok(brep)
 }
 
-/// Decode a framed active slice into the IR B-rep graph.
+/// Decode a framed active slice into the IR B-rep graph, with `workers` threads
+/// for its NURBS carriers.
 ///
 /// `stream` names the source ZIP entry for provenance. Ids are minted as
 /// `<format>:brep:entity#<record-index>`, unique across the `RecordTable`.
-pub(crate) fn decode(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
-    bytes: &[u8],
-    stream: &str,
-    format: IdFormat,
-) -> Result<Brep, cadmpeg_core::CodecError> {
-    decode_with_workers(ctx, records, bytes, stream, format, 1)
-}
-
 pub(crate) fn decode_with_workers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[Record],
@@ -675,17 +666,19 @@ fn persistent_subentity_tags(
             };
             design_references.push(*value);
         }
-        if matches!(version, GenericTagVersion::V3) {
-            if !matches!(
-                rest.get(reference_end),
-                Some(Some(AttributeValue::Integer(0)))
-            ) {
+        let discriminator = if matches!(version, GenericTagVersion::V3) {
+            let Some(Some(AttributeValue::Integer(word))) = rest.get(reference_end) else {
                 return Ok(Vec::new());
-            }
+            };
+            let Ok(word) = u32::try_from(*word) else {
+                return Ok(Vec::new());
+            };
             position = reference_end + 1;
+            word
         } else {
             position = reference_end;
-        }
+            0
+        };
         let ordinal = u32::try_from(ordinal).map_err(|_| {
             CodecError::Malformed("F3D persistent subentity ordinal overflows".into())
         })?;
@@ -698,6 +691,7 @@ fn persistent_subentity_tags(
             selector: *selector,
             token,
             token_integer,
+            discriminator,
             design_references,
             ordinal,
         };

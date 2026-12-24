@@ -7,6 +7,7 @@ use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::ids::{AppearanceId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::topology::Color;
+use cadmpeg_test_support::appearance::shown_color;
 
 use super::{
     bind, NamedOccurrences, OccurrenceAppearance, OccurrenceAppearances, OwnAppearance, Unstated,
@@ -120,7 +121,7 @@ fn bind_in_every_instance(own: Option<OwnAppearance>, unclear: usize) {
     assert_eq!(binding.appearance, red.id);
     assert_eq!(binding.source_entity_id.as_deref(), Some("0_985"));
     assert_eq!(binding.channels, channels);
-    assert_eq!(ir.geometry.bodies[0].color, red.base_color);
+    assert_eq!(shown_color(&ir, &ir.geometry.bodies[0].id), red.base_color);
 }
 
 /// A nearer record can name an occurrence without a native record, so the
@@ -275,7 +276,7 @@ fn an_appearance_of_the_root_component_applies_without_occurrences() {
     let body = ir.geometry.bodies[0].id.clone();
     assert_eq!(binding.target, AppearanceTarget::Body(body).into());
     assert_eq!(binding.precedence, None);
-    assert_eq!(ir.geometry.bodies[0].color, red.base_color);
+    assert_eq!(shown_color(&ir, &ir.geometry.bodies[0].id), red.base_color);
 }
 
 /// The occurrences of a design can be records of another Design stream than the

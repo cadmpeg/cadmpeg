@@ -13,6 +13,7 @@ use cadmpeg_ir::document::Design;
 use super::{Patcher, Unwritable};
 use crate::design_v11::parameters::LITERAL_UNITS;
 use crate::history::literals::{dimension_display, parse_parameter_literal};
+use crate::history::parameters::expression_identifier_tokens;
 
 /// The text of an edited expression, before the value it has is known.
 #[derive(Debug, Clone)]
@@ -53,6 +54,14 @@ impl Patcher<'_> {
                 tokens,
                 unplaced,
             } => {
+                // A text that is one reference states it as unplaced.
+                if let ([ExpressionToken::Text(name)], [reference]) =
+                    (tokens.as_slice(), unplaced.as_slice())
+                {
+                    if is_one_name(name) {
+                        return spell(reference).map(Text::Source);
+                    }
+                }
                 if tokens.is_empty() || !unplaced.is_empty() {
                     return Err("it is source text that is not read, or not read whole".into());
                 }
@@ -111,6 +120,13 @@ impl Patcher<'_> {
         };
         Ok(format!("\"{}\"", name.replace('"', "\"\"")))
     }
+}
+
+/// Whether the source text `text` is one name.
+fn is_one_name(text: &str) -> bool {
+    expression_identifier_tokens(text).is_some_and(|tokens| {
+        matches!(tokens.as_slice(), [name] if !name.is_syntax() && name.raw() == text.trim())
+    })
 }
 
 /// The name of the feature that owns `parameter`.

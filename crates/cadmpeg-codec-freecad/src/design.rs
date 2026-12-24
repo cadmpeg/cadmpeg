@@ -75,7 +75,6 @@ mod operand;
 mod operation;
 mod pattern;
 mod pipe;
-mod placed;
 mod primitive;
 pub(crate) mod primitive_placement;
 pub(crate) mod resolve;
@@ -129,7 +128,15 @@ pub(crate) struct Transfer {
     pub(crate) features: Vec<ReadFeature>,
     /// The losses of the features, the sketch elements, and the sketch
     /// constraints that are kept native, in that order.
-    pub(crate) native_losses: Vec<LossNote>,
+    pub(crate) native_losses: Vec<NativeLoss>,
+}
+
+/// The loss of a record kept native.
+pub(crate) struct NativeLoss {
+    /// The feature whose native kind the loss is for, where nothing else
+    /// than that kind causes it.
+    pub(crate) feature: Option<FeatureId>,
+    pub(crate) note: LossNote,
 }
 
 pub(crate) fn transfer(
@@ -438,10 +445,24 @@ pub(crate) fn transfer(
     };
     let mut native_losses = features
         .iter()
-        .filter_map(|feature| feature.native_loss(in_cycle.contains(&feature.object)))
+        .filter_map(|feature| {
+            let cyclic = in_cycle.contains(&feature.object);
+            Some(NativeLoss {
+                feature: (!cyclic).then(|| feature.id.clone()),
+                note: feature.native_loss(cyclic)?,
+            })
+        })
         .collect::<Vec<_>>();
-    native_losses.extend(sketch_losses.entities);
-    native_losses.extend(sketch_losses.constraints);
+    native_losses.extend(
+        sketch_losses
+            .entities
+            .into_iter()
+            .chain(sketch_losses.constraints)
+            .map(|note| NativeLoss {
+                feature: None,
+                note,
+            }),
+    );
     Ok(Transfer {
         in_cycle,
         losses,

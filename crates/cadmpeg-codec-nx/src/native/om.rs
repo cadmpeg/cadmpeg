@@ -5011,9 +5011,9 @@ fn evaluate_expression_graphs(expressions: &mut [ParameterFormula]) {
     let mut formulas = Vec::with_capacity(expressions.len());
     for (index, expression) in expressions.iter().enumerate() {
         let value = expression.value.filter(|_| own(index));
-        let formula = Some(expression.expression.as_str())
-            .filter(|_| value.is_none() && own(index))
-            .and_then(crate::formula::arithmetic)
+        let formula = (value.is_none() && own(index))
+            .then(|| crate::formula::arithmetic(&expression.expression))
+            .flatten()
             .filter(|formula| {
                 let names = formula.references();
                 names

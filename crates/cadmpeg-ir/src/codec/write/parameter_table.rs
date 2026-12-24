@@ -70,13 +70,14 @@ impl<T, R> ParameterTable<'_, T, R> {
 /// none. `content` gives the content with that form; the table it takes holds
 /// the listed parameters that the expression reads. `value` gives the content
 /// by the stored value, for a parameter whose expression has no form, reads
-/// one that is left out, or closes a cycle of references. A parameter without
-/// a form reads nothing in the target, so it closes no cycle.
+/// one that is left out, or closes a cycle of references. A cycle is closed at
+/// its first parameter that `value` gives a content, else at its first. A
+/// parameter without a form reads nothing in the target, so it closes no cycle.
 pub fn parameter_table<'a, F, T, R>(
     parameters: &[(&'a ParameterId, Option<&'a Expression>)],
     mut form: impl FnMut(usize, Option<&'a Expression>) -> Result<F, R>,
     mut content: impl FnMut(usize, F, &ParameterTable<'a, T, R>) -> Result<T, R>,
-    mut value: impl FnMut(usize, &NoExpression<R>) -> Option<T>,
+    value: impl Fn(usize, &NoExpression<R>) -> Option<T>,
 ) -> ParameterTable<'a, T, R> {
     let positions = parameters
         .iter()
@@ -104,7 +105,10 @@ pub fn parameter_table<'a, F, T, R>(
     let closing = closing_edges(
         parameters.len(),
         |position| reads[position].iter().copied(),
-        |position| position,
+        |position| {
+            let content = value(position, &NoExpression::ClosesCycle);
+            (content.is_none(), position)
+        },
     )
     .into_iter()
     .map(|(position, _)| position)

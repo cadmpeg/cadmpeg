@@ -152,24 +152,14 @@ fn literal_exponent<R>(node: &Node<R>) -> Option<f64> {
 }
 
 fn power(base: f64, exponent: f64) -> Result<f64, EvalError> {
-    if exponent.fract() == 0.0 {
-        if let Some(whole) = truncate_f64_to_i32(exponent) {
-            if base == 0.0 && whole < 0 {
-                return Err(EvalError::Domain("division by zero"));
-            }
-            return Ok(base.powi(whole));
-        }
-    }
-    if base > 0.0 {
-        Ok((exponent * base.portable_ln()).portable_exp())
-    } else if base == 0.0 && exponent > 0.0 {
-        Ok(0.0)
-    } else if base == 0.0 {
+    if base == 0.0 && exponent < 0.0 {
         Err(EvalError::Domain("division by zero"))
-    } else {
+    } else if base < 0.0 && exponent.fract() != 0.0 {
         Err(EvalError::Domain(
             "a negative base takes only a whole exponent",
         ))
+    } else {
+        Ok(base.portable_powf(exponent))
     }
 }
 
@@ -732,9 +722,8 @@ fn binary_type<R>(op: Pair, left: Type, right: Type, right_node: &Node<R>) -> Re
             let equality = matches!(op, BinaryOp::Equal | BinaryOp::NotEqual);
             match (left, right) {
                 (Type::Text, Type::Text | Type::Unknown)
-                | (Type::Unknown, Type::Text)
                 | (Type::Boolean, Type::Boolean | Type::Unknown)
-                | (Type::Unknown, Type::Boolean)
+                | (Type::Unknown, Type::Text | Type::Boolean)
                     if equality => {}
                 (Type::Text, _) | (_, Type::Text) => {
                     return Err("text compares only with text, by == and !=".into());

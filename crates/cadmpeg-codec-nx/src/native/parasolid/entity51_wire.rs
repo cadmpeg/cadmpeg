@@ -119,7 +119,7 @@ mod tests {
             wire["flags"] = count.into();
             wire["trailing_references"] = (0..count).map(serde_json::Value::from).collect();
             let decoded = json::from_value::<ParasolidEntity51Record>(wire);
-            if matches!(count, 1 | 32) {
+            if count <= 32 {
                 assert_eq!(
                     decoded.unwrap().trailing_references.values().len(),
                     cadmpeg_core::decode::index_from_u32(count)

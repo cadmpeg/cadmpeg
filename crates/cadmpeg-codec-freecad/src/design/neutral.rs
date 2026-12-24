@@ -179,21 +179,27 @@ impl<R: Clone + PartialEq> Operands<R> {
 impl Assigned<'_> {
     /// The neutral text of the value that `FreeCAD` gives the property where its
     /// formula gives `neutral` of kind `kind`. `FreeCAD` takes a plain number in
-    /// the property's unit, rounds a number to an integer, reads a number other
-    /// than 0 as true, and takes a number as an index of an enumeration. `whole`
-    /// states that each operand is an integer.
+    /// the property's unit, rounds a number to an integer, reads a number that
+    /// it rounds to an integer other than 0 as true, and takes a number as an
+    /// index of an enumeration. `whole` states that each operand is an integer.
     fn fit(&self, neutral: String, kind: Kind, whole: bool) -> Option<String> {
         const REAL: Kind = Kind::Quantity(Quantity::REAL);
+        let rounded = || {
+            if whole && neutral == "$0" {
+                neutral.clone()
+            } else {
+                format!("round({neutral})")
+            }
+        };
         match (self.kind, kind) {
             (ValueKind::Quantity(to), Kind::Quantity(from)) if *to == from => Some(neutral),
             (ValueKind::Quantity(_), REAL) => Some(format!("({neutral}) * {}", one(&self.unit))),
             (ValueKind::Quantity(Quantity::REAL), Kind::Quantity(from)) => {
                 Some(format!("({neutral}) / {}", one(&stored_unit(from))))
             }
-            (ValueKind::Integer, REAL) if whole && neutral == "$0" => Some(neutral),
-            (ValueKind::Integer, REAL) => Some(format!("round({neutral})")),
+            (ValueKind::Integer, REAL) => Some(rounded()),
             (ValueKind::Boolean, Kind::Boolean) | (ValueKind::Text, Kind::Text) => Some(neutral),
-            (ValueKind::Boolean, REAL) => Some(format!("({neutral}) != 0")),
+            (ValueKind::Boolean, REAL) => Some(format!("{} != 0", rounded())),
             (ValueKind::Text, REAL) => {
                 let (last, rest) = self.options.split_last()?;
                 let quoted = |option: &str| {

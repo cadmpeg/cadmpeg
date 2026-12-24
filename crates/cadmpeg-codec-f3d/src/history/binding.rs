@@ -13,7 +13,7 @@ use cadmpeg_asm::history::DeltaStateView;
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token, TokenSlice};
 use cadmpeg_core::decode::{work_units, WorkBudget};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::time::Duration;
 
@@ -1350,10 +1350,7 @@ fn finalize_part(anchor: SlotId, unit: &MarkSet<SlotId>, live: &Live<'_>) -> Bui
     slots.sort_unstable();
     let mut attribs = SmallList::Empty;
     for &id in &slots {
-        if live
-            .table_get(id)
-            .is_some_and(|record| record.is_attribute())
-        {
+        if live.table_get(id).is_some_and(Record::is_attribute) {
             attribs.push_unchecked(id);
         }
     }
@@ -1580,7 +1577,7 @@ fn split_face_unit(
     context.dedup();
     let mut context_attribs = SmallList::Empty;
     for &id in &context {
-        if live.table_get(id).is_some_and(|r| r.is_attribute()) {
+        if live.table_get(id).is_some_and(Record::is_attribute) {
             context_attribs.push_unchecked(id);
         }
     }
@@ -1746,7 +1743,7 @@ fn close_carriers(
     }
 }
 
-/// `emit_attributes` follows `ref_at(0)` and `attribute_next`, then scans
+/// The ASM decode follows `ref_at(0)` and `attribute_next`, then scans
 /// attributes whose owner chain reaches an emitted entity. The owner index
 /// reverses it.
 fn close_attributes(
@@ -2037,36 +2034,13 @@ fn container_rows_precollected(
     kept_faces: &[i64],
     bytes: &[u8],
 ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
-    use cadmpeg_asm::brep::{
-        emit::{emit_attributes, emit_containers, ContainerInputs},
-        AsmBrep, Reachable, WireShellTopology,
-    };
-    let by_index: HashMap<_, _, cadmpeg_ir::index::FastBuildHasher> = records
-        .iter()
-        .copied()
-        .filter_map(|record| {
-            i64::try_from(record.index)
-                .ok()
-                .map(|index| (index, record))
-        })
-        .collect();
-    let mut reach = Reachable::default();
-    reach.faces = kept_faces.iter().copied().collect();
-    let mut out = AsmBrep::default();
-    emit_containers(
+    let out = cadmpeg_asm::brep::emit::emit_container_rows(
         ctx,
-        &mut out,
-        &ContainerInputs {
-            records,
-            shell_bytes: Some(bytes),
-            by_index: &by_index,
-            reach: &reach,
-            wire: &WireShellTopology::default(),
-            stream: "",
-            format: crate::ids::ID_FORMAT,
-        },
+        records,
+        kept_faces,
+        bytes,
+        crate::ids::ID_FORMAT,
     )?;
-    emit_attributes(&mut out, records, &by_index, &reach, crate::ids::ID_FORMAT)?;
     Ok(historical_topology(&out)?.filter(IndexedTopology::ordered))
 }
 
@@ -4844,7 +4818,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                                         .ref_at(0)
                                         .and_then(|attr| self.interner.get(attr))
                                         .and_then(|attr| self.live.table_get(attr))
-                                        .is_none_or(|attr| attr.is_attribute())
+                                        .is_none_or(Record::is_attribute)
                                 })
                             }))
                 }
@@ -4870,7 +4844,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                                 .ref_at(0)
                                 .and_then(|attribute| self.interner.get(attribute))
                                 .and_then(|attribute| self.live.table_get(attribute))
-                                .is_none_or(|attribute| attribute.is_attribute())
+                                .is_none_or(Record::is_attribute)
                     })
                 }),
             };
@@ -5343,7 +5317,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             });
         let p4_free_attr = free_union.is_some_and(|slots| {
             slots.iter().any(|&id| {
-                self.live.table_get(id).is_some_and(|r| r.is_attribute())
+                self.live.table_get(id).is_some_and(Record::is_attribute)
                     && self
                         .live
                         .incoming

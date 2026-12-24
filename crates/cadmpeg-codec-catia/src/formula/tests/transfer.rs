@@ -1302,7 +1302,7 @@ fn an_output_that_reads_a_formula_cycle_keeps_its_formula() {
     assert_eq!(text(intermediate), "3[mm]");
     assert_eq!(text(last), "3[mm]");
     assert_eq!(text(reader), "$0 + 1[mm]");
-    assert_eq!(inputs(reader), [intermediate.id.clone()]);
+    assert_eq!(inputs(reader), std::slice::from_ref(&intermediate.id));
     assert_eq!(withheld_formulas(&decoded), Some(2));
 }
 

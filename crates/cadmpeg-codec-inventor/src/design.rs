@@ -18,7 +18,7 @@ use crate::pmdc::{
 };
 use crate::record_identity::{push_identity, push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind, SegmentMetaState};
+use crate::rse::{RseInventory, SegmentKind, SegmentMetaState};
 
 pub(crate) mod scope;
 
@@ -529,24 +529,10 @@ pub(crate) fn inventory(
         if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::AmDc) {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.readable_version() else {
             continue;
         };
-        if !crate::pmdc::record_version_supported(version) {
-            continue;
-        }
-        // The class-offset words of segment major versions 10 through 13 are
-        // removed from `PmDc` records only; an `AmDc` segment of those
-        // versions keeps its stored bytes and is not read.
-        if segment.kind == SegmentKind::AmDc
-            && crate::pmdc::class_offsets::stores_class_offsets(version)
-        {
-            continue;
-        }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         for record in &table.records {
@@ -804,18 +790,17 @@ pub(crate) fn inventory(
                 continue;
             };
             if let Err(error) = result {
-                if matches!(error, CodecError::ResourceLimit(_)) {
-                    return Err(error);
-                }
-                ctx.charge_entities(1, "admit Inventor PmDc design issue")?;
-                inventory.issues.push(RecordIssue {
-                    family: RecordIssueFamily::Design {
+                RecordIssue::admit(
+                    ctx,
+                    &mut inventory.issues,
+                    RecordIssueFamily::Design {
                         type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
                     },
-                    segment_token: segment.pair.token.key().clone(),
-                    record_ordinal: record.ordinal,
-                    detail: error.to_string(),
-                });
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor PmDc design issue",
+                    error,
+                )?;
             }
         }
     }

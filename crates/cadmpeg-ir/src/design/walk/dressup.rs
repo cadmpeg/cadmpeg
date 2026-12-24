@@ -176,7 +176,7 @@ walk_fields! {
         Native(_),
     }
     struct Stations<Q> where Q: Bound { points, law: _, chain_start }
-    struct Thicken { thickness, faces, boolean, native_options, source_settings }
+    struct Thicken { thickness, faces, join: _, boolean, native_options, source_settings }
     struct Thread { face, start, spec, native_options, source_settings }
     enum ThreadLength { ToElement { offset, element }, Blind(f0), Full, Standard, Native(_) }
     struct ThreadSpec {
