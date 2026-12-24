@@ -7,6 +7,7 @@ use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PolarNurbsPole, PolarNurbsPoles,
     PolarPcurveNurbs,
 };
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::PcurveUse;
@@ -35,6 +36,40 @@ pub fn offset_line_pcurve_cube(offset: f64) -> Result<CadIr, FixtureError> {
         isoparametric: None,
         parameter_range: None,
     }];
+    Ok(ir)
+}
+
+/// The example cube with a line pcurve use on each coedge that states `range`.
+/// Parameters 0 and 1 of each line lie at the start and end of its edge, so the
+/// line of a reversed coedge runs against it.
+///
+/// # Errors
+///
+/// Returns a [`FixtureError`] when a coedge states no such line.
+pub fn edge_line_pcurves_cube(range: Option<[f64; 2]>) -> Result<CadIr, FixtureError> {
+    let mut ir = cadmpeg_ir::examples::unit_cube().stated("the example cube")?;
+    let parameter_range = range
+        .map(DirectedParameterRange::new)
+        .transpose()
+        .stated("a directed range")?;
+    for index in 0..ir.geometry.coedges.len() {
+        let [start, end] = coedge_ends(&ir, index)?;
+        let id = PcurveId::mint(format!("test:cube:pcurve#edge-line-{index}"))
+            .stated("identity grammar")?;
+        ir.geometry.pcurves.push(Pcurve {
+            id: id.clone(),
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(start, Point2::new(end.u - start.u, end.v - start.v))
+                    .stated("a line pcurve")?,
+            ),
+            metadata: PcurveMetadata::default(),
+        });
+        ir.geometry.coedges[index].pcurves = vec![PcurveUse {
+            pcurve: id,
+            isoparametric: None,
+            parameter_range,
+        }];
+    }
     Ok(ir)
 }
 

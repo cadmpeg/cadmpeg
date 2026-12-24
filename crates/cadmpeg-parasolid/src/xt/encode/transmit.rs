@@ -278,6 +278,8 @@ struct SurfaceCurvePlan {
     xmt: u32,
     surface: SurfaceId,
     basis: u32,
+    /// The sense in which the FIN runs along the parameter-space curve.
+    sense: Sense,
     tolerance: f64,
 }
 
@@ -1125,6 +1127,29 @@ impl<'a> FinIntervals<'a> {
             .use_interval(coedge, pcurve)?
             .map_or(FinInterval::Unreached, FinInterval::Derived))
     }
+
+    /// `interval` from the start of the FIN of `coedge` to its end. An interval
+    /// whose points on the face decide no direction runs as stated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ResourceLimit`] when an evaluation refuses to continue.
+    fn along_fin(
+        &self,
+        coedge: &cadmpeg_ir::topology::Coedge,
+        pcurve: &Pcurve,
+        interval: [f64; 2],
+    ) -> Result<[f64; 2], cadmpeg_core::decode::ResourceLimit> {
+        let [first, second] = interval;
+        let [low, high] = [first.min(second), first.max(second)];
+        Ok(
+            match self.extent_model.use_sense(coedge, pcurve, [low, high])? {
+                Some(Sense::Forward) => [low, high],
+                Some(Sense::Reversed) => [high, low],
+                None => interval,
+            },
+        )
+    }
 }
 
 /// Allocate the parameter-space curve records and their surface-curve bindings.
@@ -1252,23 +1277,20 @@ fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 )
             })
             .ok_or_else(|| CodecError::malformed("XT transmit pcurve has no carrier"))?;
-        // A derived interval that is the whole carrier domain states no trim.
-        let stated = stated.or_else(|| {
-            derived
-                .get(&coedge.id)
-                .copied()
-                .filter(|interval| interval.map(|value| Some(parameters.written(value))) != domain)
-        });
-        let basis = if let Some(interval) = stated {
-            let xmt = sources.take()?;
-            sources.trimmed_curves.push(TrimmedCurvePlan {
-                xmt,
-                basis: main,
-                endpoints: interval.map(|value| parameters.written(value)),
+        let derived = derived.get(&coedge.id).copied();
+        // A FIN that runs forward along the whole carrier domain states no trim.
+        let whole = stated.is_none()
+            && derived.is_none_or(|interval| {
+                interval.map(|value| Some(parameters.written(value))) == domain
             });
-            xmt
-        } else {
-            main
+        let interval = stated
+            .or(derived)
+            .or_else(|| crate::xt::carrier::pcurves::pcurve_parameter_range(&pcurve.geometry))
+            .map(|interval| fin_intervals.along_fin(coedge, pcurve, interval))
+            .transpose()?;
+        let sense = match interval {
+            Some([start, end]) if start > end => Sense::Reversed,
+            _ => Sense::Forward,
         };
         let xmt = sources.take()?;
         let tolerance = pcurve
@@ -1278,10 +1300,23 @@ fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
         sources.surface_curves.push(SurfaceCurvePlan {
             xmt,
             surface: surface_id,
-            basis,
+            basis: main,
+            sense,
             tolerance,
         });
-        sources.coedge_pcurves.insert(coedge.id.clone(), xmt);
+        let trim = interval.filter(|_| !whole || sense == Sense::Reversed);
+        let fin_curve = if let Some(interval) = trim {
+            let trimmed = sources.take()?;
+            sources.trimmed_curves.push(TrimmedCurvePlan {
+                xmt: trimmed,
+                basis: xmt,
+                endpoints: interval.map(|value| parameters.written(value)),
+            });
+            trimmed
+        } else {
+            xmt
+        };
+        sources.coedge_pcurves.insert(coedge.id.clone(), fin_curve);
     }
     Ok(())
 }
@@ -1866,7 +1901,7 @@ fn write_pcurve_families(out: &mut Sink, sources: &mut Sources<'_>) -> Result<()
             f.ptr(1)?;
             f.ptr(1)?;
             f.ptr(1)?;
-            f.byte(b'+');
+            f.sense(surface_curve.sense);
             f.ptr(surface)?;
             f.ptr(surface_curve.basis)?;
             f.ptr(1)?;
