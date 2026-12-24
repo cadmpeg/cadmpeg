@@ -13,6 +13,7 @@ use crate::design::ids::{ConfigurationId, EvaluationId};
 use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Evaluated, Position};
 use crate::design::selection::OccurrencePath;
+use crate::design::state_chain;
 use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
@@ -28,10 +29,10 @@ pub use resolver::{EvaluationResolver, ResolverStats, RetainedTopologyStats};
 /// records may borrow the document's current geometry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedStateView<'a> {
-    records: Cow<'a, Topology>,
-    state: State,
-    owners: BTreeMap<BodyId, ProductDefinitionId>,
-    members: BTreeMap<OccurrenceId, ProductDefinitionId>,
+    pub(super) records: Cow<'a, Topology>,
+    pub(super) state: State,
+    pub(super) owners: BTreeMap<BodyId, ProductDefinitionId>,
+    pub(super) members: BTreeMap<OccurrenceId, ProductDefinitionId>,
 }
 
 /// A resolved state that owns its records.
@@ -186,15 +187,25 @@ pub enum StateResolutionError {
     Composition(#[from] EditError),
 }
 
+impl From<StateResolutionError> for EditError {
+    fn from(error: StateResolutionError) -> Self {
+        if let Some(limit) = error.resource_limit() {
+            return Self::ResourceLimit(limit);
+        }
+        match error {
+            StateResolutionError::Composition(error) => error,
+            error => super::malformed(error),
+        }
+    }
+}
+
 impl StateResolutionError {
     /// The §2.5 refusal a chain past the ceiling is, and no refusal for any
     /// other failure.
     #[must_use]
     pub fn resource_limit(&self) -> Option<cadmpeg_core::decode::ResourceLimit> {
         match self {
-            Self::ChainDepthExceeded { limit } => {
-                crate::validate::state_chain_refusal(*limit, limit.checked_add(1)?)
-            }
+            Self::ChainDepthExceeded { limit } => Some(state_chain::refusal(*limit, 1)),
             _ => None,
         }
     }
@@ -305,22 +316,21 @@ impl CadIr {
                 continue;
             };
             let chains = chains.get_or_insert_with(|| self.state_chains());
-            let root = match chains.root(index, limits) {
-                Ok((_, root)) => root,
+            let chain = match chains.chain(index, limits) {
+                Ok(chain) => chain,
                 Err(error) => {
                     refused(error)?;
                     continue;
                 }
             };
-            let current = root.is_none_or(|current| {
+            let current = chain.root.is_none_or(|current| {
                 current.status == EvaluationStatus::Current
                     && self.design.scopes.iter().any(|held| {
                         held.definition == *scope
                             && held.active_configuration.as_ref() == configuration
                     })
             });
-            let mut chain = std::iter::successors(Some(index), |at| chains.base(*at));
-            if !current || !chain.all(|at| holds(&evaluations[at])) {
+            if !current || !chain.evaluations.iter().copied().all(holds) {
                 continue;
             }
             let evaluation = &evaluations[index];

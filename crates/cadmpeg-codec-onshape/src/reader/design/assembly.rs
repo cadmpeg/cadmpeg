@@ -159,14 +159,9 @@ pub(in crate::reader) fn project(
         .map(|occurrence| (occurrence.clone(), OccurrenceDesign::grounded()))
         .collect();
     let mut scope = DesignScope {
-        definition: root.clone(),
         roots,
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
         occurrences,
-        current: Vec::new(),
-        unproduced: BTreeSet::new(),
-        unstated: None,
+        ..DesignScope::new(root.clone())
     };
     scope.unproduced = ir.unproduced_bodies(&scope);
     ir.design.features.extend(features);

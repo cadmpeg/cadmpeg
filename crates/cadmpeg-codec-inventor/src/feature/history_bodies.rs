@@ -14,7 +14,6 @@ use cadmpeg_asm::brep::annotations::AnnotationRecord;
 use cadmpeg_asm::brep::carriers::StreamCarriers;
 use cadmpeg_asm::brep::inspect_with_source_carriers;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
-use cadmpeg_asm::history::walk_entity_versions;
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -26,7 +25,8 @@ use cadmpeg_ir::topology::{BodyKind, EdgeCarrier};
 use cadmpeg_ir::UnknownRecord;
 
 use super::history_states::{
-    creates_body, Binding, Closed, FeatureHistoryState, BASE_TAG, NATIVE_BASE_KIND, SPLIT_TAG,
+    creates_body, Binding, Closed, FeatureHistoryState, VisitedState, BASE_TAG, NATIVE_BASE_KIND,
+    SPLIT_TAG,
 };
 use super::history_views::{stream_subtype_table, with_state_table, Decoded};
 use crate::kernel::ActiveCarrier;
@@ -324,13 +324,6 @@ pub(crate) fn build(
     if wants.is_empty() {
         return Ok(built);
     }
-    let Closed {
-        views,
-        archived_ids,
-        active_count,
-        ..
-    } = closed;
-    let state_count = views.len();
     let Some(archive) = closed.archive() else {
         built.outcome.undecoded += wants.len();
         for want in &wants {
@@ -350,29 +343,21 @@ pub(crate) fn build(
         .iter()
         .map(|node| (node.record.as_str(), &node.id))
         .collect::<HashMap<_, _>>();
-    let mut visited = 0_usize;
-    let mut failure = None;
     let mut handled = [false; MAX_HISTORY_BODIES];
     let bytes = carrier.bytes.window();
     let stream = carrier.record_stream();
-    walk_entity_versions(views, *active_count, archived_ids, |slot, versions| {
-        let visit = visited;
-        visited += 1;
-        let Some(ordinal) = state_count
-            .checked_sub(visit + 1)
-            .and_then(|ordinal| u32::try_from(ordinal).ok())
-        else {
-            return;
-        };
-        let Some(indices) = by_ordinal.get(&ordinal) else {
-            return;
-        };
-        if failure.is_some() {
-            return;
-        }
-        let mut visit = || -> Result<(), CodecError> {
+    if let Some((&oldest, _)) = by_ordinal.first_key_value() {
+        closed.walk_back_to(oldest, |state| {
+            let VisitedState {
+                ordinal,
+                view,
+                versions,
+            } = state;
+            let Some(indices) = by_ordinal.get(&ordinal) else {
+                return Ok(());
+            };
             for &index in indices {
-                wants[index].state_id = views[slot].state_id;
+                wants[index].state_id = view.state_id;
             }
             let refused = |why| indices.iter().map(|_| Err(why)).collect::<Vec<_>>();
             let priority = indices
@@ -464,11 +449,7 @@ pub(crate) fn build(
                 built.states.insert(ordinal, state);
             }
             Ok(())
-        };
-        failure = visit().err();
-    });
-    if let Some(error) = failure {
-        return Err(error);
+        })?;
     }
     for (index, want) in wants.iter().enumerate() {
         if !handled[index] {

@@ -184,14 +184,9 @@ pub(crate) fn project<'n>(
     }
     ctx.charge_entities(1, "project the CATIA v11 scope")?;
     ir.design.scopes.push(DesignScope {
-        definition,
         roots,
         active_configuration,
-        active_arrangements: BTreeSet::default(),
-        occurrences: BTreeMap::default(),
-        current: Vec::new(),
-        unproduced: BTreeSet::default(),
-        unstated: None,
+        ..DesignScope::new(definition)
     });
     Ok(selected)
 }

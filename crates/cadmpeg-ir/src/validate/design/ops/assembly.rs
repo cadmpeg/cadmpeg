@@ -2,6 +2,7 @@
 //! Assembly operations (§6.7).
 
 use crate::report::check::Ruled;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::picks::{self, Class};
@@ -1161,7 +1162,7 @@ pub(super) fn check_occurrence_creators(index: &DesignRecords<'_>, findings: &mu
         for (at, &(first, first_place)) in placements.iter().enumerate() {
             for &(second, second_place) in &placements[at + 1..] {
                 if (!first_place || !second_place)
-                    && ordered_pair(index, first, second) == Some(false)
+                    && order_between(index, first, second) == CommonOrder::Unordered
                 {
                     error(
                         findings,
@@ -1182,7 +1183,11 @@ pub(super) fn check_occurrence_creators(index: &DesignRecords<'_>, findings: &mu
             let shared = namers.iter().any(|(other, namer, _)| {
                 other != combine
                     && (*namer != Namer::Placement
-                        || precedes(index, combine, other) == Some(false))
+                        || matches!(
+                            order_between(index, combine, other),
+                            CommonOrder::Unordered
+                                | CommonOrder::Ordered(Ordering::Equal | Ordering::Greater)
+                        ))
             });
             if shared {
                 error(
@@ -1266,40 +1271,37 @@ fn container_chain<'a>(index: &DesignRecords<'a>, feature: &str) -> Option<Vec<(
     None
 }
 
-/// Whether one of two features is before the other in the other's container
-/// chain (§5.3): their innermost common container is ordered. `None` where
-/// either chain is not known, or that container states no order.
-fn ordered_pair(index: &DesignRecords<'_>, first: &str, second: &str) -> Option<bool> {
-    let first = container_chain(index, first)?;
-    let second = container_chain(index, second)?;
-    let common = first
-        .iter()
-        .find(|(container, _)| second.iter().any(|(other, _)| other == container));
-    match common.and_then(|(container, _)| index.containers.get(container)) {
-        Some(Container::Unstated { .. }) => None,
-        common => Some(matches!(common, Some(Container::Ordered { .. }))),
-    }
+/// What the innermost common container of two features states about their
+/// order (§5.3).
+#[derive(PartialEq, Eq)]
+enum CommonOrder {
+    /// It is ordered.
+    Ordered(Ordering),
+    /// It is unordered, or the features have none.
+    Unordered,
+    /// It states no order, or the containers above a feature are not known.
+    Unknown,
 }
 
-/// Whether `first` is before `second` in `second`'s container chain (§5.3):
-/// their innermost common container is ordered and lists `first`'s branch
-/// first. `None` where either chain is not known, or that container states
-/// no order.
-fn precedes(index: &DesignRecords<'_>, first: &str, second: &str) -> Option<bool> {
-    let first = container_chain(index, first)?;
-    let second = container_chain(index, second)?;
+/// The order of `first` and `second`.
+fn order_between(index: &DesignRecords<'_>, first: &str, second: &str) -> CommonOrder {
+    let chains = container_chain(index, first).zip(container_chain(index, second));
+    let Some((first, second)) = chains else {
+        return CommonOrder::Unknown;
+    };
     let common = first.iter().find_map(|(container, at)| {
         second
             .iter()
             .find(|(other, _)| other == container)
-            .map(|(_, other_at)| (*container, *at, *other_at))
+            .map(|(_, other_at)| (*container, at.cmp(other_at)))
     });
-    let Some((container, at, other_at)) = common else {
-        return Some(false);
+    let Some((container, order)) = common else {
+        return CommonOrder::Unordered;
     };
     match index.containers.get(container) {
-        Some(Container::Unstated { .. }) => None,
-        common => Some(matches!(common, Some(Container::Ordered { .. })) && at < other_at),
+        Some(Container::Ordered { .. }) => CommonOrder::Ordered(order),
+        Some(Container::Unordered { .. }) => CommonOrder::Unordered,
+        Some(Container::Unstated { .. }) | None => CommonOrder::Unknown,
     }
 }
 

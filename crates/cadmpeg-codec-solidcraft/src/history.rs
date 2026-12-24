@@ -996,18 +996,14 @@ impl Walk<'_, '_> {
         self.ir.design.features.extend(joints);
         self.ir.design.names = NameTable::from(names);
         let mut scope = DesignScope {
-            definition: root,
             roots,
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
             occurrences: assembled
                 .grounded
                 .into_iter()
                 .map(|occurrence| (occurrence, OccurrenceDesign::grounded()))
                 .collect(),
             current,
-            unproduced: BTreeSet::new(),
-            unstated: None,
+            ..DesignScope::new(root)
         };
         scope.unproduced = self.ir.unproduced_bodies(&scope);
         self.ir.design.scopes.push(scope);

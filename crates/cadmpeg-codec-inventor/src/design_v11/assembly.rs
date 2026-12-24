@@ -280,14 +280,8 @@ pub(crate) fn scope_for(
         })
         .collect();
     let mut scope = DesignScope {
-        definition: root.id.clone(),
-        roots: Vec::new(),
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
         occurrences,
-        current: Vec::new(),
-        unproduced: BTreeSet::new(),
-        unstated: None,
+        ..DesignScope::new(root.id.clone())
     };
     scope.unproduced = ir.unproduced_bodies(&scope);
     Ok(Some(scope))

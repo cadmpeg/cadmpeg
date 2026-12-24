@@ -6,7 +6,7 @@ use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 
@@ -582,6 +582,43 @@ pub fn owner<'ir>(
     definitions
         .iter()
         .find(|definition| definition.occurrences.contains(occurrence))
+}
+
+/// Lists each id of `owned` in the `list` of its owner and in no other list.
+/// An id whose owner is not one of `definitions` keeps its places.
+pub fn relist<I: Ord + Clone>(
+    definitions: &mut [ProductDefinition],
+    list: fn(&mut ProductDefinition) -> &mut Vec<I>,
+    owned: &[(&I, &ProductDefinitionId)],
+) {
+    if owned.is_empty() {
+        return;
+    }
+    let mut places = BTreeMap::new();
+    for (at, definition) in definitions.iter().enumerate() {
+        places.entry(&definition.id).or_insert(at);
+    }
+    let places: Vec<(&I, usize)> = owned
+        .iter()
+        .filter_map(|(id, owner)| Some((*id, *places.get(owner)?)))
+        .collect();
+    let owners: BTreeMap<&I, usize> = places.iter().copied().collect();
+    let mut listed = BTreeSet::new();
+    for (at, definition) in definitions.iter_mut().enumerate() {
+        list(definition).retain(|id| match owners.get_key_value(id) {
+            Some((&id, &owner)) if owner == at => {
+                listed.insert(id);
+                true
+            }
+            Some(_) => false,
+            None => true,
+        });
+    }
+    for (id, owner) in places {
+        if listed.insert(id) {
+            list(&mut definitions[owner]).push(id.clone());
+        }
+    }
 }
 
 /// The bodies an instance at a path shows in place of its prototype's

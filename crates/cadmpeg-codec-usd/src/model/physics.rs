@@ -761,14 +761,8 @@ impl super::Builder<'_, '_, '_, '_> {
             return Ok(());
         }
         let mut scope = DesignScope {
-            definition,
             roots: vec![group],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: None,
+            ..DesignScope::new(definition)
         };
         scope.unproduced = self.ir.unproduced_bodies(&scope);
         self.ir.design.scopes.push(scope);

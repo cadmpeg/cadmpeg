@@ -730,23 +730,19 @@ fn states_row(record: &DesignConfiguration, row: &Configuration, input: &Scoped<
         ) == record.overrides
 }
 
-/// `record` and the configurations it inherits from, nearest first: its
-/// parent, that one's parent, and so on, while each is a configuration of
-/// `record`'s scope that the chain does not hold yet.
-fn chain<'a>(
+/// `record` and the configurations of its scope that it inherits from, nearest
+/// first. A parent of another scope ends the chain.
+pub(crate) fn chain<'a>(
     record: &'a DesignConfiguration,
     records: &BTreeMap<&ConfigurationId, &'a DesignConfiguration>,
 ) -> Vec<&'a DesignConfiguration> {
-    let mut chain = vec![record];
-    let mut next = record.parent.as_ref();
-    while let Some(parent) = next.and_then(|id| records.get(id).copied()) {
-        if parent.scope != record.scope || chain.iter().any(|held| held.id == parent.id) {
-            break;
-        }
-        chain.push(parent);
-        next = parent.parent.as_ref();
-    }
-    chain
+    let mut levels = record.chain(|id| records.get(id).copied()).levels;
+    let own = levels
+        .iter()
+        .take_while(|level| level.scope == record.scope)
+        .count();
+    levels.truncate(own);
+    levels
 }
 
 /// The overrides that the first configuration of `chain` resolves: each

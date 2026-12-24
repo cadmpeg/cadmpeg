@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::outputs::unstated_outputs;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::ids::BodyId;
@@ -92,20 +93,23 @@ pub(crate) fn charge(
     let outputs = ir.design.stated_outputs();
     // The bodies of each state after a feature whose native result they are.
     let mut results_held = HashSet::new();
-    super::for_each_resolved_evaluation(
-        ir,
+    let holds_result = |feature: &FeatureId| {
+        held_bodies.iter().any(|body| {
+            matches!(body.role, Role::Result | Role::LinkedResult) && &body.feature == feature
+        })
+    };
+    ir.evaluation_resolver().resolve_each(
         &cadmpeg_core::decode::ResourceLimits::default(),
+        |evaluation| {
+            matches!(
+                &evaluation.of,
+                Evaluated::State(Position::After(Member::Feature(feature))) if holds_result(feature)
+            )
+        },
         |index, result| {
-            let Ok(state) = result else {
-                return;
-            };
-            let evaluation = &ir.design.evaluations[index];
-            let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of else {
-                return;
-            };
-            if held_bodies.iter().any(|body| {
-                matches!(body.role, Role::Result | Role::LinkedResult) && &body.feature == feature
-            }) {
+            if let (Ok(state), Evaluated::State(Position::After(Member::Feature(feature)))) =
+                (result, &ir.design.evaluations[index].of)
+            {
                 for body in &state.records().bodies {
                     results_held.insert((body.id.clone(), feature.clone()));
                 }

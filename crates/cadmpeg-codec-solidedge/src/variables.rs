@@ -23,14 +23,12 @@ use cadmpeg_ir::design::ops::sketch::SketchRelation;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::Unstated;
 
 use crate::extents::MM_PER_M;
 use crate::features::feature_id;
@@ -295,7 +293,6 @@ pub(crate) fn project(
     }
     if emitted {
         ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
-        ensure_scope(ir, definition);
         links::link_feature_inputs(cluster, types, &existing_features, &by_oid, ir, losses);
         link_sketch_dimensions(
             &existing_features,
@@ -311,57 +308,14 @@ pub(crate) fn project(
 }
 
 fn features_in_scope(ir: &CadIr, definition: &ProductDefinitionId) -> BTreeSet<FeatureId> {
-    let containers: BTreeMap<_, _> = ir
-        .design
-        .containers
-        .iter()
-        .map(|container| (container.id(), container))
-        .collect();
-    let mut stack = Vec::new();
-    for scope in &ir.design.scopes {
-        if scope.definition == *definition {
-            stack.extend(scope.roots.iter().cloned());
-        }
-    }
-    let mut seen = BTreeSet::new();
-    let mut features = BTreeSet::new();
-    while let Some(container_id) = stack.pop() {
-        if !seen.insert(container_id.clone()) {
-            continue;
-        }
-        let Some(container) = containers.get(&container_id) else {
-            continue;
-        };
-        for member in container.members() {
-            match member {
-                Member::Feature(id) => {
-                    features.insert(id.clone());
-                }
-                Member::Container(nested) => stack.push(nested.clone()),
-            }
-        }
-    }
-    features
-}
-
-fn ensure_scope(ir: &mut CadIr, definition: &ProductDefinitionId) {
-    if ir
-        .design
+    let timelines = Timelines::new(&ir.design);
+    ir.design
         .scopes
         .iter()
-        .all(|scope| scope.definition != *definition)
-    {
-        ir.design.scopes.push(DesignScope {
-            definition: definition.clone(),
-            roots: Vec::new(),
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: Some(Unstated::Members),
-        });
-    }
+        .filter(|scope| scope.definition == *definition)
+        .flat_map(|scope| timelines.of(scope).features)
+        .map(|at| at.feature.clone())
+        .collect()
 }
 
 fn parameter_id(object_id: u32) -> ParameterId {

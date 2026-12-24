@@ -1117,7 +1117,6 @@ mod multi_scope_tests {
     };
     use crate::validate::design::records::DesignRecords;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
     fn resolved_states_parallel_bottoms_matches_serial_on_multi_scope_refusals() {
@@ -1169,14 +1168,10 @@ mod multi_scope_tests {
             });
 
             let scope = DesignScope {
-                definition: scope_id.clone(),
                 roots: vec![tl_id],
                 active_configuration: Some(cfg_id.clone()),
-                active_arrangements: BTreeSet::new(),
-                occurrences: BTreeMap::new(),
                 current: ir.design.scopes[0].current.clone(),
-                unproduced: BTreeSet::default(),
-                unstated: None,
+                ..DesignScope::new(scope_id.clone())
             };
             ir.design.scopes.push(scope);
 
