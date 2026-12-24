@@ -12,18 +12,24 @@ use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
-use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, Identity, PointId, RegionId, ShellId, VertexId};
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+use cadmpeg_ir::geometry::{
+    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::ids::{
+    BodyId, CurveId, EdgeId, Identity, PointId, ProceduralSurfaceId, RegionId, ShellId, VertexId,
+};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{Body, BodyKind, Point, Region, Shell, Vertex};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector2, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector2, UnitVector3};
 use cadmpeg_ir::SourceObjectAssociation;
 use cadmpeg_test_support::model::id;
 use cadmpeg_test_support::solids::closed_edge;
 
 use super::super::sketch::{feature_id, point2};
-use super::super::{loss, write};
+use super::super::{fail_records, loss, write};
 use super::holes::{extrude_of, plate};
 use super::{kinds, SIDE};
 
@@ -90,6 +96,40 @@ fn with_stored_wire(mut ir: CadIr, object: &str) -> CadIr {
     ir
 }
 
+/// `ir` with each face on an extrusion surface with no solved form.
+fn with_no_writable_face(mut ir: CadIr) -> CadIr {
+    let construction = id(ProceduralSurfaceId::mint, "extrusion", "swept");
+    let geometry = &mut ir.geometry;
+    geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
+            geometry.curves[0].id.clone(),
+            None,
+            FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("a finite direction"),
+            None,
+            None,
+        )),
+        None,
+    ));
+    for surface in &mut geometry.surfaces {
+        surface.geometry = SurfaceGeometry::Procedural {
+            construction: construction.clone(),
+            cache: None,
+        };
+    }
+    ir
+}
+
+/// The kinds of the decoded bodies, in arena order.
+fn body_kinds(decoded: &CadIr) -> Vec<BodyKind> {
+    decoded
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.kind)
+        .collect()
+}
+
 /// `ir` with the members of its timeline in a group.
 fn in_a_group(mut ir: CadIr) -> CadIr {
     let container = &mut ir.design.containers[0];
@@ -119,6 +159,45 @@ fn the_stored_shape_of_a_written_sketch_is_no_other_body() {
     let omitted = loss(&report, "f3d/writer.body-omitted");
     assert_eq!(omitted.len(), 1, "{omitted:?}");
     assert!(omitted[0].contains("Sketch item"), "{omitted:?}");
+}
+
+#[test]
+fn the_stored_shape_of_a_sketch_beside_an_unwritable_body_is_written() {
+    let ir = with_no_writable_face(with_stored_wire(plate(), SKETCH_OBJECT));
+    let (report, decoded) = write(&ir);
+    assert_eq!(
+        body_kinds(&decoded),
+        [BodyKind::Wire],
+        "{:#?}",
+        report.losses
+    );
+    assert_eq!(decoded.design.sketches.len(), 1, "{:#?}", report.losses);
+    assert!(loss(&report, "export/output.empty").is_empty());
+    let omitted = loss(&report, "f3d/writer.body-omitted");
+    assert_eq!(omitted.len(), 1, "{omitted:?}");
+    assert!(!omitted[0].contains("Sketch item"), "{omitted:?}");
+}
+
+#[test]
+fn the_stored_shape_of_a_dropped_sketch_is_written() {
+    let ir = with_stored_wire(plate(), SKETCH_OBJECT);
+    let profile = feature_id("profile");
+    let _failing = fail_records([profile.as_str()]);
+    let (report, decoded) = write(&ir);
+    assert!(decoded.design.sketches.is_empty(), "{:#?}", report.losses);
+    assert_eq!(body_kinds(&decoded), [BodyKind::Solid, BodyKind::Wire]);
+    assert!(loss(&report, "f3d/writer.body-omitted").is_empty());
+}
+
+#[test]
+fn the_stored_shape_of_a_sketch_of_a_dropped_design_is_written() {
+    let ir = with_stored_wire(plate(), SKETCH_OBJECT);
+    super::super::super::FAIL_NEXT_PLAN.with(|fail| fail.set(u32::MAX));
+    let (report, decoded) = write(&ir);
+    super::super::super::FAIL_NEXT_PLAN.with(|fail| fail.set(0));
+    assert!(decoded.design.sketches.is_empty(), "{:#?}", report.losses);
+    assert_eq!(body_kinds(&decoded), [BodyKind::Solid, BodyKind::Wire]);
+    assert!(loss(&report, "f3d/writer.body-omitted").is_empty());
 }
 
 #[test]
