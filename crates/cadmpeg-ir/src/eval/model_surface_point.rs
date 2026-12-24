@@ -279,7 +279,7 @@ fn solved_mapping(
     let base = solved_jet(admission, geometry, uv, order)?;
     Ok(SurfaceMapping {
         normal_reversed: matches!(
-            geometry.solved().map(SolvedSurfaceGeometry::leaf),
+            geometry.solved().map(SolvedSurfaceGeometry::unplaced),
             Some(SolvedSurfaceGeometry::Nurbs(nurbs)) if nurbs.normal_reversed()
         ),
         ..SurfaceMapping::direct(base)
