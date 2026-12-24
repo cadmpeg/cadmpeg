@@ -276,12 +276,7 @@ fn reconciled(
             }
             return Ok(None);
         }
-        let is_bound = |capped: i64| {
-            recipes
-                .as_ref()
-                .is_some_and(|recipes| recipes.binds_face(operand, capped))
-        };
-        if let Some(capped) = selected.filter(|&capped| own == Some(slot) && !is_bound(capped)) {
+        if let Some(capped) = selected.filter(|_| own == Some(slot)) {
             losses.push(crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
                 "Extrude termination {} selects preceding face {capped} in place of face {slot}, which carries the same names of the first prefix operand of its recipe: a stored cap agrees with face {capped}.", operand.id
             )));
@@ -378,7 +373,7 @@ fn sole<T>(mut rows: impl Iterator<Item = T>) -> Option<T> {
 /// The faces inserted or updated from the preceding state to the result
 /// state, in transition order: the result transition alone when it follows
 /// the preceding state, otherwise every transition of the complete chain.
-fn changed_faces(
+pub(super) fn changed_faces(
     histories: &[AsmHistory],
     history: &AsmHistory,
     current: &AsmDeltaState,
@@ -429,7 +424,10 @@ fn selection_slots(face: &FaceSelection) -> Option<Vec<i64>> {
     }
 }
 
-fn exact_plane(topology: &AsmHistoricalTopology, slot: i64) -> Option<&AsmHistoricalPlane> {
+pub(super) fn exact_plane(
+    topology: &AsmHistoricalTopology,
+    slot: i64,
+) -> Option<&AsmHistoricalPlane> {
     if !topology.faces.contains(&slot) {
         return None;
     }

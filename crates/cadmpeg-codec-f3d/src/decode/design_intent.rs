@@ -1738,19 +1738,18 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &sketches.entities,
         ),
     );
-    let (targets, target_losses) = crate::history::extrude_target::bind(
-        &extrusions,
-        &sketches.planar,
-        &mut crate::history::extrude_target::Inputs {
-            groups: &design.design_construction_operand_groups,
-            operands: &mut design.design_face_operands,
-            own_names: &mut own_names,
-            histories: &design.asm_histories,
-            scope_histories: &scope_histories,
-            linear_tolerance: geometry.tolerances.linear.get(),
-            angular_tolerance: geometry.tolerances.angular.get(),
-        },
-    )?;
+    let mut limits = crate::history::extrude_target::Inputs {
+        groups: &design.design_construction_operand_groups,
+        operands: &mut design.design_face_operands,
+        own_names: &mut own_names,
+        histories: &design.asm_histories,
+        scope_histories: &scope_histories,
+        linear_tolerance: geometry.tolerances.linear.get(),
+        angular_tolerance: geometry.tolerances.angular.get(),
+    };
+    crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits);
+    let (targets, target_losses) =
+        crate::history::extrude_target::bind(&extrusions, &sketches.planar, &mut limits)?;
     losses.extend(crate::history::face_operand_history::OwnNameFace::charge(
         &own_names,
         &design.design_face_operands,
