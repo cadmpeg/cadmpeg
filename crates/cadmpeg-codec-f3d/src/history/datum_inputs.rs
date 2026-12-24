@@ -6,8 +6,9 @@ use super::body_closures::stable_ref;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
 use super::face_resolution::historical_brep_source;
 use super::recipe_index::RecipeTopologyCache;
-use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints};
-use super::treatment_candidates::face_boundary_edge_index;
+use super::topology_cache::{
+    complete_face_boundaries, endpoint_index, BoundaryEdges, EdgeEndpoints,
+};
 use super::vertex_recipes::unique_historical_vertex_position;
 use crate::design::decode::operands::datum_inputs::{
     DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
@@ -22,7 +23,9 @@ use crate::records::feature::datum_input::{
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::recipes::ConstructionRecipeKind;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Largest distance, in millimetres, between the stored geometry of a datum
@@ -32,6 +35,9 @@ const EPS_DATUM_INPUT_MM: f64 = 1.0e-6;
 /// Largest deviation of the cosine between the direction of a datum and that
 /// of an entity that one of its inputs selects from its exact value.
 const EPS_DATUM_INPUT_AXIS: f64 = 1.0e-9;
+
+/// The sine of the angle whose cosine is `1 - EPS_DATUM_INPUT_AXIS`.
+const DATUM_INPUT_LINE_SINE: f64 = 4.472_135_953_881_546e-5;
 
 /// The entity that a recipe selects, by history.
 struct Found {
@@ -196,7 +202,7 @@ struct Surroundings<'a> {
 
 impl<'a> Surroundings<'a> {
     fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        let boundaries = face_boundary_edge_index(topology);
+        let boundaries = complete_face_boundaries(topology);
         let ends = endpoint_index(topology);
         let mut edge_faces = HashMap::<i64, BTreeSet<i64>>::new();
         let mut vertex_faces = HashMap::<i64, BTreeSet<i64>>::new();
@@ -491,13 +497,11 @@ fn line_holds(origin: Point3, direction: Vector3, point: Point3) -> bool {
 }
 
 fn same_line(left: (Point3, Vector3), right: (Point3, Vector3)) -> bool {
-    left.1
-        .unit()
-        .zip(right.1.unit())
-        .is_some_and(|(along, other)| {
-            (along.dot(other).abs() - 1.0).abs() <= EPS_DATUM_INPUT_AXIS
-                && line_holds(left.0, along, right.0)
-        })
+    let line = |(origin, direction)| Some((origin, UnitVector3::normalized(direction)?));
+    line(left)
+        .zip(line(right))
+        .and_then(|(left, right)| parallel::lines(left, right, DATUM_INPUT_LINE_SINE))
+        .is_some_and(|(_, distance)| distance <= EPS_DATUM_INPUT_MM)
 }
 
 #[cfg(test)]

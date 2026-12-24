@@ -2,6 +2,7 @@
 //! Identities and document records read from Keywords histories.
 
 use crate::records::{Feature, FeatureContent, FeatureHistory};
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
@@ -158,29 +159,31 @@ pub(crate) struct SourceBinding<'a> {
     pub(crate) neutral: FeatureId,
 }
 
+/// The record and the neutral feature of each object identifier of `history`
+/// that is no metadata. `None` marks an identifier that more than one record
+/// states.
 pub(crate) fn unique_source_bindings(
     history: &FeatureHistory,
 ) -> Result<HashMap<FeatureSource, Option<SourceBinding<'_>>>, CodecError> {
-    let mut bindings = HashMap::new();
     let metadata = HistoryMetadata::new(&history.features);
-    for feature in &history.features {
-        if metadata.contains(feature) {
-            continue;
-        }
-        let Some(source) = feature.source_id.filter(|_| feature.names_object()) else {
-            continue;
-        };
-        if let Some(existing) = bindings.get_mut(&source) {
-            *existing = None;
-            continue;
-        }
-        let binding = SourceBinding {
-            native: feature.id.as_str(),
-            neutral: neutral_feature_id(&feature.id)?,
-        };
-        bindings.insert(source, Some(binding));
-    }
-    Ok(bindings)
+    unique_index(
+        history
+            .features
+            .iter()
+            .filter(|feature| !metadata.contains(feature))
+            .filter_map(|feature| Some((feature.object_identity()?, feature))),
+    )
+    .into_iter()
+    .map(|(source, feature)| {
+        let binding = feature.map(|feature| {
+            Ok::<_, CodecError>(SourceBinding {
+                native: feature.id.as_str(),
+                neutral: neutral_feature_id(&feature.id)?,
+            })
+        });
+        Ok((source, binding.transpose()?))
+    })
+    .collect()
 }
 
 pub(crate) fn incomplete_history_reference_features(

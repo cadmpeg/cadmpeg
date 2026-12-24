@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::{json, serde_erase::json};
 
 use cadmpeg_ir::design::evaluation::{
@@ -13,7 +14,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::Unstated;
 
 use super::super::super::ops::UNREAD_BOOLEAN;
-use super::{output, settle, Settled};
+use super::{settle, Settled};
 
 fn id(name: &str) -> FeatureId {
     FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap()
@@ -78,14 +79,19 @@ fn second(current: &[BodyId], second: Vec<RecordRef>, first: Vec<RecordRef>) -> 
     settle(
         &mut features,
         &Settled {
+            scope: &super::super::super::root_definition(),
             evaluations: states.iter().collect(),
             configuration: None,
             current: (&after("Third"), current),
         },
+        &ResourceLimits::default(),
         &mut unread,
         |_| true,
     );
-    let boolean = output(&mut features[1].definition.operation)
+    let boolean = features[1]
+        .definition
+        .operation
+        .solid_output_mut()
         .unwrap()
         .boolean
         .clone();
@@ -124,12 +130,20 @@ fn a_feature_without_a_state_before_it_stays_unread() {
     let mut unread = vec![(id("Second"), UNREAD_BOOLEAN)];
     let bodies = [body("a")];
     let at = after("Second");
+    let scope = super::super::super::root_definition();
     let states = Settled {
+        scope: &scope,
         evaluations: Vec::new(),
         configuration: None,
         current: (&at, &bodies),
     };
-    settle(&mut features, &states, &mut unread, |_| true);
+    settle(
+        &mut features,
+        &states,
+        &ResourceLimits::default(),
+        &mut unread,
+        |_| true,
+    );
     assert_eq!(unread.len(), 1);
     // A feature that does not add material is not settled either.
     let first = state("First", StateBase::Current(at.clone()), Vec::new());
@@ -137,9 +151,21 @@ fn a_feature_without_a_state_before_it_stays_unread() {
         evaluations: vec![&first],
         ..states
     };
-    settle(&mut features, &states, &mut unread, |_| false);
+    settle(
+        &mut features,
+        &states,
+        &ResourceLimits::default(),
+        &mut unread,
+        |_| false,
+    );
     assert_eq!(unread.len(), 1);
-    settle(&mut features, &states, &mut unread, |_| true);
+    settle(
+        &mut features,
+        &states,
+        &ResourceLimits::default(),
+        &mut unread,
+        |_| true,
+    );
     assert!(unread.is_empty());
 }
 
@@ -169,10 +195,12 @@ fn a_feature_that_adds_a_body_and_changes_another_stays_unread() {
     settle(
         &mut features,
         &Settled {
+            scope: &super::super::super::root_definition(),
             evaluations: vec![&first],
             configuration: None,
             current: (&at, &bodies),
         },
+        &ResourceLimits::default(),
         &mut unread,
         |_| true,
     );

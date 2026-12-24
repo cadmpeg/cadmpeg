@@ -153,7 +153,7 @@ fn combine_registered_versions_select_their_own_grammar() {
             }],
             secondary_records: Vec::new(),
         });
-        let records = MeshOperationRecords::index(View::over_retained(&bytes), meta);
+        let records = crate::design::decode::mesh_operations::tests::index_records(&bytes, meta);
         let parsed =
             crate::test_support::with_decode_context(|ctx| records.combine_scope(ctx, 7)).unwrap();
         if version == 3 {

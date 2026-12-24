@@ -6,14 +6,14 @@ use super::edge_operand_history::{design_axis, historical_edge_axis};
 use super::treatment_candidates::treatment_edge_candidates;
 use super::{
     projection_was_finalized, EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9,
-    EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9, EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E8,
-    EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E9,
+    EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9, MIRROR_PLANE_DISTANCE, MIRROR_PLANE_NORMAL_SINE,
 };
 use crate::history_records::{
     fast_map::{FastMap, FastSet},
     same_axis_line,
     states::{
-        effective_scope_previous_history_state_id, history_state_reaches, unique_history_state_pair,
+        effective_scope_previous_history_state_id, histories_of_scope, history_state_reaches,
+        scope_state_pair,
     },
     AsmHistoricalCoedge, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory, AsmTopologyScope,
     FamilySlots,
@@ -26,6 +26,8 @@ use crate::records::{
         extrude_selection::DesignExtrudeSelectionMember, extrude_selection::DesignOperandRole,
     },
 };
+use cadmpeg_ir::geometry::parallel;
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(super) fn boundary_edges_in_changes(boundary_edges: &[i64], changes: &[i64]) -> Vec<i64> {
@@ -1216,12 +1218,9 @@ pub(crate) fn bind_circular_pattern_axes(
         let Some(axis) = axes.next() else {
             continue;
         };
-        let axis_line = (axis.origin.get(), *axis.direction.as_raw());
+        let axis_line = (axis.origin.get(), axis.direction);
         if axes.any(|candidate| {
-            !same_axis_line(
-                axis_line,
-                (candidate.origin.get(), *candidate.direction.as_raw()),
-            )
+            !same_axis_line(axis_line, (candidate.origin.get(), candidate.direction))
         }) {
             continue;
         }
@@ -1385,19 +1384,17 @@ pub(crate) fn bind_mirror_selection_planes(
     operands: &[crate::records::topology::entity_selection::DesignEntitySelectionOperand],
     face_operands: &[crate::records::topology::face::DesignFaceOperand],
     identities: &[crate::records::topology::construction::DesignConstructionOperandIdentity],
-    histories: &[AsmHistory],
+    (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
     design_types: &[crate::records::entity_header::SegmentType],
 ) {
     for scope in scopes {
         let stream = crate::ids::native_stream(&scope.id).map(str::to_owned);
         let record_index = scope.record_index;
-        let history_state_id = scope.history_state_id();
-        // A scope that stores no preceding state takes it from its history
-        // state.
-        let previous_history_state_id =
-            crate::history_records::states::effective_scope_previous_history_state_id(
-                scope, histories,
-            );
+        let histories = histories_of_scope(&scope.id, scope_histories, histories);
+        let history_context = scope
+            .mirror_construction()
+            .and_then(|_| scope_state_pair(scope, histories))
+            .map(|(history, _, previous)| (history, previous.state_id));
         let Some(construction) = scope.mirror_construction_mut() else {
             continue;
         };
@@ -1407,12 +1404,6 @@ pub(crate) fn bind_mirror_selection_planes(
         let Some(selection_record_index) = construction.plane_selection_record_index else {
             continue;
         };
-        let history_context = history_state_id.zip(previous_history_state_id).and_then(
-            |(state_id, previous_state_id)| {
-                unique_history_state_pair(histories, state_id, previous_state_id)
-                    .map(|(history, _, _)| (history, previous_state_id))
-            },
-        );
         let mut matching_groups = groups.iter().filter(|group| {
             crate::ids::native_stream(&group.id) == stream.as_deref()
                 && group.scope_record_index == record_index
@@ -1832,10 +1823,13 @@ pub(super) fn historical_mirror_plane(
 }
 
 fn mirror_planes_coincident(left: &HistoricalMirrorPlane, right: &HistoricalMirrorPlane) -> bool {
-    let dot = left.normal.dot(right.normal);
-    let normal_distance = right.origin.vector_from(left.origin).dot(left.normal);
-    (dot.abs() - 1.0).abs() <= EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E9
-        && normal_distance.abs() <= EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E8
+    let plane = |plane: &HistoricalMirrorPlane| {
+        Some((plane.origin, UnitVector3::normalized(plane.normal)?))
+    };
+    plane(left)
+        .zip(plane(right))
+        .and_then(|(left, right)| parallel::planes(left, right, MIRROR_PLANE_NORMAL_SINE))
+        .is_some_and(|(_, distance)| distance.abs() <= MIRROR_PLANE_DISTANCE)
 }
 
 fn historical_mirror_plane_in_state(

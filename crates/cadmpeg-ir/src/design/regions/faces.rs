@@ -275,8 +275,9 @@ impl Faces {
     }
 
     /// The regions that the loops of `curves` bound, nested alternately, each
-    /// as its faces. A curve of no loop bounds nothing.
-    fn nested(&self, curves: &BTreeSet<usize>) -> Projected<Vec<BTreeSet<usize>>> {
+    /// as its faces, and whether one of them is an island in a hole. A curve
+    /// of no loop bounds nothing.
+    fn nested(&self, curves: &BTreeSet<usize>) -> Projected<(Vec<BTreeSet<usize>>, bool)> {
         let mut taken = vec![false; self.edges.len()];
         for edge in curves
             .iter()
@@ -323,12 +324,14 @@ impl Faces {
         let outside = cells.of(node(None));
         let mut region = BTreeMap::from([(outside, false)]);
         let mut open = VecDeque::from([(outside, false)]);
+        let mut island = false;
         while let Some((cell, taken)) = open.pop_front() {
             for part in within.get(&cell).into_iter().flatten() {
                 // A part is reached first from the cell that surrounds it.
                 for inner in beside.remove(part).into_iter().flatten() {
                     if let Entry::Vacant(region) = region.entry(inner) {
                         region.insert(!taken);
+                        island |= !taken && cell != outside;
                         open.push_back((inner, !taken));
                     }
                 }
@@ -341,7 +344,7 @@ impl Faces {
                 regions.entry(cell).or_default().insert(face);
             }
         }
-        Ok(regions.into_values().collect())
+        Ok((regions.into_values().collect(), island))
     }
 }
 
@@ -1077,7 +1080,7 @@ impl Arrangement {
     /// region is no region of it, the sketch is picked and a curve that is
     /// not read can bound a face, or a loop meets one that it lies inside of.
     pub fn taken(&self, profile: &ProfileRef) -> Projected<Vec<BTreeSet<usize>>> {
-        self.taken_with_inventory(profile, None)
+        Ok(self.taken_with_inventory(profile, None)?.0)
     }
 
     /// As [`Self::taken`], resolving loop indices against `sketch` rather
@@ -1095,12 +1098,13 @@ impl Arrangement {
         if sketch.id != self.sketch {
             return Err(NO_PROFILE);
         }
-        self.taken_with_inventory(profile, Some(sketch))
+        Ok(self.taken_with_inventory(profile, Some(sketch))?.0)
     }
 
-    /// The regions a writer with alternating loop nesting can use. A whole
-    /// sketch with one face and no holes selects the same material at every
-    /// level as it does with alternating nesting.
+    /// The regions a writer with alternating loop nesting can use. A profile
+    /// with no island in a hole selects the same material with one level of
+    /// holes as it does with alternating nesting, and a whole sketch with one
+    /// face and no holes does so at every level.
     ///
     /// # Errors
     ///
@@ -1112,9 +1116,13 @@ impl Arrangement {
         sketch: &Sketch,
         nesting: Option<LoopNesting>,
     ) -> Projected<Vec<BTreeSet<usize>>> {
-        let regions = self.taken_in(profile, sketch)?;
+        if sketch.id != self.sketch {
+            return Err(NO_PROFILE);
+        }
+        let (regions, island) = self.taken_with_inventory(profile, Some(sketch))?;
         match nesting {
             None | Some(LoopNesting::Alternate) => Ok(regions),
+            Some(LoopNesting::OneLevel) if !island => Ok(regions),
             Some(LoopNesting::EveryLevel)
                 if matches!(&profile.picks, Picks::Named(picks)
                     if matches!(picks.as_slice(), [Picked { target: PickTarget::Sketch(_), .. }]))
@@ -1126,11 +1134,13 @@ impl Arrangement {
         }
     }
 
+    /// The regions of [`Self::taken`], and whether the loop nesting made one
+    /// of them an island in a hole.
     fn taken_with_inventory(
         &self,
         profile: &ProfileRef,
         inventory: Option<&Sketch>,
-    ) -> Projected<Vec<BTreeSet<usize>>> {
+    ) -> Projected<(Vec<BTreeSet<usize>>, bool)> {
         let Picks::Named(members) = &profile.picks else {
             return Err(NO_PROFILE);
         };
@@ -1172,10 +1182,13 @@ impl Arrangement {
                 },
             }
         }
+        let mut island = false;
         if !picked.is_empty() {
-            regions.extend(faces.nested(&picked)?);
+            let (nested, holds_island) = faces.nested(&picked)?;
+            regions.extend(nested);
+            island = holds_island;
         }
-        Ok(regions)
+        Ok((regions, island))
     }
 
     /// The faces inside the outer ring of `region` and outside its holes.

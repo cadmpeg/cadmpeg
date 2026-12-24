@@ -304,8 +304,8 @@ pub(crate) fn face_axis(
                 .all(|axis| {
                     axis.is_some_and(|axis| {
                         crate::history_records::same_axis_line(
-                            (first.origin.get(), *first.direction.as_raw()),
-                            (axis.origin.get(), *axis.direction.as_raw()),
+                            (first.origin.get(), first.direction),
+                            (axis.origin.get(), axis.direction),
                         )
                     })
                 })
@@ -314,8 +314,8 @@ pub(crate) fn face_axis(
     match (entity_axis, recipe_axis) {
         (Some(entity), Some(recipe))
             if crate::history_records::same_axis_line(
-                (entity.origin.get(), *entity.direction.as_raw()),
-                (recipe.origin.get(), *recipe.direction.as_raw()),
+                (entity.origin.get(), entity.direction),
+                (recipe.origin.get(), recipe.direction),
             ) =>
         {
             Some(entity)
@@ -345,16 +345,8 @@ pub(super) fn analytic_surface_axis(
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
             (plane_surface.origin(), *plane_surface.frame().axis())
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            (cylinder_surface.origin(), *cylinder_surface.frame().axis())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-            (cone_surface.origin(), *cone_surface.frame().axis())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-            (torus_surface.center(), *torus_surface.frame().axis())
-        }
-        _ => return None,
+        SurfaceGeometry::Solved(surface) => surface.revolution_axis()?,
+        SurfaceGeometry::Procedural { .. } => return None,
     };
     Some(AxisValue { origin, direction })
 }

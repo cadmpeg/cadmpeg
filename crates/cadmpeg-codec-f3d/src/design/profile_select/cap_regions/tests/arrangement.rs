@@ -131,8 +131,9 @@ fn crossing_circles_bound_disc_minus_two_lunes() {
         &central[0].region.polyline
     ));
     let boundary = &central[0].region.boundary;
+    let no_holes: &[Vec<_>] = &[];
     let neutral = crate::design::trimmed_regions::TrimmedRegions::within(TOLERANCE)
-        .region(&entities, &sketch.id, boundary, &[] as &[Vec<_>])
+        .region(&entities, &sketch.id, boundary, no_holes)
         .expect("crossing-circle boundary must become a neutral region");
     assert!(neutral.holes.is_empty());
     assert!(neutral.outer.iter().all(|use_| use_.fragment.is_some()));
@@ -339,8 +340,9 @@ fn after_state_cap_selects_disc_minus_two_lunes() {
     };
     assert!(hole_boundaries.is_empty());
     assert_eq!(outer_boundary.len(), 4);
+    let no_holes: &[Vec<_>] = &[];
     let neutral = crate::design::trimmed_regions::TrimmedRegions::within(TOLERANCE)
-        .region(&entities, &sketch.id, outer_boundary, &[] as &[Vec<_>])
+        .region(&entities, &sketch.id, outer_boundary, no_holes)
         .unwrap();
     assert_eq!(neutral.outer.len(), 4);
     assert!(neutral.holes.is_empty());

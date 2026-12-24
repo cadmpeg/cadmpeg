@@ -2,7 +2,9 @@
 //! The edge that a constant-radius blend face replaces.
 
 use crate::history_records::AsmHistoricalTopology;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{HashMap, HashSet};
 
 type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
@@ -302,7 +304,7 @@ const SAME_SURFACE_POSITION_TOLERANCE: f64 = 1.0e-9;
 const SAME_SURFACE_DIRECTION_TOLERANCE: f64 = 1.0e-9;
 
 /// The only plane row of a carrier with no cylinder, axis, or radius row.
-fn only_plane(topology: &AsmHistoricalTopology, surface: i64) -> Option<(Point3, Vector3)> {
+fn only_plane(topology: &AsmHistoricalTopology, surface: i64) -> Option<PlaneRow> {
     let mut planes = topology
         .surface_planes
         .iter()
@@ -320,11 +322,14 @@ fn only_plane(topology: &AsmHistoricalTopology, surface: i64) -> Option<(Point3,
             .surface_radii
             .iter()
             .any(|row| row.surface == surface);
-    (planes.next().is_none() && !curved).then_some((plane.origin, plane.normal.unit()?))
+    if planes.next().is_some() || curved {
+        return None;
+    }
+    plane.point_normal()
 }
 
 /// The only cylinder row of a carrier with no plane row.
-fn only_cylinder(topology: &AsmHistoricalTopology, surface: i64) -> Option<(Point3, Vector3, f64)> {
+fn only_cylinder(topology: &AsmHistoricalTopology, surface: i64) -> Option<CylinderRow> {
     let mut cylinders = topology
         .surface_cylinders
         .iter()
@@ -334,11 +339,10 @@ fn only_cylinder(topology: &AsmHistoricalTopology, surface: i64) -> Option<(Poin
         .surface_planes
         .iter()
         .any(|row| row.surface == surface);
-    (cylinders.next().is_none() && !planar).then_some((
-        cylinder.origin,
-        cylinder.axis.unit()?,
-        cylinder.radius,
-    ))
+    if cylinders.next().is_some() || planar {
+        return None;
+    }
+    Some((cylinder.axis_line()?, cylinder.radius))
 }
 
 /// Whether two carriers of different states are one surface: planes through
@@ -356,12 +360,14 @@ pub(super) fn same_surface(
     )
 }
 
-type PlaneRow = (Point3, Vector3);
-type CylinderRow = (Point3, Vector3, f64);
+/// The point and the normal.
+type PlaneRow = (Point3, UnitVector3);
+/// The axis line and the radius.
+type CylinderRow = ((Point3, UnitVector3), f64);
 
 pub(super) struct SurfaceIndex {
-    planes: FastMap<i64, Option<PlaneRow>>,
-    cylinders: FastMap<i64, Option<CylinderRow>>,
+    planes: FastMap<i64, Option<(Point3, Vector3)>>,
+    cylinders: FastMap<i64, Option<(Point3, Vector3, f64)>>,
 }
 
 impl SurfaceIndex {
@@ -376,12 +382,12 @@ impl SurfaceIndex {
 
     fn plane(&self, id: i64) -> Option<PlaneRow> {
         let (origin, normal) = unique(&self.planes, id)?;
-        Some((origin, normal.unit()?))
+        Some((origin, UnitVector3::normalized(normal)?))
     }
 
     fn cylinder(&self, id: i64) -> Option<CylinderRow> {
         let (origin, axis, radius) = unique(&self.cylinders, id)?;
-        Some((origin, axis.unit()?, radius))
+        Some(((origin, UnitVector3::normalized(axis)?), radius))
     }
 
     pub(super) fn matches(&self, left: i64, other: &Self, right: i64) -> bool {
@@ -400,16 +406,16 @@ fn compare_surfaces(
     left_cylinder: Option<CylinderRow>,
     right_cylinder: Option<CylinderRow>,
 ) -> bool {
-    if let (Some((left, left_normal)), Some((right, right_normal))) = (left_plane, right_plane) {
-        return left_normal.cross(right_normal).norm() <= SAME_SURFACE_DIRECTION_TOLERANCE
-            && left_normal.dot(right.vector_from(left)).abs() <= SAME_SURFACE_POSITION_TOLERANCE;
+    if let (Some(left), Some(right)) = (left_plane, right_plane) {
+        return parallel::planes(left, right, SAME_SURFACE_DIRECTION_TOLERANCE)
+            .is_some_and(|(_, distance)| distance.abs() <= SAME_SURFACE_POSITION_TOLERANCE);
     }
-    if let (Some((left, left_axis, left_radius)), Some((right, right_axis, right_radius))) =
+    if let (Some((left, left_radius)), Some((right, right_radius))) =
         (left_cylinder, right_cylinder)
     {
-        return left_axis.cross(right_axis).norm() <= SAME_SURFACE_DIRECTION_TOLERANCE
-            && right.vector_from(left).cross(left_axis).norm() <= SAME_SURFACE_POSITION_TOLERANCE
-            && (left_radius - right_radius).abs() <= SAME_SURFACE_POSITION_TOLERANCE;
+        return (left_radius - right_radius).abs() <= SAME_SURFACE_POSITION_TOLERANCE
+            && parallel::lines(left, right, SAME_SURFACE_DIRECTION_TOLERANCE)
+                .is_some_and(|(_, distance)| distance <= SAME_SURFACE_POSITION_TOLERANCE);
     }
     false
 }

@@ -64,19 +64,12 @@ impl SketchFrame {
         let origin =
             FinitePoint3::new(self.origin.into()).ok_or("the sketch frame is unresolved")?;
         let axis = |value: [f64; 3]| {
-            let vector = FiniteVector3::new(value.into()).ok_or("the sketch axis is degenerate")?;
-            UnitVector3::normalized_nonzero(vector).ok_or("the sketch axis is degenerate")
+            FiniteVector3::new(value.into())
+                .and_then(UnitVector3::normalized_nonzero)
+                .ok_or("the sketch axis is degenerate")
         };
-        let x_axis = axis(self.u_axis)?;
-        let z_axis = axis(self.normal)?;
-        let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))
-            .ok_or("the sketch frame is degenerate")?;
-        Ok(FrameValue {
-            origin,
-            x_axis,
-            y_axis,
-            z_axis,
-        })
+        FrameValue::from_axes(origin, axis(self.normal)?, axis(self.u_axis)?)
+            .ok_or_else(|| "the sketch frame is degenerate".to_owned())
     }
 }
 

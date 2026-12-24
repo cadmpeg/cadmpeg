@@ -8,14 +8,12 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{
     Guide, Loft, LoftShape, PointCondition, PointSection, Section, SectionForm, Spine,
 };
-use cadmpeg_ir::design::options::{NativeOptions, SectionCondition, Targets};
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::options::{NativeOptions, SectionCondition};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-use super::body::{input, output, Source};
+use super::body::{input, names_bodies, output, Source, TARGET_BODIES};
 use crate::design::feature_project::sweep_loft::{loft_groups, LoftGroups};
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{DesignLoftConstruction, DesignLoftEndCondition};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -101,18 +99,9 @@ pub(super) fn loft(
         }
         merge
     });
-    let targets = match stored.operation {
-        DesignExtrudeOperation::NewBody => Targets::unread(Anchor::Input),
-        _ => Targets::Selected(source.role_members(
-            |role| {
-                matches!(
-                    role,
-                    DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
-                )
-            },
-            "the target bodies",
-        )),
-    };
+    let targets = source.targets(stored.operation, source.holds_bodies(), |source| {
+        source.role_members(names_bodies, TARGET_BODIES)
+    });
     let spine = centerline.map(|centerline| Spine::Centerline {
         path: source.members(Some(centerline), "the centerline"),
         sections: None,

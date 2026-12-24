@@ -48,7 +48,10 @@ use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
+use crate::carchive::declaration::{declarations, Declaration};
+use crate::carchive::word::{word_at, Word, CLASS_TAG_BIT};
 use crate::container::ContainerScan;
+use crate::framed_string::MARKER as STRING_MARKER;
 
 /// Configuration object streams read with a `ResolvedFeatures` stream.
 const WALKED_CONFIGURATION_COUNT: CoverageKey =
@@ -60,16 +63,12 @@ const RECONCILED_CONFIGURATION_COUNT: CoverageKey =
 const CLASS_DECLARATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_declaration_count");
 
-/// Length of a class declaration's fixed header: `ff ff`, schema, name length.
-const DECLARATION_HEADER_LEN: usize = 6;
 /// The tag that opens a class declaration (§2.2).
 const NEW_CLASS_TAG: [u8; 2] = [0xff, 0xff];
 /// The u16 a compound-file part's `ResolvedFeatures` stream opens with.
 pub(crate) const COMPOUND_OPENING_LEN: usize = 2;
-/// Shortest class name a declaration carries.
-const SHORTEST_CLASS_NAME: u8 = 3;
-/// Longest class name a declaration carries.
-const LONGEST_CLASS_NAME: u8 = 0x3f;
+/// The first schema that no class of an object stream declares.
+const SCHEMA_LIMIT: u16 = 0x0200;
 /// Body bytes that identify a class's objects.
 const OPENING_LEN: usize = 6;
 /// Highest index read for the name class from name tags (`k 80 ff fe ff`).
@@ -85,8 +84,6 @@ pub(crate) const DECLARATION_INDICES: i64 = 2;
 /// Highest first map index read from the name class's declaration; a higher
 /// reading is not a name tag.
 const HIGHEST_DECLARED_FIRST_INDEX: i64 = 0x7e;
-/// A word at or above this value, without bit 15, is data inside a body.
-const DATA_WORD_FLOOR: u16 = 0x1000;
 /// Largest downward move of the counter at a declaration.
 const LARGEST_MOVE_DOWN: i64 = 50;
 /// Largest upward move of the counter at a declaration.
@@ -116,14 +113,10 @@ const AMBIGUOUS_OPENING_CLASSES: [&str; 4] = [
     "moFaceRef_c",
     "moSketchRegion_c",
 ];
-/// Bit 15 of a class tag word.
-const CLASS_TAG_BIT: u16 = 0x8000;
 /// Distinct 15-bit tag indices.
 const TAG_INDICES: usize = 1 << 15;
 /// Bytes of class-map tag index charged as one work unit.
 const CLASS_MAP_INDEX_BYTES_PER_CHARGE: usize = 1024;
-/// A Unicode `CString` marker.
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 
 /// The class map one configuration object stream reaches.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -455,31 +448,6 @@ pub(crate) fn resolved_features_count(resolved: &[u8]) -> Option<u32> {
     resolved_count(resolved)
 }
 
-/// One class declaration.
-#[derive(Debug, Clone, Copy)]
-struct Declaration<'a> {
-    offset: usize,
-    name: &'a str,
-    body: usize,
-}
-
-/// What the word at an offset looks like.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Word {
-    /// End of the payload.
-    End,
-    /// `ff ff`.
-    Declaration,
-    /// `ff fe ff`.
-    String,
-    /// Bit 15 set: a class tag.
-    Tag,
-    /// Below `0x1000`: a count, flag or small integer.
-    Small,
-    /// Anything else: data inside a body.
-    Data,
-}
-
 /// The walker's record of one class name.
 #[derive(Debug, Clone)]
 struct Class {
@@ -559,18 +527,18 @@ struct StreamIndex<'p> {
 
 impl<'p> StreamIndex<'p> {
     fn new(payload: &'p [u8], features: &'p [u8]) -> Self {
-        let declarations = declarations(payload);
+        let declarations = class_declarations(payload).collect::<Vec<_>>();
         let mut opening_counts = FastMap::<&[u8], usize>::default();
         for declaration in &declarations {
             *opening_counts
-                .entry(opening(payload, declaration.body))
+                .entry(opening(payload, declaration.body()))
                 .or_default() += 1;
         }
         let unique = |bytes: &[u8]| opening_counts.get(bytes) == Some(&1) && distinct_bytes(bytes);
         let mut site_openings = FastMap::default();
         let mut openings = FastMap::<&[u8], Vec<usize>>::default();
         for declaration in &declarations {
-            let bytes = opening(payload, declaration.body);
+            let bytes = opening(payload, declaration.body());
             if unique(bytes) {
                 openings.entry(bytes).or_default();
                 if !AMBIGUOUS_OPENING_CLASSES.contains(&declaration.name) {
@@ -723,14 +691,14 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             {
                 declaration += 1;
                 self.declare(found)?;
-                at = found.body;
+                at = found.body();
                 continue;
             }
             let Some(word) = View::u16_le_at(payload, at) else {
                 break;
             };
-            if word & 0x8000 != 0 && word != u16::MAX {
-                let index = i64::from(word & 0x7fff);
+            if word & CLASS_TAG_BIT != 0 && word != u16::MAX {
+                let index = i64::from(word & !CLASS_TAG_BIT);
                 let held = self
                     .known
                     .get(&index)
@@ -775,11 +743,11 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
     /// Records a declaration, moving the counter when the declaration's
     /// recurrences name another index.
     fn declare(&mut self, found: Declaration<'p>) -> Result<(), CodecError> {
-        let bytes = opening(self.payload, found.body);
+        let bytes = opening(self.payload, found.body());
         let mut index = self.next;
         let mut confirmed = false;
         if self.index.opening_counts.get(bytes) == Some(&1) && distinct_bytes(bytes) {
-            let readings = self.readings(found.body, index)?;
+            let readings = self.readings(found.body(), index)?;
             if readings.get(&0).is_some_and(|count| *count > 0) {
                 confirmed = true;
             } else if let Some(shift) = dominant_shift(&readings) {
@@ -794,10 +762,10 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         }
         self.known.insert(index, found.name);
         self.order.push(found.name);
-        let opening_word = word_at(self.payload, found.body);
+        let opening_word = word_at(self.payload, found.body());
         let class = self.classes.entry(found.name).or_insert_with(|| Class {
             index,
-            body: found.body,
+            body: found.body(),
             opening: opening_word,
             anchors: 0,
             anchored: false,
@@ -815,7 +783,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             .get(found.name)
             .is_some_and(|class| !class.anchored)
         {
-            let anchors = self.anchors(found.body);
+            let anchors = self.anchors(found.body());
             if let Some(class) = self.classes.get_mut(found.name) {
                 class.anchors = anchors;
                 class.anchored = true;
@@ -951,7 +919,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         after
             .checked_sub(1)
             .and_then(|last| self.index.declarations.get(last))
-            .is_some_and(|found| at < found.body)
+            .is_some_and(|found| at < found.body())
     }
 
     /// The classes of the map, by index.
@@ -1105,10 +1073,10 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             let Some(word) = View::u16_le_at(payload, tag_at) else {
                 continue;
             };
-            if word & 0x8000 == 0 || word == u16::MAX {
+            if word & CLASS_TAG_BIT == 0 || word == u16::MAX {
                 continue;
             }
-            let shift = sub(i64::from(word & 0x7fff), index)?;
+            let shift = sub(i64::from(word & !CLASS_TAG_BIT), index)?;
             let named = add(index, shift)?;
             if (-LARGEST_MOVE_DOWN..=LARGEST_MOVE_UP).contains(&shift)
                 && named >= 0
@@ -1213,9 +1181,9 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             return true;
         }
         View::u16_le_at(payload, at).is_some_and(|word| {
-            word & 0x8000 != 0
+            word & CLASS_TAG_BIT != 0
                 && word != u16::MAX
-                && self.known.contains_key(&i64::from(word & 0x7fff))
+                && self.known.contains_key(&i64::from(word & !CLASS_TAG_BIT))
         })
     }
 }
@@ -1242,11 +1210,11 @@ fn dominant_shift(readings: &HashMap<i64, usize>) -> Option<i64> {
 /// the first name tag after the declaration's own name, less two for each
 /// declaration before it.
 fn declared_first_index(payload: &[u8]) -> Option<i64> {
-    let declarations = declarations(payload);
+    let declarations = class_declarations(payload).collect::<Vec<_>>();
     let position = declarations
         .iter()
         .position(|declaration| declaration.name == NAME_CLASS)?;
-    let mut at = declarations.get(position)?.body;
+    let mut at = declarations.get(position)?.body();
     if payload.get(at..at.checked_add(STRING_MARKER.len())?)? != STRING_MARKER {
         return None;
     }
@@ -1263,11 +1231,11 @@ fn declared_first_index(payload: &[u8]) -> Option<i64> {
         .checked_mul(DECLARATION_INDICES)?;
     while at.checked_add(2 + STRING_MARKER.len())? <= payload.len() {
         let word = View::u16_le_at(payload, at)?;
-        if word & 0x8000 != 0
+        if word & CLASS_TAG_BIT != 0
             && word != u16::MAX
             && payload.get(at + 2..at + 2 + STRING_MARKER.len()) == Some(&STRING_MARKER[..])
         {
-            let first = i64::from(word & 0x7fff).checked_sub(before)?;
+            let first = i64::from(word & !CLASS_TAG_BIT).checked_sub(before)?;
             return (0..=HIGHEST_DECLARED_FIRST_INDEX)
                 .contains(&first)
                 .then_some(first);
@@ -1318,63 +1286,10 @@ pub(crate) fn first_map_index(payload: &[u8]) -> u32 {
         .unwrap_or_default()
 }
 
-/// Every class declaration, in stream order.
-fn declarations(payload: &[u8]) -> Vec<Declaration<'_>> {
-    let mut found = Vec::new();
-    let mut at = 0;
-    while at + DECLARATION_HEADER_LEN <= payload.len() {
-        let header = &payload[at..at + DECLARATION_HEADER_LEN];
-        let length = header[4];
-        if header[..2] != [0xff, 0xff]
-            || header[3] > 1
-            || !(1..=LONGEST_CLASS_NAME).contains(&length)
-            || header[5] != 0
-        {
-            at += 1;
-            continue;
-        }
-        let start = at + DECLARATION_HEADER_LEN;
-        let body = start + usize::from(length);
-        let name = clipped(payload, start, usize::from(length));
-        if let Some(name) = class_name(name) {
-            found.push(Declaration {
-                offset: at,
-                name,
-                body,
-            });
-        }
-        at = start;
-    }
-    found
-}
-
-/// A run-time class name: a letter or underscore, then letters, digits or
-/// underscores.
-fn class_name(bytes: &[u8]) -> Option<&str> {
-    let (&first, rest) = bytes.split_first()?;
-    let valid = bytes.len() >= usize::from(SHORTEST_CLASS_NAME)
-        && (first.is_ascii_alphabetic() || first == b'_')
-        && rest
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
-    valid.then(|| std::str::from_utf8(bytes).ok()).flatten()
-}
-
-fn word_at(payload: &[u8], at: usize) -> Word {
-    let Some(word) = View::u16_le_at(payload, at) else {
-        return Word::End;
-    };
-    if word == u16::MAX {
-        Word::Declaration
-    } else if payload.get(at..at + 3) == Some(&STRING_MARKER[..]) {
-        Word::String
-    } else if word & 0x8000 != 0 {
-        Word::Tag
-    } else if word < DATA_WORD_FLOOR {
-        Word::Small
-    } else {
-        Word::Data
-    }
+/// The class declarations of an object stream, in stream order.
+fn class_declarations(payload: &[u8]) -> impl Iterator<Item = Declaration<'_>> {
+    declarations(payload)
+        .filter(|declaration| declaration.schema < SCHEMA_LIMIT && declaration.is_distinct())
 }
 
 /// The body opening at `body`, shorter at the end of the payload.

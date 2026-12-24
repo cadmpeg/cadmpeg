@@ -15,7 +15,6 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -26,7 +25,7 @@ use cadmpeg_ir::topology::{BodyKind, Sense};
 use super::extrude::profile::{ProfileLoop, ProfileRegion};
 use super::extrude::{self, add, distance_to_axis, dot, point, scale, sub, unique, vector};
 use super::item::body_faces::BodyFaces;
-use super::item::{new_solid, Profiled, Rows};
+use super::item::{built_from_value, new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::sketch::{CurveGeometry, Entity, PlannedSketch};
 
@@ -111,8 +110,8 @@ pub(super) fn plan<'a>(
         region: ProfileRegion { loops, open_curve },
         linear,
     } = rows.profiled(&revolve.profile, revolve.loops)?;
-    if !matches!(revolve.loops, None | Some(LoopNesting::EveryLevel)) || revolve.fit.is_some() {
-        return Err("its profile states a loop nesting or a fit, which the writer does not write");
+    if revolve.fit.is_some() {
+        return Err("its profile states a fit, which the writer does not write");
     }
     let construction = revolve.axis.as_ref().ok_or("its axis is not established")?;
     let frame = Frame::of(planned).ok_or("its sketch lies on a construction plane")?;
@@ -247,6 +246,7 @@ fn axis(
     }
     let picked = match construction.inputs.as_slice() {
         [] => None,
+        [_] if built_from_value(construction).is_some() => None,
         [input] => Some(picked_line(input, sketch)?),
         _ => return Err("its axis has more than one input"),
     };

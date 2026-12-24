@@ -20,6 +20,10 @@ pub(crate) mod reference_fields;
 pub(crate) mod utf16;
 use utf16::Utf16View;
 
+/// The least length of a property of a design record: two empty names and a
+/// Boolean value.
+pub(crate) const MIN_PROPERTY_LEN: usize = 9;
+
 /// Read a u32-length-prefixed byte slice and return it with the end offset.
 pub(crate) fn lp_u32_bytes_at(bytes: &[u8], offset: usize) -> Option<(&[u8], usize)> {
     let length = usize::try_from(View::u32_le_at(bytes, offset)?).ok()?;
@@ -51,9 +55,16 @@ pub(crate) fn f64s_at<const N: usize>(bytes: &[u8], offset: usize) -> Option<[f6
 
 /// Read sixteen little-endian `f64` values at `offset` as a row-major matrix.
 pub(crate) fn matrix_rows_at(bytes: &[u8], offset: usize) -> Option<[[f64; 4]; 4]> {
+    let mut view = View::over_retained(bytes);
+    view.seek(offset)?;
+    take_matrix_rows(&mut view)
+}
+
+/// Take sixteen little-endian `f64` values as a row-major matrix.
+pub(crate) fn take_matrix_rows(view: &mut View<'_>) -> Option<[[f64; 4]; 4]> {
     let mut rows = [[0.0; 4]; 4];
-    for (cell, value) in rows.iter_mut().flatten().zip(f64s_at::<16>(bytes, offset)?) {
-        *cell = value;
+    for cell in rows.iter_mut().flatten() {
+        *cell = view.f64_le()?;
     }
     Some(rows)
 }

@@ -181,6 +181,15 @@ pub(super) fn losses(ir: &CadIr, regenerated_brep: bool) -> Vec<LossNote> {
         ir.model
             .tessellations
             .iter()
+            .filter(|mesh| mesh.colors().is_some())
+            .count(),
+        SldprtLossCode::WriterTessellationMetadataOmitted,
+        "tessellation colour set",
+    );
+    charge(
+        ir.model
+            .tessellations
+            .iter()
             .map(|mesh| mesh.feature_edges().len())
             .sum(),
         SldprtLossCode::WriterTessellationMetadataOmitted,
