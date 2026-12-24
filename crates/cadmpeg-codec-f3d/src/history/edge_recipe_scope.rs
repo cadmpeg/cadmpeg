@@ -23,11 +23,16 @@ pub(super) struct Index<'a> {
     operands: FastMap<(Option<&'a str>, u32), Vec<&'a DesignEdgeOperand>>,
     recipes: FastMap<&'a str, Option<i64>>,
     tags: FastMap<(Option<&'a str>, i64), Vec<TaggedFace<'a>>>,
+    /// The faces of the bodies outside the current model.
+    past: std::collections::HashSet<&'a str>,
 }
 
 impl<'a> Index<'a> {
     pub(super) fn new(sources: Sources<'a>) -> Self {
-        let mut index = Self::default();
+        let mut index = Self {
+            past: crate::records::sketch_links::past_faces(sources.tags),
+            ..Self::default()
+        };
         for operand in sources.operands {
             index
                 .operands
@@ -61,6 +66,8 @@ impl<'a> Index<'a> {
         index
     }
 
+    /// The faces of the edge recipes of `scope` that name their B-rep, those
+    /// of bodies outside the current model included.
     fn qualified_faces(&self, scope: &DesignParameterScope) -> Vec<&'a FaceId> {
         let mut faces = Vec::new();
         let key = (crate::ids::native_stream(&scope.id), scope.record_index);
@@ -101,7 +108,10 @@ impl<'a> Index<'a> {
         histories: &[&'h AsmHistory],
     ) -> Option<&'h AsmHistory> {
         scope.previous_history_state_id()?;
-        let faces = self.qualified_faces(scope);
+        let mut faces = self.qualified_faces(scope);
+        if faces.iter().any(|face| !self.past.contains(face.as_str())) {
+            faces.retain(|face| !self.past.contains(face.as_str()));
+        }
         faces.first()?;
         let mut matches = histories.iter().copied().filter(|history| {
             historical_brep_source(&history.id).is_some_and(|source| {

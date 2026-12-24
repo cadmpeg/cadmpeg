@@ -89,12 +89,12 @@ fn inferred(stated: &Stated) -> Option<&str> {
         .map(|loss| loss.message.as_str())
 }
 
-/// A new-body Sweep without an output body, whose history transition inserts
+/// A Sweep with `operation` and without an output body, whose history transition inserts
 /// one body: closed when `closed`, and with its loops read when `read`.
-fn inserted_form(closed: bool, read: bool) -> Option<BodyForm> {
+fn inserted_form(operation: DesignExtrudeOperation, closed: bool, read: bool) -> Option<BodyForm> {
     use crate::test_support::history::edit;
 
-    let mut document = swept_document(DesignExtrudeOperation::NewBody, None, Made::Nothing);
+    let mut document = swept_document(operation, None, Made::Nothing);
     let mut history = super::combine_transition(
         &mut document.records.design_parameter_scopes[0],
         true,
@@ -123,9 +123,12 @@ fn inserted_form(closed: bool, read: bool) -> Option<BodyForm> {
 
 #[test]
 fn a_sweep_without_a_current_body_takes_the_form_of_the_bodies_it_inserts() {
-    assert_eq!(inserted_form(true, true), Some(BodyForm::Solid));
-    assert_eq!(inserted_form(false, true), Some(BodyForm::Sheet));
-    assert_eq!(inserted_form(true, false), None);
+    use DesignExtrudeOperation::{Cut, NewBody};
+    assert_eq!(inserted_form(NewBody, true, true), Some(BodyForm::Solid));
+    assert_eq!(inserted_form(NewBody, false, true), Some(BodyForm::Sheet));
+    assert_eq!(inserted_form(NewBody, true, false), None);
+    // A Cut keeps the form that its result operation implies.
+    assert_eq!(inserted_form(Cut, false, true), Some(BodyForm::Solid));
 }
 
 #[test]

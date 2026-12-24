@@ -458,8 +458,11 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
     shadowed[0].design_references = vec![1];
     brep.add_past_tags(shadowed);
     assert_eq!(brep.persistent_subentity_tags.len(), 1);
-    brep.add_past_tags(past);
+    let mut partly = past;
+    partly[0].design_references = vec![1, 3];
+    brep.add_past_tags(partly);
     assert_eq!(brep.persistent_subentity_tags.len(), 2);
+    assert_eq!(brep.persistent_subentity_tags[1].design_references, [3]);
 }
 
 #[test]

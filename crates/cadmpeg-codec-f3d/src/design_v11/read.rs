@@ -953,17 +953,26 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// The form of every body that the feature of `scope` produces. Where a
-    /// Loft or Sweep has no current output body, the bodies that its history
-    /// transition inserts give the form.
-    pub(super) fn form(&self, scope: &DesignParameterScope) -> Option<BodyForm> {
+    /// The form of every body that the feature of `scope` with `operation`
+    /// produces. Where a new-body Loft or Sweep has no current output body, the
+    /// bodies that its history transition inserts give the form.
+    pub(super) fn form(
+        &self,
+        scope: &DesignParameterScope,
+        operation: crate::records::feature::extrude::DesignExtrudeOperation,
+    ) -> Option<BodyForm> {
         let mut kinds = scope
             .output_bodies
             .iter()
             .map(|output| self.index.bodies.get(output).map(|body| body.kind));
         let kind = match kinds.next() {
             Some(kind) => kind?,
-            None => *self.index.inserted_kinds.get(&scope.id)?,
+            None if operation
+                == crate::records::feature::extrude::DesignExtrudeOperation::NewBody =>
+            {
+                *self.index.inserted_kinds.get(&scope.id)?
+            }
+            None => return None,
         };
         kinds.all(|other| other == Some(kind)).then_some(())?;
         match kind {

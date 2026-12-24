@@ -168,17 +168,23 @@ impl Brep {
         Ok(past_tags)
     }
 
-    /// Adds each tag group of `past` whose names no face or edge of the
-    /// current bodies carries. A name is a token with its integer and a Design
-    /// reference.
+    /// Adds each tag group of `past` with those of its Design references whose
+    /// names no face or edge of the current bodies carries. A name is a token
+    /// with its integer and a Design reference.
     pub(crate) fn add_past_tags(&mut self, mut past: Vec<PersistentSubentityTag>) {
         let held = self
             .persistent_subentity_tags
             .iter()
-            .flat_map(tag_names)
+            .flat_map(|tag| {
+                let references = tag.design_references.iter();
+                references.map(move |reference| tag_name(tag, *reference))
+            })
             .collect::<HashSet<_>>();
-        past.retain(|tag| {
-            !tag.design_references.is_empty() && !tag_names(tag).any(|name| held.contains(&name))
+        past.retain_mut(|tag| {
+            let mut references = std::mem::take(&mut tag.design_references);
+            references.retain(|reference| !held.contains(&tag_name(tag, *reference)));
+            tag.design_references = references;
+            !tag.design_references.is_empty()
         });
         drop(held);
         self.persistent_subentity_tags.append(&mut past);
@@ -484,13 +490,11 @@ impl Brep {
     }
 }
 
-/// The names of a tag group: whether it is on a face, its token with the
-/// integer, and one of its Design references.
-fn tag_names(tag: &PersistentSubentityTag) -> impl Iterator<Item = (bool, &str, u32, i64)> + '_ {
+/// The name of a tag group for one of its Design references: whether it is on
+/// a face, its token with the integer, and the reference.
+fn tag_name(tag: &PersistentSubentityTag, reference: i64) -> (bool, &str, u32, i64) {
     let on_face = matches!(tag.target, AttributeTarget::Face(_));
-    tag.design_references
-        .iter()
-        .map(move |reference| (on_face, tag.token.as_str(), tag.token_integer, *reference))
+    (on_face, tag.token.as_str(), tag.token_integer, reference)
 }
 
 /// The tag groups `tags` with the ids that [`Brep::qualify_ids`] gives the

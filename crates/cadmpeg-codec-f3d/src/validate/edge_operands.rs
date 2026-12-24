@@ -67,23 +67,26 @@ pub(super) fn validate_edge_operands<'a>(
             .and_then(|recipe| recipe.record_index)
             .map(|record_index| i64::from(record_index.value))
             .filter(|value| *value >= 0);
+        let mut expected_references = design::decode::dimension_frames::decode_recipe_references(
+            &operand.recipe_prefix_bytes,
+            operand.recipe_prefix_offset(),
+        );
+        let recipe_tags =
+            ctx.recipe_tags
+                .answering(&operand.id, &expected_references, design_reference);
         let expected_faces = match design_reference {
             Some(design_reference) => {
                 design::decode::operands::operand_candidates::edge_operand_candidate_faces(
                     design_reference,
-                    &ctx.recipe_tags,
+                    recipe_tags,
                     Some(&operand.id),
                 )
             }
             None => Vec::new(),
         };
-        let mut expected_references = design::decode::dimension_frames::decode_recipe_references(
-            &operand.recipe_prefix_bytes,
-            operand.recipe_prefix_offset(),
-        );
         if !historical_candidates_retained {
             for reference in &mut expected_references {
-                ctx.recipe_tags.bind(reference, &operand.id);
+                recipe_tags.bind_answer(reference, &operand.id);
             }
         }
         let expected_surface_patch_recipe_structure = scope

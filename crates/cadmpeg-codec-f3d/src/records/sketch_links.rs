@@ -257,6 +257,17 @@ impl PersistentSubentityTag {
     }
 }
 
+/// The faces of `tags` that belong to bodies outside the current model.
+pub(crate) fn past_faces(tags: &[PersistentSubentityTag]) -> std::collections::HashSet<&str> {
+    tags.iter()
+        .filter(|tag| tag.is_past())
+        .filter_map(|tag| match &tag.target {
+            AttributeTarget::Face(face) => Some(face.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Whether the tag group `id` is on a body outside the current model.
 pub(crate) fn is_past_tag_id(id: &str) -> bool {
     id.contains(PAST_TAG_FAMILY)
