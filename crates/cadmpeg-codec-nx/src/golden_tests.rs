@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Golden serialized decode/inspect snapshots. NX snapshots are code-built and
-//! regenerated with `UPDATE_GOLDEN=1 cargo test-fast golden` (workspace build).
-//! A package-only build can select a different flate2 backend and change the zlib bytes.
+//! Golden serialized decode/inspect snapshots of code-built NX files.
 
 #![allow(clippy::default_trait_access)]
 
@@ -387,7 +385,7 @@ const KNOWN_ARENAS: &[&str] = &[
 /// Minimum distinct arenas the golden fixtures must collectively populate.
 const ARENA_COVERAGE_FLOOR: usize = 126;
 
-const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test-fast golden";
+const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-nx golden";
 
 fn harness() -> Harness {
     Harness::new(env!("CARGO_MANIFEST_DIR"), "prt", REGENERATE)

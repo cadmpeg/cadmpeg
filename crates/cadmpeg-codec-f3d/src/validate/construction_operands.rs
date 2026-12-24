@@ -431,6 +431,9 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                 Some(design::DesignFeatureFamily::SheetMetalBend) => {
                     matches!(group.role(), DesignOperandRole::ROLE_0X10 | DesignOperandRole::ROLE_0X21) && group.extrude_role().is_none()
                 }
+                Some(design::DesignFeatureFamily::SheetMetalConvert) => {
+                    group.role() == DesignOperandRole::ROLE_0X10 && group.extrude_role().is_none()
+                }
                 Some(design::DesignFeatureFamily::SheetMetalHem) => {
                     matches!(
                         group.role(),

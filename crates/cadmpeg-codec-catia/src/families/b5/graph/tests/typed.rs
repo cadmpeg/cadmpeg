@@ -302,6 +302,8 @@ fn native_triangle_rosters_derive_coordinates_without_endpoint_fallback() {
             opaque_pcurves: &graph.opaque_pcurves,
             surfaces: &graph.surfaces,
             profiles: &graph.profiles,
+            extrusions: &std::collections::BTreeMap::new(),
+            rolling_ball_widths: &std::collections::BTreeMap::new(),
             edge_parameter_incidences: &graph.edge_parameter_incidences,
             parameter_incidences: &graph.parameter_incidences,
         };
@@ -311,7 +313,8 @@ fn native_triangle_rosters_derive_coordinates_without_endpoint_fallback() {
             &graph.vertex_incidence_links,
             &by_id,
             &geometry,
-        )?;
+        )?
+        .points;
         assert_eq!(coordinates.len(), 3);
         for (vertex, expected) in [
             (600, [0.0, 0.0, 0.0]),

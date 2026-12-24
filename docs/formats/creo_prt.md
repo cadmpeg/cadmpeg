@@ -7737,11 +7737,13 @@ big-endian byte order. Each token fills one slot, except a repeat token.
 | `0f`                        | `1.0`                                                                                         |
 | `10`                        | `-1.0`                                                                                        |
 | `18`                        | `0.0`                                                                                         |
-| `<n> <c> <b...>`, `n` `00..02` | The constant that `c` selects (`04`, `0f`, or `10`) with its last `n + 1` bytes replaced by the `n + 1` bytes `b...`. |
+| `<n> <c> <b...>`, `n` `00..02` | The constant that `c` selects (`04` one below one, `0c` 0.1, `0f` 1.0, or `10` -1.0) with its last `n + 1` bytes replaced by the `n + 1` bytes `b...`. |
 | `e4`, `e5`, `e6`            | One, two, or three copies of the preceding slot of the same run.                              |
 | `19..4a`                    | Lattice form.                                                                                 |
 | `4b..df` except `a4`        | Signed DICT form.                                                                             |
+| `a4 b0 .. b5`               | `bf c0 b0 .. b5`                                                                              |
 | `ea b0 b1 b2`               | `b0 b1 b2 00 00 00 00 00`                                                                     |
+| `eb b0 b1 b2 b3`            | `b0 b1 b2 b3 00 00 00 00`                                                                     |
 | `ec b0 .. b6`               | `b0 .. b6 00`                                                                                 |
 | `ed b0 .. b7`               | `b0 .. b7`                                                                                    |
 | `ee b0 b1 ff`               | `b0 b1 ff ff ff ff ff ff`                                                                     |
