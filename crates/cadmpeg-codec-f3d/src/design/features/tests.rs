@@ -4,7 +4,10 @@ use cadmpeg_core::serde_erase::json;
 
 use super::{ordinals, read, stateless_scope_is_suppressed};
 use crate::design::test_support::synthetic_feature_timelines;
+use crate::loss::F3dLossCode;
+use crate::records::feature::item_name::{DesignItemName, DesignRelationKind};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::identity::Located;
 use crate::records::sketch_placement::DesignSketchPlacement;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -129,4 +132,57 @@ fn a_scope_without_states_is_suppressed_in_the_families_that_change_a_body() {
     ] {
         assert!(!stateless_scope_is_suppressed(family));
     }
+}
+
+/// The name of the feature of `scope` and whether a loss names it composed.
+fn named(scope: DesignParameterScope) -> (String, bool) {
+    let scopes = [scope];
+    let timelines = synthetic_feature_timelines(&scopes);
+    let mut losses = Vec::new();
+    let features = read(&scopes, &ordinals(&scopes, &timelines), &[], &mut losses);
+    let composed = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureConstructionNameComposed.kind())
+        .count();
+    assert!(composed < 2);
+    (features[0].name.clone(), composed == 1)
+}
+
+/// f3d.md "**Names of timeline items.**"
+#[test]
+fn an_item_whose_shown_words_are_not_stored_takes_a_composed_name_with_a_loss() {
+    use DesignFeatureKind as Kind;
+    for (kind, name, composed) in [
+        (Kind::Extrude, "Extrude1", false),
+        (Kind::WorkPlane, "Plane1", true),
+        (Kind::WorkAxis, "Axis1", true),
+        (Kind::WorkPoint, "Point1", true),
+        (Kind::JointOrigin, "Joint Origin1", true),
+        (Kind::CoordinateSystem, "User Coordinate System1", true),
+        // A relation whose record is not read.
+        (Kind::Assemble, "Assemble1", true),
+        (Kind::MotionLink, "MotionLink1", true),
+        // The images are bound where their records are known.
+        (Kind::Canvas, "Canvas1", false),
+    ] {
+        assert_eq!(named(scope(STREAM, kind, 20)), (name.to_owned(), composed));
+    }
+}
+
+#[test]
+fn an_assembly_item_takes_the_name_of_its_relation_record() {
+    let mut joint = scope(STREAM, DesignFeatureKind::Assemble, 20);
+    joint.item_name = Some(DesignItemName::Numbered {
+        relation: DesignRelationKind::PinSlot,
+        ordinal: Located {
+            value: 7,
+            offset: 90,
+        },
+    });
+    assert_eq!(named(joint.clone()), ("Pin-Slot 7".to_owned(), true));
+    joint.item_name = Some(DesignItemName::Stored(Located {
+        value: "Hinge".to_owned(),
+        offset: 90,
+    }));
+    assert_eq!(named(joint), ("Hinge".to_owned(), false));
 }

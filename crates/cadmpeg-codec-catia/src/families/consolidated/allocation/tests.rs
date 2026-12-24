@@ -1,7 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::AllocationJournal;
+use crate::wire::bytes::{AllocationReference, AllocationReferenceEncoding};
 use crate::wire::records::{consolidated_records, consolidated_records_in_range_sources};
+
+fn child(value: u32) -> AllocationReference {
+    AllocationReference {
+        value,
+        encoding: AllocationReferenceEncoding::OwnedChild,
+    }
+}
+
+fn backward(value: u32) -> AllocationReference {
+    AllocationReference {
+        value,
+        encoding: AllocationReferenceEncoding::BackwardDistance,
+    }
+}
 
 fn frame(class: u8, increment: u8) -> [u8; 5] {
     [0xb2, 0x03, class, 0, increment * 4 + 1]
@@ -27,18 +42,33 @@ fn allocation_addresses_include_each_frames_compact_increment() {
 }
 
 #[test]
-fn allocation_local_reference_forms_keep_their_own_units() {
+fn allocation_references_count_addresses() {
+    // The addresses are 1, 3, 6.
     let data = [frame(0x27, 1), frame(0x18, 2), frame(0x25, 3)].concat();
     let records = consolidated_records(&data);
     let journal = AllocationJournal::new(&records);
-    assert_eq!(journal.resolve_owned_child(0, 0), Some(&records[1]));
-    assert_eq!(journal.resolve_owned_child(0, 1), Some(&records[2]));
-    assert_eq!(journal.resolve_record_distance(2, 1), Some(&records[1]));
-    assert!(journal.resolve_weighted_distance(2, 1).is_none());
-    assert_eq!(journal.resolve_weighted_distance(2, 3), Some(&records[1]));
-    assert!(journal.resolve_owned_child(2, 0).is_none());
-    assert!(journal.resolve_owned_child(0, u32::MAX).is_none());
-    assert!(journal.resolve_record_distance(0, 1).is_none());
+    assert!(journal.resolve_reference(0, child(0)).is_none());
+    assert_eq!(journal.resolve_reference(0, child(1)), Some(&records[1]));
+    assert_eq!(journal.resolve_reference(0, child(4)), Some(&records[2]));
+    assert!(journal.resolve_reference(2, backward(1)).is_none());
+    assert_eq!(journal.resolve_reference(2, backward(3)), Some(&records[1]));
+    assert_eq!(journal.resolve_reference(2, backward(5)), Some(&records[0]));
+    for encoding in [
+        AllocationReferenceEncoding::TaggedU8,
+        AllocationReferenceEncoding::TaggedU16,
+        AllocationReferenceEncoding::TaggedU24,
+    ] {
+        let forward = AllocationReference { value: 4, encoding };
+        assert_eq!(journal.resolve_reference(0, forward), Some(&records[2]));
+    }
+    let selector = AllocationReference {
+        value: 1,
+        encoding: AllocationReferenceEncoding::Selector2,
+    };
+    assert!(journal.resolve_reference(0, selector).is_none());
+    assert!(journal.resolve_reference(2, child(0)).is_none());
+    assert!(journal.resolve_reference(0, child(u32::MAX)).is_none());
+    assert!(journal.resolve_reference(0, backward(2)).is_none());
 }
 
 #[test]
@@ -58,8 +88,8 @@ fn allocation_sources_and_logical_gaps_bound_every_reference() {
     assert_eq!(journal.address(0), Some(1));
     assert_eq!(journal.address(1), Some(1));
     assert_eq!(journal.resolve_address(1, 1), Some(&records[1]));
-    assert!(journal.resolve_owned_child(0, 0).is_none());
-    assert!(journal.resolve_record_distance(1, 1).is_none());
+    assert!(journal.resolve_reference(0, child(0)).is_none());
+    assert!(journal.resolve_reference(1, backward(1)).is_none());
     assert!(journal.resolve_weighted_distance(1, 1).is_none());
     assert_eq!(journal.absolute_address(0), Some(1));
     assert_eq!(journal.absolute_address(1), Some(1));
@@ -70,8 +100,8 @@ fn allocation_sources_and_logical_gaps_bound_every_reference() {
     let records = consolidated_records(&gap);
     let journal = AllocationJournal::new(&records);
     assert_eq!(records.len(), 2);
-    assert!(journal.resolve_owned_child(0, 0).is_none());
-    assert!(journal.resolve_record_distance(1, 1).is_none());
+    assert!(journal.resolve_reference(0, child(0)).is_none());
+    assert!(journal.resolve_reference(1, backward(1)).is_none());
     assert!(journal.resolve_weighted_distance(1, 1).is_none());
     assert_eq!(journal.absolute_address(0), Some(1));
     assert!(journal.absolute_address(1).is_none());
@@ -109,7 +139,7 @@ fn allocation_zero_increments_leave_duplicate_addresses_ambiguous() {
     assert_eq!(journal.address(2), Some(3));
     assert!(journal.resolve_address(2, 1).is_none());
     assert!(journal.resolve_weighted_distance(2, 2).is_none());
-    assert_eq!(journal.resolve_owned_child(0, 0), Some(&records[1]));
+    assert_eq!(journal.resolve_reference(0, child(1)), Some(&records[2]));
 }
 
 #[test]
@@ -127,7 +157,9 @@ fn allocation_invalid_compact_headers_preserve_the_known_prefix() {
         assert!(journal.address(i).is_none());
         assert!(journal.resolve_address(i, 1).is_none());
     }
-    assert_eq!(journal.resolve_owned_child(0, 0), Some(&records[1]));
+    assert!(journal.resolve_reference(0, child(0)).is_none());
+    assert_eq!(journal.resolve_reference(1, child(0)), Some(&records[2]));
+    assert_eq!(journal.resolve_reference(2, backward(1)), Some(&records[1]));
 }
 
 #[test]
@@ -177,53 +209,10 @@ fn allocation_signed_negative_header_deltas_track_backward_addresses() {
     let records = consolidated_records_in_range_sources(&data, [std::iter::once(0..data.len())]);
     assert_eq!(records.len(), 4);
     let journal = AllocationJournal::new(&records);
-    assert_eq!(journal.backward_delta_count(), 2);
     assert_eq!(journal.address(0), Some(10));
     assert_eq!(journal.address(1), Some(9));
     assert_eq!(journal.address(2), Some(14));
     assert_eq!(journal.address(3), Some(11));
     assert_eq!(journal.resolve_weighted_distance(3, 1), Some(&records[0]));
     assert_eq!(journal.resolve_address(1, 14), Some(&records[2]));
-}
-
-#[test]
-fn consolidated_edge_vertex_references_decodes_five_and_six_token_edges() {
-    // Build one allocation scope with:
-    //   addr 1: B_5d (vertex A)
-    //   addr 2: B_5e (5-token edge: v0=back(1)->addr 1, v1=child(2)->addr 5, p0=child(0)->3, p1=child(1)->4, term=0x21)
-    //   addr 3: B_06 (param 0)
-    //   addr 4: B_06 (param 1)
-    //   addr 5: B_5d (vertex B)
-    //   addr 6: B_5e (6-token edge: curve=child(0)->7, v0=back(1)->addr 5, v1=child(3)->addr 10, p0=child(1)->8, p1=child(2)->9, term=0x21)
-    //   addr 7: B_24 (curve)
-    //   addr 8: B_06 (param 0)
-    //   addr 9: B_06 (param 1)
-    //   addr 10: B_5d (vertex C)
-    let mut data = Vec::new();
-    // addr 1: B_5d
-    data.extend_from_slice(&[0xb2, 0x03, 0x5d, 0x02, 0x05, 0x03, 0x00]);
-    // addr 2: B_5e (5 tokens: 0x05=back(1), 0x0b=child(2), 0x03=child(0), 0x07=child(1), 0x21=term)
-    data.extend_from_slice(&[0xb2, 0x03, 0x5e, 0x05, 0x05, 0x05, 0x0b, 0x03, 0x07, 0x21]);
-    // addr 3, 4: B_06
-    data.extend_from_slice(&[0xb2, 0x03, 0x06, 0x01, 0x05, 0x00]);
-    data.extend_from_slice(&[0xb2, 0x03, 0x06, 0x01, 0x05, 0x00]);
-    // addr 5: B_5d
-    data.extend_from_slice(&[0xb2, 0x03, 0x5d, 0x02, 0x05, 0x03, 0x00]);
-    // addr 6: B_5e (6 tokens: 0x03=child(0), 0x05=back(1), 0x0f=child(3), 0x07=child(1), 0x0b=child(2), 0x21=term)
-    data.extend_from_slice(&[
-        0xb2, 0x03, 0x5e, 0x06, 0x05, 0x03, 0x05, 0x0f, 0x07, 0x0b, 0x21,
-    ]);
-    // addr 7: B_24, addr 8..9: B_06, addr 10: B_5d
-    data.extend_from_slice(&[0xb2, 0x03, 0x24, 0x01, 0x05, 0x00]);
-    data.extend_from_slice(&[0xb2, 0x03, 0x06, 0x01, 0x05, 0x00]);
-    data.extend_from_slice(&[0xb2, 0x03, 0x06, 0x01, 0x05, 0x00]);
-    data.extend_from_slice(&[0xb2, 0x03, 0x5d, 0x02, 0x05, 0x03, 0x00]);
-
-    let sources = vec![vec![crate::wire::records::SourceExtent::whole(&data)]];
-    let records =
-        crate::wire::records::consolidated_records_in_sources(&data, &sources).expect("records");
-    let edges = super::consolidated_edge_vertex_references(&data, &sources, &records);
-    assert_eq!(edges.get(&2), Some(&[1, 5]));
-    assert_eq!(edges.get(&6), Some(&[5, 10]));
-    assert_eq!(edges.len(), 2);
 }
