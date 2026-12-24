@@ -72,6 +72,20 @@ fn index_selected_body_key(
     index.insert(name, keys);
 }
 
+/// Whether `bindings` name the BREP entry `entry` and only for bodies outside
+/// the current model. Such a blob decodes and gives no current body.
+fn names_past_bodies_only(
+    bindings: &[crate::records::bodies::DesignBodyBinding],
+    entry: &str,
+) -> bool {
+    let blob = entry.rsplit('/').next().unwrap_or(entry);
+    let mut pairs = bindings
+        .iter()
+        .filter(|binding| binding.blob_name() == blob)
+        .peekable();
+    pairs.peek().is_some() && pairs.all(|binding| binding.history_only)
+}
+
 fn body_visibility_for<'m>(
     index: &'m std::collections::HashMap<
         (String, u64),
@@ -1724,6 +1738,8 @@ struct F3dDecodeSession<'a> {
     token: NativeToken,
     scan: &'a ContainerScan<'a>,
     native: F3dNative,
+    /// The face tag groups that [`Brep::replaced_subentity_tags`] gives.
+    replaced_subentity_tags: Vec<crate::records::sketch_links::PersistentSubentityTag>,
     ir: CadIr,
     source_attributes: std::collections::BTreeMap<String, String>,
     report: DecodeBody,
@@ -1753,7 +1769,7 @@ impl<'a> F3dDecodeSession<'a> {
         ctx: &'a DecodeContext<'a>,
         scan: &'a ContainerScan<'a>,
         primary_model_brep: &BrepFacts,
-        brep: Brep,
+        mut brep: Brep,
         body_visibilities: Vec<crate::records::bodies::BodyVisibility>,
         undecoded_candidates: usize,
         session_state: DecodeSessionState,
@@ -1767,6 +1783,7 @@ impl<'a> F3dDecodeSession<'a> {
             mut given_up,
             native_compact,
         } = session_state;
+        let replaced_subentity_tags = std::mem::take(&mut brep.replaced_subentity_tags);
         let mut untyped = std::collections::BTreeSet::new();
         let stats = &brep.asm.stats;
         if undecoded_candidates != 0
@@ -1875,6 +1892,7 @@ impl<'a> F3dDecodeSession<'a> {
                 token,
                 scan,
                 native,
+                replaced_subentity_tags,
                 ir,
                 source_attributes,
                 report,
@@ -1950,6 +1968,7 @@ impl<'a> F3dDecodeSession<'a> {
                 token,
                 scan,
                 native,
+                replaced_subentity_tags: Vec::new(),
                 ir,
                 source_attributes,
                 report,
@@ -2341,6 +2360,7 @@ impl<'a> F3dDecodeSession<'a> {
                 assets: &model.assets,
                 tolerances: &self.ir.tolerances,
                 persistent_subentity_tags: &self.native.persistent_subentity_tags,
+                replaced_subentity_tags: &self.replaced_subentity_tags,
                 path: match path {
                     FinalizePath::Geometry(_) => design_intent::DesignPath::Geometry,
                     FinalizePath::Bodyless(_) => design_intent::DesignPath::Bodyless,
@@ -3522,8 +3542,10 @@ fn decode_scanned_document<'a>(
         let mut primary_kernel: Option<KernelFraming> = None;
         let qualify_ids = model_selection.blob_names.len() > 1;
         let mut brep = Brep::default();
+        let mut past_tags = Vec::new();
         let mut body_visibilities = Vec::new();
         let mut decoded_brep_count = 0usize;
+        let mut past_brep_count = 0usize;
         let all_body_visibility = match all_body_visibility {
             Some(vis) => vis,
             None => crate::design::decode::body::decode_all_body_visibility(scan)?,
@@ -3574,6 +3596,13 @@ fn decode_scanned_document<'a>(
                 for (&candidate, stream) in wave_breps.iter().zip(streams) {
                     let stream = stream?;
                     brep_given_up.extend(stream.given_up);
+                    past_tags.extend(stream.past_tags);
+                    if stream.part.is_none()
+                        && !matches!(stream.outcome, ModelBrepOutcome::Failed { .. })
+                        && names_past_bodies_only(&unbound_body_bindings, &candidate.name)
+                    {
+                        past_brep_count += 1;
+                    }
                     if matches!(stream.outcome, ModelBrepOutcome::Failed { .. })
                         || !matches!(brep_outcome, ModelBrepOutcome::Failed { .. })
                     {
@@ -3598,6 +3627,7 @@ fn decode_scanned_document<'a>(
             },
         )?;
         drop(selected);
+        brep.add_past_tags(past_tags);
         if let Some(primary_model_brep) = primary_model_brep {
             let resolved_primary = primary_kernel.map(|kernel| {
                 let mut facts = primary_model_brep.clone();
@@ -3611,7 +3641,7 @@ fn decode_scanned_document<'a>(
                 primary_ref,
                 brep,
                 body_visibilities,
-                model_breps.len() - decoded_brep_count,
+                model_breps.len() - decoded_brep_count - past_brep_count,
                 DecodeSessionState {
                     token,
                     admitted_entities,
@@ -5851,6 +5881,8 @@ fn reserve_brep_capacities(
 
 struct ModelStream {
     outcome: ModelBrepOutcome,
+    /// The tag groups of the bodies outside the current model.
+    past_tags: Vec<crate::records::sketch_links::PersistentSubentityTag>,
     given_up: Vec<GivenUpPart>,
     part: Option<Brep>,
     visibilities: Vec<crate::records::bodies::BodyVisibility>,
@@ -6107,6 +6139,7 @@ impl SelectedBreps {
                     outcome: ModelBrepOutcome::Failed {
                         stream: candidate.name.clone(),
                     },
+                    past_tags: Vec::new(),
                     given_up: given_up.into_iter().collect(),
                     part: None,
                     visibilities: Vec::new(),
@@ -6137,11 +6170,24 @@ impl SelectedBreps {
         let holds_geometry = !part.asm.surfaces.is_empty()
             || !part.asm.points.is_empty()
             || !part.asm.faces.is_empty();
+        let mut past_tags = Vec::new();
         if let Some(keys) = selected_body_keys
             .get(blob_name)
             .filter(|_| !no_bodies && holds_geometry)
         {
-            part.retain_body_keys(ctx, keys, reads_ordinals)?;
+            past_tags = match map_selectors.get(blob_name) {
+                Some(all) => part.retain_current_bodies(ctx, keys, all, reads_ordinals)?,
+                None => {
+                    part.retain_body_keys(ctx, keys, reads_ordinals)?;
+                    Vec::new()
+                }
+            };
+        }
+        if let Some(namespace) = qualify_ids
+            .then(|| crate::brep::brep_identity_namespace(&candidate.name))
+            .flatten()
+        {
+            past_tags = crate::brep::graph_ops::qualify_tags(ctx, past_tags, namespace)?;
         }
         // The give-up follows the body selection, so that each shell it
         // marks is a shell the document keeps.
@@ -6168,6 +6214,7 @@ impl SelectedBreps {
         {
             return Ok(ModelStream {
                 outcome,
+                past_tags,
                 given_up,
                 part: None,
                 visibilities,
@@ -6233,6 +6280,7 @@ impl SelectedBreps {
         }
         Ok(ModelStream {
             outcome,
+            past_tags,
             given_up,
             part: Some(part),
             visibilities,
@@ -6395,6 +6443,7 @@ fn build_geometry_ir(
         sketch_curve_links,
         persistent_design_links,
         persistent_subentity_tags,
+        replaced_subentity_tags: _,
         creation_timestamps,
         sketch_region_bodies_omitted: _,
         ordinal_blobs: _,

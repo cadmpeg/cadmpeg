@@ -3691,8 +3691,43 @@ fn vector_offset_definition(toks: &[Token]) -> Option<VectorOffsetDefinition> {
 /// the byte helix walk retained by [`helix_patch_layout`].
 pub(super) fn helix_definition(toks: &[Token]) -> Option<HelixDefinition> {
     let (marker, _) = crate::nurbs::toks::find_owned_subtype_marker(toks, &["helix_int_cur"])?;
-    let mut cur = Cur::at(toks, marker + 2);
-    let current_layout = optional_helix_revision(&mut cur)?;
+    helix_fields(&mut Cur::at(toks, marker + 2))
+}
+
+/// A cacheless `helix_int_cur` in an embedded curve field: `intcurve`, the
+/// forward sense, and the subtype scope or its table reference.
+///
+/// Refused, with the cursor then unspecified, are a reversed sense, a scope
+/// that stores anything after the construction but the two null surfaces and
+/// null pcurves, and a zero axis vector.
+pub(super) fn embedded_cacheless_helix(
+    cur: &mut Cur<'_>,
+    table: &SubtypeTable,
+) -> Option<HelixDefinition> {
+    (cur.take_ident()? == "intcurve" && !cur.take_bool()?).then_some(())?;
+    let mut scope = crate::nurbs::toks::subtype_span(cur.toks(), cur.pos())?.tokens();
+    cur.set_pos(cur.pos() + scope.len());
+    match scope {
+        [Token::SubtypeOpen, Token::Ident(name), Token::Long(index), Token::SubtypeClose]
+            if name == "ref" =>
+        {
+            scope = table.span(usize::try_from(*index).ok()?)?.tokens();
+        }
+        _ => {}
+    }
+    let mut fields = Cur::at(scope, 1);
+    (fields.take_ident()? == "helix_int_cur").then_some(())?;
+    let definition = helix_fields(&mut fields)?;
+    if !matches!(fields.peek(), Some(Token::SubtypeClose)) {
+        for null in ["null_surface", "null_surface", "nullbs", "nullbs"] {
+            (fields.take_ident()? == null).then_some(())?;
+        }
+    }
+    (fields.at_scope_end() && !definition.stores_zero_axis()).then_some(definition)
+}
+
+fn helix_fields(cur: &mut Cur<'_>) -> Option<HelixDefinition> {
+    let current_layout = optional_helix_revision(cur)?;
     let lower = cur.take_range_value()?;
     let upper = cur.take_range_value()?;
     let center = cur.take_position()?;
@@ -3703,9 +3738,9 @@ pub(super) fn helix_definition(toks: &[Token]) -> Option<HelixDefinition> {
             cur.take_position()
         }
     };
-    let major = take_frame_vector(&mut cur)?;
-    let minor = take_frame_vector(&mut cur)?;
-    let pitch = take_frame_vector(&mut cur)?;
+    let major = take_frame_vector(cur)?;
+    let minor = take_frame_vector(cur)?;
+    let pitch = take_frame_vector(cur)?;
     let apex_factor = cur.take_f64()?;
     let axis = cur.take_vector3()?;
     Some(HelixDefinition {
@@ -4364,5 +4399,101 @@ mod tests {
         let before = ctx.nesting_headroom();
         assert!(procedural_curve_resolving_refs(&ctx, &[Token::SubtypeClose], &table).is_none());
         assert_eq!(ctx.nesting_headroom(), before);
+    }
+
+    /// `intcurve`, the sense, and a `helix_int_cur` scope with the given axis
+    /// and the given fields after it.
+    fn embedded_helix_tokens(
+        reversed: bool,
+        release: bool,
+        axis: [f64; 3],
+        after: &[Token],
+    ) -> Vec<Token> {
+        let mut tokens = vec![
+            Token::Ident("intcurve".into()),
+            if reversed { Token::True } else { Token::False },
+            Token::SubtypeOpen,
+            Token::Ident("helix_int_cur".into()),
+        ];
+        if release {
+            tokens.push(Token::Long(22_601));
+        }
+        let vector = |value: [f64; 3]| {
+            if release {
+                Token::Vector3(value)
+            } else {
+                Token::Position(value)
+            }
+        };
+        tokens.extend([
+            Token::True,
+            Token::Double(0.0),
+            Token::True,
+            Token::Double(6.0),
+            Token::Position([1.0, 2.0, 3.0]),
+            vector([2.0, 0.0, 0.0]),
+            vector([0.0, 2.0, 0.0]),
+            vector([0.0, 0.0, 4.0]),
+            Token::Double(0.0),
+            Token::Vector3(axis),
+        ]);
+        tokens.extend_from_slice(after);
+        tokens.push(Token::SubtypeClose);
+        tokens
+    }
+
+    fn helix_nulls() -> [Token; 4] {
+        ["null_surface", "null_surface", "nullbs", "nullbs"].map(|name| Token::Ident(name.into()))
+    }
+
+    fn read_embedded_helix(tokens: &[Token], table: &SubtypeTable) -> Option<HelixDefinition> {
+        embedded_cacheless_helix(&mut Cur::at(tokens, 0), table)
+    }
+
+    #[test]
+    fn embedded_cacheless_helix_reads_inline_and_referenced_scopes() {
+        let empty = SubtypeTable::from_definitions(Vec::new());
+        let axis = [0.0, 0.0, 1.0];
+        for (release, after) in [(true, helix_nulls().to_vec()), (false, Vec::new())] {
+            let tokens = embedded_helix_tokens(false, release, axis, &after);
+            let mut cur = Cur::at(&tokens, 0);
+            let helix = embedded_cacheless_helix(&mut cur, &empty).expect("inline helix");
+            assert_eq!(cur.pos(), tokens.len());
+            assert_eq!(helix.angle_range, [0.0, 6.0]);
+            assert_eq!(helix.center, Point3::new(10.0, 20.0, 30.0));
+            assert_eq!(helix.pitch, Vector3::new(0.0, 0.0, 40.0));
+        }
+
+        let inline = embedded_helix_tokens(false, true, axis, &helix_nulls());
+        let table = SubtypeTable::from_definitions(vec![(inline[2..].to_vec().into(), 0)]);
+        let referenced = [
+            Token::Ident("intcurve".into()),
+            Token::False,
+            Token::SubtypeOpen,
+            Token::Ident("ref".into()),
+            Token::Long(0),
+            Token::SubtypeClose,
+        ];
+        let helix = read_embedded_helix(&referenced, &table).expect("referenced helix");
+        assert_eq!(helix.angle_range, [0.0, 6.0]);
+        assert!(read_embedded_helix(&referenced, &empty).is_none());
+    }
+
+    #[test]
+    fn embedded_cacheless_helix_refuses_what_it_cannot_state() {
+        let empty = SubtypeTable::from_definitions(Vec::new());
+        let axis = [0.0, 0.0, 1.0];
+        let refused = [
+            embedded_helix_tokens(true, true, axis, &helix_nulls()),
+            embedded_helix_tokens(false, true, [0.0; 3], &helix_nulls()),
+            embedded_helix_tokens(false, true, axis, &curve_nubs_tokens()),
+            embedded_helix_tokens(false, true, axis, &helix_nulls()[..2]),
+        ];
+        for tokens in refused {
+            assert!(read_embedded_helix(&tokens, &empty).is_none());
+        }
+        let mut other = embedded_helix_tokens(false, true, axis, &helix_nulls());
+        other[3] = Token::Ident("exact_int_cur".into());
+        assert!(read_embedded_helix(&other, &empty).is_none());
     }
 }

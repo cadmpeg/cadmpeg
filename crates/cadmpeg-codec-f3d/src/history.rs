@@ -44,6 +44,7 @@ pub(crate) mod fragment_fallback;
 pub(crate) mod hem_gap_forms;
 mod historical_index;
 pub(crate) mod input_states;
+pub(crate) mod limit_face;
 pub(crate) mod owners;
 mod profile_face_groups;
 pub(crate) mod profile_own_faces;

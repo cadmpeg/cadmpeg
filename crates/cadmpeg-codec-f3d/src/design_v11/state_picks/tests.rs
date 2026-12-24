@@ -1909,6 +1909,7 @@ mod body_tail_resolution;
 mod consumed_face_slots;
 mod copied_bodies;
 mod datum_elements;
+mod datum_face_blob;
 mod datum_faces;
 mod ordered_feature_paths;
 mod paged_bits;

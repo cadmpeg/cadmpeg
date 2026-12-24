@@ -30,7 +30,7 @@ use crate::nurbs::proc_surface::{
     EmbeddedSkinSurface, EmbeddedSkinSurfaceLayout, EmbeddedSweepSurface,
     EmbeddedSweepSurfaceLayout, EmbeddedVariableBlend, EmbeddedVertexBlend,
     EmbeddedVertexBlendBoundaryGeometry, LegacySweepLayout, LoftProfileData,
-    ProceduralSurfaceCache, SweepLawOrFormula,
+    ProceduralSurfaceCache, SweepLawOrFormula, TaperReference,
 };
 use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::sab::{Record, Token};
@@ -400,10 +400,31 @@ fn emit_carrier_surface_dense(
                     "procedural_surface",
                     brep_key!(i, ":reference")
                 );
+                let geometry = match reference {
+                    TaperReference::Nurbs(curve) => {
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))
+                    }
+                    TaperReference::Helix(helix) => {
+                        let construction = brep_id!(
+                            format,
+                            ProceduralCurveId,
+                            "procedural_curve",
+                            brep_key!(i, ":reference")
+                        );
+                        out.procedural_curves.push((
+                            reference_id.clone(),
+                            ProceduralCurve::new(construction.clone(), *helix),
+                        ));
+                        CurveGeometry::Procedural {
+                            construction,
+                            cache: None,
+                        }
+                    }
+                };
                 out.curves.push(Curve {
                     parameter_range: None,
                     id: reference_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(reference)),
+                    geometry,
                     source_object: None,
                 });
                 let pcurve = pcurve.map(|nurbs| PcurveGeometry::Nurbs { nurbs });
