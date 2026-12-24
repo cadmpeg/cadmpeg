@@ -257,6 +257,27 @@ pub(crate) struct DesignExtrudeDistanceTail {
     pub(crate) measurement_offset: u64,
 }
 
+impl DesignExtrudeDistanceTail {
+    /// The target option, when it is an opaque word.
+    fn opaque_word(self) -> Option<DesignExtrudeOpaqueDistanceWord> {
+        let value = NonZeroU32::new(self.target_option)?;
+        (value.get() != STATED_TARGET_OPTION).then_some(DesignExtrudeOpaqueDistanceWord {
+            value,
+            byte_offset: self.target_option_offset,
+        })
+    }
+
+    /// Whether a legacy shifted prologue with extent `extent` keeps this tail.
+    pub(crate) fn states(self, extent: Option<DesignExtrudeExtent>) -> bool {
+        let sided = self.measurement == DesignExtrudeMeasurement::Sided;
+        match extent {
+            Some(DesignExtrudeExtent::SymmetricDistance) => !sided,
+            Some(DesignExtrudeExtent::OneSidedDistance) => sided && self.opaque_word().is_some(),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DesignExtrudeOpaqueDistanceWord {
     pub(crate) value: NonZeroU32,
@@ -460,7 +481,8 @@ pub(crate) enum DesignExtrudePrologue {
         /// Decoded extent form.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         extent: Option<DesignExtrudeExtent>,
-        /// Target option and measurement of a symmetric distance.
+        /// Target option and measurement of a symmetric distance, or of a
+        /// one-sided distance with an opaque word in its target option.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -621,7 +643,8 @@ enum DesignExtrudePrologueWire {
         /// Decoded extent form.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         extent: Option<DesignExtrudeExtent>,
-        /// Target option and measurement of a symmetric distance.
+        /// Target option and measurement of a symmetric distance, or of a
+        /// one-sided distance with an opaque word in its target option.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -646,17 +669,12 @@ enum DesignExtrudePrologueWire {
     },
 }
 
-/// The distance tail of a legacy shifted prologue, which only a symmetric
-/// distance stores.
-fn symmetric_tail(
+/// The distance tail of a legacy shifted prologue with extent `extent`.
+fn legacy_tail(
     extent: Option<DesignExtrudeExtent>,
     tail: Option<DesignExtrudeDistanceTail>,
 ) -> Result<Option<DesignExtrudeDistanceTail>, String> {
-    let agrees = tail.is_none_or(|tail| {
-        extent == Some(DesignExtrudeExtent::SymmetricDistance)
-            && tail.measurement != DesignExtrudeMeasurement::Sided
-    });
-    if agrees {
+    if tail.is_none_or(|tail| tail.states(extent)) {
         Ok(tail)
     } else {
         Err("an Extrude measurement word disagrees with its extent".into())
@@ -695,7 +713,7 @@ impl TryFrom<DesignExtrudePrologueWire> for DesignExtrudePrologue {
                 (None, None) => None,
                 (Some(1), Some(offset)) => Some(offset),
                 _ => return Err("operation_prefix_marker must be 1 and occur with operation_prefix_marker_offset".into()),
-            }, operation, operation_offset, direction_face_extend_values, side_extent_discriminators, side_extent_discriminator_offsets, extent, distance_tail: symmetric_tail(extent, distance_tail)?, direction_face_extend_offsets, direction_reversed, direction_reversed_offset, solid_operation, solid_operation_offset, start, start_offset },
+            }, operation, operation_offset, direction_face_extend_values, side_extent_discriminators, side_extent_discriminator_offsets, extent, distance_tail: legacy_tail(extent, distance_tail)?, direction_face_extend_offsets, direction_reversed, direction_reversed_offset, solid_operation, solid_operation_offset, start, start_offset },
         })
     }
 }
@@ -935,12 +953,7 @@ impl DesignExtrudePrologue {
             Self::LegacyShifted {
                 distance_tail: Some(tail),
                 ..
-            } if tail.target_option != STATED_TARGET_OPTION => {
-                Some(DesignExtrudeOpaqueDistanceWord {
-                    value: NonZeroU32::new(tail.target_option)?,
-                    byte_offset: tail.target_option_offset,
-                })
-            }
+            } => tail.opaque_word(),
             _ => None,
         }
     }

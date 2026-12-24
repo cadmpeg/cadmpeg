@@ -352,8 +352,11 @@ pub(super) fn exact_extrude_prologue_with_canonical_length(
     .or_else(|| {
         exact_opaque_distance_extrude_prologue(bytes, start, reference_count_at, reference_members)
     })
+    .or_else(|| {
+        exact_slot_lane_extrude_prologue(bytes, start, reference_count_at, reference_members)
+    })
     .map(|prologue| {
-        legacy_tail::with_symmetric_tail(prologue, bytes, reference_count_at, reference_members)
+        legacy_tail::with_distance_tail(prologue, bytes, reference_count_at, reference_members)
     })
 }
 
@@ -2246,11 +2249,64 @@ const WIDENED_LANE: (usize, usize) = (
     offset_lane::SECOND_SIDE_EXTENT,
 );
 
+/// Which field gives the first-side extent of a one-sided or symmetric shifted
+/// legacy prologue.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LaneSource {
+    /// The scope reference count, which the reference slots do not contradict.
+    ReferenceCount,
+    /// The reference slots, which contradict the scope reference count.
+    Slots,
+}
+
 fn exact_legacy_shifted_extrude_prologue(
     bytes: &[u8],
     start: usize,
     reference_count_at: usize,
     reference_members: &[u32],
+) -> Option<DesignExtrudePrologue> {
+    legacy_shifted_extrude_prologue(
+        bytes,
+        start,
+        reference_count_at,
+        reference_members,
+        LaneSource::ReferenceCount,
+    )
+}
+
+/// The shifted legacy prologue whose first-side extent follows its reference
+/// slots at another offset than its reference count selects. The readers of the
+/// current layout take the forms that they admit first.
+fn exact_slot_lane_extrude_prologue(
+    bytes: &[u8],
+    start: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> Option<DesignExtrudePrologue> {
+    legacy_shifted_extrude_prologue(
+        bytes,
+        start,
+        reference_count_at,
+        reference_members,
+        LaneSource::Slots,
+    )
+}
+
+/// Whether the seventh slot, which ends at `end`, names the target group that
+/// the reference ordinal of a shape target at `end` also names.
+fn states_shape_target(bytes: &[u8], end: usize, members: &[u32]) -> Option<bool> {
+    let group = marked_record_reference(bytes, end.checked_sub(11)?)?;
+    let ordinal = usize::try_from(View::u32_le_at(bytes, end)?).ok()?;
+    let extent = end.checked_add(extrude_target::FIRST_SIDE_EXTENT)?;
+    Some(members.get(ordinal) == Some(&group) && View::u32_le_at(bytes, extent)? == 2)
+}
+
+fn legacy_shifted_extrude_prologue(
+    bytes: &[u8],
+    start: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+    source: LaneSource,
 ) -> Option<DesignExtrudePrologue> {
     if View::u32_le_at(bytes, start.checked_add(shifted_extrude::PREFIX_CONSTANT)?)? != 1
         || bytes.get(
@@ -2363,6 +2419,9 @@ fn exact_legacy_shifted_extrude_prologue(
     };
     let (side_extent_discriminator_offsets, side_extent_discriminators, extent) =
         if direction_face_extend_values[0] == 2 {
+            if source == LaneSource::Slots {
+                return None;
+            }
             let offsets = two_sided_offsets()?;
             let discriminators = [
                 View::u32_le_at(bytes, offsets[0])?,
@@ -2374,7 +2433,7 @@ fn exact_legacy_shifted_extrude_prologue(
                 exact_extrude_extent(direction_face_extend_values[0], discriminators)?,
             )
         } else {
-            let (first_offset, second_offset) = match reference_count_delta {
+            let count_lane = match reference_count_delta {
                 262 if bytes.get(operation_offset.checked_add(extrude_fields::START_SUPPORT)?)
                     == Some(&1) =>
                 {
@@ -2385,18 +2444,28 @@ fn exact_legacy_shifted_extrude_prologue(
                 294 => (116, 129),
                 _ => return None,
             };
-            // The first-side extent follows the seventh slot, so the slots
-            // select the lane where they read.
-            let slots_end = member_slots_end(
-                bytes,
-                operation_offset.checked_add(extrude_fields::LEN)?,
-                reference_members,
-            )
-            .and_then(|end| end.checked_sub(start)?.checked_sub(field_shift));
-            let (first_offset, second_offset) = [COMPACT_LANE, WIDENED_LANE]
-                .into_iter()
-                .find(|(first, _)| slots_end == Some(*first) && *first != first_offset)
-                .unwrap_or((first_offset, second_offset));
+            let slots = operation_offset.checked_add(extrude_fields::LEN)?;
+            let slots_end = member_slots_end(bytes, slots, reference_members)
+                .filter(|end| slots.checked_add(7) != Some(*end));
+            let slot_lane = slots_end.and_then(|end| {
+                let offset = end.checked_sub(start)?.checked_sub(field_shift)?;
+                Some((end, offset))
+            });
+            let (first_offset, second_offset) = match (source, slot_lane) {
+                (LaneSource::ReferenceCount, None) => count_lane,
+                (LaneSource::ReferenceCount, Some((_, offset))) if offset == count_lane.0 => {
+                    count_lane
+                }
+                (LaneSource::Slots, Some((end, offset)))
+                    if offset != count_lane.0
+                        && states_shape_target(bytes, end, reference_members) != Some(true) =>
+                {
+                    [COMPACT_LANE, WIDENED_LANE]
+                        .into_iter()
+                        .find(|(first, _)| *first == offset)?
+                }
+                _ => return None,
+            };
             candidate(
                 start.checked_add(first_offset + field_shift)?,
                 start.checked_add(second_offset + field_shift)?,
