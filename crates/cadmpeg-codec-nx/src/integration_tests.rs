@@ -140,7 +140,10 @@ fn inspect_summary_preserves_preview_attributes() {
 
 fn invalid_legacy_storage_summary_scan() -> crate::decode::Scan<'static> {
     let mut scan = one_preview_summary_scan();
-    scan.container.layout = crate::container::ContainerLayout::LegacyCfb { version: 6 };
+    scan.container.layout = crate::container::ContainerLayout::LegacyCfb {
+        version: 6,
+        deviations: Vec::new(),
+    };
     scan.streams[0].compressed = false;
     scan.streams[0].inflated = vec![1, 2, 3];
     scan.streams[0].consumed = 2;
@@ -266,6 +269,48 @@ fn legacy_cfb_catalogues_each_reachable_stream_in_a_disjoint_logical_span() {
 
     let result = decode(bytes);
     assert!(!result.source_fidelity().retained_records().is_empty());
+}
+
+/// The messages of the compound deviations of `bytes` at decode, after checking
+/// that inspection states the same ones.
+fn legacy_deviations(bytes: &[u8]) -> Vec<String> {
+    let noncanonical = crate::loss::NxLossCode::ContainerNoncanonical.kind();
+    let messages = |losses: &[cadmpeg_ir::report::loss::LossNote]| -> Vec<String> {
+        losses
+            .iter()
+            .filter(|loss| loss.code == noncanonical)
+            .map(|loss| loss.message.clone())
+            .collect()
+    };
+    let summary = NxCodec
+        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
+        .expect("legacy CFB inspection");
+    let decoded = decode(bytes.to_vec());
+    let stated = messages(&decoded.report().losses);
+    assert_eq!(messages(&summary.losses), stated);
+    stated
+}
+
+#[test]
+fn a_legacy_cfb_stream_with_a_deviating_chain_costs_a_loss() {
+    const FAT: usize = 21 * 512;
+    let canonical = legacy_cfb_with_two_streams();
+    assert!(legacy_deviations(&canonical).is_empty());
+    // The last sector of the part stream, and the first of the other stream.
+    for (sector, link, stream) in [
+        (10, 0xffff_ffff_u32, "UG_PART/UG_PART"),
+        (12, 0xffff_ffff, "UG_PART/Extra"),
+    ] {
+        let mut bytes = canonical.clone();
+        bytes[FAT + sector * 4..][..4].copy_from_slice(&link.to_le_bytes());
+        let [message] = &legacy_deviations(&bytes)[..] else {
+            panic!("one deviation of {stream}");
+        };
+        assert!(message.starts_with(&format!("{stream}: ")), "{message}");
+        let mut options = cadmpeg_ir::codec::DecodeOptions::default();
+        options.strictness.pinned = true;
+        assert!(NxCodec.decode(&mut Cursor::new(&bytes), &options).is_err());
+    }
 }
 
 #[test]

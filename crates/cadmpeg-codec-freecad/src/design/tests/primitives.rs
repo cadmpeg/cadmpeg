@@ -426,18 +426,22 @@ fn distinguishes_absent_and_malformed_dress_up_flags() {
                 assert!(
                     matches!(definition(&result, "Chamfer"), Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Chamfer")
                 );
-                assert_eq!(
-                    crate::test_support::non_component_losses(result.report()).len(),
-                    2
+                crate::test_support::assert_native_feature_losses(
+                    &result,
+                    &["Fillet", "Chamfer"],
+                    "feature.native-kind-retained",
+                    false,
                 );
             } else {
                 assert_fillet(definition(&result, "Fillet"), true);
                 assert!(
                     matches!(definition(&result, "Chamfer"), Operation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Chamfer")
                 );
-                assert_eq!(
-                    crate::test_support::non_component_losses(result.report()).len(),
-                    1
+                crate::test_support::assert_native_feature_losses(
+                    &result,
+                    &["Chamfer"],
+                    "feature.native-kind-retained",
+                    false,
                 );
             }
             assert_valid_document(result.ir());

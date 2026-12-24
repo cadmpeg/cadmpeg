@@ -481,7 +481,10 @@ representation. Face access selects the restored representation on its surface a
 native location. A closed-surface representation supplies its second pcurve when the edge use is
 reversed. A primary and secondary pcurve in one closed-surface representation are one paired edge
 representation, not duplicate matching pcurves for one face use. Polygon carriers are separate
-representation families and are not implied by pcurve multiplicity.
+representation families and are not implied by pcurve multiplicity. The
+parameter range of a representation runs in the direction of the edge. A reversed edge use
+states it from its end to its start. A degenerated edge has no 3D curve; the parameter
+range of its pcurve states which part of the collapsed side of the face it covers.
 
 The neutral analytic-surface frame uses the cross product of its axis and reference direction.
 If the persisted plane frame has the opposite V direction, the pcurve V parameter is negated. If a persisted cylinder, cone, sphere, or torus frame has the
@@ -716,6 +719,9 @@ a length in millimetres, or an angle stored in degrees. A property whose name al
 feature a parameter keeps that parameter. An expression path `<<label>>.property` names the object
 whose label is `label` when exactly one object has that label. A path `name.property` names the
 object named `name`, or else the object whose label is `name` when exactly one object has that label.
+Where that object has no property `property` and the owning object has a property `name`, the path is
+one of that property: `Length.Value` in a formula of a box is the box's own length although an object
+`Length` exists.
 
 `Placement.Base.x`, `.y`, and `.z` identify the translation components of a
 `PropertyPlacement`; each component is a length in millimetres. An expression target
@@ -917,7 +923,7 @@ at the edge are planar and perpendicular, and exactly one assignment of them to 
 agreement.
 
 A wall that this rule does not cover stays a native operation with blocking loss
-`feature.sheet-metal-wall-not-transferred`, which names the object and the reason: `unfold`,
+`feature.sheet-metal-wall-not-transferred`, which names the object and the reason:
 `invert`, `Perforate`, `UseReliefFactor`, or `SupplAngleRef` is set; `Sketch`, `AngleFaceReference`,
 or `OffsetFaceReference` links an object; `extend1`, `extend2`, `miterangle1`, or `miterangle2` is not
 zero; `LengthSpec` is `Leg` or `Tangential`; `BendType` is `Offset` or `Thickness Outside`; a round relief is cut; edges meet with a gap or without `AutoMiter`; the
@@ -931,6 +937,30 @@ away from the plate gives a second leg that lies over the plate, so the section 
 contour flange. `bendAList` holds one bend angle in degrees for each line, there 90 and −90, and
 `LengthList` one length for each line, there the length of the line less `r + t`. The loss names the
 section where each edge of the wall is normal to the sketch plane, and only the sketch elsewhere.
+
+#### Walls stored in their unfolded state
+
+Where `unfold` is `true`, the `Shape` of the wall is flat. The properties still give the folded wall,
+and the features after it in the Body take the flat shape. The decoder states two members in the place
+of the object: the `Flange`, which keeps the identity of the object's feature, and after it an
+`Unfold` with `bends` `All`. No object stores the unfold. The decoder derives it from `unfold` and
+the flat shape, marks it `derived`, gives it the native option `fcstd:unfold`, and charges
+`feature.sheet-metal-unfold-derived` with the two lengths below. The evaluation of the stored shape is
+that of the state after the unfold. A selection or a sketch that links the object names the unfold.
+`fixed` is the face of the plate that the wall turns towards, in the state after the plate.
+
+The decoder states both members only where the stored shape agrees within `1e-6` mm. The bend is
+`a (r + kfactor t)` long, so `kfactor` is measured from the inside face, and the wall beyond it is as
+long as that of the folded wall. The section has vertices at `m = -s`, at `-s + a (r + kfactor t)`,
+and at that value plus the length of the wall beyond the bend, each at `n = 0` and `n = -t`, at both
+ends of the edge. The other vertices are those of the plate with `m < -s`. With `a` 90 degrees, `r` 1,
+`t` 2, `kfactor` 0.44, `Material Inside`, and `length` 20 from the outer sharp on a plate 60 mm wide,
+the bend starts at 57 mm and is 2.9530971 mm long, the wall beyond it is 17 mm long, and the flat sheet
+ends at 76.9530971 mm.
+
+Such a wall stays native, with the loss of the other walls and its own reason, where its edges are more
+than one, it has a gap, `kfactor` is not a number, no Body holds it, the plate has a curved face that is
+not the wall of a hole through the sheet, or the flat shape does not agree (open item SM-07).
 
 ### Sheet metal base walls and folds
 
@@ -975,6 +1005,32 @@ same applies to a base wall that has a `BaseFeature`, whose profile is not one o
 arcs, or whose first curve is no line; to a fold that is unfolded, is no Body member, or whose sketch does not
 hold exactly one line; to an object with a `Placement` other than the identity; and to a decode that does
 not read the stored body.
+
+#### Folds that fold a wall back
+
+A fold whose line is on the bend of an unfolded wall before it in the Body is a `Refold` with `bends`
+`All`, and not a `Bend`: it makes no new bend. The decoder states it only where all of these agree:
+
+- The line runs along the bend on a face of the flat sheet, at the start, the middle, or the end of the
+  bend zone.
+- `angle`, `radius`, and `kfactor` are those of the wall, and one wall is unfolded.
+- `baseObject` links the wall or a member between the wall and the fold.
+- The stored shape has cylinders of radius `r` and `r + t` on the axis of the wall's bend.
+- The vertices of the stored shape are, within `1e-6` mm, those of the flat sheet folded back. A
+  point at `m` from the start of the bend and `n` from the inner face stays in place for `m <= 0`. In the
+  zone of length `z` it turns by `a m / z` about the axis at distance `r - n`. Beyond the zone it
+  turns by `a` and moves `m - z` along the wall. Where a straight edge of the flat sheet crosses a limit of
+  the zone, the folded shape has a vertex. A curved edge that crosses a limit gives a vertex that this
+  comparison does not have, so that fold stays native.
+
+With the bend above, a rectangular pocket from 7 mm before the start of the zone to 9 mm after it
+gives a refolded shape with 32 vertices, the 16 of the flat sheet and 16 at the limits of the zone. The
+pocket ends 9.0469029 mm above the outer face of the plate, which is `r + t + 9 - z`.
+
+`kfactor` of a refold is its bend allowance. `BendLine`, `angle`, and `radius` are the native options
+`fcstd:BendLine`, `fcstd:angle`, and `fcstd:radius`, and each charges
+`feature.operand-not-transferred`. A fold whose line is on the bend of an unfolded wall and that fails
+another of these tests stays native, with the failed test as the cause.
 
 ### Sheet-metal corner reliefs
 
@@ -1393,7 +1449,9 @@ counting from zero in stored order), and an offset that is not the identity is t
 `fcstd:Offset1.<c>` or `fcstd:Offset2.<c>` (Real) for `c` in `px`, `py`, `pz`, `qx`, `qy`, `qz`,
 and `qw`, the stored position and quaternion (Rule N case (a)). Fixed, revolute, cylindrical, slider, and ball joints
 are motions about the connector frame's z axis, with their enabled limits: angle limits on
-revolute and cylindrical joints, and length limits on cylindrical and slider joints. Parallel,
+revolute and cylindrical joints, and length limits on cylindrical and slider joints. Where both
+limits of a pair are enabled and the minimum is above the maximum, `FreeCAD` exchanges the two
+before it solves, and the joint states the range between them. Parallel,
 perpendicular, and angle joints are relations of those kinds. An angle joint's angle is the
 magnitude of `Angle`, or of a float `Distance`, reflected into a half turn: the solver holds the
 cosine of the angle between the z axes. An angle joint is parallel when the remainder of its absolute angle modulo one turn is less
@@ -1586,12 +1644,13 @@ and that precedes that feature in the same Body, is a `Sketch` feature. The sket
 each face loop as an entry of `loops`, and each face as one `SketchLoopRegion` with its holes. The
 regions are the profile of the feature. The names `H_Axis`, `V_Axis`, and `N_Axis` in a link to
 the text select the X, Y, and Z axes of the sketch frame. The decoder does not read the font file.
-The stored scalars of the text, such as `String`, `FontFile`, `Size`, and `Tracking`, and the Proxy
-`class` and `module` are native options `fcstd:<name>` of the sketch, as they are of a native
-operation; `Size` names its design parameter. A value that an option cannot hold emits
-`feature.native-value-omitted` with its name. A `MapMode` with no support is the source setting
-`fcstd:MapMode` of the sketch, as for any other sketch, and not also a native option.
-`design.text-outline-as-curves` reports that the text is not editable as text.
+The stored values of the text that the sketch does not state, such as `String`, `FontFile`, `Size`,
+and `Tracking`, and the Proxy `class` and `module` are native options `fcstd:<name>` of the sketch,
+as they are of a native operation; `Size` names its design parameter. A value that an option cannot
+hold emits `feature.native-value-omitted` with its name. The sketch states the `Placement`, and an
+attachment with a support states or reports the support and the `AttachmentOffset`. A `MapMode` with
+no support is the source setting `fcstd:MapMode` of the sketch, as for any other sketch, and not
+also a native option. `design.text-outline-as-curves` reports that the text is not editable as text.
 
 The stored shape makes a sketch when these conditions are true:
 
@@ -2817,7 +2876,14 @@ place for the stored value.
 | Parameter of a sketch constraint | `constraint_name` (a), where an earlier constraint of the sketch has the name | |
 
 The other keys of a native operation are `fcstd:<property name>` in `native_options`, one for each
-stored property that no field of the feature states.
+stored property that no field of the feature states and that an option can hold: a flag, a number,
+an enumeration index, a text, a vector, a color, a list of integers or texts, and a link, which is
+the list of the names of its objects. A null link is an empty list. `feature.native-value-omitted`
+names each other stored property, such as a list of reals, vectors or placements, a map, a link to
+another document, a placement, the state of a Python proxy, and a property whose payload is
+unreadable. It does not name an identity placement, a proxy with no state, a shape, which has its
+own states, and the expressions, which `parameter.binding-unheld` names where no parameter holds
+them.
 
 Part scale operations retain their source-shape selection and model-origin scale center. Uniform
 mode carries one factor; anisotropic mode carries independent x, y, and z factors. Finite nonzero
@@ -2970,7 +3036,9 @@ frame. Reversal inverts the direction.
 
 A body's `Group` list orders its solid features. Its first solid feature creates a new body
 when it adds material and both the body's `BaseFeature` link and the feature's `BaseFeature` link
-are empty.
+are empty. A suppressed solid feature passes on the shape of its base, so the next solid feature
+has the same input solid: after suppressed first features, the first active one creates the new
+body.
 An absent `BaseFeature` property also denotes an empty link. Later features add to or remove from
 the result of the same body. A body with a `BaseFeature` link starts from that base. These rules
 apply to PartDesign pads, revolutions, primitives, lofts, pipes, and helices. Pockets, grooves,
@@ -3272,7 +3340,10 @@ No other FreeCAD code carries a strict floor.
 ## 15. Writer
 
 The schema-4 target constructs a new document when the input has no retained FCStd
-archive graph, or when a geometry-depth decode holds bodies. Construction uses the
+archive graph, when a geometry-depth decode holds bodies, or when an input of a schema-4
+document changed after its decode in a record that the retained-document path does not write
+and construction holds the complete input: its design history or, without one, each of its
+bodies. Construction uses the
 parametric path when the input carries design history that the path admits, and topology
 synthesis otherwise.
 
@@ -3282,14 +3353,15 @@ objects (each with an `App::Origin`, `Group`, `Tip`, and `<ObjectDeps>`),
 and a `Spreadsheet::Sheet` (`Parameters`) with `ExpressionEngine` entries for
 non-literal parameter references. Admission requires one resolved product definition
 and one ordered scope with no occurrences, assemblies, configurations, suppression,
-rollback, unstated history, or unproduced bodies; typed numeric parameters without
-tolerances, display overrides, or driven definitions; XY-plane sketches with one simple closed loop of
+rollback, unstated history, or unproduced bodies; parameters without
+tolerances or display overrides; XY-plane sketches with one simple closed loop of
 lines or circles, consistent construction geometry, and supported planar constraints
 (excluding `DistanceAxis::Along`, non-positive Euclidean distances, self-constraints,
 and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
 solid `NewBody` pads or single-resolved-target `Cut` pockets. Where the design history is
 outside these admission limits and the document has bodies, topology synthesis writes the
-bodies, and `fcstd/writer.history-omitted` states that the file holds no history and why.
+bodies, and `fcstd/writer.history-omitted` states that the file holds no history and why. An
+edited input with a retained archive graph does not take this fallback.
 `export:evaluation.stale` names each stale or failed current state whose bodies are
 written. The write is refused where topology synthesis can write no body, and where the
 history is malformed, also when it is outside the admission limits: a repeated identity or
@@ -3309,8 +3381,14 @@ comparisons, conditions, and every CADIR function except `sign` have a FreeCAD f
 becomes `log`, `if` becomes `?:`, and `and`, `or`, and `not` become nested conditionals.
 A parameter whose expression has no FreeCAD form, such as a source expression that is not
 translated, becomes a cell with its stored value, and `export:parameter.flattened` names the
-parameter and the reason. With no stored value, the design history is outside the admission
-limits.
+parameter and the reason. A driven parameter becomes a cell with its stored value, and the sketch
+dimension that states it becomes a reference constraint (`IsDriving="0"`) without an expression.
+Of a cycle of references, the parameter that closes it becomes a cell with its stored value, and
+`export:dependency.cycle-broken` names it. A parameter with neither a FreeCAD form nor a stored
+value, one whose expression has no value of its quantity, and one that is no numeric quantity have
+no cell, and `export:parameter.flattened` names them. A formula that reads such a parameter becomes
+the stored value of its own parameter. A dimension that takes its value from a parameter without a
+cell puts the design history outside the admission limits.
 
 Topology synthesis applies when the input has no design history, or a history that the
 parametric path does not admit. Each supported body
@@ -3335,6 +3413,10 @@ dispositions.
 
 An input with a retained FCStd archive graph uses the retained-document path. That
 path preserves its target resolution, archive members, property patching, and
-loss accounting. It writes a `deflate` entry record as a compression-method-8 member that holds
+loss accounting. It writes edits of native property values and of archive members. A change of
+another record leaves this path for construction, and the report states the declined patch as the
+synthesis cause. Where construction does not hold the complete input, or the target is schema 2 or
+schema 3, this path holds the changed record as the source stores it and reports
+`export:edit.dropped`. It writes a `deflate` entry record as a compression-method-8 member that holds
 the retained stream unchanged, with the CRC-32 and sizes of the logical bytes. A document decoded
 below `DecodeDepth::Design` retains no archive entry set, so the writer constructs it. Schema 2 and schema 3 remain retained-document targets.

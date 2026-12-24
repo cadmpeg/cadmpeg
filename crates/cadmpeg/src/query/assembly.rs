@@ -12,7 +12,6 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use cadmpeg_ir::design::edit::ResolvedOccurrence;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::transform::Transform;
@@ -239,14 +238,7 @@ impl Walk<'_> {
     fn visit(&mut self, path: &[OccurrenceId]) -> Result<ProductDefinitionId> {
         let ir = self.ir;
         let id = path.last().context("an occurrence path is empty")?;
-        let steps = OccurrencePath(
-            path.iter()
-                .map(|occurrence| PathStep {
-                    occurrence: StepRef::Occurrence(occurrence.clone()),
-                    configuration: None,
-                })
-                .collect(),
-        );
+        let steps = path.iter().cloned().collect();
         let levels = ir
             .resolved_occurrences(&steps, self.requested)?
             .with_context(|| format!("occurrence {} is not in the document", id.as_str()))?;

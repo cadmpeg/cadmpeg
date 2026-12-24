@@ -3,6 +3,7 @@
 mod apex_loops;
 mod arc_edges;
 mod extrusions;
+mod pcurve_ranges;
 mod placed_pcurves;
 mod point_edges;
 mod reversed_torus;

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::kernel_header::RefWidth;
-use crate::nurbs::blend::decode_rolling_ball_curve;
-use crate::nurbs::blend::decode_rolling_ball_side;
-use crate::nurbs::blend::decode_rolling_ball_surface;
+use crate::nurbs::blend::{read_rolling_ball_curve, rolling_ball_radii_offsets, SupportCaches};
 use crate::nurbs::pcurve::tests::curve_block;
 use crate::nurbs::pcurve::tests::f64_at;
 use crate::nurbs::pcurve::tests::push_f64;
@@ -14,7 +12,6 @@ use crate::nurbs::pcurve::tests::push_vector;
 use crate::nurbs::pcurve::tests::rolling_ball_side;
 use crate::nurbs::pcurve::tests::surface_block;
 use crate::nurbs::pcurve::tests::variable_blend_side;
-use crate::nurbs::proc_curve::rolling_ball_patch_layout;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
 use crate::nurbs::proc_surface::EmbeddedLawExpression;
 use crate::nurbs::toks::{lex_test_span, test_table, Cur};
@@ -31,6 +28,13 @@ use cadmpeg_ir::math::Vector3;
 fn variable_blend_side_integer_extension_decodes_at_both_integer_widths() {
     use cadmpeg_ir::geometry::variable_blends::VariableBlendSupportKind;
 
+    let resource_arena = cadmpeg_core::decode::DecodeArena::new();
+    let (resource_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &resource_arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         for (name, kind) in [
             (
@@ -55,14 +59,17 @@ fn variable_blend_side_integer_extension_decodes_at_both_integer_widths() {
         ] {
             for expected in [None, Some(0), Some(3)] {
                 let bytes = variable_blend_side(int_width, name, expected);
-                let mut position = 0;
-                let side = decode_rolling_ball_side(&bytes, &mut position, int_width).transpose().expect("decode the rolling-ball side")
+                let tokens = lex_test_span(&bytes, int_width).expect("framed side");
+                let mut cur = Cur::at(&tokens, 0);
+                let side = crate::nurbs::blend::rolling_ball_side(&resource_ctx, &mut cur, None)
+                    .transpose()
+                    .expect("decode the rolling-ball side")
                     .unwrap_or_else(|| {
                         panic!(
                             "variable-blend support side {name} width {int_width} extension {expected:?}"
                         )
                     });
-                assert_eq!(position, bytes.len() - 1);
+                assert_eq!(cur.pos(), tokens.len());
                 assert_eq!(side.support_kind, kind);
                 assert_eq!(
                     side.extension.as_ref().map(|extension| extension.value),
@@ -373,7 +380,7 @@ fn sub_surface_layout_decodes_at_both_integer_widths() {
 }
 
 #[test]
-fn rolling_ball_layout_walks_both_integer_widths() {
+fn rolling_ball_radii_are_found_at_both_integer_widths() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "rb_blend_spl_sur");
@@ -381,22 +388,20 @@ fn rolling_ball_layout_walks_both_integer_widths() {
         bytes.extend_from_slice(&rolling_ball_side(int_width, "left"));
         bytes.extend_from_slice(&rolling_ball_side(int_width, "right"));
         bytes.extend_from_slice(&curve_block(int_width));
+        bytes.extend_from_slice(&[0x0b, 0x0b]);
         push_f64(&mut bytes, -0.3);
         push_f64(&mut bytes, -0.6);
         put_int(&mut bytes, int_width, 0x15, -1);
         bytes.push(0x10);
 
-        let layout = rolling_ball_patch_layout(&bytes, int_width)
-            .transpose()
-            .expect("read the rolling-ball patch layout")
-            .unwrap_or_else(|| panic!("rolling-ball layout at width {int_width}"));
-        let values = layout.radii.map(|offset| f64_at(&bytes, offset));
-        assert_eq!(values, [-0.3, -0.6]);
+        let offsets = rolling_ball_radii_offsets(&bytes, int_width)
+            .unwrap_or_else(|| panic!("rolling-ball radii at width {int_width}"));
+        assert_eq!(offsets.map(|offset| f64_at(&bytes, offset)), [-0.3, -0.6]);
 
         let mut compact = vec![0x0f];
         push_ident(&mut compact, "pipe_spl_sur");
-        for (label, kind) in [("left", "plane"), ("right", "sphere")] {
-            push_string(&mut compact, label);
+        for kind in ["plane", "sphere"] {
+            push_string(&mut compact, "blend_support_surface");
             push_ident(&mut compact, kind);
             compact.extend_from_slice(&surface_block(int_width));
         }
@@ -405,12 +410,49 @@ fn rolling_ball_layout_walks_both_integer_widths() {
         push_f64(&mut compact, -2.5);
         put_int(&mut compact, int_width, 0x15, -1);
         compact.push(0x10);
-        let layout = rolling_ball_patch_layout(&compact, int_width)
-            .transpose()
-            .expect("read the rolling-ball patch layout")
-            .unwrap_or_else(|| panic!("compact rolling-ball layout at width {int_width}"));
-        let values = layout.radii.map(|offset| f64_at(&compact, offset));
-        assert_eq!(values, [-1.5, -2.5]);
+        let offsets = rolling_ball_radii_offsets(&compact, int_width)
+            .unwrap_or_else(|| panic!("compact rolling-ball radii at width {int_width}"));
+        assert_eq!(offsets.map(|offset| f64_at(&compact, offset)), [-1.5, -2.5]);
+    }
+}
+
+/// The endpoints of the slice range are doubles too, and a support that is a
+/// subtype reference stores no surface at its place.
+#[test]
+fn rolling_ball_radii_follow_referenced_supports_and_the_slice_range() {
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        let push_reference = |bytes: &mut Vec<u8>, kind: &str, bounds: usize| {
+            push_ident(bytes, kind);
+            bytes.extend_from_slice(&[0x0b, 0x0f]);
+            push_ident(bytes, "ref");
+            put_int(bytes, int_width, 0x04, 7);
+            bytes.push(0x10);
+            bytes.extend(std::iter::repeat_n(0x0b, bounds));
+        };
+        let mut bytes = vec![0x0f];
+        push_ident(&mut bytes, "rb_blend_spl_sur");
+        put_int(&mut bytes, int_width, 0x04, 22507);
+        for _ in 0..2 {
+            push_string(&mut bytes, "blend_support_surface");
+            push_reference(&mut bytes, "spline", 4);
+            push_reference(&mut bytes, "intcurve", 2);
+            push_ident(&mut bytes, "nullbs");
+            push_position(&mut bytes, [7.0, 8.0, 9.0]);
+            push_ident(&mut bytes, "nullbs");
+        }
+        bytes.extend_from_slice(&curve_block(int_width));
+        for endpoint in [0.25, 0.75] {
+            bytes.push(0x0a);
+            push_f64(&mut bytes, endpoint);
+        }
+        push_f64(&mut bytes, 0.3);
+        push_f64(&mut bytes, -0.6);
+        put_int(&mut bytes, int_width, 0x15, -1);
+        bytes.push(0x10);
+
+        let offsets = rolling_ball_radii_offsets(&bytes, int_width)
+            .unwrap_or_else(|| panic!("rolling-ball radii at width {int_width}"));
+        assert_eq!(offsets.map(|offset| f64_at(&bytes, offset)), [0.3, -0.6]);
     }
 }
 
@@ -432,21 +474,28 @@ fn rolling_ball_curves_decode_analytic_and_nested_intcurve_forms() {
         push_f64(&mut straight, -2.0);
         straight.push(0x0a);
         push_f64(&mut straight, 3.0);
-        let mut position = 0;
-        assert!(
-            matches!(decode_rolling_ball_curve(&straight, &mut position, int_width).transpose().expect("decode the rolling-ball support curve"),
-                Some(RollingBallSupportCurve {
-                    curve: CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)),
-                    parameter_range: [Some(-2.0), Some(3.0)],
-                }) if {
-                    let origin = line_curve.origin().get();
-                    let direction = *line_curve.direction().as_raw();
-                    origin == Point3::new(10.0, 20.0, 30.0)
-                        && direction == Vector3::new(0.0, 1.0, 0.0)
-                }
-            )
-        );
-        assert_eq!(position, straight.len());
+        let decode = |bytes: &[u8]| {
+            let tokens = lex_test_span(bytes, int_width).expect("framed curve slot");
+            let mut cur = Cur::at(&tokens, 0);
+            let curve =
+                read_rolling_ball_curve(&mut cur, SupportCaches::Resolve(&resource_ctx, None))
+                    .transpose()
+                    .expect("decode the rolling-ball support curve")
+                    .flatten();
+            assert_eq!(cur.pos(), tokens.len());
+            curve
+        };
+        assert!(matches!(decode(&straight),
+            Some(RollingBallSupportCurve {
+                curve: CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)),
+                parameter_range: [Some(-2.0), Some(3.0)],
+            }) if {
+                let origin = line_curve.origin().get();
+                let direction = *line_curve.direction().as_raw();
+                origin == Point3::new(10.0, 20.0, 30.0)
+                    && direction == Vector3::new(0.0, 1.0, 0.0)
+            }
+        ));
 
         let mut intcurve = Vec::new();
         push_ident(&mut intcurve, "intcurve");
@@ -456,15 +505,13 @@ fn rolling_ball_curves_decode_analytic_and_nested_intcurve_forms() {
         intcurve.extend_from_slice(&curve_block(int_width));
         intcurve.push(0x10);
         intcurve.extend_from_slice(&[0x0b, 0x0b]);
-        let mut position = 0;
         assert!(matches!(
-            decode_rolling_ball_curve(&intcurve, &mut position, int_width).transpose().expect("decode the rolling-ball support curve"),
+            decode(&intcurve),
             Some(RollingBallSupportCurve {
                 curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
                 parameter_range: [None, None],
         }) if curve.degree() == 1
         ));
-        assert_eq!(position, intcurve.len());
 
         let mut active = vec![0x0f];
         push_ident(&mut active, "exact_int_cur");
@@ -487,7 +534,7 @@ fn rolling_ball_curves_decode_analytic_and_nested_intcurve_forms() {
         let tokens = lex_test_span(&intcurve, int_width).expect("framed intcurve reference");
         let mut cur = Cur::at(&tokens, 0);
         assert!(matches!(
-            crate::nurbs::blend::rolling_ball_curve(&resource_ctx, &mut cur, Some(&table)).transpose().expect("decode the rolling-ball support curve"),
+            read_rolling_ball_curve(&mut cur, SupportCaches::Resolve(&resource_ctx, Some(&table))).transpose().expect("decode the rolling-ball support curve").flatten(),
             Some(RollingBallSupportCurve {
                 curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
                 parameter_range: [None, None],
@@ -499,6 +546,13 @@ fn rolling_ball_curves_decode_analytic_and_nested_intcurve_forms() {
 
 #[test]
 fn rolling_ball_surfaces_decode_framed_spline_supports() {
+    let resource_arena = cadmpeg_core::decode::DecodeArena::new();
+    let (resource_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &resource_arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = Vec::new();
         push_ident(&mut bytes, "spline");
@@ -511,15 +565,25 @@ fn rolling_ball_surfaces_decode_framed_spline_supports() {
             bytes.push(0x0a);
             push_f64(&mut bytes, value);
         }
-        let mut position = 0;
+        let tokens = lex_test_span(&bytes, int_width).expect("framed support slot");
+        let mut cur = Cur::at(&tokens, 0);
+        let support =
+            crate::nurbs::blend::optional_rolling_ball_surface(&resource_ctx, &mut cur, None)
+                .transpose()
+                .expect("decode the rolling-ball support surface")
+                .and_then(crate::nurbs::reader::Nullable::value);
+        let Some((support, _)) = support else {
+            panic!("a framed spline support at width {int_width}");
+        };
+        assert_eq!(
+            support.parameter_ranges,
+            [[Some(-1.0), Some(2.0)], [Some(-3.0), Some(4.0)]]
+        );
         assert!(matches!(
-            decode_rolling_ball_surface(&bytes, &mut position, int_width),
-            Some((
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-                [[Some(-1.0), Some(2.0)], [Some(-3.0), Some(4.0)]],
-            ))
-        if surface.u_degree() == 1 && surface.v_degree() == 1
+            support.surface,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
+                if surface.u_degree() == 1 && surface.v_degree() == 1
         ));
-        assert_eq!(position, bytes.len());
+        assert_eq!(cur.pos(), tokens.len());
     }
 }

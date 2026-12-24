@@ -53,6 +53,7 @@ mod contract;
 mod created_occurrences;
 mod dependencies;
 mod held_errors;
+mod installed_states;
 mod product_members;
 mod rollback;
 mod symmetric_span;
@@ -636,6 +637,27 @@ fn stateless_features_follow_their_configuration() {
     assert_eq!(document.is_stateless(&feature(3), None), Ok(false));
     assert_eq!(
         document.is_stateless(&feature(9), None),
+        Err(EditError::UnknownFeature(feature(9)))
+    );
+}
+
+#[test]
+fn the_last_state_change_skips_the_features_that_are_stateless() {
+    let mut document = timeline();
+    let features = [feature(1), feature(2), feature(3)];
+    let last = |document: &CadIr, count: usize| {
+        document
+            .last_state_change(features[..count].iter(), None)
+            .unwrap()
+            .cloned()
+    };
+    assert_eq!(last(&document, 3), Some(feature(3)));
+    assert_eq!(last(&document, 2), Some(feature(2)));
+    assert_eq!(last(&document, 1), None);
+    document.design.features[2].suppressed = Some(Dimension::Literal(true));
+    assert_eq!(last(&document, 3), Some(feature(2)));
+    assert_eq!(
+        document.last_state_change([&feature(9)].into_iter(), None),
         Err(EditError::UnknownFeature(feature(9)))
     );
 }

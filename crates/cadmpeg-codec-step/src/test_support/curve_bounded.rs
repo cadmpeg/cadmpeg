@@ -43,6 +43,12 @@ pub(crate) fn unbounded_plane() -> SolvedSurfaceGeometry {
 /// The bilinear patch on the unit square of `z = 0` with
 /// `(u, v) = (x, y)` on `[0, 1] x [0, 1]`.
 pub(crate) fn unit_square_patch() -> SolvedSurfaceGeometry {
+    unit_square_patch_declaring(false)
+}
+
+/// [`unit_square_patch`] with its declared normal along the cross product of its
+/// partials, or against it where `normal_reversed`.
+pub(crate) fn unit_square_patch_declaring(normal_reversed: bool) -> SolvedSurfaceGeometry {
     let rows = vec![
         vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
         vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
@@ -53,10 +59,64 @@ pub(crate) fn unit_square_patch() -> SolvedSurfaceGeometry {
             axis(),
             axis(),
             NurbsPoleGrid::from_lanes(rows, None).expect("pole grid"),
-            false,
+            normal_reversed,
         )
         .expect("bilinear patch"),
     )
+}
+
+/// The patch of degree one in both parameters whose pole rows along `u` are
+/// `rows`, each at its height.
+fn polyhedral_patch(rows: &[([[f64; 2]; 4], f64)]) -> SolvedSurfaceGeometry {
+    let count = rows.len();
+    let poles = (0..4)
+        .map(|along| {
+            rows.iter()
+                .map(|(points, height)| {
+                    let [x, y] = points[along];
+                    Point3::new(x, y, *height)
+                })
+                .collect()
+        })
+        .collect();
+    let axis = |count: usize| {
+        let inner = (0..count).map(index_value);
+        let last = index_value(count - 1);
+        let knots = std::iter::once(0.0)
+            .chain(inner)
+            .chain([last])
+            .collect::<Vec<_>>();
+        NurbsSurfaceAxis::new(1, knots, false)
+    };
+    SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::new(
+            axis(4),
+            axis(count),
+            NurbsPoleGrid::from_lanes(poles, None).expect("pole grid"),
+            false,
+        )
+        .expect("polyhedral patch"),
+    )
+}
+
+fn index_value(index: usize) -> f64 {
+    cadmpeg_core::convert::f64_from_index(index).expect("small index")
+}
+
+/// The patch between the rows `low` and `high`, one unit apart.
+pub(crate) fn ruled_patch(low: [[f64; 2]; 4], high: [[f64; 2]; 4]) -> SolvedSurfaceGeometry {
+    polyhedral_patch(&[(low, 0.0), (high, 1.0)])
+}
+
+/// The patch from the point `tip` over the row `middle` to a point above
+/// `tip`.
+pub(crate) fn spindle_patch(middle: [[f64; 2]; 4], tip: [f64; 2]) -> SolvedSurfaceGeometry {
+    polyhedral_patch(&[([tip; 4], 0.0), (middle, 1.0), ([tip; 4], 2.0)])
+}
+
+/// The patch from the point `tip` over the row `middle` back to `tip`.
+pub(crate) fn pinched_ring_patch(middle: [[f64; 2]; 4], tip: [f64; 2]) -> SolvedSurfaceGeometry {
+    polyhedral_patch(&[([tip; 4], 0.0), (middle, 1.0), ([tip; 4], 0.0)])
 }
 
 /// A sheet with one face of `sense` on a curve-bounded surface over

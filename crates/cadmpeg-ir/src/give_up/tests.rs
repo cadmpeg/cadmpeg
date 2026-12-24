@@ -989,6 +989,39 @@ fn a_carrier_on_a_lost_construction_states_its_retained_cache() {
     }
 }
 
+/// A carrier given up keeps its construction. It states no cache, and an
+/// `Unknown` one where the construction states the fit of a cache (§3.3).
+#[test]
+fn a_given_up_carrier_keeps_its_construction_and_the_place_of_a_fitted_cache() {
+    use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    for fit in [None, Some(0.5)] {
+        let mut ir = crate::examples::unit_cube().unwrap();
+        let mut spine: crate::geometry::ProceduralCurve = json::from_value(json!({
+            "id": "test:geometry:procedural-curve#spine",
+            "definition": {"kind": "unknown"}
+        }))
+        .unwrap();
+        spine.set_cache_fit_tolerance(fit).unwrap();
+        let owner = ir.geometry.curves.last_mut().unwrap();
+        owner.attach(&spine).unwrap();
+        assert!(owner.geometry.solved_cache().is_some());
+        let owner = owner.id.clone();
+        ir.geometry.procedural_curves.push(spine.clone());
+        let (outcome, _) = run(&mut ir, seed("geometry", "curves", owner.as_str()));
+        assert_eq!(outcome.marked, BTreeSet::from([owner.to_string()]));
+        assert!(outcome.dropped.is_empty(), "{outcome:?}");
+        assert_eq!(
+            super::records(&ir.geometry.curves, owner.as_str())[0].geometry,
+            CurveGeometry::Procedural {
+                construction: spine.id.clone(),
+                cache: fit.map(|_| SolvedCurveGeometry::Unknown { record: None }),
+            }
+        );
+        assert_eq!(ir.geometry.procedural_curves, [spine]);
+    }
+}
+
 /// A carrier whose construction stays and whose cache alone names a
 /// given-up record loses only its cache (§3.3).
 #[test]

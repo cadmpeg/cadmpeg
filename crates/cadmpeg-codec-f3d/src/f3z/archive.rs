@@ -433,7 +433,7 @@ pub(super) fn classify_members<'a>(
                         if crate::design::decode::record::is_fatal(&error) {
                             error
                         } else {
-                            crate::loss::give_up_error(cause, &why)
+                            cause.error(&why)
                         },
                     )? {
                         given = true;

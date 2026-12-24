@@ -78,28 +78,22 @@ fn member_edge(
         return None;
     }
     let lanes = crate::records::dimensions::reference_lanes(&operand.recipe_references);
-    let mut ordinals = HashSet::new();
-    for field in std::iter::once(first.header_value).chain(first.scalars.iter().copied()) {
-        if field == 0 {
-            continue;
-        }
-        let ordinal = usize::try_from(field.checked_sub(1)?).ok()?;
-        lanes.get(ordinal)?;
-        ordinals.insert(ordinal);
-    }
-    let mut targets = ordinals.into_iter().filter_map(|ordinal| {
-        let mut edges: Vec<&EdgeId> = lanes[ordinal]
+    let mut targets = Vec::new();
+    for ordinal in first.reference_ordinals()? {
+        let mut edges: Vec<&EdgeId> = lanes
+            .get(ordinal)?
             .iter()
             .flat_map(|reference| &reference.candidate_edges)
             .collect();
         edges.sort_by(|a, b| a.as_str().cmp(b.as_str()));
         edges.dedup();
-        (!edges.is_empty()).then_some(edges)
-    });
-    let target = targets.next()?;
-    if targets.next().is_some() {
-        return None;
+        if !edges.is_empty() {
+            targets.push(edges);
+        }
     }
+    let [target] = targets.as_slice() else {
+        return None;
+    };
     let [edge] = target.as_slice() else {
         return None;
     };

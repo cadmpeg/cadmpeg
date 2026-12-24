@@ -350,7 +350,6 @@ fn variable_blend_side(int_width: RefWidth, name: &str, extension: Option<i64>) 
         put_int(&mut bytes, int_width, 0x04, extension);
         push_ident(&mut bytes, "nullbs");
     }
-    bytes.push(0x10);
     bytes
 }
 

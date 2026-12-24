@@ -10,6 +10,7 @@ use crate::directory::{DirectoryEntry, SeqIndex};
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
 use cadmpeg_core::graph::keyed_cycles;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
@@ -589,31 +590,11 @@ fn build_entry_edges(
 
 pub(crate) fn build(directory: &[DirectoryEntry]) -> BTreeMap<u32, Vec<ReferenceEdge>> {
     let index = crate::directory::seq_index(directory.iter());
-    let mut graph = BTreeMap::new();
-    if directory.len() < GRAPH_BUILD_CHUNK {
-        for entry in directory {
-            graph.insert(entry.sequence, build_entry_edges(entry, &index));
-        }
-    } else {
-        let chunks: Vec<_> = directory.chunks(GRAPH_BUILD_CHUNK).collect();
-        let chunk_fn = |at: usize| -> Vec<(u32, Vec<ReferenceEdge>)> {
-            chunks[at]
-                .iter()
-                .map(|entry| (entry.sequence, build_entry_edges(entry, &index)))
-                .collect()
-        };
-        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-            chunks.len(),
-            &chunk_fn,
-            || Some(()),
-            |(): &(), at| chunk_fn(at),
-        );
-        for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
-            for (sequence, edges) in chunk {
-                graph.insert(sequence, edges);
-            }
-        }
-    }
+    let mut graph = Schedule::default()
+        .map_chunks(directory, GRAPH_BUILD_CHUNK, |entry| {
+            (entry.sequence, build_entry_edges(entry, &index))
+        })
+        .collect::<BTreeMap<_, _>>();
     let cyclic = cyclic_transform_nodes(&graph);
     for source in cyclic {
         if let Some(edge) = graph.get_mut(&source).and_then(|edges| {

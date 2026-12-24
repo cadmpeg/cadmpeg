@@ -6,25 +6,24 @@ use super::grid::{quantize, GridPoint};
 use super::markers::{
     marker_is_geometry_locus, marker_native_code, spatial_relation_marker_coordinates,
 };
+use super::measure;
 use super::names::operand_kind_name;
 use super::operands::{
     coordinate_line_endpoints_with_linked_point, linked_coordinate_line_endpoints,
 };
 use super::relation_loci::{
-    line_line_angle, line_line_distance, marker_point_locus,
-    marker_transform_candidates_by_feature, point_line_distance_value, profile_axis_for_relation,
+    marker_point_locus, marker_transform_candidates_by_feature, profile_axis_for_relation,
     profile_loci_by_marker, profile_locus_point, relation_contradicts_geometry,
-    relation_operand_marker, same_dimension_angle, same_dimension_length,
+    relation_operand_marker, same_dimension_angle, same_dimension_length, same_undirected_angle,
     typed_relation_definition, typed_relation_definition_with_profile_axis,
-    unoriented_line_line_angle,
 };
 use super::relation_records::{
     relation_uses_dynamic_operands, relation_uses_solver_points, CircleHandleDrivers,
 };
+use super::roster::SketchRelationEntities;
 use super::sketch_lists::record_markers;
 use super::transforms::{
     marker_entities, sketch_entity_locus_points, sketch_frame_marker_transform, MarkerEntityFilter,
-    SketchLocusRole,
 };
 use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
@@ -33,7 +32,7 @@ use super::typed_relations::{
 };
 use crate::design_read::nodes::Node;
 use crate::design_read::relations::{
-    Named, SketchConstraint, SketchConstraintDefinitionInput, SketchNativeOperand,
+    SketchConstraint, SketchConstraintDefinitionInput, SketchNativeOperand,
 };
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::spatial_sketches::{
@@ -46,10 +45,12 @@ use crate::records::{
     FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole, SketchInputEntity,
     SketchInputKind, SketchRelationKind,
 };
+use crate::sole::{only_pair, unanimous};
 use cadmpeg_core::convert::f64_from_i64;
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, DecodeContext, View};
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SpatialSketchEntityId};
+use cadmpeg_ir::design::sketch_measure::Straight;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -734,7 +735,7 @@ pub(crate) fn project_relation_point_geometry(
                                 sketch_entity_locus_points(entity).into_iter().flatten()
                             })
                             .any(|(locus, role)| {
-                                role != SketchLocusRole::Entity
+                                role.is_some()
                                     && (locus.u - position.u).hypot(locus.v - position.v)
                                         <= LINEAR_RESOLUTION_MM
                             })
@@ -1323,6 +1324,11 @@ pub(crate) fn project_relation_solved_line_geometry(
                     SketchEntity::new(id, sketch_id, geometry).with_construction(true),
                 ))
             };
+            let beside_point = |line: Straight| {
+                point_position.is_some_and(|point| {
+                    same_dimension_length(line.distance(measure::planar(point)), expected)
+                })
+            };
             let transformed_line = |markers: [&SketchInputEntity; 2]| -> Result<
                 Option<(Point2, Point2)>,
                 cadmpeg_core::CodecError,
@@ -1372,17 +1378,11 @@ pub(crate) fn project_relation_solved_line_geometry(
                         ) else {
                             continue;
                         };
-                        let Some(line) = candidate(
+                        let line = measure::carrier(
                             Point2::new(start_u * QUANTUM, start_v * QUANTUM),
                             Point2::new(end_u * QUANTUM, end_v * QUANTUM),
-                        )?
-                        else {
-                            continue;
-                        };
-                        if point_position.is_some_and(|point| {
-                            point_line_distance_value(point, &line)
-                                .is_some_and(|measured| same_dimension_length(measured, expected))
-                        }) {
+                        );
+                        if line.is_some_and(beside_point) {
                             filtered.push((start, end));
                         }
                     }
@@ -1455,33 +1455,24 @@ pub(crate) fn project_relation_solved_line_geometry(
                 };
             let relation_lines_valid =
                 |lines: &[(&FeatureInputOperand, [&SketchInputEntity; 2], SketchEntity)]| {
-                    match relation.family {
-                        FeatureInputRelationFamily::LineLineDistance => match lines {
-                            [(_, _, first), (_, _, second)] => line_line_distance(first, second)
-                                .is_some_and(|measured| same_dimension_length(measured, expected)),
-                            _ => false,
-                        },
-                        FeatureInputRelationFamily::PointLineDistance => match lines {
-                            [(_, _, line)] => point_position.is_some_and(|point| {
-                                point_line_distance_value(point, line).is_some_and(|measured| {
-                                    same_dimension_length(measured, expected)
-                                })
-                            }),
-                            _ => false,
-                        },
-                        FeatureInputRelationFamily::Angle => match lines {
-                            [(_, _, first), (_, _, second)] => {
-                                let angle = if relation_uses_dynamic_operands(relation) {
-                                    unoriented_line_line_angle(first, second)
-                                } else {
-                                    line_line_angle(first, second)
-                                };
-                                angle.is_some_and(|measured| {
-                                    same_dimension_angle(measured, expected)
-                                })
+                    let lines = lines.iter().map(|(_, _, line)| measure::line(line));
+                    let lines = lines.collect::<Option<Vec<_>>>().unwrap_or_default();
+                    match (relation.family, lines.as_slice()) {
+                        (FeatureInputRelationFamily::LineLineDistance, &[first, second]) => {
+                            measure::line_distance(first, second)
+                                .is_some_and(|measured| same_dimension_length(measured, expected))
+                        }
+                        (FeatureInputRelationFamily::PointLineDistance, &[line]) => {
+                            beside_point(line)
+                        }
+                        (FeatureInputRelationFamily::Angle, &[first, second]) => {
+                            let angle = first.angle(second);
+                            if relation_uses_dynamic_operands(relation) {
+                                same_undirected_angle(angle, expected)
+                            } else {
+                                same_dimension_angle(angle, expected)
                             }
-                            _ => false,
-                        },
+                        }
                         _ => false,
                     }
                 };
@@ -1640,55 +1631,35 @@ fn unique_dynamic_line_pair<'a>(
     if generated.len() != 2 {
         return None;
     }
-    let mut candidates = Vec::<([GridPoint; 2], &SketchEntity)>::new();
-    for entity in generated.iter().copied().chain(entities.iter()) {
-        if entity.sketch != *sketch
-            || !matches!(
-                *entity.geometry.definition(),
-                SketchGeometryDefinition::Line { .. }
-            )
-        {
-            continue;
-        }
-        let Some(key) = dynamic_line_geometry_key(entity, quantum) else {
-            continue;
-        };
-        if candidates.iter().any(|(candidate, _)| *candidate == key) {
-            continue;
-        }
-        candidates.push((key, entity));
-    }
-    let mut match_pair = None;
-    for (first_index, (first_key, first)) in candidates.iter().enumerate() {
-        for (second_key, second) in candidates.iter().skip(first_index + 1) {
-            if line_line_distance(first, second)
-                .is_some_and(|measured| same_dimension_length(measured, expected))
-            {
-                let mut pair_key = [*first_key, *second_key];
-                pair_key.sort_unstable_by(Ord::cmp);
-                if let Some((previous, _)) = match_pair {
-                    if previous != pair_key {
-                        return None;
-                    }
-                } else {
-                    match_pair = Some((pair_key, [*first, *second]));
-                }
-            }
-        }
-    }
-    let (_, pair) = match_pair?;
-    let first_key = dynamic_line_geometry_key(generated[0], quantum)?;
-    let second_key = dynamic_line_geometry_key(generated[1], quantum)?;
-    let ordered = if dynamic_line_geometry_key(pair[0], quantum) == Some(first_key) {
-        pair
-    } else if dynamic_line_geometry_key(pair[1], quantum) == Some(first_key)
-        || dynamic_line_geometry_key(pair[0], quantum) == Some(second_key)
-    {
-        [pair[1], pair[0]]
+    let mut seen = HashSet::new();
+    let candidates = generated
+        .iter()
+        .copied()
+        .chain(entities)
+        .filter(|entity| entity.sketch == *sketch)
+        .filter_map(|entity| Some((dynamic_line_geometry_key(entity, quantum)?, entity)))
+        .filter(|(key, _)| seen.insert(*key))
+        .collect::<Vec<_>>();
+    let lines = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (_, entity))| Some((index, measure::line(entity)?)))
+        .collect::<Vec<_>>();
+    let pair = only_pair(&lines, |first, second| {
+        measure::line_distance(first, second)
+            .is_some_and(|measured| same_dimension_length(measured, expected))
+    })?;
+    let [(first_key, first), (second_key, second)] = pair.map(|index| candidates[index]);
+    let first_operand = dynamic_line_geometry_key(generated[0], quantum)?;
+    let second_operand = dynamic_line_geometry_key(generated[1], quantum)?;
+    let reversed =
+        first_key != first_operand && (second_key == first_operand || first_key == second_operand);
+    let [first, second] = if reversed {
+        [second, first]
     } else {
-        pair
+        [first, second]
     };
-    Some([ordered[0].clone(), ordered[1].clone()])
+    Some([first.clone(), second.clone()])
 }
 
 fn dynamic_line_geometry_key(entity: &SketchEntity, quantum: f64) -> Option<[GridPoint; 2]> {
@@ -1876,7 +1847,7 @@ pub(crate) fn project_relation_solved_point_geometry(
             let Some(known_point) = profile_locus_point(&known, entities) else {
                 continue;
             };
-            let mut candidates = entities
+            let candidates = entities
                 .iter()
                 .filter(|entity| entity.sketch == **sketch)
                 .flat_map(|entity| sketch_entity_locus_points(entity).into_iter().flatten())
@@ -1892,12 +1863,9 @@ pub(crate) fn project_relation_solved_point_geometry(
                     same_dimension_length(measured, distance.get())
                         .then_some(quantize(point, QUANTUM))
                 });
-            let Some(point) = candidates.next() else {
+            let Some(point) = unanimous(candidates) else {
                 continue;
             };
-            if candidates.any(|candidate| candidate != point) {
-                continue;
-            }
             let geometry_ref = format!("{}:operand:{missing_index}", relation.id);
             if entities
                 .iter()
@@ -2717,11 +2685,8 @@ fn names_only_own_entities(
     sketch: &cadmpeg_ir::design::ids::SketchId,
     owners: &HashMap<&str, &cadmpeg_ir::design::ids::SketchId>,
 ) -> bool {
-    definition.named().into_iter().all(|named| {
-        let entity = match named {
-            Named::Entity(entity) => entity,
-            Named::Locus(locus) => locus.entity(),
-        };
+    let (_, stated) = definition.stated();
+    stated.places().into_iter().all(|(entity, _)| {
         owners
             .get(entity.as_str())
             .is_none_or(|owner| *owner == sketch)
@@ -2872,7 +2837,7 @@ pub(crate) fn project_relation_bindings_with_cache(
                             ctx,
                             relation,
                             parameter,
-                            crate::resolved_features::relation_loci::SketchRelationEntities {
+                            SketchRelationEntities {
                                 sketch,
                                 sketch_entities,
                             },
@@ -2898,7 +2863,7 @@ pub(crate) fn project_relation_bindings_with_cache(
                 .filter(|definition| names_only_own_entities(definition, sketch, &entity_sketches));
             let typed_definition = match typed_definition {
                 Some(definition)
-                    if relation_contradicts_geometry(parameter, &definition, sketch_entities)? =>
+                    if relation_contradicts_geometry(parameter, &definition, sketch_entities) =>
                 {
                     None
                 }
@@ -2994,7 +2959,7 @@ pub(crate) fn project_relation_bindings_with_cache(
             };
             if !matches!(definition, SketchConstraintDefinitionInput::Native { .. })
                 && (!names_only_own_entities(&definition, sketch, &entity_sketches)
-                    || marker_relation_contradicts_geometry(marker, &definition, sketch_entities)?)
+                    || marker_relation_contradicts_geometry(&definition, sketch_entities))
             {
                 definition = native_marker_relation_definition(
                     ctx,
@@ -3496,9 +3461,9 @@ mod relation_geometry_tests {
     #[test]
     fn solver_point_relation_projects_graph_resolved_operands() {
         use crate::design_read::parameters::ParameterValue;
-        use crate::design_read::relations::SketchLocus;
         use crate::design_read::sketches::{Sketch, SketchPlacement};
         use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+        use cadmpeg_ir::design::stated_relation::SketchLocus;
         use cadmpeg_ir::scalar::Length;
         use std::collections::BTreeMap;
 

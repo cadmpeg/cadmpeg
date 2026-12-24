@@ -807,7 +807,7 @@ fn configuration_xml(records: &str) -> String {
 
 #[test]
 fn a_malformed_configuration_property_carrier_is_given_up_as_a_part() {
-    let source = configuration_xml(&format!("{CONFIGURATION_RECORD}{CONFIGURATION_RECORD}"));
+    let source = configuration_xml(&CONFIGURATION_RECORD.replace("pid=\"3\"", "pid=\"\""));
     let decoded = decoded_member("docProps/Config-3-Properties.xml", source.as_bytes());
     assert_carrier_given_up(
         &decoded,

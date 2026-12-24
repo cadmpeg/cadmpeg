@@ -37,7 +37,7 @@ use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, Tessellatio
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
     ShellMember, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
@@ -108,6 +108,7 @@ impl IndexedPolygon {
         })
     }
 }
+/// A pcurve and the interval of the edge on it, in the direction of the edge.
 type FacePcurve = (PcurveId, Option<[FiniteReal; 2]>);
 
 /// One parameter curve of an edge representation: the 1-based index of the
@@ -1206,18 +1207,21 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     use_curve: None,
                     pcurves: pcurve
                         .into_iter()
-                        .map(|(pcurve, parameter_range)| {
-                            Ok(cadmpeg_ir::topology::PcurveUse {
+                        .map(|(pcurve, edge_interval)| match edge_interval {
+                            Some(interval) => PcurveUse::over(
+                                pcurve,
+                                interval.map(FiniteReal::get),
+                                use_sense == Sense::Reversed,
+                            )
+                            .map_err(CodecError::malformed),
+                            None => Ok(PcurveUse {
                                 pcurve,
                                 isoparametric: None,
-                                parameter_range: (parameter_range)
-                                    .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::from_finite_endpoints)
-                                    .transpose()
-                                    .map_err(CodecError::malformed)?,
-                            })
+                                parameter_range: None,
+                            }),
                         })
                         .collect::<Result<Vec<_>, CodecError>>()?,
-                    });
+                });
                 placed_uses.push((edge, use_sense));
             }
             let ends = placed_uses
@@ -1413,8 +1417,9 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             None => curve
                 .as_ref()
                 .and_then(|curve| self.positions.curve(ir, curve))
+                .and_then(|curve| curve.geometry.solved())
                 .map_or(param_range, |curve| {
-                    normalize_occt_curve_range(curve.geometry.solved()?, param_range)
+                    normalize_occt_curve_range(curve, param_range)
                 }),
         };
         let placed = PlacedEdge {
@@ -1880,9 +1885,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             return Ok(None);
         };
         let TextTShapeGeometry::Edge {
-            degenerated,
-            representations,
-            ..
+            representations, ..
         } = &self.tables.tshapes[edge_use.shape - 1].geometry
         else {
             return Ok(None);
@@ -1920,7 +1923,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         };
         Ok(Some((
             self.pcurve_id(edge_use.shape, index, secondary)?,
-            bounded_pcurve_range(*degenerated, parameter_range),
+            bounded_pcurve_range(parameter_range),
         )))
     }
 
@@ -2041,14 +2044,11 @@ fn face_support_surface(mut surface: &TextSurface) -> &TextSurface {
     surface
 }
 
-fn bounded_pcurve_range(
-    degenerated: bool,
-    range: Option<[FiniteReal; 2]>,
-) -> Option<[FiniteReal; 2]> {
-    (!degenerated)
-        .then_some(range)
-        .flatten()
-        .filter(|range| range[0] < range[1])
+/// The interval that an edge states on one of its pcurves, when it is not
+/// empty. A degenerated edge has no 3D curve, and its interval states which
+/// part of the collapsed side of the face it covers.
+fn bounded_pcurve_range(range: Option<[FiniteReal; 2]>) -> Option<[FiniteReal; 2]> {
+    range.filter(|range| range[0] < range[1])
 }
 
 fn normalize_pcurve_parameter_range(
@@ -2372,10 +2372,12 @@ fn transform_surface(
     transform: Transform,
 ) -> Result<SurfaceGeometry, CodecError> {
     uniform_scale(transform)?;
-    let solved = geometry.solved().ok_or_else(|| {
-        cadmpeg_core::CodecError::NotImplemented("carrier has no solved geometry".into())
-    })?;
-    let basis = solved.clone();
+    // A base with no solved geometry is placed by its replica construction.
+    let Some(basis) = geometry.solved().cloned() else {
+        return Ok(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            record: None,
+        }));
+    };
     Ok(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
         cadmpeg_ir::geometry::PlacedSurface::try_new(Box::new(basis), transform)
             .map_err(cadmpeg_core::CodecError::malformed)?,

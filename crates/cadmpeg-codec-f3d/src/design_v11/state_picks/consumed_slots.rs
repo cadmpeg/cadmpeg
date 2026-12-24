@@ -41,8 +41,8 @@ impl<'a> ConsumedSlots<'a> {
     /// Whether `(kind, slot)`, which no state in `stored` holds, belongs to a
     /// consumed body that they omit too. `Derived` when the stored topology
     /// names one such body as its owner. `Inferred` when the topology gives no
-    /// single owner, and one such body of the same BREP is in every state that
-    /// holds the slot.
+    /// single owner, and either one of the owners is such a body, or one such
+    /// body of the same BREP is in every state that holds the slot.
     pub(super) fn holds(
         &self,
         states: &ScopeStates<'_>,
@@ -68,16 +68,26 @@ impl<'a> ConsumedSlots<'a> {
             return None;
         };
         let id = pool.entity_str(kind, entity);
-        let mut omitted = self
+        let omitted = self
             .bodies
             .iter()
             .copied()
-            .filter(|&body| stored.iter().all(|state| !state.bodies.contains(body)));
+            .filter(|&body| stored.iter().all(|state| !state.bodies.contains(body)))
+            .collect::<Vec<_>>();
+        let is_omitted = |owner: &&str| {
+            omitted
+                .iter()
+                .any(|&body| pool.bodies[body].as_str() == *owner)
+        };
         let owners = self.owners.get_or_init(|| Owners::new(&self.topologies));
-        if let Some(owner) = owners.body(kind, id) {
-            return omitted
-                .any(|body| pool.bodies[body].as_str() == owner)
-                .then_some(Exactness::Derived);
+        match owners.bodies(kind, id).as_slice() {
+            [] => {}
+            [owner] => return is_omitted(owner).then_some(Exactness::Derived),
+            several => {
+                if several.iter().any(is_omitted) {
+                    return Some(Exactness::Inferred);
+                }
+            }
         }
         let holding: Vec<&LiveState> = states
             .current_union
@@ -90,6 +100,7 @@ impl<'a> ConsumedSlots<'a> {
             return None;
         }
         omitted
+            .into_iter()
             .any(|body| {
                 namespace(pool.bodies[body].as_str()) == namespace(id)
                     && holding.iter().all(|state| state.bodies.contains(body))
@@ -181,8 +192,9 @@ impl<'a> Owners<'a> {
         }
     }
 
-    /// The one body that every ownership chain of the entity ends at.
-    fn body(&self, kind: EntityKind, id: &'a str) -> Option<&'a str> {
+    /// The bodies that the ownership chains of the entity end at, or none
+    /// where a chain ends before a body.
+    fn bodies(&self, kind: EntityKind, id: &'a str) -> Vec<&'a str> {
         let level = match kind {
             EntityKind::Body => Level::Body,
             EntityKind::Face => Level::Face,
@@ -191,20 +203,21 @@ impl<'a> Owners<'a> {
         };
         let mut seen = FastSet::default();
         let mut open = vec![(level, id)];
-        let mut body = None;
+        let mut bodies = Vec::new();
         while let Some(record) = open.pop() {
             if !seen.insert(record) {
                 continue;
             }
             if record.0 == Level::Body {
-                if body.replace(record.1).is_some() {
-                    return None;
-                }
+                bodies.push(record.1);
                 continue;
             }
-            open.extend(self.0.get(&record)?);
+            let Some(owners) = self.0.get(&record) else {
+                return Vec::new();
+            };
+            open.extend(owners);
         }
-        body
+        bodies
     }
 }
 

@@ -43,7 +43,7 @@ impl cadmpeg_core::decode::Companions for Files {
         _anchor: Option<&str>,
         path: &str,
         _max_bytes: u64,
-    ) -> Result<cadmpeg_core::decode::Companion, String> {
+    ) -> Result<cadmpeg_core::decode::Companion, cadmpeg_core::decode::CompanionError> {
         let name = path.strip_prefix("./").unwrap_or(path);
         self.0
             .iter()
@@ -52,16 +52,20 @@ impl cadmpeg_core::decode::Companions for Files {
                 id: (*candidate).to_owned(),
                 bytes: bytes.to_vec(),
             })
-            .ok_or_else(|| "not found".to_owned())
+            .ok_or(cadmpeg_core::decode::CompanionError::NotFound)
     }
 
-    fn locate(&self, _anchor: Option<&str>, path: &str) -> Result<String, String> {
+    fn locate(
+        &self,
+        _anchor: Option<&str>,
+        path: &str,
+    ) -> Result<String, cadmpeg_core::decode::CompanionError> {
         let name = path.strip_prefix("./").unwrap_or(path);
         self.0
             .iter()
             .find(|(candidate, _)| *candidate == name)
             .map(|(candidate, _)| (*candidate).to_owned())
-            .ok_or_else(|| "not found".to_owned())
+            .ok_or(cadmpeg_core::decode::CompanionError::NotFound)
     }
 }
 

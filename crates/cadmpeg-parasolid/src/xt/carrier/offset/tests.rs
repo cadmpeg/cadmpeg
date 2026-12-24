@@ -528,15 +528,6 @@ fn intersection_null_vector_is_invariant_under_row_scaling() {
     assert!(super::null_vector_3x4([[0.; 4]; 3]).is_none());
 }
 #[test]
-fn periodic_lift_avoids_overflowing_the_parameter_difference() {
-    let lifted = super::lift_periodic_parameter(-1e308, 1e308, 1e307);
-    assert!(lifted.is_finite());
-    assert!((lifted / 1e308 - 1.).abs() < 4. * f64::EPSILON);
-    assert_eq!(super::lift_periodic_parameter(0., 1., 2.), 2.);
-    assert_eq!(super::lift_periodic_parameter(0., -1., 2.), -2.);
-}
-
-#[test]
 fn derivative_bounds_ignore_common_weight_scale() {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
 
@@ -905,10 +896,40 @@ fn a_serialized_lane_on_an_offset_cylinder_continues_across_the_seam() {
     }
 }
 
+#[test]
+fn a_procedural_surface_without_periods_of_its_own_has_those_of_its_cache() {
+    use std::f64::consts::TAU;
+    let (mut ir, offset) = offset_cylinder_model(0.0, None, 10.0, 2.0);
+    let cylinder = ir.geometry.surfaces[0].geometry.solved().cloned();
+    let cached = ir
+        .geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == offset)
+        .expect("the offset surface");
+    let SurfaceGeometry::Procedural { cache, .. } = &mut cached.geometry else {
+        panic!("a procedural surface");
+    };
+    *cache = cylinder;
+    let geometry = cached.geometry.clone();
+    ir.geometry.procedural_surfaces.clear();
+    assert_eq!(
+        super::SupportParameterMaps::default().periods(&ir, &geometry),
+        [Some(TAU), None]
+    );
+    assert_eq!(
+        super::surface_parameter_periods_with_index(
+            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
+            &offset
+        ),
+        [Some(TAU), None]
+    );
+}
+
 /// A derived lane of `surface` in `ir` after periodic continuation.
 fn continued_lane(ir: &CadIr, surface: &SurfaceId, mut uv: Vec<Point2>) -> Vec<Point2> {
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-    super::unwrap_periodic_lane(
+    cadmpeg_ir::geometry::periods::unwrap_lane(
         super::surface_parameter_periods_with_index(&index, surface),
         &mut uv,
     );

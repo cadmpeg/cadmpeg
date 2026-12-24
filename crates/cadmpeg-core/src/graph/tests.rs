@@ -4,7 +4,9 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 
-use super::{closing_edges, cycles, dependency_order, follow, keyed_cycles, Cycles};
+use super::{
+    closing_edges, cycles, dependency_order, follow, keyed_cycles, Cycles, Descent, Refusal,
+};
 
 fn on_cycles<'a>(edges: &[(&'a str, &'a str)]) -> BTreeSet<&'a str> {
     let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
@@ -152,6 +154,76 @@ fn a_cycle_without_a_stop_answers_none() {
     assert_eq!(stop(1), None);
     assert_eq!(stop(2), None);
     assert_eq!(stop(0), Some(0));
+}
+
+/// What a walk of `graph` from `roots` does with each edge, in its order.
+fn descended(
+    graph: &[&[usize]],
+    roots: &[usize],
+    limit: u64,
+) -> Vec<(usize, usize, Result<(), Refusal>)> {
+    let mut walk = Descent::new(limit);
+    let mut passed = Vec::new();
+    for &root in roots {
+        walk.start(root);
+        while let Some((node, edge)) = walk.next_edge(|node| graph[node].len()) {
+            let target = graph[node][edge];
+            passed.push((node, target, walk.enter(target)));
+        }
+    }
+    passed
+}
+
+#[test]
+fn a_descent_passes_each_edge_once_and_depth_first() {
+    let graph: [&[usize]; 5] = [&[1, 2], &[3], &[3, 1], &[4], &[]];
+    assert_eq!(
+        descended(&graph, &[0], 9),
+        [
+            (0, 1, Ok(())),
+            (1, 3, Ok(())),
+            (3, 4, Ok(())),
+            (0, 2, Ok(())),
+            (2, 3, Ok(())),
+            (2, 1, Ok(())),
+        ]
+    );
+}
+
+#[test]
+fn a_descent_refuses_an_edge_to_a_node_on_the_path_whichever_edge_entered_it() {
+    let graph: [&[usize]; 3] = [&[1, 2], &[2, 1], &[1]];
+    let cycle = Err(Refusal::Cycle);
+    assert_eq!(
+        descended(&graph, &[0], 9),
+        [
+            (0, 1, Ok(())),
+            (1, 2, Ok(())),
+            (2, 1, cycle),
+            (1, 1, cycle),
+            (0, 2, Ok(())),
+        ]
+    );
+}
+
+#[test]
+fn a_descent_goes_no_deeper_than_its_limit() {
+    let graph: [&[usize]; 4] = [&[1], &[2, 0], &[3], &[]];
+    assert_eq!(
+        descended(&graph, &[0, 2], 2),
+        [
+            (0, 1, Ok(())),
+            (1, 2, Err(Refusal::Depth)),
+            (1, 0, Err(Refusal::Cycle)),
+            (2, 3, Ok(())),
+        ]
+    );
+}
+
+#[test]
+fn a_descent_starts_once_at_a_root_that_it_reached() {
+    let graph: [&[usize]; 2] = [&[1], &[]];
+    assert_eq!(descended(&graph, &[0, 1, 0], 9), [(0, 1, Ok(()))]);
 }
 
 #[test]

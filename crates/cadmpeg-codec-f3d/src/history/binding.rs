@@ -13,6 +13,7 @@ use cadmpeg_asm::history::DeltaStateView;
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token, TokenSlice};
 use cadmpeg_core::decode::{work_units, WorkBudget};
+use cadmpeg_core::parallelism::Schedule;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::time::Duration;
@@ -1479,7 +1480,7 @@ fn face_units_slice(
     let slot_cap = interner.len();
     let chunks: Vec<&[SlotId]> = faces.chunks(CHUNK_SIZE).collect();
     let pool = std::sync::Mutex::new(Vec::<FaceUnitScratch>::new());
-    let built = cadmpeg_core::parallelism::Schedule::default().ordered(
+    let built = Schedule::default().ordered(
         chunks.len(),
         |ci| {
             let chunk = chunks[ci];
@@ -1838,7 +1839,7 @@ fn build_container_units(
     if bodies.len() >= 16 && cadmpeg_core::parallelism::available_helpers() >= 1 {
         let slot_cap = interner.len();
         let pool = std::sync::Mutex::new(Vec::<(MarkSet<SlotId>, Vec<SlotId>)>::new());
-        let built = cadmpeg_core::parallelism::Schedule::default().ordered(
+        let built = Schedule::default().ordered(
             bodies.len(),
             |at| {
                 let body = bodies[at];
@@ -2297,7 +2298,7 @@ fn plan_steps_parallel<'a>(
     let header = env.header;
     let saved_limit = env.saved_limit;
 
-    let results = crate::scoped::ordered(snapshots.len(), |seg_idx| {
+    let results = Schedule::at_once(cadmpeg_core::parallelism()).map(snapshots.len(), |seg_idx| {
         let (start, end, prev_ord, mut versions) = (
             snapshots[seg_idx].0,
             snapshots[seg_idx].1,
@@ -2694,13 +2695,12 @@ impl Fold<'_> {
                 transition_geometry::unchanged(&transition, &older, &newer, archive);
             Some((job.newer_ordinal, transition))
         };
-        let computed = cadmpeg_core::parallelism::Schedule {
+        let schedule = Schedule {
             workers,
-            ..Default::default()
-        }
-        .ordered(jobs.len(), compute, || Some(()), |(), index| compute(index));
-        for item in computed.serial.into_iter().chain(computed.parallel) {
-            self.transitions.push(item?);
+            ..Schedule::default()
+        };
+        for transition in schedule.map(jobs.len(), compute) {
+            self.transitions.push(transition?);
         }
         self.step_base += self.jobs.len();
         self.jobs.clear();

@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::math::Point3;
 
 const EPS_BOUNDARY_PLANE_MM: f64 = 1.0e-9;
@@ -37,12 +37,12 @@ pub(crate) fn interior(
     };
     let uv = uv.get();
     let mut selected = None;
-    for (direction, fixed, seed) in [
-        (cadmpeg_ir::eval::IsolineDirection::ConstantU, uv.u, uv.v),
-        (cadmpeg_ir::eval::IsolineDirection::ConstantV, uv.v, uv.u),
+    for (fixed_axis, fixed, seed) in [
+        (SurfaceParameterAxis::U, uv.u, uv.v),
+        (SurfaceParameterAxis::V, uv.v, uv.u),
     ] {
         let Some(mut curve) =
-            cadmpeg_ir::eval::nurbs_surface_isoline(ctx, surface, direction, fixed)?
+            cadmpeg_ir::eval::nurbs_surface_isocurve(ctx, surface, fixed_axis, fixed)?
         else {
             continue;
         };
