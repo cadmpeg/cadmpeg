@@ -102,7 +102,8 @@ fn surface_inverse_key(
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
 ) -> Option<super::replay_solves::CompactInputKey> {
-    let mut key = super::replay_solves::CompactInputKey::default();
+    use super::replay_solves::{CompactInputKey, KeySink};
+    let mut key = CompactInputKey::default();
     key.add([point.x.to_bits(), point.y.to_bits(), point.z.to_bits()].into_iter())?;
     match seed {
         Some(seed) => key.add([1, seed.u.to_bits(), seed.v.to_bits()].into_iter())?,

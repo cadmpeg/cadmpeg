@@ -3748,47 +3748,22 @@ Top-level entity families include `00 4f` KEY nodes, `00 50` ATTRIB_DEF nodes,
 `00 51` ATTRIBUTE nodes, `00 52` INT_VALUES nodes, `00 53` REAL_VALUES
 nodes, and `00 54` CHAR_VALUES nodes.
 
-ATTRIBUTE and value-array indices use the XMT index encoding of [`parasolid.md`](parasolid.md) §1. The offsets below describe short indices.
-
-A `00 51` header is
-`flags u32 BE`, `attr u16 BE`, `seq u32 BE`, and `disc u16 BE`.
-
-Every node id and pointer in these records — a bare ATTRIBUTE's `attr`, `disc`
-and slots, a KEY, ATTRIB_DEF or INT_VALUES node id, and a REAL_VALUES `attr` —
-takes the XMT index encoding: past `0x7fff` it is 4 bytes, and
-each wide field moves the fields after it by two bytes. The counts, `seq` and
-the values keep their widths, so the u16 offsets in this section hold only
-while every pointer is at most `0x7fff`. A REAL_VALUES record can carry a 4-byte `attr` (`00 53 00 00 00 03 bc bf 00 01`,
-attr 49 984), following an ATTRIBUTE whose last slots are wide. The
-prefixed (deltas) ATTRIBUTE keeps its fixed header cells and `[01][hi][lo]`
-slots.
-
-The low byte `flo` of `flags` is the ATTRIBUTE value count. In a bare
-ATTRIBUTE, the five pointer slots precede the `flo` value slots, so the
-complete slot count is `5 + flo`. A bare ATTRIBUTE is framed only when
-`1 <= flo <= 0x20`; `00 51` and `00 52` byte values inside its slots are
-data. An optional `ff` byte occurs between the first `00 51` type tag and
-the first-of-type fields when the base schema fields are unchanged. A
-prefixed ATTRIBUTE carries `[01][hi][lo]` slots followed by a zero
-terminator.
-
-The header fields have these meanings:
+[`parasolid.md`](parasolid.md) §7 gives their layouts and field codes, and the
+joins of an ATTRIBUTE to its definition and of a field to its value. In this
+document an ATTRIBUTE has these fields:
 
 - `attr` is the file-local transmit index.
 - `seq` is the XT node id.
 - `disc` is the file-local pointer to the ATTRIBUTE's `ATTRIB_DEF` node.
   It is not a class, layout, or body discriminator.
 - The slots are
-  `[owner, previous, next, next_of_type, previous_of_type, value...]`.
+  `[owner, next, previous, next_of_type, previous_of_type, value...]`.
   The first slot names the owner node; the next two walk that owner's
   ATTRIBUTE list; the last two walk the list for one definition.
 
 A stream declares named attribute families through KEY and ATTRIB_DEF nodes.
-A `00 4f` KEY node carries a big-endian u32 byte length, a transmit index in
-the pointer form of §4, and that many printable ASCII bytes. A `00 54` CHAR_VALUES node carries the
-same u32 byte length and u16 transmit index, followed by that many bytes. No
-record starts inside the length, index or text of either node. The
-ATTRIB_DEF `identifier` pointer selects that KEY in the same stream.
+No record starts inside the length, index or text of a KEY or a CHAR_VALUES
+node. The ATTRIB_DEF `identifier` pointer selects its KEY in the same stream.
 Adjacency does not bind a name to a definition. The instance's `disc`
 resolves to the definition by transmit index. Low-index system definitions
 can have no KEY name. Conflicting KEY names or definition identities do not
@@ -3800,33 +3775,7 @@ definition: `HK 0810-2RS` stores `DEF 15 (identifier 18)`, `DEF 17`,
 `KEY 18 SDL/TYSA_COLOUR`, `DEF 19`, so the record after a KEY is the next
 definition but one.
 
-An unchanged base-schema ATTRIB_DEF with short references has a 38-byte body prefix.
-The prefix follows the `00 50` tag and its optional first-of-type `ff` byte.
-field_count is the number of trailing field-type bytes.
-node_index identifies the definition.
-next_definition links the definition chain.
-identifier names the KEY containing the family name.
-type_id is the native numeric attribute type.
-actions contains eight event-action bytes.
-field_names is the field-name reference.
-legal_owners contains fourteen Boolean owner-class fields.
-node_index, next_definition, identifier and field_names are pointers (§4):
-each wide one moves the fields after it by two bytes.
-An embedded schema edit of ATTRIB_DEF can declare another `legal_owners`
-extent, such as sixteen; the field-type bytes then start after that extent.
-The complete record includes every declared field-type byte. Field codes
-`1`, `2`, `3`, and `5` denote integer, real, character, and vector fields.
-The family name does not determine the field types.
-
-An ATTRIBUTE with short references has a 22-byte prefix. Offsets begin after
-the `00 51` tag and its optional unchanged-schema `ff` marker. The value count is u32 BE at `+0`; the transmit index is u16 BE at `+4`; the sequence is u32 BE at `+6`; and the definition pointer is u16 BE at `+10`. Five u16 BE
-references follow: owner at `+12`, previous at `+14`, next at `+16`,
-next_of_type at `+18`, and previous_of_type at `+20`. The schema-ordered value
-references start at `+22`. The supported short-reference form has one value
-reference per definition field and a value count equal to that field count.
-An extended reference does not use these short-reference offsets.
-
-The `FACE_ID_2001` definition has field codes `[9, 9, 1, 1]`.
+The family name does not determine the field types. The `FACE_ID_2001` definition has field codes `[9, 9, 1, 1]`.
 Its first integer field supplies the persistent face list. The
 `LAST_BODY_MODIFYING_FEATURE_ID` definition has field codes `[9, 1]`.
 Its integer field supplies the last modifying feature source identifier.
@@ -3842,13 +3791,7 @@ feature. CADIR types no last modifying feature of a body, so the decoder
 charges `design.body-modifier-unstated` for a body whose last modifying
 feature no face name states (open item DI-135).
 
-A `00 51` ATTRIBUTE instance whose `seq` is below `0x1_0000` (the zero u16 at
-body +6 with narrow pointers) carries its definition node id in `disc` and its
-owner attribute in its first slot; its remaining slots follow. A `00 52` INT_VALUES node carries a
-big-endian u32 count, a u16 node id, and that many big-endian u32 values.
-Names, definitions, lists, and instances must fit their node framing. A
-definition or list identity with conflicting payloads is not selected. The
-supported named attribute families include `FACE_ID_2001`,
+The supported named attribute families include `FACE_ID_2001`,
 `LAST_BODY_MODIFYING_FEATURE_ID`, and `SDL/TYSA_COLOUR`; their consumers use
 the definition name and the owner relation. An `SDL/TYSA_COLOUR` instance
 whose final value slot is null-like frames the inline `00 53` color record at
@@ -3872,7 +3815,7 @@ A face-color record is an inline child of a framed `00 53` link record:
 ```
 00 53
 [ff]?
-flags      u32 BE       ; low byte = 3
+count      u32 BE       ; 3
 attr       u16 BE       ; color identity within the site
 red        f64 BE       ; finite, 0.0 through 1.0
 green      f64 BE       ; finite, 0.0 through 1.0
@@ -4645,12 +4588,8 @@ A block-envelope part holds these streams in these forms:
 
 ## 10. Inline record framing
 
-Bare inline `00 51` ATTRIBUTE subrecords use the stored value count: their
-slot count is `5 + flo`, where `flo` is the low byte of `flags`. The `disc`
-field points to the ATTRIBUTE definition and does not select the framing.
-`00 51` and `00 52` byte occurrences inside slots do not delimit records.
-
-For a prefixed subrecord, `body[14] == 0x01`, each slot is `[01][hi][lo]`, and the first byte after the slot run is `00`. The zero byte self-delimits the slot run, and `end = pos + 14 + 3*slot_count + 1`, where `slot_count` is the number of complete triples. For a bare subrecord, `end = pos + 14 + 2*(5 + flo)`; the stored `flo` value is required to find the end.
+An inline `00 51` ATTRIBUTE has the bare or the prefixed reference form of
+[`parasolid.md`](parasolid.md) §7. The `disc` field does not select the form.
 
 ---
 

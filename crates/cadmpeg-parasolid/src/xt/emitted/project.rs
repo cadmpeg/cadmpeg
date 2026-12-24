@@ -557,7 +557,8 @@ pub(crate) fn nurbs_parameter_at_point(
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
     let key = || {
-        let mut key = super::replay_solves::CompactInputKey::default();
+        use super::replay_solves::{CompactInputKey, KeySink};
+        let mut key = CompactInputKey::default();
         key.add([target.x.to_bits(), target.y.to_bits(), target.z.to_bits()].into_iter())?;
         key.nurbs_curve(nurbs)?;
         Some(key)
