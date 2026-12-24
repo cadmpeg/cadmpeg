@@ -17,7 +17,7 @@ use crate::design::decode::operands::sketch_profiles::{
 };
 use crate::design::geometry::{
     arrangement_region_containing_points, historical_member_points_in_state, point_in_polygon,
-    point_on_sketch_entity, profile_loops_are_independent, project_to_sketch,
+    point_on_sketch_curve, profile_loops_are_independent, project_to_sketch,
     region_containing_points, ProfileGeometryWork,
 };
 use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
@@ -2964,7 +2964,11 @@ pub(in crate::design) fn resolve_historical_faces_to_sketch(
                                     )
                                 );
                                 (is_circle_or_arc || face_verts.len() >= 3)
-                                    && point_on_sketch_entity(p2, e, resolution.linear_tolerance)
+                                    && point_on_sketch_curve(
+                                        p2,
+                                        &e.geometry,
+                                        resolution.linear_tolerance,
+                                    )
                             })
                     });
                     if on_prof {
@@ -3599,7 +3603,7 @@ fn transition_profile_selection_step(
                                 SketchGeometry::Curve(PlanarCurve::Circle { .. })
                             ) && inserted_plane_pts
                                 .iter()
-                                .any(|&p2| point_on_sketch_entity(p2, e, tolerance))
+                                .any(|&p2| point_on_sketch_curve(p2, &e.geometry, tolerance))
                         })
                 });
             if is_matched_circle {
@@ -3675,7 +3679,7 @@ fn transition_profile_selection_step(
                                 SketchGeometry::Curve(PlanarCurve::Circle { .. })
                             ) && proj_pts
                                 .iter()
-                                .filter(|&&p2| point_on_sketch_entity(p2, e, tolerance))
+                                .filter(|&&p2| point_on_sketch_curve(p2, &e.geometry, tolerance))
                                 .count()
                                 >= 2
                         })
@@ -5296,7 +5300,7 @@ pub(in crate::design) fn selection_containing_points(
         for point in &projected {
             let mut on_boundary = false;
             for &entity in profile_entities.iter().flatten() {
-                if point_on_sketch_entity(*point, entity, tolerance) {
+                if point_on_sketch_curve(*point, &entity.geometry, tolerance) {
                     on_boundary = true;
                     break;
                 }
@@ -5312,7 +5316,7 @@ pub(in crate::design) fn selection_containing_points(
                 matches!(
                     &entity.geometry,
                     SketchGeometry::Curve(PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. })
-                ) && point_on_sketch_entity(p0, entity, tolerance)
+                ) && point_on_sketch_curve(p0, &entity.geometry, tolerance)
             });
             if !on_curve {
                 matches = false;
@@ -5322,8 +5326,8 @@ pub(in crate::design) fn selection_containing_points(
             let p0 = unique_projected[0];
             let p1 = unique_projected[1];
             let on_single_entity = profile_entities.iter().flatten().any(|entity| {
-                let on_both = point_on_sketch_entity(p0, entity, tolerance)
-                    && point_on_sketch_entity(p1, entity, tolerance);
+                let on_both = point_on_sketch_curve(p0, &entity.geometry, tolerance)
+                    && point_on_sketch_curve(p1, &entity.geometry, tolerance);
                 if !on_both {
                     return false;
                 }
@@ -5349,7 +5353,7 @@ pub(in crate::design) fn selection_containing_points(
                     ) {
                         unique_projected
                             .iter()
-                            .any(|&pt| point_on_sketch_entity(pt, entity, tolerance))
+                            .any(|&pt| point_on_sketch_curve(pt, &entity.geometry, tolerance))
                     } else {
                         true
                     }

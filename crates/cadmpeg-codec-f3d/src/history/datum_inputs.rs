@@ -6,8 +6,9 @@ use super::body_closures::stable_ref;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
 use super::face_resolution::historical_brep_source;
 use super::recipe_index::RecipeTopologyCache;
-use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints};
-use super::treatment_candidates::face_boundary_edge_index;
+use super::topology_cache::{
+    complete_face_boundaries, endpoint_index, BoundaryEdges, EdgeEndpoints,
+};
 use super::vertex_recipes::unique_historical_vertex_position;
 use crate::design::decode::operands::datum_inputs::{
     DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
@@ -201,7 +202,7 @@ struct Surroundings<'a> {
 
 impl<'a> Surroundings<'a> {
     fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        let boundaries = face_boundary_edge_index(topology);
+        let boundaries = complete_face_boundaries(topology);
         let ends = endpoint_index(topology);
         let mut edge_faces = HashMap::<i64, BTreeSet<i64>>::new();
         let mut vertex_faces = HashMap::<i64, BTreeSet<i64>>::new();
