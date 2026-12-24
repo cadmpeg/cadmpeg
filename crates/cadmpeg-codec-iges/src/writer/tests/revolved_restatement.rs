@@ -1154,10 +1154,7 @@ fn a_closed_edge_without_a_curve_away_from_a_pole_leaves_its_face_out() {
     let (losses, read) = written_under(cap_within_an_edge_without_a_curve(0.5), UNMOVED, &[]);
     let omitted = charged(&losses, "iges/writer.face-omitted");
     assert_eq!(omitted.len(), 1, "{losses:#?}");
-    assert!(
-        omitted[0].message.contains("carrier-less edge"),
-        "{omitted:#?}"
-    );
+    assert!(omitted[0].contains("carrier-less edge"), "{omitted:#?}");
     assert!(read.geometry.faces.is_empty());
 }
 
