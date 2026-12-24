@@ -654,7 +654,11 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
         unproduced: std::collections::BTreeSet::default(),
         unstated: None,
     });
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let base = super::Base::current(
+        &ctx,
         &cadmpeg_ir::design::edit::ExtentIndex::new(&ir.geometry).unwrap(),
         at,
         &ir.geometry
@@ -669,9 +673,6 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
     member.vertices = topology(&cadmpeg_core::json!({
         "vertices": [{"id": "fcstd:model:vertex#Member:Shape:Member.brp:1%40location1", "point": shared}]
     })).vertices;
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut drained = [("member", member)].into_iter().collect();
     super::close_carriers(&ctx, &mut ir.geometry, &mut drained).unwrap();
     let member = drained.remove("member").unwrap();

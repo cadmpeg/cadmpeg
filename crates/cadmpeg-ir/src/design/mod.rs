@@ -40,7 +40,9 @@ pub mod scope;
 pub mod selection;
 pub mod sketch_measure;
 pub mod spreadsheet;
+pub(crate) mod state_chain;
 pub mod stated_relation;
+pub mod timeline;
 pub mod units;
 pub mod walk;
 

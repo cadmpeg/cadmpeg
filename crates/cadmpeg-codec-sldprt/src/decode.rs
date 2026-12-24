@@ -4177,7 +4177,7 @@ fn build_ir(
             &mut unknowns,
             &projection.retired,
             &mut pmi_losses,
-        );
+        )?;
     } else {
         finish_design_projection(
             &mut ir,
@@ -4382,7 +4382,7 @@ fn finish_design_projection(
         unknowns,
         &projection.retired,
         losses,
-    );
+    )?;
     let replaced = projection
         .shared_point_relations
         .iter()

@@ -14,7 +14,101 @@ type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 pub(super) type EdgeEndpoints = FastMap<i64, Option<[i64; 2]>>;
 
-pub(super) type BoundaryEdges = FastMap<i64, FastSet<i64>>;
+/// The boundary edges of each face that has them complete, in ascending order
+/// and once each.
+#[derive(Default)]
+pub(super) struct BoundaryEdges {
+    edges: Vec<i64>,
+    ranges: FastMap<i64, std::ops::Range<usize>>,
+}
+
+impl BoundaryEdges {
+    pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
+        let rows = FaceBoundaries {
+            face_loops: KeyedRows::indexed(&topology.face_loops),
+            loop_coedges: KeyedRows::indexed(&topology.loop_coedges),
+            coedges: KeyedRows::indexed(&topology.coedge_topology),
+        };
+        let mut boundaries = Self {
+            edges: Vec::with_capacity(topology.coedge_topology.len()),
+            ranges: FastMap::with_capacity_and_hasher(
+                topology.faces.len(),
+                std::hash::BuildHasherDefault::default(),
+            ),
+        };
+        for &face in &topology.faces {
+            let start = boundaries.edges.len();
+            let complete = rows.visit_complete_edges(face, |edge| boundaries.edges.push(edge));
+            if complete.is_some() {
+                boundaries.close(face, start);
+            } else {
+                boundaries.edges.truncate(start);
+            }
+        }
+        boundaries
+    }
+
+    /// Make the edges from `start` on the boundary of `face`.
+    fn close(&mut self, face: i64, start: usize) {
+        self.edges[start..].sort_unstable();
+        let mut end = start;
+        for at in start..self.edges.len() {
+            if end == start || self.edges[at] != self.edges[end - 1] {
+                self.edges[end] = self.edges[at];
+                end += 1;
+            }
+        }
+        self.edges.truncate(end);
+        self.ranges.insert(face, start..end);
+    }
+
+    pub(super) fn get(&self, face: i64) -> Option<&[i64]> {
+        self.edges.get(self.ranges.get(&face)?.clone())
+    }
+
+    pub(super) fn contains(&self, face: i64) -> bool {
+        self.ranges.contains_key(&face)
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (i64, &[i64])> {
+        self.ranges
+            .iter()
+            .map(|(&face, range)| (face, &self.edges[range.clone()]))
+    }
+
+    /// The edges that the boundaries of `left` and `right` share, in ascending
+    /// order. A face without a complete boundary shares none.
+    pub(super) fn shared(&self, left: i64, right: i64) -> impl Iterator<Item = i64> + '_ {
+        let mut right = self
+            .get(right)
+            .unwrap_or_default()
+            .iter()
+            .copied()
+            .peekable();
+        self.get(left)
+            .unwrap_or_default()
+            .iter()
+            .copied()
+            .filter(move |edge| {
+                while right.next_if(|other| other < edge).is_some() {}
+                right.next_if_eq(edge).is_some()
+            })
+    }
+}
+
+/// The last boundary of a repeated face counts.
+#[cfg(test)]
+impl FromIterator<(i64, Vec<i64>)> for BoundaryEdges {
+    fn from_iter<I: IntoIterator<Item = (i64, Vec<i64>)>>(faces: I) -> Self {
+        let mut boundaries = Self::default();
+        for (face, edges) in faces {
+            let start = boundaries.edges.len();
+            boundaries.edges.extend(edges);
+            boundaries.close(face, start);
+        }
+        boundaries
+    }
+}
 
 #[derive(Default)]
 pub(super) struct TopologyQueryCache<'a> {
@@ -34,7 +128,7 @@ pub(super) struct VertexBoundaryIndex {
 }
 impl VertexBoundaryIndex {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
-        let boundaries = complete_face_boundaries(topology);
+        let boundaries = BoundaryEdges::new(topology);
         let vertices = topology.vertices.iter().copied().collect::<FastSet<_>>();
 
         let faces = topology.faces.iter().copied().collect::<FastSet<_>>();
@@ -55,23 +149,9 @@ pub(super) fn endpoint_index(topology: &AsmHistoricalTopology) -> EdgeEndpoints 
     )
 }
 
-/// The boundary edges of each face of `topology` that has them complete.
-pub(super) fn complete_face_boundaries(topology: &AsmHistoricalTopology) -> BoundaryEdges {
-    let boundaries = FaceBoundaries {
-        face_loops: KeyedRows::indexed(&topology.face_loops),
-        loop_coedges: KeyedRows::indexed(&topology.loop_coedges),
-        coedges: KeyedRows::indexed(&topology.coedge_topology),
-    };
-    topology
-        .faces
-        .iter()
-        .filter_map(|&face| Some((face, boundaries.complete_edges(face)?)))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{complete_face_boundaries, FaceBoundaries};
+    use super::{BoundaryEdges, FaceBoundaries};
     use crate::history_records::{
         AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
@@ -117,9 +197,12 @@ mod tests {
             .into(),
             ..Default::default()
         };
-        let complete = complete_face_boundaries(&topology);
-        assert_eq!(complete.len(), 1);
-        assert_eq!(complete[&1], [5, 6].into_iter().collect());
+        let complete = BoundaryEdges::new(&topology);
+        assert_eq!(complete.iter().collect::<Vec<_>>(), [(1, &[5, 6][..])]);
+        assert_eq!(
+            [1, 2, 5].map(|face| complete.contains(face)),
+            [true, false, false]
+        );
 
         let boundaries = FaceBoundaries::new(&topology);
         let stated = |face| boundaries.stated_edges(face).collect::<Vec<_>>();
@@ -128,5 +211,23 @@ mod tests {
         assert_eq!(stated(3), [8]);
         assert_eq!(stated(4), [9]);
         assert!(stated(5).is_empty());
+    }
+
+    #[test]
+    fn two_faces_share_the_edges_of_both_boundaries() {
+        let boundaries = BoundaryEdges::from_iter([
+            (1, vec![7, 3, 5, 3]),
+            (2, vec![9, 5, 7, 8]),
+            (3, vec![4]),
+            (4, vec![]),
+        ]);
+        let shared = |left, right| boundaries.shared(left, right).collect::<Vec<_>>();
+        assert_eq!(boundaries.get(1), Some(&[3, 5, 7][..]));
+        assert_eq!(shared(1, 2), [5, 7]);
+        assert_eq!(shared(2, 1), [5, 7]);
+        assert!(shared(1, 3).is_empty());
+        assert!(shared(1, 4).is_empty());
+        assert!(shared(1, 9).is_empty());
+        assert_eq!(boundaries.get(4), Some(&[][..]));
     }
 }

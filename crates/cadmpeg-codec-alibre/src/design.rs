@@ -1470,10 +1470,7 @@ pub(crate) fn project(
         .iter()
         .map(|feature| Member::Feature(feature.id.clone()))
         .collect::<Vec<_>>();
-    let at = members.last().map_or_else(
-        || Position::Start(timeline.clone()),
-        |last| Position::After(last.clone()),
-    );
+    let at = Position::after_members(&timeline, &members);
     let bodies = ir
         .model
         .product_definitions
@@ -1530,11 +1527,7 @@ pub(crate) fn project(
         placement: None,
     });
     ir.design.scopes.push(DesignScope {
-        definition: definition.clone(),
         roots: vec![timeline],
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
         current: vec![CurrentState {
             at,
             bodies,
@@ -1542,8 +1535,7 @@ pub(crate) fn project(
             status: EvaluationStatus::Current,
             native_ref: None,
         }],
-        unproduced: BTreeSet::default(),
-        unstated: None,
+        ..DesignScope::new(definition.clone())
     });
     ir.design.features.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketches.sort_by(|a, b| a.id.cmp(&b.id));

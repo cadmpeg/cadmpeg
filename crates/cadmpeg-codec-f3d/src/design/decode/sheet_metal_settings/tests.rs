@@ -97,7 +97,10 @@ fn settings_frames_require_exact_boundary_version_flags_and_typed_links() {
         (3, &[1, 0, 0][..]),
         (3, &[0, 0][..]),
     ] {
-        let types = HashMap::from([(51, (RULE_GUID, version - 1)), (52, (PRESENTATION_GUID, 0))]);
+        let types = crate::design::decode::meta::StreamTypes::from_iter([
+            (51, (RULE_GUID, version - 1)),
+            (52, (PRESENTATION_GUID, 0)),
+        ]);
         let (bytes, frame) = fixture(version, tail);
         let registrations = registrations(version);
         let fields =
@@ -189,7 +192,10 @@ fn settings_frames_require_exact_boundary_version_flags_and_typed_links() {
             &registrations
         )
         .is_none());
-        let wrong_types = HashMap::from([(51, (PRESENTATION_GUID, 0)), (52, (RULE_GUID, 0))]);
+        let wrong_types = crate::design::decode::meta::StreamTypes::from_iter([
+            (51, (PRESENTATION_GUID, 0)),
+            (52, (RULE_GUID, 0)),
+        ]);
         assert!(parse_settings(
             &bytes,
             frame,
@@ -229,7 +235,10 @@ fn registrations(version: u32) -> Vec<crate::records::entity_header::SegmentType
 #[test]
 fn each_version_stores_its_mask_on_its_side_of_the_optional_references() {
     const MASK: u32 = 0x0504_0302;
-    let types = HashMap::from([(51, (RULE_GUID, 0)), (52, (PRESENTATION_GUID, 0))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
+        (51, (RULE_GUID, 0)),
+        (52, (PRESENTATION_GUID, 0)),
+    ]);
     let primary = HashSet::from([50, 51, 52, 53, 54, 60, 68]);
     let last_primary = HashSet::from([50, 51, 52, 53, 54, 60]);
     for (version, tail) in [
@@ -288,7 +297,10 @@ fn each_version_stores_its_mask_on_its_side_of_the_optional_references() {
 
 #[test]
 fn version_one_references_can_carry_the_inline_type_of_their_target() {
-    let types = HashMap::from([(51, (RULE_GUID, 0)), (52, (PRESENTATION_GUID, 0))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
+        (51, (RULE_GUID, 0)),
+        (52, (PRESENTATION_GUID, 0)),
+    ]);
     let primary = HashSet::from([50, 51, 52, 53, 54]);
     let read = |version: u32, guid: &str| {
         let (mut bytes, mut frame) = fixture(version, &[0; 4]);
@@ -376,7 +388,10 @@ fn rule_thickness_is_the_first_entry_named_thickness() {
         bytes.extend_from_slice(&0.25_f64.to_le_bytes());
         (bytes, start, thickness_offset)
     };
-    let types = HashMap::from([(17, (SETTINGS_GUID, 2)), (18, (SETTINGS_GUID, 3))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
+        (17, (SETTINGS_GUID, 2)),
+        (18, (SETTINGS_GUID, 3)),
+    ]);
     for (version, settings) in [(1, None), (0, Some([17, 18].as_slice()))] {
         let (bytes, start, thickness_offset) = rule("Thickness", settings);
         let root = View::over_retained(&bytes);

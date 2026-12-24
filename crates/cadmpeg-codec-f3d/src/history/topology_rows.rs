@@ -23,7 +23,17 @@ const EPS_CONE_SLOPE: f64 = 1.0e-9;
 pub(super) fn unique_rows<K: Eq + std::hash::Hash, V>(
     rows: impl IntoIterator<Item = (K, V)>,
 ) -> FastMap<K, Option<V>> {
-    let mut table = FastMap::default();
+    let rows = rows.into_iter();
+    let (least, most) = rows.size_hint();
+    sized_unique_rows(most.unwrap_or(least), rows)
+}
+
+fn sized_unique_rows<K: Eq + std::hash::Hash, V>(
+    capacity: usize,
+    rows: impl IntoIterator<Item = (K, V)>,
+) -> FastMap<K, Option<V>> {
+    let mut table =
+        FastMap::with_capacity_and_hasher(capacity, std::hash::BuildHasherDefault::default());
     cadmpeg_core::decode::extend_unique(&mut table, rows);
     table
 }
@@ -31,12 +41,13 @@ pub(super) fn unique_rows<K: Eq + std::hash::Hash, V>(
 /// The owner of each member of `relations`, `None` for a member that the rows
 /// name several times.
 pub(super) fn sole_owners(relations: &[AsmHistoricalRelation]) -> FastMap<i64, Option<i64>> {
-    unique_rows(relations.iter().flat_map(|relation| {
+    let members = relations.iter().flat_map(|relation| {
         relation
             .member_refs
             .iter()
             .map(|member| (*member, relation.owner_ref))
-    }))
+    });
+    sized_unique_rows(relations.len(), members)
 }
 
 /// The distinct row ranks one shell reaches, in first-visit order.
@@ -562,8 +573,8 @@ pub(crate) fn historical_topology_with_tags(
         let Some(entity_ref) = entity_ref else {
             continue;
         };
-        let design_references = tag.design_references.clone();
-        let token = tag.token.as_str().to_owned();
+        let design_references = std::sync::Arc::from(tag.design_references.as_slice());
+        let token = crate::history_records::SharedStr::from(tag.token.as_str());
 
         topology.persistent_subentity_tags.push(
             crate::history_records::AsmHistoricalPersistentSubentityTag {

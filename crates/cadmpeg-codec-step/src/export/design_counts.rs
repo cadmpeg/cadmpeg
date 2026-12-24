@@ -2,7 +2,7 @@
 //! The losses of a STEP write count each design record, and a CADIR JSON
 //! rewrite keeps them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides, Publication};
 use cadmpeg_ir::design::ids::{ConfigurationId, ParameterProgramId, PublicationId};
@@ -76,16 +76,7 @@ fn configuration(
 fn each_design_record_is_counted_also_through_cadir_json() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let definition = ir.model.product_definitions[0].id.clone();
-    ir.design.scopes.push(DesignScope {
-        definition: definition.clone(),
-        roots: Vec::new(),
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
-        unproduced: BTreeSet::new(),
-        unstated: None,
-    });
+    ir.design.scopes.push(DesignScope::new(definition.clone()));
     ir.design.features.push(joint_feature());
     ir.design
         .configurations

@@ -86,7 +86,7 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::edit::state_view::ResolvedStateView;
 use cadmpeg_ir::design::evaluation::{
-    Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::EvaluationId;
@@ -117,7 +117,7 @@ use crate::design::components::HistoryPairOwner;
 use crate::geometry_admission::Note;
 use crate::history::face_resolution::historical_brep_source;
 use crate::history::stored_states::{self, Blob, Read, Want};
-use crate::history_records::fast_map::FastMap;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::loss::F3dLossCode;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::scope::DesignScopeTailFlags;
@@ -680,7 +680,7 @@ fn creates<'a>(
     ir: &'a CadIr,
     feature: &FeatureId,
     configuration: Option<&ConfigurationId>,
-    placed: &mut HashSet<&'a OccurrenceId>,
+    placed: &mut FastSet<&'a OccurrenceId>,
 ) -> bool {
     let Ok(definition) = ir.feature_definition_in(feature, configuration) else {
         return false;
@@ -794,7 +794,7 @@ impl Entry<'_> {
 fn linked(
     tails: &Tails<'_>,
     entry: &Entry<'_>,
-    items: &HashSet<(&str, u64)>,
+    items: &FastSet<(&str, u64)>,
     histories: &[History<'_>],
 ) -> Vec<(u64, Kind)> {
     if entry.stateless || !matches!(entry.kind, Kind::Bound { .. } | Kind::NoState) {
@@ -2559,8 +2559,8 @@ impl<'r> Reader<'r, '_> {
             .items
             .values()
             .map(|(stream, record)| (stream.as_str(), *record))
-            .collect::<HashSet<_>>();
-        let mut placed_by = HashSet::new();
+            .collect::<FastSet<_>>();
+        let mut placed_by = FastSet::default();
         for (position, member) in built.iter().enumerate() {
             match self.entry(member, position, &histories, configuration)? {
                 Some(mut entry) => {
@@ -3026,7 +3026,7 @@ impl<'r> Reader<'r, '_> {
                 ir,
                 fidelity,
                 shared_ids,
-                carried: HashMap::new(),
+                carried: FastMap::default(),
                 digests: digests.clone(),
             }));
             let read = history.blob.with_blob(|blob| {
@@ -3429,15 +3429,19 @@ impl<'r> Reader<'r, '_> {
                     ))));
                     previous.push((target, std::mem::take(&mut walk.steps.first)));
                     unnamed.push(walk.steps.unnamed);
-                    consumed.push(
-                        owners
-                            .owners
-                            .iter()
-                            .filter_map(|(key, owner)| {
-                                Some((walk.read.head_consumed.get(key)?, owner))
-                            })
-                            .collect::<crate::history_records::fast_map::FastMap<_, _>>(),
-                    );
+                    consumed.push({
+                        let mut map =
+                            crate::history_records::fast_map::FastMap::with_capacity_and_hasher(
+                                owners.owners.len().min(walk.read.head_consumed.len()),
+                                std::hash::BuildHasherDefault::default(),
+                            );
+                        for (key, owner) in &owners.owners {
+                            if let Some(value) = walk.read.head_consumed.get(key) {
+                                map.insert(value, owner);
+                            }
+                        }
+                        map
+                    });
                 }
                 Err(reason) => {
                     changes.push(Err(reason.as_str()));
@@ -3464,9 +3468,8 @@ impl<'r> Reader<'r, '_> {
             .collect::<BTreeMap<_, _>>();
         let mut named = current.names().keys().cloned().collect::<BTreeSet<_>>();
         let mut carrying = Carrying::new(self.ir, carried, self.shared_ids, self.digests.clone());
-        let limit = self.ctx.policy().limits.max_state_chain_depth;
-        let mut depth = 0_u64;
-        let mut base = StateBase::Current(scope.at.clone());
+        let limits = &self.ctx.policy().limits;
+        let mut bases = BaseChain::new(StateBase::Current(scope.at.clone()), 0, limits);
         let mut prev_position: Option<usize> = chain
             .entries
             .iter()
@@ -3490,10 +3493,32 @@ impl<'r> Reader<'r, '_> {
         inert_entries.sort_by_key(|&(pos, entry_idx)| (pos, std::cmp::Reverse(entry_idx)));
         for (index, planned) in chain.planned.iter().enumerate() {
             let entry = &chain.entries[planned.entry];
-            if depth >= limit {
+            // Inert items that CADIR does not treat as stateless (RigidGroup, Ground,
+            // MotionLink, Canvas) carry no ASM state change of their own, yet a
+            // downstream feature anchored at Input stops at them when they have no
+            // evaluation. Forward the preceding entry's state through each such
+            // non-current, non-suppressed inert item strictly between this entry and
+            // the previously emitted (later) entry so the delta lands at the highest
+            // inert item and every lower item down to `entry` shares that state.
+            let inerts: Vec<_> = match prev_position {
+                Some(upper) if !inert_entries.is_empty() => {
+                    let start = inert_entries.partition_point(|&(pos, _)| pos <= entry.position);
+                    let end = inert_entries.partition_point(|&(pos, _)| pos < upper);
+                    inert_entries[start..end]
+                        .iter()
+                        .rev()
+                        .map(|&(_, entry_idx)| &chain.entries[entry_idx])
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
+            if bases.room() <= u64_from_index(inerts.len()) {
                 return Ok(Some(chain.stop(
                     index,
-                    format!("the state chain ceiling {limit} is reached"),
+                    format!(
+                        "the state chain ceiling {} is reached",
+                        limits.max_state_chain_depth
+                    ),
                 )));
             }
             let mut delta = StateDelta::default();
@@ -3617,25 +3642,6 @@ impl<'r> Reader<'r, '_> {
                 carrying.carried.truncate(held);
                 return Ok(Some(chain.stop(index, reason)));
             }
-            // Inert items that CADIR does not treat as stateless (RigidGroup, Ground,
-            // MotionLink, Canvas) carry no ASM state change of their own, yet a
-            // downstream feature anchored at Input stops at them when they have no
-            // evaluation. Forward the preceding entry's state through each such
-            // non-current, non-suppressed inert item strictly between this entry and
-            // the previously emitted (later) entry so the delta lands at the highest
-            // inert item and every lower item down to `entry` shares that state.
-            let inerts: Vec<_> = match prev_position {
-                Some(upper) if !inert_entries.is_empty() => {
-                    let start = inert_entries.partition_point(|&(pos, _)| pos <= entry.position);
-                    let end = inert_entries.partition_point(|&(pos, _)| pos < upper);
-                    inert_entries[start..end]
-                        .iter()
-                        .rev()
-                        .map(|&(_, entry_idx)| &chain.entries[entry_idx])
-                        .collect()
-                }
-                _ => Vec::new(),
-            };
             let delta_owner = inerts.first().copied().unwrap_or(entry);
             let delta_id = evaluation_id(delta_owner.stream, delta_owner.record)?;
             if !current.names().is_empty() {
@@ -3661,69 +3667,26 @@ impl<'r> Reader<'r, '_> {
                     None
                 }
             };
-            if let Some((first, rest)) = inerts.split_first() {
-                let first_id = evaluation_id(first.stream, first.record)?;
+            let forwarded = inerts.into_iter().map(|inert| (inert, None));
+            for (stated, native_ref) in forwarded.chain([(entry, entry_native_ref)]) {
+                let id = evaluation_id(stated.stream, stated.record)?;
                 out.push(Evaluation {
-                    id: first_id.clone(),
+                    id: id.clone(),
                     scope: scope.definition.clone(),
                     configuration: configuration.cloned(),
-                    of: Evaluated::State(Position::After(Member::Feature(first.feature.clone()))),
+                    of: Evaluated::State(Position::After(Member::Feature(stated.feature.clone()))),
                     status: EvaluationStatus::Current,
                     content: Some(StateContent {
-                        base: std::mem::replace(&mut base, StateBase::Evaluation(first_id)),
-                        delta,
+                        base: bases.link(id)?,
+                        delta: std::mem::take(&mut delta),
                     }),
-                    native_ref: None,
-                });
-                for inert in rest {
-                    let inert_id = evaluation_id(inert.stream, inert.record)?;
-                    out.push(Evaluation {
-                        id: inert_id.clone(),
-                        scope: scope.definition.clone(),
-                        configuration: configuration.cloned(),
-                        of: Evaluated::State(Position::After(Member::Feature(
-                            inert.feature.clone(),
-                        ))),
-                        status: EvaluationStatus::Current,
-                        content: Some(StateContent {
-                            base: std::mem::replace(&mut base, StateBase::Evaluation(inert_id)),
-                            delta: StateDelta::default(),
-                        }),
-                        native_ref: None,
-                    });
-                }
-                let entry_id = evaluation_id(entry.stream, entry.record)?;
-                out.push(Evaluation {
-                    id: entry_id.clone(),
-                    scope: scope.definition.clone(),
-                    configuration: configuration.cloned(),
-                    of: Evaluated::State(Position::After(Member::Feature(entry.feature.clone()))),
-                    status: EvaluationStatus::Current,
-                    content: Some(StateContent {
-                        base: std::mem::replace(&mut base, StateBase::Evaluation(entry_id)),
-                        delta: StateDelta::default(),
-                    }),
-                    native_ref: entry_native_ref,
-                });
-            } else {
-                out.push(Evaluation {
-                    id: delta_id.clone(),
-                    scope: scope.definition.clone(),
-                    configuration: configuration.cloned(),
-                    of: Evaluated::State(Position::After(Member::Feature(entry.feature.clone()))),
-                    status: EvaluationStatus::Current,
-                    content: Some(StateContent {
-                        base: std::mem::replace(&mut base, StateBase::Evaluation(delta_id)),
-                        delta,
-                    }),
-                    native_ref: entry_native_ref,
+                    native_ref,
                 });
             }
             for (key, body) in marking {
                 marks.entry(key).or_default().insert(body);
             }
             prev_position = Some(entry.position);
-            depth += 1;
         }
         Ok(None)
     }
@@ -3898,7 +3861,7 @@ struct Carrying<'r, 'c> {
     ir: &'r CadIr,
     carried: &'c mut Vec<UnknownRecord>,
     /// The position in `carried` of the first record with each id.
-    positions: HashMap<String, usize>,
+    positions: FastMap<String, usize>,
     shared_ids: &'r SharedDocumentIds,
     digests: DigestCache,
 }
@@ -3910,7 +3873,10 @@ impl<'r, 'c> Carrying<'r, 'c> {
         shared_ids: &'r SharedDocumentIds,
         digests: DigestCache,
     ) -> Self {
-        let mut positions = HashMap::new();
+        let mut positions = FastMap::with_capacity_and_hasher(
+            carried.len(),
+            std::hash::BuildHasherDefault::default(),
+        );
         for (at, unknown) in carried.iter().enumerate() {
             positions
                 .entry(unknown.id().as_str().to_owned())
@@ -4163,7 +4129,7 @@ struct CarryStop<'r, 'c, 'task> {
     fidelity: &'r SourceFidelity,
     shared_ids: &'r SharedDocumentIds,
     /// The first record with each id that an earlier step carries.
-    carried: HashMap<String, UnknownRecord>,
+    carried: FastMap<String, UnknownRecord>,
     digests: DigestCache,
 }
 

@@ -17,6 +17,9 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::CodecError;
+
 use crate::declared_measures::DeclaredTarget;
 use crate::design::container::Container;
 use crate::design::edit::effective::PathResolver;
@@ -32,6 +35,7 @@ use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
 use crate::presentation::{PresentationItem, PresentationLayer};
 use crate::process::state::ProcessBase;
 use crate::references::InstanceTarget;
+use crate::schema::rewrite::typed::RewriteIdentities;
 
 /// What the position and target rules read of the design, gathered before
 /// any record changes.
@@ -152,11 +156,6 @@ impl<F: FnMut(&str, Option<&OccurrencePath>, &mut Option<StateRef>)> TargetWrite
     }
 }
 
-struct TargetEntityWriter<F> {
-    visit: F,
-    error: Option<serde_json::Error>,
-}
-
 struct TargetEntityReader<F> {
     visit: F,
     error: Option<serde_json::Error>,
@@ -186,29 +185,91 @@ pub(crate) fn each_target_entity(
         None => Ok(()),
     }
 }
-impl<F: FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &mut Option<StateRef>)>
-    TargetEntityWriter<F>
-{
-    fn visit<E: serde::Serialize>(&mut self, owner: &str, target: &mut InstanceTarget<E>) {
-        if self.error.is_some() {
+struct TargetPlacer<'c, F> {
+    ctx: &'c DecodeContext<'c>,
+    state_of: F,
+    result: Result<(), CodecError>,
+}
+
+impl<'s, F: FnMut(Option<&OccurrencePath>, &str) -> Option<&'s StateRef>> TargetPlacer<'_, F> {
+    fn visit<E: RewriteIdentities>(&mut self, _: &str, target: &mut InstanceTarget<E>) {
+        if self.result.is_err() || target.state.is_some() {
             return;
         }
-        match crate::hash::finite_json::to_json_value(&target.entity) {
-            Ok(entity) => (self.visit)(owner, &entity, target.path.as_ref(), &mut target.state),
-            Err(error) => self.error = Some(error),
+        let path = target.path.as_ref();
+        let mut state = None;
+        let mut alike = true;
+        self.result = target
+            .entity
+            .visit_identity_references(self.ctx, &mut |id| {
+                let held = (self.state_of)(path, id);
+                alike &= held.is_some() && (state.is_none() || state == held);
+                state = held;
+                Ok(())
+            });
+        if let Some(state) = state.filter(|_| alike) {
+            target.state = Some(state.clone());
         }
     }
 }
 
-pub(crate) fn each_target_entity_mut(
+/// Names the state that holds it on each instance target and each
+/// tessellation of `model` that names no state (§8). `state_of` gives that
+/// state for the path of a target and the id of a record it names; a target
+/// stays as it is where its records have no state or several. A tessellation
+/// goes with its own id, else with the body it displays, and a target on it
+/// goes with the tessellation.
+pub(crate) fn place_in_states<'s>(
     model: &mut Model,
-    visit: impl FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &mut Option<StateRef>),
-) -> Result<(), serde_json::Error> {
-    let mut visit = TargetEntityWriter { visit, error: None };
+    state_of: impl Fn(Option<&OccurrencePath>, &str) -> Option<&'s StateRef>,
+) -> Result<(), CodecError> {
+    let mut meshes = HashMap::new();
+    for mesh in &mut model.tessellations {
+        if mesh.state.is_some() {
+            continue;
+        }
+        let state =
+            state_of(None, mesh.id.as_str()).or_else(|| state_of(None, mesh.of.body()?.as_str()));
+        if let Some(state) = state {
+            mesh.state = Some(state.clone());
+            meshes.insert(mesh.id.as_str().to_owned(), state);
+        }
+    }
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
+    let mut visit = TargetPlacer {
+        ctx: &ctx,
+        state_of: |path: Option<&OccurrencePath>, id: &str| {
+            state_of(path, id).or_else(|| match path {
+                None => meshes.get(id).copied(),
+                Some(_) => None,
+            })
+        },
+        result: Ok(()),
+    };
     instance_targets!(model, visit, definition_targets_mut, layer_items_mut, mut);
-    match visit.error {
-        Some(error) => Err(error),
-        None => Ok(()),
+    visit.result
+}
+
+impl CadIr {
+    /// Names, on each instance target and each tessellation of the model
+    /// that names no state, the state `state_of` gives for the ids of the
+    /// records it names (§8): for a decoder that moves those records out of
+    /// the current geometry. A target with a path stays as it is, since the
+    /// instance there selects its configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns a codec error where a target cannot be read.
+    pub fn place_targets_in_states<'s>(
+        &mut self,
+        state_of: impl Fn(&str) -> Option<&'s StateRef>,
+    ) -> Result<(), CodecError> {
+        place_in_states(&mut self.model, |path, id| match path {
+            None => state_of(id),
+            Some(_) => None,
+        })
     }
 }
 

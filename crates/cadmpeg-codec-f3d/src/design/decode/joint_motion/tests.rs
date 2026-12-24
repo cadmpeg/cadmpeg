@@ -147,7 +147,7 @@ fn as_built_motion_binds_the_registered_joint_after_occurrence_parents() {
     }
     freedom(&mut bytes, 8);
     let mut as_built = AsBuiltJoints {
-        types: HashMap::from([
+        types: crate::design::decode::meta::StreamTypes::from_iter([
             (10, (JOINT_TYPE_GUID, 5)),
             (12, (OCCURRENCE_TYPE_GUID, 2)),
             (13, (OCCURRENCE_TYPE_GUID, 2)),
@@ -742,10 +742,15 @@ fn a_registered_motion_record_outside_the_grammar_is_named_by_a_loss() {
             },
         )
     };
-    let decoded = read(HashMap::from([(21, (MOTION_TYPE_GUID, 3))]));
+    let decoded = read(crate::design::decode::meta::StreamTypes::from_iter([(
+        21,
+        (MOTION_TYPE_GUID, 3),
+    )]));
     assert_eq!(decoded.motions.len(), 1);
     assert_eq!(decoded.ungrammatical, [21]);
-    assert!(read(HashMap::new()).ungrammatical.is_empty());
+    assert!(read(crate::design::decode::meta::StreamTypes::default())
+        .ungrammatical
+        .is_empty());
 
     let skipped = [super::SkippedMotion {
         stream: "f3d:Design/BulkStream.dat".to_owned(),
@@ -863,7 +868,10 @@ fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     bytes.extend_from_slice(&[0; 58]);
     header(&mut bytes, *b"350", 21);
 
-    let types = HashMap::from([(10, (JOINT_TYPE_GUID, 5)), (20, (MOTION_TYPE_GUID, 3))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
+        (10, (JOINT_TYPE_GUID, 5)),
+        (20, (MOTION_TYPE_GUID, 3)),
+    ]);
     let assemble = AsBuiltJoints {
         types: types.clone(),
         ..AsBuiltJoints::default()

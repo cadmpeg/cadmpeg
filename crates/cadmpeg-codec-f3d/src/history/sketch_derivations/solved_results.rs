@@ -211,7 +211,7 @@ impl SolvedResults {
             .collect::<Vec<_>>();
         let mut faces_of = BTreeMap::<i64, Vec<i64>>::new();
         for face in named.iter().flatten().copied().collect::<BTreeSet<_>>() {
-            let Some(edges) = boundaries.get(&face) else {
+            let Some(edges) = boundaries.get(face) else {
                 return Ok(ResultPick::Open);
             };
             for edge in edges {
@@ -318,7 +318,7 @@ impl SolvedResults {
         budget: &WorkBudget,
     ) -> Result<Fit, BudgetExhausted> {
         spend(budget)?;
-        let Some(edges) = boundaries.get(&face) else {
+        let Some(edges) = boundaries.get(face) else {
             return Ok(Fit::Unsettled);
         };
         let mut matched = HashSet::new();
@@ -575,17 +575,15 @@ mod tests {
                 .enumerate()
                 .map(|(index, [start, end])| {
                     let (start, end) = (positions[*start], positions[*end]);
-                    AsmHistoricalEdgeSample {
-                        edge: 100 + id(index),
-                        interior: Point3::new(
+                    AsmHistoricalEdgeSample::compact(
+                        100 + id(index),
+                        Point3::new(
                             f64::midpoint(start.x, end.x),
                             f64::midpoint(start.y, end.y),
                             f64::midpoint(start.z, end.z),
                         ),
-                        tangent: end.vector_from(start).unit(),
-                        bounds: None,
-                        carrier: None,
-                    }
+                        end.vector_from(start).unit(),
+                    )
                 })
                 .collect::<Vec<_>>()
                 .into(),
@@ -599,6 +597,11 @@ mod tests {
     const RIGHT: i64 = 4;
 
     fn boundaries() -> BoundaryEdges {
+        boundaries_with([])
+    }
+
+    /// The boundaries of the prism, with those of `changed` in place of its own.
+    fn boundaries_with<const N: usize>(changed: [(i64, Vec<i64>); N]) -> BoundaryEdges {
         [
             (BOTTOM, vec![100, 101, 102, 103]),
             (TOP, vec![104, 105, 106, 107]),
@@ -606,7 +609,7 @@ mod tests {
             (RIGHT, vec![101, 110, 105, 109]),
         ]
         .into_iter()
-        .map(|(face, edges)| (face, edges.into_iter().collect()))
+        .chain(changed)
         .collect()
     }
 
@@ -711,13 +714,11 @@ mod tests {
                 .map(|(point, position)| AsmHistoricalPoint { point, position })
                 .to_vec()
                 .into(),
-            edge_samples: vec![AsmHistoricalEdgeSample {
-                edge: 100,
-                interior: middle,
-                tangent: Vector3::new(tangent[0], tangent[1], tangent[2]).unit(),
-                bounds: None,
-                carrier: None,
-            }]
+            edge_samples: vec![AsmHistoricalEdgeSample::compact(
+                100,
+                middle,
+                Vector3::new(tangent[0], tangent[1], tangent[2]).unit(),
+            )]
             .into(),
             ..AsmHistoricalTopology::default()
         }
@@ -728,12 +729,9 @@ mod tests {
         tangent: [f64; 3],
         result: SketchGeometry,
     ) -> ResultPick {
-        let faces = [
-            (BOTTOM, HashSet::from_iter([100])),
-            (FRONT, HashSet::from_iter([100])),
-        ]
-        .into_iter()
-        .collect();
+        let faces = [(BOTTOM, vec![100]), (FRONT, vec![100])]
+            .into_iter()
+            .collect();
         SolvedResults::new(&ground(), &[result]).unwrap().edge(
             &[vec![BOTTOM], vec![FRONT]],
             &[],
@@ -907,8 +905,7 @@ mod tests {
         let mut results = square();
         results.truncate(1);
         results.push(line([0.0, 0.0], [0.0, 10.0]));
-        let mut faces = boundaries();
-        faces.insert(FRONT, HashSet::from_iter([100, 108, 103]));
+        let faces = boundaries_with([(FRONT, vec![100, 108, 103])]);
         let pick = |topology: &AsmHistoricalTopology| {
             SolvedResults::new(&ground(), &results).unwrap().face(
                 &[vec![FRONT]],
@@ -936,8 +933,7 @@ mod tests {
 
     #[test]
     fn a_face_with_no_edge_is_not_a_source() {
-        let mut faces = boundaries();
-        faces.insert(99, HashSet::default());
+        let faces = boundaries_with([(99, Vec::new())]);
         let found = SolvedResults::new(&ground(), &square()).unwrap().face(
             &[vec![BOTTOM, 99]],
             &[BOTTOM, 99],

@@ -409,14 +409,10 @@ fn scope(build: &mut Build, active: Option<ConfigurationId>) {
         })
         .collect();
     let mut scope = DesignScope {
-        definition: root.id.clone(),
         roots: build.joints.iter().cloned().collect(),
         active_configuration: active,
-        active_arrangements: BTreeSet::new(),
         occurrences,
-        current: Vec::new(),
-        unproduced: BTreeSet::new(),
-        unstated: None,
+        ..DesignScope::new(root.id.clone())
     };
     scope.unproduced = build.ir.unproduced_bodies(&scope);
     build.ir.design.scopes.push(scope);

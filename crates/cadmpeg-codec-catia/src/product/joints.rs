@@ -136,16 +136,7 @@ fn scope(
         return Ok(index);
     }
     ctx.charge_entities(1, "catia product design scope")?;
-    let mut scope = DesignScope {
-        definition: definition.clone(),
-        roots: Vec::new(),
-        active_configuration: None,
-        active_arrangements: BTreeSet::default(),
-        occurrences: BTreeMap::default(),
-        current: Vec::new(),
-        unproduced: BTreeSet::new(),
-        unstated: None,
-    };
+    let mut scope = DesignScope::new(definition.clone());
     scope.unproduced = ir.unproduced_bodies(&scope);
     ir.design.scopes.push(scope);
     Ok(ir.design.scopes.len() - 1)
