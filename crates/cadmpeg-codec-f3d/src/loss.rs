@@ -1333,7 +1333,7 @@ pub(crate) enum F3dLossCode {
     FeatureThickenFlagsAssumed,
     ThickenFrameAssumed,
     ThickenThicknessUnresolved,
-    /// A `Shell` reference table stores references outside its face-group members.
+    /// A `Shell` reference table stores references outside its walls, its body and removed-face groups, and their members.
     FeatureShellTableMembersAssumed,
     FeatureShellRemovedFacesAssumed,
     FeatureShellGroupRolesAssumed,
