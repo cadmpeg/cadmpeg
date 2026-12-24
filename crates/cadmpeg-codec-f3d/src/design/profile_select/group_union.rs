@@ -2,13 +2,14 @@
 //! A typed-reference region group whose first region is the union of its
 //! further regions.
 
+use super::region_outline::{boundaries_agree, outline_uses};
 use crate::design::geometry::ProfileGeometryWork;
-use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::SketchEntity;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// Remove and return the region that a group's first stored region added
 /// when the regions its further stored regions added are the atomic regions
@@ -17,10 +18,8 @@ use std::collections::{HashMap, HashSet};
 /// `regions[group_start..first_end]` are the regions the first stored region
 /// added, and `regions[first_end..]` the regions the further stored regions
 /// added. The first region is removed only when it added exactly one region,
-/// the further regions added at least two, no region has holes, and the
-/// directed outer intervals of the further regions, after opposite uses of
-/// the same interval cancel, are exactly the outer intervals of the first
-/// region.
+/// the further regions added at least two, and the further regions have the
+/// outline of the first region.
 pub(super) fn remove_union_first_region(
     regions: &mut Vec<SketchProfileRegion>,
     group_start: usize,
@@ -29,24 +28,8 @@ pub(super) fn remove_union_first_region(
     if first_end.checked_sub(group_start) != Some(1) {
         return None;
     }
-    let further = regions.get(first_end..)?;
-    if further.len() < 2 {
-        return None;
-    }
-    let first = trimmed_uses(regions.get(group_start)?)?;
-    let remaining = union_trimmed_uses(further)?;
-    if remaining.len() != first.len() {
-        return None;
-    }
-    let mut counts = HashMap::new();
-    for usage in remaining {
-        *counts.entry(usage).or_insert(0usize) += 1;
-    }
-    for usage in first {
-        let count = counts.get_mut(usage)?;
-        *count = count.checked_sub(1)?;
-    }
-    Some(regions.remove(group_start))
+    let (first, further) = regions.get(group_start..)?.split_at_checked(1)?;
+    (further.len() >= 2 && boundaries_agree(first, further)).then(|| regions.remove(group_start))
 }
 
 /// Whether the further regions of a group are the atomic regions of its first
@@ -79,7 +62,7 @@ pub(super) fn further_regions_compose_first(
     if distinct.len() < 2 || first.is_empty() {
         return Ok(false);
     }
-    let Some(remaining) = union_trimmed_uses(&distinct) else {
+    let Some(remaining) = outline_uses(&distinct) else {
         return Ok(false);
     };
     if remaining.is_empty()
@@ -134,45 +117,6 @@ pub(super) fn further_loop_regions_compose_first(
     }
     summed.retain(|_, count| *count != 0);
     summed == expected
-}
-
-/// The directed boundary intervals (outer and hole boundaries) of `regions`
-/// that remain after opposite uses of the same curve interval cancel. `None`
-/// when any region is not a trimmed boundary region.
-fn union_trimmed_uses(regions: &[SketchProfileRegion]) -> Option<Vec<&SketchProfileBoundaryUse>> {
-    let mut pending = HashMap::new();
-    let mut remaining = Vec::new();
-    for region in regions {
-        for usage in trimmed_uses(region)? {
-            let key = usage.interval_key();
-            let positions: &mut Vec<usize> = pending.entry((key, !usage.reversed)).or_default();
-            if let Some(opposite) = positions.pop() {
-                remaining[opposite] = None;
-            } else {
-                pending
-                    .entry((key, usage.reversed))
-                    .or_default()
-                    .push(remaining.len());
-                remaining.push(Some(usage));
-            }
-        }
-    }
-    Some(remaining.into_iter().flatten().collect())
-}
-
-fn trimmed_uses(region: &SketchProfileRegion) -> Option<Vec<&SketchProfileBoundaryUse>> {
-    match region {
-        SketchProfileRegion::Trimmed {
-            outer_boundary,
-            hole_boundaries,
-        } => Some(
-            outer_boundary
-                .iter()
-                .chain(hole_boundaries.iter().flatten())
-                .collect(),
-        ),
-        SketchProfileRegion::Loops { .. } => None,
-    }
 }
 
 #[cfg(test)]

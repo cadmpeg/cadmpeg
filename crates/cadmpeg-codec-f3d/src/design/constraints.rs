@@ -559,7 +559,6 @@ fn exact_text_relation(
 ) -> Result<Option<crate::design::sketches::SketchConstraintDefinition>, CodecError> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
     use crate::records::sketch_relations::SketchPatternDefinition;
-    use cadmpeg_ir::transform::Transform;
 
     if crate::design::relation_kinds::sole_constraint_kind(relation).is_none() {
         return Ok(None);
@@ -647,15 +646,7 @@ fn exact_text_relation(
             }
             let mut glyphs = Vec::new();
             for source in glyph_transforms {
-                let source = source.rows();
-                if source[3] != [0.0, 0.0, 0.0, 1.0] {
-                    return Ok(None);
-                }
-                let mut rows = [source[0], source[1], source[2]];
-                for row in &mut rows {
-                    row[3] *= 10.0;
-                }
-                let Some(glyph) = Transform::affine(rows) else {
+                let Some(glyph) = super::components::neutral_affine(source.rows()) else {
                     return Ok(None);
                 };
                 glyphs.push(glyph);

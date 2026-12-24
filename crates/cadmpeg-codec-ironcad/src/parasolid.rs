@@ -21,7 +21,7 @@ use cadmpeg_parasolid::xt::identity::{
     ParasolidAnnotationProfile, XtIdScope, XtIdentityKind, XtIdentityProfile, XtProfiles,
     XtScopeRole,
 };
-use cadmpeg_parasolid::xt::issue::{exhausted_phases, intersection_rejection_message};
+use cadmpeg_parasolid::xt::issue::{completion_bound_facts, intersection_rejection_message};
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 use cadmpeg_parasolid::xt::policy::{
     EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
@@ -216,16 +216,9 @@ fn transmit(
             .filter(|fact| fact.states_loss())
             .map(ToString::to_string),
     );
-    let stopped = exhausted_phases(
-        &decoded.stats.completion,
-        decoded.stats.adaptive_geometry_exhausted,
-    );
-    if !stopped.is_empty() {
-        losses.push(format!(
-            "{} stopped at the work limit before every carrier completed",
-            stopped.join(", ")
-        ));
-    }
+    let facts = completion_bound_facts(&decoded.ir, &decoded.stats);
+    losses.extend(facts.bounded_message());
+    losses.extend(facts.unresolved_message());
     losses.extend(intersection_rejection_message(
         decoded.stats.counts.intersection_rejections,
     ));
@@ -293,19 +286,7 @@ fn completion_messages(
             completion.refined
         ));
     }
-    messages.extend(completion.blends.issues.iter().map(|issue| {
-        use cadmpeg_parasolid::xt::emitted::project::site::BlendCacheIssue;
-        match issue {
-            BlendCacheIssue::Approximate {
-                face, radius, miss, ..
-            } => format!(
-                "{face}: the cache of the rolling-ball blend of radius {radius} mm misses the face's boundary by {miss} mm; the face keeps the cache"
-            ),
-            BlendCacheIssue::Unsolved { face, radius, .. } => format!(
-                "{face}: the rolling-ball blend of radius {radius} mm has no solved cache"
-            ),
-        }
-    }));
+    messages.extend(completion.blends.issues.iter().map(ToString::to_string));
     if completion.blends.dropped.support > 0 {
         messages.push(format!(
             "{} intersection support pcurve(s) on a newly cached blend do not move to the cache parameters and are removed",
@@ -355,9 +336,8 @@ impl XtHostHooks for TransmitHost {
         ))
     }
 
-    fn admit_entities(&mut self, ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<(), CodecError> {
-        ctx.admit_entities(
-            u64_from_index(ir.entity_count()),
+    fn admitted_entities(&mut self) -> (&mut u64, &'static str) {
+        (
             &mut self.admitted_entities,
             "admit IronCAD Parasolid entities",
         )

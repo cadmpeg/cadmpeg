@@ -7,8 +7,7 @@ use crate::feature::operation::BodyBoolean;
 use crate::design::PmDcParameter;
 use crate::feature::history_views::StateLimit;
 use crate::feature::{
-    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily,
+    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
 use crate::pmdc::{type_id_string, PmDcReference};
 
@@ -171,6 +170,9 @@ fn pair_face_loop(
     }
 }
 
+/// The part-operation code of a surface loft, which makes a new sheet body.
+const SURFACE_LOFT_OPERATION: u16 = 5;
+
 fn admit<'a>(
     source: &PmDcFeature,
     form: Form,
@@ -187,16 +189,12 @@ fn admit<'a>(
     {
         return Err(NativeReason::Controls);
     }
-    let op = match property(slots[1]).ok_or(NativeReason::Slot(1))?.kind {
-        PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PartOperation,
-            type_value: 5,
-            value,
-        } => match (form, value) {
-            (Form::Solid, 1) | (Form::Surface, 5) => BodyBoolean::NewBody,
-            (Form::Solid, 3) => BodyBoolean::Join,
-            _ => return Err(NativeReason::Slot(1)),
-        },
+    let code = property(slots[1])
+        .and_then(PmDcFeatureProperty::part_operation)
+        .ok_or(NativeReason::Slot(1))?;
+    let op = match (form, BodyBoolean::from_code(code)) {
+        (Form::Solid, Some(op @ (BodyBoolean::NewBody | BodyBoolean::Join))) => op,
+        (Form::Surface, None) if code == SURFACE_LOFT_OPERATION => BodyBoolean::NewBody,
         _ => return Err(NativeReason::Slot(1)),
     };
     for slot in [2, 9] {
@@ -216,18 +214,9 @@ fn admit<'a>(
     }
     match form {
         Form::Solid => {
-            let PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::ObjectCollection,
-                items: result,
-            } = &property(slots[13])
-                .ok_or(NativeReason::ResultCollection)?
-                .kind
-            else {
-                return Err(NativeReason::ResultCollection);
-            };
-            if result.references().len() != 1 {
-                return Err(NativeReason::ResultCollection);
-            }
+            property(slots[13])
+                .and_then(PmDcFeatureProperty::sole_result)
+                .ok_or(NativeReason::ResultCollection)?;
         }
         Form::Surface => {
             if !matches!(
@@ -240,13 +229,9 @@ fn admit<'a>(
             }
         }
     }
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::LoftSections,
-        items,
-    } = &property(slots[0]).ok_or(NativeReason::SectionList)?.kind
-    else {
-        return Err(NativeReason::SectionList);
-    };
+    let items = property(slots[0])
+        .and_then(|list| list.listed(PmDcFeatureReferenceFamily::LoftSections))
+        .ok_or(NativeReason::SectionList)?;
     let [first, last] = items.references() else {
         return Err(NativeReason::SectionList);
     };

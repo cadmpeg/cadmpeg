@@ -179,7 +179,7 @@ impl Inputs<'_> {
     fn face(
         &self,
         extrusion: &Extrusion<'_>,
-        (group, places, offset): (&DesignConstructionOperandGroup, &LimitPlaces, f64),
+        (group, places, offset): (&DesignConstructionOperandGroup, &LimitPlaces, Option<f64>),
         operand: &DesignFaceOperand,
         ordinals: &Ordinals<'_>,
     ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
@@ -231,7 +231,7 @@ impl Inputs<'_> {
         &self,
         (history, state): (&AsmHistory, &AsmDeltaState),
         extrusion: &Extrusion<'_>,
-        (group, places, offset): (&DesignConstructionOperandGroup, &LimitPlaces, f64),
+        (group, places, offset): (&DesignConstructionOperandGroup, &LimitPlaces, Option<f64>),
         (operand, withdrawn): (&DesignFaceOperand, Option<i64>),
     ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
         let Some((brep_source, topology)) =
@@ -252,10 +252,14 @@ impl Inputs<'_> {
         } else {
             named.clone()
         };
+        // No cap confirms a face at an offset that is unread.
         let confirmed = sole(candidates.iter().copied().filter(|slot| {
             exact_plane(&topology, *slot)
                 .zip(placement)
-                .is_some_and(|(plane, placement)| self.ends_at(&caps, plane, placement, offset))
+                .zip(offset)
+                .is_some_and(|((plane, placement), offset)| {
+                    self.ends_at(&caps, plane, placement, offset)
+                })
         }));
         let slot = confirmed
             .or_else(|| withdrawn.filter(|slot| candidates.contains(slot)))

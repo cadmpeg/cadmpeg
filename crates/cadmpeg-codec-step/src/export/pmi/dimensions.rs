@@ -603,22 +603,10 @@ fn whole_digits(value: f64, decimals: u8) -> usize {
 /// The deviations that are written as limits about the nominal. Those of a
 /// fit are, because the fit takes the one `plus_minus_tolerance`.
 fn limits<'d>(annotation: &PmiAnnotation, dimension: &'d PmiDimension) -> Option<&'d Deviations> {
-    match dimension.tolerance.as_ref()? {
-        Tolerance::Deviations(deviations) => {
-            let displayed = setting(annotation, "step:tolerance_display") == Some("limits");
-            displayed.then_some(deviations)
-        }
-        Tolerance::Fit {
-            deviations:
-                Some(
-                    FitDeviations::Cell(deviations)
-                    | FitDeviations::Own(deviations)
-                    | FitDeviations::Unchecked(deviations),
-                ),
-            ..
-        } => Some(deviations),
-        _ => None,
-    }
+    let tolerance = dimension.tolerance.as_ref()?;
+    let written = matches!(tolerance, Tolerance::Fit { .. })
+        || setting(annotation, "step:tolerance_display") == Some("limits");
+    written.then(|| tolerance.deviations())?
 }
 
 fn setting<'n>(annotation: &'n PmiAnnotation, name: &str) -> Option<&'n str> {

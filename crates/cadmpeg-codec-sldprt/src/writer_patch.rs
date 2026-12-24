@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -65,12 +66,11 @@ pub(crate) fn patch_partition(
         Err(error) => return Err(CodecError::malformed(error)),
     };
     let native = native.as_ref();
-    let colors = crate::writer::face_colors(ir);
-    if native
-        .faces
-        .iter()
-        .any(|face| colors.get(&face.id).copied() != face.color)
-    {
+    let display = DisplayIndex::of(ir);
+    if native.faces.iter().any(|face| {
+        let stated = display.stated(&face.id).and_then(|look| look.color);
+        stated != face.color
+    }) {
         return Err(CodecError::NotImplemented(
             "SLDPRT native partition patch cannot write changed face colours".into(),
         ));
