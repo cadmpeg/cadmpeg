@@ -435,7 +435,7 @@ fn patch_asm_geometry(
                     bytes,
                     record,
                     asm_nurbs_curve_edit(edit),
-                    CacheTarget::First,
+                    CacheTarget::Solved,
                 )
                 .map_err(|error| of_carrier(&id, error))?;
         }
@@ -457,7 +457,7 @@ fn patch_asm_geometry(
                             curve: &native_curve,
                             periodic: edit.periodic,
                         },
-                        CacheTarget::First,
+                        CacheTarget::Solved,
                     )
                     .map_err(|error| of_carrier(&tolerant_curve_id, error))?;
             } else {
@@ -466,7 +466,7 @@ fn patch_asm_geometry(
                         bytes,
                         record,
                         asm_nurbs_curve_edit(edit),
-                        CacheTarget::First,
+                        CacheTarget::Solved,
                     )
                     .map_err(|error| of_carrier(&tolerant_curve_id, error))?;
             }
@@ -487,7 +487,7 @@ fn patch_asm_geometry(
                     bytes,
                     record,
                     asm_nurbs_curve_edit(edit),
-                    CacheTarget::First,
+                    CacheTarget::Solved,
                 )
                 .map_err(|error| of_carrier(&directrix_id, error))?;
         }

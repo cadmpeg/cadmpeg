@@ -615,7 +615,9 @@ impl NurbsSurface {
         let rational = self.weight(0, 0).is_some();
         let mut poles = homogeneous_poles((0..rows).flat_map(|u| {
             (0..columns).filter_map(move |v| {
-                let weight = self.weight(u, v).map_or(1.0, |weight| weight.get());
+                let weight = self
+                    .weight(u, v)
+                    .map_or(1.0, crate::scalar::NonZeroReal::get);
                 Some((self.pole(u, v)?.get(), weight))
             })
         }));

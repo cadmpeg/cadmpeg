@@ -2001,7 +2001,7 @@ mod tests {
             })
             .collect();
         let curve = NurbsCurve::from_lanes(3, knots, points, None, false).expect("cubic segment");
-        let joined = join_nurbs_segments(&[curve.clone()], 0)
+        let joined = join_nurbs_segments(std::slice::from_ref(&curve), 0)
             .expect("join one long segment")
             .curve;
         assert_eq!(joined.control_points().len(), 3 * spans + 1);

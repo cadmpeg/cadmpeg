@@ -23,7 +23,6 @@ use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 use crate::display_mesh::TopologyIndex;
 use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
 use crate::surface_distance::{box_reaches, on_nurbs_surface, pole_box};
-use crate::surfacic_mesh::analytic_distance;
 use crate::swept_distance::SweptCarrier;
 
 /// Stations of a surface sample on one parameter axis, at most.
@@ -238,8 +237,9 @@ impl<'a> FaceCarrier<'a> {
             return Ok(false);
         }
         match &self.0 {
-            Shape::Analytic(solved) => Ok(analytic_distance(ctx, solved, point)?
-                .is_some_and(|distance| distance <= allowance)),
+            Shape::Analytic(solved) => Ok(solved
+                .signed_distance(point)
+                .is_some_and(|distance| distance.abs() <= allowance)),
             Shape::Nurbs(nurbs) => {
                 on_nurbs_surface(ctx, nurbs.surface, point, allowance, parameters)
             }
@@ -265,7 +265,7 @@ impl<'a> FaceCarrier<'a> {
         mut parameters: Option<Point2>,
     ) -> Result<Option<f64>, ResourceLimit> {
         match &self.0 {
-            Shape::Analytic(solved) => analytic_distance(ctx, solved, point),
+            Shape::Analytic(solved) => Ok(solved.signed_distance(point).map(f64::abs)),
             Shape::Nurbs(nurbs) => nurbs_distance(ctx, nurbs, point, parameters),
             Shape::Swept(swept) => {
                 Ok(Some(swept.distance(ctx, point)?).filter(|value| value.is_finite()))

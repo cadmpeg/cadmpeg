@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::ops::Deref;
 
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::write::approximation;
 use cadmpeg_ir::codec::write::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
@@ -437,17 +438,12 @@ fn step_triangle_index(index: u32) -> u64 {
 mod tests {
     #[test]
     fn helix_batch_keeps_later_fits_until_the_writer_requests_them() {
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
-        let arena = DecodeArena::new();
-        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
         let mut batch = super::Helices::new();
         batch.pending = vec![("third", &3), ("second", &2), ("first", &1)];
-        let value = batch.fit(&context, "first", &1, 2, |&v| Ok(v)).unwrap();
+        let value = batch.fit("first", &1, 2, |&v| Ok(v)).unwrap();
         assert_eq!(value, 1);
         assert_eq!(batch.ready.len(), 1);
-        let second = batch
-            .fit(&context, "second", &2, 2, |_| panic!("refitted"))
-            .unwrap();
+        let second = batch.fit("second", &2, 2, |_| panic!("refitted")).unwrap();
         assert_eq!(second, 2);
         assert_eq!(batch.pending.len(), 1);
     }
@@ -660,30 +656,19 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
         }
     }
 
-    fn pre_fit_tail(
+    /// Fit the last `count` pending helices on up to `workers` threads.
+    fn fit_tail(
         &mut self,
-        context: &cadmpeg_core::decode::DecodeContext<'_>,
         workers: usize,
         count: usize,
         fit: impl Fn(&H) -> Result<T, HelixNurbsError> + Sync,
     ) {
-        if workers < 2 || count == 0 || context.resource_refusal().is_some() {
-            return;
-        }
-        let split_at = if count < self.pending.len() {
-            self.pending.len() - count
-        } else {
-            0
-        };
-        let batch = self.pending.split_off(split_at);
-        let jobs: Vec<_> = batch.into_iter().rev().collect();
-        let forks = context.fork_each(workers, &jobs, |_, &(_, h)| Some(fit(h)));
-        for (&(name, _), fork) in jobs.iter().zip(forks) {
-            if !context.commit_fork(&fork) {
-                break;
-            }
-            self.ready.insert(name, fork.value);
-        }
+        let batch = self
+            .pending
+            .split_off(self.pending.len() - count.min(self.pending.len()));
+        let fitted = Schedule::at_once(workers).map(batch.len(), |at| fit(batch[at].1));
+        self.ready
+            .extend(batch.into_iter().map(|(name, _)| name).zip(fitted));
     }
 
     pub(super) fn peek(&self, id: &str) -> Option<&Result<T, HelixNurbsError>> {
@@ -692,23 +677,13 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
 
     fn fit(
         &mut self,
-        context: &cadmpeg_core::decode::DecodeContext<'_>,
         id: &str,
         helix: &H,
         workers: usize,
         fit: impl Fn(&H) -> Result<T, HelixNurbsError> + Sync,
     ) -> Result<T, HelixNurbsError> {
         if self.ready.is_empty() && self.pending.last().is_some_and(|(next, _)| *next == id) {
-            let count = self.pending.len().min(workers);
-            let batch = self.pending.split_off(self.pending.len() - count);
-            let jobs: Vec<_> = batch.into_iter().rev().collect();
-            let forks = context.fork_each(workers, &jobs, |_, &(_, h)| Some(fit(h)));
-            for (&(name, _), fork) in jobs.iter().zip(forks) {
-                if !context.commit_fork(&fork) {
-                    break;
-                }
-                self.ready.insert(name, fork.value);
-            }
+            self.fit_tail(workers, workers, &fit);
         }
         self.ready.remove(id).unwrap_or_else(|| fit(helix))
     }
@@ -1760,18 +1735,6 @@ impl<'a> Builder<'a> {
     /// Records a loss about one region, which the note names by its id.
     fn region_loss(&mut self, region: &str, code: StepLossCode, message: String) {
         self.losses.push(code.note(message).with_entity(region));
-    }
-
-    fn region_relation_loss(
-        &mut self,
-        region: &str,
-        identity: String,
-        code: StepLossCode,
-        message: String,
-    ) {
-        if self.topology_relation_losses.insert(identity) {
-            self.region_loss(region, code, message);
-        }
     }
 
     #[cfg(test)]
@@ -3354,180 +3317,28 @@ impl<'a> Builder<'a> {
         items
     }
 
-    fn emit_shape_items_serial(&mut self, regions: &[RegionItem<'a>], context: Ref) -> Vec<Ref> {
-        let mut items = Vec::new();
-        for item in regions {
-            let region = item.region;
-            self.emitter.write_for(Some(region.body.as_str()));
-            if self.omitted_prototype_bodies.contains(&region.body) {
-                continue;
-            }
-            // §3.4: a region that is marked, or that holds a marked shell or
-            // a partial face, is written as its stated shells and never as a
-            // solid.
-            let complete = item.complete_shells(&self.children);
-            let stated: Vec<ShellId>;
-            let region_shells = match complete {
-                Some(shells) => shells,
-                None => {
-                    stated = region.stated_shells().cloned().collect();
-                    stated.as_slice()
-                }
-            };
-            let body_kind = self
-                .bodies
-                .get(region.body.as_str())
-                .map_or(BodyKind::General, |body| body.kind);
-            let has_surface_topology = region_shells.iter().any(|shell_id| {
-                self.shells
-                    .get(shell_id.as_str())
-                    .is_some_and(|shell| !self.children.stated_shell_faces(&shell.id).is_empty())
-            });
-            let has_wire_topology = region_shells.iter().any(|shell_id| {
-                self.shells
-                    .get(shell_id.as_str())
-                    .is_some_and(|shell| !shell.members.is_empty())
-            });
-            let mixed_wire = body_kind == BodyKind::General && has_wire_topology;
-            if body_kind == BodyKind::Wire
-                || (body_kind == BodyKind::General && !has_surface_topology)
-            {
-                let wire_written = if let Some(item) = self.emit_wire_region(region, region_shells)
-                {
-                    let shape_item = self.place_body_item(&region.body, item, context);
-                    items.push(shape_item);
-                    self.body_shape_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_insert(shape_item);
-                    self.body_item_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_default()
-                        .push(shape_item);
-                    self.body_step_item_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_default()
-                        .push(item);
-                    self.body_step_refs
-                        .entry(region.body.as_str().to_owned())
-                        .or_insert(item);
-                    true
-                } else {
-                    self.empty_wire_regions
-                        .insert(region.id.as_str().to_owned());
-                    false
-                };
-                self.emit_region_fallback_geometry(
-                    region,
-                    region_shells,
-                    context,
-                    wire_written,
-                    &mut items,
-                );
-                continue;
-            }
-            let closed = body_kind == BodyKind::Solid;
-            if let Some(item) = (!closed && !mixed_wire)
-                .then(|| self.emit_surface_set_region(region_shells))
-                .flatten()
-            {
-                self.surface_set_items.insert(item);
-                let shape_item = self.place_body_item(&region.body, item, context);
-                items.push(shape_item);
-                self.body_shape_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(shape_item);
-                self.body_step_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(item);
-                self.body_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(shape_item);
-                self.body_step_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(item);
-                continue;
-            }
-            self.emit_brep_region_serial(
-                region,
-                region_shells,
-                complete.is_none(),
-                context,
-                &mut items,
-            );
-        }
-        self.emitter.write_for(None);
-        items
-    }
-
-    pub(super) fn emit_brep_region_serial(
+    /// Write the item over the written shells of a region, then its wire edges
+    /// and the geometry that no shell holds.
+    fn finish_brep_region(
         &mut self,
         region: &'a cadmpeg_ir::topology::Region,
-        region_shells: &[ShellId],
-        partial: bool,
+        plan: &parallel::RegionPlan<'a>,
+        written: face_emit::WrittenShells,
         context: Ref,
         items: &mut Vec<Ref>,
     ) {
-        let body_kind = self
-            .bodies
-            .get(region.body.as_str())
-            .map_or(BodyKind::General, |body| body.kind);
-        let has_wire_topology = region_shells.iter().any(|shell_id| {
-            self.shells
-                .get(shell_id.as_str())
-                .is_some_and(|shell| !shell.members.is_empty())
-        });
-        let mixed_wire = body_kind == BodyKind::General && has_wire_topology;
-        let closed = body_kind == BodyKind::Solid;
-
-        let Some((outer_id, void_ids)) = region_shells.split_first() else {
-            self.empty_regions.insert(region.id.as_str().to_owned());
-            return;
-        };
-        if closed && !partial {
-            self.split_non_manifold_edges(region_shells);
-        }
-        let outer = face_emit::emit_shell_with(self, outer_id.as_str(), closed, false);
-        if outer.is_none() && !self.is_zero_area_shell(outer_id.as_str()) {
-            self.region_relation_loss(
-                region.id.as_str(),
-                format!("region:{}:outer-shell:{}", region.id, outer_id),
-                StepLossCode::RegionNoWritableOuterShell,
-                format!("region {} has no writable outer shell", region.id),
-            );
-        }
-        let mut voids = Vec::new();
-        // A solid void is the base shell of an `ORIENTED_CLOSED_SHELL`
-        // with orientation false, so its base faces carry the reverse of
-        // the CADIR face use.
-        let void_reversed = closed;
-        for sid in void_ids {
-            if let Some(void) =
-                face_emit::emit_shell_with(self, sid.as_str(), closed, void_reversed)
-            {
-                voids.push(void);
-            } else if !self.is_zero_area_shell(sid.as_str()) {
-                self.region_relation_loss(
-                    region.id.as_str(),
-                    format!("region:{}:void-shell:{}", region.id, sid),
-                    StepLossCode::RegionOmittedVoidShell,
-                    format!(
-                        "region {} omitted void shell {} because it has no writable faces",
-                        region.id, sid
-                    ),
-                );
-            }
-        }
+        let shells = plan.shells();
+        let (closed, partial) = (plan.is_closed(), plan.is_partial());
+        let face_emit::WrittenShells { outer, voids } = written;
         let solid = closed
             && !partial
             && outer.is_some_and(|(_, shell_closed)| shell_closed)
-            && voids.len() == self.written_void_count(void_ids)
+            && voids.len() == self.written_void_count(shells.get(1..).unwrap_or_default())
             && voids.iter().all(|(_, shell_closed)| *shell_closed);
         let mut shell_refs = outer.iter().map(|(shell, _)| *shell).collect::<Vec<_>>();
         shell_refs.extend(voids.iter().map(|(shell, _)| *shell));
         let Some(first_shell) = shell_refs.first().copied() else {
-            self.emit_region_fallback_geometry(region, region_shells, context, false, items);
+            self.emit_region_fallback_geometry(region, shells, context, false, items);
             return;
         };
         if closed && !solid && !partial {
@@ -3570,48 +3381,78 @@ impl<'a> Builder<'a> {
         if solid {
             self.advanced_brep_items.insert(item);
         }
-        let shape_item = self.place_body_item(&region.body, item, context);
-        items.push(shape_item);
-        self.body_shape_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(shape_item);
-        self.body_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(shape_item);
-        self.body_step_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(item);
+        self.add_body_item(&region.body, item, context, items);
         self.body_step_refs
             .entry(region.body.as_str().to_owned())
             .or_insert(if solid { item } else { first_shell });
-        let mut wire_written = false;
-        if mixed_wire {
-            if let Some(item) = self.emit_wire_region(region, region_shells) {
-                let shape_item = self.place_body_item(&region.body, item, context);
-                items.push(shape_item);
-                self.body_shape_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(shape_item);
-                self.body_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(shape_item);
-                self.body_step_item_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_default()
-                    .push(item);
-                self.body_step_refs
-                    .entry(region.body.as_str().to_owned())
-                    .or_insert(item);
-                wire_written = true;
-            } else {
-                self.empty_wire_regions
-                    .insert(region.id.as_str().to_owned());
-            }
-        }
-        self.emit_region_fallback_geometry(region, region_shells, context, wire_written, items);
+        let wire_written =
+            plan.is_mixed_wire() && self.emit_region_wire(region, shells, context, items);
+        self.emit_region_fallback_geometry(region, shells, context, wire_written, items);
+    }
+
+    /// Write the wire edges of a region as one item of its body. Returns
+    /// whether the region has an edge to write.
+    pub(super) fn emit_region_wire(
+        &mut self,
+        region: &'a cadmpeg_ir::topology::Region,
+        shells: &[ShellId],
+        context: Ref,
+        items: &mut Vec<Ref>,
+    ) -> bool {
+        let Some(item) = self.emit_wire_region(region, shells) else {
+            self.empty_wire_regions
+                .insert(region.id.as_str().to_owned());
+            return false;
+        };
+        self.add_body_item(&region.body, item, context, items);
+        self.body_step_refs
+            .entry(region.body.as_str().to_owned())
+            .or_insert(item);
+        true
+    }
+
+    /// Write a region whose faces are whole bounded surfaces as one set of
+    /// them. Returns whether they are.
+    pub(super) fn emit_region_set(
+        &mut self,
+        region: &'a cadmpeg_ir::topology::Region,
+        shells: &[ShellId],
+        context: Ref,
+        items: &mut Vec<Ref>,
+    ) -> bool {
+        let Some(item) = self.emit_surface_set_region(shells) else {
+            return false;
+        };
+        self.surface_set_items.insert(item);
+        self.add_body_item(&region.body, item, context, items);
+        self.body_step_refs
+            .entry(region.body.as_str().to_owned())
+            .or_insert(item);
+        true
+    }
+
+    /// Place `item` in its body as a shape item. Returns the placed item.
+    fn add_body_item(
+        &mut self,
+        body: &BodyId,
+        item: Ref,
+        context: Ref,
+        items: &mut Vec<Ref>,
+    ) -> Ref {
+        let shape_item = self.place_body_item(body, item, context);
+        items.push(shape_item);
+        self.body_shape_refs
+            .entry(body.as_str().to_owned())
+            .or_insert(shape_item);
+        self.body_item_refs
+            .entry(body.as_str().to_owned())
+            .or_default()
+            .push(shape_item);
+        self.body_step_item_refs
+            .entry(body.as_str().to_owned())
+            .or_default()
+            .push(item);
+        shape_item
     }
 
     fn emit_region_fallback_geometry(
@@ -3780,20 +3621,8 @@ impl<'a> Builder<'a> {
         item: Ref,
         items: &mut Vec<Ref>,
     ) {
-        let shape_item = self.place_body_item(&region.body, item, context);
+        let shape_item = self.add_body_item(&region.body, item, context, items);
         self.region_recovery_items.insert(shape_item);
-        items.push(shape_item);
-        self.body_shape_refs
-            .entry(region.body.as_str().to_owned())
-            .or_insert(shape_item);
-        self.body_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(shape_item);
-        self.body_step_item_refs
-            .entry(region.body.as_str().to_owned())
-            .or_default()
-            .push(item);
     }
 
     /// The qualifying faces for a `GEOMETRIC_SET` of a region whose faces are
@@ -5202,14 +5031,14 @@ impl<'a> Builder<'a> {
         self.helix_surfaces.pending = walker.helix_surfaces;
         self.helix_curves.pending = walker.helix_curves;
         let tolerance = self.tables.ir.tolerances.linear;
-        self.helix_surfaces
-            .pre_fit_tail(self.context, workers, region_helix_surfaces, |h| {
-                helix_surface_nurbs(h, tolerance)
-            });
-        self.helix_curves
-            .pre_fit_tail(self.context, workers, region_helix_curves, |h| {
-                helix_nurbs(h, tolerance)
-            });
+        if workers > 1 && self.context.resource_refusal().is_none() {
+            self.helix_surfaces
+                .fit_tail(workers, region_helix_surfaces, |h| {
+                    helix_surface_nurbs(h, tolerance)
+                });
+            self.helix_curves
+                .fit_tail(workers, region_helix_curves, |h| helix_nurbs(h, tolerance));
+        }
         self.approximations
             .fit_requests_ahead_with_workers(&walker.requests, workers);
     }
@@ -5367,13 +5196,11 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         helix: &'a HelixSurfaceConstruction,
     ) -> Option<NurbsSurface> {
         self.settle_helix_fit(id, |builder, tolerance| {
-            builder.helix_surfaces.fit(
-                builder.context,
-                id,
-                helix,
-                cadmpeg_core::parallelism(),
-                |h| helix_surface_nurbs(h, tolerance),
-            )
+            builder
+                .helix_surfaces
+                .fit(id, helix, cadmpeg_core::parallelism(), |h| {
+                    helix_surface_nurbs(h, tolerance)
+                })
         })
     }
 
@@ -5392,13 +5219,11 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         helix: &'a HelixCurveConstruction,
     ) -> Option<NurbsCurve> {
         self.settle_helix_fit(id, |builder, tolerance| {
-            builder.helix_curves.fit(
-                builder.context,
-                id,
-                helix,
-                cadmpeg_core::parallelism(),
-                |h| helix_nurbs(h, tolerance),
-            )
+            builder
+                .helix_curves
+                .fit(id, helix, cadmpeg_core::parallelism(), |h| {
+                    helix_nurbs(h, tolerance)
+                })
         })
     }
 
@@ -5507,6 +5332,18 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
 
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String) {
         Builder::topology_relation_loss(self, identity, code, message);
+    }
+
+    fn region_relation_loss(
+        &mut self,
+        region: &str,
+        identity: String,
+        code: StepLossCode,
+        message: String,
+    ) {
+        if self.topology_relation_losses.insert(identity) {
+            self.region_loss(region, code, message);
+        }
     }
 
     fn loss(&mut self, code: StepLossCode, message: String) {
@@ -5632,11 +5469,6 @@ impl Builder<'_> {
                         seen_vertices[vidx].store(true, Ordering::Relaxed);
                     }
                 }
-                for vertex_use in loop_.anchored_vertex_uses() {
-                    if let Some(cidx) = tables.coedges.index_of(vertex_use.after.as_str()) {
-                        seen_coedges[cidx].store(true, Ordering::Relaxed);
-                    }
-                }
                 for coedge_id in loop_.coedges() {
                     let Some((cidx, coedge)) = tables.coedges.get_indexed(coedge_id.as_str())
                     else {
@@ -5658,27 +5490,16 @@ impl Builder<'_> {
         };
 
         let workers = cadmpeg_core::parallelism();
-        let chunks = (workers > 1 && reachable_faces.len() >= 512).then(|| {
-            let chunk_size = reachable_faces.len().div_ceil(workers).max(64);
-            reachable_faces.chunks(chunk_size).collect::<Vec<_>>()
-        });
-        if let Some(chunks) = chunks.filter(|chunks| chunks.len() > 1) {
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            let work = || loop {
-                let idx = next.fetch_add(1, Ordering::Relaxed);
-                let Some(chunk) = chunks.get(idx) else {
-                    break;
-                };
-                for &face in *chunk {
+        let chunks = reachable_faces
+            .chunks(reachable_faces.len().div_ceil(workers).max(64))
+            .collect::<Vec<_>>();
+        Schedule::at_once(workers)
+            .when(reachable_faces.len() >= 512)
+            .map(chunks.len(), |at| {
+                for &face in chunks[at] {
                     visit_face(face);
                 }
-            };
-            cadmpeg_core::parallelism::join_pool(workers.min(chunks.len()) - 1, &work, work);
-        } else {
-            for &face in &reachable_faces {
-                visit_face(face);
-            }
-        }
+            });
 
         let omitted_bodies = self
             .ir
@@ -6153,10 +5974,6 @@ impl Builder<'_> {
                 ),
             );
         }
-        // Count `design`, which a CADIR JSON rewrite keeps. The old model
-        // arenas are not on that wire, so a count of them made a direct write
-        // and a JSON write disagree. Feature input and result topologies have
-        // no design arena.
         let joints = self
             .ir
             .design
@@ -6169,42 +5986,11 @@ impl Builder<'_> {
                 )
             })
             .count();
-        let design_arenas = [
-            ("scope", self.ir.design.scopes.len()),
-            ("container", self.ir.design.containers.len()),
-            ("feature", self.ir.design.features.len() - joints),
-            ("sketch", self.ir.design.sketches.len()),
-            ("sketch entity", self.ir.design.sketch_entities.len()),
-            ("sketch constraint", self.ir.design.sketch_constraints.len()),
-            ("spatial sketch", self.ir.design.spatial_sketches.len()),
-            (
-                "spatial sketch entity",
-                self.ir.design.spatial_sketch_entities.len(),
-            ),
-            (
-                "spatial sketch constraint",
-                self.ir.design.spatial_sketch_constraints.len(),
-            ),
-            ("parameter", self.ir.design.parameters.len()),
-            ("spreadsheet", self.ir.design.spreadsheets.len()),
-            ("sheet metal rule", self.ir.design.sheet_metal_rules.len()),
-            ("configuration", self.ir.design.configurations.len()),
-            ("arrangement", self.ir.design.arrangements.len()),
-            ("evaluation", self.ir.design.evaluations.len()),
-        ];
-        let design_record_count = design_arenas.iter().map(|(_, count)| count).sum::<usize>();
-        if design_record_count > 0 {
-            let details = design_arenas
-                .iter()
-                .filter(|(_, count)| *count > 0)
-                .map(|(kind, count)| format!("{kind}={count}"))
-                .collect::<Vec<_>>()
-                .join(", ");
+        let features = self.ir.design.features.len() - joints;
+        if features > 0 {
             self.loss(
                 StepLossCode::ParametricDesignRecordsOmitted,
-                format!(
-                    "{design_record_count} parametric/design record(s) were not represented in STEP: {details}"
-                ),
+                format!("{features} design feature(s) were not represented in STEP"),
             );
         }
         if !self.ir.model.assets.is_empty() {

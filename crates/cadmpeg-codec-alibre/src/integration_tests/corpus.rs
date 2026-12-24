@@ -4,7 +4,7 @@
 use super::assembly::decode_with;
 use std::path::{Path, PathBuf};
 
-use cadmpeg_core::decode::{Companion, Companions};
+use cadmpeg_core::decode::{Companion, CompanionError, Companions};
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_test_support::EditableDecodeResult;
@@ -16,9 +16,14 @@ const EXTENSIONS: [&str; 3] = ["AD_PRT", "AD_ASM", "AD_SMP"];
 struct Beside(PathBuf);
 
 impl Companions for Beside {
-    fn open(&self, _anchor: Option<&str>, path: &str, _max: u64) -> Result<Companion, String> {
+    fn open(
+        &self,
+        _anchor: Option<&str>,
+        path: &str,
+        _max: u64,
+    ) -> Result<Companion, CompanionError> {
         let file = self.0.join(path);
-        let bytes = std::fs::read(&file).map_err(|error| format!("{path}: {error}"))?;
+        let bytes = std::fs::read(&file)?;
         Ok(Companion {
             id: path.to_owned(),
             bytes,

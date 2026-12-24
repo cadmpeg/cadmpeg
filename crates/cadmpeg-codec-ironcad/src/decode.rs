@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `IronCAD` scene decode.
 
-use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
+use cadmpeg_asm::brep::annotations::annotate;
+use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
+use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_asm::dialect::KernelHeaderRef;
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
-use cadmpeg_core::dialect::{DialectLayers, DuplicateDialectLayer, LayerInstance};
+use cadmpeg_core::dialect::{DialectLayers, LayerInstance};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
+use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::SourceMeta;
@@ -51,27 +54,27 @@ pub(crate) fn decode(
 ) -> Result<Decoded, CodecError> {
     let snapshot = container::open(ctx, root)?;
     let mut layers = dialect::layers();
-    let mut streams = container::Streams::default();
+    let mut streams = StreamLedger::default();
     let mut losses = Vec::new();
     let mut bodies = Bodies::default();
     let mut scene = Scene::default();
     if !ctx.container_only() {
-        let brep = streams.read(ctx, &snapshot, BREP_DATA, |stream| {
+        let brep = container::read(&mut streams, ctx, &snapshot, BREP_DATA, |stream| {
             let frame = frame::payload(ctx, stream)?;
             trailing_loss(BREP_DATA, frame.trailing, &mut losses);
             tree::read(frame.payload).map_err(CodecError::from)
         })?;
-        let access = streams.read(ctx, &snapshot, PUBLIC_ACCESS, |stream| {
+        let access = container::read(&mut streams, ctx, &snapshot, PUBLIC_ACCESS, |stream| {
             let frame = frame::payload(ctx, stream)?;
             trailing_loss(PUBLIC_ACCESS, frame.trailing, &mut losses);
             Ok(frame.payload)
         })?;
-        let objects = streams.read(ctx, &snapshot, SHAPE_CONTENTS, |stream| {
+        let objects = container::read(&mut streams, ctx, &snapshot, SHAPE_CONTENTS, |stream| {
             let frame = frame::payload(ctx, stream)?;
             trailing_loss(SHAPE_CONTENTS, frame.trailing, &mut losses);
             Ok(shape_contents::objects(frame.payload.window()))
         })?;
-        let document = streams.read(ctx, &snapshot, DOCUMENT_DATA, Ok)?;
+        let document = container::read(&mut streams, ctx, &snapshot, DOCUMENT_DATA, Ok)?;
         if snapshot.stream(BREP_DATA).is_none() {
             losses.push(IronCadLossCode::FrameUnreadable.note("`Brep Data` is not a stream"));
         }
@@ -107,8 +110,7 @@ pub(crate) fn decode(
             .and_then(|stream| unit_losses(units::scene_units(stream.window()), &mut losses));
         scene_streams(&snapshot, &mut losses);
     }
-    streams.inventory(&snapshot)?;
-    let (mut container_losses, stream_parts) = streams.reports(ctx, &snapshot)?;
+    let (mut container_losses, stream_parts) = container::reports(streams, ctx, &snapshot)?;
     container_losses.append(&mut losses);
     let mut losses = container_losses;
     bodies.given_up.extend(stream_parts);
@@ -120,9 +122,12 @@ pub(crate) fn decode(
     let digest = Sha256Digest::digest(root.window());
     if bodies.brep.is_none() && bodies.parasolid.is_empty() && bodies.retained.is_empty() {
         let mut source_fidelity = SourceFidelity::new(digest);
-        for part in bodies.given_up {
-            losses.push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-        }
+        losses.extend(GivenUpPart::commit_all(
+            bodies.given_up,
+            ctx,
+            &mut ir,
+            &mut source_fidelity,
+        )?);
         let mut decoded = Decoded {
             ir,
             body: {
@@ -196,6 +201,43 @@ enum PendingBody {
     Parasolid(Box<TransmitGeometry>),
 }
 
+/// The loss that the report states for `loss`, if the format has a code for
+/// it.
+fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
+    let code = match loss {
+        AsmLoss::FaceBoundaryUnstated(face) => {
+            return Some(IronCadLossCode::FaceBoundaryUnstated.note(format!(
+                "face {} on a {} states no loop: the face is stated partial",
+                face.face.as_str(),
+                face.surface_kind
+            )))
+        }
+        AsmLoss::SurfaceUndecoded { faces } => {
+            return Some(IronCadLossCode::SurfaceUntyped.note(format!(
+                "{} face(s) rest on surface constructions without a decoded carrier",
+                faces.values().sum::<usize>()
+            )))
+        }
+        AsmLoss::SurfaceDelegatedToMesh { .. } => IronCadLossCode::SurfaceUntyped,
+        AsmLoss::CurveUndecoded { .. } => IronCadLossCode::CurveUndecoded,
+        AsmLoss::CurveApproximated(_) => IronCadLossCode::CurveApproximated,
+        AsmLoss::PcurveUndecoded { .. } => IronCadLossCode::PcurveUndecoded,
+        AsmLoss::UseCurveIntervalInvalid { .. } => IronCadLossCode::UseCurveIntervalInvalid,
+        AsmLoss::HelixAxisAssumed { .. } => IronCadLossCode::HelixAxisAssumed,
+        // One loss counts the retained records, and the record of an untyped
+        // surface construction is one of them.
+        AsmLoss::RecordRetained(_) | AsmLoss::SurfaceCacheUntyped { .. } => return None,
+        // The solved surface of each blend and the interval of each coedge are
+        // in the document. No code of this format counts unread record kinds.
+        AsmLoss::SurfaceFieldsUnprojected { .. }
+        | AsmLoss::BlendSupportPartial { .. }
+        | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
+        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
+        | AsmLoss::RecordsUnread { .. } => return None,
+    };
+    Some(code.note(loss.to_string()))
+}
+
 /// Moves the decoded ACIS graph, the decoded Parasolid bodies, and the
 /// retained kernel records into the document.
 fn transfer(
@@ -215,27 +257,22 @@ fn transfer(
         results,
         pending: _,
     } = bodies;
-    let AsmTransferRemainder {
-        mut unknowns,
-        stats,
-        annotation_records,
-        unbounded_faces,
-        withheld: _,
-        undecoded_procedural_curve_edges: _,
-        approximated_procedural_curve_edges: _,
-    } = match brep {
-        Some(brep) => transfer_into_ir(ctx, &mut ir, token, brep)?.1,
-        None => AsmTransferRemainder {
-            unknowns: Vec::new(),
-            stats: cadmpeg_asm::brep::stats::Stats::default(),
-            annotation_records: Vec::new(),
-            unbounded_faces: Vec::new(),
-            withheld: Vec::new(),
-            undecoded_procedural_curve_edges: Vec::new(),
-            approximated_procedural_curve_edges: Vec::new(),
-        },
-    };
-    let acis_unknowns = unknowns.len();
+    let mut annotations = AnnotationBuilder::new();
+    let mut unknowns = Vec::new();
+    if let Some(brep) = brep {
+        let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, brep)?;
+        losses.extend(remainder.losses().iter().filter_map(kernel_loss));
+        if !remainder.unknowns.is_empty() {
+            losses.push(IronCadLossCode::BodyRecordsRetained.note(format!(
+                "{} ACIS record(s) have no typed projection; source records retained",
+                remainder.unknowns.len()
+            )));
+        }
+        annotate(&mut annotations, &remainder.annotation_records, |stream| {
+            cadmpeg_ir::stream_name!("ironcad:").with_suffix(stream)
+        })?;
+        unknowns = remainder.unknowns;
+    }
     for decoded in parasolid {
         let geometry = decoded.geometry;
         ir.geometry.bodies.extend(geometry.bodies);
@@ -257,73 +294,27 @@ fn transfer(
             .extend(geometry.procedural_curves);
         ir.geometry.pcurves.extend(geometry.pcurves);
         ir.geometry.subds.extend(geometry.subds);
+        ir.model.attributes.extend(decoded.attributes);
         unknowns.extend(decoded.unknowns);
     }
-    for face in &unbounded_faces {
-        losses.push(IronCadLossCode::FaceBoundaryUnstated.note(format!(
-            "face {} on a {} states no loop: the face is stated partial",
-            face.face.as_str(),
-            face.surface_kind
-        )));
-    }
-    if stats.unknown_surface_faces() > 0 {
-        losses.push(IronCadLossCode::SurfaceUntyped.note(format!(
-            "{} face(s) rest on surface constructions without a decoded carrier",
-            stats.unknown_surface_faces()
-        )));
-    }
-    if stats.helix_axes_assumed > 0 {
-        losses.push(IronCadLossCode::HelixAxisAssumed.note(format!(
-            "{} helix curve record(s) store the zero vector as the axis; stored center, major, minor and pitch vectors, apex factor and interval retained; axis stated as the unit vector of the stored major x minor",
-            stats.helix_axes_assumed
-        )));
-    }
-    if acis_unknowns > 0 {
-        losses.push(IronCadLossCode::BodyRecordsRetained.note(format!(
-            "{acis_unknowns} ACIS record(s) have no typed projection; source records retained"
-        )));
-    }
+    unknowns.extend(retained);
     let geometry_transferred = !(ir.geometry.surfaces.is_empty()
         && ir.geometry.points.is_empty()
         && ir.geometry.faces.is_empty());
-    let mut annotations = AnnotationBuilder::new();
-    for record in annotation_records {
-        let stream =
-            StreamHandle::new(cadmpeg_ir::stream_name!("ironcad:").with_suffix(&record.stream));
-        annotations.note(
-            &record.id,
-            &stream,
-            record.offset,
-            Some(record.tag.as_str()),
-        );
-        for field in record.derived_fields {
-            annotations.derived(&record.id, field)?;
-        }
-    }
-    let untyped: Vec<_> = unknowns
-        .iter()
-        .chain(&retained)
-        .map(|record| record.id().clone())
-        .collect();
     let mut source_fidelity = SourceFidelity::with_annotations(annotations.build(), digest);
-    source_fidelity.attach_native_unknown_records(
+    retain_records(
+        ctx,
         &mut ir,
+        &mut source_fidelity,
         dialect::registry_ids::FORMAT,
         unknowns,
-        ctx,
     )?;
-    source_fidelity.attach_native_unknown_records(
+    losses.extend(GivenUpPart::commit_all(
+        given_up,
+        ctx,
         &mut ir,
-        dialect::registry_ids::FORMAT,
-        retained,
-        ctx,
-    )?;
-    for id in untyped {
-        source_fidelity.mark_untyped(id.as_str(), [ArenaClass::Model])?;
-    }
-    for part in given_up {
-        losses.push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
+        &mut source_fidelity,
+    )?);
     let spans: Option<Vec<ResultSpan>> = results
         .iter()
         .map(|(ordinal, _)| scene.record_spans.get(*ordinal).copied().flatten())
@@ -446,23 +437,16 @@ fn classify<'a>(
                         continue;
                     }
                 };
-                match cadmpeg_asm::dialect::classify_layer(
-                    KernelHeaderRef::Acis(&header),
+                let matched = cadmpeg_asm::dialect::classify_layer(
+                    KernelHeaderRef::Binary(&header),
                     &carrier,
                     acis_instance,
-                ) {
-                    Ok(matched) => {
-                        if let Err(error) = layers.insert(matched) {
-                            losses.push(
-                                IronCadLossCode::DialectLayerCollision
-                                    .note(collision(&error, &carrier)),
-                            );
-                        }
-                    }
-                    Err(error) => losses.push(
-                        IronCadLossCode::KernelPrologueUnreadable
-                            .note(format!("{carrier}: {error}")),
-                    ),
+                );
+                if let Err(duplicate) = layers.insert(matched) {
+                    losses.push(
+                        IronCadLossCode::DialectLayerCollision
+                            .note(duplicate.omission("the scene")),
+                    );
                 }
                 acis_body(ctx, record, ordinal, &header, &mut bodies, losses)?;
             }
@@ -473,21 +457,19 @@ fn classify<'a>(
             }
         }
     }
-    for message in cadmpeg_parasolid::push_extras(
+    let report = cadmpeg_parasolid::add_layers(
         layers,
-        cadmpeg_parasolid::extra_layers(
-            parasolid,
-            crate::IronCadCodec::VERIFIED_PARASOLID_GRAMMARS,
-        ),
-    ) {
+        parasolid,
+        crate::IronCadCodec::VERIFIED_PARASOLID_GRAMMARS,
+    );
+    for message in report.collisions {
         losses.push(IronCadLossCode::DialectLayerCollision.note(message));
     }
-    for matched in layers.iter() {
-        let message = cadmpeg_parasolid::unverified_message(matched)
-            .or_else(|| cadmpeg_asm::dialect::unverified_message("ACIS record", matched));
-        if let Some(message) = message {
-            losses.push(IronCadLossCode::KernelDialectUnverified.note(message));
-        }
+    let acis_unverified = layers
+        .iter()
+        .filter_map(|matched| cadmpeg_asm::dialect::unverified_message("ACIS record", matched));
+    for message in acis_unverified.chain(report.unverified) {
+        losses.push(IronCadLossCode::KernelDialectUnverified.note(message));
     }
     settle(ctx, &mut bodies, losses)?;
     Ok(bodies)
@@ -567,19 +549,16 @@ fn parasolid_body<'a>(
         return retain(ctx, record, ordinal, bodies);
     }
     let stream = format!("{BREP_DATA}/record-{ordinal}");
-    match ctx.run_part(|| parasolid::decode(ctx, record.bytes, &stream))? {
-        Ok(decoded) => {
+    let part = kernel_part(record, ordinal);
+    match ctx.decode_part(part, Cause::Undecoded, &mut bodies.given_up, || {
+        parasolid::decode(ctx, record.bytes, &stream)
+    })? {
+        Some(decoded) => {
             bodies
                 .pending
                 .push((*record, ordinal, PendingBody::Parasolid(Box::new(decoded))));
         }
-        Err(error) => {
-            bodies.results.push((ordinal, Vec::new()));
-            let part = kernel_part(record, ordinal);
-            bodies
-                .given_up
-                .push(ctx.give_up_part(part, Cause::Undecoded, error)?);
-        }
+        None => bodies.results.push((ordinal, Vec::new())),
     }
     Ok(())
 }
@@ -598,21 +577,27 @@ fn settle(
         let carrier = format!("{BREP_DATA}/record {ordinal}");
         let namespace = format!("record-{ordinal}");
         let namespace = qualify.then_some(namespace.as_str());
-        let settled = ctx.run_part(|| match body {
-            PendingBody::Acis { brep, retained } => match namespace {
-                Some(namespace) => {
-                    acis::qualify(ctx, *brep, namespace).map(|brep| PendingBody::Acis {
-                        brep: Box::new(brep),
-                        retained,
-                    })
-                }
-                None => Ok(PendingBody::Acis { brep, retained }),
+        let part = kernel_part(&record, ordinal);
+        let settled = ctx.decode_part(
+            part,
+            Cause::Undecoded,
+            &mut bodies.given_up,
+            || match body {
+                PendingBody::Acis { brep, retained } => match namespace {
+                    Some(namespace) => {
+                        acis::qualify(ctx, *brep, namespace).map(|brep| PendingBody::Acis {
+                            brep: Box::new(brep),
+                            retained,
+                        })
+                    }
+                    None => Ok(PendingBody::Acis { brep, retained }),
+                },
+                PendingBody::Parasolid(decoded) => parasolid::qualify(ctx, *decoded, namespace)
+                    .map(|decoded| PendingBody::Parasolid(Box::new(decoded))),
             },
-            PendingBody::Parasolid(decoded) => parasolid::qualify(ctx, *decoded, namespace)
-                .map(|decoded| PendingBody::Parasolid(Box::new(decoded))),
-        })?;
+        )?;
         match settled {
-            Ok(PendingBody::Acis { mut brep, retained }) => {
+            Some(PendingBody::Acis { mut brep, retained }) => {
                 let stream = cadmpeg_ir::stream_name!("ironcad:")
                     .with_suffix(format!("{BREP_DATA}/record-{ordinal}"));
                 for withheld in std::mem::take(&mut brep.withheld) {
@@ -637,10 +622,10 @@ fn settle(
                     None => bodies.brep = Some(*brep),
                 }
             }
-            Ok(PendingBody::Parasolid(mut decoded)) => {
+            Some(PendingBody::Parasolid(mut decoded)) => {
                 let prefix = parasolid::identity_prefix(namespace);
-                for message in std::mem::take(&mut decoded.losses) {
-                    losses.push(IronCadLossCode::ParasolidBodyPartial.note(format!(
+                for (code, message) in std::mem::take(&mut decoded.losses) {
+                    losses.push(code.note(format!(
                         "{carrier}: {}",
                         parasolid::rewrite_message(&message, &prefix)
                     )));
@@ -657,13 +642,7 @@ fn settle(
                 ));
                 bodies.parasolid.push(*decoded);
             }
-            Err(error) => {
-                bodies.results.push((ordinal, Vec::new()));
-                let part = kernel_part(&record, ordinal);
-                bodies
-                    .given_up
-                    .push(ctx.give_up_part(part, Cause::Undecoded, error)?);
-            }
+            None => bodies.results.push((ordinal, Vec::new())),
         }
     }
     bodies.results.sort_by_key(|(ordinal, _)| *ordinal);
@@ -1178,14 +1157,6 @@ fn retain(
         Vec::new(),
     ));
     Ok(())
-}
-
-fn collision(DuplicateDialectLayer(rejected): &DuplicateDialectLayer, carrier: &str) -> String {
-    format!(
-        "the scene produced a duplicate {} dialect layer at carrier {carrier}; \
-         the later classification was omitted",
-        rejected.format()
-    )
 }
 
 /// Charges every scene stream other than `Brep Data` that holds bytes.

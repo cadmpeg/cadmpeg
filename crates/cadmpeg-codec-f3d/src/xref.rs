@@ -26,6 +26,7 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 
+use crate::bytes::property_block::PropertyBlock;
 use crate::bytes::utf16::Utf16View;
 use crate::bytes::{
     is_guid_relaxed, lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded,
@@ -33,7 +34,6 @@ use crate::bytes::{
 };
 use crate::container::ContainerScan;
 use crate::layout::component_insert_grouped_identity_carrier as grouped_identity_layout;
-use crate::layout::legacy_attributed_external_placement_attributes as legacy_attributes;
 use crate::layout::legacy_attributed_external_placement_empty_attributes as legacy_empty_attributes;
 use crate::layout::legacy_attributed_external_placement_identity_control as legacy_identity_control;
 use crate::layout::legacy_attributed_external_placement_identity_tail as legacy_identity_tail;
@@ -357,10 +357,7 @@ impl XrefFailure {
         scan: &ContainerScan<'_>,
     ) -> Result<Option<GivenUpPart>, CodecError> {
         let cause = Cause::Unreadable.of(&self.error);
-        let error = crate::loss::give_up_error(
-            cause,
-            format_args!("F3D external-reference table: {}", self.error),
-        );
+        let error = cause.error(format!("F3D external-reference table: {}", self.error));
         match &self.source {
             XrefSource::Entry(entry) => scan.give_up_entry(ctx, entry, cause, error),
             XrefSource::ManifestReferences => {
@@ -1028,17 +1025,7 @@ fn bind_occurrences(
         }
         let keep_reference_id = table.derived_references.is_empty()
             && occurrences.len() == 1
-            && legacy_attributed_placement_details(&occurrences[0].0.frame_bytes).is_some_and(
-                |details| {
-                    View::u16_le_at(
-                        &occurrences[0].0.frame_bytes,
-                        legacy_prefix::LEN
-                            + legacy_attributes::LEN
-                            + legacy_members::CONTROL
-                            + details.lead,
-                    ) == Some(legacy_identity_control::CONTROL_VALUE)
-                },
-            );
+            && states_control_one(&occurrences[0].0.frame_bytes);
         for (
             occurrence_ordinal,
             (placement, stream, current_pose, (contained_poses, owned_poses)),
@@ -1962,9 +1949,8 @@ fn legacy_attributed_placement_generation(
         }
         pathless::LEN
     };
-    let attributes = body.get(prefix_len..)?;
-    let attributes_len = legacy_placement_attributes_len(attributes)?;
-    let members_start = prefix_len + attributes_len;
+    let properties = legacy_placement_properties(body, prefix_len)?;
+    let members_start = properties.end();
     let leading_len = if leading_placement {
         let flag_at = members_start + legacy_members::METADATA_GUID_LENGTH;
         match *body.get(flag_at)? {
@@ -1990,7 +1976,7 @@ fn legacy_attributed_placement_generation(
     let control = View::u16_le_at(members, legacy_members::CONTROL)?;
     if (control != legacy_members::CONTROL_VALUE
         && !(control == legacy_identity_control::CONTROL_VALUE
-            && (leading_placement || attributes_len == legacy_attributes::LEN)))
+            && (leading_placement || properties.count() != 0)))
         || View::u32_le_at(members, legacy_members::ORDINAL)? == 0
         || members.get(member_offset(legacy_members::REFERENCE_SEPARATOR))
             != Some(&legacy_members::REFERENCE_SEPARATOR_VALUE)
@@ -2140,61 +2126,23 @@ pub(crate) fn attributed_component_insert_carrier(
     })
 }
 
-fn legacy_placement_attributes_len(body: &[u8]) -> Option<usize> {
-    if body.get(legacy_empty_attributes::MARKER) != Some(&legacy_empty_attributes::MARKER_VALUE) {
+/// Whether the attributed legacy placement `body` has a property and control
+/// word `1`.
+fn states_control_one(body: &[u8]) -> bool {
+    legacy_attributed_placement_details(body)
+        .and_then(|details| legacy_placement_properties(body, legacy_prefix::LEN + details.lead))
+        .filter(|properties| properties.count() != 0)
+        .and_then(|properties| View::u16_le_at(body, properties.end() + legacy_members::CONTROL))
+        == Some(legacy_identity_control::CONTROL_VALUE)
+}
+
+/// The present property block of an attributed legacy placement whose prefix
+/// ends at `at`.
+fn legacy_placement_properties(body: &[u8], at: usize) -> Option<PropertyBlock<'_>> {
+    if body.get(at) != Some(&legacy_empty_attributes::MARKER_VALUE) {
         return None;
     }
-    match View::u32_le_at(body, legacy_empty_attributes::COUNT)? {
-        legacy_empty_attributes::COUNT_VALUE => Some(legacy_empty_attributes::LEN),
-        legacy_attributes::COUNT_VALUE => {
-            let body = body.get(..legacy_attributes::LEN)?;
-            for (offset, units, expected) in [
-                (
-                    legacy_attributes::PARENT_NAME_LENGTH,
-                    legacy_attributes::PARENT_NAME_LENGTH_VALUE,
-                    legacy_attributes::PARENT_NAME_VALUE.as_slice(),
-                ),
-                (
-                    legacy_attributes::PARENT_TYPE_LENGTH,
-                    legacy_attributes::PARENT_TYPE_LENGTH_VALUE,
-                    legacy_attributes::PARENT_TYPE_VALUE.as_slice(),
-                ),
-                (
-                    legacy_attributes::RESOLUTION_NAME_LENGTH,
-                    legacy_attributes::RESOLUTION_NAME_LENGTH_VALUE,
-                    legacy_attributes::RESOLUTION_NAME_VALUE.as_slice(),
-                ),
-                (
-                    legacy_attributes::RESOLUTION_TYPE_LENGTH,
-                    legacy_attributes::RESOLUTION_TYPE_LENGTH_VALUE,
-                    legacy_attributes::RESOLUTION_TYPE_VALUE.as_slice(),
-                ),
-                (
-                    legacy_attributes::SELF_NAME_LENGTH,
-                    legacy_attributes::SELF_NAME_LENGTH_VALUE,
-                    legacy_attributes::SELF_NAME_VALUE.as_slice(),
-                ),
-                (
-                    legacy_attributes::SELF_TYPE_LENGTH,
-                    legacy_attributes::SELF_TYPE_LENGTH_VALUE,
-                    legacy_attributes::SELF_TYPE_VALUE.as_slice(),
-                ),
-            ] {
-                let units = usize::try_from(units).ok()?;
-                if lp_ascii_strict(body, offset, units..=units)?.0.as_bytes() != expected {
-                    return None;
-                }
-            }
-            (body.get(legacy_attributes::PARENT_VALUE)
-                == Some(&legacy_attributes::PARENT_VALUE_VALUE)
-                && View::u32_le_at(body, legacy_attributes::RESOLUTION_VALUE)?
-                    == legacy_attributes::RESOLUTION_VALUE_VALUE
-                && body.get(legacy_attributes::SELF_VALUE)
-                    == Some(&legacy_attributes::SELF_VALUE_VALUE))
-            .then_some(legacy_attributes::LEN)
-        }
-        _ => None,
-    }
+    PropertyBlock::read(body, at)
 }
 
 macro_rules! xref_some {

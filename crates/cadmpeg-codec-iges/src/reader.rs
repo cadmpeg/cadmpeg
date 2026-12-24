@@ -16,6 +16,7 @@ use cadmpeg_ir::report::{
     loss::LossNote,
     Severity,
 };
+use cadmpeg_ir::unknown::part::at_offset::PartsAtOffset;
 use cadmpeg_ir::unknown::part::{Cause, Part};
 use cadmpeg_ir::ContainerSummary;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity, SourceMeta};
@@ -468,20 +469,9 @@ impl<'a> PhysicalParse<'a> {
             }
             losses.push(give_up(part, record.defect_message())?);
         }
-        // Records whose declared ranges conflict can start at one card. The
-        // first gives up the part that starts there, which keeps the cards
-        // of each, and its give-up states the defect of each.
-        let mut claimants = BTreeMap::<u64, (Vec<String>, Vec<String>)>::new();
+        // Records whose declared ranges conflict can start at one card.
+        let mut parts = PartsAtOffset::default();
         for record in &self.quarantined_parameters {
-            let (defects, consequences) = claimants.entry(record.source_offset()).or_default();
-            defects.push(record.loss_note()?.message);
-            consequences.extend(costing.remove(&record.sequence));
-        }
-        for record in &self.quarantined_parameters {
-            let Some((defects, consequences)) = claimants.remove(&record.source_offset()) else {
-                continue;
-            };
-            let why = record.loss_note()?;
             // A record that owns no card is a part of no bytes at the offset
             // of its Directory Entry.
             let mut part = image.part(
@@ -490,13 +480,19 @@ impl<'a> PhysicalParse<'a> {
                 record.source_offset(),
                 record.source_length().unwrap_or(0),
             )?;
-            if !consequences.is_empty() {
-                part = part.costing(consequences.join("; "));
+            if let Some(consequence) = costing.remove(&record.sequence) {
+                part = part.costing(consequence);
             }
-            losses.push(give_up(
+            let why = record.loss_note()?;
+            parts.push(
                 part,
-                format!("{}: {}", why.code, defects.join("; ")),
-            )?);
+                Cause::Unreadable,
+                format!("{}: {}", why.code, why.message),
+            )?;
+        }
+        for failed in parts.into_parts() {
+            let why = failed.why();
+            losses.push(give_up(failed.part, why)?);
         }
         let mut entries = BTreeMap::new();
         for record in &self.parameters {

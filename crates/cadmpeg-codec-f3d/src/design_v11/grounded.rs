@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::design::selection::{
     Anchor, OccurrencePath, PathStep, PickContext, PickTarget, Picked, SetSelection, StepRef,
 };
@@ -18,11 +17,11 @@ use cadmpeg_ir::CadIr;
 use super::joint::{codec_name, native_name, Places};
 use super::records::Records;
 use super::timeline::{container_id, item_feature_id};
-use crate::design::assembly::operand_keys::OperandKeys;
 use crate::design::components::paths::LocalOccurrencePaths;
 use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::PIN_TYPE_GUID;
+use crate::tree::operand_keys::OperandKeys;
 
 /// The native option of a pin that selects the occurrence it fixes.
 const PINNED_OCCURRENCE: &str = "occurrence";
@@ -133,13 +132,7 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
             scope
                 .occurrences
                 .entry(occurrence.clone())
-                .or_insert_with(|| OccurrenceDesign {
-                    configuration: None,
-                    arrangements: Vec::new(),
-                    grounded: None,
-                    flexible: None,
-                    parameters: BTreeMap::new(),
-                })
+                .or_default()
                 .grounded = Some(*grounded);
         }
     }
@@ -176,7 +169,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
     let places = Places::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
-        OperandKeys::new(
+        &OperandKeys::new(
             &records.design_component_occurrences,
             &records.xref_references,
             &records.design_parameter_scopes,

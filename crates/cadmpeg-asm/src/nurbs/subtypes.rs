@@ -227,28 +227,6 @@ mod ownership_tests {
         }
     }
 
-    /// A byte scope answers its owned markers with no refusal to answer: the
-    /// call binds a `Vec<usize>` directly, because `subtype_span` has already
-    /// proven the balance the raw-stream walk refuses.
-    #[test]
-    fn a_byte_scope_yields_its_owned_markers_with_no_refusal_to_answer() {
-        for int_width in [RefWidth::Four, RefWidth::Eight] {
-            let mut bytes = Vec::new();
-            open(&mut bytes, b"exact_int_cur");
-            let owned_marker = bytes.len();
-            bytes.extend_from_slice(b"\x0d\x04nubs");
-            open(&mut bytes, b"ref");
-            bytes.extend_from_slice(b"\x0d\x05nurbs");
-            bytes.push(0x10);
-            bytes.push(0x10);
-
-            let scope = subtype_span(&bytes, 0, int_width).expect("balanced scope");
-            let owned: Vec<usize> = scope.owned_marker_positions(int_width);
-            assert_eq!(owned, vec![owned_marker]);
-            assert_eq!(scope.bytes(), bytes.as_slice());
-        }
-    }
-
     /// A definition opens at its own `0x0f`. A start that names another byte
     /// names no definition.
     #[test]

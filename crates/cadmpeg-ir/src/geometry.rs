@@ -7,7 +7,7 @@
 //! entities.
 
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, UnknownId};
-use crate::math::Vector3;
+use crate::math::{Point3, Vector3};
 use crate::provenance::SourceObjectAssociation;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
@@ -55,6 +55,7 @@ pub mod placement;
 pub mod revolved;
 pub mod sampled;
 pub mod scaling;
+pub mod section;
 
 /// Checked procedural curve payloads.
 pub mod curve_payloads;
@@ -546,6 +547,19 @@ impl SolvedCurveGeometry {
             Self::Circle(_) | Self::Ellipse(_) => self.closed_traversal_range(),
             Self::Nurbs(nurbs) if nurbs.periodic() => self.closed_traversal_range(),
             Self::Transformed(placed) => placed.basis().period(),
+            _ => None,
+        }
+    }
+
+    /// The point of a degenerate curve, at any placement.
+    #[must_use]
+    pub fn single_point(&self) -> Option<Point3> {
+        match self {
+            Self::Degenerate(degenerate) => Some(degenerate.point().get()),
+            Self::Transformed(placed) => placed
+                .transform()
+                .apply_point(placed.basis().single_point()?)
+                .map(FinitePoint3::get),
             _ => None,
         }
     }

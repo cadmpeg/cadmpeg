@@ -11,13 +11,14 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
     assembly, brep, container, dialect, embedded, features, loss::SolidEdgeLossCode, material,
     partition, parts_lite, settings, sheet_metal,
 };
+use cadmpeg_container::compound::ledger::unopened;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::PrimaryRecords;
@@ -249,18 +250,14 @@ pub(crate) fn decode(
             }
         }
         let mut layers = dialect::layers();
-        for message in cadmpeg_parasolid::push_extras(
-            &mut layers,
-            cadmpeg_parasolid::extra_layers(kernels, &[]),
-        ) {
+        let report = cadmpeg_parasolid::add_layers(&mut layers, kernels, &[]);
+        for message in report.collisions {
+            body.losses
+                .push(SolidEdgeLossCode::DialectLayerCollision.note(message));
+        }
+        for message in report.unverified {
             body.losses
                 .push(SolidEdgeLossCode::KernelUnverified.note(message));
-        }
-        for matched in layers.iter() {
-            if let Some(message) = cadmpeg_parasolid::unverified_message(matched) {
-                body.losses
-                    .push(SolidEdgeLossCode::KernelUnverified.note(message));
-            }
         }
         ir.source = Some(SourceMeta::classified(
             layers,
@@ -269,9 +266,12 @@ pub(crate) fn decode(
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
         features::part_copy::resolve_bodies(&design_bodies, &mut ir, &mut body.losses);
         features::state_current_bodies(&mut ir);
-        for part in given_up {
-            body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);
-        }
+        body.losses.extend(GivenUpPart::commit_all(
+            given_up,
+            ctx,
+            &mut ir,
+            &mut fidelity,
+        )?);
         body.losses
             .push(SolidEdgeLossCode::AttributesPending.note("body colours remain undecoded"));
     }
@@ -394,25 +394,19 @@ impl Partitions {
                 "primary partition supplies the saved body state; delta selection is unresolved",
             ));
         }
+        let stream_name = cadmpeg_ir::stream_name!("solidedge:").with_suffix(entry.path());
+        let part = |bytes| {
+            Part::at("solidedge", "partition", 0, bytes, [ArenaClass::Model])
+                .in_stream(stream_name.clone())
+        };
         let source = match ctx.run_part(|| snapshot.open(ctx, entry))? {
             Ok(source) => source,
             Err(error) => {
-                let stream = cadmpeg_ir::ids::Identity::compose(
-                    &cadmpeg_ir::identity_namespace!("solidedge", "container", "stream"),
-                    cadmpeg_ir::ids::IdentityKey::encode_key_text(entry.path()),
-                );
-                losses.push(
-                    GivenUpRecord::new(
-                        stream,
-                        Cause::Unreadable.of(&error),
-                        format_args!("partition stream does not open: {error}"),
-                    )
-                    .loss(),
-                );
+                let outcome = unopened(snapshot, entry, part, &error)?;
+                self.given_up.extend(outcome.give_up(ctx, false)?);
                 return Ok(None);
             }
         };
-        let stream_name = cadmpeg_ir::stream_name!("solidedge:").with_suffix(entry.path());
         let mut cause = Cause::Unreadable;
         let result = ctx.run_part(|| {
             let payload = partition::payload(source).map_err(CodecError::from)?;
@@ -428,7 +422,7 @@ impl Partitions {
             );
             let Some(records) = PrimaryRecords::read(payload.window())? else {
                 cause = Cause::Undecoded;
-                return Err(CodecError::Malformed(
+                return Err(CodecError::NotImplemented(
                     "unsupported Parasolid partition header".into(),
                 ));
             };
@@ -451,7 +445,7 @@ impl Partitions {
             }
             let stream = u32::try_from(ordinal).map_err(|_| {
                 cause = Cause::Undecoded;
-                CodecError::Malformed("too many partition streams".into())
+                CodecError::NotImplemented("too many partition streams".into())
             })?;
             let (mut candidate, resolutions) = brep::project(
                 ctx,
@@ -529,15 +523,8 @@ impl Partitions {
                 Ok(Some(admitted))
             }
             Err(error) => {
-                let part = Part::at(
-                    "solidedge",
-                    "partition",
-                    0,
-                    source.window(),
-                    [ArenaClass::Model],
-                )
-                .in_stream(stream_name);
-                self.given_up.push(ctx.give_up_part(part, cause, error)?);
+                self.given_up
+                    .push(ctx.give_up_part(part(source.window()), cause, error)?);
                 Ok(None)
             }
         }

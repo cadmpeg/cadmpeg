@@ -3461,7 +3461,8 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             ));
         }
         if !mesh_sources.is_empty()
-            && ((admitted.kind_name() != "Convert Mesh" && mesh_operation.is_none())
+            && ((!matches!(admitted.kind_name(), "Convert Mesh" | "GenerateFaceGroups")
+                && mesh_operation.is_none())
                 || mesh_sources.iter().any(|source| {
                     source.members.len() != source.bodies.len()
                         || source.members.len() != source.selections.len()
@@ -4418,6 +4419,29 @@ impl DesignParameterScope {
                 .reference_members
                 .values()
                 .any(|record_index| *record_index == owner.record_index())
+    }
+    /// The parameter owners of this scope that `owners` holds at record
+    /// `record_index`.
+    pub(crate) fn owners_at<'s, 'a: 's>(
+        &'s self,
+        record_index: u32,
+        owners: &'a [crate::records::parameters::DesignParameterOwner],
+    ) -> impl Iterator<Item = &'a crate::records::parameters::DesignParameterOwner> + 's {
+        let stream = crate::ids::native_stream(&self.id);
+        let scope_record_index = self.record_index;
+        owners.iter().filter(move |owner| {
+            owner.record_index() == record_index
+                && owner.scope_record_index() == scope_record_index
+                && crate::ids::native_stream(owner.id()) == stream
+        })
+    }
+    /// The one parameter owner of this scope at record `record_index`.
+    pub(crate) fn sole_owner_at<'a>(
+        &self,
+        record_index: u32,
+        owners: &'a [crate::records::parameters::DesignParameterOwner],
+    ) -> Option<&'a crate::records::parameters::DesignParameterOwner> {
+        super::scope_layout::sole(self.owners_at(record_index, owners))
     }
     pub(crate) fn payload(&self) -> &DesignScopePayload {
         &self.payload

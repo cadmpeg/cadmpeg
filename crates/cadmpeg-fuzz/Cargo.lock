@@ -294,7 +294,6 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
- "encoding_rs",
  "hashbrown",
  "itoa",
  "serde",
@@ -330,6 +329,7 @@ name = "cadmpeg-container"
 version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
+ "cadmpeg-ir",
  "crc32fast",
  "flate2",
  "zip",
@@ -399,6 +399,7 @@ dependencies = [
  "base64",
  "cadmpeg-core",
  "cadmpeg-derive",
+ "encoding_rs",
  "libm",
  "memchr",
  "serde",

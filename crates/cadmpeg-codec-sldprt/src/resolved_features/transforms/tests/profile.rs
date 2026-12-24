@@ -3,7 +3,7 @@
 use super::marker;
 use crate::design_read::nodes::{Node, Plane, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
-use crate::design_read::relations::SketchLocus;
+use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
     SketchPlacement,
@@ -26,7 +26,9 @@ use crate::resolved_features::profiles::{
     project_marker_backed_sketches, HeldMarkerGeometry, MarkerSketchEntities,
 };
 use crate::resolved_features::relation_loci::doubled_profile_distance_loci;
+use crate::resolved_features::relation_loci::profile_loci_by_marker;
 use crate::resolved_features::relation_loci::relation_operand_marker;
+use crate::resolved_features::relation_loci::typed_relation_definition;
 use crate::resolved_features::selections::input_owned_edge_selections;
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::resolved_features::LEGACY_SKETCH_MARKER;
@@ -37,6 +39,7 @@ use crate::test_support::design::project_marker_sketches;
 use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{BTreeMap, HashMap};
@@ -309,6 +312,36 @@ fn doubled_point_distance_constrains_the_owned_profile_line() {
             SketchLocus::Start(line_id.clone()),
             SketchLocus::End(line_id.clone()),
         ))
+    );
+
+    let lane = FeatureInputLane {
+        sketch_entities: [&corner, &center, &distance_handle]
+            .map(Clone::clone)
+            .into(),
+        ..bare_lane("lane")
+    };
+    let context = cadmpeg_core::decode::test_support::service_decode_context();
+    let node = super::sketch_node(Some(sketch.clone()), "feature-native");
+    let loci = profile_loci_by_marker(&context, &[node], &[], &entities, &[lane])
+        .expect("find the profile loci for each marker");
+    assert_eq!(loci["corner"], [SketchLocus::Entity(line_id.clone())]);
+    assert_eq!(loci.get("center"), None);
+    assert_eq!(
+        typed_relation_definition(
+            &context,
+            &relation,
+            Some(&parameter),
+            &sketch,
+            &entities,
+            &markers,
+            &loci,
+        )
+        .expect("the session admits the search"),
+        Some(SketchConstraintDefinitionInput::DistanceLoci {
+            first: SketchLocus::Start(line_id.clone()),
+            second: SketchLocus::End(line_id.clone()),
+            parameter: parameter.id.clone(),
+        })
     );
 
     let markers_without_handle = [&corner, &center]
@@ -918,6 +951,16 @@ fn marker_circle_fit_requires_one_circle_through_every_endpoint() {
     inconsistent[3] = Point2::new(0.0, -3.0);
     assert_eq!(fitted_marker_circle(&inconsistent, EPS_FIT), None);
     assert_eq!(fitted_marker_circle(&points[..2], EPS_FIT), None);
+}
+
+#[test]
+fn marker_circle_fit_reads_a_small_circle_far_from_the_origin() {
+    let center = Point2::new(1000.0, 700.0);
+    let points = [0.2_f64, 1.1, 2.9, 4.0]
+        .map(|angle| Point2::new(center.u + 0.01 * angle.cos(), center.v + 0.01 * angle.sin()));
+    let (found, radius) = fitted_marker_circle(&points, 1e-9).expect("circle");
+    assert!((found.u - center.u).hypot(found.v - center.v) <= 1e-10);
+    assert!((radius - 0.01).abs() <= 1e-10);
 }
 
 #[test]

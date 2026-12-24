@@ -45,8 +45,7 @@ use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, StateBaseline};
 
 use super::{
-    admit_state, resolved_stateless, stateless, take_state, topology_ids, topology_len, Reach,
-    Scope,
+    admit_state, resolved_stateless, take_state, topology_ids, topology_len, Reach, Scope,
 };
 use crate::brep::attrib::NativeIdentity;
 use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
@@ -1240,7 +1239,7 @@ impl Reader<'_, '_> {
             let corners = self
                 .corner_breaks
                 .get(&next.id)
-                .filter(|_| !super::stateless(next));
+                .filter(|_| !next.is_stateless());
             let resolution = resolved::resolve_operation(
                 corners.unwrap_or(&next.definition.operation),
                 state,
@@ -1296,7 +1295,7 @@ impl Reader<'_, '_> {
                     reasons: resolution.blend_unavailable,
                 });
             }
-            if !super::stateless(next) {
+            if !next.is_stateless() {
                 break;
             }
         }
@@ -1311,7 +1310,7 @@ impl Reader<'_, '_> {
             .get(..=index)?
             .iter()
             .rev()
-            .find(|feature| !super::stateless(feature))?;
+            .find(|feature| !feature.is_stateless())?;
         self.corner_breaks
             .contains_key(&feature.id)
             .then(|| CornerSolid {

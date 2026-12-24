@@ -31,22 +31,25 @@ pub(crate) mod text;
 mod texture;
 mod trims;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::{
-    target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
-    EncodeInput, ExportBody, NativeDispositions, WritePath,
+    edge_ranges::unstated_edge_ranges, target::ResolvedWrite, ArenaCoverage, ArenaDisposition,
+    ArenaDispositions, Consumption, EncodeInput, ExportBody, NativeDispositions, WritePath,
 };
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
@@ -217,7 +220,13 @@ pub(crate) fn plan(
     // USD holds no cage, so a cage body is not written either (§5.6); the
     // `subds` coverage charges the cage.
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir);
-    let written = cageless.as_ref().unwrap_or(input.ir);
+    let mut range_losses = Vec::new();
+    let ranged = state_edge_ranges(
+        ctx,
+        cageless.as_ref().unwrap_or(input.ir),
+        &mut range_losses,
+    )?;
+    let written = ranged.as_ref();
     let run_once = |allow_live_stream: bool| -> Result<Option<PlanOutput>, CodecError> {
         let mut writer = Writer::new(ctx, written, version, input.scene, metres);
         if packaged {
@@ -247,6 +256,7 @@ pub(crate) fn plan(
             return Ok(None);
         };
         let mut losses = writer.losses();
+        losses.extend(range_losses.iter().cloned());
         if !holds_prims {
             losses.push(cadmpeg_ir::codec::write::output_empty(
                 "the written USD layer holds no prim: the document states no occurrence, body, \
@@ -283,6 +293,36 @@ pub(crate) fn plan(
     }
     run_once(false)?
         .ok_or_else(|| CodecError::malformed("USD writer buffered fallback requested rewrite"))
+}
+
+/// States the range of each edge whose curve and vertices fix one
+/// (CADIR §3.4): a `BrepArray` edge and a wire curve store the range their
+/// curve runs over.
+///
+/// The direction of every edge is free: a trim curve runs in the direction of
+/// its coedge.
+fn state_edge_ranges<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<Cow<'ir, CadIr>, CodecError> {
+    let Some(plan) =
+        unstated_edge_ranges(ctx, &ModelIndex::new_model_only(ir), &ir.geometry, |_| {
+            false
+        })?
+    else {
+        return Ok(Cow::Borrowed(ir));
+    };
+    losses.extend(plan.widened_texts(" mm").map(|(vertex, text)| {
+        UsdLossCode::ExportVertexToleranceWidened.note(format!("vertex {vertex}: {text}"))
+    }));
+    losses.extend(plan.assumed_arc_texts().map(|(edge, text)| {
+        UsdLossCode::ExportEdgeRangeAssumed.note(format!("edge {edge}: {text}"))
+    }));
+    losses.extend(plan.off_curve_loss(" mm"));
+    let mut ranged = ir.clone();
+    plan.apply(&mut ranged);
+    Ok(Cow::Owned(ranged))
 }
 
 /// The note text of a layer of `metres` metres per unit.
@@ -327,6 +367,9 @@ struct Unwritten {
     /// Bodies whose `BrepArray` prim leaves out poles that have no trim curve.
     pole_breps: Vec<String>,
     curves: usize,
+    /// Wire edges and free curves written over the whole of their NURBS curve,
+    /// past the range they run over.
+    whole_curves: usize,
     channels: usize,
     reduced_appearances: BTreeSet<String>,
     /// Texture paths that the output names but does not hold.
@@ -442,6 +485,8 @@ struct WireCurve {
     weights: Vec<f64>,
     degree: u32,
     range: [f64; 2],
+    /// Whether the curve runs past the range of its edge or carrier.
+    whole: bool,
 }
 
 /// `point` in scene units, and rounded to binary32. Records the point
@@ -619,7 +664,7 @@ struct Writer<'ir, 'spool> {
     /// The display tessellation limits of each body, once computed.
     mesh_options: BTreeMap<BodyId, cadmpeg_tessellate::Options>,
     /// The identity index of the model.
-    index: cadmpeg_ir::index::ModelIndex<'ir>,
+    index: ModelIndex<'ir>,
     /// The edges that one coedge uses, counted at the first apex loop.
     /// The arena position of each region, shell, face, and edge.
     positions: FastMap<&'ir str, u32>,
@@ -818,7 +863,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 let mut pos_slot = None;
                 std::thread::scope(|scope| {
                     scope.spawn(|| {
-                        let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                        let idx = ModelIndex::new_model_only(ir);
                         idx.warm_geometry();
                         index_slot = Some(idx);
                     });
@@ -828,14 +873,14 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 });
                 (
                     index_slot.unwrap_or_else(|| {
-                        let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                        let idx = ModelIndex::new_model_only(ir);
                         idx.warm_geometry();
                         idx
                     }),
                     pos_slot.unwrap_or_else(|| positions(ir)),
                 )
             } else {
-                let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                let idx = ModelIndex::new_model_only(ir);
                 idx.warm_geometry();
                 (idx, positions(ir))
             }
@@ -1688,14 +1733,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                         && (!has_binding || self.binding_path(&mesh.id).is_none()) =>
                 {
                     placement.hidden |= !self.display.is_shown(&mesh.id);
-                    let instance = OccurrencePath(
-                        path.iter()
-                            .map(|placed| PathStep {
-                                occurrence: StepRef::Occurrence(placed.id.clone()),
-                                configuration: None,
-                            })
-                            .collect(),
-                    );
+                    let instance = path.iter().map(|placed| placed.id.clone()).collect();
                     self.mesh(mesh, &name, None, &placement, None, Some(instance));
                     self.stack.pop();
                     self.occurrence_active.pop();
@@ -2186,7 +2224,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
 }
 
 pub(super) fn whole_domain_of(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    index: &ModelIndex<'_>,
     face: &cadmpeg_ir::topology::Face,
     nurbs: &NurbsSurface,
 ) -> bool {
@@ -2249,7 +2287,7 @@ pub(super) fn whole_domain_of(
 }
 
 pub(super) fn body_faces_of<'ir>(
-    index: &cadmpeg_ir::index::ModelIndex<'ir>,
+    index: &ModelIndex<'ir>,
     positions: &FastMap<&'ir str, u32>,
     body: &Body,
 ) -> Vec<(
@@ -2818,7 +2856,10 @@ impl<'ir> Writer<'ir, '_> {
         let mut curves = Vec::new();
         for edge in edges {
             match self.edge_nurbs(edge) {
-                Some(curve) => curves.push(curve),
+                Some(curve) => {
+                    self.unwritten.whole_curves += usize::from(curve.whole);
+                    curves.push(curve);
+                }
                 None => self.unwritten.curves += 1,
             }
         }
@@ -2869,7 +2910,9 @@ impl<'ir> Writer<'ir, '_> {
         self.drain_stream();
     }
 
-    /// The NURBS form of a wire edge.
+    /// The NURBS form of a wire edge. An open edge with no range, whose
+    /// vertices fix none on its curve, is written on a NURBS curve alone, over
+    /// the whole curve.
     fn edge_nurbs(&self, edge: &cadmpeg_ir::topology::Edge) -> Option<WireCurve> {
         let curve = self
             .index
@@ -2886,23 +2929,19 @@ impl<'ir> Writer<'ir, '_> {
             .start()
             .and_then(&position)
             .zip(edge.end().and_then(&position));
-        let tolerance = self.ir.tolerances.linear.get();
-        let bound = match ends {
-            Some((start, end)) => records::WireEnds::Vertices(
-                [start.x, start.y, start.z],
-                [end.x, end.y, end.z],
-                edge.start() == edge.end(),
-            ),
-            None if edge.start().is_none() && edge.end().is_none() => records::WireEnds::Whole,
-            None => records::WireEnds::Unbounded,
+        let range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+        let open = edge.start() != edge.end();
+        let mut unplaced = curve.geometry.solved();
+        while let Some(SolvedCurveGeometry::Transformed(placed)) = unplaced {
+            unplaced = Some(placed.basis());
+        }
+        let nurbs = matches!(unplaced, Some(SolvedCurveGeometry::Nurbs(_)));
+        let whole = || {
+            cadmpeg_ir::eval::edge_range::whole_range(&self.index, curve).filter(|_| !open || nurbs)
         };
-        curve_nurbs(
-            curve,
-            edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
-            ends,
-            bound,
-            tolerance,
-        )
+        let mut written = curve_nurbs(curve, range.or_else(whole), ends)?;
+        written.whole |= open && nurbs && range.is_none();
+        Some(written)
     }
 
     /// The curves and points no topology uses and no owner supports.
@@ -2951,16 +2990,12 @@ impl<'ir> Writer<'ir, '_> {
         let (curves, points) = self.free_carriers();
         let mut written = Vec::new();
         for curve in curves {
-            match curve_nurbs(
-                curve,
-                curve
-                    .parameter_range
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
-                None,
-                records::WireEnds::Whole,
-                self.ir.tolerances.linear.get(),
-            ) {
-                Some(nurbs) => written.push(nurbs),
+            let range = cadmpeg_ir::eval::edge_range::whole_range(&self.index, curve);
+            match curve_nurbs(curve, range, None) {
+                Some(nurbs) => {
+                    self.unwritten.whole_curves += usize::from(nurbs.whole);
+                    written.push(nurbs);
+                }
                 None => self.unwritten.free_carriers += 1,
             }
         }
@@ -3057,46 +3092,20 @@ impl<'ir> Writer<'ir, '_> {
                     }
                 }
                 if jobs.len() >= 2 {
-                    type MeshSlot<'m> = std::sync::Mutex<
-                        Option<Vec<(&'m cadmpeg_ir::tessellation::TessellationId, text::Finished)>>,
-                    >;
                     let mm = self.millimetres_per_unit;
-                    let chunk_size = jobs.len().div_ceil(workers).max(1);
-                    let chunks: Vec<_> = jobs.chunks(chunk_size).collect();
-                    let next = std::sync::atomic::AtomicUsize::new(0);
-                    let results: Vec<MeshSlot<'ir>> = (0..chunks.len())
-                        .map(|_| std::sync::Mutex::new(None))
-                        .collect();
-                    let run = || loop {
-                        let ci = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(chunk) = chunks.get(ci) else {
-                            break;
-                        };
-                        let mut out = Vec::with_capacity(chunk.len());
-                        for &(depth, tess) in *chunk {
-                            if let Some(finished) =
+                    let formatted = Schedule::at_once(workers).map_chunks(
+                        &jobs,
+                        jobs.len().div_ceil(workers),
+                        |&(depth, tess)| {
+                            let finished =
                                 text::Emitter::properties_at_depth(depth, false, |em| {
                                     mesh_properties(em, mm, tess);
-                                })
-                            {
-                                out.push((&tess.id, finished));
-                            }
-                        }
-                        if let Ok(mut guard) = results[ci].lock() {
-                            *guard = Some(out);
-                        }
-                    };
-                    if chunks.len() > 1 {
-                        cadmpeg_core::parallelism::join_pool(chunks.len() - 1, &run, run);
-                    } else {
-                        run();
-                    }
-                    for cell in results {
-                        if let Some(items) = cell.into_inner().ok().flatten() {
-                            for (id, finished) in items {
-                                self.preformatted_meshes.entry(id).or_insert(finished);
-                            }
-                        }
+                                })?;
+                            Some((&tess.id, finished))
+                        },
+                    );
+                    for (id, finished) in formatted.flatten() {
+                        self.preformatted_meshes.entry(id).or_insert(finished);
                     }
                 }
             }
@@ -3244,8 +3253,8 @@ impl<'ir> Writer<'ir, '_> {
         }
         if unwritten.joints > 0 {
             losses.push(UsdLossCode::ExportJointNotWritten.note(format!(
-                "{} joints have no UsdPhysics joint type, or connect a body that is not a \
-                 written prim, and were not written",
+                "{} joints have no UsdPhysics joint type, connect a body that is not a written \
+                 prim, or are displaced by a parameter, and were not written",
                 unwritten.joints
             )));
         }
@@ -3327,6 +3336,13 @@ impl<'ir> Writer<'ir, '_> {
             losses.push(UsdLossCode::ExportCurveNotWritten.note(format!(
                 "{} wire edges have no line, conic, or NURBS curve on a stated or derivable range and were not written",
                 unwritten.curves
+            )));
+        }
+        if unwritten.whole_curves > 0 {
+            losses.push(UsdLossCode::ExportCurveRangeNotWritten.note(format!(
+                "{} wire edges and free curves were written over the whole of their NURBS curve: \
+                 their vertices fix no range on it, or their range crosses its seam",
+                unwritten.whole_curves
             )));
         }
         let face_surfaces: BTreeSet<_> = geometry.faces.iter().map(|face| &face.surface).collect();
@@ -3494,20 +3510,32 @@ impl<'ir> Writer<'ir, '_> {
     }
 }
 
-/// The NURBS form of a curve carrier over `range`. A line needs its range
-/// or its end points; another form is bounded as [`records::wire_nurbs`]
-/// states.
+/// The NURBS form of a curve carrier over `range`. A line can run between its
+/// end points `ends` in place of a range. A range across the seam of a periodic
+/// NURBS curve leaves its knot domain, which the prim does not hold; the curve
+/// is then written whole.
 fn curve_nurbs(
     curve: &cadmpeg_ir::geometry::Curve,
     range: Option<[f64; 2]>,
     ends: Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Point3)>,
-    bound: records::WireEnds,
-    tolerance: f64,
 ) -> Option<WireCurve> {
     let geometry = match &curve.geometry {
         CurveGeometry::Solved(geometry) => geometry,
         CurveGeometry::Procedural { cache, .. } => cache.as_ref()?,
     };
+    let mut basis = geometry;
+    while let SolvedCurveGeometry::Transformed(placed) = basis {
+        basis = placed.basis();
+    }
+    let across_seam = match (basis, range) {
+        (SolvedCurveGeometry::Nurbs(_), Some([start, end])) => geometry
+            .period()
+            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .filter(|[low, high]| start < *low || *high < end),
+        _ => None,
+    };
+    let whole = across_seam.is_some();
+    let range = across_seam.or(range);
     match geometry {
         SolvedCurveGeometry::Nurbs(nurbs) => {
             let points: Vec<_> = nurbs
@@ -3519,16 +3547,13 @@ fn curve_nurbs(
                 || points.iter().map(|_| 1.0).collect(),
                 |weights| weights.iter().map(|weight| weight.get()).collect(),
             );
-            let range = range.or_else(|| {
-                cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-            })?;
             Some(WireCurve {
                 points,
                 knots: nurbs.knots().as_slice().to_vec(),
                 weights,
                 degree: nurbs.degree(),
-                range,
+                range: range?,
+                whole,
             })
         }
         SolvedCurveGeometry::Line(line) => {
@@ -3554,10 +3579,11 @@ fn curve_nurbs(
                 weights: vec![1.0, 1.0],
                 degree: 1,
                 range: [0.0, 1.0],
+                whole: false,
             })
         }
         other => {
-            let (nurbs, range) = records::wire_nurbs(other, range, bound, tolerance)?;
+            let (nurbs, range) = records::wire_nurbs(other, range?)?;
             Some(WireCurve {
                 points: nurbs
                     .points
@@ -3568,6 +3594,7 @@ fn curve_nurbs(
                 weights: nurbs.weights,
                 degree: u32::try_from(nurbs.order.checked_sub(1)?).ok()?,
                 range,
+                whole,
             })
         }
     }

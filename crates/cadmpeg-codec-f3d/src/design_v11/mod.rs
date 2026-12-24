@@ -356,7 +356,7 @@ pub(crate) fn project_with_states(
                     presentation_frames: &records.design_dimension_presentation_frames,
                 },
                 &mut Vec::new(),
-            )?;
+            );
             &merged_parameters
         }
     };
@@ -645,7 +645,7 @@ pub(crate) fn project_with_states(
     let component_places = joint::Places::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
-        crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+        &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
     );
     let mut index = read::Index::new(
         records,
@@ -983,16 +983,18 @@ pub(crate) fn project_with_states(
                 states::project(ctx, token, ir, (records, walk), &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
             marks.extend(projection.marks);
-            let mut cleared = state_picks::resolve_with_head_consumed(
+            let mut cleared = state_picks::resolve(
                 ir,
                 records,
-                &root.definition,
-                &state_picks::Inputs {
-                    scope_histories: walk.scope_histories,
-                    body_tails: &body_tails,
-                    bound_move_faces: &bound_move_faces,
+                &state_picks::ScopePickRequest {
+                    scope_definition: &root.definition,
+                    inputs: state_picks::Inputs {
+                        scope_histories: walk.scope_histories,
+                        body_tails: &body_tails,
+                        bound_move_faces: &bound_move_faces,
+                    },
+                    head_consumed: &projection.head_consumed,
                 },
-                &projection.head_consumed,
                 &mut marks,
                 losses,
             )?;
@@ -1401,7 +1403,7 @@ fn joint_inputs<'a>(
         joint::Places::new(
             &model.product_definitions,
             &model.occurrences,
-            crate::design::assembly::operand_keys::OperandKeys::new(
+            &crate::tree::operand_keys::OperandKeys::new(
                 &records.design_component_occurrences,
                 &records.xref_references,
                 scopes,

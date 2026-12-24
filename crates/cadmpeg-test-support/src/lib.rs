@@ -14,6 +14,7 @@ use cadmpeg_ir::{report::decode::DecodeReport, CadIr, SourceFidelity};
 
 pub mod admissibility;
 pub mod appearance;
+pub mod arcs;
 pub mod assembly;
 pub mod bytes;
 pub mod cages;

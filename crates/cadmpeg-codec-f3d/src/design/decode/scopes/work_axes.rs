@@ -1,6 +1,6 @@
 use super::point_data::{PointDataVersion, POINT_DATA_TYPE_GUID};
+use crate::bytes::property_block::PropertyType;
 use crate::bytes::reference_fields::{read_reference_fields, ReadField};
-use crate::design::decode::property_block::PropertyType;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_axes::{
@@ -73,12 +73,7 @@ impl<'a> Reader<'a> {
     }
 
     fn tail(&mut self, start: usize, cause: Cause, message: &'static str) {
-        self.fail(
-            start,
-            self.view.end(),
-            cause,
-            crate::loss::give_up_error(cause, message),
-        );
+        self.fail(start, self.view.end(), cause, cause.error(message));
         self.view.seek_to_end();
     }
 
@@ -194,10 +189,7 @@ impl<'a> Reader<'a> {
                 leading_at,
                 self.view.end(),
                 Cause::Undecoded,
-                crate::loss::give_up_error(
-                    Cause::Undecoded,
-                    "WorkAxis carrier leading block layout is assumed",
-                ),
+                Cause::Undecoded.error("WorkAxis carrier leading block layout is assumed"),
             ),
             ReadField::Absent | ReadField::Unread => return Ok(false),
         }

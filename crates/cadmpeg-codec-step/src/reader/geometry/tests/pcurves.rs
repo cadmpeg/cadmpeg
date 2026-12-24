@@ -167,9 +167,37 @@ fn pcurve_trimmed_opposed_sense_has_an_ordered_parameter_range() {
         matches!(&pcurve.geometry, cadmpeg_ir::geometry::pcurve::PcurveGeometry::Trimmed(trimmed_pcurve)
         if {
             let [start, end] = &trimmed_pcurve.parameter_range().endpoints();
-            *start == 0.0 && *end == 1.0
+            *start == 0.0 && *end == 1.0 && !trimmed_pcurve.same_sense()
         })
     );
+    assert_valid(decoded.ir());
+}
+
+/// The trim runs from the end of its line to the start, so the left side of the
+/// offset is the right side of the line.
+#[test]
+fn an_offset_pcurve_follows_the_direction_of_its_trimmed_basis() {
+    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#51=CARTESIAN_POINT('',(0.,0.));", "#51=CARTESIAN_POINT('',(0.,0.5));")
+        .replace("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);")
+        .replace(
+            "#54=LINE('',#51,#53);",
+            "#54=OFFSET_CURVE_2D('',#72,0.5,.F.);\n#72=TRIMMED_CURVE('',#71,(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(0.)),.F.,.PARAMETER.);\n#71=LINE('',#51,#53);",
+        );
+    let decoded = decode_source(source);
+    let pcurve = decoded
+        .ir()
+        .geometry
+        .pcurves
+        .iter()
+        .find(|pcurve| pcurve.id.as_str() == "step:data:pcurve#56")
+        .expect("the offset lies on the edge");
+    let PcurveGeometry::Offset(offset) = &pcurve.geometry else {
+        panic!("the pcurve is an offset");
+    };
+    assert_eq!(offset.distance().get(), -0.5);
     assert_valid(decoded.ir());
 }
 

@@ -55,10 +55,10 @@ pub struct NurbsSurfaceEdit<'a> {
 /// The solved NURBS curve cache selected for patching.
 #[derive(Clone, Copy)]
 pub enum CacheTarget {
-    /// The final curve cache.
+    /// The curve cache that the decoder reads as the record's own curve.
+    Solved,
+    /// The final curve cache, such as the spine of a rolling-ball blend.
     Final,
-    /// The first curve cache.
-    First,
 }
 
 /// Writable values for one solved NURBS curve cache.
@@ -160,10 +160,10 @@ impl AsmEditSet {
         )?;
         let header = asm_header::parse(bytes)
             .ok_or_else(|| CodecError::Malformed("active BREP has no SAB record stream".into()))?;
-        let start = asm_header::record_stream_start_with_header(bytes, &header)
+        let start = header
+            .record_stream_start(bytes)
             .ok_or_else(|| CodecError::Malformed("active BREP has no SAB record stream".into()))?;
-        let limit =
-            asm_header::solved_record_limit_with_header(bytes, &header).unwrap_or(bytes.len());
+        let limit = header.solved_record_limit(bytes).unwrap_or(bytes.len());
         let ref_width = header.width;
         let records =
             sab::frame(&ctx, bytes, start, limit, ref_width, None).map_err(|failure| {
@@ -925,8 +925,10 @@ impl AsmEditSet {
         record: &Record,
         tolerance: f64,
     ) -> Result<(), CodecError> {
-        let layout =
-            crate::nurbs::core::final_surface_patch_layout(record.bytes_in(bytes)?, self.ref_width);
+        let layout = crate::nurbs::core::solved_surface_patch_layout(
+            record.bytes_in(bytes)?,
+            self.ref_width,
+        );
         Self::patch_cache_fit(
             bytes,
             record,
@@ -944,7 +946,7 @@ impl AsmEditSet {
         tolerance: f64,
     ) -> Result<(), CodecError> {
         let layout =
-            crate::nurbs::core::final_curve_patch_layout(record.bytes_in(bytes)?, self.ref_width);
+            crate::nurbs::core::solved_curve_patch_layout(record.bytes_in(bytes)?, self.ref_width);
         Self::patch_cache_fit(
             bytes,
             record,
@@ -1652,7 +1654,7 @@ fn patch_nurbs_surface_record(
     let record_bytes = record.bytes_in(bytes)?;
     let layout = surface_ordinal
         .map_or_else(
-            || crate::nurbs::core::final_surface_patch_layout(record_bytes, stream_width),
+            || crate::nurbs::core::solved_surface_patch_layout(record_bytes, stream_width),
             |ordinal| {
                 crate::nurbs::core::surface_patch_layout_at(record_bytes, ordinal, stream_width)
             },
@@ -1754,8 +1756,8 @@ fn patch_nurbs_curve_record(
         CacheTarget::Final => {
             crate::nurbs::core::final_curve_patch_layout(record_bytes, stream_width)
         }
-        CacheTarget::First => {
-            crate::nurbs::core::first_curve_patch_layout(record_bytes, stream_width)
+        CacheTarget::Solved => {
+            crate::nurbs::core::solved_curve_patch_layout(record_bytes, stream_width)
         }
     }
     .ok_or_else(|| {
@@ -2782,7 +2784,7 @@ mod tests {
                     &mut bytes.clone(),
                     &records[0],
                     edit,
-                    super::CacheTarget::First,
+                    super::CacheTarget::Solved,
                 )
                 .map_err(|error| error.to_string())
         };

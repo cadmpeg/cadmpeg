@@ -290,6 +290,12 @@ pub(crate) enum CreoLossCode {
     SectionIncidenceNative,
     /// Active section dimension relations retain native operands.
     SectionRelationNative,
+    /// Section relations name a point that their curve does not have.
+    SectionRelationLocusUnplaced,
+    /// Section relations name one point for all operands.
+    SectionRelationSinglePoint,
+    /// Section relations name a parameter that states no quantity.
+    SectionRelationValueUnread,
     /// Full-width section variable lanes retain opaque scalar roles.
     SectionVariableScalarOpaque,
     /// Declared section solver variable rows did not decode.
@@ -493,6 +499,9 @@ impl CreoLossCode {
             Self::SectionRelationJoinMissing => "section.relation-join-missing",
             Self::SectionIncidenceNative => "section.incidence-native",
             Self::SectionRelationNative => "section.relation-native",
+            Self::SectionRelationLocusUnplaced => "section.relation-locus-unplaced",
+            Self::SectionRelationSinglePoint => "section.relation-single-point",
+            Self::SectionRelationValueUnread => "section.relation-value-unread",
             Self::SectionVariableScalarOpaque => "section.variable-scalar-opaque",
             Self::SectionSolverVariableMissing => "section.solver-variable-missing",
             Self::SectionDimensionValueUnresolved => "section.dimension-value-unresolved",
@@ -653,6 +662,9 @@ impl CreoLossCode {
             | Self::SectionRelationJoinMissing
             | Self::SectionIncidenceNative
             | Self::SectionRelationNative
+            | Self::SectionRelationLocusUnplaced
+            | Self::SectionRelationSinglePoint
+            | Self::SectionRelationValueUnread
             | Self::SectionVariableScalarOpaque
             | Self::SectionSolverVariableMissing
             | Self::SectionDimensionValueUnresolved
@@ -817,6 +829,9 @@ impl CreoLossCode {
             | Self::SectionRelationJoinMissing
             | Self::SectionIncidenceNative
             | Self::SectionRelationNative
+            | Self::SectionRelationLocusUnplaced
+            | Self::SectionRelationSinglePoint
+            | Self::SectionRelationValueUnread
             | Self::SectionVariableScalarOpaque
             | Self::SectionSolverVariableMissing
             | Self::SectionDimensionValueUnresolved
@@ -1030,6 +1045,9 @@ mod tests {
                 "section.relation-join-missing",
                 "section.incidence-native",
                 "section.relation-native",
+                "section.relation-locus-unplaced",
+                "section.relation-single-point",
+                "section.relation-value-unread",
                 "section.variable-scalar-opaque",
                 "section.solver-variable-missing",
                 "section.dimension-value-unresolved",

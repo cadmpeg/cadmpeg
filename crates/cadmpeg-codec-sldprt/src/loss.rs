@@ -71,6 +71,9 @@ pub(crate) enum SldprtLossCode {
     /// Configuration-property carrier stores its properties in a form the
     /// decoder does not read.
     MetadataConfigurationPropertyCarrierUnsupported,
+    /// A configuration-property name states several identifiers or an
+    /// identifier that several records have.
+    MetadataConfigurationPropertyAliasAmbiguous,
     /// Configuration-property record has no supported literal scalar fact.
     MetadataConfigurationPropertyValueUnsupported,
 
@@ -898,8 +901,8 @@ pub(crate) enum SldprtLossCode {
     /// whose name is neither `Depth` nor `D1`.
     DesignExtrudeDepthAssumed,
     /// Extrudes whose Boolean operation is the subtraction that form code 1
-    /// of their `moICE_c` object states on most objects; objects that add
-    /// material also store that code.
+    /// or 5 of their `moICE_c` object states on most objects; objects that
+    /// add material can also store those codes.
     DesignExtrudeOperationAssumed,
     /// Extrudes that start on their profile plane where no start object of
     /// their feature-input object has its written form.
@@ -1151,6 +1154,8 @@ pub(crate) enum SldprtLossCode {
     /// direction their record stores, reversed where their record's reverse
     /// byte is `1`.
     DesignRevolveSenseAssumed,
+    /// Revolves with a second angle and no end condition that are taken to turn both ways.
+    DesignRevolveSecondAngleAssumed,
     /// Typed reference planes whose frame comes from their mid-plane
     /// constraint: their origin and x axis are a frame the decoder
     /// constructs on the plane.
@@ -1470,6 +1475,9 @@ impl SldprtLossCode {
             Self::MetadataConfigurationPropertyCarrierUnsupported => {
                 "metadata.configuration-property-carrier-unsupported"
             }
+            Self::MetadataConfigurationPropertyAliasAmbiguous => {
+                "metadata.configuration-property-alias-ambiguous"
+            }
             Self::MetadataConfigurationPropertyValueUnsupported => {
                 "metadata.configuration-property-value-unsupported"
             }
@@ -1585,6 +1593,7 @@ impl SldprtLossCode {
             Self::DesignRevolveProfileDiffers => "design.revolve-profile-differs",
             Self::DesignRevolveProfileUnchecked => "design.revolve-profile-unchecked",
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
+            Self::DesignRevolveSecondAngleAssumed => "design.revolve-second-angle-assumed",
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
             Self::DesignDatumSupportAssumed => "design.datum-support-assumed",
@@ -1874,6 +1883,7 @@ impl SldprtLossCode {
             | Self::MetadataDefaultAliasAmbiguous
             | Self::MetadataConfigurationPropertyOwnerAmbiguous
             | Self::MetadataConfigurationPropertyCarrierUnsupported
+            | Self::MetadataConfigurationPropertyAliasAmbiguous
             | Self::MetadataConfigurationPropertyValueUnsupported
             | Self::MetadataDefaultValueUnsupported => Severity::Warning,
             Self::MetadataMassPropertiesNotCompared => Severity::Warning,
@@ -1974,6 +1984,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveSenseAssumed
+            | Self::DesignRevolveSecondAngleAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
             | Self::DesignDatumSupportAssumed
@@ -2076,6 +2087,7 @@ impl SldprtLossCode {
             | Self::MetadataDefaultAliasAmbiguous
             | Self::MetadataConfigurationPropertyOwnerAmbiguous
             | Self::MetadataConfigurationPropertyCarrierUnsupported
+            | Self::MetadataConfigurationPropertyAliasAmbiguous
             | Self::MetadataConfigurationPropertyValueUnsupported
             | Self::MetadataDefaultValueUnsupported => LossTaxonomy::AttributesNotTransferred,
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
@@ -2200,6 +2212,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
+            | Self::DesignRevolveSecondAngleAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
             | Self::DesignDatumSupportAssumed
@@ -2579,6 +2592,7 @@ mod tests {
                 "metadata.mass-properties-not-compared",
                 "metadata.configuration-property-owner-ambiguous",
                 "metadata.configuration-property-carrier-unsupported",
+                "metadata.configuration-property-alias-ambiguous",
                 "metadata.configuration-property-value-unsupported",
                 "config.active-identity-unresolved",
                 "config.active-partition-mismatch",
@@ -2947,6 +2961,7 @@ mod tests {
                 "design.revolve-profile-differs",
                 "design.revolve-profile-unchecked",
                 "design.revolve-sense-assumed",
+                "design.revolve-second-angle-assumed",
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
                 "design.datum-support-assumed",

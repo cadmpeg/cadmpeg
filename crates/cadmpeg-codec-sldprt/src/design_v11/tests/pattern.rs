@@ -24,12 +24,13 @@ use cadmpeg_ir::units::UnitVector3;
 use super::{
     assert_no_design_findings, objects, part_with_history, timeline_feature, typed_timeline_with,
 };
-use crate::carchive::reader::{PatternBodyCarrier, PatternBodyEnd, WalkedEntity};
+use crate::carchive::reader::{PatternBodyCarrier, PatternBodyEnd, WalkedEntity, WalkedMirror};
 use crate::carchive::PatternSeeds as SeedList;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputSurfaceSelection;
 use crate::resolved_features::axes::TypedRun;
 use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 
 mod axis_reference;
@@ -66,6 +67,8 @@ struct Stored<'a> {
     face: bool,
     /// The reverse flags that the walk reads.
     reverse: Option<[bool; 2]>,
+    /// What the plane reference of a body mirror names.
+    mirror: Option<WalkedEntity>,
 }
 
 /// The pattern of a part whose sketch `Sketch1` precedes it, with the
@@ -148,6 +151,13 @@ fn pattern(
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.patterns = &walked;
+    let mut exact = ExactProfiles::default();
+    let mirrors = stored.mirror.iter().map(|plane| WalkedMirror {
+        name: "Pattern1".into(),
+        plane: plane.clone(),
+    });
+    exact.insert_mirrors(&native.feature_input_lanes[0].id, mirrors.collect());
+    objects.witnessed.exact_profiles = &exact;
     let record = &native.feature_histories[0].features[1];
     let mut operands = stored.operands;
     if stored.plane_source {
@@ -184,6 +194,16 @@ fn pattern(
             == SldprtLossCode::DesignOperandUnread.kind()
             && note.message.contains("the seeds of a pattern")));
     }
+    let unsided = matches!(&pattern.layout, PatternLayout::Linear(layout)
+        if [Some(&layout.first), layout.second.as_ref()].into_iter().flatten().any(|run|
+            run.direction.resolved.is_some() && run.run.sides.is_none()));
+    assert_eq!(
+        super::noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_some_and(|note| {
+            note.message
+                .contains("the sense of a direction of a linear pattern")
+        }),
+        unsided
+    );
     let noted = |code: SldprtLossCode| {
         typed
             .operations
@@ -401,6 +421,32 @@ fn an_angle_that_is_no_full_turn_keeps_the_spacing_and_its_dimensions_native() {
     );
 }
 
+/// The second direction of a circular pattern turns against the first.
+#[test]
+fn a_circular_pattern_of_two_directions_has_a_reverse_arm() {
+    let first = [("D1", "2"), ("D2", "15deg")];
+    for (second, arms) in [(vec![("D4", "3"), ("D5", "20deg")], true), (vec![], false)] {
+        let dimensions = [&first[..], &second].concat();
+        pattern(
+            "moCirPattern_c",
+            &dimensions,
+            Stored::default(),
+            |pattern, _, id| {
+                let PatternLayout::Circular(layout) = &pattern.layout else {
+                    panic!("the layout is circular");
+                };
+                let arm = |number: &str, step: &str| Spacing::Pitch {
+                    count: Some(Dimension::Parameter(id(number))),
+                    pitch: Some(Dimension::Parameter(id(step))),
+                };
+                assert_eq!(layout.angular.spacing, arm("D1", "D2"));
+                let reverse = arms.then(|| RunSides::Reverse(Box::new(arm("D4", "D5"))));
+                assert_eq!(layout.angular.sides, reverse);
+            },
+        );
+    }
+}
+
 #[test]
 fn a_circular_pattern_with_no_objects_and_no_dimensions_keeps_its_operands_unread() {
     let stored = Stored::default();
@@ -612,6 +658,25 @@ fn a_mirror_of_bodies_with_no_objects_keeps_its_operands_unread() {
             assert_eq!(layout.plane.resolved, None);
         },
     );
+}
+
+/// The plane reference of a body mirror names a face. A face of an unknown
+/// feature leaves the plane unread.
+#[test]
+fn a_mirror_of_bodies_takes_the_face_that_its_plane_reference_names() {
+    for (number, read) in [(8, true), (999, false)] {
+        let stored = Stored {
+            mirror: Some(WalkedEntity::Face(vec![40, number, 7, 0, 1, 0])),
+            ..Stored::default()
+        };
+        pattern("moMirrorSolid_c", &[], stored, |pattern, _, _| {
+            let PatternLayout::Mirror(layout) = &pattern.layout else {
+                panic!("the layout is a mirror");
+            };
+            assert_eq!(reference_unread(&layout.plane), !read);
+            assert_eq!(layout.plane.inputs.len(), 1);
+        });
+    }
 }
 
 #[test]
