@@ -66,7 +66,7 @@ pub(super) fn project(
         let (settings, native_options) = match &mut feature.definition.operation {
             FeatureOperation::Native { native_options, .. } => (None, native_options),
             FeatureOperation::Sketch(id)
-                if matches!(source_feature.operation, ReadOperation::Native(_)) =>
+                if source_feature.operation.native_parameters().is_some() =>
             {
                 let Some((settings, native_options)) = sketches.get_mut(id) else {
                     continue;
