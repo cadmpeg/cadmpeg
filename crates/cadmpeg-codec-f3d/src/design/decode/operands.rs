@@ -3,6 +3,7 @@
 
 pub(crate) mod body_recipes;
 pub(crate) mod construction_groups;
+pub(crate) mod datum_inputs;
 pub(crate) mod edge_operands;
 pub(crate) mod entity_selections;
 pub(crate) mod extrude_roles;
