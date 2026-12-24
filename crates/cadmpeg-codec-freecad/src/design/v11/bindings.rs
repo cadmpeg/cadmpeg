@@ -1,13 +1,67 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The `ExpressionEngine` entries whose target no design parameter holds.
+//! The `ExpressionEngine` entries whose target no design parameter holds, and
+//! the hand of a helix whose `LeftHanded` property an expression binds.
 
 use std::collections::HashMap;
 
+use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::expr::{self, Expression, Neutral};
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+};
+use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
+
+/// The property that selects the hand of a helix: left where it is true.
+pub(super) const LEFT_HANDED: &str = "LeftHanded";
+
+/// The parameter that states the hand which the `LeftHanded` parameter `flag`
+/// selects.
+pub(super) fn hand(flag: &ParameterId) -> Option<ParameterId> {
+    ParameterId::mint(format!("{}:hand", flag.as_str())).ok()
+}
+
+/// Adds the hand parameter of each feature's Boolean `LeftHanded` parameter: a
+/// text, `left` or `right`, whose expression reads the Boolean. A hand takes a
+/// text (§5.14), and the source names no parameter for it.
+pub(super) fn append_hands(parameters: &mut Vec<DesignParameter>) {
+    let hands = parameters
+        .iter()
+        .filter_map(|flag| {
+            let Some(ParameterValue::Boolean(left)) = flag.value else {
+                return None;
+            };
+            if !matches!(flag.owner, Some(ParameterOwner::Feature(_)))
+                || flag.name.as_ref()?.as_str() != LEFT_HANDED
+            {
+                return None;
+            }
+            let reference = ParameterRef {
+                target: RefTarget::Parameter(flag.id.clone()),
+                through: None,
+            };
+            let tree = expr::parse("if($0, \"left\", \"right\")", &[reference], &[]).ok()?;
+            Some(DesignParameter {
+                id: hand(&flag.id)?,
+                position: None,
+                name: None,
+                kind: Some(ValueKind::Text),
+                definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(tree))),
+                value: Some(ParameterValue::Text(
+                    if left { "left" } else { "right" }.to_owned(),
+                )),
+                ..flag.clone()
+            })
+        })
+        .collect::<Vec<_>>();
+    parameters.extend(hands);
+    parameters.sort_by(|a, b| a.id.cmp(&b.id));
+}
 
 /// The loss of each object with a binding that no parameter of `parameters`
 /// holds, by the object, naming each such path and its expression. A joint's

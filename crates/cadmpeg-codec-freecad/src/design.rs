@@ -60,6 +60,7 @@ mod dressup;
 mod extrude;
 mod feature;
 mod first_feature;
+mod flag_parameters;
 mod helical_sweep;
 mod hole;
 pub(crate) use hole::freecad_program_version;
@@ -429,6 +430,7 @@ pub(crate) fn transfer(
     );
     append_property_expression_parameters(&mut reads, objects, &properties_by_owner)?;
     offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
+    flag_parameters::append(ctx, &mut reads, objects, &properties_by_owner)?;
     let read = FileParameters {
         parameters: reads,
         sheets,

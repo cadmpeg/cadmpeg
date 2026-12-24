@@ -216,7 +216,7 @@ pub(crate) fn project(
     }
     containers.sort_by(|a, b| a.id().cmp(b.id()));
     features.sort_by(|a, b| a.id.cmp(&b.id));
-    let parameters = parameters::project(
+    let mut parameters = parameters::project(
         [&document.read.parameters, &joints.parameters],
         &definition,
         &body_containers,
@@ -225,6 +225,7 @@ pub(crate) fn project(
         properties,
         losses,
     );
+    bindings::append_hands(&mut parameters);
     let unheld = bindings::unheld(
         [&document.read.parameters, &joints.parameters],
         objects,

@@ -7,7 +7,6 @@ use cadmpeg_ir::design::construction::PostStep;
 use cadmpeg_ir::design::ops::swept::{
     HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixTaper, SpiralLaw,
 };
-use cadmpeg_ir::design::options::Hand;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroLength, PositiveLength};
 
 use crate::design::helical_sweep::{ReadHelicalSweep, ReadHelixMode};
@@ -141,11 +140,7 @@ pub(super) fn state(
             placement,
             start: None,
             shape,
-            hand: Some(Dimension::Literal(if read.left_handed {
-                Hand::Left
-            } else {
-                Hand::Right
-            })),
+            hand: Some(stating.hand(read.left_handed)),
         },
         output: SolidOutput {
             body: Some(BodyForm::Solid),

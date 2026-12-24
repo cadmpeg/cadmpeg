@@ -38,7 +38,7 @@ use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HelixTaper, HoleDraft, Revolve,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, LimitOffset, LoopNesting, NativeOption, NativeOptions,
+    BodyForm, Boolean, BooleanOp, Hand, LimitOffset, LoopNesting, NativeOption, NativeOptions,
     SolidOutput, SymmetricMeasure, Targets,
 };
 use cadmpeg_ir::design::parameter::{
@@ -57,6 +57,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::bindings;
 use super::sketches::{
     attachment, is_attached, is_outside_current, leading_offset, own_result, pick, Attached,
 };
@@ -359,6 +360,16 @@ impl Stating<'_> {
 
     fn flag(&self, name: &str, value: bool) -> Dimension<bool> {
         flag(self.feature, self.context.parameters, name, value)
+    }
+
+    /// The hand of a helix whose `LeftHanded` property stores `left`.
+    fn hand(&self, left: bool) -> Dimension<Hand> {
+        if let Dimension::Parameter(flag) = self.flag(bindings::LEFT_HANDED, left) {
+            if let Some(hand) = bindings::hand(&flag) {
+                return Dimension::Parameter(hand);
+            }
+        }
+        Dimension::Literal(if left { Hand::Left } else { Hand::Right })
     }
 
     /// The picks of a profile link, and whether the design holds no sketch
