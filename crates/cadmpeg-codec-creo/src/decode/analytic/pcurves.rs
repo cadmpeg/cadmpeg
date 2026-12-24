@@ -10,7 +10,8 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::planar::circle;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::OrthonormalFrame3;
@@ -1505,31 +1506,13 @@ fn sampled_planar_circle_carrier(
                 .abs()
                 > EPS_NEAR_ZERO * span * span
         })?;
-    let determinant = 2.0
-        * (first[0] * (second[1] - third[1])
-            + second[0] * (third[1] - first[1])
-            + third[0] * (first[1] - second[1]));
-    if determinant.abs() <= EPS_NEAR_ZERO {
-        return None;
-    }
-    let first_norm = first[0] * first[0] + first[1] * first[1];
-    let second_norm = second[0] * second[0] + second[1] * second[1];
-    let third_norm = third[0] * third[0] + third[1] * third[1];
-    let center_u = (first_norm * (second[1] - third[1])
-        + second_norm * (third[1] - first[1])
-        + third_norm * (first[1] - second[1]))
-        / determinant;
-    let center_v = (first_norm * (third[0] - second[0])
-        + second_norm * (first[0] - third[0])
-        + third_norm * (second[0] - first[0]))
-        / determinant;
-    let radius = (first[0] - center_u).hypot(first[1] - center_v);
-    if !center_u.is_finite()
-        || !center_v.is_finite()
-        || !radius.is_finite()
-        || radius <= EPS_NEAR_ZERO
-        || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT
-    {
+    let [first, second, third] = [first, second, third].map(|[u, v]| Point2::new(u, v));
+    let (center, radius) = circle::through(first, second, third)?;
+    let Point2 {
+        u: center_u,
+        v: center_v,
+    } = center.get();
+    if radius <= EPS_NEAR_ZERO || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT {
         return None;
     }
     // curve_contains_points scales its circle tolerance with the radius, so

@@ -4,13 +4,14 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::ResourceLimits;
+use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 
 use super::states::State;
 use super::EditError;
-use crate::design::ids::EvaluationId;
+use crate::design::evaluation::{Evaluation, EvaluationStatus};
+use crate::design::ids::{ConfigurationId, EvaluationId};
 use crate::design::names::NameEntry;
-use crate::design::refs::{EntityRef, Position};
+use crate::design::refs::{EntityRef, Evaluated, Position};
 use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
@@ -266,6 +267,69 @@ impl CadIr {
         self.evaluation_resolver()
             .with_max_cached_states(0)
             .resolve(id, limits)
+    }
+
+    /// The stored state that may stand for the result at a position (§3.4,
+    /// Features without their state), with its evaluation: the first of
+    /// `positions` at which `scope` holds one in `configuration`. The state
+    /// and every state its base chain names are `Current` states of that
+    /// configuration. `positions` holds the position itself and those that a
+    /// caller knows to hold the same state, as after features that change
+    /// none.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of a chain past
+    /// [`ResourceLimits::max_state_chain_depth`] (§2.5). A state that does
+    /// not resolve for another reason stands for no result.
+    pub fn usable_state_at<'p>(
+        &self,
+        scope: &ProductDefinitionId,
+        configuration: Option<&ConfigurationId>,
+        positions: impl IntoIterator<Item = &'p Position>,
+        limits: &ResourceLimits,
+    ) -> Result<Option<(&Evaluation, ResolvedState)>, ResourceLimit> {
+        let refused = |error: StateResolutionError| error.resource_limit().map_or(Ok(()), Err);
+        let evaluations = &self.design.evaluations;
+        let holds = |evaluation: &Evaluation| {
+            evaluation.scope == *scope
+                && evaluation.configuration.as_ref() == configuration
+                && evaluation.status == EvaluationStatus::Current
+        };
+        let mut chains = None;
+        for position in positions {
+            let Some(index) = evaluations.iter().position(|evaluation| {
+                matches!(&evaluation.of, Evaluated::State(at) if at == position)
+                    && holds(evaluation)
+            }) else {
+                continue;
+            };
+            let chains = chains.get_or_insert_with(|| self.state_chains());
+            let root = match chains.root(index, limits) {
+                Ok((_, root)) => root,
+                Err(error) => {
+                    refused(error)?;
+                    continue;
+                }
+            };
+            let current = root.is_none_or(|current| {
+                current.status == EvaluationStatus::Current
+                    && self.design.scopes.iter().any(|held| {
+                        held.definition == *scope
+                            && held.active_configuration.as_ref() == configuration
+                    })
+            });
+            let mut chain = std::iter::successors(Some(index), |at| chains.base(*at));
+            if !current || !chain.all(|at| holds(&evaluations[at])) {
+                continue;
+            }
+            let evaluation = &evaluations[index];
+            match self.resolved_evaluation_state(&evaluation.id, limits) {
+                Ok(state) => return Ok(Some((evaluation, state))),
+                Err(error) => refused(error)?,
+            }
+        }
+        Ok(None)
     }
 }
 

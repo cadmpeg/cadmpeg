@@ -2,11 +2,8 @@
 //! Semantic SLDPRT writer for analytic B-reps.
 
 use cadmpeg_core::serde_erase::json;
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
-
-use std::sync::OnceLock;
 
 mod accounting;
 mod body_drop;
@@ -32,11 +29,13 @@ use crate::native::SldprtNative;
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{index_from_u32, DecodeArena, DecodeContext};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationTarget;
 use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
+use cadmpeg_ir::codec::write::kept_source::{admitted, ReadFailure, ReadOnce};
 use cadmpeg_ir::codec::write::{edit_dropped_note, ArenaDisposition, ArenaDispositions};
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::ids::ConfigurationId;
@@ -46,6 +45,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
@@ -171,6 +171,8 @@ pub(crate) struct SemanticOutput {
     pub(crate) expected: Option<patch::Expected>,
     /// The write's other losses.
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    /// What became of each feature, where the part holds none of its source.
+    pub(crate) lowering: Option<LoweringReport>,
 }
 
 /// The retained source image decoded again: what a write compares the
@@ -180,7 +182,7 @@ pub(crate) struct RetainedSource {
     /// What the decode read of the design.
     pub(crate) read: DesignRead,
     pub(crate) native: Option<SldprtNative>,
-    comparison: OnceLock<Result<cadmpeg_ir::codec::DecodeResult, SourceReadError>>,
+    comparison: ReadOnce<cadmpeg_ir::codec::DecodeResult>,
 }
 
 impl RetainedSource {
@@ -188,62 +190,29 @@ impl RetainedSource {
         &self,
         ctx: &DecodeContext<'_>,
     ) -> Result<&cadmpeg_ir::codec::DecodeResult, CodecError> {
-        self.comparison
-            .get_or_init(|| {
-                let arena = DecodeArena::new();
-                ctx.with_arena(&arena, |ctx| {
-                    cadmpeg_ir::codec::DecodeResult::from_decoded_without_digests(
-                        ctx,
-                        self.decoded.clone(),
-                        <crate::SldprtCodec as cadmpeg_ir::codec::CodecBackend>::FORMAT,
-                        &cadmpeg_ir::report::strictness::Strictness::default(),
-                    )
-                })
-                .map_err(|failure| match failure {
-                    cadmpeg_ir::codec::DecodeFailure::Codec(error) => error.into(),
-                    other => SourceReadError::Malformed(other.to_string()),
-                })
+        self.comparison.get_or_read(|| {
+            let arena = DecodeArena::new();
+            ctx.with_arena(&arena, |ctx| {
+                admitted(
+                    ctx,
+                    self.decoded.clone(),
+                    <crate::SldprtCodec as cadmpeg_ir::codec::CodecBackend>::FORMAT,
+                )
             })
-            .as_ref()
-            .map_err(|error| error.clone().into())
+        })
     }
 }
 
 pub(crate) struct SourceInput<'a> {
     bytes: &'a [u8],
-    image: OnceCell<Result<RetainedImage<'a>, SourceReadError>>,
-}
-
-#[derive(Clone)]
-pub(crate) enum SourceReadError {
-    Resource(cadmpeg_core::decode::ResourceLimit),
-    Malformed(String),
-}
-
-impl From<CodecError> for SourceReadError {
-    fn from(error: CodecError) -> Self {
-        match error {
-            CodecError::ResourceLimit(limit) => Self::Resource(limit),
-            CodecError::Malformed(message) => Self::Malformed(message),
-            other => Self::Malformed(other.to_string()),
-        }
-    }
-}
-
-impl From<SourceReadError> for CodecError {
-    fn from(error: SourceReadError) -> Self {
-        match error {
-            SourceReadError::Resource(limit) => Self::ResourceLimit(limit),
-            SourceReadError::Malformed(message) => Self::Malformed(message),
-        }
-    }
+    image: ReadOnce<RetainedImage<'a>>,
 }
 
 impl<'a> SourceInput<'a> {
     pub(crate) fn new(bytes: &'a [u8]) -> Self {
         Self {
             bytes,
-            image: OnceCell::new(),
+            image: ReadOnce::default(),
         }
     }
 
@@ -252,20 +221,17 @@ impl<'a> SourceInput<'a> {
     }
 
     pub(crate) fn image(&self, ctx: &DecodeContext<'_>) -> Result<&RetainedImage<'a>, CodecError> {
-        self.image
-            .get_or_init(|| {
-                let root = ctx.open_input(self.bytes, "SLDPRT retained source image")?;
-                let arena = DecodeArena::new();
-                let scan = ctx.with_arena(&arena, |ctx| crate::container::scan(ctx, root))?;
-                Ok(RetainedImage {
-                    scan,
-                    partitions: std::cell::RefCell::default(),
-                    baseline: OnceCell::new(),
-                    properties: crate::metadata::PropertyReads::default(),
-                })
+        self.image.get_or_read(|| {
+            let root = ctx.open_input(self.bytes, "SLDPRT retained source image")?;
+            let arena = DecodeArena::new();
+            let scan = ctx.with_arena(&arena, |ctx| crate::container::scan(ctx, root))?;
+            Ok(RetainedImage {
+                scan,
+                partitions: std::cell::RefCell::default(),
+                baseline: ReadOnce::default(),
+                properties: crate::metadata::PropertyReads::default(),
             })
-            .as_ref()
-            .map_err(|error| error.clone().into())
+        })
     }
 
     pub(crate) fn baseline(
@@ -280,12 +246,12 @@ impl<'a> SourceInput<'a> {
 pub(crate) struct RetainedImage<'a> {
     pub(crate) scan: crate::container::ContainerScan<'a>,
     partitions: std::cell::RefCell<HashMap<PartitionStreams, PartitionRead>>,
-    baseline: OnceCell<Result<RetainedSource, SourceReadError>>,
+    baseline: ReadOnce<RetainedSource>,
     pub(crate) properties: crate::metadata::PropertyReads,
 }
 
 type PartitionStreams = Vec<(cadmpeg_ir::ids::UnknownId, usize)>;
-type PartitionRead = Result<std::rc::Rc<crate::brep::site::Brep>, SourceReadError>;
+type PartitionRead = Result<std::rc::Rc<crate::brep::site::Brep>, ReadFailure>;
 
 impl RetainedImage<'_> {
     pub(crate) fn has_member(&self, id: &str, stream: &str, payload: &[u8]) -> bool {
@@ -335,31 +301,28 @@ impl RetainedImage<'_> {
         ctx: &DecodeContext<'_>,
         token: NativeToken,
     ) -> Result<&RetainedSource, CodecError> {
-        self.baseline
-            .get_or_init(|| {
-                let arena = DecodeArena::new();
-                let (mut decoded, read) = ctx.with_arena(&arena, |ctx| {
-                    crate::decode::decode_retained(ctx, token, self)
-                })?;
-                sort_arenas(&mut decoded.ir);
-                let native = decoded
-                    .ir
-                    .native
-                    .own(token)
-                    .map(|namespace| {
-                        SldprtNative::load_in(ctx, namespace, decoded.ir.tolerances.linear)
-                    })
-                    .transpose()
-                    .map_err(CodecError::from)?;
-                Ok(RetainedSource {
-                    decoded,
-                    read,
-                    native,
-                    comparison: OnceLock::new(),
+        self.baseline.get_or_read(|| {
+            let arena = DecodeArena::new();
+            let (mut decoded, read) = ctx.with_arena(&arena, |ctx| {
+                crate::decode::decode_retained(ctx, token, self)
+            })?;
+            sort_arenas(&mut decoded.ir);
+            let native = decoded
+                .ir
+                .native
+                .own(token)
+                .map(|namespace| {
+                    SldprtNative::load_in(ctx, namespace, decoded.ir.tolerances.linear)
                 })
+                .transpose()
+                .map_err(CodecError::from)?;
+            Ok(RetainedSource {
+                decoded,
+                read,
+                native,
+                comparison: ReadOnce::default(),
             })
-            .as_ref()
-            .map_err(|error| error.clone().into())
+        })
     }
 }
 
@@ -463,7 +426,7 @@ pub(crate) fn write_semantic_with_records(
     fit_feature_input_renames(&mut renames, &mut cut);
     let saved_properties = default_properties::PropertyReads::default();
     let stored = saved_properties.read(retained_records, annotations, source_image, ctx)?;
-    for (id, held) in default_properties::unwritten(&normalized, &stored) {
+    for (id, held) in default_properties::unwritten(&normalized, &stored, histories)? {
         unwritten.record(&id, Unwritten::SavedProperty, held);
     }
     let retained_partition = retained_partition(
@@ -484,7 +447,10 @@ pub(crate) fn write_semantic_with_records(
         crate::writer_patch::patch_partition(
             &normalized,
             annotations,
-            source_image,
+            source_image
+                .zip(source)
+                .map(|(image, source)| Ok::<_, CodecError>((image, source.comparison(ctx)?.ir())))
+                .transpose()?,
             length_scale,
             ctx,
         )?
@@ -861,10 +827,13 @@ pub(crate) fn write_semantic_with_records(
         })
         .transpose()?
         .filter(|_| document_envelope.is_none());
+    let mut lowering = None;
     if synthesized {
         let mut plan = native::plan::Plan::of(ir);
+        let mut stored_bodies = Vec::new();
         match native_skeleton(ir, &plan, written_resolution) {
             Ok(skeleton) => {
+                stored_bodies = skeleton.stored_bodies;
                 sections.extend(skeleton.streams);
                 losses.extend(skeleton.losses);
                 envelope_configuration = None;
@@ -880,6 +849,9 @@ pub(crate) fn write_semantic_with_records(
             stale.configurations.insert(plan.configuration.clone());
         }
         losses.extend(plan.losses(ir));
+        if !ir.design.features.is_empty() {
+            lowering = Some(plan.lowering(ir, stored_bodies)?);
+        }
         marked.extend(stale::mark_sections(
             ctx,
             &mut sections,
@@ -951,13 +923,15 @@ pub(crate) fn write_semantic_with_records(
         unwritten,
         expected,
         losses,
+        lowering,
     })
 }
 
-/// The streams of the native object structure of a generated part and the
-/// losses they state.
+/// The streams of the native object structure of a generated part, the names
+/// of the tree's features that hold a stored body, and the losses they state.
 struct NativeSkeleton {
     streams: Vec<(String, Vec<u8>)>,
+    stored_bodies: Vec<NonBlankString>,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
@@ -1009,7 +983,14 @@ fn native_skeleton(
         })
         .collect::<Vec<_>>();
     let losses = native_skeleton_losses(!features.is_empty(), &origin_relations, extruded);
-    Ok(NativeSkeleton { streams, losses })
+    Ok(NativeSkeleton {
+        streams,
+        stored_bodies: bodies
+            .iter()
+            .filter_map(|body| NonBlankString::new(&body.name))
+            .collect(),
+        losses,
+    })
 }
 
 /// The part name a `sw_name` attribute states: its last path component
@@ -1145,12 +1126,22 @@ fn semantic_coverage(retained_brep: bool) -> ArenaDispositions {
     }
 }
 
-/// What a synthesis does with each arena: its plan names each design record
-/// it does not write.
+/// What a synthesis does with each arena: its plan names each record that it
+/// does not write of the design arenas that the native tree has a form for.
 fn synthesis_coverage() -> ArenaDispositions {
-    use ArenaDisposition::Reported;
+    use ArenaDisposition::{Omitted, Reported};
     ArenaDispositions {
-        design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Reported),
+        design: cadmpeg_ir::codec::write::DesignArenaDispositions {
+            scopes: Reported,
+            containers: Reported,
+            features: Reported,
+            sketches: Reported,
+            sketch_entities: Reported,
+            sketch_constraints: Reported,
+            parameters: Reported,
+            configurations: Reported,
+            ..cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
+        },
         ..semantic_coverage(false)
     }
 }

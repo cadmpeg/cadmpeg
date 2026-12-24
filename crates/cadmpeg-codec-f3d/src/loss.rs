@@ -398,6 +398,9 @@ pub(crate) enum F3dLossCode {
     /// Joint features whose motion record stores another maximum of a rotation
     /// than the joint record. The feature states the range of the joint record.
     AssemblyJointLimitsAssumed,
+    /// Joint offsets stated for aligned frames, where neither the scope nor the
+    /// placed frames state the sense.
+    AssemblyJointOffsetAssumed,
     /// Joint features with a freedom that is driven to a stored value. The
     /// value is a native option and the expression stays in the native record.
     AssemblyJointDriveNative,
@@ -598,6 +601,9 @@ pub(crate) enum F3dLossCode {
     /// direction of the axis is assumed.
     FeatureRevolveAxisSenseAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
+    /// A Mirror's origin plane, not found as an origin of the Mirror's own component,
+    /// is read in the frame of that component.
+    FeatureMirrorOriginPlaneFrameAssumed,
     /// A circular pattern assumes equal spacing and, on a partial turn or a
     /// suppressed full turn with a 130-byte axis record, a separator byte that
     /// does not reverse the direction of travel. It also assumes the order of
@@ -754,7 +760,7 @@ pub(crate) enum F3dLossCode {
     AlignConstructionUnparsed,
     /// A decoded native feature envelope has no interpreted specialized payload.
     FeatureScopePayloadUninterpreted,
-    /// A Fillet set list contradicts the radius group that the indexed-owner path projects.
+    /// A Fillet set names other parameters than the order of the owners gives its edge group.
     FeatureFilletSetConflict,
     /// A Chamfer set list pairs groups and specifications against owner order.
     FeatureChamferSetConflict,
@@ -1986,6 +1992,7 @@ impl F3dLossCode {
             Self::AssemblyJointAngularLimitsNative => "assembly.joint-angular-limits-native",
             Self::AssemblyJointLimitsUnread => "assembly.joint-limits-unread",
             Self::AssemblyJointLimitsAssumed => "assembly.joint-limits-assumed",
+            Self::AssemblyJointOffsetAssumed => "assembly.joint-offset-assumed",
             Self::AssemblyJointDriveNative => "assembly.joint-drive-native",
             Self::AssemblyJointMotionRecordAssumed => "assembly.joint-motion-record-assumed",
             Self::AssemblyOperandPathPairsNative => "assembly.operand-path-pairs-native",
@@ -2114,6 +2121,9 @@ impl F3dLossCode {
                 "feature.pattern-feature-seed-substituted"
             }
             Self::FeatureMirrorPlaneWorkPlaneAssumed => "feature.mirror-plane-work-plane-assumed",
+            Self::FeatureMirrorOriginPlaneFrameAssumed => {
+                "feature.mirror-origin-plane-frame-assumed"
+            }
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
             Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
             Self::FeatureCircularPatternControlsAssumed => {
@@ -3144,6 +3154,7 @@ impl F3dLossCode {
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointLimitsUnread
             | Self::AssemblyJointLimitsAssumed
+            | Self::AssemblyJointOffsetAssumed
             | Self::AssemblyJointDriveNative
             | Self::AssemblyJointMotionRecordAssumed
             | Self::AssemblyJointRestUnprojected
@@ -3219,6 +3230,7 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerUnpaired
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
+            | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -3939,6 +3951,7 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerUnpaired
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
+            | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -4337,6 +4350,7 @@ impl F3dLossCode {
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointLimitsUnread
             | Self::AssemblyJointLimitsAssumed
+            | Self::AssemblyJointOffsetAssumed
             | Self::AssemblyJointDriveNative
             | Self::AssemblyJointMotionRecordAssumed
             | Self::AssemblyJointRestUnprojected
@@ -4545,20 +4559,6 @@ impl F3dLossCode {
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
-    }
-}
-
-pub(crate) fn give_up_error(
-    cause: cadmpeg_ir::unknown::part::Cause,
-    message: impl std::fmt::Display,
-) -> cadmpeg_core::CodecError {
-    match cause {
-        cadmpeg_ir::unknown::part::Cause::Unreadable => {
-            cadmpeg_core::CodecError::malformed(message)
-        }
-        cadmpeg_ir::unknown::part::Cause::Undecoded => {
-            cadmpeg_core::CodecError::NotImplemented(message.to_string())
-        }
     }
 }
 
@@ -4778,6 +4778,7 @@ mod tests {
                 "assembly.joint-angular-limits-native",
                 "assembly.joint-limits-unread",
                 "assembly.joint-limits-assumed",
+                "assembly.joint-offset-assumed",
                 "assembly.joint-drive-native",
                 "assembly.joint-motion-record-assumed",
                 "assembly.operand-path-pairs-native",
@@ -4874,6 +4875,7 @@ mod tests {
                 "feature.revolve-plane-work-plane-assumed",
                 "feature.revolve-axis-sense-assumed",
                 "feature.mirror-plane-work-plane-assumed",
+                "feature.mirror-origin-plane-frame-assumed",
                 "feature.circular-pattern-controls-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
                 "feature.rectangular-pattern-distance-form-assumed",

@@ -239,6 +239,22 @@ pub(super) fn unwritable_content(
          stores a body name only as the name of that colour; each is written unnamed",
         &named,
     ));
+    let hidden = ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| body.visible == Some(false))
+        .map(|body| body.id.as_str().to_owned())
+        .collect::<Vec<_>>();
+    ir.geometry
+        .bodies
+        .iter_mut()
+        .for_each(|body| body.visible = None);
+    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+        "SLDPRT",
+        "stores no display state of a body and shows each of these hidden bodies",
+        hidden,
+    ));
     let mut named = Vec::new();
     for appearance in &mut ir.model.appearances {
         let fields = [

@@ -266,9 +266,12 @@ pub(crate) fn decode(
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
         features::part_copy::resolve_bodies(&design_bodies, &mut ir, &mut body.losses);
         features::state_current_bodies(&mut ir);
-        for part in given_up {
-            body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);
-        }
+        body.losses.extend(GivenUpPart::commit_all(
+            given_up,
+            ctx,
+            &mut ir,
+            &mut fidelity,
+        )?);
         body.losses
             .push(SolidEdgeLossCode::AttributesPending.note("body colours remain undecoded"));
     }
@@ -419,7 +422,7 @@ impl Partitions {
             );
             let Some(records) = PrimaryRecords::read(payload.window())? else {
                 cause = Cause::Undecoded;
-                return Err(CodecError::Malformed(
+                return Err(CodecError::NotImplemented(
                     "unsupported Parasolid partition header".into(),
                 ));
             };
@@ -442,7 +445,7 @@ impl Partitions {
             }
             let stream = u32::try_from(ordinal).map_err(|_| {
                 cause = Cause::Undecoded;
-                CodecError::Malformed("too many partition streams".into())
+                CodecError::NotImplemented("too many partition streams".into())
             })?;
             let (mut candidate, resolutions) = brep::project(
                 ctx,

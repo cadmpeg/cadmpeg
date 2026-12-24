@@ -485,6 +485,29 @@ pub(crate) fn semantic_writer_omits_subds_and_names_them() {
 }
 
 #[test]
+fn a_hidden_body_is_reported_as_written_shown() {
+    let mut ir = cadmpeg_test_support::solids::source_less_cube();
+    let body = ir.geometry.bodies[0].id.as_str().to_owned();
+    let reported = |ir: &cadmpeg_ir::CadIr| {
+        SldprtCodec
+            .plan(EncodeInput::new(ir, None))
+            .and_then(|plan| plan.write_to(&mut Vec::new()))
+            .unwrap()
+            .losses
+            .iter()
+            .any(|loss| {
+                loss.code.local_code() == "value.unwritable"
+                    && loss.message.contains("hidden")
+                    && loss.message.contains(&body)
+            })
+    };
+    ir.geometry.bodies[0].visible = Some(true);
+    assert!(!reported(&ir));
+    ir.geometry.bodies[0].visible = Some(false);
+    assert!(reported(&ir));
+}
+
+#[test]
 fn semantic_writer_omits_bodies_on_cones_compact_records_cannot_hold() {
     let cube = cadmpeg_test_support::solids::source_less_cube();
     let origin = cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0);

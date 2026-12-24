@@ -1862,7 +1862,6 @@ pub(super) fn source_object(
     })
 }
 
-const TYPE126_PARALLEL_THRESHOLD: usize = 64;
 const TYPE126_CHUNK: usize = 32;
 
 fn stage_type126_entry(
@@ -2986,26 +2985,11 @@ pub(crate) fn project_geometry(
                 decoded.insert(entry.sequence);
             }
         };
-    if type126_entries.len() < TYPE126_PARALLEL_THRESHOLD {
-        for entry in type126_entries {
-            commit_type126(
-                entry,
-                stage_type126_entry(entry, &entries, &records, global, ctx)?,
-            );
-        }
-    } else {
-        let chunks: Vec<&[&DirectoryEntry]> = type126_entries.chunks(TYPE126_CHUNK).collect();
-        let results = ctx.map_ordered(&chunks, |ctx, chunk| {
-            chunk
-                .iter()
-                .map(|entry| stage_type126_entry(entry, &entries, &records, global, ctx))
-                .collect::<Result<Vec<_>, CodecError>>()
-        });
-        for (chunk, staged) in chunks.iter().zip(results) {
-            for (entry, staged) in chunk.iter().zip(staged?) {
-                commit_type126(entry, staged);
-            }
-        }
+    let staged = ctx.try_map_chunks(&type126_entries, TYPE126_CHUNK, |ctx, entry| {
+        stage_type126_entry(entry, &entries, &records, global, ctx)
+    })?;
+    for (entry, staged) in type126_entries.iter().zip(staged) {
+        commit_type126(entry, staged);
     }
     // The stanza sequence keeps source order in losses, wire edges, and free
     // vertices. Each projection admits its model entities before creation.

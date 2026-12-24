@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, SphereSurface};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -504,37 +505,13 @@ impl<'a> ModelTables<'a> {
                 }
                 edges_out
             };
-        let per_region: Vec<Vec<(usize, &'a Edge)>> = if regions.len() >= 16 {
-            let worker_count = workers.min(regions.len());
-            let chunk_size = regions.len().div_ceil(worker_count).max(4);
-            let chunks: Vec<_> = regions.chunks(chunk_size).collect();
-            if chunks.len() > 1 {
-                type DirectedEdgeSlot<'e> = std::sync::Mutex<Option<Vec<Vec<(usize, &'e Edge)>>>>;
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let results: Vec<DirectedEdgeSlot<'a>> = (0..chunks.len())
-                    .map(|_| std::sync::Mutex::new(None))
-                    .collect();
-                let run = || loop {
-                    let ci = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(chunk) = chunks.get(ci) else {
-                        break;
-                    };
-                    let out: Vec<_> = chunk.iter().map(collect_region_edges).collect();
-                    if let Ok(mut guard) = results[ci].lock() {
-                        *guard = Some(out);
-                    }
-                };
-                cadmpeg_core::parallelism::join_pool(chunks.len() - 1, &run, run);
-                results
-                    .into_iter()
-                    .flat_map(|cell| cell.into_inner().ok().flatten().into_iter().flatten())
-                    .collect()
-            } else {
-                regions.iter().map(collect_region_edges).collect()
-            }
-        } else {
-            regions.iter().map(collect_region_edges).collect()
-        };
+        let per_region = Schedule::at_once(workers)
+            .when(regions.len() >= 16)
+            .map_chunks(
+                regions,
+                regions.len().div_ceil(workers).max(4),
+                collect_region_edges,
+            );
         let mut seen_edges = vec![false; self.edges.len()];
         let mut seen_uses = FastSet::default();
         let mut jobs = Vec::new();
@@ -630,68 +607,39 @@ impl<'a> ModelTables<'a> {
                 candidates.push((face, periods));
             }
         }
-        let mut shifts = FastMap::default();
-        let eval_face = |ctx: &DecodeContext<'_>,
-                         face: &'a Face,
-                         periods: [Option<f64>; 2]|
-         -> Result<Vec<(&'a str, [f64; 2])>, ResourceLimit> {
-            let mut local = Vec::new();
-            for loop_id in face.loops.stated() {
-                let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
-                    continue;
-                };
-                let Some(ends) = lp
-                    .coedges()
-                    .iter()
-                    .map(|coedge_id| self.coedge_pcurve_ends(ctx, coedge_id.as_str()))
-                    .collect::<Result<Option<Vec<_>>, _>>()?
-                else {
-                    continue;
-                };
-                for (coedge_id, shift) in lp
-                    .coedges()
-                    .iter()
-                    .zip(pcurves::loop_period_shifts(&ends, periods))
-                {
-                    if shift != [0.0, 0.0] {
-                        local.push((coedge_id.as_str(), shift));
-                    }
-                }
-            }
-            Ok(local)
-        };
-        let mut committed = 0usize;
-        if workers >= 2 && candidates.len() >= 2 && context.resource_refusal().is_none() {
-            let forks = context.fork_each(workers, &candidates, |fork_ctx, &(face, periods)| {
-                support_feet
-                    .scope(|| {
-                        cadmpeg_ir::eval::with_section_memo(|| eval_face(fork_ctx, face, periods))
-                    })
-                    .ok()
-            });
-            for forked in forks {
-                if !context.commit_fork(&forked) {
-                    break;
-                }
-                committed += 1;
-                for (coedge_id, shift) in forked.value {
-                    shifts.insert(coedge_id, shift);
-                }
-            }
-        }
-        if committed < candidates.len() {
-            support_feet.scope(|| {
-                cadmpeg_ir::eval::with_section_memo(|| {
-                    for &(face, periods) in &candidates[committed..] {
-                        for (coedge_id, shift) in eval_face(context, face, periods)? {
-                            shifts.insert(coedge_id, shift);
+        let shifts = map_sharing_feet(
+            context,
+            workers,
+            support_feet,
+            &candidates,
+            |ctx, &(face, periods)| {
+                let mut local = Vec::new();
+                for loop_id in face.loops.stated() {
+                    let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
+                        continue;
+                    };
+                    let Some(ends) = lp
+                        .coedges()
+                        .iter()
+                        .map(|coedge_id| self.coedge_pcurve_ends(ctx, coedge_id.as_str()))
+                        .collect::<Result<Option<Vec<_>>, _>>()?
+                    else {
+                        continue;
+                    };
+                    for (coedge_id, shift) in lp
+                        .coedges()
+                        .iter()
+                        .zip(pcurves::loop_period_shifts(&ends, periods))
+                    {
+                        if shift != [0.0, 0.0] {
+                            local.push((coedge_id.as_str(), shift));
                         }
                     }
-                    Ok(())
-                })
-            })?;
-        }
-        Ok(shifts)
+                }
+                Ok(local)
+            },
+        )?;
+        Ok(shifts.into_iter().flatten().collect())
     }
 
     pub(super) fn coedge_pcurve_ends(
@@ -814,37 +762,18 @@ impl<'a> ModelTables<'a> {
                 candidates.push((lp.id.as_str(), lp));
             }
         }
-        let mut rings = FastMap::default();
-        let mut committed = 0usize;
-        if workers >= 2 && candidates.len() >= 2 && context.resource_refusal().is_none() {
-            let forks = context.fork_each(workers, &candidates, |fork_ctx, &(_, lp)| {
-                support_feet
-                    .scope(|| cadmpeg_ir::eval::with_section_memo(|| self.seam_loop(fork_ctx, lp)))
-                    .ok()
-            });
-            for (&(loop_id, _), forked) in candidates.iter().zip(forks) {
-                if !context.commit_fork(&forked) {
-                    break;
-                }
-                committed += 1;
-                if let Some(ring) = forked.value {
-                    rings.insert(loop_id, ring);
-                }
-            }
-        }
-        if committed < candidates.len() {
-            support_feet.scope(|| {
-                cadmpeg_ir::eval::with_section_memo(|| {
-                    for &(loop_id, lp) in &candidates[committed..] {
-                        if let Some(ring) = self.seam_loop(context, lp)? {
-                            rings.insert(loop_id, ring);
-                        }
-                    }
-                    Ok(())
-                })
-            })?;
-        }
-        Ok(rings)
+        let rings = map_sharing_feet(
+            context,
+            workers,
+            support_feet,
+            &candidates,
+            |ctx, &(_, lp)| self.seam_loop(ctx, lp),
+        )?;
+        Ok(candidates
+            .iter()
+            .zip(rings)
+            .filter_map(|(&(loop_id, _), ring)| Some((loop_id, ring?)))
+            .collect())
     }
 
     pub(super) fn collapsed_curveless_coedges_parallel(
@@ -872,41 +801,18 @@ impl<'a> ModelTables<'a> {
                 candidates.push((cur.id.as_str(), cur, edge));
             }
         }
-        let mut collapsed = BTreeSet::new();
-        let mut committed = 0usize;
-        if workers >= 2 && candidates.len() >= 2 && context.resource_refusal().is_none() {
-            let forks = context.fork_each(workers, &candidates, |fork_ctx, &(_, coedge, edge)| {
-                support_feet
-                    .scope(|| {
-                        cadmpeg_ir::eval::with_section_memo(|| {
-                            self.pcurves_collapse_to(fork_ctx, coedge, edge)
-                        })
-                    })
-                    .ok()
-            });
-            for (&(coedge_id, _, _), forked) in candidates.iter().zip(forks) {
-                if !context.commit_fork(&forked) {
-                    break;
-                }
-                committed += 1;
-                if forked.value {
-                    collapsed.insert(coedge_id);
-                }
-            }
-        }
-        if committed < candidates.len() {
-            support_feet.scope(|| {
-                cadmpeg_ir::eval::with_section_memo(|| {
-                    for &(coedge_id, coedge, edge) in &candidates[committed..] {
-                        if self.pcurves_collapse_to(context, coedge, edge)? {
-                            collapsed.insert(coedge_id);
-                        }
-                    }
-                    Ok(())
-                })
-            })?;
-        }
-        Ok(collapsed)
+        let collapse = map_sharing_feet(
+            context,
+            workers,
+            support_feet,
+            &candidates,
+            |ctx, &(_, coedge, edge)| self.pcurves_collapse_to(ctx, coedge, edge),
+        )?;
+        Ok(candidates
+            .iter()
+            .zip(collapse)
+            .filter_map(|(&(coedge_id, _, _), collapses)| collapses.then_some(coedge_id))
+            .collect())
     }
 
     fn seam_loop(
@@ -1160,6 +1066,13 @@ pub(super) trait EmitStore<'a> {
     fn record_edge_split_error(&mut self, error: cadmpeg_core::CodecError);
     fn record_surface_error(&mut self, error: cadmpeg_core::CodecError);
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String);
+    fn region_relation_loss(
+        &mut self,
+        region: &str,
+        identity: String,
+        code: StepLossCode,
+        message: String,
+    );
     fn topology_relation_loss_count(&self) -> usize;
     /// Whether this store cannot finish and the serial writer must redo the work.
     fn needs_serial(&self) -> bool {
@@ -1174,6 +1087,74 @@ struct LoopSegment<'b> {
     end_vertex: &'b str,
 }
 
+/// The results of `run` for `items` in item order, on up to `workers` threads
+/// that share the support projections of `support_feet`.
+pub(super) fn map_sharing_feet<I: Sync, R: Send>(
+    context: &DecodeContext<'_>,
+    workers: usize,
+    support_feet: &std::sync::Arc<cadmpeg_ir::eval::nurbs_projection::SupportFeet>,
+    items: &[I],
+    run: impl Fn(&DecodeContext<'_>, &I) -> Result<R, ResourceLimit> + Sync,
+) -> Result<Vec<R>, ResourceLimit> {
+    context.try_map_ordered_with(Schedule::at_once(workers), items, |context, item| {
+        support_feet.scope(|| cadmpeg_ir::eval::with_section_memo(|| run(context, item)))
+    })
+}
+
+/// The shell records of a region, each with whether it is a `CLOSED_SHELL`.
+#[derive(Default)]
+pub(super) struct WrittenShells {
+    pub(super) outer: Option<(Ref, bool)>,
+    pub(super) voids: Vec<(Ref, bool)>,
+}
+
+/// Emit the outer shell and the voids of a region. The result is incomplete
+/// when the store needs the serial writer.
+pub(super) fn emit_region_shells<'a, S: EmitStore<'a>>(
+    s: &mut S,
+    region: &str,
+    (outer_id, void_ids): (&ShellId, &[ShellId]),
+    closed: bool,
+) -> WrittenShells {
+    let mut written = WrittenShells {
+        outer: emit_shell_with(s, outer_id.as_str(), closed, false),
+        voids: Vec::with_capacity(void_ids.len()),
+    };
+    if s.needs_serial() {
+        return written;
+    }
+    if written.outer.is_none() && !s.tables().is_zero_area_shell(outer_id.as_str()) {
+        s.region_relation_loss(
+            region,
+            format!("region:{region}:outer-shell:{outer_id}"),
+            StepLossCode::RegionNoWritableOuterShell,
+            format!("region {region} has no writable outer shell"),
+        );
+    }
+    // A solid void is the base shell of an `ORIENTED_CLOSED_SHELL` with
+    // orientation false, so its base faces carry the reverse of the CADIR face
+    // use.
+    let void_reversed = closed;
+    for void_id in void_ids {
+        let void = emit_shell_with(s, void_id.as_str(), closed, void_reversed);
+        if s.needs_serial() {
+            return written;
+        }
+        if void.is_none() && !s.tables().is_zero_area_shell(void_id.as_str()) {
+            s.region_relation_loss(
+                region,
+                format!("region:{region}:void-shell:{void_id}"),
+                StepLossCode::RegionOmittedVoidShell,
+                format!(
+                    "region {region} omitted void shell {void_id} because it has no writable faces"
+                ),
+            );
+        }
+        written.voids.extend(void);
+    }
+    written
+}
+
 /// Whether `curve` is one point.
 fn is_point(curve: &Curve) -> bool {
     curve
@@ -1184,7 +1165,7 @@ fn is_point(curve: &Curve) -> bool {
 
 /// Emit one shell over its face uses. Returns the record and whether it is a
 /// `CLOSED_SHELL`.
-pub(super) fn emit_shell_with<'a, S: EmitStore<'a>>(
+fn emit_shell_with<'a, S: EmitStore<'a>>(
     s: &mut S,
     shell_id: &str,
     closed: bool,
@@ -1403,7 +1384,10 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     } else {
         ".T."
     };
-    let encoded_name = face.name.as_deref().map(crate::strings::encode);
+    let encoded_name = face
+        .name
+        .as_deref()
+        .map(cadmpeg_ir::part21::strings::encode);
     let advanced_face = s.emitter().emit_entity("ADVANCED_FACE", |out| {
         out.push('\'');
         if let Some(encoded) = &encoded_name {

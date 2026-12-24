@@ -23,7 +23,6 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::construction_features::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
@@ -1254,7 +1253,8 @@ fn current_position(
 }
 
 /// Give each current state of the document the bodies of the root
-/// definition: the stored bodies are the state at the rollback position.
+/// definition: the stored bodies are the state at the rollback position. The
+/// other bodies of the root scope are unproduced (§5.5 of CADIR).
 pub(crate) fn state_current_bodies(ir: &mut CadIr) {
     let Some(root) = ir
         .model
@@ -1264,30 +1264,31 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
     else {
         return;
     };
+    let definition = root.id.clone();
     let bodies = root.bodies.clone();
-    let embedded = ir
-        .model
-        .product_definitions
+    for current in ir
+        .design
+        .scopes
+        .iter_mut()
+        .flat_map(|scope| &mut scope.current)
+    {
+        current.bodies.clone_from(&bodies);
+    }
+    let scopes = &ir.design.scopes;
+    let Some(index) = scopes
         .iter()
-        .filter(|definition| matches!(definition.storage, Storage::Embedded))
-        .flat_map(|definition| &definition.bodies);
-    let unproduced: Vec<_> = root
-        .instance_bodies
-        .iter()
-        .flat_map(|instance| &instance.bodies)
-        .chain(embedded)
-        .cloned()
-        .collect();
-    for scope in &mut ir.design.scopes {
-        // No listed feature of the assembly produces the body of an embedded
-        // document.
-        if scope.definition == root.id {
-            scope.unproduced.extend(unproduced.iter().cloned());
-        }
-        for current in &mut scope.current {
-            current.bodies.clone_from(&bodies);
+        .position(|scope| scope.definition == definition)
+    else {
+        return;
+    };
+    let mut unproduced = ir.unproduced_bodies(&scopes[index]);
+    if scopes[index].unstated.is_some() {
+        // A feature that the scope leaves out can have made them.
+        for body in &bodies {
+            unproduced.remove(body);
         }
     }
+    ir.design.scopes[index].unproduced = unproduced;
 }
 
 /// Preserve assembly copy definitions independently of the part navigator.

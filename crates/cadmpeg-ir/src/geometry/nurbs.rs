@@ -11,6 +11,8 @@ pub mod bounds;
 pub mod crossings;
 /// Exact cuts, degree elevation and joins on homogeneous poles.
 pub mod homogeneous;
+/// The test that two splines are one curve.
+pub mod sameness;
 /// The splines of the other solved curves.
 pub mod solved;
 /// Surfaces swept by a profile curve.
