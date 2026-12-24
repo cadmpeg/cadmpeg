@@ -764,13 +764,13 @@ fn edge_proxy_reversal_normalizes_endpoints_and_keeps_an_ascending_range() {
         trims: Vec::new(),
         tolerance: crate::brep::BrepTolerance::new(0.0).expect("valid source tolerance"),
     };
-    assert_eq!(edge_param_range(&edge), [3.0, 7.0]);
+    assert_eq!(edge_param_range(&edge, None), [3.0, 7.0]);
     assert_eq!(edge_vertices(&edge, &resolved), [0, 1]);
     let reversed = crate::brep::RawBrepEdge {
         proxy_reversed: true,
         ..edge
     };
-    assert_eq!(edge_param_range(&reversed), [3.0, 7.0]);
+    assert_eq!(edge_param_range(&reversed, None), [3.0, 7.0]);
     assert_eq!(edge_vertices(&reversed, &resolved), [1, 0]);
 }
 

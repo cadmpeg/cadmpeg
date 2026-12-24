@@ -4,13 +4,14 @@
 //! 3DM holds rational NURBS curves and surfaces. A conic curve, an analytic
 //! surface, and the clamped piece of a periodic or partly used NURBS carrier
 //! each have a rational B-spline that equals it, which this module builds.
-//! A conic's rational form is not parameterized by angle: [`ArcAxis`] maps
+//! A conic's rational form is not parameterized by angle: [`RationalArc`] maps
 //! between the analytic parameter and the NURBS one, and a pcurve on an
 //! analytic surface is carried through that map ([`composed_pcurve`]).
 
 use std::cmp::Ordering;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -27,14 +28,10 @@ const REBUILT_PCURVE_TOLERANCE: f64 = 1e-9;
 pub(super) const JOIN_GAP: f64 = 1e-9;
 /// Most arcs one parameter range is split into.
 // resource-cap: MAX_ARCS = N
-const MAX_ARCS: usize = 4096;
+const MAX_ARCS: u32 = 4096;
 
 fn usize_degree(degree: u32) -> Result<usize, String> {
     usize::try_from(degree).map_err(|_| "the degree exceeds the address space".to_owned())
-}
-
-fn index_f64(index: usize) -> Result<f64, String> {
-    cadmpeg_core::convert::f64_from_index(index).ok_or_else(|| "an index exceeds f64".to_owned())
 }
 
 /// A B-spline curve with homogeneous control points `[x w, y w, z w, w]`.
@@ -383,142 +380,31 @@ pub(super) fn exceeds_one_period(width: f64, period: f64) -> bool {
     width > period * (1.0 + DOMAIN_END_SLACK)
 }
 
-/// One trigonometric or hyperbolic axis written as rational quadratic arcs:
-/// the poles of `(cos t, sin t)` (or `(cosh t, sinh t)`) over `[lo, hi]`,
-/// with knots at the parameter values that begin and end each arc.
-#[derive(Clone, Debug)]
-pub(super) struct ArcAxis {
-    lo: f64,
-    hi: f64,
-    spans: usize,
-    half: f64,
-    hyperbolic: bool,
-    pub(super) knots: Vec<f64>,
-    /// `(cos, sin)` or `(cosh, sinh)` lanes of each pole, the middle pole of
-    /// each arc scaled by its inverse weight.
-    pub(super) poles: Vec<[f64; 2]>,
-    pub(super) weights: Vec<f64>,
-}
-
-impl ArcAxis {
-    pub(super) fn new(lo: f64, hi: f64, hyperbolic: bool) -> Result<Self, String> {
-        let width = hi - lo;
-        let widest = if hyperbolic {
-            1.0
-        } else {
-            std::f64::consts::FRAC_PI_2
-        };
-        if !(width > 0.0 && width.is_finite()) {
-            return Err(format!("the parameter range [{lo}, {hi}] is empty"));
-        }
-        if !hyperbolic && exceeds_one_period(width, std::f64::consts::TAU) {
-            return Err(format!(
-                "the angular range [{lo}, {hi}] exceeds one revolution"
-            ));
-        }
-        let spans = cadmpeg_core::convert::truncate_f64_to_usize(
-            (width / widest * (1.0 - DOMAIN_END_SLACK)).ceil().max(1.0),
-        )
-        .filter(|spans| *spans <= MAX_ARCS)
-        .ok_or_else(|| {
-            format!(
-                "the parameter range [{lo}, {hi}] needs more arcs than the writer's limit of \
-                 {MAX_ARCS}"
-            )
-        })?;
-        let half = width / (2.0 * index_f64(spans)?);
-        let (cos, sin) = trig(hyperbolic);
-        let middle_weight = cos(half);
-        let break_at = |index: usize| -> Result<f64, String> {
-            Ok(if index == spans {
-                hi
-            } else {
-                lo + 2.0 * half * index_f64(index)?
-            })
-        };
-        let mut knots = vec![lo; 3];
-        let mut poles = Vec::with_capacity(2 * spans + 1);
-        let mut weights = Vec::with_capacity(2 * spans + 1);
-        for span in 0..spans {
-            let start = break_at(span)?;
-            let middle = start + half;
-            poles.push([cos(start), sin(start)]);
-            weights.push(1.0);
-            poles.push([cos(middle) / middle_weight, sin(middle) / middle_weight]);
-            weights.push(middle_weight);
-            if span + 1 < spans {
-                knots.extend([break_at(span + 1)?; 2]);
-            }
-        }
-        poles.push([cos(hi), sin(hi)]);
-        weights.push(1.0);
-        knots.extend([hi; 3]);
-        Ok(Self {
-            lo,
-            hi,
-            spans,
-            half,
-            hyperbolic,
-            knots,
-            poles,
-            weights,
-        })
+/// The rational arcs of `(cos t, sin t)`, or of `(cosh t, sinh t)` when
+/// `hyperbolic`, over `range`, with knots at the parameter values that begin
+/// and end each arc.
+pub(super) fn conic_arcs(range: [f64; 2], hyperbolic: bool) -> Result<RationalArc, String> {
+    let [lo, hi] = range;
+    let width = hi - lo;
+    if !(width > 0.0 && width.is_finite()) {
+        return Err(format!("the parameter range [{lo}, {hi}] is empty"));
     }
-
-    /// The start of the arc that holds `value`.
-    fn span_start(&self, value: f64) -> f64 {
-        let position = ((value - self.lo) / (2.0 * self.half)).floor().max(0.0);
-        let last = self.spans - 1;
-        let span = cadmpeg_core::convert::truncate_f64_to_usize(position)
-            .filter(|span| *span < last)
-            .unwrap_or(last);
-        // The span index is at most MAX_ARCS, which f64 holds exactly.
-        let index = cadmpeg_core::convert::f64_from_index(span).unwrap_or(0.0);
-        self.lo + 2.0 * self.half * index
+    if !hyperbolic && exceeds_one_period(width, std::f64::consts::TAU) {
+        return Err(format!(
+            "the angular range [{lo}, {hi}] exceeds one revolution"
+        ));
     }
-
-    /// The NURBS parameter at which the arcs reach the analytic parameter
-    /// `value`.
-    pub(super) fn parameter(&self, value: f64) -> f64 {
-        if value <= self.lo {
-            return self.lo;
-        }
-        if value >= self.hi {
-            return self.hi;
-        }
-        let start = self.span_start(value);
-        let offset = value - (start + self.half);
-        let ratio = if self.hyperbolic {
-            (offset / 2.0).portable_tanh() / (self.half / 2.0).portable_tanh()
-        } else {
-            (offset / 2.0).portable_tan() / (self.half / 2.0).portable_tan()
-        };
-        start + self.half * (ratio + 1.0)
-    }
-
-    /// The analytic parameter the arcs reach at the NURBS parameter `value`.
-    #[cfg(test)]
-    pub(super) fn analytic(&self, value: f64) -> f64 {
-        let start = self.span_start(value);
-        let ratio = (value - start) / self.half - 1.0;
-        let offset = if self.hyperbolic {
-            2.0 * (ratio * (self.half / 2.0).portable_tanh()).portable_atanh()
-        } else {
-            2.0 * (ratio * (self.half / 2.0).portable_tan()).portable_atan()
-        };
-        start + self.half + offset
-    }
-}
-
-/// A real function: `cos`, `sin`, `cosh`, or `sinh`.
-type Real = fn(f64) -> f64;
-
-fn trig(hyperbolic: bool) -> (Real, Real) {
-    if hyperbolic {
-        (f64::portable_cosh, f64::portable_sinh)
+    let arcs = if hyperbolic {
+        RationalArc::hyperbolic(range, range)
     } else {
-        (f64::portable_cos, f64::portable_sin)
-    }
+        RationalArc::circular(range, range)
+    };
+    arcs.filter(|arcs| arcs.spans() <= MAX_ARCS).ok_or_else(|| {
+        format!(
+            "the parameter range [{lo}, {hi}] needs more arcs than the writer's limit of \
+             {MAX_ARCS}"
+        )
+    })
 }
 
 /// The rational NURBS curve that equals `center + x cos t + y sin t`, or
@@ -529,22 +415,10 @@ pub(super) fn trigonometric_curve(
     y: Vector3,
     hyperbolic: bool,
     range: [f64; 2],
-) -> Result<(NurbsCurve, ArcAxis), String> {
-    let axis = ArcAxis::new(range[0], range[1], hyperbolic)?;
-    let points = axis
-        .poles
-        .iter()
-        .map(|[c, s]| center + x.scale(*c) + y.scale(*s))
-        .collect::<Vec<_>>();
-    let curve = NurbsCurve::from_lanes(
-        2,
-        axis.knots.clone(),
-        points,
-        Some(axis.weights.clone()),
-        false,
-    )
-    .map_err(|error| error.to_string())?;
-    Ok((curve, axis))
+) -> Result<NurbsCurve, String> {
+    conic_arcs(range, hyperbolic)?
+        .curve(center, x, y)
+        .map_err(|error| error.to_string())
 }
 
 /// The quadratic NURBS curve that equals `vertex + x t² + y t` over
@@ -578,17 +452,20 @@ pub(super) fn segment_curve(
 }
 
 /// How an analytic surface parameter maps onto its NURBS parameter.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(super) enum ParameterMap {
     Identity,
-    Arc(ArcAxis),
+    Arc(RationalArc),
 }
 
 impl ParameterMap {
     pub(super) fn apply(&self, value: f64) -> f64 {
         match self {
             Self::Identity => value,
-            Self::Arc(axis) => axis.parameter(value),
+            Self::Arc(arcs) => {
+                let [lo, hi] = arcs.range();
+                arcs.parameter(value.clamp(lo, hi))
+            }
         }
     }
 }
@@ -606,13 +483,13 @@ struct Direction {
 
 impl Direction {
     fn arc(range: [f64; 2]) -> Result<Self, String> {
-        let axis = ArcAxis::new(range[0], range[1], false)?;
+        let arcs = conic_arcs(range, false)?;
         Ok(Self {
             degree: 2,
-            knots: axis.knots.clone(),
-            lanes: axis.poles.clone(),
-            weights: axis.weights.clone(),
-            map: ParameterMap::Arc(axis),
+            knots: arcs.knots(),
+            lanes: arcs.poles().map(|pole| [pole.x, pole.y]).collect(),
+            weights: arcs.poles().map(|pole| pole.weight.get()).collect(),
+            map: ParameterMap::Arc(arcs),
         })
     }
 
@@ -899,8 +776,7 @@ pub(super) fn pcurve_spline(
             let center = Point2::new(0.5 * (at_zero.u + at_half.u), 0.5 * (at_zero.v + at_half.v));
             let x = Point2::new(at_zero.u - center.u, at_zero.v - center.v);
             let y = Point2::new(at_quarter.u - center.u, at_quarter.v - center.v);
-            let (curve, _) =
-                trigonometric_curve(lift(center), vector(x), vector(y), false, forward)?;
+            let curve = trigonometric_curve(lift(center), vector(x), vector(y), false, forward)?;
             Spline::from_curve(&curve)?
         }
         PcurveGeometry::Parabola(_) => {
@@ -936,8 +812,7 @@ pub(super) fn pcurve_spline(
                 0.5 * (after.u - before.u) / sinh,
                 0.5 * (after.v - before.v) / sinh,
             );
-            let (curve, _) =
-                trigonometric_curve(lift(center), vector(x), vector(y), true, forward)?;
+            let curve = trigonometric_curve(lift(center), vector(x), vector(y), true, forward)?;
             Spline::from_curve(&curve)?
         }
         _ => return Err("the pcurve kind has no rational form the writer builds".into()),

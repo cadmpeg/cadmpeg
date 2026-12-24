@@ -54,6 +54,9 @@ pub fn curve_endpoints_coincident(endpoints: [Point3; 2], tolerance: f64) -> boo
 /// Resource policies for geometry evaluation.
 pub mod admission;
 
+/// Parameter-space curves on spline surfaces that are built from arcs.
+pub mod arc_chart;
+
 /// Evaluation under the caller decode resource limits.
 pub mod decode;
 

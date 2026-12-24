@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface};
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -56,6 +57,13 @@ pub(super) enum Carrier<'a> {
     CachedTensor(&'a NurbsSurface),
     OwnedTensor(Box<NurbsSurface>),
     Extrusion(Box<NurbsSurface>),
+    /// A profile about an axis. `turn` states the angle over the native V.
+    Revolution {
+        surface: Box<NurbsSurface>,
+        turn: RationalArc,
+        /// Whether the profile is a fit.
+        fitted: bool,
+    },
     OffsetTensor(&'a NurbsSurface, [[f64; 2]; 2], f64),
     Ruled(Ruled),
 }
@@ -172,7 +180,9 @@ impl Carrier<'_> {
             Self::OffsetTensor(_, bounds, _) => Some(*bounds),
             Self::Ruled(ruled) => Some(ruled.bounds),
             Self::Tensor(surface) | Self::CachedTensor(surface) => tensor_bounds(surface),
-            Self::OwnedTensor(surface) | Self::Extrusion(surface) => tensor_bounds(surface),
+            Self::OwnedTensor(surface)
+            | Self::Extrusion(surface)
+            | Self::Revolution { surface, .. } => tensor_bounds(surface),
         }
     }
 
@@ -210,6 +220,7 @@ impl Carrier<'_> {
             | Self::OwnedTensor(_)
             | Self::OffsetTensor(..)
             | Self::Extrusion(_)
+            | Self::Revolution { .. }
             | Self::Ruled(_) => [1.0, 1.0],
         }
     }
@@ -226,7 +237,9 @@ impl Carrier<'_> {
             }),
             Self::OffsetTensor(..) => Some(SheetSurfaceFit::Offset),
             Self::Ruled(..) => Some(SheetSurfaceFit::Ruled),
-            Self::Extrusion(..) => Some(SheetSurfaceFit::Extrusion),
+            Self::Extrusion(..) | Self::Revolution { fitted: true, .. } => {
+                Some(SheetSurfaceFit::Extrusion)
+            }
             _ => None,
         }
     }
@@ -234,7 +247,10 @@ impl Carrier<'_> {
     pub(super) fn roster_sense_inferred(&self) -> bool {
         matches!(
             self,
-            Self::OffsetTensor(..) | Self::Ruled(_) | Self::Extrusion(_)
+            Self::OffsetTensor(..)
+                | Self::Ruled(_)
+                | Self::Extrusion(_)
+                | Self::Revolution { fitted: true, .. }
         )
     }
 
@@ -256,6 +272,9 @@ impl Carrier<'_> {
                 std::f64::consts::FRAC_PI_2 - u / sphere.radius
             };
             return [az, lat];
+        }
+        if let Self::Revolution { turn, .. } = self {
+            return [u, turn.parameter_from_even(v)];
         }
         let [su, sv] = self.scale();
         let u = if self.reversed() { -u } else { u };
@@ -289,7 +308,9 @@ impl Carrier<'_> {
             Self::OffsetTensor(surface, _, distance) => {
                 surface_fit::offset_point(surface, *distance, u, v)
             }
-            Self::OwnedTensor(surface) | Self::Extrusion(surface) => {
+            Self::OwnedTensor(surface)
+            | Self::Extrusion(surface)
+            | Self::Revolution { surface, .. } => {
                 eval::decode::nurbs_surface_point(admission, surface, u, v)
                     .ok()
                     .map(FinitePoint3::get)
@@ -399,7 +420,9 @@ impl Carrier<'_> {
                 surface_fit::offset(surface, *distance, limits)?,
             )),
             Self::Ruled(ruled) => Some(SolvedSurfaceGeometry::Nurbs(ruled.fit(limits)?)),
-            Self::OwnedTensor(surface) | Self::Extrusion(surface) => {
+            Self::OwnedTensor(surface)
+            | Self::Extrusion(surface)
+            | Self::Revolution { surface, .. } => {
                 Some(SolvedSurfaceGeometry::Nurbs((**surface).clone()))
             }
         }

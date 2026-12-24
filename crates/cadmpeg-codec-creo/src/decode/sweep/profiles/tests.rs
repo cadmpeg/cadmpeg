@@ -353,7 +353,6 @@ fn circular_pcurve_quarter_circle_spans_quarter_turn() {
         &"quarter circle",
         &mut crate::lane_refusal::LaneRefusals::new(),
     )
-    .expect("compute the circular pcurve")
     .expect("quarter-circle geometry");
     assert_eq!(
         cadmpeg_ir::eval::decode::pcurve_uv(
@@ -396,7 +395,6 @@ fn extrusion_cap_pcurve_wraps_an_arc_stored_beyond_one_turn() {
             &"wrapped arc cap",
             &mut crate::lane_refusal::LaneRefusals::new(),
         )
-        .expect("compute the extrusion cap pcurve")
         .expect("quarter-turn cap geometry");
         // One quarter turn: the curve midpoint is the angular midpoint.
         for (parameter, expected) in [
@@ -431,8 +429,7 @@ fn overflowing_circular_pcurve_records_refusal_text() {
         std::f64::consts::TAU,
         &"extrusion feature 11 cap",
         &mut refusal,
-    )
-    .expect("build the circular pcurve");
+    );
     assert!(absent.is_none());
     assert_eq!(
         refusal.take_records(),
@@ -452,8 +449,7 @@ fn two_refused_circular_pcurves_state_two_records_each_naming_its_instance() {
         std::f64::consts::TAU,
         &"extrusion feature 11 cap",
         &mut refusal,
-    )
-    .expect("compute the circular pcurve");
+    );
     let second = super::circular_pcurve(
         [f64::MAX, f64::MAX],
         f64::MAX,
@@ -461,8 +457,7 @@ fn two_refused_circular_pcurves_state_two_records_each_naming_its_instance() {
         std::f64::consts::TAU,
         &"extrusion feature 12 cap",
         &mut refusal,
-    )
-    .expect("compute the circular pcurve");
+    );
     assert!(first.is_none(), "the refused arc states no pcurve");
     assert!(second.is_none(), "the refused arc states no pcurve");
     let records = refusal.take_records();
@@ -494,8 +489,7 @@ fn circular_pcurve_skips_unbounded_span_before_allocation() {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("root");
         let mut refusal = crate::lane_refusal::LaneRefusals::new();
         let pcurve =
-            super::circular_pcurve([0.0, 0.0], 1.0, start, end, &"oversized arc", &mut refusal)
-                .expect("the segment ceiling skips the arc before allocation");
+            super::circular_pcurve([0.0, 0.0], 1.0, start, end, &"oversized arc", &mut refusal);
         assert!(pcurve.is_none());
         assert!(ctx.resource_refusal().is_none());
         let records = refusal.take_records();

@@ -28,7 +28,7 @@ use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::owned_patch::surface_fit;
-use super::standard_carriers::{extrude_nurbs_curve, rolling_ball_form};
+use super::standard_carriers::rolling_ball_form;
 use crate::edge_sections::first_by_id;
 use crate::edge_sections::support::Support;
 use crate::families::a5a8::records::EPS_OWNED_ROLLING_BALL_RADIUS;
@@ -402,7 +402,7 @@ fn caches(
                 };
                 let cache = UnitVector3::new(extrusion.direction().get()).and_then(|direction| {
                     let window = sweep_window(directrix, direction, points)?;
-                    extrude_nurbs_curve(directrix, direction, window)
+                    NurbsSurface::extruded(directrix, *direction.as_raw(), window).ok()
                 });
                 (cache, true)
             }

@@ -5,6 +5,7 @@ use super::composite::{
     bounded_nurbs_for_curve, bounded_parameter_range_for_curve, curve_carrier_id,
     curve_carrier_sequence, CompositeIndex,
 };
+use super::curve_conversion::turn_arc;
 use super::geometry::{
     declared_unit_vector, entry_transform, source_object, unit_vector, DeclaredInterval,
     ProjectionOutcome,
@@ -21,6 +22,7 @@ use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::bezier::{
     boundaries_within_resolution, positive_controls, HomogeneousBezierSpan,
 };
@@ -1101,49 +1103,11 @@ pub(crate) fn surface_boundary_is_closed(
     homogeneous_curve_boundary_matches(&first, &second, varying_range, resolution, ctx)
 }
 
-fn rotate(vector: Vector3, axis: Vector3, angle: f64) -> Vector3 {
-    let cosine = angle.cos();
-    let sine = angle.sin();
-    let parallel = axis.scale(axis.dot(vector));
-    let perpendicular = vector - parallel;
-    let tangent = axis.cross(perpendicular);
-    parallel + perpendicular.scale(cosine) + tangent.scale(sine)
-}
-
-struct AngularBasis {
-    knots: Vec<f64>,
-    controls: Vec<(f64, f64)>,
-}
-
-fn angular_basis(start: f64, end: f64) -> Option<AngularBasis> {
-    let sweep = end - start;
-    if !sweep.is_finite()
-        || sweep <= 0.0
-        || sweep > std::f64::consts::TAU + super::curve_conversion::ANGULAR_TOLERANCE
-    {
-        return None;
-    }
-    let sweep = sweep.min(std::f64::consts::TAU);
-    let end = start + sweep;
-    let segment_count = super::curve_conversion::quarter_turn_spans(sweep)?;
-    let segment_count_real = cadmpeg_core::convert::f64_from_index(segment_count)?;
-    let segment_angle = sweep / segment_count_real;
-    let mut knots = vec![start; 3];
-    let mut controls = Vec::new();
-    controls.push((start, 1.0));
-    for segment in 0..segment_count {
-        let segment_real = cadmpeg_core::convert::f64_from_index(segment)?;
-        let segment_start = start + segment_real * segment_angle;
-        let midpoint = segment_start + segment_angle / 2.0;
-        let segment_end = segment_start + segment_angle;
-        controls.push((midpoint, (segment_angle / 2.0).cos()));
-        controls.push((segment_end, 1.0));
-        if segment + 1 < segment_count {
-            knots.extend([segment_end; 2]);
-        }
-    }
-    knots.extend([end; 3]);
-    Some(AngularBasis { knots, controls })
+/// The turn of a surface of revolution, on knots that are angles. A sweep that
+/// rounds past one turn is one turn.
+fn revolution_turn([start, end]: [f64; 2]) -> Option<RationalArc> {
+    turn_arc([start, end])?;
+    turn_arc([start, end.min(start + std::f64::consts::TAU)])
 }
 
 fn offset_indicator_parameters(bounds: Option<cadmpeg_ir::geometry::RecordBounds>) -> [f64; 2] {
@@ -2460,8 +2424,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let pole_count = placed_directrix.pole_count();
-        let Ok(_) = u32::try_from(pole_count) else {
+        let Ok(_) = u32::try_from(placed_directrix.pole_count()) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2469,51 +2432,6 @@ pub(super) fn project(
                 format_args!("directrix pole count exceeds u32"),
             );
             continue;
-        };
-        let mut pole_rows = Vec::new();
-        let mut finite_poles = true;
-        for index in 0..pole_count {
-            let point = placed_directrix
-                .pole_rows()
-                .point_at(index)
-                .ok_or_else(|| CodecError::malformed("tabulated directrix pole is missing"))?;
-            let mut row = Vec::new();
-            let Some(translated) = FinitePoint3::new(point.get().translated(direction.get(), 1.0))
-            else {
-                finite_poles = false;
-                break;
-            };
-            row.extend([point, translated]);
-            pole_rows.push(row);
-        }
-        if !finite_poles {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!(
-                    "tabulated-cylinder carrier cardinalities are inconsistent: {}",
-                    NurbsError::Structure("control_points contains a non-finite point".into())
-                ),
-            );
-            continue;
-        }
-        let weights = if placed_directrix.pole_rows().weight_at(0).is_some() {
-            let mut rows = Vec::new();
-            for index in 0..pole_count {
-                let weight = placed_directrix
-                    .pole_rows()
-                    .weight_at(index)
-                    .and_then(NonZeroReal::new)
-                    .ok_or_else(|| {
-                        CodecError::malformed("tabulated directrix weight is missing")
-                    })?;
-                let row = vec![weight, weight];
-                rows.push(row);
-            }
-            Some(rows)
-        } else {
-            None
         };
         let procedural_directrix = if entry.transform == 0 {
             directrix_id
@@ -2526,21 +2444,7 @@ pub(super) fn project(
             placed_id
         };
         let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
-        let u_knots = placed_directrix.knots().to_vec();
-        let v_knots = vec![0.0, 0.0, 1.0, 1.0];
-        let paired = pair_admitted_surface_poles(pole_rows, weights);
-        let construction = paired.and_then(|poles| {
-            NurbsSurface::new(
-                NurbsSurfaceAxis::new(
-                    placed_directrix.degree(),
-                    u_knots,
-                    placed_directrix.periodic(),
-                ),
-                NurbsSurfaceAxis::new(1, v_knots, false),
-                poles,
-                false,
-            )
-        });
+        let construction = NurbsSurface::extruded(&placed_directrix, direction.get(), [0.0, 1.0]);
         let surface = match construction {
             Ok(nurbs) => nurbs,
             Err(error) => {
@@ -2661,11 +2565,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(AngularBasis {
-            knots: v_knots,
-            controls: angular_controls,
-        }) = angular_basis(start_angle, end_angle)
-        else {
+        let Some(turn) = revolution_turn([start_angle, end_angle]) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2901,16 +2801,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Ok(_) = u32::try_from(angular_controls.len()) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!("angular pole count exceeds u32"),
-            );
-            continue;
-        };
-        if revolution_pole_count_exceeds_limit(generatrix_count, angular_controls.len()) {
+        if revolution_pole_count_exceeds_limit(generatrix_count, turn.poles().count()) {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2919,58 +2810,24 @@ pub(super) fn project(
             );
             continue;
         }
-        let mut control_points = Vec::new();
-        let mut weights = Vec::new();
-        for u_index in 0..generatrix_count {
-            let point = generatrix
-                .pole_rows()
-                .point_at(u_index)
-                .ok_or_else(|| CodecError::malformed("generatrix pole is missing"))?;
-            let delta = point.vector_from(axis_origin);
-            let axis_point = axis_origin.translated(axis_direction, delta.dot(axis_direction));
-            let radial = point.vector_from(axis_point);
-            let u_weight = generatrix.pole_rows().weight_at(u_index).unwrap_or(1.0);
-            for (angle, angular_weight) in &angular_controls {
-                let rotated = rotate(radial, axis_direction, *angle);
-                let radial_control = rotated.scale(1.0 / angular_weight);
-                control_points.push(
-                    transform
-                        .apply_point(axis_point.translated(radial_control, 1.0))
-                        .ok_or_else(|| {
-                            CodecError::malformed("placement produces a non-finite revolution pole")
-                        })?,
-                );
-                weights.push(u_weight * angular_weight);
-            }
-        }
-        let u_knots = generatrix.knots().to_vec();
-        let mut pole_rows = Vec::new();
-        for points in control_points.chunks(angular_controls.len()) {
-            let row = points.to_vec();
-            pole_rows.push(row);
-        }
-        let mut weight_rows = Vec::new();
-        for weights in weights.chunks(angular_controls.len()) {
-            let row = weights.to_vec();
-            weight_rows.push(row);
-        }
         let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
-        let paired = pair_admitted_surface_poles(pole_rows, Some(weight_rows));
-        let construction = paired.and_then(|poles| {
-            NurbsSurface::new(
-                NurbsSurfaceAxis::new(generatrix.degree(), u_knots, generatrix.periodic()),
-                NurbsSurfaceAxis::new(
-                    2,
-                    v_knots,
-                    super::curve_conversion::angularly_equal(
-                        end_angle - start_angle,
-                        std::f64::consts::TAU,
-                    ),
-                ),
-                poles,
-                false,
-            )
-        });
+        let mut construction = NurbsSurface::revolved(
+            &generatrix,
+            axis_origin,
+            admitted_axis.1,
+            turn,
+            super::curve_conversion::angularly_equal(
+                end_angle - start_angle,
+                std::f64::consts::TAU,
+            ),
+        );
+        if let (Ok(surface), true) = (&mut construction, entry.transform != 0) {
+            surface.try_map_control_points(|_, point| {
+                transform.apply_point(point.get()).ok_or_else(|| {
+                    CodecError::malformed("placement produces a non-finite revolution pole")
+                })
+            })?;
+        }
         let surface = match construction {
             Ok(nurbs) => nurbs,
             Err(error) => {

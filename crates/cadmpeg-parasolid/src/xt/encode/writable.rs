@@ -53,6 +53,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit};
+use cadmpeg_ir::codec::write::solved_form_pcurves::with_redrawn_pcurves;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -211,7 +212,8 @@ pub struct WritableModel<'a> {
 /// Returns [`ResourceLimit`] when an edge-interval evaluation refuses to
 /// continue.
 pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
-    let (ir, degenerate_edge_curves) = without_degenerate_edge_curves(Cow::Borrowed(ir));
+    let ir = with_redrawn_pcurves(EvaluationAdmission::Standard, Cow::Borrowed(ir))?;
+    let (ir, degenerate_edge_curves) = without_degenerate_edge_curves(ir);
     let (ir, mut reduced, dropped_edge_intervals) = reduced_model_of(ir)?;
     let rewrite = without_opaque_carriers(ir);
     let (ir, opaque, derived) = (rewrite.ir, rewrite.omission, rewrite.derived);

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native record writers for surfaces, curves, and pcurves.
 
-use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
-
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{
     PcurveGeometry, PcurveInlineForm, PcurveNurbs, PcurveNurbsPoles,
@@ -4742,7 +4741,7 @@ fn native_increasing_interval_curve(
 /// Quarter-turn spans one generated conic NURBS may carry. Each span adds two
 /// control points, so this bounds the generated curve before it is built.
 // resource-cap: MAX_GENERATED_CONIC_SPANS = N
-const MAX_GENERATED_CONIC_SPANS: usize = 1 << 16;
+const MAX_GENERATED_CONIC_SPANS: u32 = 1 << 16;
 
 fn native_conic_interval_curve(
     center: Point3,
@@ -4764,60 +4763,18 @@ fn native_conic_interval_curve(
         ));
     }
     let minor_direction = minor_direction.scale(1.0 / minor_norm);
-    // `native_interval_curve`, the only caller, refuses a range that is not
-    // finite and ordered before it reaches either conic arm, so `delta` is
-    // positive and the quarter-turn count is at least one span. No floor
-    // stands here.
-    let delta = parameter_range[1] - parameter_range[0];
-    let span_count = (delta / std::f64::consts::FRAC_PI_2).ceil();
-    let too_large = || {
-        CodecError::NotImplemented(
-            "source-less F3D conic interval exceeds addressable NURBS cardinality".into(),
+    RationalArc::circular(parameter_range, parameter_range)
+        .filter(|arc| arc.spans() <= MAX_GENERATED_CONIC_SPANS)
+        .ok_or_else(|| {
+            CodecError::NotImplemented(
+                "source-less F3D conic interval exceeds addressable NURBS cardinality".into(),
+            )
+        })?
+        .curve(
+            center,
+            major_direction.scale(major_radius),
+            minor_direction.scale(minor_radius),
         )
-    };
-    let spans = truncate_f64_to_usize(span_count)
-        .filter(|spans| *spans <= MAX_GENERATED_CONIC_SPANS)
-        .ok_or_else(too_large)?;
-    let step = delta / f64_from_index(spans).ok_or_else(too_large)?;
-
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
-    let mut knots = Vec::new();
-    let point = |angle: f64, scale: f64| {
-        let major_scale = major_radius * angle.cos() * scale;
-        let minor_scale = minor_radius * angle.sin() * scale;
-        Point3::new(
-            center.x + major_direction.x * major_scale + minor_direction.x * minor_scale,
-            center.y + major_direction.y * major_scale + minor_direction.y * minor_scale,
-            center.z + major_direction.z * major_scale + minor_direction.z * minor_scale,
-        )
-    };
-    for span in 0..spans {
-        let start = parameter_range[0] + step * f64_from_index(span).ok_or_else(too_large)?;
-        let end = start + step;
-        let middle = (start + end) * 0.5;
-        let weight = (step * 0.5).cos();
-        if !weight.is_finite() || weight <= 0.0 {
-            return Err(CodecError::NotImplemented(
-                "source-less F3D conic interval has an invalid rational span".into(),
-            ));
-        }
-        if span == 0 {
-            control_points.push(point(start, 1.0));
-            weights.push(1.0);
-            knots.extend([start, start, start]);
-        } else {
-            knots.extend([start, start]);
-        }
-        control_points.push(point(middle, 1.0 / weight));
-        weights.push(weight);
-        control_points.push(point(end, 1.0));
-        weights.push(1.0);
-        if span + 1 == spans {
-            knots.extend([end, end, end]);
-        }
-    }
-    NurbsCurve::from_lanes(2, knots, control_points, Some(weights), false)
         .map_err(|error| CodecError::NotImplemented(error.to_string()))
 }
 

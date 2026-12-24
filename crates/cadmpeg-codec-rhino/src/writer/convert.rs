@@ -116,7 +116,6 @@ pub(super) fn curve_nurbs(
                 false,
                 range,
             )
-            .map(|(curve, _)| curve)
         }
         SolvedCurveGeometry::Ellipse(ellipse) => {
             let (r, s) = frame_vectors(ellipse.frame());
@@ -127,7 +126,6 @@ pub(super) fn curve_nurbs(
                 false,
                 range,
             )
-            .map(|(curve, _)| curve)
         }
         SolvedCurveGeometry::Hyperbola(hyperbola) => {
             let (r, s) = frame_vectors(hyperbola.frame());
@@ -138,7 +136,6 @@ pub(super) fn curve_nurbs(
                 true,
                 range,
             )
-            .map(|(curve, _)| curve)
         }
         SolvedCurveGeometry::Parabola(parabola) => {
             let (r, s) = frame_vectors(parabola.frame());
