@@ -581,6 +581,7 @@ fn type_scalars_from_archive(
     exact.insert_mesh_sources(&lane.id, std::mem::take(&mut walk.mesh_sources));
     exact.insert_mirrors(&lane.id, std::mem::take(&mut walk.mirrors));
     exact.insert_combine_words(&lane.id, std::mem::take(&mut walk.combine_words));
+    exact.insert_lines(&lane.id, std::mem::take(&mut walk.lines));
     exact.insert_edge_refs(&lane.id, std::mem::take(&mut walk.edge_refs));
     exact.insert_end_specs(&lane.id, std::mem::take(&mut walk.end_specs));
     exact.insert_starts(&lane.id, std::mem::take(&mut walk.starts));

@@ -326,6 +326,11 @@ impl DesignConstructionOperandGroup {
             .any(|member| member.value == record_index)
     }
 
+    /// Whether `record` is the one member of the group.
+    pub(crate) fn holds_only(&self, record: u32) -> bool {
+        matches!(self.members.as_slice(), [member] if member.value == record)
+    }
+
     /// Checked replacement of the operand-reference run.
     pub(crate) fn try_set_members(&mut self, members: Vec<Located<u32>>) -> Result<(), String> {
         Self::check_members(&members)?;

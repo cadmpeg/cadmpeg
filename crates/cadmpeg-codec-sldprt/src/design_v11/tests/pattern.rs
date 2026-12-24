@@ -30,11 +30,11 @@ use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputSurfaceSelection;
 use crate::resolved_features::axes::TypedRun;
 use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
-use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 
 mod axis_reference;
 mod direction_reference;
+mod sketch_lines;
 
 /// An operand of a pattern that names a seed.
 #[derive(Clone, Copy, PartialEq)]
@@ -72,6 +72,8 @@ struct Stored<'a> {
     reverse: Option<[bool; 2]>,
     /// What the plane reference of a body mirror names.
     mirror: Option<WalkedEntity>,
+    /// The sketch lines that its references hold.
+    lines: Vec<[f64; 7]>,
 }
 
 /// The pattern of a part whose sketch `Sketch1` precedes it, with the
@@ -155,7 +157,7 @@ fn pattern(
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.patterns = &walked;
-    let mut exact = ExactProfiles::default();
+    let mut exact = sketch_lines::exact(&native.feature_input_lanes[0], &stored.lines);
     let mirrors = stored.mirror.iter().map(|plane| WalkedMirror {
         name: "Pattern1".into(),
         plane: plane.clone(),
