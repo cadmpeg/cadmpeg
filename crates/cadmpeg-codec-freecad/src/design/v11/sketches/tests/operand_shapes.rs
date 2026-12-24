@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Constraints whose operands do not have the shapes of a typed relation.
 
-use cadmpeg_ir::design::ops::sketch::SketchRelation;
+use cadmpeg_ir::design::ops::sketch::{
+    Contact, DefiningRole, EntityDefinition, Operand, PlanarCurve, SketchRelation,
+};
 
 use super::{charges, decode, relations, with_constraint};
 
@@ -83,5 +85,84 @@ fn a_constraint_on_curves_its_typed_relation_does_not_hold_stays_native() {
         };
         assert_eq!(held.as_str(), kind);
         assert_eq!(!values.is_empty(), valued, "{constraint}");
+    }
+}
+
+const PARABOLA: &str = r#"<Geometry type="Part::GeomParabola"><Parabola CenterX="3" CenterY="4" AngleXU="0" Focal="2"/><Construction value="0"/></Geometry>"#;
+
+/// The center position of a parabola is its vertex, where a line can touch it.
+#[test]
+fn a_tangency_at_the_vertex_of_a_parabola_states_the_vertex() {
+    for constraint in [
+        r#"<Constrain Name="" Type="5" First="0" FirstPos="0" Second="3" SecondPos="3"/>"#,
+        r#"<Constrain Name="" Type="5" First="3" FirstPos="3" Second="0" SecondPos="0"/>"#,
+    ] {
+        let document = with_constraint(&[PARABOLA], constraint);
+        assert!(
+            !charges(
+                &document,
+                crate::loss::FreecadLossCode::DesignSketchRelationNative,
+                "fcstd:design:sketch-constraint#Sketch:8 "
+            ),
+            "{constraint}"
+        );
+        let ir = decode(&document);
+        let SketchRelation::Tangent {
+            a: Operand::Entity(a),
+            b: Operand::Entity(b),
+            contact: Some(Contact::Via(vertex)),
+        } = relations(&ir)
+            .into_iter()
+            .next_back()
+            .expect("the added constraint")
+        else {
+            panic!("{constraint}")
+        };
+        assert_ne!(a, b);
+        let point = ir
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| entity.id == *vertex)
+            .expect("the vertex");
+        let EntityDefinition::Free(PlanarCurve::Point(place)) = &point.definition else {
+            panic!("{point:?}")
+        };
+        assert_eq!((place.get().u, place.get().v), (3.0, 4.0));
+        assert!(
+            point.roles.iter().any(|held| matches!(
+                &held.role,
+                DefiningRole::Native(role) if role.as_str() == "fcstd:parabola_vertex"
+            )),
+            "{point:?}"
+        );
+    }
+}
+
+/// A vertex does not bound its curve, so it is no end that two curves share.
+#[test]
+fn a_tangency_of_a_vertex_and_a_second_point_stays_native() {
+    for constraint in [
+        r#"<Constrain Name="" Type="5" First="0" FirstPos="1" Second="3" SecondPos="3"/>"#,
+        r#"<Constrain Name="" Type="5" First="3" FirstPos="3" Second="4" SecondPos="3"/>"#,
+    ] {
+        let document = with_constraint(&[PARABOLA, PARABOLA], constraint);
+        assert!(
+            charges(
+                &document,
+                crate::loss::FreecadLossCode::DesignSketchRelationNative,
+                "fcstd:design:sketch-constraint#Sketch:8 is a tangency of operands"
+            ),
+            "{constraint}"
+        );
+        let ir = decode(&document);
+        let relation = relations(&ir)
+            .into_iter()
+            .next_back()
+            .expect("the added constraint");
+        assert!(
+            matches!(relation, SketchRelation::Native { .. }),
+            "{relation:?}"
+        );
     }
 }

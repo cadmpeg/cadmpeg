@@ -906,15 +906,22 @@ impl View<'_> {
         }
     }
 
+    /// Whether `operand` is the center position of a parabola: its vertex,
+    /// a point of the curve that does not bound it.
+    fn is_vertex(&self, operand: &StoredOperand) -> bool {
+        matches!(
+            &operand.target,
+            OperandTarget::Locus(SketchLocus::Center(id))
+                if matches!(self.curve(id), Some(PlanarCurve::Parabola { .. }))
+        )
+    }
+
     /// Whether `stored` names the center position of a parabola.
     fn names_vertex(&self, stored: &StoredConstraint) -> bool {
-        stored.operands.iter().any(|operand| {
-            matches!(
-                &operand.target,
-                OperandTarget::Locus(SketchLocus::Center(id))
-                    if matches!(self.curve(id), Some(PlanarCurve::Parabola { .. }))
-            )
-        })
+        stored
+            .operands
+            .iter()
+            .any(|operand| self.is_vertex(operand))
     }
 }
 
@@ -1113,9 +1120,21 @@ fn typed(
             contact: None,
         },
         (5, [first, second, ..]) => {
-            // A curve touches another at an end or along itself, not at its
-            // center.
-            if *first == 3 || *second == 3 {
+            // A curve touches another at an end, at the vertex of a parabola,
+            // or along itself, not at its center.
+            if operands
+                .iter()
+                .take(2)
+                .any(|operand| operand.position == 3 && !view.is_vertex(operand))
+            {
+                return None;
+            }
+            // Two points of contact bound their curves, and a vertex does not.
+            if operands.len() == 2
+                && *first != 0
+                && *second != 0
+                && operands.iter().any(|operand| view.is_vertex(operand))
+            {
                 return None;
             }
             if operands

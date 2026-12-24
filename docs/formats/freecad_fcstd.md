@@ -633,7 +633,9 @@ CADIR decision: a constraint is a typed relation only where its operands have th
 relation needs. An equality of other than two lines or two circles or arcs, a radius or a diameter of
 other than a circle or an arc, an angle between curves that are not lines, an orientation of other than
 one line or two points, and a tangency of a point or at the center of a curve stay native with their
-operands and their parameter.
+operands and their parameter. A tangency at the center position of a parabola is one at its vertex. It is
+typed where the other operand is a whole curve, and stays native where that is a point too, because a vertex does
+not bound its curve.
 CADIR decision: a missing or malformed `Type` is retained as a native constraint with kind
 `missing_type` or `malformed_type`; a numeric code outside the known family range is retained as
 `unknown_future_constraint`. None of these cases is projected as `Disabled`.

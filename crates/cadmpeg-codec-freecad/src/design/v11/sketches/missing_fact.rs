@@ -48,7 +48,7 @@ pub(super) fn missing_fact(view: &View<'_>, stored: &StoredConstraint) -> Cow<'s
         5 if at_knot => {
             "is a tangency at a spline knot, and no stored file shows what it holds there"
         }
-        5 => "is a tangency of operands that are not two curves, or at the center of one",
+        5 => "is a tangency of operands that are not two curves, at the center of one, or at the vertex of a parabola and a second point",
         10 if at_point => {
             "is a perpendicularity at a point of curves other than lines and circular arcs, or not at an end of each, and no typed relation holds its point"
         }
