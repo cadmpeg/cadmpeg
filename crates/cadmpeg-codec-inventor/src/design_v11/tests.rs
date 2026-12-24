@@ -659,7 +659,7 @@ fn resolved_feature_options_are_stated_on_the_design_feature() {
 }
 
 #[test]
-fn the_face_draft_form_states_an_unresolved_draft_and_other_forms_stay_native() {
+fn an_unread_face_draft_states_an_unresolved_draft() {
     let node = |family: String| {
         let mut node = feature("draft", 1);
         node.kind = NodeKind::Feature(family);

@@ -312,7 +312,7 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
         source.unread.push("the point that places the section");
     }
     let [path, _] = paths(source);
-    let targets = source.unread_targets(stored.operation);
+    let targets = super::extrude::targets(stored.operation, source);
     FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Generated { shape, turn: None },
         path: match path {

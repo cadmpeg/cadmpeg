@@ -78,6 +78,7 @@ mod dressup;
 mod extrude;
 mod feature;
 mod first_feature;
+mod flag_parameters;
 mod helical_sweep;
 mod hole;
 pub(crate) use hole::freecad_program_version;
@@ -464,6 +465,7 @@ pub(crate) fn transfer(
     );
     append_property_expression_parameters(&mut reads, objects, &properties_by_owner, &names)?;
     offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
+    flag_parameters::append(ctx, &mut reads, objects, &properties_by_owner)?;
     let read = FileParameters {
         parameters: reads,
         sheets,
@@ -1304,8 +1306,13 @@ fn append_operation_parameters(
         "Occurrences",
         "Occurrences2",
         "Factor",
+        "Pitch",
+        "Turns",
+        "Growth",
+        "Rotations",
     ];
     let owner = feature_id(object)?;
+    let helix = helix_values(ctx, object, properties)?;
     let class_names = sheet_metal::parameter_names(properties);
     let mut known = reads[reads_start..]
         .iter()
@@ -1354,6 +1361,14 @@ fn append_operation_parameters(
                 | "X2max"
                 | "Z2max"
         ) && !is_primitive(&object.type_name)
+            && !helix.contains(&property.name.as_str())
+        {
+            continue;
+        }
+        if matches!(
+            property.name.as_str(),
+            "Pitch" | "Turns" | "Growth" | "Rotations"
+        ) && !helix.contains(&property.name.as_str())
         {
             continue;
         }
@@ -1391,6 +1406,7 @@ fn append_operation_parameters(
         } else if (property.name == "Factor" && is_pattern(&object.type_name))
             || (sheet_metal::is_neutral_factor(&property.name)
                 && class_names.contains(&property.name.as_str()))
+            || matches!(property.name.as_str(), "Turns" | "Rotations")
         {
             parameter.value = Some(StoredValue::Real(value));
         }
@@ -1433,6 +1449,34 @@ fn append_operation_parameters(
         }
     }
     Ok(())
+}
+
+/// The properties of the helix `object` that are parameters beside its radius
+/// and its angle: the values its law states, which `Mode` selects, and each
+/// other value of the law that an expression binds. `FreeCAD` computes the
+/// other values, so a literal of one is no input. Empty for another object.
+fn helix_values(
+    ctx: &DecodeContext<'_>,
+    object: &ObjectRecord,
+    properties: &[&PropertyRecord],
+) -> Result<Vec<&'static str>, CodecError> {
+    match object.type_name.as_str() {
+        "Part::Helix" => return Ok(vec!["Pitch", "Height"]),
+        "Part::Spiral" => return Ok(vec!["Growth", "Rotations"]),
+        kind if is_helical_sweep(kind) => {}
+        _ => return Ok(Vec::new()),
+    }
+    let driven: &[&'static str] = match enumeration_selector(ctx, properties, "Mode", 0)? {
+        Some(0) => &["Pitch", "Height"],
+        Some(1) => &["Pitch", "Turns"],
+        Some(2) => &["Height", "Turns"],
+        Some(3) => &["Height", "Turns", "Growth"],
+        _ => &[],
+    };
+    Ok(["Pitch", "Height", "Turns", "Growth"]
+        .into_iter()
+        .filter(|name| driven.contains(name) || expression_binding(properties, name).is_some())
+        .collect())
 }
 
 /// The expression of scalar property `property` with stored value `value`:

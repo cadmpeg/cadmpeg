@@ -268,8 +268,8 @@ pub(super) fn validate_parameter_scopes(
                 && operation.carrier_frame.is_none_or(|frame| {
                     operation.direction_reference.local_record_index().is_some_and(|record_index| {
                         records_by_index.get(&(native_stream, record_index)).is_some_and(|header| header.byte_offset == frame.primary_offset)
-                            && stream_types.get(&u64::from(record_index)).is_some_and(|(guid, version)| {
-                                guid.eq_ignore_ascii_case(records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID) && *version == frame.version
+                            && stream_types.get(u64::from(record_index)).is_some_and(|(guid, version)| {
+                                guid.eq_ignore_ascii_case(records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID) && version == frame.version
                             })
                             && native_stream.strip_suffix("BulkStream.dat").is_some_and(|prefix| {
                                 native.design_types.iter().filter(|row| {
@@ -621,7 +621,7 @@ pub(super) fn validate_parameter_scopes(
                             && (!carrier.is_identity
                                 || origin.joint_origin_transform
                                     == crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY)
-                            && carrier.has_registered_types(target, stream_types)
+                            && carrier.has_registered_types(target, |id| stream_types.get(id))
                             && carrier
                                 .construction_index(
                                     &evidence.prefix,
@@ -1916,9 +1916,9 @@ pub(super) fn validate_parameter_scopes(
                 ruled_surface_operation_valid(scope, operation)
                     && operation.direction.as_ref().is_none_or(|direction| {
                         stream_types
-                            .get(&u64::from(direction.carrier_record_index))
+                            .get(u64::from(direction.carrier_record_index))
                             .is_some_and(|(guid, version)| {
-                                records::feature::surface_ops::DesignRuledSurfaceDirection::carrier_type_holds(guid, *version)
+                                records::feature::surface_ops::DesignRuledSurfaceDirection::carrier_type_holds(guid, version)
                             })
                     })
             }

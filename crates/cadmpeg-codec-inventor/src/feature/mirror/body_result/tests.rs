@@ -26,7 +26,7 @@ fn mirror_new_body_uses_the_source_collection_and_generated_result() {
         if native == fixture.properties[2].id() && names == vec![fixture.properties[3].id()])
     );
     assert_eq!(
-        resolved.bodies[0].as_str(),
+        resolved.result.expect("result").bodies[0].as_str(),
         fixture.properties.last().expect("output").id()
     );
 }
@@ -216,7 +216,10 @@ fn replacement_boolean_bytes_select_the_historical_body_and_offset_plane() {
             .expect("normal")
     );
     assert_eq!(plane.record, fixture.planes[0].id());
-    assert_eq!(resolved.bodies[0].as_str(), fixture.properties[3].id());
+    assert_eq!(
+        resolved.result.expect("result").bodies[0].as_str(),
+        fixture.properties[3].id()
+    );
 }
 
 #[test]

@@ -86,8 +86,8 @@ impl IntervalHeaders {
 impl StreamContext<'_> {
     fn record_type(&self, record_index: u32) -> Option<&str> {
         self.record_types
-            .get(&u64::from(record_index))
-            .map(|(type_guid, _)| *type_guid)
+            .get(u64::from(record_index))
+            .map(|(type_guid, _)| type_guid)
     }
 
     /// The typed reference at `at` when its type GUID is the type of its
