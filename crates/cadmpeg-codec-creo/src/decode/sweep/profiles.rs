@@ -2,7 +2,7 @@
 //! Sketch profile connectivity, intersection, and containment.
 
 use super::super::holes::placement::ExtrusionSpan;
-use super::nurbs::{oriented_sketch_nurbs_curve, sketch_nurbs_curve, sketch_nurbs_pcurve};
+use super::nurbs::{oriented_sketch_nurbs_curve, sketch_nurbs_pcurve};
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
 use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::design::ids::SketchId;
@@ -27,55 +27,21 @@ const EPS_FULL_TURN: f64 = 1.0e-12;
 const EPS_AREA: f64 = 1.0e-12;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 
+/// The start and the end of `geometry`, both at the angle zero of a circle.
 fn sketch_geometry_endpoints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &SectionGeometry,
 ) -> Result<Option<[[f64; 2]; 2]>, cadmpeg_core::CodecError> {
-    let endpoints = match geometry {
-        SectionGeometry::Line { start, end } => Some([[start.u, start.v], [end.u, end.v]]),
-        SectionGeometry::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => Some([
-            [
-                center.u + radius.get() * start_angle.get().cos(),
-                center.v + radius.get() * start_angle.get().sin(),
-            ],
-            [
-                center.u + radius.get() * end_angle.get().cos(),
-                center.v + radius.get() * end_angle.get().sin(),
-            ],
-        ]),
-        SectionGeometry::Circle { center, radius } => {
-            let seam = [center.u + radius.get(), center.v];
-            Some([seam, seam])
-        }
-        SectionGeometry::Nurbs { .. } => {
-            let Some(nurbs) = sketch_nurbs_curve(geometry) else {
-                return Ok(None);
-            };
-            let Some(range) = nurbs_intrinsic_parameter_range(&nurbs) else {
-                return Ok(None);
-            };
-            let [lower, upper] = cadmpeg_ir::scalar::FiniteReal::raw_array(range);
-            let carrier = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
-            let (Some(first), Some(last)) = (
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point(ctx, &carrier, lower),
-                )?)?,
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point(ctx, &carrier, upper),
-                )?)?,
-            ) else {
-                return Ok(None);
-            };
-            Some([[first.x, first.y], [last.x, last.y]])
-        }
-        _ => None,
+    if let SectionGeometry::Circle { center, radius } = geometry {
+        let seam = [center.u + radius.get(), center.v];
+        return Ok(seam[0].is_finite().then_some([seam, seam]));
+    }
+    let Some(curve) = geometry.planar() else {
+        return Ok(None);
     };
-    Ok(endpoints.filter(|points| points.iter().flatten().all(|value| value.is_finite())))
+    Ok(curve
+        .evaluated_ends(ctx)?
+        .map(|ends| ends.map(|end| [end.u, end.v])))
 }
 
 pub(in super::super) fn connected_sketch_profile_vertices(

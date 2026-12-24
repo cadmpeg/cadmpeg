@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The curve a sketch entity states, its frame, and the points of a curve.
+//! The curve a sketch entity states, its ends, and the frame of a sketch.
 
-use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::design::stated_relation::CurvePoint;
-use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::units::UnitVector2;
 
 use crate::design_read::sketches::{
     SketchGeometry, SketchGeometryDefinition as Geometry, SketchPlacement,
@@ -62,107 +58,8 @@ pub(super) fn frame(placement: SketchPlacement) -> Option<FrameValue> {
     FrameValue::from_normal_and_u_axis(origin, normal, u_axis)
 }
 
-/// The position of the point `place` of the curve `geometry`, where the
-/// curve has that point.
-pub(super) fn position(
-    ctx: &DecodeContext<'_>,
-    geometry: &SketchGeometry,
-    place: CurvePoint,
-) -> Result<Option<FinitePoint2>, ResourceLimit> {
-    let curve = match (geometry.definition(), place) {
-        (Geometry::Nurbs { curve }, CurvePoint::Start | CurvePoint::End) => curve,
-        (
-            Geometry::Circle { center, .. }
-            | Geometry::Arc { center, .. }
-            | Geometry::Ellipse { center, .. },
-            CurvePoint::Center,
-        ) => return Ok(Some(*center)),
-        (_, CurvePoint::Center) => return Ok(None),
-        (_, CurvePoint::Start) => {
-            return Ok(conic_ends(geometry).and_then(|[start, _]| finite(start)))
-        }
-        (_, CurvePoint::End) => return Ok(conic_ends(geometry).and_then(|[_, end]| finite(end))),
-    };
-    let poles = curve.pole_rows();
-    let knots = curve.knots().as_slice();
-    let domain =
-        cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(curve.degree(), knots, poles.count());
-    let Some([start, end]) =
-        domain.map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-    else {
-        return Ok(None);
-    };
-    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
-        ctx,
-        curve.degree(),
-        knots,
-        &poles.raw_points(),
-        poles.weights().as_deref(),
-        if place == CurvePoint::Start {
-            start
-        } else {
-            end
-        },
-    ))
-}
-
-fn finite([u, v]: [f64; 2]) -> Option<FinitePoint2> {
-    FinitePoint2::new(Point2 { u, v })
-}
-
-/// The ends of a line or of a bounded conic.
-fn conic_ends(geometry: &SketchGeometry) -> Option<[[f64; 2]; 2]> {
-    match geometry.definition() {
-        Geometry::Line { start, end } => Some([[start.u, start.v], [end.u, end.v]]),
-        Geometry::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => Some([start_angle, end_angle].map(|angle| {
-            let (sin, cos) = angle.get().portable_sin_cos();
-            [center.u + radius.get() * cos, center.v + radius.get() * sin]
-        })),
-        Geometry::Ellipse {
-            center,
-            major_angle,
-            radii,
-            bounds: Some(bounds),
-        } => {
-            let (major_sin, major_cos) = major_angle.get().portable_sin_cos();
-            Some(bounds.map(|angle| {
-                let (sin, cos) = angle.get().portable_sin_cos();
-                let along = radii.major().get() * cos;
-                let across = radii.minor().get() * sin;
-                [
-                    center.u + along * major_cos - across * major_sin,
-                    center.v + along * major_sin + across * major_cos,
-                ]
-            }))
-        }
-        _ => None,
-    }
-}
-
-/// The ends of a line, of a bounded conic, or of a NURBS curve that its end
-/// poles interpolate.
+/// The ends of the curve of `geometry`, where it has two.
 pub(super) fn ends(geometry: &SketchGeometry) -> Option<[[f64; 2]; 2]> {
-    match geometry.definition() {
-        Geometry::Nurbs { curve } => clamped_ends(curve),
-        _ => conic_ends(geometry),
-    }
-}
-
-fn clamped_ends(curve: &PcurveNurbs) -> Option<[[f64; 2]; 2]> {
-    let knots = curve.knots().as_slice();
-    let degree = usize::try_from(curve.degree()).ok()?;
-    let last = knots.len().checked_sub(degree.checked_add(1)?)?;
-    if curve.periodic() || knots.first() != knots.get(degree) || knots.last() != knots.get(last) {
-        return None;
-    }
-    let [start, end] = match curve.pole_rows() {
-        PcurveNurbsPoles::Polynomial { points } => [points.first()?, points.last()?],
-        PcurveNurbsPoles::Rational { points } => [&points.first()?.point, &points.last()?.point],
-    };
-    Some([[start.u, start.v], [end.u, end.v]])
+    let ends = planar_curve(geometry)?.ends()?;
+    Some(ends.map(|end| [end.u, end.v]))
 }

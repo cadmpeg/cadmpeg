@@ -16,6 +16,7 @@ pub mod anchored;
 pub mod configuration;
 pub mod construction;
 pub mod container;
+pub mod curve_points;
 pub mod dimension;
 pub mod edit;
 pub mod evaluation;

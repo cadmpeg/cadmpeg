@@ -52,11 +52,11 @@ use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKin
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::blend_rails::BlendRails;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
-    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveLength,
+    FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveLength,
 };
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
@@ -365,16 +365,16 @@ impl Projection<'_> {
                     start,
                     end,
                 } => {
-                    let angle = |at: [f64; 2]| {
-                        Angle::new((at[1] - center[1]).portable_atan2(at[0] - center[0]))
-                            .ok_or_else(|| invalid("an arc angle is not finite"))
-                    };
+                    let center = point2(center)?;
+                    let [start, end] =
+                        ccw_range(center.get(), point2(start)?.get(), point2(end)?.get())
+                            .ok_or_else(|| invalid("an arc angle is not finite"))?;
                     PlanarCurve::Arc {
-                        center: point2(center)?,
+                        center,
                         radius: PositiveLength::new(radius)
                             .ok_or_else(|| invalid("an arc radius is not positive"))?,
-                        start: angle(start)?,
-                        end: angle(end)?,
+                        start,
+                        end,
                     }
                 }
             };

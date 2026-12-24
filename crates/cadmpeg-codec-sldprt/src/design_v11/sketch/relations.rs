@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::ScalarDimension;
+use cadmpeg_ir::design::curve_points::CurvePoints;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -14,13 +15,11 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::stated_relation::{
-    CurvePoint, EntityClass, Place, SketchLocus, SketchPlaces, StatedRelation, Statement,
-    StoredOperand,
+    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement, StoredOperand,
 };
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::Angle;
 
-use super::points::Points;
 use super::Context;
 use crate::design_read::parameters::Parameter;
 use crate::design_read::relations::{
@@ -52,7 +51,7 @@ impl Minted {
 pub(super) struct Relations<'a> {
     pub(super) context: &'a Context<'a>,
     pub(super) owner: &'a FeatureId,
-    pub(super) points: &'a Points,
+    pub(super) points: &'a CurvePoints<'a>,
     /// The planar curve of each entity that has one.
     pub(super) curves: HashMap<&'a SketchEntityId, &'a PlanarCurve>,
     /// The entity of each record that only one entity carries.
@@ -66,14 +65,14 @@ impl SketchPlaces<Planar> for Relations<'_> {
     }
 
     fn point(&mut self, curve: &SketchEntityId, point: CurvePoint) -> Option<Operand<Planar>> {
-        let (entity, _) = self.points.at(&SketchLocus::point(curve.clone(), point))?;
+        let (entity, _) = self.points.at(curve, point)?;
         Some(Operand::Entity(entity.clone()))
     }
 
     fn position(&mut self, (entity, point): Place<'_, SketchEntityId>) -> Option<[f64; 2]> {
         if let Some(point) = point {
-            let (_, at) = self.points.at(&SketchLocus::point(entity.clone(), point))?;
-            return Some(at);
+            let (_, at) = self.points.at(entity, point)?;
+            return Some([at.u, at.v]);
         }
         match self.curves.get(entity)? {
             PlanarCurve::Point(at) => Some([at.u, at.v]),

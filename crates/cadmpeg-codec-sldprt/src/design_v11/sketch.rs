@@ -90,7 +90,7 @@ pub(super) use helpers::{
     drawn_points, leave_out, name_hole_positions, selector_zero_position_note, BuiltLine, Helpers,
     LeftOut, Repeated,
 };
-use points::Points;
+use points::curve_points;
 use records::{first, only, Records};
 use relations::{native_name, native_options, Minted, Relations};
 
@@ -1188,8 +1188,8 @@ fn restate(
         .map(|constraint| constraint.definition.kind().stated())
         .collect::<Vec<_>>();
     let named = stated.iter().flat_map(|(_, stated)| stated.places());
-    let points = Points::new(context.ctx, &stored, named, context.linear)?;
-    out.ambiguous.extend(points.ambiguous());
+    let (points, ambiguous) = curve_points(context.ctx, &stored, named, context.linear)?;
+    out.ambiguous.extend(ambiguous);
     for ((entity, form), reading) in entities
         .iter()
         .zip(forms.iter().cloned())

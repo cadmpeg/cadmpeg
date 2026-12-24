@@ -13,9 +13,9 @@ use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::design::construction::AxisValue;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::FinitePoint2;
 
 /// The records that show which line an axis operand names.
 pub(crate) struct AxisSources<'a> {
@@ -225,25 +225,12 @@ pub(crate) fn runs_against_plane(
 pub(super) fn revolve_profile_sample_points(
     geometry: &crate::design::sketches::SketchGeometry,
 ) -> Vec<cadmpeg_ir::math::Point2> {
-    use cadmpeg_ir::math::Point2;
-
-    match geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => vec![start.get(), end.get()],
-        SketchGeometry::Curve(PlanarCurve::Arc {
-            center,
-            radius,
-            start: start_angle,
-            end: end_angle,
-        }) => [start_angle, end_angle]
-            .into_iter()
-            .map(|angle| {
-                Point2::new(
-                    center.u + radius.get() * angle.get().cos(),
-                    center.v + radius.get() * angle.get().sin(),
-                )
-            })
-            .collect(),
-        SketchGeometry::Curve(PlanarCurve::Circle { center, .. }) => vec![center.get()],
+    let Some(curve) = geometry.curve() else {
+        return Vec::new();
+    };
+    match (curve.ends(), curve.center()) {
+        (Some(ends), _) => ends.map(FinitePoint2::get).into(),
+        (None, Some(center)) if curve.closes() => vec![center.get()],
         _ => Vec::new(),
     }
 }

@@ -104,20 +104,11 @@ fn curve(geometry: &PlanarCurve, points: &mut Points) -> Result<Value, CodecErro
         PlanarCurve::Circle { center, radius } => {
             json!({"type": "circle", "c": points.add(position(*center)), "r": radius.get()})
         }
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let c = position(*center);
-            let at = |angle: f64| {
-                [
-                    c[0] + radius.get() * angle.cos(),
-                    c[1] + radius.get() * angle.sin(),
-                ]
-            };
-            json!({"type": "arc", "c": points.add(c), "a": points.add(at(start.get())), "b": points.add(at(end.get()))})
+        PlanarCurve::Arc { center, .. } => {
+            let [start, end] = geometry
+                .ends()
+                .ok_or_else(|| refuse("has an arc without finite ends"))?;
+            json!({"type": "arc", "c": points.add(position(*center)), "a": points.add(position(start)), "b": points.add(position(end))})
         }
         PlanarCurve::Ellipse {
             center,

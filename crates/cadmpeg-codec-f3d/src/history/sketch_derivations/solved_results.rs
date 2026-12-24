@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::{unique_index, BudgetExhausted, WorkBudget};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::units::FinitePoint2;
 
 use crate::design::sketches::{SketchFrame, SketchGeometry};
 use crate::history::topology_cache::BoundaryEdges;
@@ -414,29 +415,18 @@ impl ResultCurve {
             return None;
         };
         match curve {
-            PlanarCurve::Line { start, end } => Some(Self::Line {
-                ends: [start.get(), end.get()],
+            PlanarCurve::Line { .. } => Some(Self::Line {
+                ends: curve.ends()?.map(FinitePoint2::get),
             }),
             PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => {
-                let center = center.get();
-                let at = |angle: f64| {
-                    Point2::new(
-                        center.u + radius.get() * angle.cos(),
-                        center.v + radius.get() * angle.sin(),
-                    )
-                };
-                let (start, end) = (start.get(), end.get());
-                Some(Self::Arc {
-                    ends: [at(start), at(end)],
-                    middle: at(f64::midpoint(start, end)),
-                    center,
-                })
-            }
+                center, start, end, ..
+            } => Some(Self::Arc {
+                ends: curve.ends()?.map(FinitePoint2::get),
+                middle: curve
+                    .conic_point(f64::midpoint(start.get(), end.get()))?
+                    .get(),
+                center: center.get(),
+            }),
             PlanarCurve::Circle { center, radius } => Some(Self::Circle {
                 center: center.get(),
                 radius: radius.get(),
