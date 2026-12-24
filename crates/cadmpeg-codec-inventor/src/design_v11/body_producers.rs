@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{BooleanField, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::options::{Boolean, Targets};
@@ -15,22 +15,6 @@ use cadmpeg_ir::design::selection::{MemberOrder, Members, PickTarget, Picks, Sel
 use cadmpeg_ir::CadIr;
 
 use crate::feature::result::FeatureResult;
-
-fn boolean(operation: &FeatureOperation) -> Option<&Boolean> {
-    match operation {
-        FeatureOperation::Extrude(v) => v.output.boolean.as_ref(),
-        FeatureOperation::Revolve(v) => v.output.boolean.as_ref(),
-        FeatureOperation::Sweep(v) => v.output.boolean.as_ref(),
-        FeatureOperation::Loft(v) => v.output.boolean.as_ref(),
-        FeatureOperation::HelicalSweep(v) => v.output.boolean.as_ref(),
-        FeatureOperation::Thicken(v) => v.boolean.as_ref(),
-        FeatureOperation::Offset(v) => match &v.result {
-            cadmpeg_ir::design::ops::dressup::OffsetResult::Copy(output) => output.boolean.as_ref(),
-            cadmpeg_ir::design::ops::dressup::OffsetResult::Move {} => None,
-        },
-        _ => None,
-    }
-}
 
 /// Where each feature stands in the design history, and which ones create a body.
 struct Timeline<'a> {
@@ -78,7 +62,7 @@ impl<'a> Timeline<'a> {
             .filter(|feature| {
                 let operation = &feature.definition.operation;
                 matches!(operation, FeatureOperation::Knit(_))
-                    || matches!(boolean(operation), Some(Boolean::NewBody))
+                    || operation.boolean() == BooleanField::Stated(&Boolean::NewBody)
             })
             .map(|feature| {
                 let active = matches!(feature.suppressed, None | Some(Dimension::Literal(false)))
@@ -160,15 +144,7 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), C
             })
         };
         let operation = &mut feature.definition.operation;
-        let output = match operation {
-            FeatureOperation::Extrude(v) => Some(&mut v.output),
-            FeatureOperation::Revolve(v) => Some(&mut v.output),
-            FeatureOperation::Sweep(v) => Some(&mut v.output),
-            FeatureOperation::Loft(v) => Some(&mut v.output),
-            FeatureOperation::HelicalSweep(v) => Some(&mut v.output),
-            _ => None,
-        };
-        if let Some(output) = output {
+        if let Some(output) = operation.solid_output_mut() {
             if let Some(Boolean::Apply { targets, .. }) = &mut output.boolean {
                 if targets.as_ref().is_none_or(
                     |t| matches!(t, Targets::Selected(s) if matches!(s.picks, Picks::Unread)),

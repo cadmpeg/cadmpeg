@@ -10,9 +10,8 @@ use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks};
 #[cfg(test)]
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::geometry::{parallel, InlineSurface, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, Face, Region, Shell};
 use cadmpeg_ir::units::Tolerances;
@@ -581,24 +580,20 @@ fn same_surface(
     let angular = tolerances.angular.get().sin();
     match (witness, surface) {
         (InlineSurface::Cylinder(left), SolvedSurfaceGeometry::Cylinder(right)) => {
-            let axis = Vector3::from(*left.frame().axis());
-            axis.cross(Vector3::from(*right.frame().axis())).norm() <= angular
-                && Point3::from(right.origin())
-                    .vector_from(Point3::from(left.origin()))
-                    .cross(axis)
-                    .norm()
-                    <= linear
-                && (left.radius().get() - right.radius().get()).abs() <= linear
+            (left.radius().get() - right.radius().get()).abs() <= linear
+                && parallel::lines(
+                    (left.origin().get(), *left.frame().axis()),
+                    (right.origin().get(), *right.frame().axis()),
+                    angular,
+                )
+                .is_some_and(|(_, distance)| distance <= linear)
         }
-        (InlineSurface::Plane(left), SolvedSurfaceGeometry::Plane(right)) => {
-            let normal = Vector3::from(*left.frame().axis());
-            normal.cross(Vector3::from(*right.frame().axis())).norm() <= angular
-                && Point3::from(right.origin())
-                    .vector_from(Point3::from(left.origin()))
-                    .dot(normal)
-                    .abs()
-                    <= linear
-        }
+        (InlineSurface::Plane(left), SolvedSurfaceGeometry::Plane(right)) => parallel::planes(
+            (left.origin().get(), *left.frame().axis()),
+            (right.origin().get(), *right.frame().axis()),
+            angular,
+        )
+        .is_some_and(|(_, distance)| distance.abs() <= linear),
         _ => false,
     }
 }

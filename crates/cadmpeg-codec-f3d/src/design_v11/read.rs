@@ -2085,7 +2085,7 @@ impl<'a> Read<'a> {
             DesignFeatureKind::WorkPlane
                 if is_construction_plane_entity(types, stream, identity) =>
             {
-                super::datum::work_plane(datum)?.normal
+                super::datum::work_plane(datum, &self.tolerances)?.normal
             }
             DesignFeatureKind::WorkAxis if is_construction_axis_entity(types, stream, identity) => {
                 crate::design::datum::axis::direction(datum)?
@@ -2190,7 +2190,7 @@ impl<'a> Read<'a> {
             .entity(scope, record)
             .filter(|selection| selection.secondary().is_none())?;
         if let Some(plane) = self.work_plane(scope, selection) {
-            return super::datum::work_plane(plane);
+            return super::datum::work_plane(plane, &self.tolerances);
         }
         let OriginEntity::Plane(ordinal) = self.origin_entity(scope, selection.primary_identity)?
         else {

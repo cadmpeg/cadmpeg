@@ -1,5 +1,6 @@
 use super::direction_frame::DesignDirectionFrame;
 use super::scope::DesignWorkPlaneInputSelection;
+use crate::records::feature::work_geometry::PointDirectionVersion;
 use crate::records::identity::Located;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
@@ -164,7 +165,7 @@ impl DesignSplitFaceOperation {
                 .secondary_offset
                 .checked_add(11)
                 .is_none_or(|after| after > frame.end_offset)
-            || !matches!(frame.version, 1 | 2 | 4)
+            || PointDirectionVersion::new(frame.version).is_none()
         {
             return false;
         }

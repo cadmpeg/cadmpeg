@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::decode::section::{SectionGeometry, SectionUse};
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
@@ -827,101 +828,53 @@ fn saved_points_coincide(first: [f64; 2], second: [f64; 2]) -> bool {
     points_agree_within(first, second, EPS_PARAMETER_AGREEMENT)
 }
 
+/// The closed profiles of the saved curves: the full circles, then the loops
+/// that the other curves close, by their least external id.
 pub(in crate::decode) fn saved_profile_chains(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     sketch: &SketchId,
     geometries: &[(u32, SectionGeometry)],
-) -> Result<Vec<Vec<SectionUse>>, cadmpeg_core::CodecError> {
-    let mut profiles = Vec::new();
-    for (external_id, geometry) in geometries {
-        if !is_full_circle_geometry(geometry) {
-            continue;
-        }
-        let Some(entity) = sketch_entity_id(sketch, external_id) else {
-            continue;
+) -> Vec<Vec<SectionUse>> {
+    let circles = geometries
+        .iter()
+        .filter(|(_, geometry)| is_full_circle_geometry(geometry))
+        .filter_map(|(external_id, _)| {
+            Some(vec![SectionUse {
+                entity: sketch_entity_id(sketch, external_id)?,
+                reversed: false,
+            }])
+        });
+    let mut rows = geometries
+        .iter()
+        .filter_map(|(external_id, geometry)| {
+            Some((*external_id, saved_geometry_endpoints(geometry)?))
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|(external_id, _)| *external_id);
+    let ends = rows.iter().flat_map(|(_, ends)| *ends).collect::<Vec<_>>();
+    // The joint of an end is the first end at its place.
+    let joint = |end: usize| {
+        (0..end)
+            .find(|other| saved_points_coincide(ends[*other], ends[end]))
+            .unwrap_or(end)
+    };
+    let joints = (0..rows.len())
+        .map(|row| [joint(2 * row), joint(2 * row + 1)])
+        .collect::<Vec<_>>();
+    let loops = chains(&joints).into_iter().filter_map(|chain| {
+        let Chain::Closed(links) = chain else {
+            return None;
         };
-        let uses = vec![SectionUse {
-            entity,
-            reversed: false,
-        }];
-        profiles.push(uses);
-    }
-    let row_count = geometries
-        .iter()
-        .filter(|(_, geometry)| saved_geometry_endpoints(geometry).is_some())
-        .count();
-    let mut mates = ctx.alloc_filled(row_count, [None; 2], "creo saved profile endpoint mates")?;
-    let mut rows = Vec::new();
-    for (external_id, geometry) in geometries {
-        if let Some(endpoints) = saved_geometry_endpoints(geometry) {
-            rows.push((*external_id, endpoints));
-        }
-    }
-    for (row_index, (_, endpoints)) in rows.iter().enumerate() {
-        for endpoint_index in 0..2 {
-            let mut matches = rows
-                .iter()
-                .enumerate()
-                .flat_map(|(candidate_row, (_, candidate_endpoints))| {
-                    (0..2).map(move |candidate_endpoint| {
-                        (candidate_row, candidate_endpoint, candidate_endpoints)
-                    })
+        links
+            .iter()
+            .map(|link| {
+                Some(SectionUse {
+                    entity: sketch_entity_id(sketch, rows[link.curve].0)?,
+                    reversed: link.reversed,
                 })
-                .filter(|(candidate_row, candidate_endpoint, candidate_endpoints)| {
-                    (*candidate_row != row_index || *candidate_endpoint != endpoint_index)
-                        && saved_points_coincide(
-                            endpoints[endpoint_index],
-                            candidate_endpoints[*candidate_endpoint],
-                        )
-                })
-                .map(|(candidate_row, candidate_endpoint, _)| (candidate_row, candidate_endpoint));
-            if let (Some(mate), None) = (matches.next(), matches.next()) {
-                mates[row_index][endpoint_index] = Some(mate);
-            }
-        }
-    }
-    let mut remaining = BTreeSet::new();
-    for index in 0..rows.len() {
-        remaining.insert(index);
-    }
-    while let Some(seed) = remaining
-        .iter()
-        .min_by_key(|index| rows[**index].0)
-        .copied()
-    {
-        if mates[seed].iter().any(Option::is_none) {
-            remaining.remove(&seed);
-            continue;
-        }
-        let mut uses = Vec::new();
-        let mut used = BTreeSet::new();
-        let mut row = seed;
-        let mut reversed = false;
-        loop {
-            if used.contains(&row) {
-                break;
-            }
-            used.insert(row);
-            let Some(entity) = sketch_entity_id(sketch, rows[row].0) else {
-                continue;
-            };
-            uses.push(SectionUse { entity, reversed });
-            let outgoing = usize::from(!reversed);
-            let Some((next_row, next_endpoint)) = mates[row][outgoing] else {
-                break;
-            };
-            row = next_row;
-            reversed = next_endpoint == 1;
-            if row == seed {
-                if !reversed {
-                    profiles.push(uses);
-                }
-                break;
-            }
-        }
-        remaining.retain(|index| !used.contains(index));
-    }
-    Ok(profiles)
+            })
+            .collect()
+    });
+    circles.chain(loops).collect()
 }
 
 pub(in crate::decode) fn resolved_section_segment_geometry(

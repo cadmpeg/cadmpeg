@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact hole constructions and hole face selections.
 
-use super::point_data::{
-    exact_point_data, ExactPointData, POINT_DATA_TYPE_GUID, POINT_DATA_VERSION,
-};
+use super::point_data::{exact_point_data, ExactPointData, PointDataVersion, POINT_DATA_TYPE_GUID};
 use super::point_direction::{
     point_direction_carrier_at, point_direction_input_loss, FrameTail, PointDirectionBoundary,
 };
@@ -80,7 +78,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
         let Some((type_guid, version)) = stream_types.get(&u64::from(*record_index)) else {
             continue;
         };
-        if *type_guid != POINT_DIRECTION_TYPE_GUID || !matches!(*version, 1 | 2 | 4) {
+        if *type_guid != POINT_DIRECTION_TYPE_GUID {
             continue;
         }
         for (start, paired_at) in records.frames(*record_index) {
@@ -237,7 +235,7 @@ fn hole_locations(
                 position_offset: point.position_offset,
                 frame: FrameTail::read(bytes, &tail).placement_frame(
                     bytes,
-                    version == POINT_DATA_VERSION,
+                    PointDataVersion::new(version).is_some_and(PointDataVersion::has_settled_tail),
                     records,
                     stream_types,
                 ),

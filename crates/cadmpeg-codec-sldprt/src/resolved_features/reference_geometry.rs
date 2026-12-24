@@ -5,7 +5,7 @@ use super::curves::SketchPlaneUAxisSource;
 use super::datums::{
     plane_distance, AxesFrame, Axis, Plane, PlaneDataForm, PlaneFace, PlaneFaceIdentity, PlaneFrame,
 };
-use super::scalars::FeatureObjectNames;
+use super::scalars::FeatureObjects;
 use super::selections::{
     compact_component_path_end_at, component_face_reference_in_record, COMPACT_EDGE_VECTOR_MARKER,
 };
@@ -16,14 +16,17 @@ use crate::classification::{
 use crate::history::literals::{valid_direction, valid_plane_frame};
 use crate::history::project::{source_lookup_key, unique_source_bindings};
 use crate::records::{
-    Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
+    indexed_features, Feature, FeatureHistory, FeatureInputClass, FeatureInputLane,
+    FeatureInputName,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 
 use crate::layout::constructed_reference_plane_fixed_frame as fixed_plane;
 use crate::layout::constructed_reference_plane_matrix_frame as matrix_plane;
@@ -46,7 +49,7 @@ use crate::layout::reference_point_short_solved_cache as pt_short;
 use crate::layout::sketch_block_instance_name_tail as instance_tail;
 use crate::records::ObjectId;
 use crate::sole::unanimous;
-use cadmpeg_core::decode::{index_from_u64, u64_from_index};
+use cadmpeg_core::decode::u64_from_index;
 
 const EPS_REFERENCE_GEOMETRY_RECONCILE_REFERENCE_PLANE_FRAME_WITH_SOURCE_E9: f64 = 1e-9;
 const EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_TWO_POINT_FRAME_E9: f64 = 1e-9;
@@ -145,43 +148,28 @@ pub(super) fn reference_planes(
         known_reference_plane_sources.push(reference_sources);
     }
     for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = names.feature_offsets(histories);
-        starts.sort_by_key(|left| left.0);
-        for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
-            let feature = &histories[history_index].features[feature_index];
+        let objects = FeatureObjects::new(histories, lane);
+        for (key, feature) in indexed_features(histories) {
             if classify(feature) != Some(FeatureClass::ReferencePlane) {
                 continue;
             }
-            let key = (history_index, feature_index);
-            let next = starts.get(index + 1).map(|next| next.0);
+            let Some(Range { start, end }) = objects.span(feature) else {
+                continue;
+            };
+            let object = u64_from_index(start)..u64_from_index(end);
             declared.entry(key).or_default().extend(
                 lane.classes
                     .iter()
-                    .filter(|class| {
-                        class.offset >= start && next.is_none_or(|next| class.offset < next)
-                    })
+                    .filter(|class| object.contains(&class.offset))
                     .filter(|class| is_plane_data(class))
                     .map(|class| class.name.as_str()),
             );
+            let (history_index, feature_index) = key;
             if principal_plane_with_siblings(feature, &histories[history_index].features).is_some()
             {
                 continue;
             }
-            let Some(end) = starts
-                .get(index + 1)
-                .map_or(Some(lane.native_payload.len()), |next| {
-                    index_from_u64(next.0)
-                })
-            else {
-                continue;
-            };
-            let Ok(start) = usize::try_from(start) else {
-                continue;
-            };
-            let Some(bytes) = lane.native_payload.get(start..end) else {
-                continue;
-            };
+            let bytes = &lane.native_payload[start..end];
             let displayed = feature
                 .parameters
                 .get("D1")
@@ -376,7 +364,7 @@ pub(super) fn reference_planes(
     }
     let mut unique_frames = HashMap::new();
     for (&index, frames) in &candidates {
-        if let Some(&frame) = agreed(frames) {
+        if let Some(&frame) = unanimous(frames) {
             unique_frames.insert(index, frame);
         }
     }
@@ -393,7 +381,7 @@ pub(super) fn reference_planes(
     }
     let mut unique_reference_frames = HashMap::new();
     for (&index, frames) in &reference_frame_candidates {
-        if let Some(&frame) = agreed(frames) {
+        if let Some(&frame) = unanimous(frames) {
             unique_reference_frames.insert(index, frame);
         }
     }
@@ -518,23 +506,14 @@ pub(super) fn reference_planes(
                 continue;
             };
             let key = (history_index, feature_index);
-            plane.head = data_heads
-                .get(&key)
-                .and_then(|heads| agreed(heads))
-                .copied();
+            plane.head = data_heads.get(&key).and_then(unanimous).copied();
             plane.support = unique_reference_frames.get(&key).copied();
             plane.source = sources_by_plane
                 .get(&key)
                 .and_then(|source| records.get(source))
                 .map(|record| (*record).to_owned());
-            plane.face = face_candidates
-                .get(&key)
-                .and_then(|faces| agreed(faces))
-                .cloned();
-            plane.face_owner = face_owner_candidates
-                .get(&key)
-                .and_then(|owners| agreed(owners))
-                .cloned();
+            plane.face = face_candidates.get(&key).and_then(unanimous).cloned();
+            plane.face_owner = face_owner_candidates.get(&key).and_then(unanimous).cloned();
             plane.frame = unique_frames
                 .get(&key)
                 .copied()
@@ -550,12 +529,6 @@ pub(super) fn reference_planes(
         }
     }
     Ok(planes)
-}
-
-/// The value that every one of `values` is.
-fn agreed<T: PartialEq>(values: &[T]) -> Option<&T> {
-    let (first, rest) = values.split_first()?;
-    rest.iter().all(|other| other == first).then_some(first)
 }
 
 /// The distance a `D1` display shows: a bare number in the document's length
@@ -741,7 +714,7 @@ fn offset_plane_distance(
     stored: Option<&Vec<Length>>,
     length_unit: Option<UnitSymbol>,
 ) -> (Option<Length>, bool) {
-    if let Some(distance) = stored.and_then(|distances| agreed(distances)) {
+    if let Some(distance) = stored.and_then(unanimous) {
         return (Some(*distance), false);
     }
     let displayed = feature
@@ -788,22 +761,16 @@ pub(super) fn reference_points(
 ) -> HashMap<String, Point3> {
     let mut candidates = HashMap::<&str, Option<Point3>>::new();
     for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = names.feature_offsets(histories);
-        starts.sort_by_key(|left| left.0);
-        for (index, &(_, history_index, feature_index)) in starts.iter().enumerate() {
-            let feature = &histories[history_index].features[feature_index];
+        let objects = FeatureObjects::new(histories, lane);
+        for feature in histories.iter().flat_map(|history| &history.features) {
             if feature.input_class.as_deref() != Some("moRefPoint_c") {
                 continue;
             }
-            let Some(name) = names.of(feature) else {
+            let (Some(name), Some(span)) = (objects.names().of(feature), objects.span(feature))
+            else {
                 continue;
             };
-            let record_end = starts
-                .get(index + 1)
-                .and_then(|next| usize::try_from(next.0).ok())
-                .unwrap_or(lane.native_payload.len());
-            if let Some(point) = resolved_reference_point(&lane.native_payload, name, record_end) {
+            if let Some(point) = resolved_reference_point(&lane.native_payload, name, span.end) {
                 agree(
                     &mut candidates,
                     feature.id.as_str(),
@@ -911,25 +878,15 @@ pub(super) fn coordinate_systems(
 ) -> Result<HashMap<String, AxesFrame>, CodecError> {
     let mut candidates = HashMap::<&str, Option<AxesFrame>>::new();
     for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = names.feature_offsets(histories);
-        starts.sort_by_key(|left| left.0);
-        for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
-            let feature = &histories[history_index].features[feature_index];
+        let objects = FeatureObjects::new(histories, lane);
+        for feature in histories.iter().flat_map(|history| &history.features) {
             if feature.input_class.as_deref() != Some("moCoordSys_c") {
                 continue;
             }
-            let end = starts
-                .get(index + 1)
-                .and_then(|next| usize::try_from(next.0).ok())
-                .unwrap_or(lane.native_payload.len());
-            let Ok(start) = usize::try_from(start) else {
+            let Some(span) = objects.span(feature) else {
                 continue;
             };
-            let Some(record) = lane.native_payload.get(start..end) else {
-                continue;
-            };
-            if let Some(frame) = resolved_coordinate_system(ctx, record)? {
+            if let Some(frame) = resolved_coordinate_system(ctx, &lane.native_payload[span])? {
                 agree(
                     &mut candidates,
                     feature.id.as_str(),
@@ -2118,11 +2075,8 @@ pub(super) fn reference_axes(
         known_sources.insert(source);
     }
     for lane in lanes {
-        let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = names.feature_offsets(histories);
-        starts.sort_by_key(|left| left.0);
-        for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
-            let feature = &histories[history_index].features[feature_index];
+        let objects = FeatureObjects::new(histories, lane);
+        for feature in histories.iter().flat_map(|history| &history.features) {
             if native_object_class(feature.input_class.as_deref().unwrap_or_default())
                 != NativeClassKind::ReferenceAxis
                 || axes
@@ -2131,20 +2085,10 @@ pub(super) fn reference_axes(
             {
                 continue;
             }
-            let Some(end) = starts
-                .get(index + 1)
-                .map_or(Some(lane.native_payload.len()), |next| {
-                    index_from_u64(next.0)
-                })
-            else {
+            let Some(Range { start, end }) = objects.span(feature) else {
                 continue;
             };
-            let Ok(start) = usize::try_from(start) else {
-                continue;
-            };
-            let Some(bytes) = lane.native_payload.get(start..end) else {
-                continue;
-            };
+            let bytes = &lane.native_payload[start..end];
             let mut axis_data_classes = Vec::new();
             for class in &lane.classes {
                 if matches!(
@@ -3282,27 +3226,7 @@ fn constraint_midplane_frame(
             if (squared_norm - 1.0).abs() > EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9 {
                 return None;
             }
-            let reference = if normal.x.abs() <= normal.y.abs() && normal.x.abs() <= normal.z.abs()
-            {
-                Vector3::new(1.0, 0.0, 0.0)
-            } else if normal.y.abs() <= normal.z.abs() {
-                Vector3::new(0.0, 1.0, 0.0)
-            } else {
-                Vector3::new(0.0, 0.0, 1.0)
-            };
-            let projection =
-                reference.x * normal.x + reference.y * normal.y + reference.z * normal.z;
-            let u_axis = Vector3::new(
-                reference.x - projection * normal.x,
-                reference.y - projection * normal.y,
-                reference.z - projection * normal.z,
-            );
-            let u_length = (u_axis.x * u_axis.x + u_axis.y * u_axis.y + u_axis.z * u_axis.z).sqrt();
-            let u_axis = Vector3::new(
-                u_axis.x / u_length,
-                u_axis.y / u_length,
-                u_axis.z / u_length,
-            );
+            let u_axis = *UnitVector3::new(normal)?.derived_reference().as_raw();
             Some((
                 Point3::new(
                     normal.x * distance * NATIVE_TO_IR,

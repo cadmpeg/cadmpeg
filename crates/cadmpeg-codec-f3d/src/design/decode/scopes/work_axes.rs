@@ -1,4 +1,4 @@
-use super::point_data::{POINT_DATA_TYPE_GUID, POINT_DATA_VERSION};
+use super::point_data::{PointDataVersion, POINT_DATA_TYPE_GUID};
 use super::point_direction::FrameTail;
 use crate::bytes::reference_fields::{read_reference_fields, ReadField};
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
@@ -9,7 +9,7 @@ use crate::records::feature::work_axes::{
     AxisEndpointReading, AxisReference, AxisReferenceRun, DesignWorkAxisCandidate,
     DesignWorkAxisConstruction, DesignWorkAxisSource,
 };
-use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
+use crate::records::feature::work_geometry::{PointDirectionVersion, POINT_DIRECTION_TYPE_GUID};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -471,7 +471,7 @@ fn point_direction(
     ctx: &DecodeContext<'_>,
     reader: &mut Reader<'_>,
     candidate: &mut DesignWorkAxisCandidate,
-    version: u32,
+    version: PointDirectionVersion,
     records: &IndexedRecordOffsets,
     registrations: WorkAxisRegistrations<'_>,
 ) -> Result<(), CodecError> {
@@ -489,10 +489,15 @@ fn point_direction(
     candidate.displacement = reader.reals();
     let point_parameters = reader.reals();
     let reference_type = reader.read(View::req_u32_le);
-    let (tangent_prefix, tangent) = if version == 4 {
-        (reader.read(View::req_u8), reader.reals())
+    let tangent_prefix = if version.tangent_prefix {
+        reader.read(View::req_u8)
     } else {
-        (ReadField::Absent, [ReadField::Absent; 3])
+        ReadField::Absent
+    };
+    let tangent = if version.tangent {
+        reader.reals()
+    } else {
+        [ReadField::Absent; 3]
     };
     candidate.source = Some(DesignWorkAxisSource::PointDirection {
         bounding_box_index,
@@ -504,7 +509,7 @@ fn point_direction(
     });
     let inputs = reader.references(ctx)?;
     candidate.frame = if inputs.complete() {
-        reader.frame(version == 4, records, registrations)
+        reader.frame(version.has_settled_tail(), records, registrations)
     } else {
         DesignDirectionFrame::Unstated
     };
@@ -520,20 +525,20 @@ fn point_data(
     reader: &mut Reader<'_>,
     reading: &mut AxisEndpointReading,
     record_index: u32,
-    version: u32,
+    version: PointDataVersion,
     records: &IndexedRecordOffsets,
     registrations: WorkAxisRegistrations<'_>,
 ) -> Result<(), CodecError> {
     if !reader.prefix(ctx, &mut reading.prefix, record_index)? {
         return Ok(());
     }
-    reading.bounding_box_index = if version >= 2 {
+    reading.bounding_box_index = if version.has_bounding_box_index() {
         reader.read(View::req_u32_le)
     } else {
         ReadField::Absent
     };
     reading.parameters = reader.reals();
-    reading.pick_point_parameter = if version >= 1 {
+    reading.pick_point_parameter = if version.has_pick_point_parameter() {
         let start = reader.view.position();
         let end = reader.view.end() - reader.source.start();
         let read = read_reference_fields(
@@ -561,14 +566,14 @@ fn point_data(
     };
     reading.position = reader.reals();
     reading.reference_type = reader.read(View::req_u32_le);
-    reading.tangent = if version >= 3 {
+    reading.tangent = if version.has_tangent() {
         reader.reals()
     } else {
         [ReadField::Absent; 3]
     };
     reading.inputs = reader.references(ctx)?;
     reading.frame = if reading.inputs.complete() {
-        reader.frame(version == POINT_DATA_VERSION, records, registrations)
+        reader.frame(version.has_settled_tail(), records, registrations)
     } else {
         DesignDirectionFrame::Unstated
     };
@@ -726,10 +731,12 @@ pub(super) fn decode_work_axis(
                 version: ReadField::Value(version),
                 ..Default::default()
             };
-            if registered.is_none() || !matches!(version, 1 | 4) {
+            let Some(version) =
+                PointDirectionVersion::new(version).filter(|_| registered.is_some())
+            else {
                 evidence.candidates.push(candidate);
                 continue;
-            }
+            };
             let mut reader = Reader::new(source, start, end)?;
             if let Err(error) = ctx.run_part(|| {
                 point_direction(
@@ -798,18 +805,15 @@ pub(super) fn decode_work_axis(
                         if registered.is_some_and(|(_, expected)| expected != version) {
                             continue;
                         }
-                        if version > 3 {
-                            endpoint.readings.push(AxisEndpointReading {
-                                version: ReadField::Value(version),
-                                ..Default::default()
-                            });
-                            continue;
-                        }
-                        let mut reader = Reader::new(source, point_start, point_end)?;
                         let mut reading = AxisEndpointReading {
                             version: ReadField::Value(version),
                             ..Default::default()
                         };
+                        let Some(version) = PointDataVersion::new(version) else {
+                            endpoint.readings.push(reading);
+                            continue;
+                        };
+                        let mut reader = Reader::new(source, point_start, point_end)?;
                         if let Err(error) = ctx.run_part(|| {
                             point_data(
                                 ctx,
