@@ -96,18 +96,17 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
     /// on its work counts these.
     pub fn around(&self, point: P) -> impl Iterator<Item = usize> + '_ {
         // The reach is half a tolerance beyond the points that are near, so
-        // that no rounding of a cell number hides one of them. It is less than
-        // half a cell, so the cells at its two ends are all that it meets.
+        // that no rounding of a cell number hides one of them.
         let reach = 1.5 * self.tolerance;
         let low = self.cell(point.into(), -reach);
         let high = self.cell(point.into(), reach);
         let mut next = Some(low);
         let cells = std::iter::from_fn(move || {
             let cell = next?;
-            next = (0..N).find(|axis| cell[*axis] != high[*axis]).map(|axis| {
+            next = (0..N).find(|axis| cell[*axis] < high[*axis]).map(|axis| {
                 let mut after = cell;
                 after[..axis].copy_from_slice(&low[..axis]);
-                after[axis] = high[axis];
+                after[axis] += 1;
                 after
             });
             Some(cell)
