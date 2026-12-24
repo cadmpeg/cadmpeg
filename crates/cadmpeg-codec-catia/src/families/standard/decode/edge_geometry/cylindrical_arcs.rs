@@ -1644,10 +1644,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
         for &ci in &coedges_by_edge[ei] {
             let coedge = &mut ir.geometry.coedges[ci];
             if need_swap {
-                coedge.sense = match coedge.sense {
-                    Sense::Forward => Sense::Reversed,
-                    Sense::Reversed => Sense::Forward,
-                };
+                coedge.sense = coedge.sense.reversed();
             }
             coedge.use_curve = None;
             if coedge.pcurves.is_empty() {

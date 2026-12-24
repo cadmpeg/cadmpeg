@@ -1344,7 +1344,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 }
                 let mut crossing = false;
                 let profile = if let Some(profile) =
-                    complete_ordered_compact_line_profile(ctx, &lines, markers.len())?
+                    complete_ordered_compact_line_profile(&lines, markers.len())
                 {
                     let segments = lines
                         .iter()

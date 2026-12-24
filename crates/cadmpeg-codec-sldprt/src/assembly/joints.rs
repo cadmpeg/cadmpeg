@@ -46,9 +46,9 @@ use super::METRES_TO_MILLIMETRES;
 
 /// Smallest admitted length of an axis or normal before it is normalised.
 const EPS_DIRECTION_LENGTH: f64 = 1e-12;
-/// Largest deviation of a selection frame's translation from an occurrence's, in millimetres.
+/// Largest distance of a selection frame's translation from an occurrence's, in millimetres.
 const EPS_FRAME_TRANSLATION: f64 = 1e-6;
-/// Largest deviation of a selection frame's rotation entry from an occurrence's.
+/// Largest distance of a selection frame's axis from an occurrence's.
 const EPS_FRAME_ROTATION: f64 = 1e-9;
 
 /// The joint features of one mate list, and what their mapping left open.
@@ -178,25 +178,22 @@ impl Tree {
             }
             _ => return None,
         };
-        let rotation = [[r00, r10, r20], [r01, r11, r21], [r02, r12, r22]];
-        let translation = [tx, ty, tz].map(|value| value * METRES_TO_MILLIMETRES);
+        let [tx, ty, tz] = [tx, ty, tz].map(|value| value * METRES_TO_MILLIMETRES);
+        let stated = Transform::affine([
+            [r00, r10, r20, tx],
+            [r01, r11, r21, ty],
+            [r02, r12, r22, tz],
+        ])?;
         let first = self
             .by_x
-            .partition_point(|(x, _)| x - translation[0] < -EPS_FRAME_TRANSLATION);
+            .partition_point(|(x, _)| x - tx < -EPS_FRAME_TRANSLATION);
         let mut found = self.by_x[first..]
             .iter()
-            .take_while(|(x, _)| x - translation[0] <= EPS_FRAME_TRANSLATION)
+            .take_while(|(x, _)| x - tx <= EPS_FRAME_TRANSLATION)
             .map(|&(_, index)| &self.paths[index])
             .filter(|path| {
                 path.world.is_some_and(|world| {
-                    let rows = world.affine_rows();
-                    (0..3).all(|row| {
-                        (rows[row][3] - translation[row]).abs() <= EPS_FRAME_TRANSLATION
-                            && (0..3).all(|column| {
-                                (rows[row][column] - rotation[row][column]).abs()
-                                    <= EPS_FRAME_ROTATION
-                            })
-                    })
+                    world.agrees_with(stated, EPS_FRAME_TRANSLATION, EPS_FRAME_ROTATION)
                 })
             });
         let first = found.next()?;

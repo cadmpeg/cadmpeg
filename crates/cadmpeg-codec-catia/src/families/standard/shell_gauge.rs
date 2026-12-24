@@ -717,10 +717,7 @@ fn reverse_loop(ir: &mut CadIr, index: &IrIndex, loop_id: &LoopId) -> Result<(),
             ));
         };
         let coedge = &mut ir.geometry.coedges[coedge_index];
-        coedge.sense = match coedge.sense {
-            Sense::Forward => Sense::Reversed,
-            Sense::Reversed => Sense::Forward,
-        };
+        coedge.sense = coedge.sense.reversed();
         for pcurve in &mut coedge.pcurves {
             let traversed = pcurve
                 .parameter_range

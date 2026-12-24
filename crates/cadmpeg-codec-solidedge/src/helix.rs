@@ -533,11 +533,8 @@ pub(crate) fn project(
                 .get(&id)
                 .and_then(|&i| ir.design.features.get_mut(i))
             {
-                let native_options = match &mut feature.definition.operation {
-                    FeatureOperation::Native { native_options, .. }
-                    | FeatureOperation::Unresolved { native_options, .. } => native_options,
-                    FeatureOperation::HelicalSweep(sweep) => &mut sweep.native_options,
-                    _ => continue,
+                let Some(native_options) = feature.definition.operation.native_options_mut() else {
+                    continue;
                 };
                 for (after, name) in [
                     (helix_options::FIRST_LIMIT, "first_limit"),

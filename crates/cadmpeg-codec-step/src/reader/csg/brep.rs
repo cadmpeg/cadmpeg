@@ -6,7 +6,6 @@
 //! used once in each direction. A closed side surface carries a seam: the
 //! profile segment or profile vertex the sweep starts from.
 
-use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::draft::ModelDraft;
@@ -295,17 +294,10 @@ impl SolidBuilder {
     /// The solid body of every face built so far. Edges that bound no face
     /// and their curves are dropped.
     pub(super) fn finish(mut self, name: Option<String>) -> Result<BuiltSolid, String> {
-        let mut uses = BTreeMap::<EdgeId, Vec<usize>>::new();
-        for (index, coedge) in self.coedges.iter().enumerate() {
-            uses.entry(coedge.edge.clone()).or_default().push(index);
-        }
-        for partners in uses.values() {
-            for (position, &index) in partners.iter().enumerate() {
-                let next = partners[(position + 1) % partners.len()];
-                self.coedges[index].radial_next = self.coedges[next].id.clone();
-            }
-        }
-        self.edges.retain(|edge| uses.contains_key(&edge.id));
+        cadmpeg_ir::topology::radial_rings::link(&mut self.coedges);
+        let used: std::collections::BTreeSet<&EdgeId> =
+            self.coedges.iter().map(|coedge| &coedge.edge).collect();
+        self.edges.retain(|edge| used.contains(&edge.id));
         let carriers: std::collections::BTreeSet<CurveId> = self
             .edges
             .iter()
