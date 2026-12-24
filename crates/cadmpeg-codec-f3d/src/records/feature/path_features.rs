@@ -525,18 +525,58 @@ impl DesignSweepOrientationKind {
     pub(crate) const fn follows_rail(self) -> bool {
         matches!(self, Self::RailToPathEnd | Self::RailFullExtent)
     }
+}
 
-    /// Bytes from the result-operation u32 of a Sweep scope with `lanes`
-    /// scalar lanes to the orientation u32 that stores `self`.
-    pub(crate) const fn offset_from_operation(self, lanes: usize) -> Option<usize> {
-        use crate::layout::{six_lane_sweep_controls as six, two_lane_sweep_controls as two};
-        /// A non-null reference is ten bytes longer than a null one.
-        const RAIL_REFERENCE_GROWTH: usize = 10;
-        match (lanes, self.follows_rail()) {
-            (6, false) => Some(six::ORIENTATION),
-            (6, true) => Some(six::ORIENTATION + RAIL_REFERENCE_GROWTH),
-            (2, false) => Some(two::ORIENTATION),
-            _ => None,
+/// A non-null guide reference is this many bytes longer than a null one.
+pub(crate) const GUIDE_REFERENCE_GROWTH: usize = 10;
+
+/// The form of the body of a `Sweep` scope after its result-operation u32.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DesignSweepBodyForm {
+    /// Two scalar lanes.
+    Two,
+    /// Six scalar lanes, with a u32 after the lead flag.
+    Six,
+    /// Six scalar lanes, without that u32.
+    ShortSix,
+}
+
+impl DesignSweepBodyForm {
+    /// The forms of a scope body with `lanes` scalar lanes.
+    pub(crate) const fn of_lanes(lanes: usize) -> &'static [Self] {
+        match lanes {
+            2 => &[Self::Two],
+            6 => &[Self::Six, Self::ShortSix],
+            _ => &[],
+        }
+    }
+
+    /// Bytes from the result-operation u32 to the solid flag.
+    pub(crate) const fn solid_flag(self) -> Option<usize> {
+        use crate::layout::{
+            short_six_lane_sweep_controls as short, six_lane_sweep_controls as six,
+        };
+        match self {
+            Self::Two => None,
+            Self::Six => Some(six::SOLID_FLAG),
+            Self::ShortSix => Some(short::SOLID_FLAG),
+        }
+    }
+
+    /// Bytes from the result-operation u32 to the orientation u32 that stores
+    /// `kind`.
+    pub(crate) const fn orientation(self, kind: DesignSweepOrientationKind) -> Option<usize> {
+        use crate::layout::{
+            short_six_lane_sweep_controls as short, six_lane_sweep_controls as six,
+            two_lane_sweep_controls as two,
+        };
+        match (self, kind.follows_rail()) {
+            (Self::Two, false) => Some(two::ORIENTATION),
+            (Self::Two, true) => None,
+            (Self::Six, false) => Some(six::ORIENTATION),
+            (Self::Six, true) => Some(six::ORIENTATION + GUIDE_REFERENCE_GROWTH),
+            (Self::ShortSix, false) => Some(short::ORIENTATION),
+            (Self::ShortSix, true) => Some(short::ORIENTATION + GUIDE_REFERENCE_GROWTH),
         }
     }
 }

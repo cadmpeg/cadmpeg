@@ -397,7 +397,7 @@ pub(crate) fn collect_pick_witnesses(
     };
     for (id, kind) in needed {
         let witness = if kind == "Edge" {
-            edge_witness(&ir.geometry, &lookup, id)
+            edge_witness(&ir.geometry, &lookup, id)?
         } else {
             face_witness(&ir.geometry, &lookup, id)
         };
@@ -722,13 +722,11 @@ fn edge_witness(
     topology: &cadmpeg_ir::document::Topology,
     lookup: &WitnessIndex<'_>,
     edge_id: &str,
-) -> Option<Witness> {
-    use cadmpeg_ir::geometry::SolvedCurveGeometry;
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
-
-    let edge = &topology.edges[*lookup.edges.get(edge_id)?];
-    let vertex_point = |id: &cadmpeg_ir::ids::VertexId| -> Option<FinitePoint3> {
+) -> Result<Option<Witness>, CodecError> {
+    let Some(edge) = lookup.edges.get(edge_id).map(|at| &topology.edges[*at]) else {
+        return Ok(None);
+    };
+    let vertex_point = |id: &cadmpeg_ir::ids::VertexId| {
         let vertex = &topology.vertices[*lookup.vertices.get(id.as_str())?];
         let point = &topology.points[*lookup.points.get(vertex.point.as_str())?];
         Some(point.position())
@@ -737,70 +735,14 @@ fn edge_witness(
         .ends
         .as_ref()
         .and_then(|ends| Some([vertex_point(&ends.start)?, vertex_point(&ends.end)?]));
-    let curve = edge
-        .curve()
-        .and_then(|id| lookup.curves.get(id.as_str()).map(|&i| &topology.curves[i]));
-    let midpoint = endpoints.and_then(|[a, b]| {
-        let (a, b) = (a.get(), b.get());
-        FinitePoint3::new(Point3::new(
-            0.5 * (a.x + b.x),
-            0.5 * (a.y + b.y),
-            0.5 * (a.z + b.z),
-        ))
+    let curve = edge.curve().and_then(|id| {
+        lookup
+            .curves
+            .get(id.as_str())
+            .map(|&at| &topology.curves[at])
     });
-    let shown = curve.and_then(|curve| Some((curve.geometry.solved()?.flattened()?, curve)));
-    let shown = shown
-        .as_ref()
-        .map(|(geometry, curve)| (geometry.as_ref(), *curve));
-    let (point, direction) = match shown {
-        Some((SolvedCurveGeometry::Line(line), curve)) => {
-            let dir = line.direction();
-            let pt = midpoint
-                .or_else(|| {
-                    let [start, end] = curve.parameter_range.as_ref()?.endpoints();
-                    let t = 0.5 * (start + end);
-                    let o = line.origin().get();
-                    let d = dir.as_raw();
-                    FinitePoint3::new(Point3::new(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t))
-                })
-                .or_else(|| Some(line.origin()));
-            (pt, Some(dir))
-        }
-        Some((SolvedCurveGeometry::Circle(circle), curve)) => {
-            let angle = curve.parameter_range.as_ref().map_or(0.0, |range| {
-                let [start, end] = range.endpoints();
-                0.5 * (start + end)
-            });
-            let (sin_t, cos_t) = angle.sin_cos();
-            let center = circle.center().get();
-            let radius = circle.radius().get();
-            let u_axis = circle.frame().reference().as_raw();
-            let v_axis = circle.frame().binormal();
-            let v_axis = v_axis.as_raw();
-            let pt = FinitePoint3::new(Point3::new(
-                center.x + radius * (cos_t * u_axis.x + sin_t * v_axis.x),
-                center.y + radius * (cos_t * u_axis.y + sin_t * v_axis.y),
-                center.z + radius * (cos_t * u_axis.z + sin_t * v_axis.z),
-            ))
-            .or(midpoint);
-            let dir = UnitVector3::normalized(Vector3::new(
-                -sin_t * u_axis.x + cos_t * v_axis.x,
-                -sin_t * u_axis.y + cos_t * v_axis.y,
-                -sin_t * u_axis.z + cos_t * v_axis.z,
-            ));
-            (pt, dir)
-        }
-        _ => (midpoint, None),
-    };
-    if point.is_none() && direction.is_none() && endpoints.is_none() {
-        return None;
-    }
-    Some(Witness {
-        point,
-        direction,
-        endpoints,
-        ..Witness::default()
-    })
+    let witness = Witness::of_edge(edge, curve, endpoints)?;
+    Ok((witness != Witness::default()).then_some(witness))
 }
 
 fn face_witness(

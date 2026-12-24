@@ -3,7 +3,7 @@
 //! a Fusion timeline in the v11 design layer (§6.2 to §6.5), read from the
 //! scope records and their operand records.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::records::feature::combine::BooleanKind;
 use cadmpeg_core::decode::DecodeContext;
@@ -38,6 +38,7 @@ use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
 use super::exactness::{self, Mark, MarkOwner};
+use super::extrude::absent_limit::AbsentLimit;
 use super::parameters::OwnerPlace;
 use super::read::{self, Read};
 use super::{bodies, pattern, selections, sheet_metal, stored, surfaces};
@@ -82,9 +83,46 @@ pub(super) struct Source<'a> {
     marks: Vec<(&'static str, Exactness)>,
     pub(super) assumed: Vec<LossNote>,
     pub(super) bound_move_faces: bool,
+    /// Whether the reading takes each limit face that lacks a name of its
+    /// recipe as absent from the input state.
+    absent_limits: bool,
 }
 
 impl<'a> Source<'a> {
+    /// The source of a second reading of the feature, which takes each limit
+    /// face that lacks a name of its recipe as absent from the input state.
+    pub(super) fn without_absent_limits(&self) -> Self {
+        Source {
+            feature: self.feature,
+            scope: self.scope,
+            read: self.read,
+            parameters: self.parameters,
+            places: self.places,
+            component: self.component,
+            cut_occurrence: self.cut_occurrence,
+            unread: Vec::new(),
+            unstated: Vec::new(),
+            marks: Vec::new(),
+            assumed: Vec::new(),
+            bound_move_faces: false,
+            absent_limits: true,
+        }
+    }
+
+    /// Whether the reading takes the face that `group` selects as absent.
+    pub(super) fn lacks_limit(&self, group: &DesignConstructionOperandGroup) -> bool {
+        self.absent_limits && self.names_partly(group)
+    }
+
+    /// Whether a face that `group` selects lacks a name of its recipe.
+    pub(super) fn names_partly(&self, group: &DesignConstructionOperandGroup) -> bool {
+        group.members().iter().any(|member| {
+            self.read
+                .face(self.scope, member.value)
+                .is_some_and(crate::history::face_operand_history::is_partly_named)
+        })
+    }
+
     /// The source holds `operand` and the selection of it is unread.
     pub(super) fn unread<O: MemberOrder>(&mut self, operand: &'static str) -> Selection<O> {
         self.unread.push(operand);
@@ -534,6 +572,9 @@ pub(super) struct Projected {
     /// Move Face / Offset Faces features whose `faces` picks carry ASM face
     /// slots directly from history binding.
     pub(super) bound_move_faces: BTreeSet<FeatureId>,
+    /// The second readings of the extrusions with a limit face that the input
+    /// state can lack.
+    pub(super) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
 }
 
 /// State the operation of each feature of `features` that the timeline left
@@ -557,6 +598,7 @@ pub(super) fn project(
     let mut incomplete = BTreeSet::new();
     let mut native = BTreeSet::new();
     let mut bound_move_faces = BTreeSet::new();
+    let mut absent_limits = BTreeMap::new();
     let mut by_id = HashMap::new();
     for scope in scopes {
         by_id
@@ -592,6 +634,7 @@ pub(super) fn project(
             marks: Vec::new(),
             assumed: Vec::new(),
             bound_move_faces: false,
+            absent_limits: false,
         };
         let charged = losses.len();
         let operation = operation(ctx, &mut source, losses)?;
@@ -605,6 +648,11 @@ pub(super) fn project(
             source.unstated(format!(
                 "the operands of each construction group that does not close, at the records {records:?}"
             ));
+        }
+        if let Some(FeatureOperation::Extrude(extrude)) = &operation {
+            if let Some(reading) = AbsentLimit::read(extrude, &losses[charged..], &source) {
+                absent_limits.insert(feature.id.clone(), reading);
+            }
         }
         if let Some(operation) = &operation {
             let mut selected = exactness::selected(operation, read.groups(scope))?;
@@ -724,7 +772,7 @@ pub(super) fn project(
             continue;
         };
         if scope.enters_empty_state() {
-            first_solid(&mut operation);
+            first_body(&mut operation);
         }
         if marked {
             feature.unstated = Some(Unstated::Members);
@@ -736,28 +784,29 @@ pub(super) fn project(
         incomplete,
         native,
         bound_move_faces,
+        absent_limits,
     })
 }
 
-/// A join of a solid with the empty state makes a new body.
-fn first_solid(operation: &mut FeatureOperation) {
-    let Some(SolidOutput {
-        body: Some(BodyForm::Solid),
-        boolean: Some(boolean),
-    }) = operation.solid_output_mut()
-    else {
-        return;
+/// A join with the empty state makes a new body.
+fn first_body(operation: &mut FeatureOperation) {
+    let boolean = match operation {
+        FeatureOperation::BoundaryFill(fill) => &mut fill.boolean,
+        _ => match operation.solid_output_mut() {
+            Some(output) => &mut output.boolean,
+            None => return,
+        },
     };
     if !matches!(
         boolean,
-        Boolean::Apply {
+        Some(Boolean::Apply {
             op: BooleanOp::Join,
             ..
-        }
+        })
     ) {
         return;
     }
-    *boolean = Boolean::NewBody;
+    *boolean = Some(Boolean::NewBody);
     if let Some(settings) = operation.source_settings_mut() {
         settings.insert(
             cadmpeg_ir::codec_name!("f3d:operation"),
@@ -1314,9 +1363,7 @@ fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
 /// of the stored planes of these Sketches. A split of faces is assumed to cut
 /// with this sweep (DR-4065G).
 fn spatial_split_method(picks: &[Picked], read: &Read<'_>) -> Option<SplitMethod> {
-    let mut normals = picks.iter().map(|pick| read.spatial_curve_normal(pick));
-    let normal = normals.next()??;
-    normals.all(|other| other == Some(normal)).then(|| {
+    read.spatial_curves_normal(picks).map(|normal| {
         SplitMethod::Project(Box::new(ProjectionDirection::Along(Construction::<
             kinds::Direction,
         >::new(

@@ -4,6 +4,7 @@
 use crate::history_records::fast_map::FastMap;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::curve_payloads::SpringCurvePayload;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -234,29 +235,12 @@ pub(crate) fn spring_supports(
         };
         candidates.push((slot, curve, owner));
     }
-    let mut replacements = Vec::new();
-    let workers = cadmpeg_core::parallelism().min(candidates.len());
-    let mut done = 0;
-    if workers > 1 && candidates.len() >= 2 {
-        let forks = ctx.fork_each(workers, &candidates, |local, &(slot, curve, owner)| {
-            Some(check_spring_candidate(local, &index, slot, curve, owner))
-        });
-        for forked in forks {
-            if !ctx.commit_fork(&forked) {
-                break;
-            }
-            done += 1;
-            if let Some(replacement) = forked.value? {
-                replacements.push(replacement);
-            }
-        }
-    }
-    for &(slot, curve, owner) in &candidates[done..] {
-        if let Some(replacement) = check_spring_candidate(ctx, &index, slot, curve, owner)? {
-            replacements.push(replacement);
-        }
-    }
-    Ok(replacements)
+    let replacements = ctx.try_map_ordered_with(
+        Schedule::at_once(cadmpeg_core::parallelism()),
+        &candidates,
+        |ctx, &(slot, curve, owner)| check_spring_candidate(ctx, &index, slot, curve, owner),
+    )?;
+    Ok(replacements.into_iter().flatten().collect())
 }
 
 #[cfg(test)]
@@ -307,13 +291,10 @@ fn project_edges(ir: &mut CadIr) -> Result<Vec<Projection>, CodecError> {
         });
         compute_edge_projection(edge, linear, line, ends.unwrap_or_default())
     };
-    let computed = if ir.geometry.edges.len() >= 256 && cadmpeg_core::parallelism() > 1 {
-        crate::scoped::ordered(ir.geometry.edges.len(), |idx| {
-            project_one(&ir.geometry.edges[idx])
-        })
-    } else {
-        ir.geometry.edges.iter().map(project_one).collect()
-    };
+    let edges = &ir.geometry.edges;
+    let computed = Schedule::at_once(cadmpeg_core::parallelism())
+        .when(edges.len() >= 256)
+        .map(edges.len(), |at| project_one(&edges[at]));
     let mut projections = Vec::with_capacity(computed.len());
     for (edge, (parameters, projection)) in ir.geometry.edges.iter_mut().zip(computed) {
         if let Some(parameters) = parameters {

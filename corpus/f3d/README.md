@@ -347,6 +347,10 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 
 Built through the Fusion API in Fusion `2706.1.17` for the faces of a `ConvertToSheetMetal` scope (DR-4156). `convert_to_sheet_metal.f3d` is a `60 × 40 × 2 mm` plate converted with its top face picked at `(30, 20, 2) mm` as the face that stays in place. It yields `1 body` of `4800 mm³`.
 
+### Sheet-metal rule
+
+Built through the Fusion API in Fusion `2706.1.17` for the values of a sheet-metal rule (DR-93). `sheet_rule_relief_width.f3d` is a `60 × 40 × 2 mm` plate converted to sheet metal, with a rule `R_ef_width` that differs from `Steel (mm)` in its `5 mm` bend radius and its `1.3 mm` bend-relief width, and a `20 mm` edge flange along the full edge at x = 60 mm. It yields `1 body` of `6593.98 mm³`.
+
 ### Ribs and webs
 
 Built through the Fusion API in Fusion `2706.1.17` for the curve list of a `Rib` or `Web` scope (DR-1250). Each wall is symmetric and grows to the next material. Every fixture yields `1 body`.
@@ -543,6 +547,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `loft_body_edge.f3d` | Cylinder of radius `10 mm` and height `20 mm`; a joining Loft from its top edge to a circle of radius `5 mm` on a plane `35 mm` above `XY`, both end conditions Free |
 | `ruled_sheet_edge.f3d` | Surface over `x = 0..40 mm`, `z = 0..20 mm` at `y = 0`; a Ruled Surface of `5 mm`, normal to it, along its edge at `z = 20 mm` |
 | `sweep_sheet_edge.f3d` | The same surface; a New Body Sweep of a circle of radius `2 mm` along its edge at `z = 20 mm`, `502.6548 mm³` |
+
+### Stitches
+
+Built through the Fusion API in Fusion `2706.1.17` in a new, empty design. `SurfaceStitch1` joins every surface body of the design with a tolerance of `0.1 mm` and the operation New Body; no input body remains.
+
+| File | Input surfaces | Bodies | Volume (mm³) | Area (mm²) | Faces |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `stitch_two_components.f3d` | Two surface extrudes of `20 mm`, from a line of `40 mm` in component `CA` and a line of `30 mm` in component `CB` that meet at `(40, 0) mm` | 1 surface body, in `CA` | `0` | `1400` | 2 |
+| `stitch_closed_box.f3d` | Four walls of a `40 × 30 × 10 mm` box, a bottom patch, and a top patch | 1 solid body | `12000` | `3800` | 6 |
 
 ### Reverse Normal
 

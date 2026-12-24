@@ -13,7 +13,7 @@
 
 use std::cell::Cell;
 
-use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimit, ResourceLimits};
+use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 use cadmpeg_core::CodecError;
 use serde::de::DeserializeOwned;
 
@@ -85,14 +85,8 @@ pub(super) fn within_state_chain(depth: u64) -> Result<(), String> {
     if depth <= limit {
         return Ok(());
     }
-    let refusal = ResourceLimit::budget_exceeded(
-        ResourceDimension::RecursionDepth,
-        limit,
-        limit,
-        depth - limit,
-        "CADIR state base chain depth",
-    )
-    .with_scope(LimitScope::Session);
+    // The refusal states the first state past the ceiling.
+    let refusal = super::state_chain::refusal(limit, 1);
     session.refusal.get_or_insert(refusal);
     SESSION.set(session);
     Err(format!(

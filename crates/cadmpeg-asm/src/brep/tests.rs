@@ -9,9 +9,9 @@ use super::dense::{
 };
 use super::emit::{emit_attributes_dense, emit_container_rows, emit_edges, CurveSenseRefs};
 use super::geometry::{
-    analytic_procedural_surface, classify_body_kinds, collapsed_edges,
-    edge_pcurve_parameter_ranges, is_known_record_head, is_stream_delimiter,
-    pcurve_ranges_on_domain, point_vector, rational_four_arc_circle, straight_parameter_scale,
+    analytic_procedural_surface, classify_body_kinds, coedge_pcurve_interval, collapsed_edges,
+    is_known_record_head, is_stream_delimiter, point_vector, rational_four_arc_circle,
+    straight_parameter_scale,
 };
 use super::records::{self, BodyNativeKey};
 use super::topology::{shell_faces, shell_wire_roots, subshell_ancestor_shells};
@@ -1208,11 +1208,12 @@ fn subshell_wires_project_onto_the_nearest_shell() {
 }
 
 #[test]
-fn reversed_edge_negates_its_pcurve_validation_interval() {
+fn a_pcurve_interval_runs_in_the_direction_of_its_coedge() {
+    use cadmpeg_ir::topology::Sense::{Forward, Reversed};
+
     let edge = Record {
         index: 1,
         name: "edge".into(),
-
         tokens: vec![
             Token::Ref(-1),
             Token::Long(-1),
@@ -1229,26 +1230,40 @@ fn reversed_edge_negates_its_pcurve_validation_interval() {
         offset: 0,
         len: 0,
     };
-
-    assert_eq!(
-        edge_pcurve_parameter_ranges(&edge),
-        Some([[-0.55, -0.60], [0.55, 0.60]])
-    );
-    let candidate = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![
-            cadmpeg_ir::math::Point2::new(0.0, 0.0),
-            cadmpeg_ir::math::Point2::new(1.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .unwrap();
-    assert_eq!(
-        pcurve_ranges_on_domain(&candidate, Some(&edge)),
-        Some(vec![[0.55, 0.60], [0.0, 1.0]])
-    );
+    let line = |[first, last]: [f64; 2]| {
+        cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![first, first, last, last],
+            vec![
+                cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                cadmpeg_ir::math::Point2::new(1.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap()
+    };
+    // Both signs lie in the first domain, one in each of the next two and
+    // neither in the last.
+    for (domain, sense, wrapper_reversed, expected) in [
+        ([-1.0, 1.0], Forward, false, [0.55, 0.60]),
+        ([-1.0, 1.0], Forward, true, [-0.55, -0.60]),
+        ([-1.0, 1.0], Reversed, false, [-0.60, -0.55]),
+        ([-1.0, 1.0], Reversed, true, [0.60, 0.55]),
+        ([0.0, 1.0], Forward, false, [0.55, 0.60]),
+        ([0.0, 1.0], Reversed, false, [0.60, 0.55]),
+        ([-1.0, 0.0], Forward, false, [-0.55, -0.60]),
+        ([-1.0, 0.0], Reversed, false, [-0.60, -0.55]),
+        ([2.0, 3.0], Forward, false, [2.0, 3.0]),
+        ([2.0, 3.0], Reversed, false, [2.0, 3.0]),
+        ([2.0, 3.0], Reversed, true, [3.0, 2.0]),
+    ] {
+        assert_eq!(
+            coedge_pcurve_interval(&line(domain), Some(&edge), sense, wrapper_reversed),
+            Some(expected),
+            "{domain:?} {sense:?} {wrapper_reversed}"
+        );
+    }
 }
 
 #[test]

@@ -829,6 +829,7 @@ pub(crate) struct PmDcFeatureTerminatorPayload {
 pub(crate) fn inventory(
     ctx: &DecodeContext<'_>,
     document: &RseInventory<'_>,
+    history: &history_states::History<'_>,
 ) -> Result<FeatureInventory, CodecError> {
     let mut issues = Vec::new();
     let mut inventory = FeatureInventory {
@@ -1241,8 +1242,8 @@ pub(crate) fn inventory(
         &mut inventory.issues,
     )?;
     mirror::admit_operands(ctx, document, &mut inventory)?;
-    sheet_metal::contour::read_attachments(ctx, document, &mut inventory)?;
-    sheet_metal::plate_inputs::read(ctx, document, &mut inventory)?;
+    sheet_metal::contour::read_attachments(ctx, document, history, &mut inventory)?;
+    sheet_metal::plate_inputs::read(ctx, document, history, &mut inventory)?;
     Ok(inventory)
 }
 
@@ -5747,7 +5748,7 @@ pub(crate) mod tests {
     mod thicken;
 
     use super::{
-        inventory, json_wire, parse_boolean, parse_boundary_patch, parse_chamfer, parse_edge_item,
+        json_wire, parse_boolean, parse_boundary_patch, parse_chamfer, parse_edge_item,
         parse_entity_style_link, parse_feature, parse_fillet_edge_selection, parse_fillet_edge_set,
         parse_label, parse_part_operation, parse_pattern_feature, parse_placement,
         parse_profile_selection, parse_rdx_variable, parse_surface_body, parse_terminator, ClassId,
@@ -6017,7 +6018,7 @@ pub(crate) mod tests {
         payload: &[u8],
         policy: DecodePolicy,
     ) -> Result<super::FeatureInventory, CodecError> {
-        with_record(type_id, payload, policy, inventory)
+        with_record(type_id, payload, policy, crate::test_support::features)
     }
 
     /// Run `read` over a `PmDc` segment whose first record has `type_id` and

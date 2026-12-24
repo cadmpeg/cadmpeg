@@ -6,11 +6,11 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::ops::surface::BoundaryFill;
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOption, Targets};
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 
 use crate::design_v11::body::tests::{
-    datum, entity, group, names, noted_with, picks, scope, work_plane, Document, Stated,
+    datum, entity, group, names, noted_with, picks, scope, state, work_plane, Document, Stated,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::boundary_fill::{
@@ -87,6 +87,26 @@ fn a_fill_states_its_body_and_plane_tools_and_the_cells_of_its_list() {
             op: BooleanOp::Cut,
             targets: Some(Targets::unread(Anchor::Input)),
         })
+    );
+}
+
+#[test]
+fn a_fill_joined_to_no_body_makes_a_new_body() {
+    let mut scope = scope(DesignFeatureKind::BoundaryFill);
+    if let DesignScopePayloadMut::BoundaryFill(stored) = scope.payload_mut() {
+        stored.prefix = Some(DesignBoundaryFill {
+            operation_word: 1,
+            operands: Some(operands(vec![NonZeroU32::new(140)])),
+        });
+    }
+    scope.input_states = vec![state(4, Vec::new())];
+    let stated = Document::new([scope]).groups(tools()).stated();
+    assert!(!stated.lost("the target bodies"));
+    let fill = fill(&stated);
+    assert_eq!(fill.boolean, Some(Boolean::NewBody));
+    assert_eq!(
+        fill.source_settings[&cadmpeg_ir::codec_name!("f3d:operation")],
+        NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("join")))
     );
 }
 

@@ -11,7 +11,7 @@ use cadmpeg_ir::document::Topology;
 use serde::Serialize;
 
 use super::key::Key;
-use super::{shown, shown_curve, IdMap, Shown};
+use super::IdMap;
 
 /// The geometry of one face or edge, as bytes.
 type Signature = Vec<u8>;
@@ -96,7 +96,7 @@ fn signatures(records: &Topology) -> Result<[Vec<(&str, Signature)>; 2], CodecEr
         .collect::<HashMap<_, _>>();
     let mut curves = HashMap::new();
     for curve in &records.curves {
-        let signature = bytes(&Shown(shown_curve(&curve.geometry)), &[])?;
+        let signature = bytes(&curve.geometry.solved(), &[])?;
         curves.insert(curve.id.as_str(), signature);
     }
     let mut edges = Vec::with_capacity(records.edges.len());
@@ -138,7 +138,7 @@ fn signatures(records: &Topology) -> Result<[Vec<(&str, Signature)>; 2], CodecEr
     }
     let mut surfaces = HashMap::new();
     for surface in &records.surfaces {
-        let signature = bytes(&Shown(shown(&surface.geometry)), &[])?;
+        let signature = bytes(&surface.geometry.solved(), &[])?;
         surfaces.insert(surface.id.as_str(), signature);
     }
     let mut faces = Vec::with_capacity(records.faces.len());

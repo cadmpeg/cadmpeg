@@ -405,9 +405,113 @@
             "operation": {
               "kind": "loft",
               "value": {
+                "correspondence": {
+                  "connectors": [],
+                  "mode": {
+                    "kind": "native",
+                    "value": "alibre:loft-joints"
+                  }
+                },
                 "cross": [],
                 "guides": [],
-                "native_options": {},
+                "native_options": {
+                  "alibre:loft-joints": {
+                    "kind": "list",
+                    "value": [
+                      {
+                        "kind": "list",
+                        "value": [
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": 10.0,
+                              "y": 10.0,
+                              "z": 0.0
+                            }
+                          },
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": 8.0,
+                              "y": 0.0,
+                              "z": 20.0
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "list",
+                        "value": [
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": 10.0,
+                              "y": -10.0,
+                              "z": 0.0
+                            }
+                          },
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": 5.656854249492378,
+                              "y": -5.6568542494923815,
+                              "z": 20.0
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "list",
+                        "value": [
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": -10.0,
+                              "y": -10.0,
+                              "z": 0.0
+                            }
+                          },
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": -5.65685424949238,
+                              "y": -5.65685424949238,
+                              "z": 20.0
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "list",
+                        "value": [
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": -10.0,
+                              "y": 10.0,
+                              "z": 0.0
+                            }
+                          },
+                          {
+                            "kind": "point",
+                            "value": {
+                              "x": -5.65685424949238,
+                              "y": 5.65685424949238,
+                              "z": 20.0
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "alibre:step-data-attributes": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "[List([]), Int(0), List([Ref(165), Ref(166)]), List([]), Int(2048), List([Real(1.0), Real(1.0)]), List([Real(0.1), Real(0.1)]), List([Real(0.0), Real(0.0)]), List([Enum(\"F\"), Enum(\"F\")]), Int(4), Enum(\"F\")]"
+                    }
+                  }
+                },
                 "output": {
                   "body": {
                     "kind": "solid"
@@ -418,6 +522,10 @@
                 },
                 "sections": [
                   {
+                    "condition": {
+                      "kind": "free",
+                      "value": {}
+                    },
                     "form": {
                       "at": {
                         "kind": "input"
@@ -437,6 +545,10 @@
                     }
                   },
                   {
+                    "condition": {
+                      "kind": "free",
+                      "value": {}
+                    },
                     "form": {
                       "at": {
                         "kind": "input"
@@ -456,7 +568,12 @@
                     }
                   }
                 ],
-                "shape": {},
+                "shape": {
+                  "ruled": {
+                    "kind": "literal",
+                    "value": true
+                  }
+                },
                 "source_settings": {}
               }
             }
@@ -1233,8 +1350,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#141"
             }
@@ -1313,8 +1430,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#55"
             }
@@ -1385,8 +1502,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#80"
             }
@@ -1417,8 +1534,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#93"
             }
@@ -1441,8 +1558,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#98"
             }
@@ -1473,8 +1590,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                -1.0
+                -1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#112"
             }
@@ -1505,8 +1622,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#119"
             }
@@ -1537,8 +1654,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#131"
             }
@@ -7531,7 +7648,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state L1 holds loft settings after the section list, which the history does not map",
+        "message": "state L1 holds loft settings after the section list, which the history does not map; the stored side faces are straight between the two sections; no end condition shapes them at the first section; no end condition shapes them at the last section; 3 end(s) of the 4 edges between the side faces are no end of a curve of their section; the rule that matches the sections is not known, and another rule gives another shape",
         "severity": "warning"
       },
       {
@@ -7646,6 +7763,16 @@
         "alibre:brep:entity#97": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:step:feature#202": {
+          "fields": {
+            "definition.operation.value.correspondence": "derived",
+            "definition.operation.value.native_options.alibre:loft-joints": "derived",
+            "definition.operation.value.sections.0.condition": "derived",
+            "definition.operation.value.sections.1.condition": "derived",
+            "definition.operation.value.shape.ruled": "derived"
           },
           "kind": "fields"
         }
@@ -8534,7 +8661,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "f127c681b1416f2b24f8f1ef36e4814d1088d02967d13fae06948e35beb2c7b6",
+    "content_digest": "bc8c253bc27f2714a26a02a0ca692c134e64ee69abe849fbdd588ba34ac1951e",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {},

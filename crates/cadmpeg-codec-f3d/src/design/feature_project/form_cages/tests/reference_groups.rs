@@ -230,7 +230,7 @@ fn forms_sharing_a_body_use_the_same_group_bindings() {
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(
         &mut archive,
-        crate::zip_write::file_options(zip::CompressionMethod::Stored),
+        cadmpeg_container::member_options(zip::CompressionMethod::Stored),
     );
     let archive = archive.finish().unwrap().into_inner();
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {

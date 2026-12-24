@@ -41,16 +41,6 @@ pub struct PartStream {
     pub holder: Identity,
 }
 
-/// The error of a give-up for `cause` with the text `why`: a malformed input
-/// for [`Cause::Unreadable`], and a form without a reading for
-/// [`Cause::Undecoded`].
-fn give_up_error(cause: Cause, why: String) -> CodecError {
-    match cause {
-        Cause::Unreadable => CodecError::Malformed(why),
-        Cause::Undecoded => CodecError::NotImplemented(why),
-    }
-}
-
 /// The part of `kind` over `bytes` at `pos` of `stream`, under the parts of
 /// `codec`.
 fn stream_part<'a>(
@@ -82,7 +72,7 @@ pub(crate) fn give_up_record(
     ctx.give_up_part(
         stream_part(codec, stream, "parasolid-record", node.pos(), node.bytes()),
         cause,
-        give_up_error(cause, why),
+        cause.error(why),
     )
 }
 
@@ -290,7 +280,7 @@ impl PendingParts {
                     stream_part(codec, &part.stream, part.kind, part.range.start, bytes)
                         .marking(marked),
                     part.cause,
-                    give_up_error(part.cause, format!("{}: {}", why.code, why.message)),
+                    part.cause.error(format!("{}: {}", why.code, why.message)),
                 )?,
             );
         }

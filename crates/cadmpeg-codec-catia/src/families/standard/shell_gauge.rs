@@ -312,11 +312,7 @@ fn coedge_ends<'ir>(
     coedge: &Coedge,
 ) -> Option<(&'ir VertexId, &'ir VertexId)> {
     let edge = ir.geometry.edges.get(*index.edges.get(&coedge.edge)?)?;
-    let ends = edge.ends.as_ref()?;
-    Some(match coedge.sense {
-        Sense::Forward => (&ends.start, &ends.end),
-        Sense::Reversed => (&ends.end, &ends.start),
-    })
+    Some(edge.ends.as_ref()?.along(coedge.sense))
 }
 
 fn display_loop_votes<'ctx, 'arena: 'ctx>(
@@ -611,11 +607,7 @@ fn sample_coedge<'ctx, 'arena: 'ctx>(
     let Some(ends) = edge.ends.as_ref() else {
         return Ok(None);
     };
-    let (start, end) = if reversed {
-        (&ends.end, &ends.start)
-    } else {
-        (&ends.start, &ends.end)
-    };
+    let (start, end) = ends.along(coedge.sense);
     let (Some(start), Some(end)) = (vertex_point(ir, index, start), vertex_point(ir, index, end))
     else {
         return Ok(None);

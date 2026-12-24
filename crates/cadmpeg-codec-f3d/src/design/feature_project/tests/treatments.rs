@@ -263,6 +263,42 @@ fn detached_fillet_owner_supplies_no_radius() {
     );
 }
 
+/// The two-offset form also occurs without a `TangencyWeight` owner.
+#[test]
+fn two_offsets_pair_with_the_one_group_with_or_without_a_weight() {
+    let scope = localized_fillet_scope();
+    let groups = [localized_fillet_group(100, 0, vec![200])];
+    let parameters = [
+        localized_fillet_parameter(10, 11, "EdgeOffset1", Some("mm"), 0.3),
+        localized_fillet_parameter(20, 21, "EdgeOffset2", Some("mm"), 0.4),
+        localized_fillet_parameter(30, 31, "TangencyWeight", None, 1.0),
+    ];
+    let owners = [
+        localized_fillet_owner(10, 11, 0),
+        localized_fillet_owner(20, 21, 1),
+        localized_fillet_owner(30, 31, 2),
+    ];
+    for (count, weight) in [(2, None), (3, Some(31))] {
+        let assignments = decode_fillet_radius_groups(
+            std::slice::from_ref(&scope),
+            &groups,
+            &owners[..count],
+            &parameters[..count],
+        );
+        let [assignment] = assignments.as_slice() else {
+            panic!("one radius group: {assignments:?}");
+        };
+        assert_eq!(
+            assignment.law,
+            DesignFilletRadiusLaw::Asymmetric {
+                offset_one_parameter_record_index: 11,
+                offset_two_parameter_record_index: 21,
+            }
+        );
+        assert_eq!(assignment.tangency_weight_parameter_record_index, weight);
+    }
+}
+
 #[test]
 fn fillet_edge_group_without_its_face_group_keeps_one_to_one_pairing() {
     let scope = localized_fillet_scope();

@@ -163,11 +163,12 @@ impl Configuration {
     /// The configuration's index `N`, which names its `Config-N` streams: the
     /// stored `SourceIndex`, else the decimal Keywords `id` (`sldprt.md` §2).
     pub(crate) fn partition_index(&self) -> Option<u32> {
-        self.source_index.or_else(|| {
-            self.properties
-                .get("id")
-                .and_then(|value| value.parse().ok())
-        })
+        self.source_index.or_else(|| self.stated_id()?.parse().ok())
+    }
+
+    /// The Keywords `id` as stated.
+    pub(crate) fn stated_id(&self) -> Option<&str> {
+        self.properties.get("id").map(String::as_str)
     }
 }
 

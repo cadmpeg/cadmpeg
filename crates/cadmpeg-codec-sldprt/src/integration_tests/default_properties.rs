@@ -10,6 +10,11 @@ const MEMBER: &str = "docProps/ISolidWorksInformation.xml";
 const XML:&[u8]=br#"<p:Properties xmlns:p="http://schemas.openxmlformats.org/officeDocument/2006/SolidworksInformation-properties" xmlns:v="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes" SW_UnitsLinear="0"><propertySection fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"><property pid="2" name="bounding_envelope"><v:lpstr/></property><property pid="3" name="SavedName"><v:r8>-0.0</v:r8></property></propertySection></p:Properties>"#;
 /// The envelope fixture with the carrier `member` of block type `type_id`.
 fn carrier_fixture(type_id: u32, member: &str, xml: &[u8]) -> EditableDecodeResult {
+    members_fixture(&[(type_id, member, xml)])
+}
+/// The envelope fixture with `members`, each of a block type, a name and a
+/// payload.
+fn members_fixture(members: &[(u32, &str, &[u8])]) -> EditableDecodeResult {
     let original = sldprt_with_body_and_envelope(&triangle_body());
     let scan = crate::test_support::container::scan(&original);
     let mut bytes = crate::test_support::container::outer_header();
@@ -20,7 +25,9 @@ fn carrier_fixture(type_id: u32, member: &str, xml: &[u8]) -> EditableDecodeResu
             &block.payload,
         ));
     }
-    bytes.extend(make_block(type_id, member, xml));
+    for (type_id, member, payload) in members {
+        bytes.extend(make_block(*type_id, member, payload));
+    }
     decode(crate::test_support::container::native_envelope_fixture(
         &bytes,
     ))
@@ -454,6 +461,54 @@ fn a_configuration_carrier_charges_only_its_edited_property_and_unit_mirror() {
     assert_eq!(stored(&bytes), 1);
     losses.assert_charged(Held::Source, "saved properties", &mirror);
     losses.assert_uncharged(&properties[0]);
+}
+
+/// A property stated on the configuration that owns its carrier is written with
+/// the carrier. An edited value and a removed property are charged.
+#[test]
+fn a_property_on_its_configuration_is_charged_only_when_edited() {
+    let write = |decoded: &EditableDecodeResult| {
+        crate::test_support::write_with_unwritten_attributes(
+            decoded.ir(),
+            decoded.source_fidelity(),
+        )
+        .unwrap()
+        .1
+    };
+    let mut decoded = members_fixture(&[
+        (
+            0x42,
+            "swXmlContents/KeyWords",
+            br#"<Keywords><Configuration Name="Default" id="0"/></Keywords>"#,
+        ),
+        (0x44, CONFIG_MEMBER, CONFIG_XML),
+    ]);
+    let ids = attribute_ids(&decoded, CONFIG_PROPERTY);
+    let [id] = ids.as_slice() else {
+        panic!("one configuration property")
+    };
+    let property = decoded
+        .ir()
+        .model
+        .attributes
+        .iter()
+        .find(|row| row.id.as_str() == id)
+        .unwrap();
+    assert_eq!(property.name, "Finish");
+    assert_eq!(
+        property.target,
+        AttributeTarget::Configuration(decoded.ir().design.configurations[0].id.clone()).into()
+    );
+    crate::test_support::make_source_image_unavailable(decoded.source_fidelity_mut());
+    write(&decoded).assert_uncharged(id);
+    set_last_value(&mut decoded, id, AttributeValue::String("Painted".into()));
+    write(&decoded).assert_charged(Held::Source, "saved properties", id);
+    decoded
+        .ir_mut()
+        .model
+        .attributes
+        .retain(|row| row.id.as_str() != id);
+    write(&decoded).assert_charged(Held::Source, "saved properties", id);
 }
 
 #[test]

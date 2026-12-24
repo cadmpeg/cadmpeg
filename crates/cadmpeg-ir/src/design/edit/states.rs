@@ -6,11 +6,13 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
+use super::state_view::StateResolutionError;
 use super::{malformed, EditError};
-use crate::design::evaluation::{CurrentState, Evaluation, StateBase, StateContent, StateDelta};
+use crate::design::evaluation::{CurrentState, StateBase, StateDelta};
 use crate::design::ids::EvaluationId;
 use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Position, RecordRef};
@@ -19,6 +21,7 @@ use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::index::identities::FastBuildHasher;
 use crate::schema::{ArenaRecord, EntitySchema};
+use crate::topology::body_reach::select_where;
 use crate::transform::Transform;
 use crate::CadIr;
 
@@ -65,21 +68,6 @@ pub(crate) fn ids(topology: &Topology) -> BTreeSet<String> {
 /// The records of a topology whose ids `keep` holds.
 pub(crate) fn select(topology: &Topology, keep: &BTreeSet<String>) -> Topology {
     select_where(topology, |id| keep.contains(id))
-}
-
-/// The records of a topology whose ids `keep` accepts.
-fn select_where(topology: &Topology, keep: impl Fn(&str) -> bool) -> Topology {
-    let mut selected = Topology::default();
-    macro_rules! copy {
-        ($($field:ident $arm:ident),*) => {
-            $(selected.$field = topology.$field.iter()
-                .filter(|record| keep(record.record_identity()))
-                .cloned()
-                .collect();)*
-        };
-    }
-    topology_arenas!(copy);
-    selected
 }
 
 /// The records of `state` that `base` does not hold with equal content, and a
@@ -362,6 +350,16 @@ impl<'t> ExtentIndex<'t> {
             &walked.visited,
         ))
     }
+
+    /// The ids of the records that `bodies` reach.
+    pub(super) fn ids(&self, bodies: &[BodyId]) -> Result<Vec<&'t str>, EditError> {
+        let walked = self.graph.walk(bodies)?;
+        Ok((0_u32..)
+            .zip(&self.graph.ids)
+            .filter(|(slot, _)| slot_visited(&walked.visited, *slot))
+            .map(|(_, id)| *id)
+            .collect())
+    }
 }
 
 /// The records one walk of a [`ReachGraph`] reached.
@@ -377,19 +375,6 @@ struct Walked {
 /// of one id, the last in arena order names for it.
 fn reach<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Result<Reach<'t>, EditError> {
     reach_in_blocks(topology, bodies, REACH_BLOCK)
-}
-
-/// [`reach`], also returning the number of identity hashes performed.
-pub(super) fn reach_counted<'t>(
-    topology: &'t Topology,
-    bodies: &[BodyId],
-) -> Result<(HashSet<&'t str, FastBuildHasher>, usize), EditError> {
-    if bodies.is_empty() {
-        return Ok((HashSet::default(), 0));
-    }
-    let reached = reach(topology, bodies)?;
-    let hashed = reached.hashed;
-    Ok((reached.into_held(), hashed))
 }
 
 impl<'t> ReachGraph<'t> {
@@ -671,23 +656,13 @@ fn reach_in_blocks<'t>(
         })
     };
     let schedule = if count >= 4096 {
-        cadmpeg_core::parallelism::Schedule {
-            serial_span: std::time::Duration::ZERO,
-            ..cadmpeg_core::parallelism::Schedule::default()
-        }
+        Schedule::at_once(cadmpeg_core::parallelism())
     } else {
-        cadmpeg_core::parallelism::Schedule::default()
+        Schedule::default()
     };
-    let ordered = schedule.ordered(
-        blocks.len(),
-        |at| named(blocks[at]),
-        || Some(()),
-        |(), at| named(blocks[at]),
-    );
-    let named = ordered
-        .serial
+    let named = schedule
+        .map(blocks.len(), |at| named(blocks[at]))
         .into_iter()
-        .chain(ordered.parallel)
         .collect::<Result<Vec<_>, _>>()
         .map_err(malformed)?;
 
@@ -839,24 +814,6 @@ impl<'t> Reach<'t> {
         out
     }
 
-    fn into_held(self) -> HashSet<&'t str, FastBuildHasher> {
-        if self.slots.is_empty() {
-            return HashSet::default();
-        }
-        let mut held =
-            HashSet::with_capacity_and_hasher(self.ids.len(), FastBuildHasher::default());
-        if self.whole {
-            for id in self.ids {
-                held.insert(id);
-            }
-            return held;
-        }
-        self.each_visited_id(|id| {
-            held.insert(id);
-        });
-        held
-    }
-
     /// Visits the id of each visited slot, in slot order.
     fn each_visited_id(&self, mut visit: impl FnMut(&'t str)) {
         for (word_idx, &word) in self.visited.iter().enumerate() {
@@ -871,6 +828,16 @@ impl<'t> Reach<'t> {
             }
         }
     }
+}
+
+/// The extent of a current state.
+pub(super) struct Extent<'a> {
+    /// The records, borrowed where they are the whole current geometry.
+    pub(super) records: Cow<'a, Topology>,
+    /// The rest of the state, which holds no record.
+    pub(super) state: State,
+    /// Number of identity hashes performed.
+    pub(super) hashed: usize,
 }
 
 /// A state as records and maps.
@@ -1064,16 +1031,28 @@ impl CadIr {
         scope: &ProductDefinitionId,
         current: &CurrentState,
     ) -> Result<(Cow<'_, Topology>, State), EditError> {
+        let spanned = self.spanned_definitions(scope);
+        let extent = self.extent_with(scope, current, &spanned, |body| self.body_owner(body))?;
+        Ok((extent.records, extent.state))
+    }
+
+    /// The extent of `current`, a current state of `scope`, which spans the
+    /// definitions `spanned`. `owner` gives the definition that lists a body.
+    pub(super) fn extent_with<'a>(
+        &'a self,
+        scope: &ProductDefinitionId,
+        current: &CurrentState,
+        spanned: &BTreeSet<&str>,
+        owner: impl Fn(&BodyId) -> Option<&'a ProductDefinitionId>,
+    ) -> Result<Extent<'a>, EditError> {
         let reached = reach(&self.geometry, &current.bodies)?;
         let records = if reached.whole {
             Cow::Borrowed(&self.geometry)
         } else {
             Cow::Owned(reached.select_topology(&self.geometry))
         };
-        let names = self
-            .design
-            .names
-            .entries()
+        let entries = self.design.names.entries();
+        let names = entries
             .iter()
             .filter(|(entity, _)| reached.contains(entity.id()))
             .map(|(entity, entry)| (entity.clone(), entry.clone()))
@@ -1081,11 +1060,10 @@ impl CadIr {
         let owners = current
             .bodies
             .iter()
-            .filter_map(|body| Some((body.clone(), self.body_owner(body)?.clone())))
+            .filter_map(|body| Some((body.clone(), owner(body)?.clone())))
             .filter(|(_, owner)| owner != scope)
             .collect();
-        let bodies: std::collections::BTreeSet<&BodyId> = current.bodies.iter().collect();
-        let spanned = self.spanned_definitions(scope);
+        let bodies: BTreeSet<&BodyId> = current.bodies.iter().collect();
         let instance_bodies = self
             .model
             .product_definitions
@@ -1102,16 +1080,17 @@ impl CadIr {
                 (!kept.is_empty()).then(|| (entry.occurrence.clone(), kept))
             })
             .collect();
-        Ok((
+        Ok(Extent {
             records,
-            State {
+            state: State {
                 names,
                 owners,
                 instance_bodies,
                 poses: current.poses.clone(),
                 ..State::default()
             },
-        ))
+            hashed: reached.hashed + entries.len() + current.bodies.len(),
+        })
     }
 
     /// The current state of a scope at a position.
@@ -1127,13 +1106,6 @@ impl CadIr {
             .find(|current| &current.at == at)
     }
 
-    fn evaluation(&self, id: &EvaluationId) -> Option<&Evaluation> {
-        self.design
-            .evaluations
-            .iter()
-            .find(|evaluation| &evaluation.id == id)
-    }
-
     /// The state an evaluation's base holds.
     pub(super) fn base_state(
         &self,
@@ -1144,7 +1116,11 @@ impl CadIr {
             StateBase::Empty => Ok(State::default()),
             StateBase::Current(at) => match self.current_state(scope, at) {
                 Some(current) => self.extent(scope, current),
-                None => Ok(State::default()),
+                None => Err(StateResolutionError::MissingCurrentState {
+                    scope: scope.clone(),
+                    at: at.clone(),
+                }
+                .into()),
             },
             StateBase::Evaluation(id) => self.resolved(id),
         }
@@ -1212,57 +1188,21 @@ impl CadIr {
         Some(state.records)
     }
 
-    /// An evaluation's state: its chain of bases with each delta applied.
+    /// An evaluation's state: its chain of bases with each delta applied. The
+    /// validation of the document has admitted the depth of the chain.
     pub(super) fn resolved(&self, id: &EvaluationId) -> Result<State, EditError> {
-        let mut chain: Vec<&Evaluation> = Vec::new();
-        let mut seen = HashSet::new();
-        let mut by_id: Option<HashMap<&EvaluationId, &Evaluation>> = None;
-        let mut next = self.evaluation(id);
-        let mut root = State::default();
-        while let Some(evaluation) = next {
-            if !seen.insert(&evaluation.id) {
-                return Err(malformed(format!(
-                    "evaluation {} is its own ancestor",
-                    evaluation.id
-                )));
-            }
-            chain.push(evaluation);
-            next = match &evaluation.content {
-                Some(StateContent {
-                    base: StateBase::Evaluation(base),
-                    ..
-                }) => {
-                    let found = by_id
-                        .get_or_insert_with(|| {
-                            let mut by_id = HashMap::new();
-                            for evaluation in &self.design.evaluations {
-                                by_id.entry(&evaluation.id).or_insert(evaluation);
-                            }
-                            by_id
-                        })
-                        .get(base)
-                        .copied();
-                    if found.is_none() {
-                        root = State::default();
-                    }
-                    found
-                }
-                Some(StateContent { base, .. }) => {
-                    root = self.base_state(&evaluation.scope, base)?;
-                    None
-                }
-                None => None,
-            };
-        }
-        root.apply_all(
-            chain
-                .into_iter()
-                .rev()
-                .filter_map(|evaluation| Some(&evaluation.content.as_ref()?.delta)),
-        );
-        Ok(root)
+        Ok(self
+            .evaluation_resolver()
+            .with_max_cached_states(0)
+            .state(id, &ADMITTED_CHAINS)?)
     }
 }
+
+/// The limits for a document whose chains of state bases are admitted.
+pub(super) const ADMITTED_CHAINS: ResourceLimits = ResourceLimits {
+    max_state_chain_depth: u64::MAX,
+    ..ResourceLimits::desktop()
+};
 
 #[cfg(test)]
 mod tests;

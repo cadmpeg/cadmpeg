@@ -412,7 +412,7 @@ pub(super) fn transitions_between<'a>(
 
 /// The faces inserted or updated from the preceding state to the result
 /// state, in transition order.
-fn changed_faces(
+pub(super) fn changed_faces(
     histories: &[AsmHistory],
     history: &AsmHistory,
     current: &AsmDeltaState,
@@ -446,7 +446,10 @@ fn selection_slots(face: &FaceSelection) -> Option<Vec<i64>> {
     }
 }
 
-fn exact_plane(topology: &AsmHistoricalTopology, slot: i64) -> Option<&AsmHistoricalPlane> {
+pub(super) fn exact_plane(
+    topology: &AsmHistoricalTopology,
+    slot: i64,
+) -> Option<&AsmHistoricalPlane> {
     if !topology.faces.contains(&slot) {
         return None;
     }

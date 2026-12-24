@@ -19,6 +19,7 @@ use crate::layout::loft_scope_body_head as loft_body;
 use crate::layout::marked_to_object_revolve_prologue as marked_to_object;
 use crate::layout::marker_one_revolve_prologue as revolve;
 use crate::layout::referenced_angle_revolve_prologue as referenced_revolve;
+use crate::layout::short_six_lane_sweep_controls as short_sweep;
 use crate::layout::six_lane_sweep_controls as six_lane_sweep;
 use crate::layout::standard_loft_operation_prefix as standard_loft;
 use crate::layout::standard_sweep_prologue as standard_sweep;
@@ -33,7 +34,9 @@ use crate::layout::unmarked_u32_one_revolve_scope_frame as unmarked_u32_one;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features;
-use crate::records::feature::path_features::DesignPathFeatureConstruction;
+use crate::records::feature::path_features::{
+    DesignPathFeatureConstruction, DesignSweepBodyForm as SweepForm,
+};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;
 use crate::records::parameters::DesignParameterOwner;
@@ -1193,6 +1196,7 @@ pub(super) fn exact_path_feature_construction(
                         } else {
                             standard_sweep::OPERATION
                         };
+                    let form = six_lane_form(bytes, op_offset);
                     Some(DesignPathFeatureConstruction::Sweep(
                         path_features::DesignSweepConstruction {
                             operation: operation(op_offset)?,
@@ -1206,10 +1210,10 @@ pub(super) fn exact_path_feature_construction(
                                 .iter()
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
-                            orientation: sweep_orientation(bytes, op_offset, 6),
-                            profile_scaling: sweep_profile_scaling(bytes, op_offset),
+                            orientation: sweep_orientation(bytes, op_offset, form),
+                            profile_scaling: sweep_profile_scaling(bytes, op_offset, form),
                             solid_flag: (compact || standard)
-                                .then(|| sweep_solid_flag_offset(scope_body, op_offset))
+                                .then(|| sweep_solid_flag_offset(scope_body, op_offset, form))
                                 .flatten()
                                 .and_then(|at| {
                                     Some(path_features::DesignStoredFlag {
@@ -1242,7 +1246,7 @@ pub(super) fn exact_path_feature_construction(
                                 .iter()
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
-                            orientation: sweep_orientation(bytes, op_offset, 2),
+                            orientation: sweep_orientation(bytes, op_offset, SweepForm::Two),
                             profile_scaling: None,
                             solid_flag: None,
                         },
@@ -1255,40 +1259,96 @@ pub(super) fn exact_path_feature_construction(
     }
 }
 
-/// Offset of the six-lane Sweep solid flag in `bytes` when the lead flag,
-/// lead word, and zero pair follow the result-operation u32 at `op_offset`.
-fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize) -> Option<usize> {
-    (bytes.get(op_offset.checked_add(six_lane_sweep::LEAD_FLAG)?) == Some(&1)
-        && View::u32_le_at(bytes, op_offset.checked_add(six_lane_sweep::LEAD_WORD)?) == Some(3)
-        && bytes.get(
-            op_offset.checked_add(six_lane_sweep::ZERO_PAIR)?
-                ..op_offset.checked_add(six_lane_sweep::SOLID_FLAG)?,
-        ) == Some(&[0; 2]))
-    .then(|| op_offset.checked_add(six_lane_sweep::SOLID_FLAG))
-    .flatten()
+/// The form of the six-lane Sweep scope body whose result-operation u32 starts
+/// at `operation`. The orientation u32 of the short form stands where the other
+/// form stores a scalar-owner reference.
+fn six_lane_form(bytes: &[u8], operation: usize) -> SweepForm {
+    if is_short_sweep(bytes, operation).unwrap_or(false) {
+        SweepForm::ShortSix
+    } else {
+        SweepForm::Six
+    }
 }
 
-/// Whether the six-lane Sweep scope whose result-operation u32 starts at
+fn is_short_sweep(bytes: &[u8], operation: usize) -> Option<bool> {
+    let byte = |field: usize| bytes.get(operation.checked_add(field)?).copied();
+    let names = |field: usize| {
+        let at = operation.checked_add(field)?;
+        Some(crate::bytes::local_reference_target(bytes, at, false).is_some())
+    };
+    let growth = |present: bool| usize::from(present) * path_features::GUIDE_REFERENCE_GROWTH;
+    let faces = names(short_sweep::GUIDE_FACE_REFERENCE)?;
+    let rail = names(short_sweep::RAIL_REFERENCE + growth(faces))?;
+    let orientation =
+        operation.checked_add(short_sweep::ORIENTATION + growth(faces) + growth(rail))?;
+    let follow = short_sweep::ORIENTATION_FOLLOW - short_sweep::ORIENTATION;
+    Some(
+        byte(short_sweep::LEAD_FLAG)? == 1
+            && byte(short_sweep::GUIDE_FLAG)? == u8::from(faces || rail)
+            && byte(short_sweep::ZERO_BYTE)? == 0
+            && matches!(View::u32_le_at(bytes, orientation)?, 1..=5)
+            && View::u32_le_at(bytes, orientation.checked_add(follow)?)?
+                == short_sweep::ORIENTATION_FOLLOW_VALUE
+            && bytes.get(orientation.checked_sub(2)?..orientation)? == [0, 0],
+    )
+}
+
+/// Offset of the solid flag in `bytes` of a Sweep scope body of `form` whose
+/// result-operation u32 starts at `op_offset`. In the six-lane form the lead
+/// flag, lead word, and zero pair must stand before it.
+fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize, form: SweepForm) -> Option<usize> {
+    let leads = form != SweepForm::Six
+        || (bytes.get(op_offset.checked_add(six_lane_sweep::LEAD_FLAG)?) == Some(&1)
+            && View::u32_le_at(bytes, op_offset.checked_add(six_lane_sweep::LEAD_WORD)?)
+                == Some(3)
+            && bytes.get(
+                op_offset.checked_add(six_lane_sweep::ZERO_PAIR)?
+                    ..op_offset.checked_add(six_lane_sweep::SOLID_FLAG)?,
+            ) == Some(&[0; 2]));
+    leads
+        .then(|| op_offset.checked_add(form.solid_flag()?))
+        .flatten()
+}
+
+/// Whether the Sweep scope body of `form` whose result-operation u32 starts at
 /// `operation` names a guide-rail group.
-fn sweep_names_rail(bytes: &[u8], operation: usize) -> bool {
-    operation
-        .checked_add(six_lane_sweep::RAIL_REFERENCE)
-        .is_some_and(|at| crate::bytes::local_reference_target(bytes, at, false).is_some())
+fn sweep_names_rail(bytes: &[u8], operation: usize, form: SweepForm) -> bool {
+    let names = |field: usize| {
+        operation
+            .checked_add(field)
+            .is_some_and(|at| crate::bytes::local_reference_target(bytes, at, false).is_some())
+    };
+    match form {
+        SweepForm::Two => false,
+        SweepForm::Six => names(six_lane_sweep::RAIL_REFERENCE),
+        SweepForm::ShortSix => {
+            !names(short_sweep::GUIDE_FACE_REFERENCE) && names(short_sweep::RAIL_REFERENCE)
+        }
+    }
 }
 
 /// The profile scaling of a six-lane Sweep scope that names a guide rail.
 fn sweep_profile_scaling(
     bytes: &[u8],
     operation: usize,
+    form: SweepForm,
 ) -> Option<path_features::DesignSweepProfileScaling> {
     use path_features::DesignSweepProfileScaling as Scaling;
-    sweep_solid_flag_offset(bytes, operation)?;
-    sweep_names_rail(bytes, operation).then_some(())?;
+    sweep_solid_flag_offset(bytes, operation, form)?;
+    sweep_names_rail(bytes, operation, form).then_some(())?;
+    let (first, second) = match form {
+        SweepForm::Two => return None,
+        SweepForm::Six => (
+            six_lane_sweep::RAIL_SCALING_FIRST,
+            six_lane_sweep::RAIL_SCALING_SECOND,
+        ),
+        SweepForm::ShortSix => (
+            short_sweep::RAIL_SCALING_FIRST,
+            short_sweep::RAIL_SCALING_SECOND,
+        ),
+    };
     let flag = |field: usize| bytes.get(operation.checked_add(field)?).copied();
-    match (
-        flag(six_lane_sweep::RAIL_SCALING_FIRST)?,
-        flag(six_lane_sweep::RAIL_SCALING_SECOND)?,
-    ) {
+    match (flag(first)?, flag(second)?) {
         (1, 1) => Some(Scaling::Scale),
         (1, 0) => Some(Scaling::Stretch),
         (0, 0) => Some(Scaling::None),
@@ -1296,31 +1356,33 @@ fn sweep_profile_scaling(
     }
 }
 
-/// The section-orientation word in the body of a Sweep scope with `lanes`
-/// scalar lanes whose result-operation u32 starts at `operation`. The word is
-/// a known orientation, follows a marked reference and precedes a u32 one.
+/// The section-orientation word in the Sweep scope body of `form` whose
+/// result-operation u32 starts at `operation`. The word is a known
+/// orientation, follows a marked reference and precedes a u32 one.
 fn sweep_orientation(
     bytes: &[u8],
     operation: usize,
-    lanes: usize,
+    form: SweepForm,
 ) -> Option<path_features::DesignSweepOrientation> {
     use path_features::DesignSweepOrientationKind as Kind;
-    let (follow, follow_value) = match lanes {
-        6 => (
+    let (follow, follow_value) = match form {
+        SweepForm::Six => (
             six_lane_sweep::ORIENTATION_FOLLOW - six_lane_sweep::ORIENTATION,
             six_lane_sweep::ORIENTATION_FOLLOW_VALUE,
         ),
-        2 => (
+        SweepForm::ShortSix => (
+            short_sweep::ORIENTATION_FOLLOW - short_sweep::ORIENTATION,
+            short_sweep::ORIENTATION_FOLLOW_VALUE,
+        ),
+        SweepForm::Two => (
             two_lane_sweep::ORIENTATION_FOLLOW - two_lane_sweep::ORIENTATION,
             two_lane_sweep::ORIENTATION_FOLLOW_VALUE,
         ),
-        _ => return None,
     };
-    let rail = lanes == 6
-        && sweep_solid_flag_offset(bytes, operation).is_some()
-        && sweep_names_rail(bytes, operation);
+    let rail = sweep_solid_flag_offset(bytes, operation, form).is_some()
+        && sweep_names_rail(bytes, operation, form);
     let read = |kind: Kind| {
-        let at = operation.checked_add(kind.offset_from_operation(lanes)?)?;
+        let at = operation.checked_add(form.orientation(kind)?)?;
         let value = View::u32_le_at(bytes, at)?;
         (Kind::from_stored(value) == Some(kind)
             && View::u32_le_at(bytes, at.checked_add(follow)?) == Some(follow_value)

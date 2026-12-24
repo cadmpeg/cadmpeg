@@ -59,11 +59,16 @@ pub(crate) struct ReadBaseWall {
 pub(crate) struct ReadFold {
     /// The sketch that holds the line.
     pub(super) line: SketchId,
+    /// The object whose sheet it folds.
+    pub(super) sheet: Option<String>,
     pub(super) angle: PositiveAngle,
     pub(super) radius: PositiveLength,
     pub(super) neutral_factor: FiniteReal,
     /// The object shows the sheet unfolded.
     pub(super) unfold: bool,
+    /// Whether it folds back the bend of an unfolded wall, or why not. `None`
+    /// where its line is on no such bend.
+    pub(super) refold: Option<Result<(), &'static str>>,
     /// The scalar properties, for a fold that stays native.
     pub(super) native: BTreeMap<NonBlankString, String>,
 }
@@ -148,6 +153,12 @@ fn read_fold(
 ) -> Result<Option<ReadFold>, CodecError> {
     Ok(Some(ReadFold {
         line: required!(sketch(properties, "BendLine", links)),
+        sheet: property(properties, "baseObject").and_then(|base| {
+            match links.selection(base).links.as_slice() {
+                [Some(link)] => Some(link.object.clone()),
+                _ => None,
+            }
+        }),
         angle: required!(scalar_named(ctx, properties, "angle")?
             .map(FiniteReal::get)
             .filter(|angle| *angle <= 180.0)
@@ -157,6 +168,7 @@ fn read_fold(
         ),
         neutral_factor: required!(scalar_named(ctx, properties, NEUTRAL_FACTOR)?),
         unfold: required!(bool_property(ctx, properties, "unfold")?),
+        refold: None,
         native: native_parameters(ctx, properties)?,
     }))
 }
