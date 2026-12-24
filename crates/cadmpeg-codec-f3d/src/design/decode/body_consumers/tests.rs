@@ -385,31 +385,6 @@ fn a_combine_leaves_the_body_that_its_run_omits_to_the_scope_that_consumes_it() 
     );
 }
 
-/// Appends a linked-scope table that links the scopes `linked` to `item`.
-fn link(bytes: &mut Vec<u8>, meta: &mut MetaStream, item: u64, linked: &[u64]) {
-    const TABLE: &str = "12D00AC0-B828-48C8-9740-80C4D992DB65";
-    const CONTEXT: &str = "C3423E04-7E85-4B44-8E31-A5FA9C100052";
-    let row = u8::try_from(meta.types.len()).unwrap();
-    let tag = [b'2', b'0' + (56 + row) / 10, b'0' + (56 + row) % 10];
-    meta.types.extend([
-        design_type(TABLE, None, 0, "Fusion", vec![950]),
-        design_type(CONTEXT, None, 0, "Fusion", vec![951]),
-    ]);
-    meta.records.push(primary_record(950, bytes.len()));
-    indexed_header(bytes, tag, 950);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    lp_utf16(bytes, UUID);
-    local(bytes, item);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    lp_utf16(bytes, UUID);
-    bytes.extend_from_slice(&u32::try_from(linked.len()).unwrap().to_le_bytes());
-    for scope in linked {
-        local(bytes, *scope);
-    }
-    local(bytes, 951);
-}
-
 /// The Combine 40 is a timeline item whose consumed run omits its target, node
 /// 31. The scope 41 selects that node too, and no timeline lists it.
 #[test]
