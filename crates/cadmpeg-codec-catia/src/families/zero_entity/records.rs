@@ -1435,7 +1435,15 @@ fn zero_entity_support_pcurve(
             None,
             427,
         ),
-        [0x21, 0xd6] => (&[67, 75, 83][..], 91, &[3, 2, 3][..], 106, 5, None, 186),
+        [0x21, 0xd6] => (
+            &[67, 75, 83][..],
+            91,
+            &[3, 2, 3][..],
+            106,
+            5,
+            Some(186),
+            226,
+        ),
         [0x21, 0xe8] => (
             &[67, 75, 83, 91, 99][..],
             107,
@@ -2655,7 +2663,7 @@ mod tests {
                 16,
                 false,
             ),
-            0xd6 => (&[0.0, 0.5, 1.0], &[3, 2, 3], 5, false),
+            0xd6 => (&[0.0, 0.5, 1.0], &[3, 2, 3], 5, true),
             0xe8 => (&[0.0, 0.25, 0.5, 0.75, 1.0], &[4, 1, 1, 1, 4], 7, false),
             _ => panic!("unexpected branch"),
         };
@@ -2769,7 +2777,7 @@ mod tests {
             (0x91, 3, 4, false),
             (0x99, 2, 3, true),
             (0x9f, 3, 16, false),
-            (0xd6, 2, 5, false),
+            (0xd6, 2, 5, true),
             (0xe8, 3, 7, false),
         ] {
             let bytes = support_pcurve_record(tag);
@@ -2816,6 +2824,38 @@ mod tests {
                 &mut crate::nurbs::LaneRefusals::new()
             )
             .is_none());
+        }
+    }
+
+    #[test]
+    fn a_support_arc_of_two_spans_keeps_its_radius() {
+        let mut bytes = support_pcurve_record(0xd6);
+        let doubles = |bytes: &mut [u8], at: usize, values: &[f64]| {
+            for (slot, value) in bytes[at..].chunks_exact_mut(8).zip(values) {
+                slot.copy_from_slice(&value.to_le_bytes());
+            }
+        };
+        let corner = std::f64::consts::FRAC_1_SQRT_2;
+        let poles = [2.0, 0.0, 2.0, 2.0, 0.0, 2.0, -2.0, 2.0, -2.0, 0.0];
+        doubles(&mut bytes, 106, &poles);
+        doubles(&mut bytes, 186, &[1.0, corner, 1.0, corner, 1.0]);
+        let records = zero_entity_records(&bytes);
+        let [record] = records.as_slice() else {
+            panic!("one support record")
+        };
+        let support =
+            zero_entity_support_occurrence(&bytes, *record, &mut crate::nurbs::LaneRefusals::new())
+                .expect("a support");
+        let pcurve = support.pcurve.expect("a pcurve");
+        for step in 0..=8 {
+            let point = cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &pcurve,
+                f64::from(step) / 8.0,
+            )
+            .expect("a point")
+            .get();
+            assert!((point.u.hypot(point.v) - 2.0).abs() < 1.0e-12, "{point:?}");
         }
     }
 
