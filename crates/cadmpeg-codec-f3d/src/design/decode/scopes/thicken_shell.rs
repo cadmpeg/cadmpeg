@@ -426,21 +426,14 @@ pub(super) fn exact_shell_wall_slots(
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
-    let ordered = match walls.as_slice() {
-        [(record, _)] => {
-            table.len() >= 3
-                && *record != frame.group
-                && table.contains(record)
-                && table.contains(&frame.group)
-        }
-        [(inside, _), (outside, _)] => {
-            table.len() >= 4
-                && table.first() == Some(&frame.group)
-                && table.ends_with(&[*inside, *outside])
-        }
-        _ => false,
+    let slots = walls.iter().map(|(record, _)| *record).collect::<Vec<_>>();
+    let selected = match slots.as_slice() {
+        [wall] => table
+            .strip_suffix(&[*wall])
+            .or_else(|| table.strip_prefix(&[*wall])),
+        walls => table.strip_suffix(walls),
     };
-    if !ordered {
+    if selected?.len() < 2 || selected?.first() != Some(&frame.group) {
         return None;
     }
     let wall = |record: u32| {

@@ -5,8 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::history_records::{
-    same_axis_line, sole_relation_members, AsmHistoricalTopology, HistoricalEdgeCurve,
-    HistoricalFaceSurface,
+    same_axis_line, sole_relation_members, AsmHistoricalTopology, HistoricalFaceSurface,
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -360,10 +359,10 @@ fn placement_plane(
     })
 }
 
-/// Whether `topology`, the state after a Hole, has the holes of `points` in
-/// `face`: each cylinder on an inserted face lies on the axis of a point, each
-/// point has such a cylinder, and an edge of `face` is on a circle about each
-/// point along the axis.
+/// Whether `topology`, the state after a Hole, has the holes of `points` in the
+/// plane `face`: the plane is normal to the hole axis, each cylinder or cone on
+/// an inserted face is about the axis of a point, and for each point such a
+/// face shares an edge with `face`. That edge is on a circle about the point.
 fn drilled(
     construction: &DesignHoleConstruction,
     points: &[[FiniteReal; 3]],
@@ -375,60 +374,55 @@ fn drilled(
     let Some(axis) = Vector3::new(x, y, z).unit() else {
         return false;
     };
-    let entries = points
+    let normal = topology
+        .face_samples
         .iter()
-        .map(|point| {
-            let [x, y, z] = point.map(|value| value.get() * MM_PER_CM);
-            Point3::new(x, y, z)
-        })
-        .collect::<Vec<_>>();
+        .find(|sample| sample.face == face)
+        .and_then(|sample| match &sample.surface {
+            HistoricalFaceSurface::Plane(plane) => Some(*plane.frame().axis().as_raw()),
+            _ => None,
+        });
+    if normal.is_none_or(|normal| (normal.dot(axis).abs() - 1.0).abs() > EPS_HOLE_PLACEMENT_AXIS) {
+        return false;
+    }
+    let face_edges = |face: i64| {
+        let loops = sole_relation_members(&topology.face_loops, face).unwrap_or_default();
+        topology
+            .coedge_topology
+            .iter()
+            .filter(|coedge| loops.contains(&coedge.owner_loop))
+            .map(|coedge| coedge.edge)
+            .collect::<BTreeSet<_>>()
+    };
+    let rims = face_edges(face);
     let bores = topology
         .face_samples
         .iter()
         .filter(|sample| inserted.contains(&sample.face))
-        .filter_map(|sample| match &sample.surface {
-            HistoricalFaceSurface::Cylinder(cylinder) => {
-                Some((cylinder.origin().get(), *cylinder.frame().axis().as_raw()))
-            }
-            _ => None,
+        .filter_map(|sample| {
+            let (origin, frame) = match &sample.surface {
+                HistoricalFaceSurface::Cylinder(cylinder) => (cylinder.origin(), *cylinder.frame()),
+                HistoricalFaceSurface::Cone(cone) => (cone.origin(), *cone.frame()),
+                _ => return None,
+            };
+            Some((sample.face, (origin.get(), *frame.axis().as_raw())))
         })
         .collect::<Vec<_>>();
-    let on_axis = |bore: &(Point3, Vector3), entry: &Point3| same_axis_line(*bore, (*entry, axis));
-    if !bores
+    let entries = points
         .iter()
-        .all(|bore| entries.iter().any(|entry| on_axis(bore, entry)))
-        || !entries
-            .iter()
-            .all(|entry| bores.iter().any(|bore| on_axis(bore, entry)))
-    {
-        return false;
-    }
-    let Some(loops) = sole_relation_members(&topology.face_loops, face) else {
-        return false;
-    };
-    let edges = topology
-        .coedge_topology
-        .iter()
-        .filter(|coedge| loops.contains(&coedge.owner_loop))
-        .map(|coedge| coedge.edge)
-        .collect::<BTreeSet<_>>();
-    let rims = topology
-        .edge_samples
-        .iter()
-        .filter(|sample| edges.contains(&sample.edge))
-        .filter_map(|sample| match &sample.carrier.as_ref()?.curve {
-            HistoricalEdgeCurve::Circle(circle) => {
-                Some((circle.center().get(), *circle.frame().axis().as_raw()))
-            }
-            _ => None,
+        .map(|point| {
+            let [x, y, z] = point.map(|value| value.get() * MM_PER_CM);
+            (Point3::new(x, y, z), axis)
         })
         .collect::<Vec<_>>();
-    entries.iter().all(|entry| {
-        rims.iter().any(|(center, normal)| {
-            entry.vector_from(*center).norm() <= EPS_HOLE_PLACEMENT_MM
-                && (normal.dot(axis).abs() - 1.0).abs() <= EPS_HOLE_PLACEMENT_AXIS
+    bores
+        .iter()
+        .all(|(_, bore)| entries.iter().any(|entry| same_axis_line(*bore, *entry)))
+        && entries.iter().all(|entry| {
+            bores.iter().any(|(bore_face, bore)| {
+                same_axis_line(*bore, *entry) && !face_edges(*bore_face).is_disjoint(&rims)
+            })
         })
-    })
 }
 
 pub(crate) fn bind_direct_hole_start_faces(

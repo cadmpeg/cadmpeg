@@ -516,13 +516,32 @@ pub(in crate::design_v11) fn picks<O: MemberOrder>(selection: &Selection<O>) -> 
     members.as_slice()
 }
 
+/// The picks of a selection that extends no pick.
+pub(in crate::design_v11) fn unextended<O: MemberOrder>(selection: &Selection<O>) -> &[Picked] {
+    let Picks::Rule { terms, .. } = &selection.picks else {
+        panic!("expected a rule")
+    };
+    let [term] = terms.as_slice() else {
+        panic!("expected one term")
+    };
+    assert_eq!(
+        (&term.rule, &term.propagation),
+        (&SelectionRule::Explicit, &Some(Propagation::Off))
+    );
+    term.seeds.as_slice()
+}
+
 pub(in crate::design_v11) fn occurrence(key: &str) -> OccurrenceId {
     OccurrenceId::mint(format!("f3d:model:occurrence#{key}")).unwrap()
 }
 
 /// The operand record that names each pick.
 pub(in crate::design_v11) fn names<O: MemberOrder>(selection: &Selection<O>) -> Vec<i64> {
-    picks(selection)
+    records(picks(selection))
+}
+
+fn records(picks: &[Picked]) -> Vec<i64> {
+    picks
         .iter()
         .map(|pick| match &pick.native.as_ref().unwrap().value {
             NativeNameValue::Integers(values) => values[0],
@@ -1037,7 +1056,7 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
         })
     );
     let mut document = document.groups([group(1, 102, &[103, 104], DesignOperandRole::ROLE_0X10)]);
-    assert_eq!(names(&shell(&document).removed), [103, 104]);
+    assert_eq!(records(unextended(&shell(&document).removed)), [103, 104]);
     assert!(document
         .stated()
         .noted(F3dLossCode::FeatureShellGroupRolesAssumed));

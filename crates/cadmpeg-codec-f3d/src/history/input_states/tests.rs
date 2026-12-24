@@ -439,27 +439,25 @@ fn a_face_proof_replaces_the_placement_face() {
 }
 
 /// The state after a hole of radius 0.5 mm at (`bore`, 1) mm into the face 3,
-/// whose rim is about (`rim`, 1) mm in the plane of the face.
-fn bored(bore: f64, rim: f64) -> AsmHistoricalTopology {
-    use crate::history_records::{
-        AsmHistoricalCoedge, AsmHistoricalRelation, HistoricalEdgeCarrier,
-    };
-    use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface};
-    let (axis, reference) = (Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+/// whose bore face 4 bounds the edge `rim`. Face 3 has the edge 60.
+fn bored(bore: f64, rim: i64) -> AsmHistoricalTopology {
+    use crate::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation};
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    let cylinder = CylinderSurface::try_new(
+        Point3::new(bore, 1.0, 2.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        0.5,
+    )
+    .unwrap();
     let mut result = topology();
     result.faces.push(4);
-    result.loops.push(40);
-    result.coedges.push(50);
-    result.edges.push(60);
+    result.loops = vec![40, 41];
+    result.coedges = vec![50, 51];
+    result.edges = vec![60, 61];
     result.face_samples = [
         (3, HistoricalFaceSurface::Plane(plane())),
-        (
-            4,
-            HistoricalFaceSurface::Cylinder(
-                CylinderSurface::try_new(Point3::new(bore, 1.0, 2.0), axis, reference, 0.5)
-                    .unwrap(),
-            ),
-        ),
+        (4, HistoricalFaceSurface::Cylinder(cylinder)),
     ]
     .map(|(face, surface)| AsmHistoricalFaceSample {
         face,
@@ -468,34 +466,23 @@ fn bored(bore: f64, rim: f64) -> AsmHistoricalTopology {
     })
     .to_vec()
     .into();
-    result.face_loops = vec![AsmHistoricalRelation {
-        owner_ref: 3,
-        member_refs: vec![40],
-    }]
-    .into();
-    result.loop_coedges = vec![AsmHistoricalRelation {
-        owner_ref: 40,
-        member_refs: vec![50],
-    }]
-    .into();
-    result.coedge_topology = vec![AsmHistoricalCoedge {
-        coedge: 50,
-        owner_loop: 40,
-        edge: 60,
-        next: 50,
-        previous: 50,
-        radial_next: 50,
-    }]
-    .into();
-    let mut edge =
-        crate::test_support::history::edge_sample(60, Point3::new(rim + 0.5, 1.0, 8.0), None);
-    edge.carrier = Some(HistoricalEdgeCarrier {
-        curve: HistoricalEdgeCurve::Circle(
-            CircleCurve::try_new(Point3::new(rim, 1.0, 8.0), axis, reference, 0.5).unwrap(),
-        ),
-        range: cadmpeg_ir::topology::ParameterInterval::new([0.0, std::f64::consts::TAU]).unwrap(),
-    });
-    result.edge_samples = vec![edge].into();
+    let relation = |(owner_ref, member)| AsmHistoricalRelation {
+        owner_ref,
+        member_refs: vec![member],
+    };
+    result.face_loops = [(3, 40), (4, 41)].map(relation).to_vec().into();
+    result.loop_coedges = [(40, 50), (41, 51)].map(relation).to_vec().into();
+    result.coedge_topology = [(50, 40, 60), (51, 41, rim)]
+        .map(|(coedge, owner_loop, edge)| AsmHistoricalCoedge {
+            coedge,
+            owner_loop,
+            edge,
+            next: coedge,
+            previous: coedge,
+            radial_next: coedge,
+        })
+        .to_vec()
+        .into();
     result
 }
 
@@ -505,12 +492,9 @@ fn the_transition_of_a_hole_states_the_face_that_it_bores() {
         let scope = hole_bound_to(hole_scope([0.1, 0.1, 0.8], 1, &[]), result);
         hole_start_face(&scope, &HashMap::new())
     };
-    assert_eq!(start(bored(1.0, 1.0)), Some((3, false)));
-    assert_eq!(start(bored(1.5, 1.0)), Some((3, true)), "another bore");
-    assert_eq!(start(bored(1.0, 1.5)), Some((3, true)), "another rim");
-    let mut unowned = bored(1.0, 1.0);
-    unowned.face_loops = Vec::new().into();
-    assert_eq!(start(unowned), Some((3, true)), "a rim of another face");
+    assert_eq!(start(bored(1.0, 60)), Some((3, false)));
+    assert_eq!(start(bored(1.5, 60)), Some((3, true)), "another axis");
+    assert_eq!(start(bored(1.0, 61)), Some((3, true)), "another rim");
 }
 
 /// The transition that drills a Hole updates the face that the Hole starts on.

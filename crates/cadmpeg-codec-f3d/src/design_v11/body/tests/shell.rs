@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{face_at, group, picks, scope, state, Document};
+use super::{face_at, group, picks, scope, state, unextended, Document};
 use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::DesignShellOperation;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
@@ -70,11 +70,8 @@ fn shell_removed_face_group_selection_supplies_input_witness_and_sides() {
                 side: Some(expected_side),
             })
         );
-        let Picks::Named(members) = &shell.removed.picks else {
-            panic!("expected named picks")
-        };
         assert_eq!(
-            members.as_slice()[0]
+            unextended(&shell.removed)[0]
                 .witness
                 .as_ref()
                 .and_then(|witness| witness.surface.as_ref()),

@@ -4,7 +4,6 @@ use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::test_support::placement_construction::grammar_placement;
 
-/// Scope index that the last reference of a grammar placement names.
 const SCOPE: u32 = 38;
 const CARRIER: u32 = 41;
 
@@ -19,8 +18,19 @@ fn scope(kind: DesignFeatureKind, members: Vec<u32>) -> DesignParameterScope {
     scope
 }
 
+/// A version-8 placement whose base level ends with a reference to `SCOPE`.
 fn carrier() -> DesignPlacementConstruction {
-    grammar_placement(8, 0)
+    linked(8)
+}
+
+fn linked(version: u32) -> DesignPlacementConstruction {
+    let mut placement = grammar_placement(version, 0);
+    let mut base = vec![0; 4];
+    base.push(1);
+    base.extend_from_slice(&SCOPE.to_le_bytes());
+    base.extend_from_slice(&[0; 6]);
+    placement.base_level.value = base.into();
+    placement
 }
 
 fn bound(mut scope: DesignParameterScope, carriers: &[DesignPlacementConstruction]) -> bool {
@@ -77,8 +87,7 @@ fn a_frame_needs_one_carrier_that_the_scope_and_the_carrier_agree_on() {
     foreign.id = "f3d:Other/BulkStream.dat:placement#0".into();
     assert!(!bound(origin(vec![CARRIER]), &[foreign]), "another stream");
     let mut unlinked = carrier();
-    let last = unlinked.base_level.value.len() - 10;
-    unlinked.base_level.value[last] ^= 1;
+    unlinked.base_level.value[5] ^= 1;
     assert!(!bound(origin(vec![CARRIER]), &[unlinked]), "another scope");
     let mut flipped = carrier();
     flipped.fields.z_flip.value = 1;
@@ -87,7 +96,7 @@ fn a_frame_needs_one_carrier_that_the_scope_and_the_carrier_agree_on() {
     identity.fields.matrix = None;
     assert!(!bound(origin(vec![CARRIER]), &[identity]), "no matrix");
     assert!(
-        !bound(origin(vec![CARRIER]), &[grammar_placement(9, 0)]),
+        !bound(origin(vec![CARRIER]), &[linked(9)]),
         "a version without a known JointOrigin form"
     );
 }
