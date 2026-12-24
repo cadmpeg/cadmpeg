@@ -32,6 +32,9 @@ fn bind_tagged(
     for tag in tags {
         previous.persistent_subentity_tags.push(tag.clone());
     }
+    previous
+        .persistent_subentity_tags
+        .sort_by_key(|tag| tag.entity_ref);
     let state = |state_id, link, topology| {
         let mut state = crate::test_support::history::linked_state(state_id, link);
         state.1 = Some(topology);
