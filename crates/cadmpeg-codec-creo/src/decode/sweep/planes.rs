@@ -340,12 +340,15 @@ fn ordered_cap_table<'a>(
     )
 }
 
+/// The two model corners of an envelope, with the coordinates that it stores.
+type StoredCorners = [[Option<f64>; 3]; 2];
+
 /// The one standard envelope that `envelopes` state for a surface: its two model
 /// corners, and on which axes they are equal.
 fn standard_envelope<'a>(
     surface_id: u32,
     envelopes: impl IntoIterator<Item = &'a PlaneEnvelopeRecord>,
-) -> Option<(&'a [[Option<f64>; 3]; 2], [Option<bool>; 3])> {
+) -> Option<(&'a StoredCorners, [Option<bool>; 3])> {
     let record = exactly_one(
         envelopes
             .into_iter()
@@ -425,10 +428,8 @@ impl Bounds {
             high: [f64::NEG_INFINITY; 3],
         };
         for corner in corners {
-            for axis in 0..3 {
-                bounds.low[axis] = bounds.low[axis].min(corner[axis]);
-                bounds.high[axis] = bounds.high[axis].max(corner[axis]);
-            }
+            bounds.low = std::array::from_fn(|axis| bounds.low[axis].min(corner[axis]));
+            bounds.high = std::array::from_fn(|axis| bounds.high[axis].max(corner[axis]));
         }
         bounds
     }

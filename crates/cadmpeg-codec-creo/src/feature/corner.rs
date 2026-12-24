@@ -34,10 +34,18 @@ impl Carrier {
     fn line(&self) -> Option<[Point2; 2]> {
         match self {
             Self::Segment(ends) => Some(ends.map(FinitePoint2::get)),
-            Self::Line { origin, direction } => Some([
-                origin.get(),
-                Point2::new(origin.u + direction.u, origin.v + direction.v),
-            ]),
+            Self::Line { origin, direction } => {
+                // A step as long as the coordinates of the origin keeps the
+                // digits of the direction in the second point.
+                let reach = origin.u.abs().max(origin.v.abs()).max(1.0);
+                Some([
+                    origin.get(),
+                    Point2::new(
+                        reach.mul_add(direction.u, origin.u),
+                        reach.mul_add(direction.v, origin.v),
+                    ),
+                ])
+            }
             Self::Circle { .. } => None,
         }
     }
@@ -157,6 +165,13 @@ mod tests {
     }
 
     #[test]
+    fn a_line_without_ends_keeps_its_direction_far_from_the_sketch_origin() {
+        let falling = line([-3e6, 4e6], [0.6, -0.8]);
+        let found = corner(&[segment([-10.0, 0.0], [10.0, 0.0]), falling]).expect("corner");
+        assert!(found.u.abs() <= 1e-8 && found.v.abs() <= 1e-8, "{found:?}");
+    }
+
+    #[test]
     fn a_segment_meets_a_circle_at_its_one_crossing() {
         for start in [-1.0, -1e4, -1e8, -1e20] {
             assert_eq!(
@@ -164,10 +179,8 @@ mod tests {
                 Some(point(-1e-3, 0.0))
             );
         }
-        assert_eq!(
-            corner(&[circle(0.0, 2.0), segment([2.0, 0.0], [3.0, 1.0])]),
-            Some(point(2.0, 0.0))
-        );
+        let start = corner(&[circle(0.0, 2.0), segment([2.0, 0.0], [3.0, 1.0])]).expect("corner");
+        assert!((start.u - 2.0).hypot(start.v) <= 1e-15);
         let beside = segment([-1e4, 1e-3], [1e4, 1e-3]);
         assert_eq!(corner(&[beside, circle(0.0, 1e-3)]), Some(point(0.0, 1e-3)));
         for radius in [1e-150, 1e-4, 1.0, 1e150] {

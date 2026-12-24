@@ -91,14 +91,18 @@ pub(in crate::decode) fn chart_paths(body: &[u8]) -> Option<[[[f64; 2]; 2]; 2]> 
 /// two vertices in one order, which is the same for both. The line starts at the
 /// first point of the path whose angle is exactly constant.
 pub(in crate::decode) fn shared_generator(
-    patches: [CylinderPatch; 2],
+    patches: &[CylinderPatch; 2],
     paths: [[[f64; 2]; 2]; 2],
     points: [[f64; 3]; 2],
 ) -> Option<CurveGeometry> {
-    let radii = patches.map(|patch| patch.frame.radius().get());
+    let radii = patches.each_ref().map(|patch| patch.frame.radius().get());
     let scale = radii
         .into_iter()
-        .chain(patches.map(|patch| (patch.bounds[1][1] - patch.bounds[1][0]).abs()))
+        .chain(
+            patches
+                .iter()
+                .map(|patch| (patch.bounds[1][1] - patch.bounds[1][0]).abs()),
+        )
         .fold(1.0, f64::max);
     let tolerance = EPS_GENERATOR_POSITION * scale;
     let agrees = |left: [f64; 3], right: [f64; 3]| {
@@ -106,8 +110,8 @@ pub(in crate::decode) fn shared_generator(
             .zip(right)
             .all(|(left, right)| (left - right).abs() <= tolerance && (left - right).is_finite())
     };
-    let axes = patches.map(|patch| patch.frame.frame().axis());
-    let origins = patches.map(|patch| patch.frame.frame().origin());
+    let axes = patches.each_ref().map(|patch| patch.frame.frame().axis());
+    let origins = patches.each_ref().map(|patch| patch.frame.frame().origin());
     let offset = std::array::from_fn(|i| origins[1][i] - origins[0][i]);
     let along = dot(offset, axes[0]);
     ((radii[0] - radii[1]).abs() <= tolerance
@@ -174,7 +178,7 @@ mod tests {
     #[test]
     fn neighbours_share_the_line_from_the_first_chart_point() {
         let Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(line))) = shared_generator(
-            [patch([0.0, 1.0]), patch([-1.0, 0.0])],
+            &[patch([0.0, 1.0]), patch([-1.0, 0.0])],
             [path(0.0); 2],
             POINTS,
         ) else {
@@ -186,7 +190,7 @@ mod tests {
     #[test]
     fn patches_on_one_side_of_a_line_are_not_neighbours_along_it() {
         assert!(shared_generator(
-            [patch([0.0, 1.0]), patch([0.0, 2.0])],
+            &[patch([0.0, 1.0]), patch([0.0, 2.0])],
             [path(0.0); 2],
             POINTS,
         )
@@ -197,13 +201,15 @@ mod tests {
     fn descending_heights_bound_the_same_patch() {
         let mut reversed = patch([-1.0, 0.0]);
         reversed.bounds[1].reverse();
-        assert!(shared_generator([patch([0.0, 1.0]), reversed], [path(0.0); 2], POINTS,).is_some());
+        assert!(
+            shared_generator(&[patch([0.0, 1.0]), reversed], [path(0.0); 2], POINTS,).is_some()
+        );
     }
 
     #[test]
     fn a_line_inside_a_patch_is_not_its_edge() {
         assert!(shared_generator(
-            [patch([-1.0, 1.0]), patch([-PI, 0.0])],
+            &[patch([-1.0, 1.0]), patch([-PI, 0.0])],
             [path(0.0); 2],
             POINTS,
         )

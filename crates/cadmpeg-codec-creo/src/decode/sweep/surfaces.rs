@@ -1963,7 +1963,7 @@ const EPS_HOLE_GENERATOR_RADIUS: f64 = 1.0e-9;
 /// The generator line of the hole curve `curve_id`, whose record is at `offset`.
 fn hole_generator(
     (curve_id, offset): (u32, usize),
-    patches: [CylinderPatch; 2],
+    patches: &[CylinderPatch; 2],
     paths: [[[f64; 2]; 2]; 2],
     points: [[f64; 3]; 2],
 ) -> Result<CurveGeometry, Box<cadmpeg_ir::report::loss::LossNote>> {
@@ -2096,7 +2096,7 @@ pub(in crate::decode) fn transfer_hole_generators(
         let Some(paths) = chart_paths(&record.body) else {
             continue;
         };
-        match hole_generator((row.id, record.offset), [first, second], paths, points) {
+        match hole_generator((row.id, record.offset), &[first, second], paths, points) {
             Ok(geometry) => *candidate = Some((id, row.id, record.offset, geometry)),
             Err(loss) => losses.push(*loss),
         }

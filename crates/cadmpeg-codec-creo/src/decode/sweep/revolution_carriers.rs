@@ -336,7 +336,7 @@ pub(in crate::decode) fn generator_carrier(
         .iter()
         .any(|path| path[0][0] == path[1][0] && path[0][1] != path[1][1])
         .then_some(())?;
-    Some(shared_generator([first, second], paths, points).ok_or(
+    Some(shared_generator(&[first, second], paths, points).ok_or(
         "the complete endpoint charts require one shared stored cylinder generator and agreeing full paths",
     ))
 }

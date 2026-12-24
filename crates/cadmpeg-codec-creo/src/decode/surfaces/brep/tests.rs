@@ -1599,13 +1599,14 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
         let residual = f64::from_bits(0x3c80_0000_0000_0000);
         let paths = [[[0.0, 0.0], [residual, 6.0]], [[0.0, 0.0], [0.0, 6.0]]];
         assert!(matches!(
-            crate::decode::sweep::generator::shared_generator(patches, paths, points),
+            crate::decode::sweep::generator::shared_generator(&patches, paths, points),
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_)))
         ));
         let mut full_turn = paths;
         full_turn[0][1][0] = std::f64::consts::TAU;
         assert!(
-            crate::decode::sweep::generator::shared_generator(patches, full_turn, points).is_none()
+            crate::decode::sweep::generator::shared_generator(&patches, full_turn, points)
+                .is_none()
         );
         let edge = crate::curve::CurveTopologyRow {
             id: 9,
