@@ -238,13 +238,11 @@ fn named_constraint_path_grammar_and_ambiguity() {
                 assert!(note.message.contains(&format!("{path} = Sheet.w")));
             }
         }
-        if loss.is_none() {
-            assert_eq!(
-                crate::test_support::non_component_losses(result.report()).len(),
-                usize::from(!bound),
-                "{paths:?}"
-            );
-        }
+        assert_eq!(
+            crate::test_support::non_component_losses(result.report()).len(),
+            usize::from(!bound),
+            "{paths:?}"
+        );
         assert_valid_document(result.ir());
         assert!(crate::test_support::validate_native(result.ir()).is_empty());
     }
