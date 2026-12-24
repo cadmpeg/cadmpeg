@@ -75,6 +75,16 @@ pub(super) fn write_new(
     missing_states: MissingStateForm,
     writer: &mut dyn Write,
 ) -> Result<Generated, CodecError> {
+    // The Design stream stores the state of the active row (f3d.md §1.2). A
+    // native Design states the features of the state it stores, and the
+    // reduction takes them from the active configuration where it leaves one.
+    let rebased = rebased(target);
+    let target = rebased.as_ref().map_or(target, |rebased| &rebased.ir);
+    let features = match target.native.own(token) {
+        Some(_) => None,
+        None => rebased_features(target),
+    };
+    let target = features.as_ref().unwrap_or(target);
     // The history-true form writes the state at its timeline marker, which
     // an evaluation can hold in place of the current state.
     let staged = match missing_states {
@@ -89,15 +99,6 @@ pub(super) fn write_new(
     };
     let displayed = cadmpeg_ir::display::with_own_display(target);
     let target = displayed.as_ref().unwrap_or(target);
-    // The Design stream stores the state of the active row (f3d.md §1.2).
-    let rebased = rebased(target);
-    let target = rebased.as_ref().map_or(target, |rebased| &rebased.ir);
-    // A native Design states the features of the state it stores.
-    let features = match target.native.own(token) {
-        Some(_) => None,
-        None => rebased_features(target),
-    };
-    let target = features.as_ref().unwrap_or(target);
     let configuration_source = design::configurations::Source::new(ctx, token, target)?;
     let mut reduction = Reduction::new(ctx, token, target, missing_states);
     reduction.prepare()?;

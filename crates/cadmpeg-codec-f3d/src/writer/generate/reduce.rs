@@ -53,6 +53,7 @@ use cadmpeg_ir::units::binding_allowance;
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
+use crate::design_v11::configurations::rebase::rebased_features;
 use crate::loss::F3dLossCode;
 
 use super::design::{Culprit, RecordFailure};
@@ -1569,6 +1570,16 @@ impl<'a> Reduction<'a> {
         }
     }
 
+    /// Write no native Design record from here on. A native Design states
+    /// the features of the state it stores; the Design stream written from
+    /// the neutral records stores the state of the active row (f3d.md §1.2).
+    fn leave_native_design(&mut self) {
+        self.design_dropped = true;
+        if let Some(rebased) = rebased_features(&self.ir) {
+            self.ir = Cow::Owned(rebased);
+        }
+    }
+
     /// W1 for the Design stream: drop every native record the B-rep stream is
     /// not written from. The neutral records written only from them go too.
     fn drop_native_design(&mut self, reason: &str) -> bool {
@@ -1594,9 +1605,8 @@ impl<'a> Reduction<'a> {
             !(BREP_ARENAS.contains(&arena) || configurations && arena == "design_configurations")
         });
         let progressed = !dropped.is_empty() || !rewritten.is_empty();
-
-        self.design_dropped |= progressed;
         if progressed {
+            self.leave_native_design();
             for arena in regenerated {
                 self.native
                     .arena("f3d", arena, NativeDisposition::Regenerated);
@@ -1770,7 +1780,7 @@ impl<'a> Reduction<'a> {
         self.drop_design_stream(&format!(
             "of the Design stream, because the generator writes the design's timeline, rolled back before {first}, from its neutral records in the {form} form"
         ));
-        self.design_dropped = true;
+        self.leave_native_design();
     }
 
     fn write_sketches_beside_empty_native(&mut self) {
@@ -1784,7 +1794,7 @@ impl<'a> Reduction<'a> {
             && self.ir.root_scope().is_some()
             && (!self.ir.design.sketches.is_empty() || !self.ir.design.spatial_sketches.is_empty())
         {
-            self.design_dropped = true;
+            self.leave_native_design();
         }
     }
 
@@ -1794,7 +1804,9 @@ impl<'a> Reduction<'a> {
         if !self.writes_design() || !super::design::states_timeline(&self.ir) {
             return;
         }
-        let timeline = super::design::plan(&self.ir, self.missing_states, &self.fallback)
+        let rebased = rebased_features(&self.ir);
+        let ir = rebased.as_ref().unwrap_or(&self.ir);
+        let timeline = super::design::plan(ir, self.missing_states, &self.fallback)
             .ok()
             .flatten()
             .is_some_and(|plan| plan.writes_timeline() || plan.writes_features());
@@ -1935,11 +1947,11 @@ impl<'a> Reduction<'a> {
             if dropped.is_empty() {
                 return false;
             }
-            self.design_dropped = true;
+            self.leave_native_design();
             self.native.drop_records("f3d", &format!("because the source-less generator cannot write the document with them ({reason})"), dropped);
             return true;
         }
-        self.design_dropped = true;
+        self.leave_native_design();
         let namespace = self
             .ir
             .to_mut()
