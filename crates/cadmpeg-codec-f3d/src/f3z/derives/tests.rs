@@ -269,7 +269,7 @@ fn the_timeline_item_of_a_derive_takes_the_label_of_its_scope_before_the_record_
     ] {
         let ctx = service_decode_context();
         let mut ir = derived_document(&ctx, label);
-        let kind = crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
+        let kind = crate::design::decode::external_derive::EXTERNAL_DERIVE_KIND;
         let mut item = feature(
             2,
             FeatureOperation::Native {
