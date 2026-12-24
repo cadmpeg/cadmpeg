@@ -25,6 +25,7 @@ mod missing_shapes;
 mod named_bindings;
 mod native_demand;
 mod non_boundary_edges;
+mod pattern_stages;
 mod placed_pcurve_trims;
 mod primitive_placement;
 mod revolve_direction;
