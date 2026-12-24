@@ -19,9 +19,9 @@ enum Slot {
     Reference(u32),
 }
 
-struct PlainTail {
+struct PlainTail<'a> {
     kind: &'static str,
-    label: &'static str,
+    label: &'a str,
     slot: Slot,
     second_epoch: bool,
     long_form: bool,
@@ -32,7 +32,7 @@ struct PlainTail {
     previous: u32,
 }
 
-impl Default for PlainTail {
+impl Default for PlainTail<'_> {
     fn default() -> Self {
         Self {
             kind: "Draft",
@@ -51,7 +51,7 @@ impl Default for PlainTail {
 
 /// A scope with current state 7 and a plain tail, labeled unless the
 /// label is empty; returns the frame and the end of the feature-family name.
-fn plain_labeled_frame(tail: &PlainTail) -> (Vec<u8>, usize) {
+fn plain_labeled_frame(tail: &PlainTail<'_>) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"378");
@@ -98,11 +98,11 @@ fn parse_plain(bytes: &[u8]) -> Option<crate::records::feature::scope::DesignPar
     crate::design::test_support::parse_scope_record(bytes, 12, "378", 0)
 }
 
-fn assert_labeled_with_previous(tail: &PlainTail) {
+fn assert_labeled_with_previous(tail: &PlainTail<'_>) {
     let (bytes, kind_end) = plain_labeled_frame(tail);
     let scope = parse_plain(&bytes).expect("labeled scope");
     assert_eq!(scope.kind().as_str(), tail.kind);
-    assert_eq!(scope.label.as_ref().unwrap().value, LABEL);
+    assert_eq!(scope.label.as_ref().unwrap().value, tail.label);
     assert_eq!(
         scope.label.as_ref().unwrap().offset,
         u64_from_index(kind_end + 12)
@@ -119,7 +119,7 @@ fn assert_labeled_with_previous(tail: &PlainTail) {
     };
     assert_eq!(
         scope.previous_history_state_id_offset(),
-        Some(u64_from_index(kind_end + 30 + slot + 2 * LABEL.len()))
+        Some(u64_from_index(kind_end + 30 + slot + 2 * tail.label.len()))
     );
     let wire = json::to_value(&scope).unwrap();
     assert_eq!(
@@ -176,6 +176,63 @@ fn labeled_72_and_76_byte_tails_read_their_preceding_state_without_a_slot() {
         let (bytes, kind_end) = plain_labeled_frame(&tail);
         assert_eq!(bytes.len() - 11 - kind_end, length + 2 * LABEL.len());
         assert_labeled_with_previous(&tail);
+    }
+}
+
+/// The plain tail forms: the length without a label, the reference slot, the
+/// second evaluation epoch and the byte before the flags.
+const PLAIN_FORMS: [(usize, Slot, bool, bool); 6] = [
+    (72, Slot::Omitted, false, false),
+    (76, Slot::Omitted, true, false),
+    (77, Slot::Null, true, false),
+    (78, Slot::Null, true, true),
+    (87, Slot::Reference(56), true, false),
+    (88, Slot::Reference(56), true, true),
+];
+
+#[test]
+fn each_plain_tail_form_reads_a_label_of_256_code_units() {
+    let label = "x".repeat(256);
+    for kind in ["Draft", "Combine"] {
+        for (length, slot, second_epoch, long_form) in PLAIN_FORMS {
+            let tail = PlainTail {
+                kind,
+                label: &label,
+                slot,
+                second_epoch,
+                long_form,
+                ..PlainTail::default()
+            };
+            let (bytes, kind_end) = plain_labeled_frame(&tail);
+            assert_eq!(bytes.len() - 11 - kind_end, length + 512);
+            assert_labeled_with_previous(&tail);
+        }
+    }
+}
+
+/// A short label can give a tail the length of a tail without a label.
+#[test]
+fn a_labeled_tail_with_the_length_of_a_fixed_tail_reads_its_label() {
+    for (length, slot, second_epoch, long_form) in PLAIN_FORMS {
+        for fixed in [76, 78, 82, 87, 88, 104, 110_usize] {
+            let Some(label_bytes) = fixed
+                .checked_sub(length)
+                .filter(|bytes| *bytes > 0 && bytes.is_multiple_of(2))
+            else {
+                continue;
+            };
+            let label = "x".repeat(label_bytes / 2);
+            let tail = PlainTail {
+                label: &label,
+                slot,
+                second_epoch,
+                long_form,
+                ..PlainTail::default()
+            };
+            let (bytes, kind_end) = plain_labeled_frame(&tail);
+            assert_eq!(bytes.len() - 11 - kind_end, fixed);
+            assert_labeled_with_previous(&tail);
+        }
     }
 }
 

@@ -2401,6 +2401,12 @@ fn typed_scope_tail(
         })
 }
 
+/// The bytes before the paired header in which the feature-family name of a
+/// scope starts: the longest typed tail, a label of 256 UTF-16 code units, and
+/// an LP-UTF16 name of 256 code units.
+const SCOPE_NAME_SCAN_LEN: usize =
+    typed_tail::LEN + crate::bytes::TYPED_LOCAL_REFERENCE_LEN + 2 * 256 + 4 + 2 * 256;
+
 #[cfg(test)]
 pub(crate) fn parse_parameter_scope(
     bytes: &[u8],
@@ -2442,7 +2448,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         let kind_scan_end = paired_at.checked_sub(72)?;
         let kind_offsets = (start.checked_add(11)?..paired_at)
             .rev()
-            .take(590 + 4 + 2 * 256)
+            .take(SCOPE_NAME_SCAN_LEN)
             .rev()
             .take_while(|at| *at < kind_scan_end);
         let move_face_frame = type_family.as_ref().map_or_else(
@@ -2535,7 +2541,6 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             let extended_named =
                 kind == "Combine" || (registered_boundary_fill && kind == "BoundaryFill");
             let named_tail = label_units > 0
-                && tail_length <= 590
                 && (plain_scope_tail(bytes, kind_end, paired_at, None).is_some_and(|tail| {
                     extended_named
                         || tail.references.associated.is_empty()
