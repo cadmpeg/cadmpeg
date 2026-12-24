@@ -1519,8 +1519,8 @@ fn pattern_seeds_name_map_indices_through_positions() {
         reverse: None,
         other_sources: true,
     }];
-    let positions = HashMap::from([(7, 20), (8, 30)]);
-    let names = HashMap::from([(100, "Pattern".into()), (20, "Seed".into())]);
+    let positions = HashMap::from([(7, 20), (8, 30)]).into();
+    let names = HashMap::from([(100, "Pattern".into()), (20, "Seed".into())]).into();
     let named = super::super::pattern_seeds(&lists, &positions, &names);
     assert_eq!(named.len(), 1);
     assert_eq!(named[0].at, 100);
@@ -1529,7 +1529,7 @@ fn pattern_seeds_name_map_indices_through_positions() {
     assert_eq!(named[0].axis, lists[0].axis);
     assert!(named[0].other_sources);
     assert!(named[0].parameters.is_empty());
-    let unnamed = super::super::pattern_seeds(&lists, &positions, &HashMap::new());
+    let unnamed = super::super::pattern_seeds(&lists, &positions, &HashMap::new().into());
     assert_eq!(unnamed[0].pattern, None);
     assert_eq!(unnamed[0].seeds, vec![None; 4]);
 }
