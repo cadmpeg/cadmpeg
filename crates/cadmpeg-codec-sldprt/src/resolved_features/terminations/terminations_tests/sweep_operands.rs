@@ -250,8 +250,25 @@ fn a_configuration_without_the_sweep_does_not_withdraw_its_section() {
 }
 
 #[test]
-fn configuration_native_paths_do_not_become_a_global_choice() {
+fn configurations_state_a_path_where_they_name_the_same_curves() {
     let input = input(false, false, true);
+    let histories = std::slice::from_ref(&input.history);
+    let mut other = other_configuration(&input);
+    let agreed = sweep_reference_paths(histories, &[input.lane.clone(), other.clone()]);
+    assert_eq!(agreed["sweep"].records, ["prior"]);
+    let last_curve = 1048 + 18 + 3 * 20;
+    other.native_payload[last_curve + 16..last_curve + 20].copy_from_slice(&8u32.to_le_bytes());
+    let paths = sweep_reference_paths(histories, &[input.lane.clone(), other]);
+    assert!(!paths.contains_key("sweep"));
+}
+
+#[test]
+fn configuration_native_paths_do_not_become_a_global_choice() {
+    let mut input = input(false, false, true);
+    input
+        .history
+        .features
+        .retain(|feature| feature.id != "prior");
     let other = other_configuration(&input);
     assert!(!sweep_reference_paths(
         std::slice::from_ref(&input.history),

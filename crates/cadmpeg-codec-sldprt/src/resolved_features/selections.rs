@@ -2237,15 +2237,11 @@ fn mirror_surface_type_prefix(lane: &FeatureInputLane) -> Option<[u8; 4]> {
     (is_class_token(family) && variant != 0).then_some(prefix)
 }
 
-/// The source feature of the surface signature with `prefix` at `offset`.
-fn surface_signature_source(
-    payload: &[u8],
-    offset: usize,
-    prefix: [u8; 4],
-) -> Option<FeatureSourceId> {
-    let signature = payload.get(offset..offset.checked_add(SURFACE_SIGNATURE_LEN)?)?;
-    let source = FeatureSourceId::try_from(View::u32_le_at(signature, 4)?).ok()?;
-    (signature[..4] == prefix && View::u32_le_at(signature, 8)? != 0).then_some(source)
+/// Whether a surface signature with `prefix` stands at `offset`. Its source
+/// word is not zero; `ffffffff` names no feature.
+fn is_surface_signature(payload: &[u8], offset: usize, prefix: [u8; 4]) -> bool {
+    let word = |at| View::u32_le_at(payload, offset + at).is_some_and(|word| word != 0);
+    payload.get(offset..offset + prefix.len()) == Some(prefix.as_slice()) && word(4) && word(8)
 }
 
 /// The instance of the surface component whose signature starts at `offset`.
@@ -2260,16 +2256,14 @@ fn surface_instance(payload: &[u8], offset: usize) -> Option<u16> {
 fn next_surface_signature(payload: &[u8], offset: usize, prefix: [u8; 4]) -> Option<usize> {
     let next = offset.checked_add(SURFACE_COMPONENT_LEN)?;
     surface_instance(payload, next)?;
-    surface_signature_source(payload, next, prefix)?;
-    Some(next)
+    is_surface_signature(payload, next, prefix).then_some(next)
 }
 
 /// The signature before the one at `offset` in the same chain.
 fn previous_surface_signature(payload: &[u8], offset: usize, prefix: [u8; 4]) -> Option<usize> {
     surface_instance(payload, offset)?;
     let previous = offset.checked_sub(SURFACE_COMPONENT_LEN)?;
-    surface_signature_source(payload, previous, prefix)?;
-    Some(previous)
+    is_surface_signature(payload, previous, prefix).then_some(previous)
 }
 
 /// The components of the surface chain whose first signature is at `offset`.
@@ -2293,10 +2287,9 @@ fn surface_chain_at(payload: &[u8], offset: usize) -> Option<Vec<FeatureInputCom
     let prefix: [u8; 4] = payload.get(offset..offset + 4)?.try_into().ok()?;
     let family = View::u16_le_at(&prefix, 0)?;
     let variant = View::u16_le_at(&prefix, 2)?;
-    if !is_class_token(family) || variant == 0 {
+    if !is_class_token(family) || variant == 0 || !is_surface_signature(payload, offset, prefix) {
         return None;
     }
-    surface_signature_source(payload, offset, prefix)?;
     let mut components = Vec::new();
     let mut at = offset;
     loop {
@@ -2320,10 +2313,23 @@ fn surface_chain_at(payload: &[u8], offset: usize) -> Option<Vec<FeatureInputCom
 struct SurfaceChain {
     offset: usize,
     prefix: [u8; 4],
-    /// The source feature and the feature-local identity of the last component.
-    source: FeatureSourceId,
-    local_identity: u32,
     components: Vec<FeatureInputComponentPathEntry>,
+}
+
+impl SurfaceChain {
+    /// The source feature that the last component with one names, and the word
+    /// after the signature of that component.
+    fn source(&self, payload: &[u8]) -> Option<(FeatureSourceId, u32)> {
+        let named = |component| FeatureSourceId::try_from(component_source(component)?).ok();
+        let (index, source) = self
+            .components
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, component)| Some((index, named(component)?)))?;
+        let tail = self.offset + index * SURFACE_COMPONENT_LEN + SURFACE_SIGNATURE_LEN;
+        Some((source, View::u32_le_at(payload, tail)?))
+    }
 }
 
 /// The surface chains with one of `prefixes` whose last component lies in
@@ -2353,8 +2359,9 @@ fn surface_chains(
         .into_iter()
         .filter(|(last, _)| last + SURFACE_COMPONENT_LEN <= range.end)
         .filter_map(|(last, prefix)| {
-            let source = surface_signature_source(payload, last, prefix)?;
-            if next_surface_signature(payload, last, prefix).is_some() {
+            if !is_surface_signature(payload, last, prefix)
+                || next_surface_signature(payload, last, prefix).is_some()
+            {
                 return None;
             }
             let offset = std::iter::successors(Some(last), |&at| {
@@ -2368,8 +2375,6 @@ fn surface_chains(
                 .then_some(SurfaceChain {
                     offset,
                     prefix,
-                    source,
-                    local_identity: View::u32_le_at(payload, last + SURFACE_SIGNATURE_LEN)?,
                     components,
                 })
         })
@@ -2405,8 +2410,9 @@ pub(crate) fn generated_surface_identities(
     let lane_key = lane.key();
     chains
         .into_iter()
+        .filter_map(|chain| Some((chain.source(payload)?, chain)))
         .enumerate()
-        .map(|(ordinal, chain)| {
+        .map(|(ordinal, ((source, local_identity), chain))| {
             let ordinal = u32::try_from(ordinal)
                 .map_err(|_| CodecError::malformed(SELECTION_ORDINAL_OVERFLOW))?;
             Ok(crate::records::FeatureInputGeneratedSurfaceIdentity {
@@ -2418,8 +2424,8 @@ pub(crate) fn generated_surface_identities(
                 ordinal,
                 offset: u64_from_index(chain.offset),
                 type_prefix: chain.prefix.into(),
-                feature_source_id: chain.source,
-                local_identity: chain.local_identity,
+                feature_source_id: source,
+                local_identity,
                 components: chain.components,
             })
         })

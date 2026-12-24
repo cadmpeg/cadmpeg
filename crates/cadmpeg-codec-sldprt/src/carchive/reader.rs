@@ -1372,19 +1372,21 @@ impl<'b> Reader<'b> {
 
     /// What `read` gives, or the stop of `read` with the reader where it was,
     /// so that the caller can read another form there. A stop by the budget or
-    /// the nesting depth is no sign of another form: it ends the walk.
+    /// the nesting depth is no sign of another form: it ends the walk, also
+    /// with the reader where it was.
     pub(crate) fn attempt<T>(
         &mut self,
         read: impl FnOnce(&mut Self) -> Res<T>,
     ) -> Res<Result<T, Stop>> {
         let snapshot = self.snapshot();
-        match read(self) {
-            Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
-            Err(stop) => {
-                self.restore(snapshot);
-                Ok(Err(stop))
-            }
-            Ok(value) => Ok(Ok(value)),
+        let stop = match read(self) {
+            Ok(value) => return Ok(Ok(value)),
+            Err(stop) => stop,
+        };
+        self.restore(snapshot);
+        match stop {
+            Stop::Refused(_) | Stop::DepthLimit => Err(stop),
+            _ => Ok(Err(stop)),
         }
     }
 
@@ -1757,7 +1759,8 @@ impl<'b> Reader<'b> {
         while at + TAG_LEN <= to {
             let word = View::u16_le_at(bytes, at).ok_or(Stop::End(at))?;
             if word == NEW_CLASS_WORD {
-                let declaration = declaration_at(bytes, at).filter(|found| found.body() <= to);
+                let declaration = declaration_at(bytes, at)
+                    .filter(|found| found.is_distinct() && found.body() <= to);
                 if let Some(declaration) = declaration {
                     let end = declaration.body();
                     let class: Arc<str> = declaration.name.into();
@@ -1815,7 +1818,9 @@ impl<'b> Reader<'b> {
         let counted = u32::from(next) < self.counter;
         match word_at(self.b, at + TAG_LEN) {
             Word::End => false,
-            Word::Declaration => declaration_at(self.b, at + TAG_LEN).is_some(),
+            Word::Declaration => {
+                declaration_at(self.b, at + TAG_LEN).is_some_and(|found| found.is_distinct())
+            }
             Word::String => true,
             Word::Tag => self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT)),
             word @ (Word::Small | Word::Data) => {

@@ -188,11 +188,10 @@ pub(crate) fn enrich_parameters<'a>(
         let objects = FeatureObjects::new(histories, lane);
         let owners = ScalarOwners::new(&lane.scalars);
         for ((history_index, feature_index), feature) in indexed_features(histories) {
-            let Some(start) = objects.names().start(feature) else {
+            let Some((start, end)) = objects.interval(feature) else {
                 continue;
             };
-            let end = objects.next_start(start).map(u64_from_index);
-            let start = u64_from_index(start);
+            let (start, end) = (u64_from_index(start), end.map(u64_from_index));
             let mut owned = BTreeMap::<&str, Vec<&FeatureInputScalar>>::new();
             for scalar in owners
                 .owned(&feature.id, start, end)

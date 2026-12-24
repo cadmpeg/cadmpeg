@@ -264,11 +264,9 @@ pub(crate) fn bind_parameter_scalars<'a>(
             let Some(indices) = by_owner.get(native_feature.id.as_str()) else {
                 continue;
             };
-            let start = objects.names().start(native_feature);
-            let end = start
-                .and_then(|start| objects.next_start(start))
-                .map(u64_from_index);
-            let start = start.map(u64_from_index);
+            let object = objects.interval(native_feature);
+            let start = object.map(|(start, _)| u64_from_index(start));
+            let end = object.and_then(|(_, end)| end).map(u64_from_index);
             for &index in indices {
                 let parameter = &mut parameters[index];
                 if parameter.native_ref.is_some() {

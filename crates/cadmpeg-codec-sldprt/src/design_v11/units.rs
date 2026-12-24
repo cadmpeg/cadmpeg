@@ -6,7 +6,7 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::units::UnitSymbol;
 
-use crate::carchive::declaration::schema_one_declarations;
+use crate::carchive::declaration::declaration_at;
 use crate::container::{ContainerScan, Section};
 use crate::layout::{
     units_length_unit_block as block, units_length_unit_compound_four_word as four_word,
@@ -151,8 +151,10 @@ fn base(objects: &[u8], bases: &[Base]) -> Option<Base> {
 /// Whether every class that `objects`, the table's objects before its length
 /// unit, declare is a unit class that holds no length unit pointer.
 fn declares_other_units(objects: &[u8]) -> bool {
-    schema_one_declarations(objects).all(|declaration| {
-        declaration.name.ends_with(UNIT_CLASS_SUFFIX) && declaration.name != DENSITY_CLASS
+    memchr::memmem::find_iter(objects, NEW_CLASS).all(|at| {
+        declaration_at(objects, at).is_some_and(|class| {
+            class.name.ends_with(UNIT_CLASS_SUFFIX) && class.name != DENSITY_CLASS
+        })
     })
 }
 

@@ -347,10 +347,12 @@ fn an_attempt_that_does_not_fit_leaves_the_reader_where_it_was() {
     assert_eq!(reader.p, 0);
     assert_eq!(reader.attempt(Reader::u16), Ok(Ok(7)));
     assert_eq!(reader.p, 2);
-    assert_eq!(
-        reader.attempt(|_| Err::<(), _>(Stop::DepthLimit)),
-        Err(Stop::DepthLimit)
-    );
+    let too_deep = reader.attempt(|reader| {
+        reader.u16()?;
+        Err::<(), _>(Stop::DepthLimit)
+    });
+    assert_eq!(too_deep, Err(Stop::DepthLimit));
+    assert_eq!(reader.p, 2);
 }
 
 /// An entry of a face or edge vector can refer back to a hop that an earlier object wrote. The

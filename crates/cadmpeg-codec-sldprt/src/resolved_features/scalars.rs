@@ -662,15 +662,32 @@ impl<'l, 'f> FeatureObjects<'l, 'f> {
         self.after(offset).first().map(|(start, _)| *start)
     }
 
-    /// The bytes of the object of `feature`, a range within the lane.
+    /// The start of the object of `feature` and the start of the next one. Where
+    /// several features name one object, the last of them in the set owns it and
+    /// the interval of the others is empty.
+    pub(crate) fn interval(&self, feature: &Feature) -> Option<(usize, Option<usize>)> {
+        let start = self.names.start(feature)?;
+        let to = self.objects.partition_point(|(other, _)| *other <= start);
+        let is_owner = self.objects[..to]
+            .last()
+            .is_none_or(|(other, owner)| *other < start || owner.id == feature.id);
+        let end = if is_owner {
+            self.next_start(start)
+        } else {
+            Some(start)
+        };
+        Some((start, end))
+    }
+
+    /// The bytes of the object that `feature` names, a range within the lane.
+    /// Each of several features that name one object gets them.
     pub(crate) fn span(&self, feature: &Feature) -> Option<Range<usize>> {
         let start = self.names.start(feature)?;
         self.range(start, self.next_start(start))
     }
 
-    /// The start of each object, the start of the next one and the feature, in
-    /// stream order. Where several features name one object, the last of them in
-    /// the set owns it.
+    /// The start of each object, the start of the next one and the feature that
+    /// owns it, in stream order, as [`Self::interval`] gives them.
     pub(crate) fn intervals(
         &self,
     ) -> impl Iterator<Item = (usize, Option<usize>, &'f Feature)> + '_ {

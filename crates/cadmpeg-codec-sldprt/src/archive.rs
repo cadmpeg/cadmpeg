@@ -1288,7 +1288,8 @@ pub(crate) fn first_map_index(payload: &[u8]) -> u32 {
 
 /// The class declarations of an object stream, in stream order.
 fn class_declarations(payload: &[u8]) -> impl Iterator<Item = Declaration<'_>> {
-    declarations(payload).filter(|declaration| declaration.schema < SCHEMA_LIMIT)
+    declarations(payload)
+        .filter(|declaration| declaration.schema < SCHEMA_LIMIT && declaration.is_distinct())
 }
 
 /// The body opening at `body`, shorter at the end of the payload.

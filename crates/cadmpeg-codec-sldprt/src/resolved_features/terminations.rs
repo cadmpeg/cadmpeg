@@ -1514,6 +1514,9 @@ pub(crate) struct SweepReferencePath {
     pub(crate) native: String,
     /// The records of the features that the component's path names.
     pub(crate) records: Vec<String>,
+    /// The source feature and the identity of each curve that the component
+    /// lists, and the local identifier of a curve that states one.
+    curves: Vec<([u8; 8], Option<u32>)>,
 }
 
 /// The one `moCompReferenceCurve_c` declaration of a lane.
@@ -1579,7 +1582,11 @@ pub(crate) fn sweep_reference_paths(
             continue;
         };
         if votes.all(|other| {
-            other.is_some_and(|other| !first.records.is_empty() && other.records == first.records)
+            other.is_some_and(|other| {
+                !first.records.is_empty()
+                    && other.records == first.records
+                    && other.curves == first.curves
+            })
         }) {
             paths.insert(feature.id.clone(), first);
         }
@@ -1626,9 +1633,16 @@ fn reference_path(
             .into_iter()
             .filter(precedes)
             .collect();
+        let curves = components
+            .iter()
+            .filter_map(|curve| {
+                Some((*curve.type_signature.as_ref().last_chunk()?, curve.local_id))
+            })
+            .collect();
         generated.push(SweepReferencePath {
             native: native(wrapper),
             records,
+            curves,
         });
     }
     if !object.contains(&class.body) {
@@ -1645,6 +1659,7 @@ fn reference_path(
             .map(|producer| producer.id.clone())
             .into_iter()
             .collect(),
+        curves: Vec::new(),
     })
 }
 

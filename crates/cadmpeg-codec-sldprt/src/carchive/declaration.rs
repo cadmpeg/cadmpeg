@@ -6,9 +6,6 @@
 use crate::layout::mfc_new_class_header as header;
 use cadmpeg_core::decode::View;
 
-/// The fewest bytes that name a class.
-const SHORTEST_NAME: usize = 3;
-
 /// The most bytes that name a class: MFC reads the name into 64 bytes that end
 /// with a zero.
 const LONGEST_NAME: usize = 63;
@@ -30,6 +27,12 @@ impl Declaration<'_> {
     pub(crate) fn body(&self) -> usize {
         self.offset + header::LEN + self.name.len()
     }
+
+    /// Whether the name is long enough to set the declaration apart from other
+    /// bytes, for a reader that counts the objects of bytes it does not read.
+    pub(crate) fn is_distinct(&self) -> bool {
+        self.name.len() >= 3
+    }
 }
 
 /// The class declaration at `at`. The schema `ffff` belongs to a run of `ff`
@@ -41,7 +44,7 @@ pub(crate) fn declaration_at(bytes: &[u8], at: usize) -> Option<Declaration<'_>>
     let length = usize::from(View::u16_le_at(head, header::NAME_LENGTH)?);
     if View::u16_le_at(head, header::TAG)? != u16::MAX
         || schema == u16::MAX
-        || !(SHORTEST_NAME..=LONGEST_NAME).contains(&length)
+        || !(1..=LONGEST_NAME).contains(&length)
     {
         return None;
     }
@@ -118,15 +121,25 @@ mod tests {
             put_class_declaration(&mut bytes, schema, name);
             declaration_at(&bytes, 0).is_some()
         };
-        assert!(declared(0, "abc"));
+        assert!(declared(0, "M"));
+        assert!(!declared(1, ""));
         assert!(declared(1, &"a".repeat(63)));
         assert!(!declared(1, &"a".repeat(64)));
-        assert!(!declared(1, "ab"));
         assert!(!declared(1, "mo-Part"));
         assert!(!declared(1, "9mo"));
         assert!(!declared(u16::MAX, "moPart_c"));
         assert!(declaration_at(b"\xff\xff\x01\x00\x08\x00moPart", 0).is_none());
         assert!(declaration_at(b"\xff\xff\x01", 0).is_none());
         assert!(declaration_at(b"", 1).is_none());
+    }
+
+    #[test]
+    fn a_name_of_three_bytes_is_distinct() {
+        for (name, distinct) in [("M", false), ("mo", false), ("moA", true)] {
+            let mut bytes = Vec::new();
+            put_class_declaration(&mut bytes, 1, name);
+            let declaration = declaration_at(&bytes, 0).expect("the declaration reads");
+            assert_eq!(declaration.is_distinct(), distinct);
+        }
     }
 }

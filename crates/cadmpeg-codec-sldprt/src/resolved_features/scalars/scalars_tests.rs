@@ -613,6 +613,17 @@ fn indexed_feature_objects_match_the_linear_scans() {
         );
     }
     assert!(found > 0 && found < 300 && shared > 0);
+    let mut owned = histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter_map(|feature| Some((objects.interval(feature)?, feature.id.as_str())))
+        .filter(|((start, end), _)| *end != Some(*start))
+        .collect::<Vec<_>>();
+    owned.sort_unstable();
+    let intervals = objects
+        .intervals()
+        .map(|(start, end, feature)| ((start, end), feature.id.as_str()));
+    assert!(owned.into_iter().eq(intervals));
 }
 
 /// An object ends at the next object of the set that `ends` it, and a feature
