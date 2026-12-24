@@ -11,7 +11,7 @@ use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellI
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Face, FaceLoops, Loop, PcurveUse, Region, Sense, Shell,
+    radial_rings, Body, Coedge, Face, FaceLoops, Loop, PcurveUse, Region, Sense, Shell,
 };
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};

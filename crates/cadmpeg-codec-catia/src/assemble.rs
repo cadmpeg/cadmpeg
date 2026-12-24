@@ -97,7 +97,7 @@ pub(crate) fn clear_trial_topology(ir: &mut CadIr) {
 pub(crate) fn give_up_faces<F: Into<cadmpeg_ir::ids::Identity>>(
     faces: impl IntoIterator<Item = F>,
     code: CatiaLossCode,
-    cause: &str,
+    cause: &'static str,
 ) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> {
     let code = code.kind();
     faces.into_iter().map(move |face| {
