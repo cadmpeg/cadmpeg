@@ -678,6 +678,7 @@ fn equal_style_relief_forms_admit_both_boolean_values() {
             vertex_bends: Vec::new(),
             rule: None,
         },
+        allowance: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
