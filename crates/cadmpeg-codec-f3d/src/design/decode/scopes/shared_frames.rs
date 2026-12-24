@@ -188,6 +188,68 @@ pub(in crate::design::decode) fn marked_record_reference(bytes: &[u8], at: usize
     View::u32_le_at(bytes, at + 1)
 }
 
+pub(super) const PADDING_LEN: usize = 4;
+
+/// A nullable reference of a treatment set frame.
+#[derive(Clone, Copy)]
+pub(super) enum Nullable {
+    Absent,
+    Record(u32),
+}
+
+impl Nullable {
+    pub(super) fn record(self) -> Option<u32> {
+        match self {
+            Self::Absent => None,
+            Self::Record(record) => Some(record),
+        }
+    }
+}
+
+/// Reads the members of a treatment set frame in stored order.
+pub(super) struct Members<'a>(pub(super) View<'a>);
+
+impl Members<'_> {
+    pub(super) fn zeros(&mut self, len: usize) -> Option<()> {
+        zeros(&mut self.0, len)
+    }
+
+    /// A byte that is zero or one.
+    pub(super) fn flag(&mut self) -> Option<bool> {
+        match self.0.u8()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
+    /// A marked reference, or the zero byte of an absent one.
+    pub(super) fn reference(&mut self) -> Option<Nullable> {
+        match self.0.u8()? {
+            0 => return Some(Nullable::Absent),
+            1 => {}
+            _ => return None,
+        }
+        let target = self.0.u32_le()?;
+        self.zeros(MARKED_REFERENCE_LEN - 5)?;
+        Some(Nullable::Record(target))
+    }
+
+    pub(super) fn run(&mut self) -> Option<Vec<u32>> {
+        let stored = self.0.u32_le()?;
+        let count = self
+            .0
+            .counted(u64::from(stored), MARKED_REFERENCE_LEN)?
+            .get();
+        (0..count).map(|_| self.reference()?.record()).collect()
+    }
+
+    /// Whether four padding bytes hold a value.
+    pub(super) fn padding(&mut self) -> Option<bool> {
+        Some(self.0.take(PADDING_LEN)?.iter().any(|byte| *byte != 0))
+    }
+}
+
 pub(in crate::design) fn extrude_operation_at(
     bytes: &[u8],
     offset: usize,
