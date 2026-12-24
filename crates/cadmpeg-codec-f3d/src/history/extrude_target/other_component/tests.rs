@@ -7,9 +7,11 @@ use crate::history::extrude_target::tests::{add_plane, fixture, state};
 use crate::history_records::{
     AsmHistoricalFaceSample, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
 };
+use crate::records::feature::component_item::DesignComponentItem;
 use crate::records::feature::extrude::limit_face::DesignOccurrencePlace;
 use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::DesignFeatureKind;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::identity::Located;
 use crate::records::recipes::{DesignComponentBodyContext, DesignComponentNamingSpace};
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -161,14 +163,39 @@ fn run_in(
     offset: f64,
     order: [u32; 2],
 ) -> LimitFaces {
-    let sketch = fixture().1;
+    let source = (source_scope(SOURCE_RECORD, 3), Some("a"));
+    run_after(
+        std::slice::from_ref(&source),
+        histories,
+        operand,
+        offset,
+        order,
+    )
+}
+
+/// The scope `record`, which leaves its history in the state `state`.
+fn source_scope(record: u32, state: i64) -> DesignParameterScope {
+    let id = format!("{STREAM}:scope#{record}");
     let kind = DesignFeatureKind::Extrude;
-    let source = format!("{STREAM}:scope#{SOURCE_RECORD}");
-    let scope = format!("{STREAM}:scope#{EXTRUDE_RECORD}");
-    let scopes = [
-        history_scope(&source, kind.clone(), SOURCE_RECORD, Some(3), Some(2)),
-        history_scope(&scope, kind, EXTRUDE_RECORD, Some(2), Some(1)),
-    ];
+    history_scope(&id, kind, record, Some(state), Some(state - 1))
+}
+
+/// [`run_in`], where `sources` are the scopes of the document other than the
+/// Extrude, each with the history that it binds.
+fn run_after(
+    sources: &[(DesignParameterScope, Option<&str>)],
+    histories: &[AsmHistory],
+    operand: &mut DesignFaceOperand,
+    offset: f64,
+    order: [u32; 2],
+) -> LimitFaces {
+    let sketch = fixture().1;
+    let extrude = (source_scope(EXTRUDE_RECORD, 2), Some("b"));
+    let bound = || std::iter::once(&extrude).chain(sources);
+    let scopes = bound().map(|(scope, _)| scope.clone()).collect::<Vec<_>>();
+    let scope_histories = bound()
+        .filter_map(|(scope, source)| Some((scope.id.clone(), history_id((*source)?))))
+        .collect::<HashMap<_, _>>();
     let mut group: DesignConstructionOperandGroup =
         json::from_value(operand_group_wire(GROUP, EXTRUDE_RECORD, &[110])).unwrap();
     group.record_index = 100;
@@ -177,7 +204,7 @@ fn run_in(
         offset,
     };
     let extrusion = extrusion(
-        &scopes[1],
+        &scopes[0],
         ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone())),
         travel(DesignExtrudeOperation::NewBody, TravelSides::One(end)),
     );
@@ -198,7 +225,7 @@ fn run_in(
             scopes: &scopes,
             timelines: &[two_scope_timeline(STREAM, order.map(u64::from))],
             histories,
-            scope_histories: &HashMap::from([(source, history_id("a")), (scope, history_id("b"))]),
+            scope_histories: &scope_histories,
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
         },
@@ -295,4 +322,77 @@ fn an_updated_face_of_the_cut_body_confirms_no_target() {
         "{faces:?}"
     );
     assert!(faces.iter().all(|(_, face)| face.by_own_name));
+}
+
+/// The timeline item that creates the other component. It has no scope.
+const CREATING_ITEM: u32 = 77;
+
+/// [`source_scope`] of the component that [`CREATING_ITEM`] creates. It is no
+/// timeline item.
+fn created_scope(record: u32, state: i64) -> DesignParameterScope {
+    let mut scope = source_scope(record, state);
+    scope.component_item = Some(DesignComponentItem {
+        item: Located {
+            value: CREATING_ITEM,
+            offset: 0,
+        },
+        collection: Located {
+            value: 78,
+            offset: 0,
+        },
+    });
+    scope
+}
+
+fn run_created(sources: &[(DesignParameterScope, Option<&str>)], order: [u32; 2]) -> LimitFaces {
+    let histories = [other_component(), own_component(7.0)];
+    run_after(sources, &histories, &mut operand(), 0.0, order)
+}
+
+#[test]
+fn the_scopes_of_a_created_component_stand_at_the_item_that_creates_it() {
+    let first = (created_scope(10, 2), Some("a"));
+    let last = (created_scope(11, 3), Some("a"));
+    let created = [CREATING_ITEM, EXTRUDE_RECORD];
+    for sources in [vec![first.clone(), last.clone()], vec![last.clone(), first]] {
+        let faces = run_created(&sources, created);
+        let [(_, face)] = faces.as_slice() else {
+            panic!("one limit face: {faces:?}");
+        };
+        assert_eq!((face.face.slot, face.state_id), (100, 3));
+        assert!(!face.by_own_name);
+    }
+    let late = [EXTRUDE_RECORD, CREATING_ITEM];
+    assert!(run_created(std::slice::from_ref(&last), late).is_empty());
+}
+
+/// Both histories store the state 2.
+#[test]
+fn a_scope_of_a_created_component_with_an_open_history_gives_no_face() {
+    let known = (created_scope(10, 3), Some("a"));
+    let open = (created_scope(11, 2), None);
+    let created = [CREATING_ITEM, EXTRUDE_RECORD];
+    for sources in [vec![known.clone(), open.clone()], vec![open, known.clone()]] {
+        assert!(run_created(&sources, created).is_empty());
+    }
+    // A scope that keeps the state of its history leaves the reading as it is.
+    let mut sketch = created_scope(12, 2);
+    sketch
+        .try_edit(|draft| draft.previous_history_state_id = Some(2))
+        .unwrap();
+    sketch.component_item = known.0.component_item;
+    let sources = vec![known, (sketch, None)];
+    assert_eq!(run_created(&sources, created).len(), 1);
+}
+
+/// The timeline lists the Extrude before the item that links the scope.
+#[test]
+fn a_linked_scope_of_a_created_component_stands_at_the_item_that_links_it() {
+    const LINKING: u32 = 90;
+    let linked = (created_scope(10, 3), Some("a"));
+    let mut linking = source_scope(LINKING, 2);
+    linking.linked_scopes = vec![10];
+    let sources = vec![linked, (linking, Some("b"))];
+    assert!(run_created(&sources, [EXTRUDE_RECORD, LINKING]).is_empty());
+    assert_eq!(run_created(&sources, [LINKING, EXTRUDE_RECORD]).len(), 1);
 }

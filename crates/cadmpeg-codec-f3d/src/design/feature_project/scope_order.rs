@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub(crate) struct ScopeOrder<'a> {
     pub(crate) positions: HashMap<(&'a str, u32), u64>,
     pub(crate) datum_envelopes: HashMap<(&'a str, u32), u32>,
+    /// The position of each timeline item, also of one without a scope.
+    pub(crate) items: HashMap<(&'a str, u64), u64>,
 }
 
 /// Authored scope ordinals evaluated independently for every Design stream.
@@ -186,6 +188,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
         return Ok(ScopeOrder {
             positions: out,
             datum_envelopes,
+            items: HashMap::new(),
         });
     }
 
@@ -267,6 +270,10 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     Ok(ScopeOrder {
         positions: out,
         datum_envelopes,
+        items: item_ordinals
+            .into_iter()
+            .map(|(record, ordinal)| ((stream, record), ordinal))
+            .collect(),
     })
 }
 

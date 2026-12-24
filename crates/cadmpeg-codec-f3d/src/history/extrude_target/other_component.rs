@@ -11,6 +11,7 @@ use super::{changed_faces, crosses_travel, exact_plane, profile_frame, sole, tra
 use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
+use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::design::sketches::Sketch;
 use crate::history::combine_tools::component_of_context;
 use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
@@ -23,6 +24,7 @@ use crate::history_records::states::unique_history_state;
 use crate::history_records::{AsmDeltaState, AsmHistoricalPlane, AsmHistory};
 use crate::ids::{document_prefix, native_stream};
 use crate::records::entity_header::DesignFeatureTimeline;
+use crate::records::feature::component_item::can_change_bodies;
 use crate::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 use crate::records::recipes::DesignComponentNamingSpace;
@@ -47,9 +49,6 @@ pub(crate) struct Inputs<'a> {
 /// Extrude scope.
 pub(crate) type LimitFaces = Vec<(String, DesignExtrudeLimitFace)>;
 
-/// The authored position of each scope, by its stream and record.
-type Ordinals<'a> = HashMap<(&'a str, u32), u64>;
-
 /// The face of another component that each termination group of `extrusions`
 /// selects, where no reference of its recipe names a face of the history of the
 /// Extrude. The operand of such a face keeps no face of that history.
@@ -62,7 +61,7 @@ pub(crate) fn bind(
     if inputs.places.is_empty() {
         return Ok(found);
     }
-    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines).positions;
+    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
     for extrusion in extrusions {
         let ends = match &extrusion.travel.sides {
             TravelSides::One(end) => [Some(end), None],
@@ -115,7 +114,7 @@ impl Inputs<'_> {
         extrusion: &Extrusion<'_>,
         (group, places, offset): (&DesignConstructionOperandGroup, &LimitPlaces, f64),
         operand: &DesignFaceOperand,
-        ordinals: &Ordinals<'_>,
+        ordinals: &ScopeOrder<'_>,
     ) -> Result<Option<DesignExtrudeLimitFace>, CodecError> {
         if operand
             .recipe_references
@@ -189,23 +188,25 @@ impl Inputs<'_> {
     }
 
     /// The state of `history` before `scope`: that of the last scope before it
-    /// in the timeline that commits to the history. A scope that can commit to
-    /// several histories leaves the state open.
+    /// in the timeline that commits to the history. A scope of a component that
+    /// a timeline item creates stands at that item, and the highest state of
+    /// the scopes at one position is the state after it. A scope that can
+    /// commit to several histories leaves the state open.
     fn entered_state<'h>(
         &self,
         scope: &DesignParameterScope,
         history: &'h AsmHistory,
-        ordinals: &Ordinals<'_>,
+        ordinals: &ScopeOrder<'_>,
     ) -> Option<&'h AsmDeltaState> {
         let stream = native_stream(&scope.id)?;
-        let position = *ordinals.get(&(stream, scope.record_index))?;
+        let position = *ordinals.positions.get(&(stream, scope.record_index))?;
         let mut last: Option<(u64, bool, i64)> = None;
         for other in self.scopes {
             if native_stream(&other.id) != Some(stream) {
                 continue;
             }
-            let Some((&at, state_id)) = ordinals
-                .get(&(stream, other.record_index))
+            let Some((at, state_id)) = self
+                .position(stream, other, ordinals)
                 .zip(other.history_state_id())
             else {
                 continue;
@@ -214,7 +215,7 @@ impl Inputs<'_> {
                 .states()
                 .iter()
                 .any(|state| state.state_id == state_id);
-            if !stored || at >= position || last.is_some_and(|(held, ..)| held >= at) {
+            if !stored || at >= position || last.is_some_and(|(held, ..)| held > at) {
                 continue;
             }
             let commits = match self.scope_histories.get(&other.id) {
@@ -222,7 +223,12 @@ impl Inputs<'_> {
                 Some(_) => true,
                 None => unique_history_state(self.histories, state_id).is_some(),
             };
-            last = Some((at, commits, state_id));
+            last = match last {
+                Some((held, sure, highest)) if held == at => {
+                    Some((at, sure && commits, highest.max(state_id)))
+                }
+                _ => Some((at, commits, state_id)),
+            };
         }
         let (_, commits, state_id) = last?;
         if !commits {
@@ -234,6 +240,30 @@ impl Inputs<'_> {
                 .iter()
                 .filter(|state| state.state_id == state_id),
         )
+    }
+
+    /// The position of `scope` in the timeline. A scope that changes the bodies
+    /// of a component that an item creates, and that is no item, stands at the
+    /// item that links it, or else at the item that creates the component.
+    fn position(
+        &self,
+        stream: &str,
+        scope: &DesignParameterScope,
+        ordinals: &ScopeOrder<'_>,
+    ) -> Option<u64> {
+        let listed = |record| ordinals.positions.get(&(stream, record)).copied();
+        listed(scope.record_index).or_else(|| {
+            let created = scope.component_item.filter(|_| can_change_bodies(scope))?;
+            self.scopes
+                .iter()
+                .filter(|other| native_stream(&other.id) == Some(stream))
+                .filter(|other| other.linked_scopes.contains(&scope.record_index))
+                .find_map(|other| listed(other.record_index))
+                .or_else(|| {
+                    let item = u64::from(created.item.value);
+                    ordinals.items.get(&(stream, item)).copied()
+                })
+        })
     }
 
     /// The planes of the end caps of `extrusion`, in the frame of its component:

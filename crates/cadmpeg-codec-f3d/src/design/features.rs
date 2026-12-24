@@ -53,6 +53,7 @@ pub(crate) fn ordinals<'a>(
         if let Ok(found) = authored_scope_ordinals_for_stream(&stream, timelines) {
             order.positions.extend(found.positions);
             order.datum_envelopes.extend(found.datum_envelopes);
+            order.items.extend(found.items);
         }
     }
     order
