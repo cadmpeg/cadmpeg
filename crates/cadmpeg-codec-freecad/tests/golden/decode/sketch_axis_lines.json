@@ -89818,7 +89818,7 @@
                           },
                           "role": {
                             "relation": {
-                              "kind": "coincident"
+                              "kind": "axis_of"
                             },
                             "subject": "whole"
                           }
@@ -90673,7 +90673,7 @@
                           },
                           "role": {
                             "relation": {
-                              "kind": "coincident"
+                              "kind": "axis_of"
                             },
                             "subject": "whole"
                           }
