@@ -1182,6 +1182,8 @@ The version-5 `Assemble` tail stores a reference or a null slot after its first 
 
 **Need.** A body made by a new-body `Extrude`, then split by a `Split`, mirrored by a `Mirror`, or combined by a `Combine`, then selected by a join `Extrude`: the clauses and the recipe entries of the join's whole-body member compared with the body groups of the selected body in the preceding state.
 
+**Note.** Where the stream stores no record `N+4`, the decoder reads a whole-body member whose recipe has further items only when one entry of the recipe has the bytes of an indexed header.
+
 ### DR-1046. Body entries of a cut, and of a join with several bodies
 
 **Question.** Which cuts store body entries, and what do the body entries and their body recipes hold for a cut and for a join whose body-operand group has several members or whose tracked-results table holds several body entries?
