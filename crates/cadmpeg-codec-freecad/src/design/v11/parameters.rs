@@ -65,7 +65,8 @@ enum List {
 /// Each parameter of `parameters` that one of `features` or a Body owns, in
 /// the scope of `definition`. `parameters` holds the parameters read from the
 /// document and the parameters joint records mint. `containers` maps a Body's
-/// feature to its container.
+/// feature to its container. The parameters of a stage of a `MultiTransform`,
+/// which is no feature, are those of the `MultiTransform`.
 pub(super) fn project(
     parameters: [&[StoredParameter]; 2],
     definition: &ProductDefinitionId,
@@ -97,6 +98,7 @@ pub(super) fn project(
         .iter()
         .map(|feature| &feature.id)
         .collect::<BTreeSet<_>>();
+    let stages = super::stage_owners(objects, properties, &features);
     let [model, minted] = parameters;
     let all = || model.iter().chain(minted);
     let owners = all()
@@ -104,9 +106,10 @@ pub(super) fn project(
             let owner = parameter.owner.as_ref()?;
             let owner = containers.get(owner).map_or_else(
                 || {
+                    let holder = holder(owner, &stages);
                     features
-                        .contains(owner)
-                        .then(|| ParameterOwner::Feature(owner.clone()))
+                        .contains(holder)
+                        .then(|| ParameterOwner::Feature(holder.clone()))
                 },
                 |container| Some(ParameterOwner::Container(container.clone())),
             )?;
@@ -127,7 +130,8 @@ pub(super) fn project(
             && !owners.contains_key(&parameter.id)
     }) {
         losses.push(FreecadLossCode::ParameterStageNotTransferred.note(format!(
-            "{}: composite pattern stage parameter is not stated in design",
+            "{}: no feature lists the pattern stage that holds the parameter; it is not stated \
+             in design",
             parameter.id
         )));
     }
@@ -143,15 +147,16 @@ pub(super) fn project(
             == Some(SHEET)
     };
     let catalog = Catalog::new(&by_id, objects, properties);
-    let mut lists = BTreeMap::<&FeatureId, BTreeSet<List>>::new();
+    let mut lists = BTreeMap::<&FeatureId, BTreeSet<(&FeatureId, List)>>::new();
     let listed = by_id
         .values()
         .filter_map(|parameter| {
             let list = list(parameter, &carriers)?;
+            let object = parameter.owner.as_ref()?;
             lists
-                .entry(parameter.owner.as_ref()?)
+                .entry(holder(object, &stages))
                 .or_default()
-                .insert(list);
+                .insert((object, list));
             Some(&parameter.id)
         })
         .collect::<BTreeSet<_>>();
@@ -181,8 +186,8 @@ pub(super) fn project(
         let one_list = parameter
             .owner
             .as_ref()
-            .and_then(|owner| lists.get(owner))
-            .is_some_and(|kinds| kinds.len() == 1);
+            .and_then(|owner| lists.get(holder(owner, &stages)))
+            .is_some_and(|lists| lists.len() == 1);
         let position = (one_list && listed.contains(&parameter.id)).then_some(parameter.position);
         let sheet = carrier == Some(SHEET);
         let context = Context {
@@ -222,7 +227,12 @@ pub(super) fn project(
             )
         } else {
             (
-                name(parameter, carrier == Some(CONSTRAINT_LIST)),
+                match parameter.owner.as_ref().and_then(|owner| stages.get(owner)) {
+                    Some(stage) => {
+                        NonBlankString::new(format!("{}.{}", stage.name, parameter.name))
+                    }
+                    None => name(parameter, carrier == Some(CONSTRAINT_LIST)),
+                },
                 None,
                 shadowed_name(parameter),
                 BTreeMap::default(),
@@ -249,6 +259,14 @@ pub(super) fn project(
     }
     projected.sort_by(|a, b| a.id.cmp(&b.id));
     projected
+}
+
+/// The feature that the parameters of the object `owner` are listed under.
+fn holder<'a>(
+    owner: &'a FeatureId,
+    stages: &'a BTreeMap<FeatureId, super::Stage<'_>>,
+) -> &'a FeatureId {
+    stages.get(owner).map_or(owner, |stage| &stage.owner)
 }
 
 /// The objects, properties, and parameters that a formula's paths name.
