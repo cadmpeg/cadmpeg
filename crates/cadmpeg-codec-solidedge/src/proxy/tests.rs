@@ -539,13 +539,17 @@ fn arc_uses_its_stored_start_angle_and_supports_wrap_around() {
     }
 }
 
-fn edge_moniker(
-    tag: u8,
-    guids: &[[u8; 16]],
-    side0: &[(u32, u32)],
-    side1: &[(u32, u32)],
-) -> Vec<u8> {
-    let mut out = vec![0x02, 0x93, tag, 0x02];
+fn pair_list_bytes(pairs: &[(u32, u32)]) -> Vec<u8> {
+    let mut out = u32::try_from(pairs.len()).unwrap().to_le_bytes().to_vec();
+    for &(gi, fi) in pairs {
+        out.extend(gi.to_le_bytes());
+        out.extend(fi.to_le_bytes());
+    }
+    out
+}
+
+fn moniker_head(kind: u8, tag: u8, guids: &[[u8; 16]]) -> Vec<u8> {
+    let mut out = vec![kind, 0x93, tag, 0x02];
     out.extend(1_u32.to_le_bytes());
     out.extend([0xff; 4]);
     out.push(0x02);
@@ -553,22 +557,92 @@ fn edge_moniker(
     for guid in guids {
         out.extend(guid);
     }
-    for side in [side0, side1] {
-        out.extend(u32::try_from(side.len()).unwrap().to_le_bytes());
-        for &(gi, fi) in side {
-            out.extend(gi.to_le_bytes());
-            out.extend(fi.to_le_bytes());
-        }
+    out
+}
+
+fn edge_moniker(
+    tag: u8,
+    guids: &[[u8; 16]],
+    side0: &[(u32, u32)],
+    side1: &[(u32, u32)],
+) -> Vec<u8> {
+    let mut out = moniker_head(0x02, tag, guids);
+    out.extend(pair_list_bytes(side0));
+    out.extend(pair_list_bytes(side1));
+    out
+}
+
+fn face_moniker(tag: u8, guids: &[[u8; 16]], pairs: &[(u32, u32)]) -> Vec<u8> {
+    let mut out = moniker_head(0x01, tag, guids);
+    out.extend(pair_list_bytes(pairs));
+    out
+}
+
+fn wrap_list(items: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = vec![0x01, 0x93, 0x00, 0x00];
+    out.extend(u32::try_from(items.len()).unwrap().to_le_bytes());
+    for item in items {
+        out.extend(item);
     }
     out
 }
 
-fn with_stated_count(header: &[u8], count: u32, geometry: &[u8]) -> Vec<u8> {
-    let mut bytes = header.to_vec();
-    bytes.extend(count.to_le_bytes());
-    bytes.extend([0_u8; 5]);
-    bytes.extend(geometry);
-    bytes
+fn wrap_selector(name: &[u8], child: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x07, 0x93, 0x20, 0x00];
+    out.extend(u32::try_from(name.len()).unwrap().to_le_bytes());
+    out.extend(name);
+    out.extend([0x01, 0x01]);
+    out.extend(child);
+    out
+}
+
+fn wrap_virtual_edge(name: &[u8], child: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x0e, 0x93, 0x20, 0x00];
+    out.extend(1_u32.to_le_bytes());
+    out.extend(u32::try_from(name.len()).unwrap().to_le_bytes());
+    out.extend(name);
+    out.push(0x00);
+    out.extend([0xaa; 16]);
+    out.extend(1_u32.to_le_bytes());
+    out.extend([0x01, 0x01]);
+    out.extend(child);
+    out
+}
+
+fn framed_proxy(
+    extended: bool,
+    body_node: &[u8],
+    footer_count: u32,
+    footer_flag: u32,
+    geometry: &[u8],
+) -> Vec<u8> {
+    let mut out = vec![0x51, 0x51, 0x18, 0x00];
+    out.extend(1_u32.to_le_bytes());
+    out.extend((if extended { 0x8000_0000_u32 } else { 0_u32 }).to_le_bytes());
+    if extended {
+        out.extend(0x2000_u32.to_le_bytes());
+    }
+    let payload_len = 1 + body_node.len() + 30;
+    out.extend(u32::try_from(payload_len).unwrap().to_le_bytes());
+    out.push(0xc8);
+    out.extend(body_node);
+    out.push(0xff);
+    out.extend([0x55; 16]);
+    out.extend(1_u32.to_le_bytes());
+    out.extend(footer_count.to_le_bytes());
+    out.extend(footer_flag.to_le_bytes());
+    out.push(0x02);
+    out.extend(geometry);
+    out
+}
+
+fn framed_edge_proxy(
+    extended: bool,
+    body_node: &[u8],
+    stated_count: u32,
+    geometry: &[u8],
+) -> Vec<u8> {
+    framed_proxy(extended, body_node, stated_count, 0, geometry)
 }
 
 #[test]
@@ -577,16 +651,15 @@ fn edge_picks_preserve_matching_monikers_verbatim() {
     let g1 = [0x22_u8; 16];
     let m0 = edge_moniker(0x42, &[g0, g1], &[(0, 2), (1, 0)], &[(0, 1)]);
     let m1 = edge_moniker(0x42, &[g0], &[(0, 3)], &[(0, 4)]);
-    let mut header = vec![0_u8; 20];
-    header.extend(&m0);
-    header.extend(&[0xaa, 0xbb]);
-    header.extend(&m1);
+    let mut seq = vec![0x08, 0x93, 0x20, 0x00];
+    seq.extend(wrap_list(&[wrap_selector(b"SEGetRoundableEdgeSeq\0", &m0)]));
+    seq.extend(wrap_list(std::slice::from_ref(&m1)));
     let geometry = [
         proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec(),
         proxy(185, [0.010, 0.0, 0.0], [0.0, 1.0, 0.0], 0.020)[104..].to_vec(),
     ]
     .concat();
-    let bytes = with_stated_count(&header, 2, &geometry);
+    let bytes = framed_edge_proxy(true, &seq, 2, &geometry);
     let (picks, read) = picks_of(&bytes);
     assert!(read);
     assert_eq!(picks.len(), 2);
@@ -604,8 +677,19 @@ fn edge_picks_preserve_matching_monikers_verbatim() {
 fn edge_picks_omit_monikers_when_counts_tags_or_indices_disagree() {
     let g0 = [0x33_u8; 16];
     let m0 = edge_moniker(0x42, &[g0], &[(0, 1)], &[(0, 2)]);
-    let m_other_43 = edge_moniker(0x43, &[g0], &[(0, 1)], &[(0, 2)]);
-    let m_compound = edge_moniker(0x46, &[g0], &[(0, 1)], &[(0, 2)]);
+    let mut m_three_list = edge_moniker(0x43, &[g0], &[(0, 1)], &[(0, 2)]);
+    m_three_list.extend(pair_list_bytes(&[(0, 3)]));
+    let mut m_compound_k1 = edge_moniker(0x46, &[g0], &[(0, 1)], &[(0, 2)]);
+    m_compound_k1.extend(1_u32.to_le_bytes());
+    m_compound_k1.extend(1_u32.to_le_bytes());
+    m_compound_k1.extend(pair_list_bytes(&[(0, 3)]));
+    m_compound_k1.extend(pair_list_bytes(&[(0, 4)]));
+    let mut m_compound_k2 = edge_moniker(0x46, &[g0], &[(0, 1)], &[(0, 2)]);
+    m_compound_k2.extend(2_u32.to_le_bytes());
+    m_compound_k2.extend(1_u32.to_le_bytes());
+    m_compound_k2.extend(pair_list_bytes(&[(0, 3)]));
+    m_compound_k2.extend(pair_list_bytes(&[(0, 4)]));
+    m_compound_k2.extend(pair_list_bytes(&[(0, 5)]));
     let m_no_guid = edge_moniker(0x42, &[], &[(0, 1)], &[(0, 2)]);
     let m_bad_guid = edge_moniker(0x42, &[g0], &[(1, 1)], &[(0, 2)]);
     let m_empty_side = edge_moniker(0x42, &[g0], &[], &[(0, 2)]);
@@ -614,36 +698,140 @@ fn edge_picks_omit_monikers_when_counts_tags_or_indices_disagree() {
         proxy(185, [0.010, 0.0, 0.0], [0.0, 1.0, 0.0], 0.020)[104..].to_vec(),
     ]
     .concat();
-    for (stated, header) in [
+    let seq_two = |a: Vec<u8>, b: Vec<u8>| {
+        let mut out = vec![0x08, 0x93, 0x20, 0x00];
+        out.extend(wrap_list(&[a, b]));
+        out
+    };
+    for (stated, body) in [
         (2, m0.clone()),
-        (2, [m0.clone(), m0.clone(), m0.clone()].concat()),
-        (3, [m0.clone(), m0.clone()].concat()),
-        (2, [m0.clone(), m_other_43].concat()),
-        (2, [m0.clone(), m_compound].concat()),
-        (2, [m0.clone(), m_no_guid].concat()),
-        (2, [m0.clone(), m_bad_guid].concat()),
-        (2, [m0, m_empty_side].concat()),
+        (
+            2,
+            seq_two(m0.clone(), m0.clone())
+                .into_iter()
+                .chain(wrap_list(std::slice::from_ref(&m0)))
+                .collect(),
+        ),
+        (3, seq_two(m0.clone(), m0.clone())),
+        (2, seq_two(m0.clone(), m_three_list)),
+        (2, seq_two(m0.clone(), m_compound_k1)),
+        (2, seq_two(m0.clone(), m_compound_k2)),
+        (2, seq_two(m0.clone(), m_no_guid.clone())),
+        (2, seq_two(m0.clone(), m_bad_guid)),
+        (2, seq_two(m0.clone(), m_empty_side)),
+        (
+            2,
+            wrap_virtual_edge(
+                b"SEVirtualEdgeBindingFunction\0",
+                &seq_two(m0, face_moniker(0x42, &[g0], &[(0, 1)])),
+            ),
+        ),
     ] {
-        let bytes = with_stated_count(&header, stated, &geom_two);
+        let bytes = framed_edge_proxy(false, &body, stated, &geom_two);
         let (picks, read) = picks_of(&bytes);
         assert!(read);
         assert_eq!(picks.len(), 2);
         assert!(picks.iter().all(|pick| pick.native.is_none()));
     }
+    let mut bad_footer = framed_edge_proxy(false, &m_no_guid, 1, &geom_two[..geom_two.len() / 2]);
+    let foot_end = bad_footer.len() - geom_two.len() / 2;
+    bad_footer[foot_end - 1] = 0x03;
+    let (picks, _) = picks_of(&bad_footer);
+    assert!(picks.iter().all(|pick| pick.native.is_none()));
 }
 
 #[test]
 fn repeated_edge_records_with_identical_monikers_emit_one_pick() {
     let g0 = [0x44_u8; 16];
     let m0 = edge_moniker(0x42, &[g0], &[(0, 1)], &[(0, 2)]);
+    let mut seq = vec![0x08, 0x93, 0x20, 0x00];
+    seq.extend(wrap_list(&[m0.clone(), m0]));
     let geom = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec();
-    let bytes = with_stated_count(
-        &[m0.clone(), m0].concat(),
-        2,
-        &[geom.clone(), geom].concat(),
-    );
+    let bytes = framed_edge_proxy(false, &seq, 2, &[geom.clone(), geom].concat());
     let (picks, read) = picks_of(&bytes);
     assert!(read);
     assert_eq!(picks.len(), 1);
     assert!(picks[0].native.is_some());
+}
+
+#[test]
+fn face_monikers_preserve_single_face_records_and_reject_compound_tags() {
+    let g0 = [0x55_u8; 16];
+    let f0 = face_moniker(0x42, &[g0], &[(0, 7)]);
+    let wrapped = wrap_selector(b"JMGetSmoothFaceSeq\0", &f0);
+    let mut plane = analytic(14);
+    plane[65..73].copy_from_slice(&1.0_f64.to_le_bytes());
+    let bytes = framed_proxy(true, &wrapped, 1, 1, &plane);
+    assert_eq!(super::single_face_moniker(&bytes), Some(f0.as_slice()));
+    let object = crate::psm::Object {
+        id: 42,
+        form: 0,
+        flags: 0,
+        bytes: &bytes,
+    };
+    let (sel, complete) =
+        super::face_selection::<cadmpeg_ir::design::selection::Unordered>(&object);
+    assert!(complete);
+    let cadmpeg_ir::design::selection::Picks::Named(members) = sel.picks else {
+        panic!("expected named picks");
+    };
+    assert_eq!(
+        members.as_slice()[0].native.as_ref().unwrap().value,
+        cadmpeg_ir::design::names::NativeNameValue::Bytes(cadmpeg_ir::design::names::Base64Bytes(
+            f0
+        ))
+    );
+
+    let mut f_compound = face_moniker(0x46, &[g0], &[(0, 1)]);
+    f_compound.extend(2_u32.to_le_bytes());
+    f_compound.extend(pair_list_bytes(&[(0, 2)]));
+    f_compound.extend(pair_list_bytes(&[(0, 3)]));
+    let compound_bytes = framed_proxy(false, &f_compound, 1, 0, &plane);
+    assert_eq!(super::single_face_moniker(&compound_bytes), None);
+}
+
+#[test]
+fn moniker_header_walks_three_list_compound_and_other_records_strictly() {
+    let g0 = [0x66_u8; 16];
+    let mut e43 = edge_moniker(0x43, &[g0], &[(0, 5)], &[(0, 0)]);
+    e43.extend(pair_list_bytes(&[(0, 2)]));
+    let mut e46 = edge_moniker(0x46, &[g0], &[(0, 1)], &[(0, 2)]);
+    e46.extend(1_u32.to_le_bytes());
+    e46.extend(1_u32.to_le_bytes());
+    e46.extend(pair_list_bytes(&[(0, 3)]));
+    e46.extend(pair_list_bytes(&[(0, 4)]));
+    let mut other_49 = vec![0x04, 0x93, 0x49, 0x02];
+    other_49.extend(0x13f_u32.to_le_bytes());
+    other_49.extend(1_u32.to_le_bytes());
+    other_49.push(0x02);
+    other_49.extend(1_u32.to_le_bytes());
+    other_49.extend(g0);
+    other_49.extend(pair_list_bytes(&[(0, 0)]));
+    let mut other_41 = other_49.clone();
+    other_41[2] = 0x41;
+    other_41[3] = 0x06;
+    let geom = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec();
+    for rec in [e43, e46, other_49, other_41] {
+        let bytes = framed_edge_proxy(false, &rec, 1, &geom);
+        let first_class_at = super::geometry_at(&bytes).unwrap() - super::GEOMETRY_CLASS_BYTES;
+        assert!(super::monikers::edge_monikers(&bytes, first_class_at, 1).is_none());
+    }
+}
+
+#[test]
+fn guid_ascii_round_trips_in_mixed_endian_order() {
+    let text = "{23f3dcc5-ff10-49ee-b6c8-7c961d9168ed}\0";
+    let binary = super::monikers::parse_guid_ascii(text.as_bytes()).unwrap();
+    assert_eq!(
+        binary,
+        [
+            0xc5, 0xdc, 0xf3, 0x23, 0x10, 0xff, 0xee, 0x49, 0xb6, 0xc8, 0x7c, 0x96, 0x1d, 0x91,
+            0x68, 0xed
+        ]
+    );
+    assert_eq!(
+        super::monikers::format_guid(&binary),
+        "23f3dcc5-ff10-49ee-b6c8-7c961d9168ed"
+    );
+    assert!(super::monikers::parse_guid_ascii(b"not-a-guid").is_none());
 }

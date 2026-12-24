@@ -47,7 +47,7 @@ const UNSAMPLED: &str =
 
 macro_rules! ids {
     ($($fn:ident: $ty:ident, $name:literal);* $(;)?) => {$ (
-        fn $fn(stream: u32, node: u32) -> $ty {
+        pub(crate) fn $fn(stream: u32, node: u32) -> $ty {
             $ty::compose(&cadmpeg_ir::identity_namespace!("solidedge", "brep", $name),
                 (u64::from(stream) << 32) | u64::from(node))
         }

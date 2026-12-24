@@ -111,6 +111,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureThreadUnread,
     FeatureThreadDepthAssumed,
     FeatureSelectionUnread,
+    FeaturePickFaceMissing,
     FeaturePatternUnread,
     FeatureConstructionOffsetAssumed,
     FeatureConstructionOffsetUnread,
@@ -509,6 +510,10 @@ impl SolidEdgeLossCode {
             Self::FeatureSelectionUnread => {
                 ("feature.selection-unread", LossTaxonomy::RecordNotTyped)
             }
+            Self::FeaturePickFaceMissing => (
+                "feature.pick-face-missing",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::FeatureMirrorLayoutAssumed => (
                 "feature.mirror-layout-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -895,8 +900,16 @@ mod tests {
             SolidEdgeLossCode::PartitionIncomplete,
             SolidEdgeLossCode::ChainTruncated,
             SolidEdgeLossCode::CurveUnsupported,
+            SolidEdgeLossCode::FeaturePickFaceMissing,
         ] {
             assert_eq!(code.note("").code.strict_floor(), None, "{code:?}");
         }
+        assert_eq!(
+            SolidEdgeLossCode::FeaturePickFaceMissing
+                .note("")
+                .code
+                .local_code(),
+            "feature.pick-face-missing"
+        );
     }
 }

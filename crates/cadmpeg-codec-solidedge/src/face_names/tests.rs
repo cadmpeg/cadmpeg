@@ -1,0 +1,591 @@
+// SPDX-License-Identifier: Apache-2.0
+#![allow(clippy::unwrap_used)]
+
+use std::collections::BTreeSet;
+
+use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::names::{Base64Bytes, NameKind, NativeName, NativeNameValue, TopoName};
+use cadmpeg_ir::design::ops::dressup::{
+    BlendControls, Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
+};
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::swept::Extrude;
+use cadmpeg_ir::design::options::SolidOutput;
+use cadmpeg_ir::design::refs::{EntityRef, Member};
+use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
+use cadmpeg_ir::CadIr;
+use cadmpeg_parasolid::records::PrimaryRecords;
+
+use super::{project, read_partition, BodyNames};
+use crate::brep;
+use crate::features::feature_id;
+use crate::loss::SolidEdgeLossCode;
+use crate::proxy::monikers::parse_guid_ascii;
+
+fn pointer(out: &mut Vec<u8>, index: u16) {
+    out.extend_from_slice(&index.to_be_bytes());
+}
+
+fn integer(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_be_bytes());
+}
+
+fn char_values(out: &mut Vec<u8>, id: u16, kind: u16, text: &[u8]) {
+    out.extend_from_slice(&kind.to_be_bytes());
+    integer(out, u32::try_from(text.len()).unwrap());
+    pointer(out, id);
+    out.extend_from_slice(text);
+}
+
+fn int_values(out: &mut Vec<u8>, id: u16, value: u32) {
+    out.extend_from_slice(&82_u16.to_be_bytes());
+    integer(out, 1);
+    pointer(out, id);
+    integer(out, value);
+}
+
+fn attrib_def(out: &mut Vec<u8>, id: u16, key_id: u16) {
+    out.extend_from_slice(&80_u16.to_be_bytes());
+    integer(out, 2);
+    pointer(out, id);
+    pointer(out, 1);
+    pointer(out, key_id);
+    integer(out, 9);
+    out.extend_from_slice(&[0; 8]);
+    pointer(out, 1);
+    out.extend_from_slice(&[1; 14]);
+    out.extend_from_slice(&[1, 2]);
+}
+
+fn attribute(out: &mut Vec<u8>, id: u16, def_id: u16, owner: u16, fields: &[u16]) {
+    out.extend_from_slice(&81_u16.to_be_bytes());
+    integer(out, u32::try_from(fields.len()).unwrap());
+    pointer(out, id);
+    integer(out, 7);
+    pointer(out, def_id);
+    pointer(out, owner);
+    for _ in 0..4 {
+        pointer(out, 1);
+    }
+    for &field in fields {
+        pointer(out, field);
+    }
+}
+
+fn partition_with_face_attrs(
+    guid_text: &str,
+    extra_guid: Option<(u32, &str)>,
+    face_moniker: (u32, u32),
+    face_cids: &[u32],
+) -> Vec<u8> {
+    let mut bytes = crate::test_support::sphere_partition();
+    // Strip the 4-byte node terminator `[0, 1, 0, 1]` before appending attributes.
+    bytes.truncate(bytes.len() - 4);
+    let mut next_id = 30_u16;
+    let mut alloc = || {
+        let id = next_id;
+        next_id += 1;
+        id
+    };
+    let gt_key = alloc();
+    char_values(&mut bytes, gt_key, 79, b"MONIKER/GUID_TABLE_ATTRIB");
+    let gt_def = alloc();
+    attrib_def(&mut bytes, gt_def, gt_key);
+    let md_key = alloc();
+    char_values(&mut bytes, md_key, 79, b"MONIKER/MONIKER_DATA_ATTRIB");
+    let md_def = alloc();
+    attrib_def(&mut bytes, md_def, md_key);
+    let cid_key = alloc();
+    char_values(&mut bytes, cid_key, 79, b"SolidEdge/MNKR_ATTR_CID");
+    let cid_def = alloc();
+    attrib_def(&mut bytes, cid_def, cid_key);
+
+    // BODY is node 2; FACE is node 4 in `sphere_partition`.
+    for (idx, text) in std::iter::once((0_u32, guid_text)).chain(extra_guid) {
+        let gval = alloc();
+        char_values(&mut bytes, gval, 84, text.as_bytes());
+        let se = alloc();
+        char_values(&mut bytes, se, 84, b"SE");
+        let gi = alloc();
+        int_values(&mut bytes, gi, idx);
+        let attr = alloc();
+        attribute(&mut bytes, attr, gt_def, 2, &[gval, se, gi]);
+    }
+    let fgi = alloc();
+    int_values(&mut bytes, fgi, face_moniker.0);
+    let ffi = alloc();
+    int_values(&mut bytes, ffi, face_moniker.1);
+    let attr = alloc();
+    attribute(&mut bytes, attr, md_def, 4, &[fgi, ffi, 1]);
+    for &cid in face_cids {
+        let val = alloc();
+        int_values(&mut bytes, val, cid);
+        let attr = alloc();
+        attribute(&mut bytes, attr, cid_def, 4, &[val]);
+    }
+    bytes.extend_from_slice(&[0, 1, 0, 1]);
+    bytes
+}
+
+fn feature(id: u32, operation: FeatureOperation) -> Feature {
+    Feature {
+        id: feature_id(id),
+        name: None,
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation,
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        unstated: None,
+        native_ref: None,
+    }
+}
+
+fn edge_moniker_bytes(guid: [u8; 16], side0: (u32, u32), side1: (u32, u32)) -> Vec<u8> {
+    let mut out = vec![0x02, 0x93, 0x42, 0x02];
+    out.extend(1_u32.to_le_bytes());
+    out.extend([0xff; 4]);
+    out.push(0x02);
+    out.extend(1_u32.to_le_bytes());
+    out.extend(guid);
+    for (gi, fi) in [side0, side1] {
+        out.extend(1_u32.to_le_bytes());
+        out.extend(gi.to_le_bytes());
+        out.extend(fi.to_le_bytes());
+    }
+    out
+}
+
+fn face_moniker_bytes(guid: [u8; 16], pair: (u32, u32)) -> Vec<u8> {
+    let mut out = vec![0x01, 0x93, 0x42, 0x02];
+    out.extend(1_u32.to_le_bytes());
+    out.extend([0xff; 4]);
+    out.push(0x02);
+    out.extend(1_u32.to_le_bytes());
+    out.extend(guid);
+    out.extend(1_u32.to_le_bytes());
+    out.extend(pair.0.to_le_bytes());
+    out.extend(pair.1.to_le_bytes());
+    out
+}
+
+fn bare_ir(faces: &[u32], features: Vec<Feature>, rollback: Rollback) -> CadIr {
+    let mut ir = CadIr::empty();
+    for &node in faces {
+        ir.geometry.faces.push(Face {
+            id: brep::face_id(0, node),
+            shell: brep::shell_id(0, 3),
+            surface: brep::surface_id(0, 5),
+            sense: Sense::Forward,
+            loops: FaceLoops::Unspecified { loops: Vec::new() },
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+    }
+    let members: Vec<_> = features
+        .iter()
+        .map(|f| Member::Feature(f.id.clone()))
+        .collect();
+    ir.design.containers.push(Container::Ordered {
+        id: ContainerId::from(cadmpeg_ir::ids::Identity::compose(
+            &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
+            cadmpeg_ir::identity_key!("timeline"),
+        )),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members,
+        folders: Vec::new(),
+        rollback: Some(rollback),
+        placement: None,
+    });
+    ir.design.features = features;
+    ir
+}
+
+fn native_bytes_pick(bytes: Vec<u8>) -> Picked {
+    Picked {
+        target: PickTarget::Native { within: None },
+        context: None,
+        native: Some(NativeName {
+            codec: cadmpeg_ir::codec_id!("solidedge"),
+            value: NativeNameValue::Bytes(Base64Bytes(bytes)),
+        }),
+        domain: None,
+        witness: None,
+        resolved: None,
+        resolution: None,
+    }
+}
+
+fn fillet_with_pick(id: u32, pick: Picked) -> Feature {
+    feature(
+        id,
+        FeatureOperation::Fillet(Box::new(Fillet {
+            sets: vec![FilletSet::Edges {
+                edges: Selection {
+                    at: Anchor::Input,
+                    picks: Picks::Named(Members::new(vec![pick]).unwrap()),
+                    native: None,
+                },
+                section: FilletSection {
+                    size: Some(FilletSize::Radius(
+                        cadmpeg_ir::design::dimension::Dimension::Literal(
+                            cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
+                        ),
+                    )),
+                    profile: None,
+                    weight: None,
+                },
+                spine: None,
+                hold: [None, None],
+            }],
+            controls: BlendControls::default(),
+            native_options: std::collections::BTreeMap::default(),
+            source_settings: std::collections::BTreeMap::default(),
+        })),
+    )
+}
+
+#[test]
+fn face_names_read_guid_table_monikers_and_producer_cids_for_single_and_merged_faces() {
+    let guid_text = "11223344-5566-7788-99aa-bbccddeeff00";
+    let bytes = partition_with_face_attrs(guid_text, None, (0, 7), &[101, 102]);
+    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let mut names = BodyNames::default();
+    names.extend(read_partition(&records, 0, true));
+
+    let mut ir = bare_ir(
+        &[4],
+        vec![
+            feature(101, FeatureOperation::unresolved(OperationFamily::Extrude)),
+            feature(102, FeatureOperation::unresolved(OperationFamily::Fillet)),
+        ],
+        Rollback::End,
+    );
+    let mut losses = Vec::new();
+    project(&names, &mut ir, &mut losses);
+    assert!(losses.is_empty());
+
+    let entry = &ir.design.names.entries()[&EntityRef::Face(brep::face_id(0, 4))];
+    assert_eq!(
+        entry.native.as_ref().unwrap().value,
+        NativeNameValue::Text(
+            cadmpeg_core::text::NonBlankString::new(format!("{guid_text}:7")).unwrap()
+        )
+    );
+    assert_eq!(
+        entry.name,
+        Some(TopoName::Merged {
+            feature: None,
+            from: BTreeSet::from([
+                TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature: feature_id(101),
+                    role: None,
+                    generator: None,
+                    index: None,
+                },
+                TopoName::Blend {
+                    feature: feature_id(102),
+                    between: Vec::new(),
+                    index: None,
+                },
+            ]),
+        })
+    );
+}
+
+#[test]
+fn conflicting_guid_table_index_drops_moniker_and_embedded_skips_feature_link() {
+    let g0 = "11223344-5566-7788-99aa-bbccddeeff00";
+    let g1 = "00112233-4455-6677-8899-aabbccddeeff";
+    let conflict = partition_with_face_attrs(g0, Some((0, g1)), (0, 5), &[101]);
+    let records = PrimaryRecords::read(&conflict).unwrap().unwrap();
+    let mut names = BodyNames::default();
+    names.extend(read_partition(&records, 0, true));
+    let mut ir = bare_ir(
+        &[4],
+        vec![feature(
+            101,
+            FeatureOperation::unresolved(OperationFamily::Extrude),
+        )],
+        Rollback::End,
+    );
+    project(&names, &mut ir, &mut Vec::new());
+    let entry = &ir.design.names.entries()[&EntityRef::Face(brep::face_id(0, 4))];
+    assert!(entry.native.is_none());
+    assert!(entry.name.is_some());
+
+    // Embedded documents emit native monikers without linking to root features.
+    let emb = partition_with_face_attrs(g0, None, (0, 5), &[101]);
+    let emb_records = PrimaryRecords::read(&emb).unwrap().unwrap();
+    let mut emb_names = BodyNames::default();
+    emb_names.extend(read_partition(&emb_records, 0, false));
+    let mut emb_ir = bare_ir(
+        &[4],
+        vec![feature(
+            101,
+            FeatureOperation::unresolved(OperationFamily::Extrude),
+        )],
+        Rollback::End,
+    );
+    project(&emb_names, &mut emb_ir, &mut Vec::new());
+    let emb_entry = &emb_ir.design.names.entries()[&EntityRef::Face(brep::face_id(0, 4))];
+    assert!(emb_entry.native.is_some());
+    assert!(emb_entry.name.is_none());
+}
+
+#[test]
+fn rolled_back_producer_omits_structured_name() {
+    let g0 = "11223344-5566-7788-99aa-bbccddeeff00";
+    let bytes = partition_with_face_attrs(g0, None, (0, 2), &[101, 102]);
+    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let mut names = BodyNames::default();
+    names.extend(read_partition(&records, 0, true));
+    let mut ir = bare_ir(
+        &[4],
+        vec![
+            feature(101, FeatureOperation::unresolved(OperationFamily::Extrude)),
+            feature(102, FeatureOperation::unresolved(OperationFamily::Extrude)),
+        ],
+        Rollback::Before(Member::Feature(feature_id(102))),
+    );
+    project(&names, &mut ir, &mut Vec::new());
+    let entry = &ir.design.names.entries()[&EntityRef::Face(brep::face_id(0, 4))];
+    assert!(entry.native.is_some());
+    assert!(entry.name.is_none());
+}
+
+#[test]
+fn bounded_edge_picks_handle_two_one_zero_and_later_faces() {
+    let g0 = "23f3dcc5-ff10-49ee-b6c8-7c961d9168ed";
+    let guid = parse_guid_ascii(g0.as_bytes()).unwrap();
+    let mut names = BodyNames::default();
+    for (stream, face_idx, cid) in [(0_u32, 1_u32, 101_u32), (1_u32, 2_u32, 102_u32)] {
+        let raw = partition_with_face_attrs(g0, None, (0, face_idx), &[cid]);
+        let records = PrimaryRecords::read(&raw).unwrap().unwrap();
+        names.extend(read_partition(&records, stream, true));
+    }
+    let f1 = brep::face_id(0, 4);
+    let f2 = brep::face_id(1, 4);
+    let mut ir = CadIr::empty();
+    for (id, shell) in [(f1, 3), (f2, 3)] {
+        ir.geometry.faces.push(Face {
+            id,
+            shell: brep::shell_id(0, shell),
+            surface: brep::surface_id(0, 5),
+            sense: Sense::Forward,
+            loops: FaceLoops::Unspecified { loops: Vec::new() },
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+    }
+    let features = vec![
+        feature(101, FeatureOperation::unresolved(OperationFamily::Extrude)),
+        feature(102, FeatureOperation::unresolved(OperationFamily::Extrude)),
+        fillet_with_pick(
+            201,
+            native_bytes_pick(edge_moniker_bytes(guid, (0, 1), (0, 2))),
+        ),
+        fillet_with_pick(
+            202,
+            native_bytes_pick(edge_moniker_bytes(guid, (0, 1), (0, 99))),
+        ),
+        fillet_with_pick(
+            203,
+            native_bytes_pick(edge_moniker_bytes(guid, (0, 88), (0, 99))),
+        ),
+        feature(300, FeatureOperation::unresolved(OperationFamily::Extrude)),
+    ];
+    let members: Vec<_> = features
+        .iter()
+        .map(|f| Member::Feature(f.id.clone()))
+        .collect();
+    ir.design.containers.push(Container::Ordered {
+        id: ContainerId::from(cadmpeg_ir::ids::Identity::compose(
+            &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
+            cadmpeg_ir::identity_key!("timeline"),
+        )),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members,
+        folders: Vec::new(),
+        rollback: Some(Rollback::End),
+        placement: None,
+    });
+    ir.design.features = features;
+    let mut losses = Vec::new();
+    project(&names, &mut ir, &mut losses);
+
+    let pick_of = |fid: u32| -> &Picked {
+        let f = ir
+            .design
+            .features
+            .iter()
+            .find(|f| f.id == feature_id(fid))
+            .unwrap();
+        let FeatureOperation::Fillet(fillet) = &f.definition.operation else {
+            panic!("expected fillet");
+        };
+        let FilletSet::Edges { edges, .. } = &fillet.sets[0] else {
+            panic!("expected edges");
+        };
+        let Picks::Named(members) = &edges.picks else {
+            panic!("expected named picks");
+        };
+        &members.as_slice()[0]
+    };
+    let n1 = TopoName::Generated {
+        kind: NameKind::Face,
+        feature: feature_id(101),
+        role: None,
+        generator: None,
+        index: None,
+    };
+    let n2 = TopoName::Generated {
+        kind: NameKind::Face,
+        feature: feature_id(102),
+        role: None,
+        generator: None,
+        index: None,
+    };
+    assert_eq!(
+        pick_of(201).target,
+        PickTarget::Entity(TopoName::Bounded {
+            faces: BTreeSet::from([n1.clone(), n2]),
+            ends: BTreeSet::new(),
+            index: None,
+        })
+    );
+    assert!(pick_of(201).resolved.is_none());
+    assert!(pick_of(201).native.is_some());
+    assert_eq!(
+        pick_of(202).target,
+        PickTarget::Entity(TopoName::Bounded {
+            faces: BTreeSet::from([n1]),
+            ends: BTreeSet::new(),
+            index: None,
+        })
+    );
+    assert!(matches!(pick_of(203).target, PickTarget::Native { .. }));
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        SolidEdgeLossCode::FeaturePickFaceMissing.note("").code
+    );
+}
+
+#[test]
+fn face_picks_resolve_extrude_limit_and_ignore_removed_shell_face_loss() {
+    let g0 = "23f3dcc5-ff10-49ee-b6c8-7c961d9168ed";
+    let guid = parse_guid_ascii(g0.as_bytes()).unwrap();
+    let raw = partition_with_face_attrs(g0, None, (0, 3), &[101]);
+    let records = PrimaryRecords::read(&raw).unwrap().unwrap();
+    let mut names = BodyNames::default();
+    names.extend(read_partition(&records, 0, true));
+
+    let f_hit = feature(
+        201,
+        FeatureOperation::Extrude(Box::new(Extrude {
+            profile: Selection {
+                at: Anchor::Input,
+                picks: Picks::Unread,
+                native: None,
+            },
+            loops: None,
+            direction: None,
+            origin: None,
+            span: Some(Span::Between {
+                start: Box::new(Limit::AtOrigin),
+                end: Box::new(Limit::ToGeometry {
+                    target: Selection {
+                        at: Anchor::Input,
+                        picks: Picks::Named(
+                            Members::new(vec![native_bytes_pick(face_moniker_bytes(guid, (0, 3)))])
+                                .unwrap(),
+                        ),
+                        native: None,
+                    },
+                    offset: None,
+                    extend: None,
+                    far: None,
+                }),
+            }),
+            draft: None,
+            fit: None,
+            outside: None,
+            sheet_cut: None,
+            output: SolidOutput {
+                body: None,
+                boolean: None,
+            },
+            native_options: std::collections::BTreeMap::default(),
+            source_settings: std::collections::BTreeMap::default(),
+        })),
+    );
+    let f_shell = feature(
+        202,
+        FeatureOperation::Shell(Box::new(ShellFeature {
+            bodies: None,
+            removed: Selection {
+                at: Anchor::Input,
+                picks: Picks::Named(
+                    Members::new(vec![native_bytes_pick(face_moniker_bytes(guid, (0, 99)))])
+                        .unwrap(),
+                ),
+                native: None,
+            },
+            thickness: None,
+            faces: Vec::new(),
+            join: None,
+            face_meeting: None,
+            native_options: std::collections::BTreeMap::default(),
+            source_settings: std::collections::BTreeMap::default(),
+        })),
+    );
+    let mut ir = bare_ir(
+        &[4],
+        vec![
+            feature(101, FeatureOperation::unresolved(OperationFamily::Extrude)),
+            f_hit,
+            f_shell,
+        ],
+        Rollback::End,
+    );
+    let mut losses = Vec::new();
+    project(&names, &mut ir, &mut losses);
+    assert!(losses.is_empty());
+
+    let FeatureOperation::Extrude(ext) = &ir.design.features[1].definition.operation else {
+        panic!("expected extrude");
+    };
+    let Some(Span::Between { end, .. }) = &ext.span else {
+        panic!("expected between");
+    };
+    let Limit::ToGeometry { target, .. } = end.as_ref() else {
+        panic!("expected to geometry");
+    };
+    let Picks::Named(members) = &target.picks else {
+        panic!("expected named");
+    };
+    assert_eq!(
+        members.as_slice()[0].target,
+        PickTarget::Entity(TopoName::Generated {
+            kind: NameKind::Face,
+            feature: feature_id(101),
+            role: None,
+            generator: None,
+            index: None,
+        })
+    );
+}
