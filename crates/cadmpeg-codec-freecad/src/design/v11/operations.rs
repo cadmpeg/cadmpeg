@@ -66,12 +66,40 @@ use super::sketches::{
 use crate::design::datum::ReadElement;
 use crate::design::feature::ReadFeature;
 use crate::design::operand::{
-    ReadBoolean, ReadLink, ReadPath, ReadProfile, ReadSelection, ReadTarget,
+    ReadBoolean, ReadLinePick, ReadLink, ReadPath, ReadProfile, ReadSelection, ReadTarget,
 };
 use crate::design::operation::ReadOperation;
 use crate::loss::FreecadLossCode;
 
+const ASSUMED_PULL: &str =
+    "a selected line is read as the pull direction in the way a pattern reads it as its axis";
 const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
+
+/// States `relation` between a construction and the line that `selection`
+/// selects. An axis coincident with that line is the `AxisOf` a circle edge
+/// that selects it. `false` where the selection selects no line.
+fn along_line(
+    input: &mut ConstructionInput,
+    selection: &ReadSelection,
+    relation: Relation,
+) -> bool {
+    let [Some(ReadLink { line, .. })] = selection.links.as_slice() else {
+        return false;
+    };
+    let (relation, opposite) = match (line, relation) {
+        (ReadLinePick::Circle { opposite }, Relation::Coincident) => (Relation::AxisOf, *opposite),
+        (ReadLinePick::Read { opposite, .. } | ReadLinePick::Circle { opposite }, relation) => {
+            (relation, *opposite)
+        }
+        (ReadLinePick::None | ReadLinePick::Unread, _) => return false,
+    };
+    input.role = Some(InputRole {
+        subject: Subject::Whole,
+        relation,
+    });
+    input.reversed = opposite.then_some(true);
+    true
+}
 
 fn face_maker_loops(class: &str) -> Option<LoopNesting> {
     match class {
@@ -246,6 +274,8 @@ pub(super) fn project(
         },
         context,
         named_only: Cell::new(false),
+        assumed_pull: Cell::new(false),
+        unread_line: Cell::new(false),
     };
     let stated = match &feature.operation {
         ReadOperation::Native(_)
@@ -301,6 +331,15 @@ pub(super) fn project(
     if stating.named_only.get() {
         stating.note(&["operand that no state holds"], losses);
     }
+    if stating.unread_line.get() {
+        stating.note(&["axis line selection"], losses);
+    }
+    if stating.assumed_pull.get() {
+        losses.push(
+            FreecadLossCode::FeatureAxisLineAssumed
+                .note(format!("{}: {ASSUMED_PULL}", stating.feature)),
+        );
+    }
     Some(stated)
 }
 
@@ -313,6 +352,10 @@ struct Stating<'a> {
     context: &'a Context<'a>,
     /// A pick names an object that the state it is anchored in does not hold.
     named_only: Cell<bool>,
+    /// A draft takes its pull direction from a selected line.
+    assumed_pull: Cell<bool>,
+    /// An axis is on no line that its selection can name.
+    unread_line: Cell<bool>,
 }
 
 impl Stating<'_> {
@@ -713,6 +756,17 @@ impl Stating<'_> {
         .filter(|sketch| self.context.sketches.contains_key(sketch.as_str()));
         match (sketch, target) {
             (Some(sketch), _) => {
+                if let ReadLinePick::Read {
+                    entity: Some(entity),
+                    ..
+                } = &link.line
+                {
+                    let native = NativeName {
+                        codec: cadmpeg_ir::codec_id!("fcstd"),
+                        value: NativeNameValue::Text(NonBlankString::new(name.to_owned())?),
+                    };
+                    return Some(pick(PickTarget::SketchEntity(entity.clone()), Some(native)));
+                }
                 let entity = match name {
                     "H_Axis" => Some(PrincipalEntity::XAxis),
                     "V_Axis" => Some(PrincipalEntity::YAxis),
@@ -768,6 +822,14 @@ impl Stating<'_> {
     /// The selection of `read` when every linked target depend-orders before
     /// `self.anchor`, else unread.
     fn ordered_selection<O: MemberOrder>(&self, read: &ReadSelection) -> Selection<O> {
+        if read
+            .links
+            .iter()
+            .flatten()
+            .any(|link| link.line == ReadLinePick::Unread)
+        {
+            self.unread_line.set(true);
+        }
         let valid = !read.links.is_empty()
             && read.links.iter().all(|link| {
                 link.as_ref().is_some_and(|link| match &link.target {
