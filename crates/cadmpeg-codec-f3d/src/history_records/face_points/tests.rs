@@ -5,12 +5,12 @@ use cadmpeg_ir::math::Point3;
 #[test]
 fn historical_face_points_require_complete_boundary_topology() {
     let mut topology = crate::history_records::AsmHistoricalTopology {
-        faces: vec![10],
-        loops: vec![11],
-        coedges: vec![12, 13, 14],
-        edges: vec![20, 21, 22],
-        vertices: vec![30, 31, 32],
-        points: vec![40, 41, 42],
+        faces: vec![10].into(),
+        loops: vec![11].into(),
+        coedges: vec![12, 13, 14].into(),
+        edges: vec![20, 21, 22].into(),
+        vertices: vec![30, 31, 32].into(),
+        points: vec![40, 41, 42].into(),
         face_loops: vec![crate::history_records::AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![11],
@@ -128,12 +128,12 @@ fn historical_face_points_admit_a_boundary_of_closed_edges() {
         radial_next: coedge,
     };
     let mut topology = crate::history_records::AsmHistoricalTopology {
-        faces: vec![10],
-        loops: vec![11, 12],
-        coedges: vec![13, 14],
-        edges: vec![20, 21],
-        vertices: vec![30, 31],
-        points: vec![40, 41],
+        faces: vec![10].into(),
+        loops: vec![11, 12].into(),
+        coedges: vec![13, 14].into(),
+        edges: vec![20, 21].into(),
+        vertices: vec![30, 31].into(),
+        points: vec![40, 41].into(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![11, 12],
@@ -221,7 +221,7 @@ fn the_points_of_a_face_do_not_depend_on_the_order_of_the_tables() {
     let vertex_point = |entity, carrier| AsmHistoricalCarrierBinding { entity, carrier };
     let expected = [Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)];
     let mut topology = crate::history_records::AsmHistoricalTopology {
-        faces: vec![10],
+        faces: vec![10].into(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![20],

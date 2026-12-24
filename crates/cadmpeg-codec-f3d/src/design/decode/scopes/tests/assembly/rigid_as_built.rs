@@ -198,7 +198,7 @@ fn assert_compact_placement(
         bad_property_count[shifted::PROPERTY_COUNT] = 1;
         assert!(read(&bad_property_count, &types).is_none());
     }
-    types.remove(&9);
+    types.remove(9);
     assert!(read(&bytes, &types).is_none());
 
     let mut occurrences = [(100, paths[0]), (101, paths[1])].map(|(index, path)| {
@@ -1765,7 +1765,7 @@ fn assert_ownerless_connectors(
         assert!(read(&malformed_properties, &types).is_none());
     }
     let mut unregistered = types.clone();
-    unregistered.remove(&10);
+    unregistered.remove(10);
     if !alignment_owners {
         assert!(read(&bytes, &unregistered).is_none());
     }

@@ -26,8 +26,8 @@ fn treatment_radius_candidates_require_a_new_radius_carrier_and_deleted_support_
         radial_next: coedge,
     };
     let preceding = AsmHistoricalTopology {
-        faces: vec![10, 11],
-        surfaces: vec![100, 101],
+        faces: vec![10, 11].into(),
+        surfaces: vec![100, 101].into(),
         face_loops: vec![relation(10, vec![110]), relation(11, vec![111])].into(),
         loop_coedges: vec![relation(110, vec![1100]), relation(111, vec![1110])].into(),
         coedge_topology: vec![coedge(1100, 110, 17), coedge(1110, 111, 17)].into(),
@@ -45,8 +45,8 @@ fn treatment_radius_candidates_require_a_new_radius_carrier_and_deleted_support_
         ..AsmHistoricalTopology::default()
     };
     let result = AsmHistoricalTopology {
-        faces: vec![10, 11, 20],
-        surfaces: vec![100, 101, 200],
+        faces: vec![10, 11, 20].into(),
+        surfaces: vec![100, 101, 200].into(),
         surface_radii: vec![AsmHistoricalSurfaceRadius {
             surface: 200,
             radius: 3.0,

@@ -7,6 +7,7 @@ use std::cell::OnceCell;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::point_uses::{departure_from_point, span_samples, Departure};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{nurbs_surface_point, pcurve_uv};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
@@ -18,8 +19,6 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use super::model::{WritableEdge, WritableEdgeCurve, WritableFaceSurface, WritablePcurve};
 use super::EPS_WRITE_DEGENERATE;
 
-/// Samples per knot span of a trim or of its edge curve.
-const TRIM_SAMPLES_PER_SPAN: u32 = 16;
 /// Golden-section steps that refine the closest edge parameter to a trim
 /// sample.
 const CLOSEST_POINT_STEPS: usize = 48;
@@ -260,23 +259,22 @@ pub(super) fn validate_singular_trim(
     explicit: &WritablePcurve<'_>,
 ) -> Result<Option<String>, CodecError> {
     let pcurve = explicit.source;
-    let tolerance = trim_tolerance(tolerance, None, pcurve.fit_tolerance());
-    for parameter in span_samples(explicit.domain, pcurve_knots(&pcurve.geometry)) {
-        let Some(uv) = parameters_at(ctx, &pcurve.geometry, parameter)? else {
-            return Ok(Some(no_parameters(pcurve.id.as_str())));
-        };
-        let Some(point) = surface_image(ctx, surface, uv)? else {
-            return Ok(Some(no_image(pcurve.id.as_str())));
-        };
-        let distance = point.distance(vertex);
-        if !distance.is_finite() || distance > tolerance {
-            return Ok(Some(format!(
-                "pcurve {} of a singular trim leaves its vertex by {distance}",
-                pcurve.id.as_str()
-            )));
+    let departure = departure_from_point(
+        EvaluationAdmission::Write(ctx),
+        &pcurve.geometry,
+        Some(explicit.domain),
+        vertex,
+        trim_tolerance(tolerance, None, pcurve.fit_tolerance()),
+        |uv| surface_image(ctx, surface, uv),
+    )?;
+    let id = pcurve.id.as_str();
+    Ok(departure.map(|departure| match departure {
+        Departure::NoParameters => no_parameters(id),
+        Departure::NoImage => no_image(id),
+        Departure::Apart(distance) => {
+            format!("pcurve {id} of a singular trim leaves its vertex by {distance}")
         }
-    }
-    Ok(None)
+    }))
 }
 
 /// The parameter domain of `surface`, u then v.
@@ -355,31 +353,6 @@ fn edge_curve_point(
         Ok(point) => Ok(Some(point.get())),
         Err(failure) => Ok(failure.non_finite()?),
     }
-}
-
-/// Parameters that split `domain` at `knots` into spans, each sampled
-/// `TRIM_SAMPLES_PER_SPAN` times.
-pub(super) fn span_samples(domain: [f64; 2], knots: &[f64]) -> Vec<f64> {
-    let mut breaks = vec![domain[0], domain[1]];
-    breaks.extend(
-        knots
-            .iter()
-            .copied()
-            .filter(|value| *value > domain[0] && *value < domain[1]),
-    );
-    breaks.sort_by(f64::total_cmp);
-    breaks.dedup();
-    let mut samples = Vec::new();
-    for span in breaks.windows(2) {
-        for step in 0..TRIM_SAMPLES_PER_SPAN {
-            let fraction = f64::from(step) / f64::from(TRIM_SAMPLES_PER_SPAN);
-            if let Some(sample) = interpolate(span[0], span[1], fraction) {
-                samples.push(sample.get());
-            }
-        }
-    }
-    samples.push(domain[1]);
-    samples
 }
 
 /// The distance from `point` to the edge curve `along`: the closest of the

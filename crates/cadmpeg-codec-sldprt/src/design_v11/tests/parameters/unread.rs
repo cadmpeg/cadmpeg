@@ -276,3 +276,76 @@ fn a_dimension_takes_the_reading_of_the_one_that_it_shows_again() {
     let named = named.collect::<Vec<_>>();
     assert!(matches!(&named[..], [reference] if reference.contains(d1.as_str())));
 }
+
+/// Scalars of the class of plain reals state the kind of a dimension that is
+/// bound to none of them, where each of them holds its value.
+#[test]
+fn plain_reals_of_one_value_type_an_unbound_dimension() {
+    use crate::design_v11::parameters::NamedScalar;
+    use crate::records::ArchiveParameterClass as Class;
+    use crate::resolved_features::parameter_classes::{StatedParameter as Stated, Statement};
+
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="Bend" Type="SheetMetal" id="7"/></Keywords>"#,
+        &[],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let mut enriched = native.feature_histories.clone();
+    enriched[0].features[0]
+        .parameters
+        .insert(cadmpeg_core::nonblank_literal!("D2"), String::new());
+    let mut read = crate::history::parameters::project_parameters(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &enriched,
+    )
+    .unwrap();
+    read[0].value = Some(crate::design_read::parameters::ParameterValue::Real(
+        cadmpeg_ir::scalar::FiniteReal::new(0.5).unwrap(),
+    ));
+    let feature = enriched[0].features[0].id.clone();
+    let scalar = |class, value| NamedScalar {
+        stated: None,
+        driving: false,
+        value: Some(value),
+        class: Some(class),
+    };
+    // The record of a scalar can state its class as well.
+    let parameter = Statement::Parameter;
+    let stating = |stated| NamedScalar {
+        stated: Some(stated),
+        ..scalar(Class::Scaler, 0.5)
+    };
+    for (scalars, plain) in [
+        (
+            vec![scalar(Class::Scaler, 0.5), scalar(Class::Scaler, 0.5)],
+            true,
+        ),
+        (
+            vec![scalar(Class::Scaler, 0.5), scalar(Class::Length, 0.5)],
+            false,
+        ),
+        (
+            vec![scalar(Class::Scaler, 0.5), scalar(Class::Scaler, 0.4)],
+            false,
+        ),
+        (vec![stating(Statement::Contested)], false),
+        (vec![stating(parameter(Stated::Length(0.5)))], false),
+        (vec![stating(Statement::Assumed(Stated::Angle(0.5)))], false),
+        (vec![stating(parameter(Stated::Scaler(0.5)))], true),
+        (Vec::new(), false),
+    ] {
+        let mut decoded = nothing_decoded();
+        decoded.parameters = read
+            .iter()
+            .map(|parameter| (parameter.id.as_str(), parameter))
+            .collect();
+        decoded.named = [((feature.as_str(), "D2"), scalars)].into();
+        let readings = Readings::new(decoded, None, None, std::collections::HashMap::default());
+        let (parameters, notes) = entry_parameters(&ir, &native, &enriched, &readings);
+        assert!(parameters[0].value.is_some());
+        let unread = notes
+            .iter()
+            .any(|note| note.code == SldprtLossCode::DesignParameterValueUnread.kind());
+        assert_eq!(unread, !plain);
+    }
+}

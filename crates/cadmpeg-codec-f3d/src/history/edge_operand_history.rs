@@ -20,16 +20,15 @@ use super::treatment_candidates::{
 };
 use super::treatment_index::TreatmentCache;
 use crate::design::edge_resolve::shared_edge::primary_side_shared_edge;
+use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::same_axis_line;
 use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use crate::records::feature::scope_layout::sole;
 use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashMap, HashSet};
-
-type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 pub(crate) fn bind_edge_operand_history_candidates(
     operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
@@ -54,7 +53,7 @@ pub(crate) fn bind_edge_operand_history_candidates(
 pub(super) struct EdgeOperandJob<'a> {
     position: usize,
     scope: &'a crate::records::feature::scope::DesignParameterScope,
-    state_index: usize,
+    pub(super) state_index: usize,
     operand: &'a mut crate::records::topology::edge_identity::DesignEdgeOperand,
 }
 
@@ -66,7 +65,7 @@ pub(super) struct EdgeOperandBatch {
 }
 
 pub(super) struct EdgeOperandPlan<'a> {
-    recipe_record_indices: crate::history_records::fast_map::FastMap<&'a str, i32>,
+    recipe_record_indices: FastMap<&'a str, i32>,
     pub(super) independent: bool,
     first_error: Option<(usize, cadmpeg_core::CodecError)>,
     inferred: Vec<(usize, EdgeReading, String, i64, i64)>,
@@ -88,7 +87,7 @@ where
     if projection_was_finalized(histories) {
         return Ok(None);
     }
-    let mut recipe_record_indices = crate::history_records::fast_map::FastMap::default();
+    let mut recipe_record_indices = FastMap::default();
     for recipe in recipes {
         if let Some(index) = recipe.record_index {
             recipe_record_indices.insert(recipe.id.as_str(), index.value);
@@ -96,7 +95,7 @@ where
     }
     let lookup = StateLookup::new(histories);
     let scope_index = super::binding_histories::scope_index(scopes);
-    let mut state_keys = crate::history_records::fast_map::FastSet::default();
+    let mut state_keys = FastSet::default();
     let independent = histories
         .iter()
         .flat_map(AsmHistory::states)
@@ -265,16 +264,17 @@ where
 }
 
 impl EdgeOperandPlan<'_> {
-    pub(super) fn visit(
+    pub(super) fn visit<'a, 'g>(
         &self,
-        histories: &[AsmHistory],
+        histories: &'a [AsmHistory],
         (history_index, previous_index): (usize, usize),
-        topology: &AsmHistoricalTopology,
-        group: Vec<EdgeOperandJob<'_>>,
-        stepped_by_state: &mut crate::history_records::fast_map::FastMap<
-            usize,
-            Option<Box<AsmHistoricalTopology>>,
-        >,
+        topology: &'a AsmHistoricalTopology,
+        group: Vec<EdgeOperandJob<'g>>,
+        (stepped_by_state, held, treatment_cache): (
+            &'a FastMap<usize, Option<Box<AsmHistoricalTopology>>>,
+            &'a crate::history_records::HeldTopologies<'a>,
+            &mut TreatmentCache<'a>,
+        ),
         batch: &mut EdgeOperandBatch,
     ) {
         let Some(history) = histories.get(history_index) else {
@@ -283,29 +283,8 @@ impl EdgeOperandPlan<'_> {
         let Some(previous) = history.states().get(previous_index) else {
             return;
         };
-        let held = crate::history_records::HeldTopologies::new(histories);
-        for job in &group {
-            let Some(state) = history.states().get(job.state_index) else {
-                continue;
-            };
-            if state
-                .transition
-                .as_ref()
-                .is_some_and(|t| t.previous_state_id == Some(previous.state_id))
-            {
-                stepped_by_state.entry(job.state_index).or_insert_with(|| {
-                    let transition = state.transition.as_ref()?;
-                    let mut next = topology.clone();
-                    transition
-                        .apply_topology_without_envelopes(&mut next)
-                        .ok()?;
-                    (history.topology_scope != crate::history_records::AsmTopologyScope::Retained
-                        || next.has_retained_rows())
-                    .then(|| Box::new(next))
-                });
-            }
-        }
-        let mut caches = EdgeOperandCaches::default();
+        let mut caches = EdgeOperandCaches::<'a>::default();
+        std::mem::swap(&mut caches.treatment, treatment_cache);
         for EdgeOperandJob {
             position,
             scope,
@@ -362,6 +341,7 @@ impl EdgeOperandPlan<'_> {
                 Err(error) => keep_first_error(&mut batch.first_error, position, error),
             }
         }
+        std::mem::swap(&mut caches.treatment, treatment_cache);
     }
 
     pub(super) fn finish(
@@ -442,13 +422,40 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
         jobs,
         independent,
         |histories, history_index, previous_index, topology, group, batch| {
-            let mut stepped_by_state = crate::history_records::fast_map::FastMap::default();
+            let held = crate::history_records::HeldTopologies::new(histories);
+            let mut stepped_by_state = FastMap::default();
+            if let Some(history) = histories.get(history_index) {
+                if let Some(previous) = history.states().get(previous_index) {
+                    for job in &group {
+                        if let Some(state) = history.states().get(job.state_index) {
+                            if state
+                                .transition
+                                .as_ref()
+                                .is_some_and(|t| t.previous_state_id == Some(previous.state_id))
+                            {
+                                stepped_by_state.entry(job.state_index).or_insert_with(|| {
+                                    let transition = state.transition.as_ref()?;
+                                    let mut next = topology.clone();
+                                    transition
+                                        .apply_topology_without_envelopes(&mut next)
+                                        .ok()?;
+                                    (history.topology_scope
+                                        != crate::history_records::AsmTopologyScope::Retained
+                                        || next.has_retained_rows())
+                                    .then(|| Box::new(next))
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            let mut treatment_cache = TreatmentCache::default();
             plan.visit(
                 histories,
                 (history_index, previous_index),
                 topology,
                 group,
-                &mut stepped_by_state,
+                (&stepped_by_state, &held, &mut treatment_cache),
                 batch,
             );
         },
@@ -506,8 +513,8 @@ pub(super) fn terminal_state(history: &AsmHistory) -> Option<&AsmDeltaState> {
 }
 
 /// One edge operand's scope and state pair with their topologies.
-pub(super) struct EdgeOperandTransition<'a> {
-    pub(super) scope: &'a crate::records::feature::scope::DesignParameterScope,
+pub(super) struct EdgeOperandTransition<'s, 'a> {
+    pub(super) scope: &'s crate::records::feature::scope::DesignParameterScope,
     pub(super) history: &'a AsmHistory,
     pub(super) state: &'a AsmDeltaState,
     pub(super) previous: &'a AsmDeltaState,
@@ -539,8 +546,8 @@ pub(super) struct EdgeOperandCaches<'a> {
 /// they settle the edge of the operand, and are left out where they do not.
 pub(super) fn bind_historical_edge_operand<'a>(
     operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
-    transition: &EdgeOperandTransition<'a>,
-    recipe_record_indices: &crate::history_records::fast_map::FastMap<&str, i32>,
+    transition: &EdgeOperandTransition<'_, 'a>,
+    recipe_record_indices: &FastMap<&str, i32>,
     caches: &mut EdgeOperandCaches<'a>,
     face_boundaries: &mut FaceBoundaryArena,
 ) -> Result<EdgeReading, cadmpeg_core::CodecError> {
@@ -587,7 +594,7 @@ pub(super) fn bind_historical_edge_operand<'a>(
 /// its transition.
 fn bind_edge_operand_transition<'a>(
     operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
-    transition: &EdgeOperandTransition<'a>,
+    transition: &EdgeOperandTransition<'_, 'a>,
     caches: &mut EdgeOperandCaches<'a>,
     face_boundaries: &mut FaceBoundaryArena,
 ) -> Result<EdgeReading, cadmpeg_core::CodecError> {
@@ -1626,9 +1633,9 @@ pub(super) fn unique_open_boundary_recipe_edge(
             .filter_map(free_edges)
             .flatten()
             .collect::<BTreeSet<_>>();
-        let edge = super::own_edge::sole(&marked).or_else(|| {
+        let edge = sole(marked.into_iter()).or_else(|| {
             let mut marks = own.iter().filter_map(free_edges);
-            super::own_edge::sole(&marks.find(|edges| !edges.is_empty())?)
+            sole(marks.find(|edges| !edges.is_empty())?.into_iter())
         })?;
         return Some((edge, EdgeReading::FirstNamed));
     }
@@ -1836,7 +1843,7 @@ fn named_wire_edge(
 
 fn bind_cross_history_pattern_direction_edges(
     operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
-    scope_index: &crate::history_records::fast_map::FastMap<
+    scope_index: &FastMap<
         (Option<&str>, u32),
         Option<&crate::records::feature::scope::DesignParameterScope>,
     >,
@@ -2012,8 +2019,8 @@ mod tests {
     #[test]
     fn a_sweep_reference_selects_only_one_live_wire_edge() {
         let mut topology = AsmHistoricalTopology {
-            edges: vec![20, 21],
-            shells: vec![10],
+            edges: vec![20, 21].into(),
+            shells: vec![10].into(),
             shell_wire_edges: vec![AsmHistoricalRelation {
                 owner_ref: 10,
                 member_refs: vec![20, 21],

@@ -67,7 +67,7 @@ fn projection_caches_end_after_history_consumers() {
             transition: None,
         },
         Some(AsmHistoricalTopology {
-            edges: vec![3],
+            edges: vec![3].into(),
             ..Default::default()
         }),
         vec![crate::history_records::AsmEntityVersion {

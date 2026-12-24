@@ -5,7 +5,7 @@ use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::u64_from_index;
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{unique_index, View};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
@@ -1157,14 +1157,7 @@ pub(super) fn named_surface_classes(bytes: &[u8], topology: &E5Topology) -> Hash
 }
 
 pub(in crate::families) fn unique_record_classes(bytes: &[u8]) -> HashMap<u32, Option<u8>> {
-    let mut classes = HashMap::<u32, Option<u8>>::new();
-    for record in records(bytes) {
-        classes
-            .entry(record.id)
-            .and_modify(|stored| *stored = None)
-            .or_insert(Some(record.class));
-    }
-    classes
+    unique_index(records(bytes).map(|record| (record.id, record.class)))
 }
 
 /// Class of a tensor-product NURBS surface.

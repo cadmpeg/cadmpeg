@@ -26,9 +26,9 @@ fn topology(extra_face: bool) -> AsmHistoricalTopology {
         vec![10, 20]
     };
     AsmHistoricalTopology {
-        bodies: vec![1, 2],
-        regions: vec![3, 4],
-        shells: vec![5, 6],
+        bodies: vec![1, 2].into(),
+        regions: vec![3, 4].into(),
+        shells: vec![5, 6].into(),
         body_regions: vec![relation(1, vec![3]), relation(2, vec![4])].into(),
         region_shells: vec![relation(3, vec![5]), relation(4, vec![6])].into(),
         shell_faces: vec![
@@ -50,7 +50,7 @@ fn topology(extra_face: bool) -> AsmHistoricalTopology {
             })
             .collect(),
         surfaces: faces.iter().map(|face| face + 100).collect(),
-        faces,
+        faces: faces.into(),
         ..Default::default()
     }
 }
@@ -1331,15 +1331,17 @@ fn body_record_equality_ignores_the_leading_name_of_an_archived_record() {
 
 #[test]
 fn a_sorted_row_comparison_charges_the_rows_it_compares() {
-    let left = [(1, 10), (1, 11), (3, 20), (5, 30), (7, 40)];
+    let left: crate::history_records::SharedVec<(i64, i64)> =
+        vec![(1, 10), (1, 11), (3, 20), (5, 30), (7, 40)].into();
     let compare = |right: &[(i64, i64)], slots: &[i64], limit: usize| {
+        let right: crate::history_records::SharedVec<(i64, i64)> = right.to_vec().into();
         let work = WorkBudget::new(limit);
-        let equal = super::sorted_rows_equal(&left, right, slots, |row| row.0, &work);
+        let equal = super::sorted_rows_equal(&left, &right, slots, |row| row.0, &work);
         (equal, work.consumed())
     };
-    assert_eq!(compare(&left, &[1, 5], 100), (true, 3));
-    assert_eq!(compare(&left, &[2, 9], 100), (true, 0));
-    assert!(!compare(&left, &[1, 5], 2).0);
+    assert_eq!(compare(&left.to_vec(), &[1, 5], 100), (true, 3));
+    assert_eq!(compare(&left.to_vec(), &[2, 9], 100), (true, 0));
+    assert!(!compare(&left.to_vec(), &[1, 5], 2).0);
 
     let changed = [(1, 10), (1, 11), (3, 21), (5, 30), (7, 40)];
     assert!(compare(&changed, &[1, 5, 7], 100).0);

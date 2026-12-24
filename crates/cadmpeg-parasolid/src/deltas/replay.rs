@@ -1053,5 +1053,7 @@ impl Written {
 #[cfg(test)]
 pub(crate) mod dependencies;
 
+pub mod history;
+
 #[cfg(test)]
 mod tests;

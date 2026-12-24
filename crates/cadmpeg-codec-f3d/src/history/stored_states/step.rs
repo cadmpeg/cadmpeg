@@ -2,10 +2,13 @@
 //! What a walk of a history does at each state: the wants that it reads, the
 //! read of one, and the reason that it reads no more.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_asm::history::{DeltaStateView, EntityChange};
+use cadmpeg_asm::sab::Token;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::ids::BodyId;
 
 use super::{
     state_task, stored_id, task, wants_at, Ambiguous, Head, HeadBodies, Read, Sink, SlotVersions,
@@ -17,6 +20,8 @@ pub(super) struct HeadState<'h> {
     pub(super) held: &'h HeadBodies<'h>,
     pub(super) id: i64,
     pub(super) found: Head,
+    /// The working bodies of `found` that store a key in an earlier state.
+    key_lost: BTreeSet<BodyId>,
 }
 
 /// A want of a state that the walk reads.
@@ -53,10 +58,15 @@ impl HeadState<'_> {
 
     /// What the walk read of the head.
     pub(super) fn into_read(self, refusals: Refusals) -> Read {
+        let key_lost = self.key_lost;
+        let mut working = self.found.working;
+        working.retain(|body, _| !key_lost.contains(body));
         Read {
             head: self.id,
             head_consumed: self.found.consumed,
             head_unnamed: self.found.unnamed,
+            head_working: working.into_keys().collect(),
+            head_key_lost: key_lost,
             head_unread: refusals.unread,
         }
     }
@@ -95,11 +105,39 @@ impl Refusals {
 }
 
 impl StateDecoder<'_> {
-    /// Reads the head, whose slots hold `versions`, into `sink`.
+    /// The bodies of `working`, each with its slot, of which `states` hold an
+    /// earlier revision that stores a key.
+    fn keyed_earlier(
+        &self,
+        states: &[DeltaStateView<'_>],
+        working: &BTreeMap<BodyId, i64>,
+    ) -> BTreeSet<BodyId> {
+        let keyed = |revision| {
+            let key = self.archive.get(revision).and_then(|body| body.chunk(1));
+            matches!(key, Some(Token::Long(key)) if *key >= 0)
+        };
+        working
+            .iter()
+            .filter(|(_, slot)| {
+                states
+                    .iter()
+                    .flat_map(|state| &state.changes)
+                    .any(|change| {
+                        matches!(change, EntityChange::Update { old, new }
+                            if new == *slot && keyed(*old))
+                    })
+            })
+            .map(|(body, _)| body.clone())
+            .collect()
+    }
+
+    /// Reads the head of the history of `states`, whose slots hold
+    /// `versions`, into `sink`.
     pub(super) fn read_head<'h>(
         &self,
         ctx: &DecodeContext<'_>,
         sink: &mut dyn Sink,
+        states: &[DeltaStateView<'_>],
         (id, versions): (i64, &SlotVersions),
         held: &'h HeadBodies<'h>,
     ) -> Result<Result<HeadState<'h>, String>, CodecError> {
@@ -114,7 +152,12 @@ impl StateDecoder<'_> {
         })?;
         Ok(head.map(|(found, records)| {
             sink.head_records(records);
-            HeadState { held, id, found }
+            HeadState {
+                held,
+                id,
+                key_lost: self.keyed_earlier(states, &found.working),
+                found,
+            }
         }))
     }
 

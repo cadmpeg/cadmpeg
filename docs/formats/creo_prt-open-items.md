@@ -1330,6 +1330,11 @@ emits `feature.extrude-direction-unresolved` when a decoded extrusion leaves
 `origin` unset. The source feature records remain native for the missing
 operand.
 
+When both caps lie on one side of the section plane, the start is unstated
+(`creo_prt.md` §6). The decoder then states a travel away from the section
+plane, and states no extent when the order of the class-204 and the class-203
+cap gives the opposite travel.
+
 **Need.** Save one extruded feature on a fixed sketch plane with direction
 reversed, then symmetric, then with a non-zero start offset, and compare the
 feature definition choice vectors and placement records across saves.

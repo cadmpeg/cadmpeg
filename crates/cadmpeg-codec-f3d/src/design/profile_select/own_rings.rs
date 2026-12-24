@@ -12,6 +12,7 @@ use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::records::sketch_geometry::SketchCurveIdentity;
+use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileRegion,
@@ -59,10 +60,9 @@ pub(super) fn of_extrude(
         if !operand_is_whole(scope, operand, selection) {
             return Ok(None);
         }
-        let mut placements = selection.placements.iter().filter(|placement| {
-            native_stream(&placement.id) == Some(stream) && placement.entity_id == operand.entity_id
-        });
-        let (Some(placement), None) = (placements.next(), placements.next()) else {
+        let Some(placement) =
+            DesignSketchPlacement::sole_of_sketch(selection.placements, stream, &operand.entity_id)
+        else {
             return Ok(None);
         };
         let id = crate::record_ids::neutral_sketch_id(placement);

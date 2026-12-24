@@ -762,15 +762,15 @@ fn registered_records(
         .iter()
         .filter(|(_, (guid, _))| guid.eq_ignore_ascii_case(MOTION_TYPE_GUID))
     {
-        let Ok(index) = u32::try_from(*entity) else {
+        let Ok(index) = u32::try_from(entity) else {
             continue;
         };
         let Some(&start) = records.offsets(index).first() else {
             continue;
         };
         let motion =
-            entries::registered_motion(bytes, start, record_end(start), *version, |target| {
-                as_built.types.get(&target).map(|(guid, _)| *guid)
+            entries::registered_motion(bytes, start, record_end(start), version, |target| {
+                as_built.types.get(target).map(|(guid, _)| guid)
             });
         match motion {
             None => ungrammatical.push(index),
@@ -938,10 +938,10 @@ fn as_built_motion_joint(
     let is_type = |index, guid: &str, version| {
         as_built
             .types
-            .get(&u64::from(index))
-            .is_some_and(|(actual, v)| *v == version && actual.eq_ignore_ascii_case(guid))
+            .get(u64::from(index))
+            .is_some_and(|(actual, v)| v == version && actual.eq_ignore_ascii_case(guid))
     };
-    let &(guid, version) = as_built.types.get(&u64::from(motion.index))?;
+    let (guid, version) = as_built.types.get(u64::from(motion.index))?;
     if !guid.eq_ignore_ascii_case(MOTION_TYPE_GUID) || !matches!(version, 2 | 3) {
         return None;
     }
