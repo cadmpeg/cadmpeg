@@ -71,6 +71,8 @@ type OperandGroup = (usize, Option<usize>, usize);
 const COLLECTION_CLASS: &str = "Constraints Collection Object";
 /// The class of a pick object.
 const PICK_CLASS: &str = "CLSID_JMembassy";
+/// The class of an assembly reference-plane pick.
+const REF_PLANE_CLASS: &str = "CLSID_JAsmRefPlane";
 const GROUND_CLASS: &str = "CLSID_JAsmGroundConstraint";
 const PLANAR_CLASS: &str = "CLSID_JAsmPlanarConstraint";
 const AXIAL_CLASS: &str = "CLSID_JAsmAxialConstraint";
@@ -396,11 +398,7 @@ fn verify_planar(
     placements: &Placements,
     operands: &[OperandRecord],
     opposed: bool,
-    offset_mm: f64,
 ) -> Result<TypedRelation, &'static str> {
-    if offset_mm.abs() > EPS_ZERO_OFFSET_MM {
-        return Err("non-zero offset");
-    }
     let [first, second] = operands else {
         return Err("operand count is not two");
     };
@@ -443,11 +441,7 @@ fn verify_axial(
     cluster: &Cluster<'_>,
     placements: &Placements,
     operands: &[OperandRecord],
-    offset_mm: f64,
 ) -> Result<TypedRelation, &'static str> {
-    if offset_mm.abs() > EPS_ZERO_OFFSET_MM {
-        return Err("non-zero offset");
-    }
     let [first, second] = operands else {
         return Err("operand count is not two");
     };
@@ -754,10 +748,7 @@ fn pick(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<u32, String
         .object(id)
         .ok_or_else(|| format!("the pick object {id:#x} is not in the cluster"))?;
     if same_class(types.class_name(object.form, object.flags), PICK_CLASS)
-        || same_class(
-            types.class_name(object.form, object.flags),
-            "CLSID_JAsmRefPlane",
-        )
+        || same_class(types.class_name(object.form, object.flags), REF_PLANE_CLASS)
     {
         Ok(id)
     } else {
@@ -848,10 +839,7 @@ fn pair(
     let make_operand = |reference, id| {
         if reference == 0
             && cluster.object(id).is_some_and(|object| {
-                same_class(
-                    types.class_name(object.form, object.flags),
-                    "CLSID_JAsmRefPlane",
-                )
+                same_class(types.class_name(object.form, object.flags), REF_PLANE_CLASS)
             })
         {
             Ok(OperandRecord {
@@ -1072,7 +1060,7 @@ fn placement(
             } else if offset_mm.abs() > EPS_ZERO_OFFSET_MM {
                 untyped_reason = Some(UntypedReason::NonZeroOffset);
             } else {
-                match verify_planar(placements, &record.operands, opposed, offset_mm) {
+                match verify_planar(placements, &record.operands, opposed) {
                     Ok(verified) => typed = Some(verified),
                     Err(reason) => untyped_reason = Some(UntypedReason::VerificationFailed(reason)),
                 }
@@ -1123,7 +1111,7 @@ fn placement(
             } else if offset_mm.abs() > EPS_ZERO_OFFSET_MM {
                 untyped_reason = Some(UntypedReason::NonZeroOffset);
             } else {
-                match verify_axial(cluster, placements, &record.operands, offset_mm) {
+                match verify_axial(cluster, placements, &record.operands) {
                     Ok(verified) => typed = Some(verified),
                     Err(reason) => untyped_reason = Some(UntypedReason::VerificationFailed(reason)),
                 }
@@ -1302,10 +1290,8 @@ pub(super) fn project(
             Ok(relation) => {
                 for operand in &relation.record.operands {
                     if let Some(object) = operand.pick.and_then(|id| cluster.object(id)) {
-                        if same_class(
-                            types.class_name(object.form, object.flags),
-                            "CLSID_JAsmRefPlane",
-                        ) {
+                        if same_class(types.class_name(object.form, object.flags), REF_PLANE_CLASS)
+                        {
                             losses.push(SolidEdgeLossCode::AssemblyRefPlanePickAssumed.note(
                                 "JAsmRefPlane is read as a reference-plane pick; a zero occurrence reference selects the assembly frame; plane geometry is unread",
                             ));

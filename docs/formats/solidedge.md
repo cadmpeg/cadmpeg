@@ -563,8 +563,11 @@ byte. The function names are:
 | `JMRevolvedProtrusionFunction` | revolved protrusion |
 | `JMRevolvedCutoutFunction` | revolved cutout |
 | `JMMultiSweepProtrusionFunction` | swept protrusion |
+| `JMMultiSweepCutoutFunction` | swept cutout |
 | `JMHelixProtrusionFunction` | helical protrusion |
+| `JMHelixCutoutFunction` | helical cutout |
 | `JMLoftedProtrusionFunction` | lofted protrusion |
+| `JMLoftedCutoutFunction` | lofted cutout |
 | `JMHoleFunction` | hole |
 | `JMThreadFunction` | thread |
 | `JMAddDraftAssocFuntionEx` | draft |
@@ -573,8 +576,17 @@ byte. The function names are:
 | `JMChamferFunction` | chamfer |
 | `JMThinwallAssocFunctionNew` | thin wall |
 | `JMBaseTabFunction` | sheet-metal base tab |
+| `JMTabFunction` | sheet-metal tab |
+| `JMInsertBendFunction` | sheet-metal inserted bend |
+| `JMBaseContourFlangeFunction` | sheet-metal base contour flange |
 | `JMFlangeFunction` | sheet-metal flange |
 | `JMMultiFlangeFunction` | sheet-metal flange |
+| `JMHemAssocFunction` | sheet-metal hem |
+| `JMUnfoldFunction` | sheet-metal unfold |
+| `JMRefoldFunction` | sheet-metal refold |
+| `JMCloseCornerAssocFunction` | sheet-metal closed corner |
+| `JMScaleBodyFunction` | body scale |
+| `JMPartCopyFunction` | linked part copy |
 | `JMBodyStateToggleAssocFunction` | conversion of a construction body to a design body |
 | `SEDirectEditFeatureAssocFunc` | synchronous base body without history |
 | `JMBodyFeatureAssocFunc` | stored base body |
@@ -1221,7 +1233,8 @@ with the saved sketch state is reported by class and reason in
 ### 6.1 Parameter slots
 
 A `CLSID_JMPart` feature with function `JMProtrusionFunction`,
-`JMCutoutFunction` or `JMRevolvedProtrusionFunction` stores its parameters
+`JMCutoutFunction`, `JMRevolvedProtrusionFunction`, or
+`JMRevolvedCutoutFunction` stores its parameters
 as `u32` object identifiers after the end of its function name (§4.2):
 
 | Bytes after the name | Object |
@@ -1504,8 +1517,7 @@ that does not read marks the feature as incomplete. A taper-side object adds
 The extent kind is `13` for a finite helix and `15` for a helix limited
 by two planes. A reverse-side parallel plane gives a body; a normal-side
 parallel plane gives no body. The pitch stays fixed and the turn count follows
-the extent: 20 mm at pitch 5 mm gives four turns and a -1440 degree sweep;
-15 mm gives three turns and a -1080 degree sweep. The limiting objects are 1012 bytes long. Each slot names
+the extent (for example, `turn_count = extent / pitch`). The limiting objects are 1012 bytes long. Each slot names
 the plane object directly. The first limit is the `FromPlane` argument of
 `AddFromTo` and the second limit is its `ToPlane` argument. The first limit
 object stores the `f64` at offset 21, the offset distance of the plane in
@@ -1960,8 +1972,8 @@ The 559-byte straight-edge proxy stores this feature reference:
 | 368 | `u32` identifier of a `CLSID_JMPart` feature |
 
 The reference does not name the feature that created the selected edge. Where
-an older feature supplies the edge, the reference names a later feature, in
-most proxies the one directly before the selecting feature. The byte at object
+an older feature supplies the edge, the reference names a later feature,
+commonly the one directly before the selecting feature. The byte at object
 offset 70 differs between edges of one feature.
 
 A proxy of another size holds the geometry class identifier at another
@@ -2997,20 +3009,21 @@ decimal digits and path components compare without regard to ASCII case. The
 stream carries the same text header framing (§11), node-index space, body-role
 attributes (§12.1), `PartsLiteData` body identifiers (§12.2), and linear
 resolution fields as a primary partition. When a document or an embedded
-document (§9.17) stores both `STREAM<n>.P_B` and `STREAM<n>.X_B` for one index
-`<n>`, the decoder admits `STREAM<n>.P_B` and reports `STREAM<n>.X_B` with
-`partition.other-unread`. `partition.primary-state-assumed` applies to a
-primary partition that has no paired `STREAM<n>.D_B` stream, and to a primary
-partition or transmit stream whose paired `STREAM<n>.D_B` stream cannot be
-opened, does not frame completely under base 13006, has an invalid main line or
-inconsistent `PMARK` links (`preceding`, `first_following`, `next_sibling`,
-`prev_sibling`), or has a `current_pmark` with `delta_is_forward = 1`, a
-non-null `first_following`, or a non-null `next_sibling` or `prev_sibling`.
-When a complete base-13006 paired delta stream has a consistent `PMARK` tree
-and main line whose `current_pmark` has `delta_is_forward = 0` and null
-`first_following`, `next_sibling`, and `prev_sibling`, no successor or sibling
-state of `current_pmark` exists in the stream and the decoder omits
-`partition.primary-state-assumed`.
+document (§9.17) stores conflicting duplicate body streams for one `(content, index)`
+(such as both `STREAM<n>.P_B` and `STREAM<n>.X_B`), the decoder admits neither
+and reports both with `partition.other-unread`. `partition.primary-state-assumed`
+applies to a primary partition that has no paired `STREAM<n>.D_B` stream, to a
+primary transmit stream that unexpectedly has a paired `STREAM<n>.D_B` stream
+(which the decoder does not open), and to a primary partition whose paired
+`STREAM<n>.D_B` stream cannot be opened, does not frame completely under base
+13006, has an invalid main line or inconsistent `PMARK` links (`preceding`,
+`first_following`, `next_sibling`, `prev_sibling`), or has a `current_pmark`
+with `delta_is_forward = 1`, a non-null `first_following`, or a non-null
+`next_sibling` or `prev_sibling`. When a complete base-13006 paired delta
+stream has a consistent `PMARK` tree and main line whose `current_pmark` has
+`delta_is_forward = 0` and null `first_following`, `next_sibling`, and
+`prev_sibling`, no successor or sibling state of `current_pmark` exists in the
+stream and the decoder omits `partition.primary-state-assumed`.
 
 A partition with the path `PARASOLID/CNSTRCT<n>.P_B` has the same envelope and
 node grammar and holds construction bodies (§12.1) apart from the design
@@ -3276,12 +3289,6 @@ that fails this test. A carrier kept this way charges the assumption losses of
 its reading. A clamped support boundary can lie in the section plane without
 containing the edge vertices.
 
-A support surface can be a surface that no face uses. The decoder states such a
-surface only where the stated curve keeps its intersection construction. Where
-the two supports solve to an analytic or NURBS curve, or the curve stays
-unknown, the surface is left out and adds
-`curve.intersection-support-dropped`.
-
 A support surface can be a surface that no face uses. The decoder states such
 an analytic or NURBS surface only where the stated curve keeps its
 intersection construction. Where the two supports solve to an analytic or
@@ -3299,7 +3306,10 @@ characters of that KEY node are the definition name. A CHAR_VALUES node in the
 number 86 marks a design body. Role number 96 marks a construction body.
 Role number 94 marks a copy of an occurrence body in an embedded document
 (§9.17). In another document the decoder reads this number as such a copy and
-charges `body.role-assumed`.
+charges `body.role-assumed`. A body that stores no role string (and has no
+matching older `PartsLiteData` entry kind) also charges `body.role-assumed`:
+it is counted as design geometry for sole-body checks, while `DefaultStyles`
+fallback treats it as construction.
 
 The role number does not depend on the body type. A construction body is a
 solid body (type 1) when its faces enclose a volume, a sheet body (type 3)
@@ -3363,8 +3373,9 @@ Every feature mentioned by the resulting name must lie in the ordered timeline
 before the rollback position. Child `JMHoleFunction` parts of expanded
 `JMUserDefinedPatternFunction` multi-hole groups (§8.3) are timeline features
 and link directly. Surviving faces that carry no resolved producer (such as
-`CLSID_JFaceSet` objects, unlisted features outside the navigator, or faces
-under an unread rollback) charge one `face.producer-unlinked` summary note per
+unlinked `CLSID_JFaceSet` objects without a sole base stored-body owner at
+`Rollback::End`, unlisted features outside the navigator, or faces under an
+unread rollback) charge one `face.producer-unlinked` summary note per
 document. When surviving faces carry `TopoName::Generated` for a pattern or
 mirror feature (directly, inside `TopoName::Merged`, or inside a nested
 `TopoName::Instance`), those names record only the feature and not the copy
@@ -3677,7 +3688,7 @@ The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
 version declarations. These declarations and the kernel schema token occupy
 separate streams. The kernel token declares the embedded node grammar.
 
-A navigator that lists items without feature data reports `feature.storage-unread`. Unknown body role numbers retain design geometry and report `body.role-assumed` with the role number. A present, empty, or unreadable `PartsLiteData` stream reports `body.display-unread`. Each §12.2 entry stores an internal feature name and a separate body name; when `CLSID_JMPartOwner` stores no body name, the decoder assigns the `PartsLiteData` body name and reports `body.name-assumed` because whether that field differs from a renamed display name is unconfirmed (DR-4065C).
+A navigator that lists items without feature data reports `feature.storage-unread`. Unknown or absent body roles retain design geometry and report `body.role-assumed`. A present, empty, or unreadable `PartsLiteData` stream reports `body.display-unread`. Each §12.2 entry stores an internal feature name and a separate body name; the body name changes when the body is renamed, while the feature name does not (§12.2). When `CLSID_JMPartOwner` stores no body name, the decoder assigns the `PartsLiteData` body name and reports `body.name-assumed` (DR-4065C).
 
 ## 14. Drawings
 
@@ -4621,7 +4632,7 @@ hold `u32 0x46`, `u32 face_num`, and then:
 | `57` | six `f64` box coordinates (metres) |
 | `61` | `u32 owner_id`, six `f64` box coordinates |
 | `65` | `u32 style_word`, `u32 owner_id`, six `f64` box coordinates |
-| `69` | `u32` extra word (can hold a second `0x80xxxxxx` style key), `u32 style_word`, `u32 owner_id`, six `f64` box coordinates |
+| `69` | `u32` inherited body style key (or `0` when absent), `u32 style_word`, `u32 owner_id`, six `f64` box coordinates |
 
 A mesh record follows immediately with no separating `0xED`, starting with a
 20-byte header (`display_cache_mesh_header`): magic `02 00`, `u8 version`

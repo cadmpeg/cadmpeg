@@ -141,6 +141,14 @@ fn skip_occ_tail(bytes: &[u8], at: usize, version: u32) -> Option<usize> {
     (end <= bytes.len()).then_some(end)
 }
 
+fn skip_occurrence(bytes: &[u8], at: usize, version: u32) -> Option<usize> {
+    let after_matrix = valid_homogeneous_placement(bytes, at)?;
+    let after_bounds = valid_bounds(bytes, after_matrix)?;
+    let (_, after_name) = utf16_block(bytes, after_bounds, None)?;
+    let after_refs = skip_references_block(bytes, after_name)?;
+    skip_occ_tail(bytes, after_refs, version)
+}
+
 fn parse_site(
     bytes: &[u8],
     at: usize,
@@ -157,22 +165,13 @@ fn parse_site(
     }
     let site = View::u32_le_at(bytes, after_rel.checked_add(8)?)?;
     let _flags = View::u32_le_at(bytes, after_rel.checked_add(12)?)?;
-    let after_matrix = valid_homogeneous_placement(bytes, after_rel.checked_add(16)?)?;
-    let after_bounds = valid_bounds(bytes, after_matrix)?;
-    let (_, after_name) = utf16_block(bytes, after_bounds, None)?;
-    let after_refs = skip_references_block(bytes, after_name)?;
-    let mut cursor = skip_occ_tail(bytes, after_refs, version)?;
-    let extra = occ_count.checked_sub(1)?;
+    let mut cursor = after_rel.checked_add(16)?;
     let room = bytes.len().checked_sub(cursor)? / (MATRIX_LEN + BOUNDS_LEN + 16 + OCC_TAIL_V5_LEN);
-    if extra > room {
+    if occ_count > room {
         return None;
     }
-    for _ in 0..extra {
-        let after_extra_matrix = valid_homogeneous_placement(bytes, cursor)?;
-        let after_extra_bounds = valid_bounds(bytes, after_extra_matrix)?;
-        let (_, after_extra_name) = utf16_block(bytes, after_extra_bounds, None)?;
-        let after_extra_refs = skip_references_block(bytes, after_extra_name)?;
-        cursor = skip_occ_tail(bytes, after_extra_refs, version)?;
+    for _ in 0..occ_count {
+        cursor = skip_occurrence(bytes, cursor, version)?;
     }
     Some((site, occ_count, abs_path, cursor))
 }

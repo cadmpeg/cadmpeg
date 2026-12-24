@@ -88,20 +88,17 @@ pub(crate) fn schema(
         })
 }
 
-/// Verify that a paired Parasolid delta stream proves the primary stream holds
-/// the sole current tip state (§10). Returns `Ok(None)` when proven, or
-/// `Ok(Some(reason))` explaining why `partition.primary-state-assumed` stays
-/// charged.
-pub(crate) fn delta_state_assumption(
-    delta: View<'_>,
-    label: &str,
-) -> Result<Option<String>, CodecError> {
+/// Verify that a paired Parasolid delta stream of a primary partition proves
+/// the partition holds the sole current tip state (§10). Returns `Ok(None)`
+/// when proven, or `Ok(Some(reason))` explaining why
+/// `partition.primary-state-assumed` stays charged.
+pub(crate) fn delta_state_assumption(delta: View<'_>) -> Result<Option<String>, CodecError> {
     let payload = match payload(delta) {
         Ok(payload) => payload,
         Err(PartitionError(error @ CodecError::ResourceLimit(_))) => return Err(error),
         Err(PartitionError(error)) => {
             return Ok(Some(format!(
-                "primary {label} paired delta stream header is incomplete or malformed: {error}; \
+                "primary partition paired delta stream header is incomplete or malformed: {error}; \
                  whether another saved delta or rollback state exists is unconfirmed"
             )));
         }
@@ -111,20 +108,21 @@ pub(crate) fn delta_state_assumption(
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => {
             return Ok(Some(format!(
-                "primary {label} paired delta stream does not read: {error}; whether another \
+                "primary partition paired delta stream does not read: {error}; whether another \
                  saved delta or rollback state exists is unconfirmed"
             )));
         }
     };
     if *records.end() != DeltasEnd::Complete {
-        return Ok(Some(format!(
-            "primary {label} paired delta stream did not frame completely; whether another saved \
+        return Ok(Some(
+            "primary partition paired delta stream did not frame completely; whether another saved \
              delta or rollback state exists is unconfirmed"
-        )));
+                .to_owned(),
+        ));
     }
     if let Err(reason) = verify_delta_marks(&records) {
         return Ok(Some(format!(
-            "primary {label} {reason}; whether another saved delta or rollback state exists is \
+            "primary partition {reason}; whether another saved delta or rollback state exists is \
              unconfirmed"
         )));
     }
@@ -472,24 +470,11 @@ pub(crate) enum OtherKind {
     Other,
 }
 
-fn has_stream_subindex(stem: &str, marker: char) -> bool {
+fn has_stream_subindex(stem: &str, marker: &str) -> bool {
     let Some(rest) = stem.strip_prefix("STREAM") else {
         return false;
     };
     let Some((first, second)) = rest.split_once(marker) else {
-        return false;
-    };
-    !first.is_empty()
-        && first.bytes().all(|byte| byte.is_ascii_digit())
-        && !second.is_empty()
-        && second.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-fn has_stream_flat(stem: &str) -> bool {
-    let Some(rest) = stem.strip_prefix("STREAM") else {
-        return false;
-    };
-    let Some((first, second)) = rest.split_once("FLAT") else {
         return false;
     };
     !first.is_empty()
@@ -516,8 +501,8 @@ pub(crate) fn classify_other(path: &str) -> Option<OtherKind> {
         "DESIGNREGIONS" => OtherKind::DesignRegionsCache,
         "REFERENCE" => OtherKind::Reference,
         "SVSKETCH" => OtherKind::SectionViewSketch,
-        _ if has_stream_subindex(stem, 'S') => OtherKind::Simplified,
-        _ if has_stream_flat(stem) => OtherKind::FlatPattern,
+        _ if has_stream_subindex(stem, "S") => OtherKind::Simplified,
+        _ if has_stream_subindex(stem, "FLAT") => OtherKind::FlatPattern,
         _ => OtherKind::Other,
     })
 }
@@ -599,8 +584,7 @@ mod tests {
     }
 
     fn check_delta(bytes: &[u8]) -> Option<String> {
-        delta_state_assumption(View::over_retained(bytes), "partition")
-            .expect("synthetic delta check")
+        delta_state_assumption(View::over_retained(bytes)).expect("synthetic delta check")
     }
 
     #[test]

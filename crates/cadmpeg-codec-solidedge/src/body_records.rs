@@ -85,28 +85,38 @@ pub(crate) fn creator_body_ids(
         .collect()
 }
 
+/// Count and first-record offset of an owner object's `0x84` body record table.
+fn record_count_and_start(bytes: &[u8]) -> Option<(usize, usize)> {
+    let count_at = table_end(bytes)?.checked_add(record_count::RECORD_COUNT)?;
+    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+    let at = count_at.checked_add(4)?;
+    (count > 0 && count <= bytes.len().checked_sub(at)? / (record::LEN + tail::LEN))
+        .then_some((count, at))
+}
+
+/// Header fields of one `0x84` body record: `(kind, form, tail_start, body_id, flag)`.
+fn parse_body_head(bytes: &[u8], at: usize) -> Option<(u8, u32, usize, u32, u8)> {
+    let head = bytes.get(at..at.checked_add(record::LEN)?)?;
+    if head.get(record::MARKER) != Some(&record::MARKER_VALUE) {
+        return None;
+    }
+    let kind = *head.get(record::KIND)?;
+    let form = View::u32_le_at(head, record::FORM)?;
+    let skip = if form & LONG_FORM == 0 { 0 } else { zeros::LEN };
+    let start = at.checked_add(record::LEN)?.checked_add(skip)?;
+    let body_id = View::u32_le_at(bytes, start.checked_add(tail::BODY_ID)?)?;
+    let flag = *bytes.get(start.checked_add(tail::ONE)?)?;
+    Some((kind, form, start, body_id, flag))
+}
+
 /// Creator entries parsed from one owner object.
 /// Skips `kind=2, flag=2` live-section records and accepts terminator `15` or
 /// `31`; rejects the record set on any unrecognized record header, flag, or
 /// terminator.
 fn creator_records(bytes: &[u8]) -> Vec<CreatorEntry> {
-    let Some(count_at) =
-        table_end(bytes).and_then(|end| end.checked_add(record_count::RECORD_COUNT))
-    else {
+    let Some((count, mut at)) = record_count_and_start(bytes) else {
         return Vec::new();
     };
-    let Some(count) = View::u32_le_at(bytes, count_at).and_then(|c| usize::try_from(c).ok()) else {
-        return Vec::new();
-    };
-    let Some(mut at) = count_at.checked_add(4) else {
-        return Vec::new();
-    };
-    let Some(rem) = bytes.len().checked_sub(at) else {
-        return Vec::new();
-    };
-    if count == 0 || count > rem / (record::LEN + tail::LEN) {
-        return Vec::new();
-    }
     let mut out = Vec::new();
     for _ in 0..count {
         let Some((entry, next)) = creator_record_at(bytes, at) else {
@@ -137,16 +147,7 @@ fn record_tail_end(bytes: &[u8], form: u32, end: usize) -> Option<usize> {
 /// design or construction records, `None` for skipped live-section records
 /// (`kind == 2`, `flag == 2`), and the next offset.
 fn creator_record_at(bytes: &[u8], at: usize) -> Option<(Option<CreatorEntry>, usize)> {
-    let head = bytes.get(at..at.checked_add(record::LEN)?)?;
-    if head.get(record::MARKER) != Some(&record::MARKER_VALUE) {
-        return None;
-    }
-    let kind = *head.get(record::KIND)?;
-    let form = View::u32_le_at(head, record::FORM)?;
-    let skip = if form & LONG_FORM == 0 { 0 } else { zeros::LEN };
-    let start = at.checked_add(record::LEN)?.checked_add(skip)?;
-    let body_id = View::u32_le_at(bytes, start.checked_add(tail::BODY_ID)?)?;
-    let flag = *bytes.get(start.checked_add(tail::ONE)?)?;
+    let (kind, form, start, body_id, flag) = parse_body_head(bytes, at)?;
     if flag == tail::ONE_VALUE {
         let creator = View::u32_le_at(bytes, start.checked_add(tail::FEATURE)?)?;
         let (features, end) = feature_list(bytes, start.checked_add(tail::FEATURE_COUNT)?)?;
@@ -260,12 +261,7 @@ fn records(bytes: &[u8]) -> Option<Vec<DesignBody>> {
 /// All body records of one owner object. `None` unless the counted records end
 /// at [`END`].
 fn parse_records(bytes: &[u8]) -> Option<Vec<Record>> {
-    let count_at = table_end(bytes)?.checked_add(record_count::RECORD_COUNT)?;
-    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-    let mut at = count_at.checked_add(4)?;
-    if count == 0 || count > bytes.len().checked_sub(at)? / (record::LEN + tail::LEN) {
-        return None;
-    }
+    let (count, mut at) = record_count_and_start(bytes)?;
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
         let (record, next) = parse_record_at(bytes, at)?;
@@ -277,23 +273,15 @@ fn parse_records(bytes: &[u8]) -> Option<Vec<Record>> {
 
 /// The record at `at` and the offset after it.
 fn parse_record_at(bytes: &[u8], at: usize) -> Option<(Record, usize)> {
-    let head = bytes.get(at..at.checked_add(record::LEN)?)?;
-    if head.get(record::MARKER) != Some(&record::MARKER_VALUE) {
+    let (kind, form, start, body_id, flag) = parse_body_head(bytes, at)?;
+    if flag != tail::ONE_VALUE {
         return None;
     }
-    let form = View::u32_le_at(head, record::FORM)?;
-    let skip = if form & LONG_FORM == 0 { 0 } else { zeros::LEN };
-    let start = at.checked_add(record::LEN)?.checked_add(skip)?;
-    if bytes.get(start.checked_add(tail::ONE)?) != Some(&tail::ONE_VALUE) {
-        return None;
-    }
-    let body_id = View::u32_le_at(bytes, start.checked_add(tail::BODY_ID)?)?;
     let style = View::u32_le_at(bytes, start.checked_add(tail::STYLE)?)?;
     let creator = View::u32_le_at(bytes, start.checked_add(tail::FEATURE)?)?;
     let (features, end) = feature_list(bytes, start.checked_add(tail::FEATURE_COUNT)?)?;
     let next = record_tail_end(bytes, form, end)?;
-    let design =
-        (head.get(record::KIND) == Some(&KIND_DESIGN)).then_some(DesignBody { creator, features });
+    let design = (kind == KIND_DESIGN).then_some(DesignBody { creator, features });
     Some((
         Record {
             body_id,

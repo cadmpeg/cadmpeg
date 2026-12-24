@@ -30,7 +30,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::topology::Unstated;
 
-use crate::container::DocStreams;
 use crate::extents::MM_PER_M;
 use crate::features::feature_id;
 use crate::layout::{
@@ -38,7 +37,7 @@ use crate::layout::{
     name_manager_header,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::psm::{self, Cluster, TypeTable};
+use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{constraint_id, sketch_profile_ids};
 
 const NAME_MANAGER_CLASSES: [&str; 2] = ["Name Manager object", "CLSID_JNameMgr"];
@@ -156,39 +155,7 @@ struct KeptEntry {
 /// If the space map, type table, or cluster header fails to parse, returns
 /// `Ok(())` without emitting a duplicate loss (`feature.storage-unread`
 /// already reports unreadable cluster storage).
-pub(crate) fn project<'a>(
-    ctx: &DecodeContext<'a>,
-    snapshot: &DocStreams<'_, 'a>,
-    cluster_view: View<'a>,
-    definition: &ProductDefinitionId,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    let Some(types_entry) = snapshot.stream(psm::TYPE_TABLE_STREAM) else {
-        return Ok(());
-    };
-    let Ok(maps) = psm::open_cluster_maps(
-        |path| snapshot.stream(path),
-        |entry| snapshot.open(ctx, entry),
-    )?
-    else {
-        return Ok(());
-    };
-    let types_view = match snapshot.open(ctx, types_entry) {
-        Ok(types) => types,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(()),
-    };
-    let Some(types) = psm::TypeTable::parse(types_view.window()) else {
-        return Ok(());
-    };
-    let Some(cluster) = Cluster::parse_many(cluster_view.window(), &maps) else {
-        return Ok(());
-    };
-    project_from_cluster(ctx, &cluster, &types, definition, ir, losses)
-}
-
-fn project_from_cluster(
+pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
     types: &TypeTable,

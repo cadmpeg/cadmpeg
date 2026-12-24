@@ -576,7 +576,7 @@ fn an_older_entry_states_the_role_that_the_role_string_omits() {
     assert!(charged(&design, BodyRoleAssumed));
     let unrelated = read(2, 8);
     assert!(!charged(&unrelated, BodyConstruction));
-    assert!(!charged(&unrelated, BodyRoleAssumed));
+    assert!(charged(&unrelated, BodyRoleAssumed));
     assert!(unrelated.ir().geometry.bodies[0].visible.is_none());
 }
 
@@ -667,7 +667,7 @@ fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
         .iter()
         .filter(|loss| {
             loss.message
-                .contains("unsupported Parasolid partition header")
+                .contains("unsupported Parasolid schema SCH_999_14006 in partition header")
         })
         .collect();
     let [given_up] = header.as_slice() else {
@@ -1460,7 +1460,9 @@ fn a_plain_transmit_supplies_body_role_name_and_display_state_without_delta_loss
         .find(|loss| loss.code == PrimaryStateAssumed.note("").code)
         .expect("delta loss");
     assert!(
-        delta_note.message.contains("primary transmit stream"),
+        delta_note
+            .message
+            .contains("primary transmit stream has an unexpected paired delta stream"),
         "{}",
         delta_note.message
     );
@@ -1474,14 +1476,18 @@ fn duplicate_transmit_for_an_index_with_a_partition_is_reported_unread() {
         ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
         ("PARASOLID/STREAM0.X_B", transmit),
     ]));
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert!(result.ir().geometry.bodies.is_empty());
     let note = result
         .report()
         .losses
         .iter()
         .find(|loss| loss.code == PartitionOtherUnread.note("").code)
-        .expect("duplicate transmit loss");
-    assert!(note.message.contains("duplicate"), "{}", note.message);
+        .expect("conflicting duplicate stream loss");
+    assert!(
+        note.message.contains("conflicting duplicate"),
+        "{}",
+        note.message
+    );
+    assert!(note.message.contains("STREAM0.P_B"), "{}", note.message);
     assert!(note.message.contains("STREAM0.X_B"), "{}", note.message);
-    assert_geometry_valid(result.ir());
 }

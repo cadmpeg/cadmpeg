@@ -74,6 +74,9 @@ pub(super) fn drop_unused_surfaces(
     dropped: Vec<(FaceId, u32)>,
     losses: &mut Vec<LossNote>,
 ) {
+    if supports.is_empty() && dropped.is_empty() {
+        return;
+    }
     let constructions: BTreeMap<_, _> = ir
         .geometry
         .procedural_surfaces
@@ -130,6 +133,7 @@ pub(super) fn drop_unused_surfaces(
         .enumerate()
         .map(|(i, row)| (row.id.clone(), i))
         .collect::<std::collections::BTreeMap<_, _>>();
+    let mut edge_curves: Option<BTreeSet<CurveId>> = None;
     while let Some((face, surface, support)) = unused.pop() {
         if named.contains(&surface) {
             continue;
@@ -168,11 +172,14 @@ pub(super) fn drop_unused_surfaces(
         let Some(curve) = curve else {
             continue;
         };
-        let used = ir
-            .geometry
-            .edges
-            .iter()
-            .any(|edge| edge.carrier.curve() == Some(curve))
+        let curves_used = edge_curves.get_or_insert_with(|| {
+            ir.geometry
+                .edges
+                .iter()
+                .filter_map(|edge| edge.carrier.curve().cloned())
+                .collect()
+        });
+        let used = curves_used.contains(curve)
             || ir.geometry.procedural_surfaces.iter().any(|procedural| {
                 construction_inputs(procedural.definition()).1.as_ref() == Some(curve)
             });
