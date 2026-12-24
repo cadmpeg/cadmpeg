@@ -127,7 +127,16 @@ fn closed_ring(curves: &[&SketchEntity], tolerance: f64) -> Option<Vec<SketchPro
         |left: Point2, right: Point2| (left.u - right.u).hypot(left.v - right.v) <= tolerance;
     let mut open = curves
         .iter()
-        .map(|curve| Some((*curve, curve.geometry.curve()?.ends()?.map(|end| end.get()))))
+        .map(|curve| {
+            Some((
+                *curve,
+                curve
+                    .geometry
+                    .curve()?
+                    .ends()?
+                    .map(cadmpeg_ir::units::FinitePoint2::get),
+            ))
+        })
         .collect::<Option<Vec<_>>>()?;
     let (first, [start, mut reached]) = open.pop()?;
     let mut ring = vec![whole_use(first, false)?];
