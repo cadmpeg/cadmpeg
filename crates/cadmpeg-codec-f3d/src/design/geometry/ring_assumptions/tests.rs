@@ -3,41 +3,26 @@
 use super::*;
 
 #[test]
-fn a_set_lies_within_the_sets_that_hold_its_assumptions() {
-    let both = RingAssumptions {
-        coincident: true,
-        ..RingAssumptions::PIECES
-    };
-    assert!(RingAssumptions::default().within(RingAssumptions::default()));
-    assert!(RingAssumptions::PIECES.within(both));
-    assert!(!both.within(RingAssumptions::PIECES));
+fn a_set_holds_the_sets_of_its_assumptions() {
+    let both = RingAssumptions::COINCIDENT | RingAssumptions::PIECE_PARTITION;
+    assert!(RingAssumptions::NONE.holds(RingAssumptions::NONE));
+    assert!(both.holds(RingAssumptions::PIECE_PARTITION));
+    assert!(!RingAssumptions::PIECE_PARTITION.holds(both));
+    assert_eq!(
+        both.without(RingAssumptions::COINCIDENT),
+        RingAssumptions::PIECE_PARTITION
+    );
 }
 
 #[test]
 fn each_assumption_charges_its_own_loss() {
-    let none = RingAssumptions::default();
     let mut codes = std::collections::BTreeSet::new();
     for one in [
-        RingAssumptions {
-            crossing_runs: true,
-            ..none
-        },
-        RingAssumptions {
-            coincident: true,
-            ..none
-        },
-        RingAssumptions {
-            island_absence: true,
-            ..none
-        },
-        RingAssumptions {
-            coincident_circle_piece: true,
-            ..none
-        },
-        RingAssumptions {
-            piece_partition: true,
-            ..none
-        },
+        RingAssumptions::CROSSING_RUNS,
+        RingAssumptions::COINCIDENT,
+        RingAssumptions::ISLAND_ABSENCE,
+        RingAssumptions::COINCIDENT_CIRCLE_PIECE,
+        RingAssumptions::PIECE_PARTITION,
     ] {
         let work = ProfileGeometryWork::new();
         one.charge(&work);
