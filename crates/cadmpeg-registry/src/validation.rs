@@ -298,4 +298,72 @@ mod tests {
             assert_eq!(format!("{two_phase:?}"), format!("{serial:?}"));
         }
     }
+
+    #[test]
+    fn two_phase_runs_neutral_and_native_on_forks_before_measured() {
+        use std::sync::{Condvar, Mutex};
+        use std::thread::ThreadId;
+        use std::time::Duration;
+
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = 100;
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let parallel = cadmpeg_core::parallelism() >= 2;
+        let arrived = Mutex::new((None::<ThreadId>, None::<ThreadId>));
+        let changed = Condvar::new();
+        let wait_for_peer = |is_native: bool| {
+            if !parallel {
+                return;
+            }
+            let id = std::thread::current().id();
+            let mut guard = arrived.lock().expect("lock");
+            if is_native {
+                guard.1 = Some(id);
+            } else {
+                guard.0 = Some(id);
+            }
+            changed.notify_all();
+            let (guard, timeout) = changed
+                .wait_timeout_while(guard, Duration::from_secs(5), |pair| {
+                    pair.0.is_none() || pair.1.is_none()
+                })
+                .expect("wait");
+            assert!(!timeout.timed_out(), "neutral and native did not overlap");
+            assert_ne!(guard.0, guard.1, "neutral and native shared a thread");
+        };
+        let saw_before_measured = Mutex::new(None::<u64>);
+        let res = run_validation_phases::<CodecError>(
+            &ctx,
+            2,
+            true,
+            |ctx| {
+                assert_eq!(ctx.usage().entities, 0, "neutral must start on a fork");
+                wait_for_peer(false);
+                ctx.charge_entities(10, "neutral")?;
+                Ok(ValidationReport {
+                    coverage: ValidationCoverage::default(),
+                    entity_counts: BTreeMap::new(),
+                    findings: vec![finding("neutral", "n1")],
+                })
+            },
+            |ctx| {
+                assert_eq!(ctx.usage().entities, 0, "native must start on a fork");
+                wait_for_peer(true);
+                ctx.charge_entities(20, "native")?;
+                Ok(vec![finding("native", "a1")])
+            },
+            |ctx| {
+                *saw_before_measured.lock().expect("lock") = Some(ctx.usage().entities);
+                ctx.charge_entities(30, "measured")?;
+                Ok(vec![finding("measured", "m1")])
+            },
+        );
+        let (report, native, measured) = res.expect("validation phases");
+        assert_eq!(*saw_before_measured.lock().expect("lock"), Some(30));
+        assert_eq!(report.findings.len(), 1);
+        assert_eq!(native.len(), 1);
+        assert_eq!(measured.len(), 1);
+        assert_eq!(ctx.usage().entities, 60);
+    }
 }
