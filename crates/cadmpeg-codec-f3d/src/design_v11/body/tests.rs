@@ -541,7 +541,7 @@ pub(in crate::design_v11) fn names<O: MemberOrder>(selection: &Selection<O>) -> 
     records(picks(selection))
 }
 
-fn records(picks: &[Picked]) -> Vec<i64> {
+pub(super) fn records(picks: &[Picked]) -> Vec<i64> {
     picks
         .iter()
         .map(|pick| match &pick.native.as_ref().unwrap().value {
@@ -1006,128 +1006,6 @@ fn face_deletion_states_its_faces_and_whether_the_body_heals() {
         assert_eq!(names(&delete.faces), [101, 102]);
         assert_eq!(delete.heal, Some(heal));
     }
-}
-
-#[test]
-fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
-    let mut scope = scope(DesignFeatureKind::Shell);
-    let DesignScopePayloadMut::Shell(slot) = scope.payload_mut() else {
-        panic!("shell scope")
-    };
-    *slot = Some(crate::records::feature::direct_face::DesignShellOperation {
-        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.2).unwrap(),
-        thickness_record_index: 300,
-        thickness_offset: 0,
-        outward: true,
-        outward_offset: 0,
-        tangent_chain: false,
-        rounded_corners: None,
-        outside: None,
-        group_record_index: None,
-        auxiliary_references: Vec::new(),
-    });
-    let document =
-        Document::new([scope]).groups([group(0, 100, &[101], DesignOperandRole::BODIES_A)]);
-    let shell = |document: &Document| {
-        let stated = document.stated();
-        assert!(stated.complete());
-        let FeatureOperation::Shell(shell) = stated.operation else {
-            panic!("expected a shell")
-        };
-        shell
-    };
-    let chained = |document: &mut Document| {
-        let DesignScopePayloadMut::Shell(Some(stored)) =
-            document.records.design_parameter_scopes[0].payload_mut()
-        else {
-            panic!("shell scope")
-        };
-        stored.tangent_chain = true;
-    };
-    assert!(document
-        .stated()
-        .noted(F3dLossCode::FeatureShellTableMembersAssumed));
-    let closed = shell(&document);
-    assert_eq!(names(closed.bodies.as_ref().unwrap()), [101]);
-    assert!(picks(&closed.removed).is_empty());
-    assert_eq!(
-        closed.thickness,
-        Some(Thickness::OneSide {
-            value: PositiveLength::new(2.0).map(Dimension::Literal),
-            side: Some(WallSide::Outside),
-        })
-    );
-    let mut document = document.groups([group(1, 102, &[103, 104], DesignOperandRole::ROLE_0X10)]);
-    assert_eq!(records(unextended(&shell(&document).removed)), [103, 104]);
-    assert!(document
-        .stated()
-        .noted(F3dLossCode::FeatureShellGroupRolesAssumed));
-    // The source does not store which of the faces of a chain are its seeds.
-    chained(&mut document);
-    let Picks::Rule {
-        terms,
-        resolved: Some(resolved),
-        ..
-    } = shell(&document).removed.picks
-    else {
-        panic!("expected the stored set")
-    };
-    assert!(terms.is_empty());
-    assert_eq!(resolved.as_slice().len(), 2);
-}
-
-/// A shell that stores an inside wall of 0.25 cm and an outside wall of
-/// 0.5 cm states both offsets, in millimetres, and sharp corners.
-#[test]
-fn unequal_decoded_wall_slots_project_without_a_symmetric_thickness() {
-    let mut scope = scope(DesignFeatureKind::Shell);
-    let DesignScopePayloadMut::Shell(slot) = scope.payload_mut() else {
-        panic!("shell scope")
-    };
-    *slot = Some(crate::records::feature::direct_face::DesignShellOperation {
-        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.25).unwrap(),
-        thickness_record_index: 93,
-        thickness_offset: 0,
-        outward: false,
-        outward_offset: 0,
-        tangent_chain: false,
-        rounded_corners: Some(false),
-        outside: Some(
-            crate::records::feature::direct_face::DesignShellOutsideWall {
-                thickness: cadmpeg_ir::scalar::PositiveReal::new(0.5).unwrap(),
-                thickness_record_index: 94,
-                thickness_offset: 0,
-            },
-        ),
-        group_record_index: None,
-        auxiliary_references: Vec::new(),
-    });
-    let stated = Document::new([scope])
-        .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X10)])
-        .stated();
-    assert!(stated.complete());
-    let FeatureOperation::Shell(shell) = stated.operation else {
-        panic!("expected a shell")
-    };
-    let Picks::Rule { terms, .. } = &shell.removed.picks else {
-        panic!("expected the stored faces")
-    };
-    let [term] = terms.as_slice() else {
-        panic!("expected one term")
-    };
-    assert_eq!(term.seeds.as_slice().len(), 1);
-    assert_eq!(
-        term.propagation,
-        Some(cadmpeg_ir::design::selection::Propagation::Off)
-    );
-    assert_eq!(
-        shell.thickness,
-        Some(Thickness::Offsets {
-            outside: Length::new(5.0).map(Dimension::Literal),
-            inside: Length::new(2.5).map(Dimension::Literal),
-        })
-    );
-    assert_eq!(shell.join, Some(OffsetJoin::Sharp));
 }
 
 fn circular(symmetric: bool) -> DesignParameterScope {
