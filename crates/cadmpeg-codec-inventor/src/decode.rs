@@ -3822,8 +3822,8 @@ struct MetadataProjection {
     conflicts: u8,
     /// The named properties outside the summary fields, in source order.
     named: Vec<NamedProperty>,
-    /// The name and the text of each property in `named`.
-    stated: BTreeSet<(String, String)>,
+    /// The name, the type and the text of each property in `named`.
+    stated: HashSet<(String, std::mem::Discriminant<AttributeValue>, String)>,
     unmapped: usize,
 }
 
@@ -3881,7 +3881,8 @@ impl MetadataProjection {
             self.unmapped += 1;
             return;
         };
-        if self.stated.insert((name.to_owned(), text)) {
+        let kind = std::mem::discriminant(&value);
+        if self.stated.insert((name.to_owned(), kind, text)) {
             self.named.push(NamedProperty {
                 key: key.clone(),
                 name: name.to_owned(),

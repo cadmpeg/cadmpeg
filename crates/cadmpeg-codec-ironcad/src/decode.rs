@@ -1066,7 +1066,7 @@ const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
 
 /// States the properties of `part`: its name, part number, description, and
 /// title on `definition`, and every other one, except the mass and the density
-/// of its mass record, as an attribute of `definition`.
+/// that [`mass_properties`] states, as an attribute of `definition`.
 fn part_properties(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1084,7 +1084,11 @@ fn part_properties(
             ("Part Number", PropertyValue::Text(_)) => Some(&mut definition.part_number),
             ("Description", PropertyValue::Text(_)) => Some(&mut definition.description),
             ("Title", PropertyValue::Text(_)) => Some(&mut definition.title),
-            ("PartMass" | "MassDensity", PropertyValue::Real(_)) => continue,
+            ("PartMass" | "MassDensity", PropertyValue::Real(stored))
+                if PositiveReal::new(*stored).is_some() && part.property(name) == Some(value) =>
+            {
+                continue;
+            }
             _ => None,
         };
         if let (Some(field), PropertyValue::Text(text)) = (field, value) {

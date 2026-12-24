@@ -315,10 +315,11 @@ and `ModelGUID`. Values are SI: lengths are metres, masses are kilograms, and
 
 The decoder states the texts `PartName`, `Part Number`, `Description`, and
 `Title` as the label, the part number, the description, and the title of the
-product definition, and `PartMass` and `MassDensity` in its mass record. Every
-other set property is a source attribute of the definition with the stored
-number or text. When a property set repeats a name, the first text of a field
-is the field, and each other value is an attribute.
+product definition, and a positive `PartMass` and a positive `MassDensity` in its
+mass record. Every other set property is a source attribute of the definition
+with the stored number or text. When a property set repeats a name, the first
+value is that of the field or the mass record, and each other value is an
+attribute.
 
 The `ModelGUID` value is a brace-enclosed GUID string. The record matrix
 follows the end of that string and a flag byte `1`. In a class `0x3de1004a`

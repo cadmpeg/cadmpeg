@@ -238,6 +238,29 @@ fn a_named_property_keeps_each_different_value() {
 }
 
 #[test]
+fn a_number_and_its_text_are_different_values_of_a_named_property() {
+    let mut projection = MetadataProjection::default();
+    consider(&mut projection, &[0; 16], 2, Some("Revision"), "1");
+    projection.consider(
+        &[0; 16],
+        3,
+        &property_key(3),
+        Some("Revision"),
+        &PropertyValue::Signed {
+            type_code: 3,
+            value: 1,
+        },
+    );
+    assert_eq!(
+        named(&projection),
+        [
+            ("Revision", text("1")),
+            ("Revision", AttributeValue::Integer(1))
+        ]
+    );
+}
+
+#[test]
 fn named_properties_are_attributes_of_the_root_definition() {
     let arena = DecodeArena::new();
     let (ctx, _) =
