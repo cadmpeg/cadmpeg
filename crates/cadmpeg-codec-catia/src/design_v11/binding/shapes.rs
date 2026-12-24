@@ -134,10 +134,10 @@ fn state(
                 extrude.direction = Some(course(direction, *reversed, reach)?);
             }
             if let Some(ends) = ends {
-                extrude.span = Some(Span::Between {
-                    start: Box::new(limit(&ends.start, reach)?),
-                    end: Box::new(limit(&ends.end, reach)?),
-                });
+                extrude.span = Some(Span::between(
+                    limit(&ends.start, reach)?,
+                    limit(&ends.end, reach)?,
+                ));
             }
         }
         (Shape::Patch(borders), FeatureOperation::Patch(patch)) => {

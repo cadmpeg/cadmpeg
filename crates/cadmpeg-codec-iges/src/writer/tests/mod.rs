@@ -253,6 +253,7 @@ mod physical_dependence;
 mod quarantine;
 mod revolved_restatement;
 mod roundtrip;
+mod swept;
 
 /// Asserts that the IGES 5.3 curve entity of `geometry` over `span` is not
 /// implemented.

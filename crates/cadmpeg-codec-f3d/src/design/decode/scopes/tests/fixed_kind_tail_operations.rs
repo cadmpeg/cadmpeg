@@ -28,7 +28,6 @@ use crate::records::topology::{
     construction::DesignConstructionOperandGroupFrame, extrude_selection::DesignOperandRole,
 };
 use crate::test_support::operand_group_frame;
-use std::collections::HashMap;
 
 fn tested_surface_extend_operation(
     bytes: &[u8],
@@ -247,7 +246,7 @@ pub(super) fn fixed_kind_tail_operations(
             &bytes,
             &scale_records,
             &scale_scope,
-            &HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
             &mut Vec::new()
         ),
         Some(DesignScaleOperation {

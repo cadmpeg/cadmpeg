@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native record writers for surfaces, curves, and pcurves.
 
-use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
-
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
@@ -17,7 +15,9 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::units::FiniteVector;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -197,6 +197,27 @@ fn native_procedural_surface_definition(
             )));
         }
     };
+    let directrix_interval = match procedural.definition() {
+        ProceduralSurfaceDefinition::Extrusion(extrusion) => {
+            extrusion.parameter_interval().map(FiniteVector::get)
+        }
+        ProceduralSurfaceDefinition::Revolution(revolution) => revolution
+            .parameter_interval()
+            .map(IncreasingParameterInterval::endpoints),
+        _ => None,
+    };
+    let carrier_interval = procedural
+        .directrix_carrier_interval()
+        .map(|interval| interval.map(FiniteReal::get));
+    if directrix_interval
+        .zip(carrier_interval)
+        .is_some_and(|(directrix, carrier)| directrix != carrier)
+    {
+        return Err(CodecError::NotImplemented(
+            "F3D swept surface records cannot encode a surface parameter that differs from the directrix parameter"
+                .into(),
+        ));
+    }
     match procedural.definition() {
         ProceduralSurfaceDefinition::Deformable(definition_payload) => {
             use cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData;
@@ -1119,7 +1140,7 @@ fn native_procedural_surface_definition(
                             procedural.id
                         ))
                     })?;
-                let directrix = native_increasing_interval_curve(
+                let directrix = native_restricted_curve(
                     directrix.geometry.solved().ok_or_else(|| {
                         CodecError::NotImplemented(
                             "source-less F3D carrier has no solved geometry".into(),
@@ -4621,6 +4642,8 @@ fn native_pcurve_knot_domain(
     ]))
 }
 
+/// `geometry` as a spline whose domain holds `parameter_range`. A spline stays
+/// whole: its record states the range apart from it.
 fn native_interval_curve(
     geometry: &SolvedCurveGeometry,
     parameter_range: [f64; 2],
@@ -4630,156 +4653,28 @@ fn native_interval_curve(
             "source-less F3D interval curve requires a finite ordered range".into(),
         )
     })?;
-    native_increasing_interval_curve(geometry, parameter_range)
+    match geometry {
+        SolvedCurveGeometry::Nurbs(curve) => Ok(curve.clone()),
+        _ => native_restricted_curve(geometry, parameter_range),
+    }
 }
 
-fn native_increasing_interval_curve(
+/// `geometry` as a spline with `parameter_range` as its domain.
+fn native_restricted_curve(
     geometry: &SolvedCurveGeometry,
     parameter_range: IncreasingParameterInterval,
 ) -> Result<NurbsCurve, CodecError> {
-    let parameter_range = parameter_range.endpoints();
-    match geometry {
-        SolvedCurveGeometry::Nurbs(curve) => Ok(curve.clone()),
-        SolvedCurveGeometry::Line(line_curve) => {
-            let origin = line_curve.origin().get();
-            let direction = *line_curve.direction().as_raw();
-            let point = |parameter: f64| {
-                Point3::new(
-                    origin.x + parameter * direction.x,
-                    origin.y + parameter * direction.y,
-                    origin.z + parameter * direction.z,
-                )
-            };
-            NurbsCurve::from_lanes(
-                1,
-                vec![
-                    parameter_range[0],
-                    parameter_range[0],
-                    parameter_range[1],
-                    parameter_range[1],
-                ],
-                vec![point(parameter_range[0]), point(parameter_range[1])],
-                None,
-                false,
-            )
-            .map_err(|error| CodecError::NotImplemented(error.to_string()))
-        }
-        SolvedCurveGeometry::Circle(circle_curve) => {
-            let center = circle_curve.center().get();
-            let axis = circle_curve.frame().axis().as_raw();
-            let ref_direction = circle_curve.frame().reference().as_raw();
-            let radius = circle_curve.radius().get();
-            native_conic_interval_curve(
-                center,
-                *axis,
-                *ref_direction,
-                radius,
-                radius,
-                parameter_range,
-            )
-        }
-        SolvedCurveGeometry::Ellipse(ellipse_curve) => {
-            let center = ellipse_curve.center().get();
-            let axis = ellipse_curve.frame().axis().as_raw();
-            let major_direction = ellipse_curve.frame().reference().as_raw();
-            let major_radius = ellipse_curve.major_radius().get();
-            let minor_radius = ellipse_curve.minor_radius().get();
-            native_conic_interval_curve(
-                center,
-                *axis,
-                *major_direction,
-                major_radius,
-                minor_radius,
-                parameter_range,
-            )
-        }
-        _ => Err(CodecError::NotImplemented(
-            "source-less F3D interval construction requires a NURBS, line, circle, or ellipse source curve".into(),
-        )),
-    }
+    geometry
+        .to_nurbs(parameter_range.endpoints(), MAX_GENERATED_CONIC_SPANS)
+        .map_err(|error| {
+            CodecError::NotImplemented(format!("source-less F3D interval curve: {error}"))
+        })
 }
 
 /// Quarter-turn spans one generated conic NURBS may carry. Each span adds two
 /// control points, so this bounds the generated curve before it is built.
 // resource-cap: MAX_GENERATED_CONIC_SPANS = N
-const MAX_GENERATED_CONIC_SPANS: usize = 1 << 16;
-
-fn native_conic_interval_curve(
-    center: Point3,
-    axis: Vector3,
-    major_direction: Vector3,
-    major_radius: f64,
-    minor_radius: f64,
-    parameter_range: [f64; 2],
-) -> Result<NurbsCurve, CodecError> {
-    let axis_norm = axis.norm();
-    let axis = axis.scale(1.0 / axis_norm);
-    let major_norm = major_direction.norm();
-    let major_direction = major_direction.scale(1.0 / major_norm);
-    let minor_direction = axis.cross(major_direction);
-    let minor_norm = minor_direction.norm();
-    if !minor_norm.is_finite() || minor_norm == 0.0 {
-        return Err(CodecError::NotImplemented(
-            "source-less F3D conic axis and major direction must not be parallel".into(),
-        ));
-    }
-    let minor_direction = minor_direction.scale(1.0 / minor_norm);
-    // `native_interval_curve`, the only caller, refuses a range that is not
-    // finite and ordered before it reaches either conic arm, so `delta` is
-    // positive and the quarter-turn count is at least one span. No floor
-    // stands here.
-    let delta = parameter_range[1] - parameter_range[0];
-    let span_count = (delta / std::f64::consts::FRAC_PI_2).ceil();
-    let too_large = || {
-        CodecError::NotImplemented(
-            "source-less F3D conic interval exceeds addressable NURBS cardinality".into(),
-        )
-    };
-    let spans = truncate_f64_to_usize(span_count)
-        .filter(|spans| *spans <= MAX_GENERATED_CONIC_SPANS)
-        .ok_or_else(too_large)?;
-    let step = delta / f64_from_index(spans).ok_or_else(too_large)?;
-
-    let mut control_points = Vec::new();
-    let mut weights = Vec::new();
-    let mut knots = Vec::new();
-    let point = |angle: f64, scale: f64| {
-        let major_scale = major_radius * angle.cos() * scale;
-        let minor_scale = minor_radius * angle.sin() * scale;
-        Point3::new(
-            center.x + major_direction.x * major_scale + minor_direction.x * minor_scale,
-            center.y + major_direction.y * major_scale + minor_direction.y * minor_scale,
-            center.z + major_direction.z * major_scale + minor_direction.z * minor_scale,
-        )
-    };
-    for span in 0..spans {
-        let start = parameter_range[0] + step * f64_from_index(span).ok_or_else(too_large)?;
-        let end = start + step;
-        let middle = (start + end) * 0.5;
-        let weight = (step * 0.5).cos();
-        if !weight.is_finite() || weight <= 0.0 {
-            return Err(CodecError::NotImplemented(
-                "source-less F3D conic interval has an invalid rational span".into(),
-            ));
-        }
-        if span == 0 {
-            control_points.push(point(start, 1.0));
-            weights.push(1.0);
-            knots.extend([start, start, start]);
-        } else {
-            knots.extend([start, start]);
-        }
-        control_points.push(point(middle, 1.0 / weight));
-        weights.push(weight);
-        control_points.push(point(end, 1.0));
-        weights.push(1.0);
-        if span + 1 == spans {
-            knots.extend([end, end, end]);
-        }
-    }
-    NurbsCurve::from_lanes(2, knots, control_points, Some(weights), false)
-        .map_err(|error| CodecError::NotImplemented(error.to_string()))
-}
+const MAX_GENERATED_CONIC_SPANS: u32 = 1 << 16;
 
 #[cfg(test)]
 mod native_interval_curve_tests {

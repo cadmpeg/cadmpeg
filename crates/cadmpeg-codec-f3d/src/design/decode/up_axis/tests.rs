@@ -692,6 +692,48 @@ fn an_unstored_form_is_unreadable() {
     }
 }
 
+/// A record in the form of type version 0 with a default scene.
+fn first_form_record(first: ([f64; 3], [f64; 3]), second: ([f64; 3], [f64; 3])) -> Vec<u8> {
+    use crate::layout::asset_settings_v0 as form;
+    let mut out = settings_form(Reference::Plain, Reference::Plain, &[0], Reference::Plain);
+    out.truncate(form::ZERO_B);
+    out.resize(form::LEN, 0);
+    let plain = Reference::Plain.bytes();
+    out[form::UNIT_SYSTEM..form::VIEW_A_EXTENT_0].copy_from_slice(&plain);
+    for (at, values) in [
+        (form::FRONT_A, first.0),
+        (form::UP_A, first.1),
+        (form::SCENE_SCALE, super::SCENE_SCALE_VALUE),
+        (form::FRONT_B, second.0),
+        (form::UP_B, second.1),
+    ] {
+        for (slot, value) in values.iter().enumerate() {
+            out[at + 8 * slot..at + 8 * slot + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    out
+}
+
+#[test]
+fn the_form_of_type_version_zero_reads_only_with_two_equal_stored_pairs() {
+    use crate::layout::asset_settings_v0 as form;
+    for (pair, axis) in [(Y_UP_PAIR, UpAxis::Y), (Z_UP_PAIR, UpAxis::Z)] {
+        let record = first_form_record(pair, pair);
+        assert_eq!(read_stream(&record), Some(UpAxisRead::Stated(axis)));
+        for damaged in [form::ZERO_B, form::UNIT_SYSTEM, form::SCENE_SCALE] {
+            let mut record = record.clone();
+            record[damaged] ^= 0x40;
+            assert_eq!(
+                read_stream(&record),
+                Some(UpAxisRead::RecordUnreadable),
+                "byte {damaged}"
+            );
+        }
+    }
+    let differing = first_form_record(Y_UP_PAIR, Z_UP_PAIR);
+    assert_eq!(read_stream(&differing), Some(UpAxisRead::RecordUnreadable));
+}
+
 #[test]
 fn one_recognised_pair_supplies_the_axis_and_charges_an_assumption() {
     let zero = ([0.0; 3], [0.0; 3]);

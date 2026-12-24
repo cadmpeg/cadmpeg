@@ -15,7 +15,9 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
 use super::body::{output, Source, MM_PER_CM};
+use crate::design::extrude_travel::profile_and_bodies_read;
 use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{
     DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape, DesignSweepOrientation,
     DesignSweepOrientationKind, DesignSweepProfileScaling,
@@ -45,6 +47,22 @@ fn paths(source: &mut Source<'_>) -> [Option<OrderedSelection>; 2] {
         operand(0, "the path", source),
         operand(1, "the guide rail", source),
     ]
+}
+
+/// Whether the one path group of a sweep is its guide rail: a group that does
+/// not close comes before it, and the profile and the target bodies are read.
+fn rail_alone(operation: DesignExtrudeOperation, source: &Source<'_>) -> bool {
+    let groups = source.read.groups(source.scope);
+    let mut paths = groups
+        .iter()
+        .filter(|group| group.role() == DesignOperandRole::ROLE_0X5);
+    let (Some(path), None) = (paths.next(), paths.next()) else {
+        return false;
+    };
+    source
+        .scope
+        .unclosed_group_precedes(path.scope_reference_ordinal)
+        && profile_and_bodies_read(operation, groups.iter().copied())
 }
 
 /// The pair of fractions that the lanes `along` and `against` hold.
@@ -83,7 +101,10 @@ pub(super) fn sweep(
         _ => return None,
     };
     let body = source.stored_form(construction.operation, construction.solid_flag);
-    let [path, rail] = paths(source);
+    let [path, rail] = match paths(source) {
+        [Some(rail), None] if rail_alone(construction.operation, source) => [None, Some(rail)],
+        read => read,
+    };
     let guide = source.group(DesignOperandRole::FACES);
     // A guide surface form holds the profile selection beside the sketch
     // record that carries it.

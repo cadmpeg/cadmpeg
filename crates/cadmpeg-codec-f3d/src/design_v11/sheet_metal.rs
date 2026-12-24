@@ -176,6 +176,7 @@ fn rule_bend_radius(settings: &DesignSheetMetalSettings) -> Option<NonNegativeLe
 fn sheet_metal(kind: SheetMetalKind, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options,
         source_settings: NativeOptions::new(),
     }))
@@ -886,6 +887,7 @@ pub(super) fn edge_flange(
             rule,
             height_datum,
             position,
+            corner: None,
             outline: None,
         }),
         native_options,
@@ -1631,6 +1633,7 @@ pub(super) fn convert(
             keep_solid: None,
             rule: made.map(|(_, rule)| rule),
         }),
+        allowance: None,
         native_options: NativeOptions::new(),
         source_settings,
     }))

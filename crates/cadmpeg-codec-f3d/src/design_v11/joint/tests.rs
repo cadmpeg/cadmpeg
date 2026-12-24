@@ -94,13 +94,6 @@ const TURNED: [[f64; 4]; 3] = [
     [0.0, -1.0, 0.0, 3.0],
 ];
 
-/// [`STORED`] turned so that its x axis is its z axis: axes (y, z, x).
-const TURNED_X: [[f64; 4]; 3] = [
-    [0.0, 0.0, 1.0, 1.0],
-    [1.0, 0.0, 0.0, 2.0],
-    [0.0, 1.0, 0.0, 3.0],
-];
-
 fn connector(operand: Operand, rows: [[f64; 4]; 3]) -> Connector {
     Connector {
         operand,
@@ -108,6 +101,13 @@ fn connector(operand: Operand, rows: [[f64; 4]; 3]) -> Connector {
         member_root: None,
         origin: None,
     }
+}
+
+fn revolute() -> JointForm {
+    JointForm::Motion(ScopeMotion {
+        kind: JointMotion::Revolute { axis: FrameAxis::Z },
+        ..ScopeMotion::RIGID
+    })
 }
 
 fn joint(name: &str, ordinal: u32, form: JointForm, connectors: [Connector; 2]) -> ScopeJoint {
@@ -263,7 +263,7 @@ fn restate_keyed(
         Places::new(
             &model.definitions,
             &model.occurrences,
-            OperandKeys::new(carriers, &[], &[]),
+            &OperandKeys::new(carriers, &[], &[]),
         ),
     );
     let owned = features
@@ -349,15 +349,19 @@ fn a_revolute_about_y_states_the_stored_frames_and_its_limits_and_rest() {
     let mut joint = joint(
         "hinge",
         40,
-        JointForm::Revolute { angle: finite(0.3) },
+        JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Revolute { axis: FrameAxis::Y },
+            angle: finite(0.3),
+            ..ScopeMotion::RIGID
+        }),
         [
             connector(
                 Operand::occurrence(occurrence("a"), "a-origin".to_owned(), Vec::new()),
-                TURNED,
+                STORED,
             ),
             connector(
                 Operand::occurrence(occurrence("c"), "c-origin".to_owned(), Vec::new()),
-                TURNED,
+                STORED,
             ),
         ],
     );
@@ -431,17 +435,19 @@ fn a_slider_along_x_states_the_stored_frames_and_its_limits() {
     let joint = joint(
         "slide",
         60,
-        JointForm::Slider {
+        JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Slider { axis: FrameAxis::X },
             offset: [finite(0.0), finite(0.0), finite(4.0)],
-        },
+            ..ScopeMotion::RIGID
+        }),
         [
             connector(
                 Operand::occurrence(occurrence("a"), "a-origin".to_owned(), Vec::new()),
-                TURNED_X,
+                STORED,
             ),
             connector(
                 Operand::occurrence(occurrence("c"), "c-origin".to_owned(), Vec::new()),
-                TURNED_X,
+                STORED,
             ),
         ],
     );
@@ -495,9 +501,11 @@ fn a_slider_on_a_joint_origin_keeps_a_disabled_rest_as_a_source_setting() {
     let joint = joint(
         "slide",
         50,
-        JointForm::Slider {
+        JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Slider { axis: FrameAxis::Z },
             offset: [finite(1.0), finite(0.0), finite(0.0)],
-        },
+            ..ScopeMotion::RIGID
+        }),
         [
             connector(
                 Operand::root("f3d:model:feature#origin".to_owned(), Vec::new()),
@@ -568,14 +576,14 @@ fn a_slider_on_a_joint_origin_keeps_a_disabled_rest_as_a_source_setting() {
 
 #[test]
 fn other_freedom_codes_state_a_native_motion_with_native_lanes() {
+    let motion = motion(60, &[6, 7], Some(lanes((1, 1), -1.0, 1.0, None)));
     let joint = joint(
         "pin",
         60,
-        JointForm::Fixed {
-            angle: finite(0.0),
-            offset: [finite(0.0); 3],
-            limits: None,
-        },
+        JointForm::Motion(ScopeMotion {
+            kind: motion.kind(),
+            ..ScopeMotion::RIGID
+        }),
         [
             connector(
                 Operand::occurrence(occurrence("a"), "a-origin".to_owned(), Vec::new()),
@@ -587,7 +595,6 @@ fn other_freedom_codes_state_a_native_motion_with_native_lanes() {
             ),
         ],
     );
-    let motion = motion(60, &[6, 7], Some(lanes((1, 1), -1.0, 1.0, None)));
     let mut features = [unresolved("pin", &joint)];
     let losses = restate(
         &mut features,
@@ -626,11 +633,7 @@ fn a_joint_with_no_motion_record_is_rigid() {
     let joint = joint(
         "weld",
         70,
-        JointForm::Fixed {
-            angle: finite(0.0),
-            offset: [finite(0.0); 3],
-            limits: None,
-        },
+        fixed(),
         [
             connector(
                 Operand::occurrence(occurrence("a"), "a-origin".to_owned(), Vec::new()),
@@ -652,11 +655,7 @@ fn a_joint_with_no_motion_record_is_rigid() {
 }
 
 fn fixed() -> JointForm {
-    JointForm::Fixed {
-        angle: finite(0.0),
-        offset: [finite(0.0); 3],
-        limits: None,
-    }
+    JointForm::Motion(ScopeMotion::RIGID)
 }
 
 fn on(name: &str) -> Operand {
@@ -1023,7 +1022,7 @@ fn a_motion_link_couples_the_features_of_its_two_revolute_joints() {
         joint(
             name,
             ordinal,
-            JointForm::Revolute { angle: finite(0.0) },
+            revolute(),
             [connector(on("a"), STORED), connector(on("b"), STORED)],
         )
     };
@@ -1083,13 +1082,14 @@ fn a_motion_link_of_a_revolute_joint_and_a_slider_couples_their_features() {
             [connector(on("a"), STORED), connector(on("b"), STORED)],
         )
     };
-    let pinion = member("pinion", 90, JointForm::Revolute { angle: finite(0.0) });
+    let pinion = member("pinion", 90, revolute());
     let rack = member(
         "rack",
         92,
-        JointForm::Slider {
-            offset: [finite(0.0); 3],
-        },
+        JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Slider { axis: FrameAxis::Z },
+            ..ScopeMotion::RIGID
+        }),
     );
     let link = member(
         "link",
@@ -1136,7 +1136,7 @@ fn a_coupling_of_a_joint_with_no_design_feature_stays_unresolved() {
         joint(
             name,
             ordinal,
-            JointForm::Revolute { angle: finite(0.0) },
+            revolute(),
             [connector(on("a"), STORED), connector(on("b"), STORED)],
         )
     };
@@ -1383,7 +1383,7 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
             Places::new(
                 &model.definitions,
                 &model.occurrences,
-                OperandKeys::new(&[], &[], &[]),
+                &OperandKeys::new(&[], &[], &[]),
             ),
         );
         let mut losses = Vec::new();
@@ -1638,7 +1638,7 @@ fn an_unbound_joint_feature_is_reported_by_the_joint_projector() {
     let source = joint(
         "missing",
         90,
-        JointForm::Revolute { angle: finite(0.0) },
+        revolute(),
         [connector(on("a"), STORED), connector(on("b"), STORED)],
     );
     let mut features = [unresolved("missing", &source)];

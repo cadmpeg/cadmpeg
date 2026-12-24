@@ -11,7 +11,9 @@ mod shown;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, RadiusSide, SheetMetal, SheetMetalKind};
+use cadmpeg_ir::design::ops::sheet_metal::{
+    BendAllowance, BendSpec, RadiusSide, SheetMetal, SheetMetalKind,
+};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
 use cadmpeg_ir::math::portable::Portable;
@@ -25,8 +27,7 @@ use crate::design::v11::sketches::StoredSketch;
 use self::shown::{Fold, Sheet, Wall, WallPlace};
 use super::{
     pick, picked, Anchor, Angle, FeatureOperation, FrameValue, FreecadLossCode, Length, Limit,
-    LossNote, Members, NativeOption, PickTarget, Picks, Selection, Span, Stating, SymmetricMeasure,
-    Transform,
+    LossNote, Members, PickTarget, Picks, Selection, Span, Stating, SymmetricMeasure, Transform,
 };
 
 /// The distance in millimetres below which two ends of profile curves are one
@@ -120,24 +121,16 @@ fn contour_flange(
     let shown = result.wall(&wall)?;
     let thickness = stating.dimension("Thickness", read.thickness, read.thickness.get());
     let amount = stating.dimension("Length", Length::from(read.length), read.length.get());
-    let one_side = |start, end| Span::Between {
-        start: Box::new(start),
-        end: Box::new(end),
-    };
     let kind = SheetMetalKind::ContourFlange {
         profile: picked(PickTarget::Sketch(read.profile.clone()), &stating.anchor),
         edges: None,
         width: None,
         extent: Some(if read.mid_plane {
-            Span::Symmetric {
-                amount: Some(amount),
-                measure: Some(SymmetricMeasure::Total),
-                limit: None,
-            }
+            Span::symmetric(amount, SymmetricMeasure::Total)
         } else if read.reverse {
-            one_side(Limit::Amount(amount), Limit::AtOrigin)
+            Span::one_side(Limit::Amount(amount)).turned()
         } else {
-            one_side(Limit::AtOrigin, Limit::Amount(amount))
+            Span::one_side(Limit::Amount(amount))
         }),
         thickness: Some(match shown.place {
             WallPlace::Left => Thickness::OneSide {
@@ -162,7 +155,7 @@ fn contour_flange(
         vertex_bends: Vec::new(),
         rule: None,
     };
-    let operation = sheet_metal(kind, BTreeMap::new());
+    let operation = sheet_metal(kind, None);
     Ok((operation, shown.radius_side.is_some()))
 }
 
@@ -206,24 +199,19 @@ fn bend(read: &ReadFold, stating: &Stating<'_>) -> Result<FeatureOperation, &'st
         line_face: Some(shown.line_face),
         fixed_side: Some(shown.fixed_side),
     };
-    let factor = NativeOption::Real(stating.dimension(
+    let allowance = BendAllowance::KFactor(stating.dimension(
         NEUTRAL_FACTOR,
         read.neutral_factor,
         read.neutral_factor.get(),
     ));
-    Ok(sheet_metal(
-        kind,
-        BTreeMap::from([(cadmpeg_ir::codec_name!("fcstd:kfactor"), factor)]),
-    ))
+    Ok(sheet_metal(kind, Some(allowance)))
 }
 
-fn sheet_metal(
-    kind: SheetMetalKind,
-    native_options: cadmpeg_ir::design::options::NativeOptions,
-) -> FeatureOperation {
+fn sheet_metal(kind: SheetMetalKind, allowance: Option<BendAllowance>) -> FeatureOperation {
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
-        native_options,
+        allowance,
+        native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }))
 }
