@@ -83,7 +83,7 @@ fn operation(
     }
     let mut reliefs = scope.reference_members().values().filter(|record| {
         types
-            .get(&u64::from(**record))
+            .get(u64::from(**record))
             .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(CORNER_GUID))
     });
     let relief = match (reliefs.next(), reliefs.next()) {
