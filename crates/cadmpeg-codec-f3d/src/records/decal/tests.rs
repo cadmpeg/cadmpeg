@@ -167,7 +167,7 @@ fn decal_image_wire_refuses_an_asset_frame_of_another_layout() {
 #[test]
 fn decal_image_wire_admits_a_placement_frame_before_the_asset_record() {
     let placement = cadmpeg_core::json!({
-        "byte_offset": 40, "class_tag": "267", "vertex_count": 3, "ordinal": 1,
+        "byte_offset": 40, "class_tag": "267", "type_version": 7, "vertex_count": 3, "ordinal": 1,
         "u_axis": [0.5, 0.0, 0.0], "v_axis": [0.0, -0.5, 0.0], "flag_bytes": "010000",
         "scalar_separator": 1, "reference_separator": 1, "normal_gap": 4,
         "normal": [0.0, 0.0, -1.0], "origin": [1.0, 2.0, 0.0], "image_name": "mark",
@@ -206,9 +206,18 @@ fn decal_image_wire_admits_a_placement_frame_before_the_asset_record() {
             "{separator}"
         );
     }
-    let mut null = value;
-    null["placement"] = serde_json::Value::Null;
-    assert!(json::from_value::<crate::records::decal::DesignDecalImage>(null).is_err());
+    let mut omitted = value.clone();
+    let fields = omitted["placement"].as_object_mut().unwrap();
+    fields.remove("scalar_separator");
+    fields.remove("type_version");
+    let read = json::from_value::<crate::records::decal::DesignDecalImage>(omitted).unwrap();
+    let read = read.placement.unwrap();
+    assert_eq!((read.scalar_separator, read.type_version), (1, None));
+    for (pointer, field) in [("", "placement"), ("/placement", "type_version")] {
+        let mut null = value.clone();
+        null.pointer_mut(pointer).unwrap()[field] = serde_json::Value::Null;
+        assert!(json::from_value::<crate::records::decal::DesignDecalImage>(null).is_err());
+    }
 }
 
 #[test]

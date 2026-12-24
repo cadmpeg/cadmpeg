@@ -18,6 +18,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Fraction, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use crate::design::features::{composed_name_loss, stored_name};
@@ -189,6 +190,8 @@ pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
     });
     if placement.is_none() {
         source.unstated("the placement");
+    } else if image.placement_layout_is_assumed() {
+        source.mark("value.placement", Exactness::Inferred);
     }
     Some(FeatureOperation::Decal(Box::new(Decal {
         image: image.id.clone(),
@@ -211,7 +214,7 @@ fn place(
     if layout_is_assumed {
         source.assume(
             F3dLossCode::DecalPlacementLayoutAssumed,
-            "the frame is read in the first known layout that closes the placement record (DR-484)",
+            "the record does not state type version 7 with its stored layout, and the frame is read in the first known layout that closes the record (DR-484)",
         );
     }
     if !stored.normal_is_parallel_to_axes() {

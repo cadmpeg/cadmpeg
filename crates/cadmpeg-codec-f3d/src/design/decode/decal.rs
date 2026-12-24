@@ -6,6 +6,7 @@ use crate::bytes::lp_utf16_bounded;
 use crate::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::decode::image::{embedded_image_asset, image_media_type};
+use crate::design::decode::meta::stream_types_by_class_tag;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::metastream::next_indexed_record_offset;
@@ -22,14 +23,17 @@ use crate::records::{
         DesignDecalAsset, DesignDecalImage, DesignDecalPlacement, DesignDecalPrefix,
         DesignDecalScopeLayout, PLACEMENT_LAYOUTS,
     },
+    entity_header::SegmentType,
     feature::scope::DesignParameterScope,
 };
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::native::native_record_id;
+use std::collections::HashMap;
 
-const TYPED_ASSET_REFERENCE_TYPE: &str = "9A9B75AF-D286-4548-9301-28910E24EA20";
+/// The type of the Decal placement record.
+const PLACEMENT_TYPE: &str = "9A9B75AF-D286-4548-9301-28910E24EA20";
 const TYPED_TARGET_GROUP_REFERENCE_TYPE: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 const TYPED_ASSET_ENTITY_TYPE: &str = "878C70A7-15B8-4B0B-B1B7-C2A7A23CC45C";
 const TYPED_PLACEMENT_LEADING_TYPE: &str = "13412988-776E-4CBC-B8D9-C9F1A0061939";
@@ -41,12 +45,13 @@ const TYPED_PLACEMENT_LAST_TYPE: &str = "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06573";
 pub(crate) fn decode_decal_images(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
+    types: &[SegmentType],
 ) -> Result<Vec<DesignDecalImage>, CodecError> {
     super::image::decode_scoped_images(
         scan,
         scopes,
         &crate::records::feature::scope::DesignFeatureKind::Decal,
-        parse_decal_image,
+        |bytes, stream, scope| parse_decal_image(bytes, stream, scope, types),
         |image| image.id.as_str(),
     )
 }
@@ -118,11 +123,31 @@ fn parse_decal_image(
     bytes: &[u8],
     stream: &str,
     scope: &DesignParameterScope,
+    types: &[SegmentType],
 ) -> Result<Option<DesignDecalImage>, CodecError> {
     let Ok(scope_at) = usize::try_from(scope.byte_offset()) else {
         return Ok(None);
     };
-    parse_decal_image_frame(bytes, stream, scope.record_index, scope_at)
+    let mut image = parse_decal_image_frame(bytes, stream, scope.record_index, scope_at)?;
+    if let Some(placement) = image.as_mut().and_then(|image| image.placement.as_mut()) {
+        placement.type_version = placement_type_version(
+            &placement.class_tag,
+            &stream_types_by_class_tag(types, stream),
+        );
+    }
+    Ok(image)
+}
+
+/// The version of the placement-record type that `class_tag` names.
+fn placement_type_version(
+    class_tag: &str,
+    class_types: &HashMap<u32, &SegmentType>,
+) -> Option<u32> {
+    let row = class_types.get(&class_tag.parse().ok()?)?;
+    row.type_guid
+        .as_str()
+        .eq_ignore_ascii_case(PLACEMENT_TYPE)
+        .then_some(row.version)
 }
 
 fn decal_reference(bytes: &[u8], at: usize, typed: bool, type_guid: &str) -> Option<u32> {
@@ -188,7 +213,7 @@ fn parse_decal_scope_prefix(
             bytes,
             scope_at + layout.asset_reference(),
             layout.typed(),
-            TYPED_ASSET_REFERENCE_TYPE,
+            PLACEMENT_TYPE,
         )?,
         scope_code: *bytes.get(scope_at + layout.scope_code())?,
         target_group_record_index: decal_reference(
@@ -421,6 +446,7 @@ fn parse_decal_placement_record(
             let mut placement = DesignDecalPlacement {
                 byte_offset,
                 class_tag: class_tag.to_owned(),
+                type_version: None,
                 vertex_count,
                 ordinal,
                 u_axis,
@@ -509,7 +535,8 @@ fn parse_decal_asset_record(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::parse_decal_image_frame;
-    use crate::records::decal::{DesignDecalImage, DesignDecalScopeLayout};
+    use crate::records::decal::{DesignDecalImage, DesignDecalScopeLayout, PLACEMENT_LAYOUTS};
+    use crate::records::entity_header::SegmentType;
     use crate::records::feature::scope::DesignParameterScope;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::assets::{Asset, AssetContent};
@@ -661,32 +688,54 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn decal_placement_record_states_the_frame_for_every_scope_code() {
-        for (scope_layout, layout, assumed) in [
-            (DesignDecalScopeLayout::Compact, [1, 1, 4], false),
-            (DesignDecalScopeLayout::Compact, [0, 1, 4], true),
-            (DesignDecalScopeLayout::Compact, [0, 0, 4], true),
-            (DesignDecalScopeLayout::Compact, [1, 0, 4], true),
-            (DesignDecalScopeLayout::Compact, [1, 1, 5], true),
-            (DesignDecalScopeLayout::Compact, [1, 0, 5], true),
-            (DesignDecalScopeLayout::TypedCompact, [0, 0, 4], true),
-            (DesignDecalScopeLayout::TypedCompact, [0, 1, 4], true),
-            (DesignDecalScopeLayout::TypedExtended, [0, 1, 4], true),
-            (DesignDecalScopeLayout::TypedCompact, [1, 1, 4], true),
-            (DesignDecalScopeLayout::TypedCompact, [1, 1, 5], true),
+    fn the_type_table_gives_the_version_of_the_placement_record() {
+        const PLACEMENT: &str = "9a9b75af-d286-4548-9301-28910e24ea20";
+        const OTHER: &str = "13412988-776E-4CBC-B8D9-C9F1A0061939";
+        for (guid, version, read) in [
+            (PLACEMENT, 7, Some(7)),
+            (PLACEMENT, 5, Some(5)),
+            (OTHER, 7, None),
         ] {
+            let row = SegmentType::try_new(
+                "f3d:Design/MetaStream.dat:design-type#0".to_owned(),
+                crate::design::test_support::design_type(guid, None, version, "Fusion", vec![50]),
+            )
+            .unwrap();
+            let types = std::collections::HashMap::from([(267, &row)]);
+            assert_eq!(super::placement_type_version("267", &types), read);
+            assert_eq!(super::placement_type_version("268", &types), None);
+        }
+    }
+
+    #[test]
+    fn only_type_version_seven_states_the_placement_layout() {
+        let record = placement_record(false, 0, [1, 1, 4]);
+        let mut image = placed_image(0x01, &record).expect("Decal image");
+        for version in [None, Some(5), Some(6), Some(7), Some(8)] {
+            image.placement.as_mut().unwrap().type_version = version;
+            assert_eq!(image.placement_layout_is_assumed(), version != Some(7));
+        }
+    }
+
+    #[test]
+    fn decal_placement_record_states_the_frame_for_every_scope_code() {
+        for (scope_layout, layout) in DesignDecalScopeLayout::ALL
+            .into_iter()
+            .flat_map(|scope| PLACEMENT_LAYOUTS.map(|layout| (scope, layout)))
+        {
             for mirror in [0, 1, 2] {
                 for scope_code in [0x00, 0x01, 0x60, 0xE2] {
-                    let image = placed_image_in(
+                    let mut image = placed_image_in(
                         scope_layout,
                         scope_code,
                         &placement_record(scope_layout.typed(), mirror, layout),
                     )
                     .expect("Decal image with a placement record");
                     assert_eq!(image.scope_code, scope_code);
+                    image.placement.as_mut().unwrap().type_version = Some(7);
                     assert_eq!(
                         image.placement_layout_is_assumed(),
-                        assumed,
+                        scope_layout.typed() || layout != [1, 1, 4],
                         "{scope_layout:?} {layout:?}"
                     );
                     let placement = image.placement.expect("placement frame");

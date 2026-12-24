@@ -984,7 +984,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The image-asset record index also names a Decal placement record"
 size = 76
-note = "Fixed prefix through the vertex count of a record with typed references. The counted f32 pairs start at byte 76."
+note = "Assumed prefix through the vertex count of a record with typed references (DR-484). The counted f32 pairs start at byte 76."
 
 [[record.field]]
 name = "indexed_header"

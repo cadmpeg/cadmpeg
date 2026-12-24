@@ -7,6 +7,10 @@ use super::{identity::Located, references::DesignClassTag};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_placement, DesignDecalPlacement, "placement");
+cadmpeg_core::named_optional_field!(deserialize_type_version, u32, "type_version");
+
+/// Type version of the placement record whose layout the specification states.
+const STATED_PLACEMENT_VERSION: u32 = 7;
 
 /// Largest deviation of the squared placement normal length from one.
 pub(crate) const PLACEMENT_UNIT_NORMAL_TOLERANCE: f64 = 1.0e-9;
@@ -33,6 +37,14 @@ pub(crate) struct DesignDecalPlacement {
     pub(crate) byte_offset: u64,
     /// Dynamic class tag of the placement record.
     pub(crate) class_tag: String,
+    /// Version of the placement-record type that the type table registers for
+    /// the class tag.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_type_version"
+    )]
+    pub(crate) type_version: Option<u32>,
     /// Count of the (u, v) pairs, one for each display-mesh vertex of the target body.
     pub(crate) vertex_count: u32,
     /// Decal ordinal.
@@ -44,6 +56,7 @@ pub(crate) struct DesignDecalPlacement {
     /// The three bytes that follow `V`.
     pub(crate) flag_bytes: cadmpeg_ir::native::bytes::NativeBytes<[u8; 3]>,
     /// Count of the zero bytes before the f32 value.
+    #[serde(default = "stated_scalar_separator")]
     pub(crate) scalar_separator: u8,
     /// Count of the zero bytes between the two trailing references.
     pub(crate) reference_separator: u8,
@@ -61,6 +74,10 @@ pub(crate) struct DesignDecalPlacement {
     /// so that the normal points out of the target faces.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) outward_normal: bool,
+}
+
+fn stated_scalar_separator() -> u8 {
+    PLACEMENT_LAYOUTS[0][0]
 }
 
 impl DesignDecalPlacement {
@@ -122,9 +139,12 @@ impl DesignDecalPlacement {
         ]
     }
 
-    /// Whether the specification states this layout with references of this form.
+    /// Whether the specification states this layout for this type version with
+    /// references of this form.
     fn has_stated_layout(&self, typed: bool) -> bool {
-        !typed && self.layout() == [1, 1, 4]
+        self.type_version == Some(STATED_PLACEMENT_VERSION)
+            && !typed
+            && self.layout() == PLACEMENT_LAYOUTS[0]
     }
 
     /// Admit a frame that precedes the image-asset record at `asset_byte_offset`.
