@@ -1689,22 +1689,49 @@ length is the radius. The point of the arc at angle `t` is the center plus the
 start vector turned by `t` radians about the axis in the right-handed sense.
 The arc starts at the start angle and ends at the end angle.
 
-Before the first geometry record, an edge proxy can store one edge moniker
-record for each selected edge, in the same order as its geometry records. An
-edge moniker record starts with `02 93 42 02`, a `u32`, `0xFFFFFFFF`, `0x02`,
-and a nonzero `u32` GUID count `g`, followed by `g` 16-byte binary GUIDs
-(`u32` little-endian, `u16` little-endian, `u16` little-endian, and eight bytes
-in stored order). Two adjacent-face lists follow; each is a nonzero `u32` pair
-count `m` followed by `m` pairs of `(u32 guid_index, u32 face_index)` with
-`guid_index < g`. Each GUID resolves through the body's
-`MONIKER/GUID_TABLE_ATTRIB` attribute in the Parasolid partition, and each
+Before the first geometry record, a proxy header starts right after its PSM
+object frame (`51 51`, form, object identifier, flags, an extra `u32` when
+bit 31 of the flags word is set, and payload length) with `0xC8`, followed by
+a `0x93`-tagged moniker tree and a 30-byte footer (`0xFF`, 16-byte GUID,
+`u32` `1`, `u32` stored geometry record count, `u32` `0` or `1`, and `0x02`).
+The `0x93` tree holds these node forms:
+
+| Prefix | Form |
+| --- | --- |
+| `01 93 00 00` | `u32` count followed by that many child nodes |
+| `07 93 20 00` | `u32` name length, name bytes, two flag bytes, and a child node |
+| `08 93 20 00` | one or more consecutive `01 93 00 00` list nodes |
+| `0E 93 20 00` | `u32` `1`, `u32` name length, name bytes, `u8` `0`, 16-byte GUID, `u32` `1`, two flag bytes, and a child node |
+| `02 93 42 02` | edge moniker: `u32`, `0xFFFFFFFF`, `0x02`, nonzero `u32` GUID count `g`, `g` 16-byte mixed-endian binary GUIDs (`u32` little-endian, `u16` little-endian, `u16` little-endian, eight bytes in stored order), and two nonzero `(u32 guid_index, u32 face_index)` pair lists with `guid_index < g` |
+| `02 93 43 02` | three-list edge moniker: the same header and GUID array followed by three pair lists |
+| `02 93 46 02` | compound edge moniker: the same header and GUID array, two pair lists, two `u32` counts `k1` and `k2`, and `k1 + k2` pair lists |
+| `01 93 42 02` | face moniker: the same header and GUID array followed by one nonzero pair list |
+| `01 93 46 02` | compound face moniker: the same header and GUID array, one pair list, `u32` `k`, and `k` pair lists |
+| `04 93 49 02` / `04 93 41 06` | other moniker: two `u32` words, `0x02`, nonzero `u32` `g`, `g` 16-byte GUIDs, and one pair list |
+
+Each GUID resolves through the owning body's `MONIKER/GUID_TABLE_ATTRIB`
+attribute in the Parasolid partition or transmit stream (§12.1), and each
 `(guid_index, face_index)` pair matches the `MONIKER/MONIKER_DATA_ATTRIB`
-attributes on the adjacent faces. When every moniker record in the header uses
-tag `0x42`, the moniker count equals the number of geometry records, and that
-number equals the stored geometry record count, the decoder keeps each record's
-bytes in the pick's native name. Moniker records that use another tag (such as
-`0x43` or `0x46`), or whose count differs from the geometry record count, leave
-the native name unset.
+attributes on surviving faces. When the header frames sequentially to the
+30-byte footer, every leaf record is `0x02 93 42 02`, the leaf count equals
+both the geometry record count and the stored count, and the footer count
+matches that count, the decoder keeps each record's bytes in the pick's
+native name. When a round or chamfer edge pick resolves both adjacent faces through
+`SolidEdge/MNKR_ATTR_CID` to distinct structured face names from features
+strictly before the selecting feature, the pick uses `TopoName::Bounded` over
+those two face names and keeps its native moniker bytes; when either face
+name lacks uniqueness (more than one matching face or more than one surviving
+edge between the pair), the decoder also charges
+`feature.pick-name-ambiguous`. When both sides resolve to the same
+undifferentiated feature name, the pick stays native with its moniker bytes
+and charges `feature.pick-name-ambiguous`. When only one side or neither side
+survives, the pick stays native with its moniker bytes and charges
+`feature.pick-face-missing`. Similarly, face selections and extent
+end-face picks preserve `0x01 93 42 02` bytes when the header frames cleanly
+and resolve surviving earlier faces to their structured names. Moniker records
+with another tag (`0x43`, `0x46`, or `0x04`) or a mismatched count leave the
+native name unset (for edges) or fall back to the proxy object identifier and
+record index (for faces).
 
 The end point of a straight edge is the start point plus the length times the
 direction. The unit normal of a planar face points out of the material.
@@ -2939,6 +2966,37 @@ a closed construction body to a design body changes the role number from 96 to
 The `fields` list of the attribute holds one REAL_VALUES node of two values.
 The first value is a whole number, the body identifier. The second value is
 the entry ordinal of §12.2.
+
+In primary Parasolid partitions and transmit streams, these attributes record
+persistent topology names and producing features:
+
+- `MONIKER/GUID_TABLE_ATTRIB` on a `BODY` stores three fields: a `CHAR_VALUES`
+  ASCII GUID string (with optional braces and trailing NUL bytes), a
+  `CHAR_VALUES` tag equal to `SE`, and a single-element `INT_VALUES`
+  `guid_index`.
+- `MONIKER/MONIKER_DATA_ATTRIB` on a `FACE`, `EDGE`, or `VERTEX` stores three
+  fields: a single-element `INT_VALUES` `guid_index` into the owning body's
+  GUID table, a single-element `INT_VALUES` entity index, and a null third
+  field. A merged face can carry several attributes.
+- `SolidEdge/MNKR_ATTR_CID` on a `FACE` stores a single-element `INT_VALUES`
+  PSM object identifier of a producing feature, a `CLSID_JMPart` member of a
+  `CLSID_JMGroup`, or a `CLSID_JFaceSet` object owned by `CLSID_JFaceSetOwner`.
+  A merged face carries one attribute per contributing identifier.
+- `SDL/TYSA_BLEND_ID` on a `PLANE`, `CONE`, or `B_SURFACE` surface node stores
+  a six-character `CHAR_VALUES` marker (such as `BAOAAB`, `BAAAAB`, `EAAAAB`,
+  `BAMAAB`, `EAOAAB`, `GAOAAB`, `HAOAAB`, `IAAAAB`, or `IAOAIB`) and a
+  `REAL_VALUES` array of blend or chamfer parameters. It does not store a
+  feature object identifier.
+
+The decoder records resolved `guid:index` native names in `Design.names` for
+surviving faces, edges, and vertices. For non-embedded documents, when every
+`SolidEdge/MNKR_ATTR_CID` value on a surviving face names a feature in the
+ordered timeline before the rollback position, the decoder emits
+`TopoName::Blend` (with empty `between`) for fillet and chamfer features,
+`TopoName::Generated` (with `NameKind::Face` and no role) for other features,
+and `TopoName::Merged` (with no merger feature) when the face carries more
+than one distinct producer. Surviving faces that carry no resolved producer
+charge one `face.producer-unlinked` summary note per document.
 
 The feature that creates a construction body is an object of class
 `CLSID_JMConstruction`. The object stays in the document when the body is
