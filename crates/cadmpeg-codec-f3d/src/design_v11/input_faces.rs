@@ -320,7 +320,7 @@ impl<'a> FaceStates<'a> {
             }
         }
 
-        for delta in chain.deltas {
+        for delta in chain.deltas() {
             for removed in &delta.removed {
                 let id = removed.id();
                 bodies.remove(id);

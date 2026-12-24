@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{helix_nurbs, helix_surface_nurbs};
+use super::{helix_nurbs, helix_surface_nurbs, HelixNurbsError};
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::decode::{nurbs_curve_point_at, nurbs_surface_point};
 use crate::geometry::helix::{
@@ -106,7 +106,9 @@ fn max_deviation(helix: &Helix, spline: &NurbsCurve) -> f64 {
 #[test]
 fn the_spline_stays_within_the_tolerance_over_the_whole_thread() {
     let helix = thread();
-    let spline = helix_nurbs(&helix.construction(), tolerance(1.0e-6)).expect("fitted thread");
+    let spline = helix_nurbs(&helix.construction(), tolerance(1.0e-6))
+        .expect("fitted thread")
+        .curve;
 
     assert_eq!(spline.degree(), 3);
     assert!(max_deviation(&helix, &spline) <= 1.0e-6);
@@ -115,7 +117,9 @@ fn the_spline_stays_within_the_tolerance_over_the_whole_thread() {
 #[test]
 fn the_spline_stays_within_the_tolerance_on_a_conical_helix() {
     let helix = cone();
-    let spline = helix_nurbs(&helix.construction(), tolerance(1.0e-4)).expect("fitted cone");
+    let spline = helix_nurbs(&helix.construction(), tolerance(1.0e-4))
+        .expect("fitted cone")
+        .curve;
 
     assert!(max_deviation(&helix, &spline) <= 1.0e-4);
 }
@@ -123,7 +127,9 @@ fn the_spline_stays_within_the_tolerance_on_a_conical_helix() {
 #[test]
 fn the_spline_domain_and_ends_are_the_helix_angle_range_and_ends() {
     let helix = thread();
-    let spline = helix_nurbs(&helix.construction(), tolerance(1.0e-3)).expect("fitted thread");
+    let spline = helix_nurbs(&helix.construction(), tolerance(1.0e-3))
+        .expect("fitted thread")
+        .curve;
     let knots = spline.knots().as_slice().to_vec();
     let poles = spline.control_points();
     let [start, end] = helix.angle_range;
@@ -137,10 +143,54 @@ fn the_spline_domain_and_ends_are_the_helix_angle_range_and_ends() {
 #[test]
 fn a_tighter_tolerance_takes_more_segments() {
     let helix = thread();
-    let coarse = helix_nurbs(&helix.construction(), tolerance(1.0e-2)).expect("coarse fit");
-    let fine = helix_nurbs(&helix.construction(), tolerance(1.0e-6)).expect("fine fit");
+    let coarse = helix_nurbs(&helix.construction(), tolerance(1.0e-2))
+        .expect("coarse fit")
+        .curve;
+    let fine = helix_nurbs(&helix.construction(), tolerance(1.0e-6))
+        .expect("fine fit")
+        .curve;
 
     assert!(fine.control_points().len() > coarse.control_points().len());
+}
+
+/// The stated error bounds the deviation, and a frame that is not circular or a
+/// radius that grows along the path does not loosen it to a useless value.
+#[test]
+fn the_stated_error_bounds_the_deviation_closely() {
+    // Axes of one length that are not perpendicular give an elliptical path.
+    let mut oblique = thread();
+    oblique.minor = Vector3::new(6.0, -8.0, 0.0);
+    for helix in [thread(), cone(), oblique] {
+        let fit = helix_nurbs(&helix.construction(), tolerance(1.0e-4)).expect("fitted helix");
+        let deviation = max_deviation(&helix, &fit.curve);
+        assert!(fit.error.get() <= 1.0e-4 * (1.0 + 1.0e-12));
+        assert!(deviation <= fit.error.get());
+        assert!(deviation >= fit.error.get() / 4.0, "deviation={deviation}");
+    }
+}
+
+/// A chord approximation of the same thread needs more than 4096 chords.
+#[test]
+fn a_thread_of_many_turns_takes_few_segments_per_turn() {
+    let mut helix = thread();
+    helix.angle_range = [0.0, 40.0 * std::f64::consts::TAU];
+    let fit = helix_nurbs(&helix.construction(), tolerance(1.0e-4)).expect("fitted thread");
+    let segments = (fit.curve.control_points().len() - 1) / 3;
+    assert!(
+        (40 * 25..=40 * 26).contains(&segments),
+        "segments={segments}"
+    );
+    assert!(max_deviation(&helix, &fit.curve) <= 1.0e-4);
+}
+
+#[test]
+fn a_tolerance_that_needs_too_many_segments_is_refused() {
+    let mut helix = thread();
+    helix.angle_range = [0.0, 1.0e6];
+    assert_eq!(
+        helix_nurbs(&helix.construction(), tolerance(1.0e-4)),
+        Err(HelixNurbsError::ToleranceNotMet)
+    );
 }
 
 const SURFACE_SAMPLES: u32 = 97;

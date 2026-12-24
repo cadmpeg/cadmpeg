@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::decode::nurbs_surface_point;
+use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::{
     finite_or_refusal, nurbs_surface_parameter_and_point_near_point,
     nurbs_surface_parameter_fit_near_point, nurbs_surface_partials,
@@ -15,14 +16,13 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::math::solve::least_squares_step;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use crate::display_mesh::TopologyIndex;
 use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
 use crate::surface_distance::{box_reaches, on_nurbs_surface, pole_box};
-use crate::surfacic_mesh::analytic_distance;
 use crate::swept_distance::SweptCarrier;
 
 /// Stations of a surface sample on one parameter axis, at most.
@@ -31,8 +31,11 @@ const SAMPLE_STATIONS: usize = 128;
 /// Local searches that one surface sample starts, at most.
 const SAMPLE_STARTS: usize = 16;
 
-/// Points of an offset surface that one search may visit.
-const OFFSET_SEARCH_POINTS: usize = 24;
+/// Steps of one search on an offset surface.
+const OFFSET_SEARCH_STEPS: usize = 24;
+
+/// Trials of one step of that search: the full step and its halvings.
+const OFFSET_SEARCH_TRIALS: usize = 8;
 
 /// Carriers that one [`Carriers`] keeps, at most.
 const KEPT_CARRIERS: usize = 1024;
@@ -234,8 +237,9 @@ impl<'a> FaceCarrier<'a> {
             return Ok(false);
         }
         match &self.0 {
-            Shape::Analytic(solved) => Ok(analytic_distance(ctx, solved, point)?
-                .is_some_and(|distance| distance <= allowance)),
+            Shape::Analytic(solved) => Ok(solved
+                .signed_distance(point)
+                .is_some_and(|distance| distance.abs() <= allowance)),
             Shape::Nurbs(nurbs) => {
                 on_nurbs_surface(ctx, nurbs.surface, point, allowance, parameters)
             }
@@ -261,7 +265,7 @@ impl<'a> FaceCarrier<'a> {
         mut parameters: Option<Point2>,
     ) -> Result<Option<f64>, ResourceLimit> {
         match &self.0 {
-            Shape::Analytic(solved) => analytic_distance(ctx, solved, point),
+            Shape::Analytic(solved) => Ok(solved.signed_distance(point).map(f64::abs)),
             Shape::Nurbs(nurbs) => nurbs_distance(ctx, nurbs, point, parameters),
             Shape::Swept(swept) => {
                 Ok(Some(swept.distance(ctx, point)?).filter(|value| value.is_finite()))
@@ -405,8 +409,7 @@ fn offset_distance(
 }
 
 /// The parameters and the distance of the offset point nearest to `point` that
-/// least-squares steps from `start` reach. A step that comes no closer is
-/// halved.
+/// a search from `start` finds.
 fn offset_search(
     ctx: &DecodeContext<'_>,
     (support, offset): (&NurbsSurface, f64),
@@ -414,47 +417,35 @@ fn offset_search(
     allowance: f64,
     start: Point2,
 ) -> Result<Option<(Point2, f64)>, ResourceLimit> {
-    let Some([[u_low, u_high], [v_low, v_high]]) = nurbs_surface_parameter_domain(support) else {
+    let (Some(domain), Some(start)) = (
+        nurbs_surface_parameter_domain(support),
+        FinitePoint2::new(start),
+    ) else {
         return Ok(None);
     };
-    let inside = |u: f64, v: f64| Point2::new(u.max(u_low).min(u_high), v.max(v_low).min(v_high));
-    let mut best = None::<(Point2, f64)>;
-    let mut step = [0.0; 2];
-    let mut at = inside(start.u, start.v);
-    for _ in 0..OFFSET_SEARCH_POINTS {
-        let partials = finite_or_refusal(nurbs_surface_partials(ctx, support, at.u, at.v))?;
-        let measured = partials.and_then(|partials| {
+    let search = FootSearch {
+        axes: domain.map(FootAxis::between),
+        steps: OFFSET_SEARCH_STEPS,
+        trials: OFFSET_SEARCH_TRIALS,
+        reach: allowance,
+    };
+    let foot = surface_foot(&search, point, start.coordinates(), |[u, v]| {
+        let partials = finite_or_refusal(nurbs_surface_partials(ctx, support, u.get(), v.get()))?;
+        Ok::<_, ResourceLimit>(partials.and_then(|partials| {
             let normal = UnitVector3::normalized_by_largest_component(
                 partials.du.get().cross(partials.dv.get()),
             )?;
             let on = partials.point.get().translated(*normal.as_raw(), offset);
-            Some((partials, on))
-        });
-        let closer = measured
-            .filter(|(_, on)| best.is_none_or(|(_, distance)| on.distance(point) < distance));
-        if let Some((partials, on)) = closer {
-            let distance = on.distance(point);
-            best = Some((at, distance));
-            if distance <= allowance {
-                break;
-            }
-            let Some((u, v)) = least_squares_step(partials.du, partials.dv, on.vector_from(point))
-            else {
-                break;
-            };
-            step = [u.get(), v.get()];
-        } else {
-            step = step.map(|step| step * 0.5);
-        }
-        let Some((from, _)) = best else {
-            break;
-        };
-        at = inside(from.u - step[0], from.v - step[1]);
-        if at == from {
-            break;
-        }
-    }
-    Ok(best)
+            Some(FootJet {
+                point: FinitePoint3::new(on)?,
+                partials: Some([partials.du, partials.dv]),
+            })
+        }))
+    })?;
+    Ok(foot.map(|foot| {
+        let [u, v] = foot.parameters.map(FiniteReal::get);
+        (Point2::new(u, v), foot.distance)
+    }))
 }
 
 #[cfg(test)]

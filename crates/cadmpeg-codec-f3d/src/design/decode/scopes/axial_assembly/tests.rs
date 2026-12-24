@@ -131,7 +131,7 @@ fn scope_bytes(
 }
 
 fn scope_archive(bytes: &[u8]) -> Vec<u8> {
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file(BULK, stored).unwrap();

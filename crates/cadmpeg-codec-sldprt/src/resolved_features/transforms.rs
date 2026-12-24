@@ -2,10 +2,10 @@
 
 use super::grid::{quantize, GridCoordinate, GridPoint};
 
-use crate::design_read::relations::SketchLocus;
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind};
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::stated_relation::{CurvePoint, SketchLocus};
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::Point2;
 
@@ -731,54 +731,21 @@ fn unique_transform_translation(
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum SketchLocusRole {
-    Entity,
-    Start,
-    End,
-    Center,
-}
-
-impl SketchLocusRole {
-    pub(super) const fn of_locus(locus: &SketchLocus) -> Self {
-        match locus {
-            SketchLocus::Entity(_) => Self::Entity,
-            SketchLocus::Start(_) => Self::Start,
-            SketchLocus::End(_) => Self::End,
-            SketchLocus::Center(_) => Self::Center,
-        }
-    }
-
-    pub(super) fn copy_locus(self, entity: &SketchEntityId) -> SketchLocus {
-        let entity = entity.clone();
-        match self {
-            Self::Entity => SketchLocus::Entity(entity),
-            Self::Start => SketchLocus::Start(entity),
-            Self::End => SketchLocus::End(entity),
-            Self::Center => SketchLocus::Center(entity),
-        }
-    }
-
-    pub(super) fn matches(self, locus: &SketchLocus) -> bool {
-        self == Self::of_locus(locus)
-    }
-}
-
+/// The points of `entity`, each with its role on a curve, or with none where
+/// the entity is the point.
 pub(super) fn sketch_entity_locus_points(
     entity: &SketchEntity,
-) -> [Option<(Point2, SketchLocusRole)>; 3] {
+) -> [Option<(Point2, Option<CurvePoint>)>; 3] {
     let locus = |point: Point2, role| Some((point, role));
     match entity.geometry.definition() {
-        SketchGeometryDefinition::Point { position } => {
-            [locus(position.get(), SketchLocusRole::Entity), None, None]
-        }
+        SketchGeometryDefinition::Point { position } => [locus(position.get(), None), None, None],
         SketchGeometryDefinition::Line { start, end } => [
-            locus(start.get(), SketchLocusRole::Start),
-            locus(end.get(), SketchLocusRole::End),
+            locus(start.get(), Some(CurvePoint::Start)),
+            locus(end.get(), Some(CurvePoint::End)),
             None,
         ],
         SketchGeometryDefinition::Circle { center, .. } => {
-            [locus(center.get(), SketchLocusRole::Center), None, None]
+            [locus(center.get(), Some(CurvePoint::Center)), None, None]
         }
         SketchGeometryDefinition::Ellipse {
             center,
@@ -788,7 +755,7 @@ pub(super) fn sketch_entity_locus_points(
         } => {
             let major_radius = radii.major();
             let minor_radius = radii.minor();
-            let mut loci = [locus(center.get(), SketchLocusRole::Center), None, None];
+            let mut loci = [locus(center.get(), Some(CurvePoint::Center)), None, None];
             if let Some([start, end]) = bounds {
                 let point = |parameter: f64| {
                     Point2::new(
@@ -799,8 +766,8 @@ pub(super) fn sketch_entity_locus_points(
                             + major_angle.get().cos() * minor_radius.get() * parameter.sin(),
                     )
                 };
-                loci[1] = locus(point(start.get()), SketchLocusRole::Start);
-                loci[2] = locus(point(end.get()), SketchLocusRole::End);
+                loci[1] = locus(point(start.get()), Some(CurvePoint::Start));
+                loci[2] = locus(point(end.get()), Some(CurvePoint::End));
             }
             loci
         }
@@ -810,52 +777,34 @@ pub(super) fn sketch_entity_locus_points(
             start_angle,
             end_angle,
         } => [
-            locus(center.get(), SketchLocusRole::Center),
+            locus(center.get(), Some(CurvePoint::Center)),
             locus(
                 Point2::new(
                     center.u + radius.get() * start_angle.get().cos(),
                     center.v + radius.get() * start_angle.get().sin(),
                 ),
-                SketchLocusRole::Start,
+                Some(CurvePoint::Start),
             ),
             locus(
                 Point2::new(
                     center.u + radius.get() * end_angle.get().cos(),
                     center.v + radius.get() * end_angle.get().sin(),
                 ),
-                SketchLocusRole::End,
+                Some(CurvePoint::End),
             ),
         ],
         SketchGeometryDefinition::Nurbs { curve } => {
             let control_points = curve.control_points();
             [
-                locus(control_points[0].get(), SketchLocusRole::Start),
+                locus(control_points[0].get(), Some(CurvePoint::Start)),
                 locus(
                     control_points[control_points.len() - 1].get(),
-                    SketchLocusRole::End,
+                    Some(CurvePoint::End),
                 ),
                 None,
             ]
         }
         SketchGeometryDefinition::Native { .. } => [None, None, None],
-    }
-}
-
-pub(super) fn locus_key(locus: &SketchLocus) -> (&str, u8) {
-    match locus {
-        SketchLocus::Entity(entity) => (entity.as_str(), 0),
-        SketchLocus::Start(entity) => (entity.as_str(), 1),
-        SketchLocus::End(entity) => (entity.as_str(), 2),
-        SketchLocus::Center(entity) => (entity.as_str(), 3),
-    }
-}
-
-pub(super) fn locus_entity(locus: &SketchLocus) -> &SketchEntityId {
-    match locus {
-        SketchLocus::Entity(entity)
-        | SketchLocus::Start(entity)
-        | SketchLocus::End(entity)
-        | SketchLocus::Center(entity) => entity,
     }
 }
 
@@ -931,7 +880,7 @@ impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
         if let Some(loci) = self.loci_by_marker.get(marker_id) {
             let mut identities = HashSet::new();
             for locus in loci {
-                let identity = locus_entity(locus);
+                let identity = locus.entity();
                 if let MarkerEntityFilter::Lines(entities) = self.filter {
                     let Some(entity) =
                         super::relation_loci::find_profile_entity(entities, identity)

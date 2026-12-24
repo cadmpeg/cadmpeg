@@ -100,18 +100,14 @@ fn select(
     operands: &[DesignEdgeOperand],
 ) -> (GroupEdges, Vec<LossNote>) {
     let mut losses = Vec::new();
-    let edges = crate::test_support::with_decode_context(|ctx| {
-        edge_flange_edges(
-            group,
-            std::slice::from_ref(group),
-            operands,
-            &[],
-            Some(7),
-            ctx,
-            &mut losses,
-        )
-    })
-    .unwrap();
+    let edges = edge_flange_edges(
+        group,
+        std::slice::from_ref(group),
+        operands,
+        &[],
+        Some(7),
+        &mut losses,
+    );
     (edges, losses)
 }
 

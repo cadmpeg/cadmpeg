@@ -44,7 +44,7 @@ impl From<ResourceLimit> for EvaluationRefusal {
 
 impl EvaluationRefusal {
     /// No value for an exhausted work slice; the session refusal otherwise.
-    pub(super) fn absent<T>(self) -> Result<Option<T>, ResourceLimit> {
+    pub fn absent<T>(self) -> Result<Option<T>, ResourceLimit> {
         match self {
             Self::WorkExhausted => Ok(None),
             Self::ResourceLimit(limit) => Err(limit),

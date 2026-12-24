@@ -14,7 +14,7 @@ use cadmpeg_core::decode::{DecodeContext, View as Bytes};
 use cadmpeg_core::graph::follow;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::drawings::{
     Clip, Drawing, DrawingDefinition, DrawingId, EdgeClass, HiddenLineMethod, Placed,
@@ -352,14 +352,12 @@ impl Containers<'_> {
         if let Some(container) = chain.first().filter(|_| moved && self.links.contains(name)) {
             return Some(Standing::Container(container.id.clone()));
         }
-        let steps = chain.into_iter().rev().map(|container| PathStep {
-            occurrence: StepRef::Occurrence(container.id.clone()),
-            configuration: None,
-        });
-        let steps = steps.collect::<Vec<_>>();
-        Some(Standing::Document(
-            (!steps.is_empty()).then_some(OccurrencePath(steps)),
-        ))
+        let path = chain
+            .into_iter()
+            .rev()
+            .map(|container| container.id.clone())
+            .collect::<OccurrencePath>();
+        Some(Standing::Document((!path.0.is_empty()).then_some(path)))
     }
 }
 

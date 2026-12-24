@@ -234,6 +234,29 @@ pub fn value<const DIMENSION: usize>(
     work.first().copied().unwrap_or([0.0; DIMENSION])
 }
 
+/// The Bezier poles of the cubic that has `points` at the fractions 0, 1/3,
+/// 2/3 and 1 of its span.
+#[must_use]
+pub fn cubic_through<const DIMENSION: usize>(
+    points: [[f64; DIMENSION]; 4],
+) -> [[f64; DIMENSION]; 4] {
+    let blend = |weights: [f64; 4]| {
+        std::array::from_fn(|lane| {
+            points
+                .iter()
+                .zip(weights)
+                .map(|(point, weight)| point[lane] * weight)
+                .sum()
+        })
+    };
+    [
+        points[0],
+        blend([-5.0 / 6.0, 3.0, -1.5, 1.0 / 3.0]),
+        blend([1.0 / 3.0, -1.5, 3.0, -5.0 / 6.0]),
+        points[3],
+    ]
+}
+
 /// Writes the Bezier polygons of `poles` before and after `fraction` of its
 /// span to `before` and `after`, which hold as many poles as `poles`.
 pub fn split_into<const DIMENSION: usize>(
@@ -360,10 +383,22 @@ pub fn boundaries_within_resolution(
 #[cfg(test)]
 mod tests {
     use super::{
-        boundaries_within_resolution, homogeneous_spans, insert_knot, knot_multiplicity, split,
-        value, BezierWorkingSpline,
+        boundaries_within_resolution, cubic_through, homogeneous_spans, insert_knot,
+        knot_multiplicity, split, value, BezierWorkingSpline,
     };
     use cadmpeg_core::decode::index_from_u32;
+
+    #[test]
+    fn a_cubic_passes_through_its_points() {
+        let points = [0.0, 1.0, 2.0, 3.0].map(|t: f64| [t * t * t - 3.0, 100.0 + (1.3 * t).sin()]);
+        let poles = cubic_through(points);
+        for (step, expected) in (0_u8..).zip(points) {
+            let at = value(&poles, f64::from(step) / 3.0);
+            for (at, expected) in at.into_iter().zip(expected) {
+                assert!((at - expected).abs() < 1.0e-12);
+            }
+        }
+    }
 
     #[test]
     fn numerical_followup_bezier_spans_preserve_unclamped_and_discontinuous_curves() {

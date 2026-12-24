@@ -41,10 +41,7 @@ pub(crate) mod options;
 pub(crate) use objects::{NativeObject, PendingNative};
 pub(crate) use options::is_unset;
 
-use options::{
-    boolean, codec_name, integer, pick, real_list, scalar, text_or_blank, unset, uuid, Options,
-    Space,
-};
+use options::{boolean, codec_name, integer, pick, real_list, scalar, unset, uuid, Options, Space};
 
 /// The bodies each object of the object table committed, keyed by the
 /// object's UUID, for the objects whose UUID no other object holds.
@@ -208,18 +205,11 @@ pub(crate) fn project(
         );
     }
     let mut scope = DesignScope {
-        definition: root,
         roots,
-        active_configuration: None,
-        active_arrangements: BTreeSet::default(),
-        occurrences: BTreeMap::default(),
         current,
-        unproduced: BTreeSet::default(),
-        unstated: None,
+        ..DesignScope::new(root)
     };
-    let spanned = ir.spanned_definitions(&scope.definition);
-    scope.unproduced =
-        ir.unproduced_bodies(&scope, |definition| spanned.contains(definition.as_str()));
+    scope.unproduced = ir.unproduced_bodies(&scope);
     Ok(Design {
         features,
         containers,
@@ -483,7 +473,7 @@ impl Values<'_, '_, '_, '_> {
             Value::Strings(values) => list(
                 values
                     .iter()
-                    .map(|value| text_or_blank(value.clone()))
+                    .map(|value| NativeOption::text(value.as_str()))
                     .collect(),
             ),
             Value::Uuids(values) => list(values.iter().map(uuid).collect()),
@@ -762,7 +752,7 @@ fn source_settings(record: &HistoryRecord) -> Result<NativeOptions, CodecError> 
     if let Some(record_type) = record.record_type {
         settings.insert(
             codec_name("record_type")?,
-            text_or_blank(record_type.name().to_owned()),
+            NativeOption::text(record_type.name()),
         );
     }
     if let Some(copy_on_replace) = record.copy_on_replace {

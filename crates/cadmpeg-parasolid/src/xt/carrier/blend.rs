@@ -28,6 +28,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::solve::least_squares_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::transform::Turn;
@@ -4249,7 +4250,7 @@ fn lift_periodic_parameters(
     let period = domain[1] - domain[0];
     for parameter in &mut parameters {
         *parameter = if period.is_finite() {
-            super::offset::lift_periodic_parameter(*parameter, seed, period)
+            nearest_turn(*parameter, seed, period)
         } else {
             let half_period = domain[1] * 0.5 - domain[0] * 0.5;
             let shifted = [
@@ -5454,7 +5455,7 @@ fn closest_periodic_analytic_curve_parameter_with_budget(
         return None;
     }
     let circle_parameter = seed.map_or(phase, |seed| {
-        phase + ((seed - phase) / std::f64::consts::TAU).round() * std::f64::consts::TAU
+        nearest_turn(phase, seed, std::f64::consts::TAU)
     });
     if !circle_parameter.is_finite() {
         return None;
@@ -5491,10 +5492,7 @@ fn closest_periodic_analytic_curve_parameter_with_budget(
         .map(|root| 2.0 * root.atan())
         .chain([0.0, std::f64::consts::PI])
         .chain(constant_distance.then_some(anchor))
-        .map(|parameter| {
-            parameter
-                + ((anchor - parameter) / std::f64::consts::TAU).round() * std::f64::consts::TAU
-        });
+        .map(|parameter| nearest_turn(parameter, anchor, std::f64::consts::TAU));
     let mut candidates = Vec::new();
     for parameter in parameters {
         if !geometry_budget.charge() {

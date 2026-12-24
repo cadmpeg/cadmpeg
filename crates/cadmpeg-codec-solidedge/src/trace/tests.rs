@@ -233,28 +233,54 @@ fn line_chart(offset: f64) -> NurbsCurve {
 }
 
 #[test]
-fn point_that_does_not_converge_within_the_iteration_limit_is_not_refined() {
+fn a_chart_reaches_supports_at_a_small_angle() {
     let arena = DecodeArena::new();
     let ctx = context(&arena);
     let chart = line_chart(0.5);
-    // Alternating projection between nearly parallel planes closes the
-    // distance to their line too slowly for the limit.
-    let [lower, slow] = tilted_planes(0.01);
-    assert!(refine(&ctx, [&lower, &slow], &chart, None, TARGET_MM, 10.0)
-        .expect("evaluation")
-        .is_none());
-    let [lower, quick] = tilted_planes(1.0);
-    let traced = refine(&ctx, [&lower, &quick], &chart, None, TARGET_MM, 10.0)
+    for angle in [0.01_f64, 0.1, 0.3, 1.0] {
+        let [lower, upper] = tilted_planes(angle);
+        let traced = refine(&ctx, [&lower, &upper], &chart, None, TARGET_MM, REACH_MM)
+            .expect("evaluation")
+            .expect("refined");
+        // The interior points reach both planes; the end points keep their
+        // stated positions.
+        let points = traced.curve.control_points();
+        assert!(points.len() >= 4);
+        assert!(points[1..points.len() - 1]
+            .iter()
+            .all(
+                |point| point.get().x.abs() * angle.sin() < EPS_ON_SURFACE_MM
+                    && point.get().z.abs() < EPS_ON_SURFACE_MM
+            ));
+    }
+    ctx.finish_session().expect("session");
+}
+
+#[test]
+fn a_chart_reaches_supports_that_only_touch() {
+    let arena = DecodeArena::new();
+    let ctx = context(&arena);
+    let roller = SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, RADIUS_MM),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            RADIUS_MM,
+        )
+        .expect("cylinder"),
+    );
+    let chart = line_chart(1.0e-4);
+    let floor = plane(0.0);
+    let traced = refine(&ctx, [&floor, &roller], &chart, None, TARGET_MM, REACH_MM)
         .expect("evaluation")
         .expect("refined");
-    // The interior points reach both planes; the end points keep their
-    // stated positions.
-    let points = traced.curve.control_points();
-    assert!(points.len() >= 4);
-    assert!(points[1..points.len() - 1]
-        .iter()
-        .all(|point| point.get().x.abs() < EPS_ON_SURFACE_MM
-            && point.get().z.abs() < EPS_ON_SURFACE_MM));
+    assert!(traced.departure < EPS_ON_SURFACE_MM);
+    let lower = plane(-1.0e-3);
+    assert!(
+        refine(&ctx, [&lower, &roller], &chart, None, TARGET_MM, REACH_MM)
+            .expect("evaluation")
+            .is_none()
+    );
     ctx.finish_session().expect("session");
 }
 

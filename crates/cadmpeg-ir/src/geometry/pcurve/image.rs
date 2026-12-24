@@ -157,12 +157,7 @@ impl PlaneSurface {
             SolvedCurveGeometry::Parabola(parabola) => {
                 let ([vertex, x, y], departure) = conic(parabola.vertex().get(), parabola.frame());
                 let focal = parabola.focal_distance().get();
-                // A curve has at `t` the coordinates `focal·t²` and `2·focal·t`.
-                // A pcurve has `t²/(4·focal)` and `t`, so the axes hold the rest.
-                let speed = 2.0 * focal;
-                let x = Point2::new(speed * speed * x.u, speed * speed * x.v);
-                let y = Point2::new(speed * y.u, speed * y.v);
-                let pcurve = ParabolaPcurve::try_new(vertex, x, y, focal);
+                let pcurve = ParabolaPcurve::with_curve_parameter(vertex, x, y, focal);
                 (pcurve.map(PcurveGeometry::Parabola), departure)
             }
             SolvedCurveGeometry::Hyperbola(hyperbola) => {

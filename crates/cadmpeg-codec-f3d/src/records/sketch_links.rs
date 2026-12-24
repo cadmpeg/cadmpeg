@@ -265,6 +265,40 @@ fn deserialize_persistent_tag_token<'de, D: Deserializer<'de>>(
         .ok_or_else(|| serde::de::Error::custom("token must not be empty"))
 }
 
+/// The id family of a tag group that the solved B-rep of the model holds.
+const TAG_FAMILY: &str = "persistent-subentity-tag#";
+/// The id family of a tag group on a face or edge of a body outside the
+/// current model.
+const PAST_TAG_FAMILY: &str = "past-subentity-tag#";
+
+impl PersistentSubentityTag {
+    /// Moves the group to the family of the bodies outside the current model.
+    pub(crate) fn set_past(&mut self) {
+        self.id = self.id.replacen(TAG_FAMILY, PAST_TAG_FAMILY, 1);
+    }
+
+    /// Whether the target belongs to a body outside the current model.
+    pub(crate) fn is_past(&self) -> bool {
+        is_past_tag_id(&self.id)
+    }
+}
+
+/// The faces of `tags` that belong to bodies outside the current model.
+pub(crate) fn past_faces(tags: &[PersistentSubentityTag]) -> std::collections::HashSet<&str> {
+    tags.iter()
+        .filter(|tag| tag.is_past())
+        .filter_map(|tag| match &tag.target {
+            AttributeTarget::Face(face) => Some(face.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the tag group `id` is on a body outside the current model.
+pub(crate) fn is_past_tag_id(id: &str) -> bool {
+    id.contains(PAST_TAG_FAMILY)
+}
+
 #[cfg(test)]
 mod tests;
 

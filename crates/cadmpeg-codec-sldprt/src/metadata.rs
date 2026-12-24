@@ -2,16 +2,18 @@
 //! Typed SW Objects document metadata.
 
 pub(crate) mod configuration_manager;
-mod configuration_properties;
+pub(crate) mod configuration_properties;
 pub(crate) mod default_properties;
 pub(crate) mod mass_properties;
 pub(crate) mod part;
+mod saved_properties;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::container::{ContainerScan, Section};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
+use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -198,6 +200,15 @@ fn give_up_carrier(
     let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
     given_up.push(ctx.give_up_part(part, cause, error)?);
     Ok(())
+}
+
+/// The value of `text`, when it is a decimal number with no sign and no
+/// leading zero.
+fn canonical_decimal(text: &str) -> Option<u32> {
+    if !is_decimal_digits(text) || (text.len() > 1 && text.starts_with('0')) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 pub(crate) fn is_saved_property_attribute(attribute: &SourceAttribute) -> bool {

@@ -605,7 +605,12 @@ fn distinguishes_absent_and_malformed_part_scale_uniform_flag() {
         assert!(
             matches!(&feature.definition.operation, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:Part::Scale")
         );
-        assert_eq!(non_placement_losses(result.report()).len(), 1);
+        crate::test_support::assert_native_feature_losses(
+            &result,
+            &["Scale"],
+            "feature.native-kind-retained",
+            true,
+        );
         assert_valid_document(result.ir());
     }
 }
@@ -1403,17 +1408,20 @@ fn distinguishes_absent_and_malformed_loft_sweep_boolean_flags() {
             matches!(&feature(name).definition.operation, Operation::Native { kind: actual, .. } if actual.as_str() == format!("fcstd:{kind}"))
         );
     }
-    assert_eq!(
-        crate::test_support::non_component_losses(result.report()).len(),
-        7
+    crate::test_support::assert_native_feature_losses(
+        &result,
+        &[
+            "LoftBadSolid",
+            "LoftBadAllow",
+            "PipeBadSpine",
+            "PipeBadAux",
+            "SweepBadSolid",
+            "SweepBadFrenet",
+            "LoftBadLinearize",
+        ],
+        "feature.native-kind-retained",
+        false,
     );
-    assert!(crate::test_support::non_component_losses(result.report())
-        .iter()
-        .all(|loss| {
-            loss.code.namespace() == "fcstd"
-                && loss.code.local_code() == "feature.native-kind-retained"
-                && loss.severity == cadmpeg_ir::report::Severity::Blocking
-        }));
 }
 
 #[test]

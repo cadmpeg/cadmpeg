@@ -240,8 +240,9 @@ fn derived_reference_native_shape_uses_required_text_validation() {
                 .unwrap();
             let findings = super::super::validate_native(ctx, &ir).unwrap();
             assert_eq!(
-                findings.iter().any(|finding| finding.message
-                    == "Fusion native namespace does not match the expected arena shape"),
+                findings.iter().any(|finding| finding.message.starts_with(
+                    "Fusion native namespace does not match the expected arena shape: "
+                )),
                 field.is_some()
             );
         }

@@ -19,10 +19,7 @@ use cadmpeg_ir::design::ops::assembly::{
     mirrored_placement, MirrorComponents, MirrorOrientation, MirrorResult, MirrorReversal,
 };
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks, Selection,
-    StepRef,
-};
+use cadmpeg_ir::design::selection::{Anchor, Picked, Selection};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Unstated;
@@ -356,24 +353,9 @@ fn operands(
     } else {
         None
     };
-    let pick = Picked {
-        target: PickTarget::Component,
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(seed.occurrence.clone()),
-            configuration: None,
-        }]))),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
+    let picked = Picked::component(std::iter::once(seed.occurrence.clone()).collect());
     Ok(MirrorComponents {
-        seeds: Selection {
-            at: Anchor::Current,
-            picks: Picks::Named(Members::new(vec![pick]).map_err(Untyped::Unread)?),
-            native: None,
-        },
+        seeds: Selection::one(Anchor::Current, picked),
         plane: Construction::new(Vec::new(), Some(plane)),
         results: vec![MirrorResult {
             occurrence: result.occurrence.clone(),

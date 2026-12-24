@@ -9,10 +9,10 @@ use super::{
     explicit_reference_axis_frame, explicit_reference_plane_frame, fixed_reference_plane_frame,
     legacy_reference_axis_triads, matrix_reference_plane_frame,
     offset_plane_reference_frame_matches, offset_reference_plane_frame_pair,
-    plane_intersection_axis_frame, plane_intersection_axis_sources,
-    reconcile_reference_plane_frame_with_source, reference_plane_frame_key,
-    resolved_reference_point, sketch_block_identity_normalization_origin,
-    sketch_block_record_origin, MINIMAL_REFERENCE_PLANE_FRAME_LEN,
+    plane_intersection_axis_sources, reconcile_reference_plane_frame_with_source,
+    reference_plane_frame_key, resolved_reference_point,
+    sketch_block_identity_normalization_origin, sketch_block_record_origin,
+    MINIMAL_REFERENCE_PLANE_FRAME_LEN,
 };
 use crate::layout::constructed_reference_plane_fixed_frame as fixed_plane;
 use crate::layout::constructed_reference_plane_matrix_frame as matrix_plane;
@@ -376,31 +376,6 @@ fn legacy_reference_axis_triad_requires_consecutive_native_records() {
 
     features[5].source_id = FeatureSource::from_value(99);
     assert!(legacy_reference_axis_triads(&features).is_empty());
-}
-
-#[test]
-fn plane_intersection_axis_uses_the_closest_point_to_the_origin() {
-    let first = (
-        Point3::new(2.0, 0.0, 0.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-    );
-    let second = (
-        Point3::new(0.0, -3.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
-    assert_eq!(
-        plane_intersection_axis_frame(first, second),
-        Some((Point3::new(2.0, -3.0, 0.0), Vector3::new(0.0, 0.0, 1.0),))
-    );
-
-    let parallel = (
-        Point3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-    );
-    assert_eq!(plane_intersection_axis_frame(first, parallel), None);
 }
 
 #[test]

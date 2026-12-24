@@ -12,6 +12,7 @@ use crate::design::extrusions::{AbsentProfileCurves, Extrusion};
 use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::geometry::{arrangement_regions_matching_member_rings, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::loss::F3dLossCode;
 use crate::records::sketch_geometry::SketchCurveIdentity;
@@ -23,7 +24,7 @@ use crate::records::topology::sketch_profile::DesignSketchProfileRegion;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// One curve of a stored loop. A zero secondary identity names none.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,15 +292,17 @@ pub(crate) fn bind_absent_profile_curves(
     Ok(())
 }
 
-/// The curves that one Sketch holds, by primary identity.
+/// The curves that one Sketch holds.
 struct HeldCurves<'a> {
     sketch: &'a Sketch,
-    curves: HashMap<u64, Vec<&'a SketchCurveIdentity>>,
+    stream: &'a str,
+    owner: u32,
+    curves: SketchCurveIndex<'a>,
 }
 
 impl<'a> HeldCurves<'a> {
     fn of(
-        stored: &StoredProfile<'_>,
+        stored: &StoredProfile<'a>,
         resolution: &SketchCurveSelectionResolution<'a>,
     ) -> Option<Self> {
         let mut placements = resolution.placements.iter().filter(|placement| {
@@ -309,42 +312,38 @@ impl<'a> HeldCurves<'a> {
         let placement = placements.next().filter(|_| placements.next().is_none())?;
         let id = crate::record_ids::neutral_sketch_id(placement);
         let sketch = resolution.sketches.iter().find(|sketch| sketch.id == id)?;
-        let mut curves = HashMap::<u64, Vec<&SketchCurveIdentity>>::new();
-        for curve in resolution.curve_identities.iter().filter(|curve| {
-            curve.owner_reference == Some(stored.owner)
-                && native_stream(&curve.id) == Some(stored.stream)
-        }) {
-            curves
-                .entry(curve.primary_id.get())
-                .or_default()
-                .push(curve);
-        }
-        Some(Self { sketch, curves })
+        Some(Self {
+            sketch,
+            stream: stored.stream,
+            owner: stored.owner,
+            curves: SketchCurveIndex::new(
+                resolution
+                    .curve_identities
+                    .iter()
+                    .filter(|curve| curve.owner_reference == Some(stored.owner)),
+            ),
+        })
+    }
+
+    fn name(&self, primary: u64, secondary: u64) -> CurveName<'_> {
+        CurveName::of_entry(self.stream, self.owner, primary, secondary)
     }
 
     fn holds(&self, primary_id: u64) -> bool {
-        self.curves.contains_key(&primary_id)
+        self.curves.named(self.name(primary_id, 0)).next().is_some()
     }
 
     /// Whether one curve has `primary_id`.
     fn holds_one(&self, primary_id: u64) -> bool {
-        self.curves
-            .get(&primary_id)
-            .is_some_and(|curves| curves.len() == 1)
+        self.curves.sole(self.name(primary_id, 0)).is_some()
     }
 
     /// The one curve that `entry` names.
     fn entity(&self, entry: &Entry) -> Option<SketchEntityId> {
-        let mut curves =
-            self.curves.get(&entry.primary_id)?.iter().filter(|curve| {
-                entry.secondary_id == 0 || curve.secondary_id == entry.secondary_id
-            });
-        let curve = curves.next().filter(|_| curves.next().is_none())?;
-        Some(crate::ids::neutral_sketch_curve_id(
-            &self.sketch.id,
-            curve.primary_id.get(),
-            curve.secondary_id,
-        ))
+        let curve = self
+            .curves
+            .sole(self.name(entry.primary_id, entry.secondary_id))?;
+        Some(self.curves.entity_id(&self.sketch.id, curve))
     }
 }
 

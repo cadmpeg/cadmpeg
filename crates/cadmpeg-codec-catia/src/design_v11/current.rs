@@ -611,14 +611,8 @@ fn join_feature_owners(
 
 fn current_position(container: &Container, result: Option<&FeatureId>) -> Option<Position> {
     match container {
-        Container::Ordered {
-            id,
-            members,
-            rollback,
-            kind,
-            ..
-        } => (*kind == OrderedKind::Body)
-            .then(|| rollback_position(id, members, rollback.as_ref()))
+        Container::Ordered { kind, .. } => (*kind == OrderedKind::Body)
+            .then(|| rollback_position(container))
             .flatten(),
         Container::Unordered { members, .. } => {
             if let Some(feature) = result {
@@ -634,19 +628,13 @@ fn current_position(container: &Container, result: Option<&FeatureId>) -> Option
     }
 }
 
-/// The position up to which the ordered container `id` is built.
-fn rollback_position(
-    id: &ContainerId,
-    members: &[Member],
-    rollback: Option<&Rollback>,
-) -> Option<Position> {
-    match rollback {
-        None => Some(Position::After(Member::Container(id.clone()))),
-        Some(Rollback::End) => Some(last_feature_or_start(id, members, members.len())),
-        Some(Rollback::Before(member)) => {
-            let at = members.iter().position(|listed| listed == member)?;
-            Some(last_feature_or_start(id, members, at))
-        }
+/// The position up to which an ordered container is built.
+fn rollback_position(container: &Container) -> Option<Position> {
+    match container {
+        Container::Ordered {
+            id, rollback: None, ..
+        } => Some(Position::After(Member::Container(id.clone()))),
+        _ => container.rollback_position(),
     }
 }
 
@@ -681,13 +669,7 @@ pub(super) fn unstated_positions(ir: &CadIr) -> Vec<Position> {
         .containers
         .iter()
         .filter_map(|container| {
-            let Container::Ordered {
-                id,
-                members,
-                rollback,
-                ..
-            } = container
-            else {
+            let Container::Ordered { id, members, .. } = container else {
                 return None;
             };
             let held = stated.iter().any(|at| match at {
@@ -695,8 +677,7 @@ pub(super) fn unstated_positions(ir: &CadIr) -> Vec<Position> {
                 Position::After(member) => members.contains(member),
             });
             (!members.is_empty() && !held && !absorbed.contains(id)).then_some(())?;
-            rollback_position(id, members, rollback.as_ref())
-                .filter(|at| matches!(at, Position::After(_)))
+            rollback_position(container).filter(|at| matches!(at, Position::After(_)))
         })
         .collect()
 }
@@ -710,17 +691,6 @@ pub(super) fn without_bodies(at: Position) -> CurrentState {
         status: EvaluationStatus::Current,
         native_ref: None,
     }
-}
-
-fn last_feature_or_start(id: &ContainerId, members: &[Member], at: usize) -> Position {
-    members[..at]
-        .iter()
-        .rev()
-        .find(|member| matches!(member, Member::Feature(_)))
-        .map_or_else(
-            || Position::Start(id.clone()),
-            |feature| Position::After(feature.clone()),
-        )
 }
 
 fn rollback_limit(

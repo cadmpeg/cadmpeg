@@ -147,7 +147,7 @@ fn unreadable_surface_keeps_its_sibling_surface() {
         &[(41, 0), (42, u64_from_index(sibling_start))],
     );
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut archive, stored);
     for (name, bytes) in [
         ("FusionAssetName[Active]/Design1/BulkStream.dat", unreadable),

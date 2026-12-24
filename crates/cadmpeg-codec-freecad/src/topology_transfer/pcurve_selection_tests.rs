@@ -4,6 +4,7 @@ use crate::test_support::test_archive::{archive_entries, decode_entries};
 use crate::FcstdCodec;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 use std::fmt::Write;
 use std::io::Cursor;
@@ -96,6 +97,23 @@ fn selected_origins(result: &DecodeResult) -> Vec<f64> {
         .collect()
 }
 
+/// The interval that each coedge states, turned to the direction of the edge.
+fn edge_intervals(result: &DecodeResult) -> Vec<[f64; 2]> {
+    result
+        .ir()
+        .geometry
+        .coedges
+        .iter()
+        .map(|coedge| {
+            let stated = coedge.pcurves[0].parameter_range.expect("an interval");
+            match coedge.sense {
+                Sense::Forward => stated.endpoints(),
+                Sense::Reversed => stated.reversed().endpoints(),
+            }
+        })
+        .collect()
+}
+
 #[test]
 fn later_matching_pcurve_replaces_curve_and_range() {
     for (representations, origin, range) in [
@@ -105,12 +123,7 @@ fn later_matching_pcurve_replaces_curve_and_range() {
     ] {
         let result = decode_pcurves("Locations 0", representations);
         assert_eq!(selected_origins(&result), [origin, origin]);
-        for coedge in &result.ir().geometry.coedges {
-            assert_eq!(
-                coedge.pcurves[0].parameter_range.unwrap().endpoints(),
-                range,
-            );
-        }
+        assert_eq!(edge_intervals(&result), [range, range]);
     }
 }
 
@@ -170,12 +183,7 @@ fn canonical_location_aliases_select_last_exact_chain_and_ignore_equal_matrices(
             .losses
             .iter()
             .any(|loss| loss.code.local_code() == "pcurve.location-ambiguous"));
-        assert!(result
-            .ir()
-            .geometry
-            .coedges
-            .iter()
-            .all(|coedge| coedge.pcurves[0].parameter_range.unwrap().endpoints() == [2.0, 5.0]));
+        assert_eq!(edge_intervals(&result), [[2.0, 5.0]; 2]);
     }
 }
 

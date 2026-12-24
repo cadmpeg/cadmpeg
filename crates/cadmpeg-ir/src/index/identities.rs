@@ -198,21 +198,6 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
     pub(crate) fn len(&self) -> usize {
         self.len
     }
-
-    /// Yield one identity per slot, including duplicates, in unspecified iteration order.
-    pub(crate) fn identities(&self) -> impl Iterator<Item = &'ir str> + '_ {
-        self.slots
-            .iter()
-            .flat_map(|(id, slots)| std::iter::repeat_n(*id, slots.count()))
-    }
-}
-
-impl<'ir> BorrowedIdentities<'ir> {
-    pub(crate) fn extend_unique(&mut self, identities: impl IntoIterator<Item = &'ir str>) {
-        for identity in identities {
-            self.insert_unique(identity, ());
-        }
-    }
 }
 
 #[cfg(test)]
@@ -277,11 +262,13 @@ mod tests {
     #[test]
     fn borrowed_identity_set_keeps_one_slot_per_identity() {
         let mut index = super::BorrowedIdentities::new();
-        index.extend_unique([
+        for identity in [
             "test:model:point#first",
             "test:model:point#second",
             "test:model:point#first",
-        ]);
+        ] {
+            index.insert_unique(identity, ());
+        }
         assert_eq!(index.len(), 2);
         assert!(!index.insert_unique("test:model:point#second", ()));
         assert!(index.contains("test:model:point#first"));
@@ -319,7 +306,6 @@ mod tests {
             }
         });
         assert_eq!(index.len(), COUNT + 6);
-        assert_eq!(index.identities().count(), COUNT + 6);
         assert_eq!(index.get_unique(&ids[1]), Some(&1));
         for value in duplicates {
             let id = ids[value].as_str();

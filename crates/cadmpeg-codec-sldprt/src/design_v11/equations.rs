@@ -49,6 +49,7 @@ use cadmpeg_ir::units::Tolerances;
 use self::line::{Line, Parsed, Segment};
 use self::stored::Stored;
 use crate::container::{configuration_index, ContainerScan};
+use crate::equation;
 use crate::loss::{NamedCount, SldprtLossCode};
 use crate::records::FeatureHistory;
 
@@ -657,11 +658,9 @@ fn bare_tree(
     if matches!(&tree, Node::Reference(_)) {
         return Ok(tree);
     }
-    let read = text
-        .trim()
-        .strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"'))
-        .and_then(|name| names.resolve(name))
+    let read = equation::quoted_name(text.trim())
+        .filter(|(_, after)| after.is_empty())
+        .and_then(|(name, _)| names.resolve(&name))
         .ok_or(Kept::Untranslated)?;
     match test(parameters, target, &tree, &[read], None, tolerances) {
         Test::Agrees => Ok(tree),
@@ -1015,7 +1014,7 @@ fn source(parameters: &[DesignParameter], line: &Line, names: &Names) -> Express
         match segment {
             Segment::Name(name) => {
                 let start = text.len();
-                text.push_str(&line::quoted(name));
+                text.push_str(&equation::quoted(name));
                 if let Some(index) = names.resolve(name) {
                     placed.push((start..text.len(), reference(&parameters[index])));
                 }

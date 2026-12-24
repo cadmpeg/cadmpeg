@@ -33,7 +33,7 @@ pub(crate) fn source<'a>(
     if super::is_archive(root.window()) {
         let package = super::open(ctx, root)?;
         let header = layer_header(package.root.window())?;
-        let (matched, loss) = crate::dialect::classify(&header).admit()?;
+        let (matched, loss) = crate::dialect::classify(&header)?;
         let layers = DialectLayers::of(crate::dialect::package(&package.root_name))
             .with(matched.with_instance(package.root_name.clone()))?;
         return Ok(Source {
@@ -45,7 +45,7 @@ pub(crate) fn source<'a>(
         });
     }
     let header = layer_header(root.window())?;
-    let (matched, loss) = crate::dialect::classify(&header).admit()?;
+    let (matched, loss) = crate::dialect::classify(&header)?;
     Ok(Source {
         header,
         layers: DialectLayers::of(matched),
