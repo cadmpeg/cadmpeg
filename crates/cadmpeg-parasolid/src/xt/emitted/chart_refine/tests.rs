@@ -8,7 +8,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::Support;
 
@@ -292,4 +292,368 @@ fn a_nurbs_and_plane_intersection_refines_onto_both() {
     let [start, end] = assert_on_circle(refined.curve, 64, super::REFINED_CHORD_TOLERANCE_MM);
     assert!(start.distance(Point3::new(10.0, 0.0, 0.0)) < 1.0e-9);
     assert!(end.distance(Point3::new(0.0, 10.0, 0.0)) < 1.0e-9);
+}
+
+/// A ribbon along the axis that winds three times round the cylinder of radius
+/// 10 and falls by `PITCH` per turn, and a plane that crosses it.
+mod ribbon {
+    use super::{
+        CurveGeometry, NurbsCurve, NurbsPoles3, PlaneSurface, Point3, SolvedCurveGeometry,
+        SolvedSurfaceGeometry, SurfaceGeometry, Vector3,
+    };
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
+
+    const PITCH: f64 = 4.0;
+    const WIDTH: f64 = 3.8;
+    const QUARTERS: u32 = 12;
+    /// The height of the crossing plane.
+    pub(super) const HEIGHT: f64 = -0.4;
+
+    /// The ribbon starts at angle zero with its lower side at height zero.
+    /// `u` runs from the lower to the upper side, `v` counts quarter turns.
+    pub(super) fn surface() -> SurfaceGeometry {
+        let drop = PITCH / 4.0;
+        let row = |side: f64| {
+            let mut poles = vec![Point3::new(10.0, 0.0, side)];
+            for quarter in 0..QUARTERS {
+                let start = f64::from(quarter) * FRAC_PI_2;
+                let (middle, end) = (start + FRAC_PI_2 / 2.0, start + FRAC_PI_2);
+                let height = side - f64::from(quarter) * drop;
+                let reach = 10.0 / FRAC_1_SQRT_2;
+                poles.push(Point3::new(
+                    reach * middle.cos(),
+                    reach * middle.sin(),
+                    height - drop / 2.0,
+                ));
+                poles.push(Point3::new(
+                    10.0 * end.cos(),
+                    10.0 * end.sin(),
+                    height - drop,
+                ));
+            }
+            poles
+        };
+        let weights = (0..=2 * QUARTERS)
+            .map(|pole| if pole % 2 == 1 { FRAC_1_SQRT_2 } else { 1.0 })
+            .collect::<Vec<_>>();
+        let mut knots = vec![0.0];
+        for quarter in 0..=QUARTERS {
+            knots.extend([f64::from(quarter); 2]);
+        }
+        knots.push(f64::from(QUARTERS));
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(2, knots, false),
+                NurbsSurfaceLanes::new(
+                    vec![row(0.0), row(WIDTH)],
+                    Some(vec![weights.clone(), weights]),
+                ),
+                false,
+            )
+            .unwrap(),
+        ))
+    }
+
+    pub(super) fn plane() -> SurfaceGeometry {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, HEIGHT),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ))
+    }
+
+    /// The degree-one chart of the crossing, 338 degrees from the ribbon's
+    /// upper side at angle 378 back to angle 40. The height of a rational
+    /// quarter turn is not linear in its angle: at 36 degrees the lower side
+    /// of the ribbon passes 0.01 above the plane, so the chart ends at 40.
+    pub(super) fn chart() -> CurveGeometry {
+        let (from, to) = (TAU * (WIDTH - HEIGHT) / PITCH, 40.0_f64.to_radians());
+        let points = (0..=18)
+            .map(|k| {
+                let angle = from + (to - from) * f64::from(k) / 18.0;
+                Point3::new(10.0 * angle.cos(), 10.0 * angle.sin(), HEIGHT)
+            })
+            .collect::<Vec<_>>();
+        let mut knots = vec![0.0];
+        knots.extend((0..=18).map(f64::from));
+        knots.push(18.0);
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap(),
+        ))
+    }
+}
+
+#[test]
+fn a_point_beside_the_end_of_a_support_is_no_intersection() {
+    // The chart starts 18 degrees into the ribbon's second turn. The start of
+    // the ribbon passes the same angle 0.2 above the plane.
+    let (plane, surface) = (ribbon::plane(), ribbon::surface());
+    let supports = [Support::Analytic(&plane), Support::Analytic(&surface)];
+    let angle = 18.0_f64.to_radians();
+    let point = Point3::new(10.0 * angle.cos(), 10.0 * angle.sin(), ribbon::HEIGHT);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let project_from = |seed: Point2| {
+        let refiner = super::Refiner {
+            ctx: &ctx,
+            supports,
+            hoisted_feet: super::hoist_feet(supports),
+            seeds: std::cell::RefCell::new([None, Some(seed)]),
+            span_hints: std::cell::RefCell::new([None, None]),
+            refusal: std::cell::RefCell::new(None),
+        };
+        super::project(&refiner, point)
+    };
+    let (found, _) = project_from(Point2::new(1.0, 4.2)).unwrap();
+    assert!(found.distance(point) < 1.0e-9, "{found:?}");
+    assert!(project_from(Point2::new(0.0, 0.2)).is_none());
+}
+
+#[test]
+fn a_chart_never_refines_onto_the_tangent_past_the_end_of_a_support() {
+    let (plane, surface) = (ribbon::plane(), ribbon::surface());
+    let chart = ribbon::chart();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let refined = super::refine(
+        &ctx,
+        &chart,
+        [Support::Analytic(&plane), Support::Analytic(&surface)],
+    )
+    .unwrap()
+    .expect("every stored point lies on the ribbon and on the plane");
+    assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(band)) = &surface else {
+        panic!("the ribbon is a B-spline surface");
+    };
+    // Near the first stored point: the second turn of the ribbon.
+    let mut near = Point2::new(1.0, 4.2);
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    for sample in 0..=360 {
+        let at = f64::from(sample) / 20.0;
+        let on = |curve: &CurveGeometry| {
+            evaluate::curve_point(&ctx, curve, at)
+                .unwrap()
+                .unwrap()
+                .get()
+        };
+        let (stored, refined) = (on(&chart), on(&solved));
+        // The sag of a 19 degree chord on a radius of 10 is 0.137.
+        assert!(stored.distance(refined) < 0.14, "{at}: {refined:?}");
+        assert!(
+            (refined.z - ribbon::HEIGHT).abs() <= super::REFINED_CHORD_TOLERANCE_MM,
+            "{at}: off the plane at {refined:?}"
+        );
+        near = cadmpeg_ir::eval::nurbs_surface_parameter_within_tolerance(
+            &ctx,
+            band,
+            refined,
+            Some(near),
+            super::REFINED_CHORD_TOLERANCE_MM,
+        )
+        .unwrap()
+        .unwrap_or_else(|| panic!("{at}: off the ribbon at {refined:?}"))
+        .get();
+    }
+}
+
+/// The flank of a thread: a ruled B-spline band from radius 8 to radius 10
+/// that rises `RISE` across its width and `PITCH` per turn, 24 turns long.
+/// The coarse grid of an unseeded foot search has its `v` nodes three turns
+/// apart, all at angle zero.
+mod flank {
+    use super::{Point3, SolvedSurfaceGeometry, SurfaceGeometry, Vector3};
+    use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
+
+    const PITCH: f64 = 2.0;
+    const RISE: f64 = 1.0;
+    const QUARTERS: u32 = 96;
+
+    /// `u` runs from radius 8 to radius 10, `v` counts quarter turns.
+    pub(super) fn surface() -> SurfaceGeometry {
+        let drop = PITCH / 4.0;
+        let row = |radius: f64, lift: f64| {
+            let mut poles = vec![Point3::new(radius, 0.0, lift)];
+            for quarter in 0..QUARTERS {
+                let start = f64::from(quarter) * FRAC_PI_2;
+                let (middle, end) = (start + FRAC_PI_2 / 2.0, start + FRAC_PI_2);
+                let height = lift + f64::from(quarter) * drop;
+                let reach = radius / FRAC_1_SQRT_2;
+                poles.push(Point3::new(
+                    reach * middle.cos(),
+                    reach * middle.sin(),
+                    height + drop / 2.0,
+                ));
+                poles.push(Point3::new(
+                    radius * end.cos(),
+                    radius * end.sin(),
+                    height + drop,
+                ));
+            }
+            poles
+        };
+        let weights = (0..=2 * QUARTERS)
+            .map(|pole| if pole % 2 == 1 { FRAC_1_SQRT_2 } else { 1.0 })
+            .collect::<Vec<_>>();
+        let mut knots = vec![0.0];
+        for quarter in 0..=QUARTERS {
+            knots.extend([f64::from(quarter); 2]);
+        }
+        knots.push(f64::from(QUARTERS));
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(2, knots, false),
+                NurbsSurfaceLanes::new(
+                    vec![row(8.0, 0.0), row(10.0, RISE)],
+                    Some(vec![weights.clone(), weights]),
+                ),
+                false,
+            )
+            .unwrap(),
+        ))
+    }
+
+    /// The point of the flank at `(u, v)`; for `v` past the last quarter turn,
+    /// the point the winding would reach there.
+    pub(super) fn point(u: f64, v: f64) -> Point3 {
+        let quarter = v.floor();
+        let part = v - quarter;
+        let basis = [
+            (1.0 - part) * (1.0 - part),
+            2.0 * part * (1.0 - part) * FRAC_1_SQRT_2,
+            part * part,
+        ];
+        let weight: f64 = basis.iter().sum();
+        // The middle pole is `(radius, radius)` in the frame of the quarter.
+        let ahead = (basis[0] + basis[1]) / weight;
+        let aside = (basis[1] + basis[2]) / weight;
+        let start = quarter * FRAC_PI_2;
+        let radius = 8.0 + 2.0 * u;
+        let rise = (basis[1] * 0.5 + basis[2]) / weight;
+        Point3::new(
+            radius * (ahead * start.cos() - aside * start.sin()),
+            radius * (ahead * start.sin() + aside * start.cos()),
+            u * RISE + (quarter + rise) * PITCH / 4.0,
+        )
+    }
+
+    /// The cylinder of radius 9, which the flank crosses at `u = 0.5`.
+    pub(super) fn cylinder() -> SurfaceGeometry {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                9.0,
+            )
+            .unwrap(),
+        ))
+    }
+
+    /// The plane through the axis that holds the ruling of the flank at `v`.
+    pub(super) fn meridian(v: f64) -> SurfaceGeometry {
+        let on = point(0.0, v);
+        let (x, y) = (on.x / 8.0, on.y / 8.0);
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(-y, x, 0.0),
+                Vector3::new(x, y, 0.0),
+            )
+            .unwrap(),
+        ))
+    }
+}
+
+/// The degree-one chart through `points`, one parameter unit apart.
+fn polyline(points: Vec<Point3>) -> NurbsCurve {
+    let last = f64::from(u32::try_from(points.len() - 1).unwrap());
+    let mut knots = vec![0.0];
+    knots.extend((0..u32::try_from(points.len()).unwrap()).map(f64::from));
+    knots.push(last);
+    NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap()
+}
+
+#[test]
+fn a_chart_that_starts_far_along_a_wound_support_refines_on_its_own_turn() {
+    let (surface, cylinder) = (flank::surface(), flank::cylinder());
+    let supports = [Support::Analytic(&surface), Support::Analytic(&cylinder)];
+    let points = (0..=8)
+        .map(|k| flank::point(0.5, 29.3 + f64::from(k) / 4.0))
+        .collect::<Vec<_>>();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    // The search with no start misses the first point by a turn or more.
+    let (missed, _, _) =
+        evaluate::nurbs_surface_foot_seeded_hinted(&ctx, &surface, points[0], None, &mut None)
+            .unwrap()
+            .unwrap();
+    assert!(missed.distance(points[0]) > 1.0, "{missed:?}");
+
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(points.clone())));
+    let refined = super::refine(&ctx, &chart, supports).unwrap().unwrap();
+    assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    for sample in 0..=64 {
+        let at = f64::from(sample) / 8.0;
+        let p = evaluate::curve_point(&ctx, &solved, at)
+            .unwrap()
+            .unwrap()
+            .get();
+        assert!((p.x.hypot(p.y) - 9.0).abs() < 2.0e-5, "{at}: {p:?}");
+        // Half a turn from the first point to the last, on that turn.
+        let height = flank::point(0.5, 29.3 + at / 4.0).z;
+        assert!((p.z - height).abs() < 0.05, "{at}: {p:?}");
+    }
+}
+
+#[test]
+fn a_chart_past_the_end_of_a_wound_support_keeps_its_stored_curve() {
+    let (surface, cylinder) = (flank::surface(), flank::cylinder());
+    let points = (0..=4)
+        .map(|k| flank::point(0.5, 95.5 + f64::from(k) / 4.0))
+        .collect::<Vec<_>>();
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(points)));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let refined = super::refine(
+        &ctx,
+        &chart,
+        [Support::Analytic(&surface), Support::Analytic(&cylinder)],
+    )
+    .unwrap();
+    assert!(refined.is_none());
+}
+
+#[test]
+fn a_ruling_far_along_a_wound_support_is_already_on_both() {
+    let (surface, meridian) = (flank::surface(), flank::meridian(29.3));
+    let chart = polyline(
+        [0.1, 0.5, 0.9]
+            .into_iter()
+            .map(|u| flank::point(u, 29.3))
+            .collect(),
+    );
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let (on_supports, _) = super::stored_on_supports_with_feet(
+        &ctx,
+        &chart,
+        [Support::Analytic(&surface), Support::Analytic(&meridian)],
+    )
+    .unwrap();
+    assert!(on_supports);
 }

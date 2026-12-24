@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::decode::u64_from_index;
 
-use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
-use crate::records::decal::DesignRecordHeader;
+use super::{close_scope_record, legacy_shifted, parse_scope_at_start, ShiftedSides};
 use crate::records::feature::extrude::DesignExtrudeExtent;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::extrude::DesignExtrudePrologue;
 use crate::records::feature::extrude::DesignExtrudeStart;
-use crate::test_support::lp_utf16;
+use crate::test_support::push_marked_reference;
 
 #[test]
 fn class_296_one_sided_to_face_extrude_scope_requires_exact_frame_shape() {
@@ -36,36 +35,19 @@ fn class_296_one_sided_to_face_extrude_scope_requires_exact_frame_shape() {
             &(u32::try_from(reference_count).expect("fixture value fits u32")).to_le_bytes(),
         );
         for reference in 0..reference_count {
-            bytes.push(1);
-            bytes.extend_from_slice(
-                &(RECORD_INDEX + 1 + u32::try_from(reference).expect("fixture value fits u32"))
-                    .to_le_bytes(),
+            push_marked_reference(
+                &mut bytes,
+                RECORD_INDEX + 1 + u32::try_from(reference).expect("fixture value fits u32"),
             );
-            bytes.extend_from_slice(&[0; 6]);
         }
         bytes.extend_from_slice(&1u32.to_le_bytes());
-        lp_utf16(&mut bytes, "Extrude");
-        let mut tail = [0; 76];
-        tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-        tail[30..34].copy_from_slice(&2u32.to_le_bytes());
-        bytes.extend_from_slice(&tail);
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"261");
-        bytes.extend_from_slice(&RECORD_INDEX.to_le_bytes());
+        close_scope_record(&mut bytes, "Extrude", 76, 30, *b"261", RECORD_INDEX);
         assert_eq!(bytes.len(), frame_length + 11);
         bytes
     };
 
-    let parse_raw = |bytes: &[u8], class_tag: &str| {
-        parse_parameter_scope(
-            bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-            RECORD_INDEX,
-            &crate::records::references::DesignClassTag::try_from(class_tag.to_owned()).unwrap(),
-            0,
-        )
-        .unwrap()
-    };
+    let parse_raw =
+        |bytes: &[u8], class_tag: &str| parse_scope_at_start(bytes, RECORD_INDEX, class_tag);
     let parse = |bytes: &[u8], class_tag: &str| {
         parse_raw(bytes, class_tag).expect("class-296 one-sided-to-face scope envelope")
     };
@@ -79,28 +61,21 @@ fn class_296_one_sided_to_face_extrude_scope_requires_exact_frame_shape() {
         );
         assert_eq!(
             scope.extrude_prologue(),
-            Some(DesignExtrudePrologue::LegacyShifted {
-                operation_prefix_marker_offset: None,
-                operation: DesignExtrudeOperation::Cut,
-                operation_offset: u64_from_index(layout::OPERATION),
-                direction_face_extend_values: [1, 2],
-                side_extent_discriminators: [2, 0],
-                side_extent_discriminator_offsets: [
-                    u64_from_index(layout::FIRST_SIDE_EXTENT),
-                    u64_from_index(layout::SECOND_SIDE_EXTENT),
-                ],
-                extent: Some(DesignExtrudeExtent::OneSidedToFace),
-                direction_face_extend_offsets: [
-                    u64_from_index(layout::DIRECTION),
-                    u64_from_index(layout::FACE_EXTEND),
-                ],
-                direction_reversed: true,
-                direction_reversed_offset: u64_from_index(layout::DIRECTION_REVERSED),
-                solid_operation: true,
-                solid_operation_offset: u64_from_index(layout::GEOMETRY_KIND),
-                start: DesignExtrudeStart::ProfilePlane,
-                start_offset: u64_from_index(layout::START_SUPPORT),
-            })
+            Some(legacy_shifted(
+                u64_from_index(layout::OPERATION),
+                DesignExtrudeOperation::Cut,
+                [1, 2],
+                true,
+                DesignExtrudeStart::ProfilePlane,
+                &ShiftedSides {
+                    discriminators: [2, 0],
+                    offsets: [
+                        u64_from_index(layout::FIRST_SIDE_EXTENT),
+                        u64_from_index(layout::SECOND_SIDE_EXTENT),
+                    ],
+                    extent: DesignExtrudeExtent::OneSidedToFace
+                }
+            ))
         );
     }
 
@@ -152,37 +127,15 @@ fn class_296_symmetric_distance_extrude_scope_requires_exact_frame_shape() {
         &(u32::try_from(REFERENCE_MEMBERS.len()).expect("fixture value fits u32")).to_le_bytes(),
     );
     for reference in REFERENCE_MEMBERS {
-        bytes.push(1);
-        bytes.extend_from_slice(&reference.to_le_bytes());
-        bytes.extend_from_slice(&[0; 6]);
+        push_marked_reference(&mut bytes, reference);
     }
     bytes.extend_from_slice(&1u32.to_le_bytes());
-    lp_utf16(&mut bytes, "Extrude");
-    let mut tail = [0; 76];
-    tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-    tail[30..34].copy_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&tail);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"261");
-    bytes.extend_from_slice(&RECORD_INDEX.to_le_bytes());
+    close_scope_record(&mut bytes, "Extrude", 76, 30, *b"261", RECORD_INDEX);
     assert_eq!(bytes.len(), 450 + 11);
 
-    let header = DesignRecordHeader {
-        id: "generated:scope-header#class-296-symmetric".into(),
-        record_index: RECORD_INDEX,
-        class_tag: crate::records::references::DesignClassTag::try_from("296".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
     let parse = |bytes: &[u8]| {
-        parse_parameter_scope(
-            bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-            header.record_index,
-            &header.class_tag,
-            header.byte_offset,
-        )
-        .unwrap()
-        .expect("class-296 symmetric-distance scope envelope")
+        parse_scope_at_start(bytes, RECORD_INDEX, "296")
+            .expect("class-296 symmetric-distance scope envelope")
     };
     let scope = parse(&bytes);
     assert_eq!(scope.frame_length(), 450);
@@ -200,28 +153,21 @@ fn class_296_symmetric_distance_extrude_scope_requires_exact_frame_shape() {
     );
     assert_eq!(
         scope.extrude_prologue(),
-        Some(DesignExtrudePrologue::LegacyShifted {
-            operation_prefix_marker_offset: None,
-            operation: DesignExtrudeOperation::Cut,
-            operation_offset: u64_from_index(layout::OPERATION),
-            direction_face_extend_values: [3, 2],
-            side_extent_discriminators: [1, 0],
-            side_extent_discriminator_offsets: [
-                u64_from_index(layout::FIRST_SIDE_EXTENT),
-                u64_from_index(layout::SECOND_SIDE_EXTENT),
-            ],
-            extent: Some(DesignExtrudeExtent::SymmetricDistance),
-            direction_face_extend_offsets: [
-                u64_from_index(layout::DIRECTION),
-                u64_from_index(layout::FACE_EXTEND),
-            ],
-            direction_reversed: false,
-            direction_reversed_offset: u64_from_index(layout::DIRECTION_REVERSED),
-            solid_operation: true,
-            solid_operation_offset: u64_from_index(layout::GEOMETRY_KIND),
-            start: DesignExtrudeStart::ProfilePlane,
-            start_offset: u64_from_index(layout::START_SUPPORT),
-        })
+        Some(legacy_shifted(
+            u64_from_index(layout::OPERATION),
+            DesignExtrudeOperation::Cut,
+            [3, 2],
+            false,
+            DesignExtrudeStart::ProfilePlane,
+            &ShiftedSides {
+                discriminators: [1, 0],
+                offsets: [
+                    u64_from_index(layout::FIRST_SIDE_EXTENT),
+                    u64_from_index(layout::SECOND_SIDE_EXTENT),
+                ],
+                extent: DesignExtrudeExtent::SymmetricDistance
+            }
+        ))
     );
 
     let mut invalid_extent = bytes.clone();
@@ -291,37 +237,15 @@ fn class_296_two_sided_to_faces_extrude_scope_requires_exact_frame_shape() {
         &(u32::try_from(REFERENCE_MEMBERS.len()).expect("fixture value fits u32")).to_le_bytes(),
     );
     for reference in REFERENCE_MEMBERS {
-        bytes.push(1);
-        bytes.extend_from_slice(&reference.to_le_bytes());
-        bytes.extend_from_slice(&[0; 6]);
+        push_marked_reference(&mut bytes, reference);
     }
     bytes.extend_from_slice(&1u32.to_le_bytes());
-    lp_utf16(&mut bytes, "Extrude");
-    let mut tail = [0; 76];
-    tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-    tail[30..34].copy_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&tail);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"261");
-    bytes.extend_from_slice(&RECORD_INDEX.to_le_bytes());
+    close_scope_record(&mut bytes, "Extrude", 76, 30, *b"261", RECORD_INDEX);
     assert_eq!(bytes.len(), 536 + 11);
 
-    let header = DesignRecordHeader {
-        id: "generated:scope-header#class-296-two-sided-to-faces".into(),
-        record_index: RECORD_INDEX,
-        class_tag: crate::records::references::DesignClassTag::try_from("296".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
     let parse = |bytes: &[u8]| {
-        parse_parameter_scope(
-            bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-            header.record_index,
-            &header.class_tag,
-            header.byte_offset,
-        )
-        .unwrap()
-        .expect("class-296 two-sided-to-faces scope envelope")
+        parse_scope_at_start(bytes, RECORD_INDEX, "296")
+            .expect("class-296 two-sided-to-faces scope envelope")
     };
     let scope = parse(&bytes);
     assert_eq!(scope.frame_length(), 536);
@@ -339,28 +263,21 @@ fn class_296_two_sided_to_faces_extrude_scope_requires_exact_frame_shape() {
     );
     assert_eq!(
         scope.extrude_prologue(),
-        Some(DesignExtrudePrologue::LegacyShifted {
-            operation_prefix_marker_offset: None,
-            operation: DesignExtrudeOperation::Join,
-            operation_offset: u64_from_index(layout::OPERATION),
-            direction_face_extend_values: [2, 2],
-            side_extent_discriminators: [2, 0],
-            side_extent_discriminator_offsets: [
-                u64_from_index(layout::FIRST_SIDE_EXTENT),
-                u64_from_index(layout::SECOND_SIDE_EXTENT),
-            ],
-            extent: Some(DesignExtrudeExtent::TwoSidedToFaces),
-            direction_face_extend_offsets: [
-                u64_from_index(layout::DIRECTION),
-                u64_from_index(layout::FACE_EXTEND)
-            ],
-            direction_reversed: false,
-            direction_reversed_offset: u64_from_index(layout::DIRECTION_REVERSED),
-            solid_operation: true,
-            solid_operation_offset: u64_from_index(layout::GEOMETRY_KIND),
-            start: DesignExtrudeStart::ProfilePlane,
-            start_offset: u64_from_index(layout::START_SUPPORT),
-        })
+        Some(legacy_shifted(
+            u64_from_index(layout::OPERATION),
+            DesignExtrudeOperation::Join,
+            [2, 2],
+            false,
+            DesignExtrudeStart::ProfilePlane,
+            &ShiftedSides {
+                discriminators: [2, 0],
+                offsets: [
+                    u64_from_index(layout::FIRST_SIDE_EXTENT),
+                    u64_from_index(layout::SECOND_SIDE_EXTENT),
+                ],
+                extent: DesignExtrudeExtent::TwoSidedToFaces
+            }
+        ))
     );
 
     let mut alternate_face_extend = bytes.clone();
@@ -455,39 +372,16 @@ fn class_296_legacy_one_sided_extrude_scopes_require_exact_frame_shape() {
         );
 
         for reference in reference_members {
-            bytes.push(1);
-            bytes.extend_from_slice(&reference.to_le_bytes());
-            bytes.extend_from_slice(&[0; 6]);
+            push_marked_reference(&mut bytes, *reference);
         }
         bytes.extend_from_slice(&1u32.to_le_bytes());
-        lp_utf16(&mut bytes, "Extrude");
-        let mut tail = [0; 76];
-        tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-        tail[30..34].copy_from_slice(&2u32.to_le_bytes());
-        bytes.extend_from_slice(&tail);
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"261");
-        bytes.extend_from_slice(&RECORD_INDEX.to_le_bytes());
+        close_scope_record(&mut bytes, "Extrude", 76, 30, *b"261", RECORD_INDEX);
         assert_eq!(bytes.len(), frame_length + 11);
         bytes
     };
 
-    let header = DesignRecordHeader {
-        id: "generated:scope-header#class-296-legacy-one-sided".into(),
-        record_index: RECORD_INDEX,
-        class_tag: crate::records::references::DesignClassTag::try_from("296".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
     let prologue = |bytes: &[u8]| {
-        parse_parameter_scope(
-            bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-            header.record_index,
-            &header.class_tag,
-            header.byte_offset,
-        )
-        .unwrap()
-        .and_then(|scope| scope.extrude_prologue())
+        parse_scope_at_start(bytes, RECORD_INDEX, "296").and_then(|scope| scope.extrude_prologue())
     };
     let assert_valid = |bytes: &[u8],
                         frame_length: usize,
@@ -496,15 +390,8 @@ fn class_296_legacy_one_sided_extrude_scopes_require_exact_frame_shape() {
                         extent: DesignExtrudeExtent,
                         face_extend: u32,
                         direction_reversed: bool| {
-        let scope = parse_parameter_scope(
-            bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-            header.record_index,
-            &header.class_tag,
-            header.byte_offset,
-        )
-        .unwrap()
-        .expect("class-296 legacy one-sided scope");
+        let scope = parse_scope_at_start(bytes, RECORD_INDEX, "296")
+            .expect("class-296 legacy one-sided scope");
         assert_eq!(scope.frame_length(), u64_from_index(frame_length));
         assert_eq!(
             scope.reference_count_offset(),
@@ -518,41 +405,29 @@ fn class_296_legacy_one_sided_extrude_scopes_require_exact_frame_shape() {
                 .collect::<Vec<_>>(),
             reference_members
         );
+        let (first_discriminator, second_side_extent) =
+            if matches!(extent, DesignExtrudeExtent::OneSidedToFace) {
+                (2, to_face_tail::SECOND_SIDE_EXTENT)
+            } else {
+                (1, distance_tail::SECOND_SIDE_EXTENT)
+            };
         assert_eq!(
             scope.extrude_prologue(),
-            Some(DesignExtrudePrologue::LegacyShifted {
-                operation_prefix_marker_offset: None,
-                operation: DesignExtrudeOperation::Cut,
-                operation_offset: u64_from_index(prefix::OPERATION),
-                direction_face_extend_values: [1, face_extend],
-                side_extent_discriminators: [
-                    if matches!(extent, DesignExtrudeExtent::OneSidedToFace) {
-                        2
-                    } else {
-                        1
-                    },
-                    0,
-                ],
-                side_extent_discriminator_offsets: [
-                    u64_from_index(prefix::FIRST_SIDE_EXTENT),
-                    if matches!(extent, DesignExtrudeExtent::OneSidedToFace) {
-                        u64_from_index(to_face_tail::SECOND_SIDE_EXTENT)
-                    } else {
-                        u64_from_index(distance_tail::SECOND_SIDE_EXTENT)
-                    },
-                ],
-                extent: Some(extent),
-                direction_face_extend_offsets: [
-                    u64_from_index(prefix::DIRECTION),
-                    u64_from_index(prefix::FACE_EXTEND),
-                ],
+            Some(legacy_shifted(
+                u64_from_index(prefix::OPERATION),
+                DesignExtrudeOperation::Cut,
+                [1, face_extend],
                 direction_reversed,
-                direction_reversed_offset: u64_from_index(prefix::DIRECTION_REVERSED),
-                solid_operation: true,
-                solid_operation_offset: u64_from_index(prefix::GEOMETRY_KIND),
-                start: DesignExtrudeStart::FromFace,
-                start_offset: u64_from_index(prefix::START_SUPPORT),
-            })
+                DesignExtrudeStart::FromFace,
+                &ShiftedSides {
+                    discriminators: [first_discriminator, 0],
+                    offsets: [
+                        u64_from_index(prefix::FIRST_SIDE_EXTENT),
+                        u64_from_index(second_side_extent),
+                    ],
+                    extent,
+                },
+            ))
         );
     };
 

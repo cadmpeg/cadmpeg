@@ -8,6 +8,7 @@
 
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
@@ -207,6 +208,21 @@ pub(crate) struct HalfEdgeVertexIncidence {
     pub(crate) end_vertex_id: Option<NonZeroU32>,
 }
 
+/// Gather what each of the two half-edge sides of a curve states.
+fn curve_sides<'a, T>(
+    incidence: &'a [HalfEdgeVertexIncidence],
+    stated: impl Fn(&'a HalfEdgeVertexIncidence) -> T,
+) -> BTreeMap<u32, [SingleSide<T>; 2]> {
+    let mut by_curve = BTreeMap::new();
+    for binding in incidence {
+        let sides = by_curve
+            .entry(binding.half_edge.curve_id)
+            .or_insert_with(|| [SingleSide::Empty, SingleSide::Empty]);
+        sides[binding.half_edge.side.index()].push(stated(binding));
+    }
+    by_curve
+}
+
 /// Return each uniquely identified curve's two half-edge start vertices.
 ///
 /// Start vertices come from the vertex-orbit relation and remain available
@@ -215,16 +231,7 @@ pub(crate) struct HalfEdgeVertexIncidence {
 pub(crate) fn edge_start_vertex_pairs(
     incidence: &[HalfEdgeVertexIncidence],
 ) -> BTreeMap<u32, [NonZeroU32; 2]> {
-    let mut by_curve = BTreeMap::<u32, [SingleSide<NonZeroU32>; 2]>::new();
-    for binding in incidence {
-        let sides = match by_curve.entry(binding.half_edge.curve_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert([SingleSide::Empty, SingleSide::Empty])
-            }
-        };
-        sides[binding.half_edge.side.index()].push(binding.start_vertex_id);
-    }
+    let by_curve = curve_sides(incidence, |binding| binding.start_vertex_id);
     let mut pairs = BTreeMap::new();
     for (curve_id, sides) in by_curve {
         if let (Some(first), Some(second)) = (sides[0].sole(), sides[1].sole()) {
@@ -297,16 +304,7 @@ pub(crate) fn vertex_incident_faces(
 pub(crate) fn edge_vertex_pairs(
     incidence: &[HalfEdgeVertexIncidence],
 ) -> BTreeMap<u32, [NonZeroU32; 2]> {
-    let mut by_curve = BTreeMap::<u32, [SingleSide<&HalfEdgeVertexIncidence>; 2]>::new();
-    for binding in incidence {
-        let sides = match by_curve.entry(binding.half_edge.curve_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert([SingleSide::Empty, SingleSide::Empty])
-            }
-        };
-        sides[binding.half_edge.side.index()].push(binding);
-    }
+    let by_curve = curve_sides(incidence, |binding| binding);
     let mut pairs = BTreeMap::new();
     for (curve_id, sides) in by_curve {
         let (Some(forward), Some(reverse)) = (sides[0].sole(), sides[1].sole()) else {
@@ -376,8 +374,8 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
         let Some(&other) = by_id.get(&twin_previous) else {
             continue;
         };
-        let mut left = vertex_component_root(&mut parents, position);
-        let mut right = vertex_component_root(&mut parents, other);
+        let mut left = disjoint_set::root(&mut parents, position);
+        let mut right = disjoint_set::root(&mut parents, other);
         if left != right {
             if sizes[left] < sizes[right] {
                 std::mem::swap(&mut left, &mut right);
@@ -390,7 +388,7 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
     let mut group_by_root: Vec<Option<usize>> = edges.iter().map(|_| None).collect();
     let mut groups: Vec<Vec<HalfEdgeId>> = Vec::new();
     for (&half_edge, &position) in &by_id {
-        let root = vertex_component_root(&mut parents, position);
+        let root = disjoint_set::root(&mut parents, position);
         let group = match group_by_root[root] {
             Some(group) => group,
             None => {
@@ -415,7 +413,7 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
     }
     let mut start_vertex: Vec<Option<NonZeroU32>> = edges.iter().map(|_| None).collect();
     for &position in by_id.values() {
-        let root = vertex_component_root(&mut parents, position);
+        let root = disjoint_set::root(&mut parents, position);
         start_vertex[position] = group_by_root[root]
             .and_then(id_from_index)
             .and_then(|group| group.checked_add(1))
@@ -439,15 +437,6 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
         incidence,
         unstatable_orbits,
     })
-}
-
-fn vertex_component_root(parents: &mut [usize], mut position: usize) -> usize {
-    while parents[position] != position {
-        let parent = parents[position];
-        parents[position] = parents[parent];
-        position = parent;
-    }
-    position
 }
 
 /// Group bounded face references connected by uniquely identified curve

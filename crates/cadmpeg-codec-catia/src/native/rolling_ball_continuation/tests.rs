@@ -47,12 +47,21 @@ fn continuation_distinguishes_absent_79_and_87_byte_forms() {
     ] {
         let (mut bytes, tail) = fixture(2, false, form);
         assert_eq!(bytes.len() - tail, length);
-        for control in [3, 5] {
+        for (control, inside, maximal_u) in [(3, 0, [0.0_f64, 1.0]), (5, 1, [0.25_f64, 0.75])] {
+            for flag in [59, 60] {
+                bytes[tail + flag] = inside;
+            }
+            set_word(&mut bytes, tail + 63, maximal_u[0]);
+            set_word(&mut bytes, tail + 71, maximal_u[1]);
             bytes[tail + crate::layout::rolling_ball_tail_prefix::CONTROL] = control;
             let row = decode(&bytes).remove(0);
             assert_eq!(row.raw_control, control);
             assert_eq!(row.reference_scalar_repeat_bits, repeated);
             assert_eq!(row.scalar_jet, ScalarJet::Absent);
+            // Mismatched inside flag keeps consistent limits.
+            bytes[tail + 59] = 1 - inside;
+            assert_eq!(decode(&bytes).len(), 1);
+            bytes[tail + 59] = inside;
         }
     }
 }
@@ -241,14 +250,7 @@ fn continuation_wire_authenticates_every_redundant_word_and_offset() {
 #[test]
 fn continuation_source_indices_keep_logical_and_physical_frame_identity() {
     let (frame, _) = fixture(2, false, TailForm::Absent79);
-    let mut bytes = vec![0xff; 3];
-    bytes.extend_from_slice(&frame);
-    let second = bytes.len();
-    bytes.extend_from_slice(&frame);
-    let records = crate::wire::records::consolidated_records_in_range_sources(
-        &bytes,
-        [Some(3..second), Some(second..bytes.len())],
-    );
+    let (bytes, second, records) = crate::test_support::two_bounded_frame_sources(&frame);
     let rows = crate::test_support::with_service_context(|ctx| derive(ctx, &bytes, &records))
         .expect("source admission");
     assert_eq!(rows.len(), 2);

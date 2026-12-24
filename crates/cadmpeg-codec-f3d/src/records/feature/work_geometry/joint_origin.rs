@@ -11,7 +11,7 @@ use crate::layout::{
     coordinate_system_direct_carrier_v16 as coordinate_system,
     joint_origin_direct_carrier_369 as short, joint_origin_direct_carrier_391 as long,
     joint_origin_direct_carrier_412 as extended, joint_origin_direct_carrier_v16 as counted,
-    joint_origin_scope_carrier_separation,
+    joint_origin_identity_carrier_v16 as identity, joint_origin_scope_carrier_separation,
 };
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignJointOriginTransform, DesignParameterScope,
@@ -30,12 +30,6 @@ const INPUT_COUNTS: std::ops::RangeInclusive<u32> = 1..=4;
 /// The input counts of the 399- and 421-byte carriers, whose length and
 /// registered type select the frame without a check of the input run.
 const LENGTH_SELECTED_COUNTS: [u32; 2] = [2, 4];
-/// The bytes of the matrix that the identity form of a version-16 carrier
-/// omits.
-const MATRIX_LEN: usize = 16 * size_of::<f64>();
-/// The bytes between the input run and the scope backlink.
-const INPUT_TAIL_LEN: usize =
-    counted::SCOPE_BACKLINK - counted::INPUT_COUNT - size_of::<u32>() - INPUT_REFERENCE_LEN;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignJointOriginCarrierEvidence {
@@ -44,20 +38,31 @@ pub(crate) struct DesignJointOriginCarrierEvidence {
     pub(crate) scope_backlink: NativeBytes<[u8; 11]>,
 }
 
+impl DesignJointOriginCarrierEvidence {
+    /// Whether the stored prefix holds the identity marker of a carrier
+    /// without a matrix.
+    pub(crate) fn stores_identity_marker(&self) -> bool {
+        self.prefix
+            .get(identity::IDENTITY_MARKER - short::ZERO_PREFIX)
+            .is_some_and(|marker| *marker == 1)
+    }
+}
+
 pub(crate) struct DirectJointOriginCarrier {
     pub(crate) record_index: u32,
     pub(crate) start: u64,
     pub(crate) length: usize,
+    /// The offset of the solved frame: of its matrix, or of the identity
+    /// marker of a form without one.
     pub(crate) matrix: usize,
     pub(crate) scope_backlink: usize,
     pub(crate) construction_reference: usize,
     pub(crate) reference_suffix: &'static [u8],
-    /// Whether the flip byte and a zero byte follow the suffix. The matrix
-    /// holds the flipped frame.
+    /// Whether the flip byte and the identity marker follow the suffix. The
+    /// solved frame is the flipped frame.
     stores_flip: bool,
-    /// Whether the carrier omits its matrix, which is the identity. `matrix`
-    /// is then the end of the prefix.
-    pub(crate) identity: bool,
+    /// Whether the identity marker stands in place of the matrix.
+    pub(crate) is_identity: bool,
     prefix_marker: Option<usize>,
     /// The input count that `admits_inputs` checks; `None` for a form whose
     /// input run is unchecked.
@@ -75,9 +80,7 @@ impl DirectJointOriginCarrier {
         if scope.kind() == DesignFeatureKind::CoordinateSystem {
             return Self::coordinate_system(scope, length)
                 .into_iter()
-                .chain(Self::without_matrix(length, |full| {
-                    Self::coordinate_system(scope, full)
-                }))
+                .chain(Self::coordinate_system_identity(scope, length))
                 .collect();
         }
         Self::forms(scope)
@@ -85,9 +88,7 @@ impl DirectJointOriginCarrier {
                 forms
                     .into_iter()
                     .chain(Self::counted(scope, length))
-                    .chain(Self::without_matrix(length, |full| {
-                        Self::counted(scope, full)
-                    }))
+                    .chain(Self::identity(scope, length))
                     .filter(|carrier| carrier.length == length)
                     .collect()
             })
@@ -124,7 +125,7 @@ impl DirectJointOriginCarrier {
             construction_reference: short::CONSTRUCTION_REFERENCE,
             reference_suffix: &short::ZERO_AFTER_REFERENCE_VALUE,
             stores_flip: false,
-            identity: false,
+            is_identity: false,
             prefix_marker: None,
             inputs: None,
             input_count: counted::INPUT_COUNT,
@@ -146,7 +147,7 @@ impl DirectJointOriginCarrier {
             construction_reference: extended::CONSTRUCTION_REFERENCE,
             reference_suffix: &extended::REFERENCE_SUFFIX_VALUE,
             stores_flip: false,
-            identity: false,
+            is_identity: false,
             prefix_marker: None,
             inputs: None,
             input_count: counted::INPUT_COUNT,
@@ -177,13 +178,36 @@ impl DirectJointOriginCarrier {
             construction_reference: counted::CONSTRUCTION_REFERENCE,
             reference_suffix: &counted::REFERENCE_SUFFIX_VALUE,
             stores_flip: true,
-            identity: false,
+            is_identity: false,
             prefix_marker: Some(counted::PREFIX_MARKER),
             inputs: (!LENGTH_SELECTED_COUNTS.contains(&inputs)).then_some(inputs),
             input_count: counted::INPUT_COUNT,
             scope_type: JOINT_ORIGIN_TYPE,
             version: 16,
         })
+    }
+
+    /// The version-16 carrier of `length` bytes that stores the identity
+    /// marker and no matrix.
+    fn identity(scope: &DesignParameterScope, length: usize) -> Option<Self> {
+        let omitted = counted::INPUT_COUNT - identity::INPUT_COUNT;
+        let carrier = Self::counted(scope, length.checked_add(omitted)?)?;
+        let extra = carrier.length.checked_sub(counted::LEN)?;
+        Some(Self {
+            length,
+            matrix: identity::IDENTITY_MARKER,
+            scope_backlink: length.checked_sub(INPUT_REFERENCE_LEN)?,
+            is_identity: true,
+            inputs: u32::try_from(extra / INPUT_REFERENCE_LEN + 1).ok(),
+            input_count: identity::INPUT_COUNT,
+            ..carrier
+        })
+    }
+
+    /// The offset after the prefix, which holds the identity marker of a form
+    /// that stores one.
+    pub(crate) fn prefix_end(&self) -> usize {
+        self.matrix + usize::from(self.is_identity)
     }
 
     /// The version-16 carrier of a `CoordinateSystem` scope: the counted form
@@ -204,21 +228,17 @@ impl DirectJointOriginCarrier {
         })
     }
 
-    /// The identity form of `length` bytes of the version-16 carrier that
-    /// `full` gives for the length with the matrix.
-    fn without_matrix(length: usize, full: impl FnOnce(usize) -> Option<Self>) -> Option<Self> {
-        let carrier = full(length.checked_add(MATRIX_LEN)?)?;
-        let input_count = carrier.input_count.checked_sub(MATRIX_LEN)?;
-        let scope_backlink = carrier.scope_backlink.checked_sub(MATRIX_LEN)?;
-        let run = scope_backlink
-            .checked_sub(input_count)?
-            .checked_sub(size_of::<u32>() + INPUT_TAIL_LEN)?;
+    /// The `CoordinateSystem` carrier of `length` bytes that stores the
+    /// identity marker and no matrix.
+    fn coordinate_system_identity(scope: &DesignParameterScope, length: usize) -> Option<Self> {
+        let omitted = counted::INPUT_COUNT - identity::INPUT_COUNT;
+        let carrier = Self::coordinate_system(scope, length.checked_add(omitted)?)?;
         Some(Self {
             length,
-            identity: true,
-            scope_backlink,
-            input_count,
-            inputs: Some(u32::try_from(run / INPUT_REFERENCE_LEN).ok()?),
+            matrix: identity::IDENTITY_MARKER,
+            scope_backlink: length.checked_sub(INPUT_REFERENCE_LEN)?,
+            is_identity: true,
+            input_count: carrier.input_count - omitted,
             ..carrier
         })
     }
@@ -264,21 +284,20 @@ impl DirectJointOriginCarrier {
     }
 
     /// Whether `suffix`, the bytes between the construction reference and the
-    /// matrix, is the stored suffix, followed by the flip byte and the identity
-    /// marker in a form that stores them.
+    /// end of the prefix, is the stored suffix. In a form that stores the flip
+    /// byte, that byte and the identity marker follow it. In the other forms,
+    /// the identity marker is the last byte of the suffix.
     fn admits_suffix(&self, suffix: &[u8]) -> bool {
-        let marker = u8::from(self.identity);
         if self.stores_flip {
             matches!(
                 suffix.strip_prefix(self.reference_suffix),
-                Some([0 | 1, stored]) if *stored == marker
+                Some([0 | 1, marker]) if *marker == u8::from(self.is_identity)
             )
-        } else if self.identity {
-            suffix.split_last().map(|(last, rest)| (*last, rest))
-                == self
-                    .reference_suffix
-                    .split_last()
-                    .map(|(_, rest)| (marker, rest))
+        } else if self.is_identity {
+            matches!(
+                (suffix.split_last(), self.reference_suffix.split_last()),
+                (Some((1, stored)), Some((_, expected))) if stored == expected
+            )
         } else {
             suffix == self.reference_suffix
         }

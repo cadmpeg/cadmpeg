@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Plane, cylinder and cone rows of the faces of one historical state.
 
+use super::blend_spine::unique_rows;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalTopology,
 };
 use std::collections::HashMap;
+
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Carrier<'a> {
@@ -14,36 +17,21 @@ pub(crate) enum Carrier<'a> {
     Cone(&'a AsmHistoricalCone),
 }
 
-/// Rows of one state, keyed by slot. A slot with two rows maps to `None`.
-fn unique_rows<'a, R>(
-    rows: impl IntoIterator<Item = &'a R>,
-    slot: impl Fn(&R) -> i64,
-) -> HashMap<i64, Option<&'a R>> {
-    let mut unique = HashMap::new();
-    for row in rows {
-        unique
-            .entry(slot(row))
-            .and_modify(|found| *found = None)
-            .or_insert(Some(row));
-    }
-    unique
-}
-
 /// The face bindings and the plane, cylinder and cone rows of one state.
 pub(crate) struct StateRows<'a> {
-    bindings: HashMap<i64, Option<&'a AsmHistoricalCarrierBinding>>,
-    planes: HashMap<i64, Option<&'a AsmHistoricalPlane>>,
-    cylinders: HashMap<i64, Option<&'a AsmHistoricalCylinder>>,
-    cones: HashMap<i64, Option<&'a AsmHistoricalCone>>,
+    bindings: FastMap<i64, Option<&'a AsmHistoricalCarrierBinding>>,
+    planes: FastMap<i64, Option<&'a AsmHistoricalPlane>>,
+    cylinders: FastMap<i64, Option<&'a AsmHistoricalCylinder>>,
+    cones: FastMap<i64, Option<&'a AsmHistoricalCone>>,
 }
 
 impl<'a> StateRows<'a> {
     pub(crate) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         Self {
-            bindings: unique_rows(&topology.face_surfaces, |row| row.entity),
-            planes: unique_rows(&topology.surface_planes, |row| row.surface),
-            cylinders: unique_rows(&topology.surface_cylinders, |row| row.surface),
-            cones: unique_rows(&topology.surface_cones, |row| row.surface),
+            bindings: unique_rows(&topology.face_surfaces, |row| (row.entity, row)),
+            planes: unique_rows(&topology.surface_planes, |row| (row.surface, row)),
+            cylinders: unique_rows(&topology.surface_cylinders, |row| (row.surface, row)),
+            cones: unique_rows(&topology.surface_cones, |row| (row.surface, row)),
         }
     }
 

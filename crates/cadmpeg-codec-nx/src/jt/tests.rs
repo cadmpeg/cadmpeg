@@ -4,15 +4,25 @@
 use super::{decode_arithmetic, parse_probability_context, ArithmeticWorkBound};
 use cadmpeg_ir::scalar::FiniteBinary32;
 
-fn decode_int32_cdp2(bytes: &[u8]) -> Option<(Vec<i32>, usize)> {
-    crate::test_support::with_decode_context_over(
+/// Run one JT decoder over `bytes` under the default policy.
+fn decode_stream<T>(
+    bytes: &[u8],
+    decode: impl FnOnce(
+        &cadmpeg_core::decode::DecodeContext<'_>,
+        &ArithmeticWorkBound,
+    ) -> Result<T, cadmpeg_core::CodecError>,
+) -> T {
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         bytes,
         |_| {},
-        |ctx| {
-            super::decode_int32_cdp2(ctx, &ArithmeticWorkBound::default(), bytes)
-                .expect("the JT test stream decodes")
-        },
+        |ctx| decode(ctx, &ArithmeticWorkBound::default()).expect("the JT test stream decodes"),
     )
+}
+
+fn decode_int32_cdp2(bytes: &[u8]) -> Option<(Vec<i32>, usize)> {
+    decode_stream(bytes, |ctx, bound| {
+        super::decode_int32_cdp2(ctx, bound, bytes)
+    })
 }
 
 #[test]
@@ -28,7 +38,7 @@ fn jt_int32_cdp2_decodes_counted_vector() {
 fn jt_int32_cdp2_refuses_nesting_at_caller_limit() {
     let packet = [2, 0, 0, 0, 1, 21, 0, 0, 0, 0x00, 0xc0, 0x16, 0x04];
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &packet,
         |policy| {
             policy.limits.max_recursion_depth = 0;
@@ -47,14 +57,9 @@ fn jt_int32_cdp2_refuses_nesting_at_caller_limit() {
 }
 
 fn frame_int32_cdp2(bytes: &[u8]) -> Option<(u32, u8, usize)> {
-    crate::test_support::with_decode_context_over(
-        bytes,
-        |_| {},
-        |ctx| {
-            super::frame_int32_cdp2(ctx, &ArithmeticWorkBound::default(), bytes)
-                .expect("the JT test stream decodes")
-        },
-    )
+    decode_stream(bytes, |ctx, bound| {
+        super::frame_int32_cdp2(ctx, bound, bytes)
+    })
 }
 
 fn decode_vertex_coordinates(
@@ -63,22 +68,10 @@ fn decode_vertex_coordinates(
     ranges: [super::QuantizedRange; 3],
     bits: [u8; 3],
 ) -> Option<(Vec<[FiniteBinary32; 3]>, u32, usize)> {
-    crate::test_support::with_decode_context_over(
-        bytes,
-        |_| {},
-        |ctx| {
-            super::decode_vertex_coordinates(
-                ctx,
-                &ArithmeticWorkBound::default(),
-                bytes,
-                count,
-                ranges,
-                bits,
-            )
-            .expect("the JT test stream decodes")
-            .map(|array| (array.values, array.hash, array.byte_len))
-        },
-    )
+    decode_stream(bytes, |ctx, bound| {
+        super::decode_vertex_coordinates(ctx, bound, bytes, count, ranges, bits)
+    })
+    .map(|array| (array.values, array.hash, array.byte_len))
 }
 
 fn decode_vertex_texture_coordinates(
@@ -86,21 +79,10 @@ fn decode_vertex_texture_coordinates(
     count: usize,
     bits: u8,
 ) -> Option<(Vec<Vec<FiniteBinary32>>, u32, usize)> {
-    crate::test_support::with_decode_context_over(
-        bytes,
-        |_| {},
-        |ctx| {
-            super::decode_vertex_texture_coordinates(
-                ctx,
-                &ArithmeticWorkBound::default(),
-                bytes,
-                count,
-                bits,
-            )
-            .expect("the JT test stream decodes")
-            .map(|array| (array.values, array.hash, array.byte_len))
-        },
-    )
+    decode_stream(bytes, |ctx, bound| {
+        super::decode_vertex_texture_coordinates(ctx, bound, bytes, count, bits)
+    })
+    .map(|array| (array.values, array.hash, array.byte_len))
 }
 
 fn decode_vertex_colors(
@@ -108,26 +90,16 @@ fn decode_vertex_colors(
     count: usize,
     bits: u8,
 ) -> Option<(Vec<[FiniteBinary32; 4]>, u32, usize)> {
-    crate::test_support::with_decode_context_over(
-        bytes,
-        |_| {},
-        |ctx| {
-            super::decode_vertex_colors(ctx, &ArithmeticWorkBound::default(), bytes, count, bits)
-                .expect("the JT test stream decodes")
-                .map(|array| (array.values, array.hash, array.byte_len))
-        },
-    )
+    decode_stream(bytes, |ctx, bound| {
+        super::decode_vertex_colors(ctx, bound, bytes, count, bits)
+    })
+    .map(|array| (array.values, array.hash, array.byte_len))
 }
 
 fn decode_vertex_flags(bytes: &[u8], count: usize) -> Option<(Vec<u32>, usize)> {
-    crate::test_support::with_decode_context_over(
-        bytes,
-        |_| {},
-        |ctx| {
-            super::decode_vertex_flags(ctx, &ArithmeticWorkBound::default(), bytes, count)
-                .expect("the JT test stream decodes")
-        },
-    )
+    decode_stream(bytes, |ctx, bound| {
+        super::decode_vertex_flags(ctx, bound, bytes, count)
+    })
 }
 
 const EPS_JT_NORMAL_RECONSTRUCTION: f32 = 1.0e-6;
@@ -137,45 +109,68 @@ fn range(minimum: f32, maximum: f32) -> super::QuantizedRange {
     super::QuantizedRange::new(minimum, maximum).expect("test quantization range is ordered")
 }
 
+/// Append the `width` low bits of `value`, most significant first.
+fn push_field(bits: &mut Vec<u8>, value: u32, width: u8) {
+    bits.extend(
+        (0..width)
+            .rev()
+            .map(|shift| u8::try_from((value >> shift) & 1).expect("fixture value fits u8")),
+    );
+}
+
+/// A bitlength-coded Int32 CDP2 packet of `value_count` values whose code is
+/// `bits`, packed into 32-bit words.
+fn bitlength_packet(bits: &[u8], value_count: u32) -> Vec<u8> {
+    let mut packet = value_count.to_le_bytes().to_vec();
+    packet.push(1);
+    packet.extend_from_slice(
+        &(u32::try_from(bits.len()).expect("fixture value fits u32")).to_le_bytes(),
+    );
+    for chunk in bits.chunks(32) {
+        let mut word = 0u32;
+        for bit in chunk {
+            word = (word << 1) | u32::from(*bit);
+        }
+        word <<= 32 - chunk.len();
+        packet.extend_from_slice(&word.to_le_bytes());
+    }
+    packet
+}
+
+/// A packet of four fixed-width codes, 0 to 3.
+fn counting_packet() -> Vec<u8> {
+    let mut bits = Vec::new();
+    push_field(&mut bits, 0, 1);
+    push_field(&mut bits, 0, 6);
+    push_field(&mut bits, 3, 6);
+    push_field(&mut bits, 3, 3);
+    for value in 0..4 {
+        push_field(&mut bits, value, 2);
+    }
+    bitlength_packet(&bits, 4)
+}
+
+/// A coordinate array that codes each of its three components as `packet`,
+/// with hash `0x1234_5678`.
+fn coordinate_array(packet: &[u8]) -> Vec<u8> {
+    let mut array = packet.repeat(3);
+    array.extend_from_slice(&0x1234_5678_u32.to_le_bytes());
+    array
+}
+
 #[test]
 fn jt_int32_cdp2_decodes_empty_and_bitlength_packets() {
     assert_eq!(decode_int32_cdp2(&[0, 0, 0, 0]), Some((vec![], 4)));
 
-    let encode_packet = |bits: &[u8], value_count: u32| {
-        let mut code_words = Vec::new();
-        for chunk in bits.chunks(32) {
-            let mut word = 0u32;
-            for bit in chunk {
-                word = (word << 1) | u32::from(*bit);
-            }
-            word <<= 32 - chunk.len();
-            code_words.extend_from_slice(&word.to_le_bytes());
-        }
-        let mut packet = value_count.to_le_bytes().to_vec();
-        packet.push(1);
-        packet.extend_from_slice(
-            &(u32::try_from(bits.len()).expect("fixture value fits u32")).to_le_bytes(),
-        );
-        packet.extend(code_words);
-        packet
-    };
-    let field = |bits: &mut Vec<u8>, value: u32, width: u8| {
-        bits.extend(
-            (0..width)
-                .rev()
-                .map(|shift| u8::try_from((value >> shift) & 1).expect("fixture value fits u8")),
-        );
-    };
-
     // Fixed-width mode: range [-1, 1], followed by codes for 1 and -1.
     let mut bits = vec![0];
-    field(&mut bits, 2, 6);
-    field(&mut bits, 2, 6);
-    field(&mut bits, 0b11, 2);
-    field(&mut bits, 0b01, 2);
-    field(&mut bits, 2, 2);
-    field(&mut bits, 0, 2);
-    let packet = encode_packet(&bits, 2);
+    push_field(&mut bits, 2, 6);
+    push_field(&mut bits, 2, 6);
+    push_field(&mut bits, 0b11, 2);
+    push_field(&mut bits, 0b01, 2);
+    push_field(&mut bits, 2, 2);
+    push_field(&mut bits, 0, 2);
+    let packet = bitlength_packet(&bits, 2);
     assert_eq!(
         decode_int32_cdp2(&packet),
         Some((vec![1, -1], packet.len()))
@@ -183,14 +178,14 @@ fn jt_int32_cdp2_decodes_empty_and_bitlength_packets() {
 
     // Variable-width mode: mean 10, one two-bit run containing +1 and -1.
     let mut bits = vec![1];
-    field(&mut bits, 10, 32);
-    field(&mut bits, 3, 3);
-    field(&mut bits, 3, 3);
-    field(&mut bits, 2, 3);
-    field(&mut bits, 2, 3);
-    field(&mut bits, 1, 2);
-    field(&mut bits, 3, 2);
-    let packet = encode_packet(&bits, 2);
+    push_field(&mut bits, 10, 32);
+    push_field(&mut bits, 3, 3);
+    push_field(&mut bits, 3, 3);
+    push_field(&mut bits, 2, 3);
+    push_field(&mut bits, 2, 3);
+    push_field(&mut bits, 1, 2);
+    push_field(&mut bits, 3, 2);
+    let packet = bitlength_packet(&bits, 2);
     assert_eq!(
         decode_int32_cdp2(&packet),
         Some((vec![11, 9], packet.len()))
@@ -319,7 +314,7 @@ fn jt_int32_cdp2_reads_nested_packets_up_to_the_session_recursion_ceiling() {
     }
 
     let packet = wrap(4);
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &packet,
         |policy| {
             policy.limits.max_recursion_depth = 4;
@@ -440,38 +435,16 @@ fn jt_uniform_dequantization_uses_the_full_unsigned_code_range() {
 
 #[test]
 fn jt_quantized_coordinates_reject_negative_codes_at_thirty_two_bits() {
-    let mut code = Vec::new();
-    let mut push = |value: u32, width: u8| {
-        code.extend(
-            (0..width)
-                .rev()
-                .map(|shift| u8::try_from((value >> shift) & 1).expect("fixture value fits u8")),
-        );
-    };
-    push(0, 1);
-    push(6, 6);
-    push(6, 6);
-    push(0b11_1111, 6);
-    push(0, 6);
+    let mut bits = Vec::new();
+    push_field(&mut bits, 0, 1);
+    push_field(&mut bits, 6, 6);
+    push_field(&mut bits, 6, 6);
+    push_field(&mut bits, 0b11_1111, 6);
+    push_field(&mut bits, 0, 6);
     for _ in 0..4 {
-        push(0, 1);
+        push_field(&mut bits, 0, 1);
     }
-    let mut word = 0u32;
-    for bit in &code {
-        word = (word << 1) | u32::from(*bit);
-    }
-    word <<= 32 - code.len();
-    let mut packet = 4_u32.to_le_bytes().to_vec();
-    packet.push(1);
-    packet.extend_from_slice(
-        &(u32::try_from(code.len()).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    packet.extend_from_slice(&word.to_le_bytes());
-    let mut array = Vec::new();
-    for _ in 0..3 {
-        array.extend_from_slice(&packet);
-    }
-    array.extend_from_slice(&0x1234_5678_u32.to_le_bytes());
+    let array = coordinate_array(&bitlength_packet(&bits, 4));
 
     assert!(decode_vertex_coordinates(&array, 4, [range(4.0, 4.0); 3], [32; 3]).is_none());
 }
@@ -493,37 +466,7 @@ fn jt_hsv_colors_with_a_wrapped_hue_stay_in_the_sextant_table() {
 
 #[test]
 fn jt_quantized_coordinate_array_decodes_three_lag1_code_vectors() {
-    let mut code = Vec::new();
-    let mut push = |value: u32, width: u8| {
-        code.extend(
-            (0..width)
-                .rev()
-                .map(|shift| u8::try_from((value >> shift) & 1).expect("fixture value fits u8")),
-        );
-    };
-    push(0, 1);
-    push(0, 6);
-    push(3, 6);
-    push(3, 3);
-    for value in 0..4 {
-        push(value, 2);
-    }
-    let mut word = 0u32;
-    for bit in &code {
-        word = (word << 1) | u32::from(*bit);
-    }
-    word <<= 32 - code.len();
-    let mut packet = 4_u32.to_le_bytes().to_vec();
-    packet.push(1);
-    packet.extend_from_slice(
-        &(u32::try_from(code.len()).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    packet.extend_from_slice(&word.to_le_bytes());
-    let mut array = Vec::new();
-    for _ in 0..3 {
-        array.extend_from_slice(&packet);
-    }
-    array.extend_from_slice(&0x1234_5678_u32.to_le_bytes());
+    let array = coordinate_array(&counting_packet());
 
     let (points, hash, consumed) =
         decode_vertex_coordinates(&array, 4, [range(10.0, 20.0); 3], [2; 3])
@@ -571,32 +514,7 @@ fn jt_deering_normal_applies_sextant_octant_and_code_bounds() {
 
 #[test]
 fn jt_quantized_texture_coordinates_decode_component_major_lag1_codes() {
-    let mut code = Vec::new();
-    let mut push = |value: u32, width: u8| {
-        code.extend(
-            (0..width)
-                .rev()
-                .map(|shift| u8::try_from((value >> shift) & 1).expect("fixture value fits u8")),
-        );
-    };
-    push(0, 1);
-    push(0, 6);
-    push(3, 6);
-    push(3, 3);
-    for value in 0..4 {
-        push(value, 2);
-    }
-    let mut word = 0u32;
-    for bit in &code {
-        word = (word << 1) | u32::from(*bit);
-    }
-    word <<= 32 - code.len();
-    let mut packet = 4_u32.to_le_bytes().to_vec();
-    packet.push(1);
-    packet.extend_from_slice(
-        &(u32::try_from(code.len()).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    packet.extend_from_slice(&word.to_le_bytes());
+    let packet = counting_packet();
 
     let mut array = 4_u32.to_le_bytes().to_vec();
     array.extend_from_slice(&[2, 2]);
@@ -630,32 +548,7 @@ fn jt_quantized_texture_coordinates_decode_component_major_lag1_codes() {
 
 #[test]
 fn jt_quantized_colors_decode_rgb_and_hsv_quantizers() {
-    let mut code = Vec::new();
-    let mut push = |value: u32, width: u8| {
-        code.extend(
-            (0..width)
-                .rev()
-                .map(|shift| u8::try_from((value >> shift) & 1).expect("fixture value fits u8")),
-        );
-    };
-    push(0, 1);
-    push(0, 6);
-    push(3, 6);
-    push(3, 3);
-    for value in 0..4 {
-        push(value, 2);
-    }
-    let mut word = 0u32;
-    for bit in &code {
-        word = (word << 1) | u32::from(*bit);
-    }
-    word <<= 32 - code.len();
-    let mut packet = 4_u32.to_le_bytes().to_vec();
-    packet.push(1);
-    packet.extend_from_slice(
-        &(u32::try_from(code.len()).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    packet.extend_from_slice(&word.to_le_bytes());
+    let packet = counting_packet();
 
     let mut rgb = 4_u32.to_le_bytes().to_vec();
     rgb.extend_from_slice(&[3, 2, 0]);
@@ -696,31 +589,14 @@ fn jt_quantized_colors_decode_rgb_and_hsv_quantizers() {
 #[test]
 fn jt_vertex_flags_require_a_complete_binary_value_packet() {
     let mut bits = vec![0];
-    let mut field = |value: u32, width: u8| {
-        bits.extend(
-            (0..width)
-                .rev()
-                .map(|shift| u8::try_from((value >> shift) & 1).expect("fixture value fits u8")),
-        );
-    };
-    field(1, 6);
-    field(2, 6);
-    field(0, 1);
-    field(1, 2);
-    field(0, 1);
-    field(1, 1);
-    field(0, 1);
-    let mut word = 0u32;
-    for bit in &bits {
-        word = (word << 1) | u32::from(*bit);
-    }
-    word <<= 32 - bits.len();
-    let mut packet = 3_u32.to_le_bytes().to_vec();
-    packet.push(1);
-    packet.extend_from_slice(
-        &(u32::try_from(bits.len()).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    packet.extend_from_slice(&word.to_le_bytes());
+    push_field(&mut bits, 1, 6);
+    push_field(&mut bits, 2, 6);
+    push_field(&mut bits, 0, 1);
+    push_field(&mut bits, 1, 2);
+    push_field(&mut bits, 0, 1);
+    push_field(&mut bits, 1, 1);
+    push_field(&mut bits, 0, 1);
+    let packet = bitlength_packet(&bits, 3);
     let mut array = 3_u32.to_le_bytes().to_vec();
     array.extend_from_slice(&packet);
 
@@ -791,7 +667,7 @@ fn jt_arithmetic_local_work_limit_skips_the_lane() {
 #[test]
 fn jt_packet_above_the_arithmetic_work_bound_marks_the_bound() {
     let packet = crate::test_support::test_streams::jt_arithmetic_packet_above_the_work_bound();
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &packet,
         |_| {},
         |ctx| {
@@ -838,17 +714,6 @@ fn jt_variable_bitlength_delta_cycles_decode() {
         bits.extend([0, 1, 0, 1, 1, 0]); // +1, +1, -2
     }
     bits.extend([0, 0, 1]); // zero delta, run one
-    let bit_len = u32::try_from(bits.len()).unwrap();
-    let mut packet = 1_u32.to_le_bytes().to_vec();
-    packet.push(1);
-    packet.extend_from_slice(&bit_len.to_le_bytes());
-    for chunk in bits.chunks(32) {
-        let mut word = 0_u32;
-        for bit in chunk {
-            word = (word << 1) | u32::from(*bit);
-        }
-        word <<= 32 - chunk.len();
-        packet.extend_from_slice(&word.to_le_bytes());
-    }
+    let packet = bitlength_packet(&bits, 1);
     assert_eq!(decode_int32_cdp2(&packet), Some((vec![0], packet.len())));
 }

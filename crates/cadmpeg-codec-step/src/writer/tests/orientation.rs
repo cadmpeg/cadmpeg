@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Loop orientation of written STEP solids.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::exchange::export;
-use crate::StepCodec;
+use crate::test_support::exchange::{decode_source, written_step};
 
 /// Signed volume of a closed planar solid by the divergence theorem, and
 /// whether every loop runs counterclockwise about its face's oriented normal.
@@ -88,9 +85,7 @@ fn cube_round_trip_bounds_run_counterclockwise_about_outward_face_normals() {
     assert!((volume - 1000.0).abs() < EPS_CUBE_VOLUME, "{volume}");
 
     let output = export(&source);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written cube");
+    let decoded = decode_source(output);
     let (volume, ccw) = planar_solid_volume_and_ccw_loops(decoded.ir());
     assert!(ccw, "written cube bounds run counterclockwise");
     assert!((volume - 1000.0).abs() < EPS_CUBE_VOLUME, "{volume}");
@@ -126,9 +121,7 @@ fn a_bspline_face_with_a_reversed_normal_keeps_its_outward_side() {
     surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(patch));
 
     let output = export(&source);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written cube");
+    let decoded = decode_source(output);
     let geometry = &decoded.ir().geometry;
     let mut patches = 0;
     for face in &geometry.faces {
@@ -156,9 +149,8 @@ fn a_bspline_face_with_a_reversed_normal_keeps_its_outward_side() {
 
 #[test]
 fn degenerate_torus_with_reversed_parameter_frame_flips_face_sense() {
-    use crate::export::write_step;
     use crate::loss::StepLossCode;
-    use crate::{StepSchema, StepWriteOptions};
+    use crate::StepSchema;
     use cadmpeg_ir::geometry::analytic::TorusSurface;
     use cadmpeg_ir::geometry::SurfaceGeometry;
 
@@ -193,15 +185,7 @@ fn degenerate_torus_with_reversed_parameter_frame_flips_face_sense() {
                 ),
             )
             .expect("degenerate torus construction");
-        let mut buf = Vec::new();
-        let report = write_step(
-            &ir,
-            &mut buf,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .unwrap();
-        let text = String::from_utf8(buf).expect("STEP output is UTF-8");
+        let (text, report) = written_step(&ir, StepSchema::Ap214);
         let surface_id = text
             .lines()
             .find(|line| line.contains("DEGENERATE_TOROIDAL_SURFACE("))

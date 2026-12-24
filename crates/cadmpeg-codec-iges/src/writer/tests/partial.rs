@@ -2,25 +2,17 @@
 //! A partial face is left out, and its solid is written as a shell in no
 //! manifold solid (§3.4, Content the target cannot hold).
 
-use std::io::Cursor;
+use crate::test_support::decode;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::topology::{FaceLoops, RegionUnstated};
 
 use crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file;
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
 
 /// A tetrahedron solid as a document of another codec states it: with no
 /// IGES native records.
 pub(super) fn tetrahedron() -> cadmpeg_ir::CadIr {
-    let mut ir = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_tetrahedron_solid_file()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode")
-        .ir()
-        .clone();
+    let mut ir = decode(explicit_tetrahedron_solid_file()).ir().clone();
     ir.native = cadmpeg_ir::native::Native::default();
     ir
 }
@@ -59,9 +51,7 @@ fn a_solid_with_a_partial_face_writes_its_complete_faces_as_a_shell() {
             .any(|message| message.starts_with("IGES writes no solid for")),
         "{messages:?}"
     );
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written.bytes), &DecodeOptions::default())
-        .expect("written IGES decodes");
+    let round_trip = decode(written.bytes);
     assert_eq!(round_trip.ir().geometry.faces.len(), 3);
 }
 

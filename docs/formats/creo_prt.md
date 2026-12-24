@@ -552,7 +552,7 @@ Each record grammar defines the DICT lane for its scalar slots. A decoder must n
 
 #### World-coordinate tokens
 
-World-coordinate tokens normally occupy eight bytes. Their final seven bytes hold the IEEE mantissa and low exponent. In the positional-outline/world lane, `46` denotes a positive token and `2d` denotes a negative token; `2d` consumes the complete eight-byte token in that lane. A field-specific compact world lane stores a negative coordinate as `2d <tail6>`, reconstructed as `C0 <tail6> 00`. The enclosing field frame distinguishes the seven-byte and eight-byte forms; the surface family does not.
+World-coordinate tokens normally occupy eight bytes. Their final seven bytes hold the IEEE mantissa and low exponent. In the chart bounds, outline corners and local-system origin of positional plane and cylinder rows, `2d <tail7>` reconstructs `40 <tail7>` and `46 <tail7>` reconstructs `c0 <tail7>`, the same signs as in `crv_array` pcurve bodies (§4.1). A field-specific compact world lane stores a negative coordinate as `2d <tail6>`, reconstructed as `C0 <tail6> 00`. The enclosing field frame distinguishes the seven-byte and eight-byte forms; the surface family does not.
 
 #### Constants and cache references
 
@@ -709,7 +709,11 @@ row's owner and `list_id` is the owner's identifier. `list_type = 62` is the
 `list_type = 39` is the `data_type` of a `qlt_array` entry, and `list_id` is
 its `quilt_id`. A null `list_id` with `list_type = f6` names no owner; the
 surface does not bound a body's material region. Any other tail leaves the
-row's owner unresolved.
+row's owner unresolved. When a surface row has no owner tail, a `qlt_array`
+record with `data_type = 39` still names its quilt through `first_geom_ptr`.
+Following `next_geom_ptr` over the unique `srf_array` rows from that root to
+zero resolves the quilt's surface-row identifiers when the chain is complete;
+every row in the chain is a quilt-owned face.
 A `geom_type = 22`, `boundary_type = 01`, `next_geom_ptr = 0` row is an
 unbounded feature plane. When it is the unique plane row carrying its
 `feat_id`, its placed carrier is the datum-plane definition for that feature.
@@ -2384,7 +2388,8 @@ also admits the literal production; this includes four initial `0f` bytes.
 When the stateful envelope conflicts with an available local frame, a literal
 envelope that agrees with that frame supplies the coordinates. A bare `04`
 literal in either production is `3f ef ff ff ff ff ff ff`, the largest double
-below one. For an
+below one. In every slot of either production, `2d <tail7>` is `40 <tail7>` and
+`46 <tail7>` is `c0 <tail7>`. For an
 axis-aligned frame, both corner coordinates on its normal axis equal the
 frame origin coordinate. For an inclined frame, the four mapped UV corners
 have the stored XYZ bounding-box extrema. An envelope without a complete
@@ -2409,10 +2414,7 @@ first when it consumes the complete envelope, including constant-replacement
 heads and counted `e7` repeats; otherwise the stateful production supplies the
 ten slots. The leading-compact and structural-prefix terminal nine-slot frames retain the
 surface-row literal grammar and its compact positive-half literal. Their
-structural prefixes are not scalar values. In the two corner triples of the
-structural-prefix terminal frame, the eight-byte world-coordinate forms take
-their signed first-coordinate lane values: `2d <tail7>` is `40 <tail7>` and
-`46 <tail7>` is `c0 <tail7>`.
+structural prefixes are not scalar values.
 
 `local_sys` has twelve scalar slots. Plane rows use the following storage forms.
 Specialized support-frame bodies expand their direction values into three
@@ -2808,11 +2810,20 @@ When both face references resolve to placed cylinders that define one
 cylinder, the cylinder pair does not place the edge. When both endpoint vertex
 orbits have solved points on that cylinder and the displacement between them is
 parallel to its axis, the edge carrier is the generator line through the two
-points if a chart path of one of the two faces has one `u` value and mapping
-its first and last chart points through that face's placed chart yields the
-two solved points in exactly one order. The chart paths are the faces' pcurve
-endpoint pairs and two-chart pcurve rows. Coincident solved points, points off
-one generator, or no such path leave the edge unresolved.
+points. The chart paths are the faces' pcurve endpoint pairs and two-chart
+pcurve rows. When the faces supply no chart path, the solved endpoints alone
+place the generator line. When they supply chart paths, at least one path must
+have one `u` value and map its first and last chart points through that face's
+placed chart onto the two solved points in exactly one order. Coincident solved
+points, points off one generator, or chart paths that map onto neither order
+leave the edge unresolved.
+
+When both face references resolve to placed spheres that define one sphere and
+a sibling edge between the same two faces already has a solved circle through
+both solved endpoints of this edge, that circle is the edge carrier. The
+sibling circle is compared and returned in source units before length scaling.
+No sibling circle, several disagreeing sibling circles, or an endpoint off the
+sibling circle leave the edge unresolved.
 
 An edge between two placed cone charts has a straight generator carrier when
 each chart supplies a unique constant-angle path with distinct axial endpoints,
@@ -2968,7 +2979,9 @@ body is retained as exact native bytes and has no neutral loop meaning.
 
 A terminator byte sequence inside a row's parameter body does not end that row
 when the following bytes do not start a valid positional prefix and a later
-terminator completes the row.
+terminator completes the row. A row whose next field is a named-record header
+`e0 00` may end with `e1 f5 05 f6` without the final `e3`; the named-record
+header bounds that row.
 
 The curve namespace ends at the next `crv_array`, `lo_array`, `qlt_array`, or
 `srf_array` label. The final positional row may use that next-array boundary
@@ -3635,7 +3648,10 @@ native, its exclusive loop curves stay out of the body, and its admitted face
 identifier is reported as `topology.non-body-component`. A component whose faces
 name a quilt or only non-visible or active-datum rows is a non-body component:
 it remains native and its admitted face identifiers are reported as
-`topology.non-body-component`.
+`topology.non-body-component`. A face named by a complete `qlt_array` quilt
+geometry chain is also a quilt-owned face: it stays native, its exclusive loop
+curves stay out of the body, and its component is removed from the admitted
+component count before the selected body count is chosen.
 A component is unowned when none of its faces has a visible row and it is not a
 non-body component; it is not a body, its references remain native, and its
 admitted face identifiers are reported as `topology.unowned-component`. A
@@ -5175,13 +5191,15 @@ angular dimension of the feature: the `dim_array` element whose `dim_type` is
 `21` and whose `feat_id` is the feature identifier. A `FROM_NONE | TO_ANGLE`
 mode whose feature has exactly one such dimension, with value 360, is a
 complete 360-degree revolution; its direction does not change the swept
-region. A one-sided angle below 360 also requires the standard direction; a
+region. A one-sided angle below 360 also requires the standard direction. Its
+magnitude is the dimension value and transfers while the axis is unread,
+because the sense of the axis fixes the direction of the angle. A
 symmetric angle has half the value on each side. Two-sided angles require both
 side values. A reference mode requires its typed reference and placement.
 Standard direction is separate from the mode. The same mode inside a bounded
 DEPDB rotational definition does not gain a magnitude from its recipe or
-repetition. A neutral angular extent requires complete, agreeing owned
-magnitude/reference and direction states. State order does not select one
+repetition. A neutral angular extent beside a resolved axis requires
+complete, agreeing owned magnitude/reference and direction states. State order does not select one
 termination over another.
 For a complete full-turn revolution, every `srf_array` row whose `feat_id`
 selects the feature must transfer to one carrier before generated carriers can
@@ -5568,6 +5586,18 @@ define the neutral extrusion direction and blind extent. A
 `Protrusion` has join semantics when an earlier modeling feature establishes a
 body and new-body semantics when its evaluated topology forms an independent
 body.
+
+A two-cap table can also retain the states of entities that the section no
+longer holds. It has class `29`, the two source-less cap entries of classes
+`204` and `203`, and then class-`200` entries in which exactly one has no
+source. That entry is the materialized cylinder, and both caps are
+materialized planes. Every other class-`200` entry is non-surface and names a
+source. When the `segtab` table is complete and exactly one of those sources
+is a `segtab` or `order_table` external identifier of the section, and that
+entity is a circle, it is the closed one-entity profile of the sweep. A source
+that the section does not hold selects no profile entity. The cylinder itself
+names no source, so this profile is inferred by elimination. The decoder
+reports `creo/feature.sweep-profile-inferred`.
 
 A blind class-917 circular section sweep instead has four entries with classes
 `204, 203, 200, 200`. The first two entries are the cap uses. Exactly one cap
@@ -7707,11 +7737,13 @@ big-endian byte order. Each token fills one slot, except a repeat token.
 | `0f`                        | `1.0`                                                                                         |
 | `10`                        | `-1.0`                                                                                        |
 | `18`                        | `0.0`                                                                                         |
-| `<n> <c> <b...>`, `n` `00..02` | The constant that `c` selects (`04`, `0f`, or `10`) with its last `n + 1` bytes replaced by the `n + 1` bytes `b...`. |
+| `<n> <c> <b...>`, `n` `00..02` | The constant that `c` selects (`04` one below one, `0c` 0.1, `0f` 1.0, or `10` -1.0) with its last `n + 1` bytes replaced by the `n + 1` bytes `b...`. |
 | `e4`, `e5`, `e6`            | One, two, or three copies of the preceding slot of the same run.                              |
 | `19..4a`                    | Lattice form.                                                                                 |
 | `4b..df` except `a4`        | Signed DICT form.                                                                             |
+| `a4 b0 .. b5`               | `bf c0 b0 .. b5`                                                                              |
 | `ea b0 b1 b2`               | `b0 b1 b2 00 00 00 00 00`                                                                     |
+| `eb b0 b1 b2 b3`            | `b0 b1 b2 b3 00 00 00 00`                                                                     |
 | `ec b0 .. b6`               | `b0 .. b6 00`                                                                                 |
 | `ed b0 .. b7`               | `b0 .. b7`                                                                                    |
 | `ee b0 b1 ff`               | `b0 b1 ff ff ff ff ff ff`                                                                     |

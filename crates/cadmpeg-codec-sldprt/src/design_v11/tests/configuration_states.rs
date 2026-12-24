@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::loss::SldprtLossCode;
+use crate::test_support::history::with_history;
 
 /// The losses of a part whose configuration `Long` has no partition, with
 /// `swConfigurationNeedsUpdate` set to `needs_update`.
@@ -92,11 +93,7 @@ fn active_configuration_update_flag_sets_current_state_status() {
 }
 
 fn not_stored(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == SldprtLossCode::ConfigStateNotStored.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(losses, &SldprtLossCode::ConfigStateNotStored.kind())
 }
 
 #[test]
@@ -158,12 +155,7 @@ fn a_configuration_state_is_not_after_its_suppressed_feature() {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let stored = crate::design_read::configurations::read(&native.feature_histories).unwrap();
     let result = super::super::states::configuration_states(
         &ctx,

@@ -298,6 +298,26 @@ static LINE: [u8; 2 + 2 * 128] = {
     line
 };
 
+/// Emits a line break and the indent of `level`, after a comma where `comma`.
+#[inline]
+pub(crate) fn line_break<E>(
+    level: usize,
+    comma: bool,
+    mut emit: impl FnMut(&'static [u8]) -> Result<(), E>,
+) -> Result<(), E> {
+    let start = usize::from(!comma);
+    let mut spaces = 2 * level;
+    let first = spaces.min(LINE.len() - 2);
+    emit(&LINE[start..2 + first])?;
+    spaces -= first;
+    while spaces > 0 {
+        let part = spaces.min(LINE.len() - 2);
+        emit(&LINE[2..2 + part])?;
+        spaces -= part;
+    }
+    Ok(())
+}
+
 impl<'w> PrettyLines<'w> {
     fn new(level: &'w Cell<usize>) -> Self {
         Self {
@@ -309,17 +329,7 @@ impl<'w> PrettyLines<'w> {
     /// Writes a line break at the current level, after a comma where
     /// `comma`.
     fn line<W: ?Sized + std::io::Write>(&self, writer: &mut W, comma: bool) -> std::io::Result<()> {
-        let start = usize::from(!comma);
-        let mut spaces = 2 * self.level.get();
-        let first = spaces.min(LINE.len() - 2);
-        writer.write_all(&LINE[start..2 + first])?;
-        spaces -= first;
-        while spaces > 0 {
-            let part = spaces.min(LINE.len() - 2);
-            writer.write_all(&LINE[2..2 + part])?;
-            spaces -= part;
-        }
-        Ok(())
+        line_break(self.level.get(), comma, |part| writer.write_all(part))
     }
 
     fn close<W: ?Sized + std::io::Write>(

@@ -9,13 +9,14 @@ use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionFor
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, SectionCondition, SolidOutput, Targets,
 };
-use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks, Selection};
+use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use super::operations::selections::{path_read, state_profile, SketchData};
+use super::feature_options::parameter_option;
+use super::operations::selections::{path_selection, profile_selection, SketchData};
 use super::Reads;
-use crate::design::{PmDcParameter, PmDcUnitDimension, ReadParameter};
+use crate::design::PmDcParameter;
 use crate::feature::loft_sweep::ResolvedSelection;
 use crate::feature::{
     FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
@@ -354,55 +355,6 @@ fn partial_body(source: &PmDcFeature, inventory: &FeatureInventory) -> Option<Bo
         return None;
     }
     (label.class_id() == crate::feature::loft_sweep::slots::LOFT_CLASS).then_some(BodyForm::Solid)
-}
-
-fn parameter_option(read: &ReadParameter) -> NativeOption {
-    match read.dimension {
-        PmDcUnitDimension::Length => NativeOption::Length(Dimension::Parameter(read.id.clone())),
-        PmDcUnitDimension::Angle => NativeOption::Angle(Dimension::Parameter(read.id.clone())),
-        PmDcUnitDimension::Dimensionless => {
-            NativeOption::Real(Dimension::Parameter(read.id.clone()))
-        }
-    }
-}
-
-/// The section selection of a partial loft: the resolved sketch profile
-/// where the profile joins hold, otherwise the unread selection that names
-/// the record. The flag states whether the read resolved.
-fn profile_selection(
-    record: &PmDcFeatureProperty,
-    selection_reads: &std::collections::BTreeMap<String, ResolvedSelection>,
-    sketches: SketchData<'_>,
-) -> Option<(OrderedSelection, bool)> {
-    if let Some(ResolvedSelection::Profile(read)) = selection_reads.get(record.id().as_str()) {
-        if let Ok(selection) = state_profile(Some(read), sketches) {
-            return Some((selection, true));
-        }
-    }
-    unread(record).map(|selection| (selection, false))
-}
-
-/// The guide or centre-line selection of a partial loft: the resolved sketch
-/// curves where the path join holds, otherwise the unread selection that
-/// names the record. The flag states whether the read resolved.
-fn path_selection(
-    record: &PmDcFeatureProperty,
-    selection_reads: &std::collections::BTreeMap<String, ResolvedSelection>,
-) -> Option<(OrderedSelection, bool)> {
-    if let Some(ResolvedSelection::Path(read)) = selection_reads.get(record.id().as_str()) {
-        if let Ok(selection) = path_read(read) {
-            return Some((selection, true));
-        }
-    }
-    unread(record).map(|selection| (selection, false))
-}
-
-fn unread(record: &PmDcFeatureProperty) -> Option<OrderedSelection> {
-    Some(Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: Some(vec![record.id()].try_into().ok()?),
-    })
 }
 
 /// One decoded mapped point of a loft point map.

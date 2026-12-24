@@ -65,6 +65,45 @@ impl CountedOwnerTail {
     }
 }
 
+/// The limits of a loop on one chart axis. Each limit is an offset from the
+/// knot that its ordinal selects.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ChartLimits {
+    pub(crate) ordinals: [u32; 2],
+    pub(crate) offsets: [f64; 2],
+}
+
+impl CountedOwnerTail {
+    /// The limits of the loop on each chart axis, from the chart rectangle that
+    /// the loop states. The form without ordinals counts from the first knot.
+    pub(crate) fn chart_limits(&self) -> Option<[ChartLimits; 2]> {
+        let bytes = self.as_slice();
+        let edges = usize::from(bytes.first()?.checked_sub(0x80)?);
+        matches!(bytes.get(1), Some(0x41 | 0xc1 | 0x50 | 0xd0)).then_some(())?;
+        let mut view = View::over_retained(bytes.get(2 + (3 * edges).div_ceil(8)..)?);
+        let wide = match view.u8()? {
+            0x0d => false,
+            0x01 | 0x03 if view.u8()? == 0 => true,
+            _ => return None,
+        };
+        let lower = [view.f64_le()?, view.f64_le()?];
+        let upper = [view.f64_le()?, view.f64_le()?];
+        let mut ordinals = [[1; 2]; 2];
+        if wide {
+            for ordinal in ordinals.as_flattened_mut() {
+                *ordinal = view.u32_le()?;
+            }
+        }
+        (view.u8()? == 1 && view.remaining() == 6 * std::mem::size_of::<f32>()).then_some(())?;
+        let finite = |limits: [f64; 2]| limits.iter().all(|limit| limit.is_finite());
+        (finite(lower) && finite(upper)).then_some(())?;
+        Some([0, 1].map(|axis| ChartLimits {
+            ordinals: [ordinals[0][axis], ordinals[1][axis]],
+            offsets: [lower[axis], upper[axis]],
+        }))
+    }
+}
+
 impl serde::Serialize for CountedOwnerTail {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.0.serialize(serializer)
@@ -80,7 +119,7 @@ impl<'de> serde::Deserialize<'de> for CountedOwnerTail {
 
 #[cfg(test)]
 mod tests {
-    use super::CountedOwnerTail;
+    use super::{ChartLimits, CountedOwnerTail};
 
     fn tail(header: &[u8]) -> CountedOwnerTail {
         let mut bytes = header.to_vec();
@@ -110,5 +149,28 @@ mod tests {
             assert!(tail.numeric_bounds(10).is_none());
         }
         assert!(tail(&[0x85, 0x41, 1, 2, 0x05]).numeric_bounds(11).is_none());
+    }
+
+    #[test]
+    fn a_loop_states_its_chart_limits_in_both_widths() {
+        let limits = |first| {
+            let axis = |ordinals, offsets| ChartLimits { ordinals, offsets };
+            Some([axis([first, 1], [0.0, 2.0]), axis([1, 3], [-1.0, 3.0])])
+        };
+        let compact = tail(&[0x82, 0x50, 1, 0x0d]).chart_limits().expect("limits");
+        assert_eq!(compact.map(|axis| axis.ordinals), [[1, 1]; 2]);
+        assert_eq!(compact.map(|axis| axis.offsets), [[0.0, 2.0], [-1.0, 3.0]]);
+        let narrow = tail(&[0x82, 0x41, 1, 0x03, 0x00]);
+        let wide = |ordinal: u32| {
+            let mut bytes = narrow.as_slice().to_vec();
+            let ordinals = [ordinal, 1, 1, 3].map(u32::to_le_bytes).concat();
+            bytes.splice(37..37, ordinals);
+            CountedOwnerTail::new(bytes).expect("nonempty tail")
+        };
+        assert_eq!(wide(1).chart_limits(), limits(1));
+        assert_eq!(wide(2).chart_limits(), limits(2));
+        assert_eq!(narrow.chart_limits(), None);
+        let short = CountedOwnerTail::new(vec![0x82, 0x41, 1, 0x01]).expect("nonempty tail");
+        assert_eq!(short.chart_limits(), None);
     }
 }

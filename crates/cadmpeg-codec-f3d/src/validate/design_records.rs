@@ -422,6 +422,7 @@ pub(super) fn validate_feature_timelines(
         native_edge_recipe_faces(native),
         &native.design_component_naming_spaces,
         &native.asm_histories,
+        &native.design_feature_timelines,
     );
     for scope in &native.design_parameter_scopes {
         let Some(position) = scope_positions.get(scope.id.as_str()).copied() else {

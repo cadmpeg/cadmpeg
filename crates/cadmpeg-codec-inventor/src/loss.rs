@@ -19,7 +19,7 @@
 //! default.
 
 use cadmpeg_ir::report::{
-    loss::{LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind},
+    loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind},
     Severity,
 };
 
@@ -191,8 +191,8 @@ pub(crate) enum InventorLossCode {
     FeatureFaceJoinIdenticalOwners,
     /// A selected face join reads a matching attribute whose qualifier is not one.
     FeatureFaceMatchQualifierAssumed,
-    /// A Shell selects a face through a selector whose stored state is 2.
-    FeatureShellFaceStateAssumed,
+    /// A face operand joins through a selector whose stored state is 2.
+    FeatureFaceJoinStateAssumed,
     /// Extrusion construction operands remain native.
     FeatureExtrusionOperandsNative,
     /// An extrusion keeps its boundary-patch profile selection when a selected ring does not join a projected curve.
@@ -262,6 +262,8 @@ pub(crate) enum InventorLossCode {
     FeatureCornerSeamNative,
     FeatureCornerSeamControlsAssumed,
     FeatureCornerSeamGapMeasureAssumed,
+    /// Two selected edges read as the two walls of one corner.
+    FeatureCornerSeamPairingAssumed,
     /// A corner with several attachment edges reads as unchanged because no generated name has its source.
     FeatureCornerUnchangedEdgesAssumed,
     /// A corner reads as unchanged from a control, relief, and secondary form whose effect is not proven.
@@ -303,6 +305,8 @@ pub(crate) enum InventorLossCode {
     FeatureSheetMetalWallAttachmentRefused,
     /// Projected contour flanges retain construction controls and their bend and corner records natively.
     FeatureSheetMetalContourControlsRetained,
+    /// Contour plate-side `(2, 1)` reads as the side opposite to `(2, 0)`.
+    FeatureSheetMetalContourSideAssumed,
     /// An attached contour keeps its setback and width controls unresolved.
     FeatureSheetMetalContourPositionUnresolved,
     /// The legacy feature record of a contour flange stays native; the note
@@ -353,8 +357,21 @@ pub(crate) enum InventorLossCode {
     FeatureSplitModeOneNative,
     /// Split mode 2 operands differ from the selected-face construction.
     FeatureSplitModeTwoNative,
-    /// A surface-tool Split retains its unresolved kept side.
+    /// A sketch-tool body trim retains its unresolved kept side.
     FeatureSplitTrimSideNative,
+    /// A surface-tool body trim reads its side Boolean against the tool's
+    /// oriented normal.
+    FeatureSplitTrimSideAssumed,
+    /// A surface-tool body trim applies the segment-major-19 form to another
+    /// segment major version.
+    FeatureSplitTrimVersionAssumed,
+    /// A solid Split or body trim reads its sketch tool as the selected curves
+    /// projected along the sketch normal.
+    FeatureSplitSketchToolAssumed,
+    /// A solid Split reads more than two result bodies.
+    FeatureSplitResultCountAssumed,
+    /// A selected-face Split reads more than one face item.
+    FeatureSplitFaceCountAssumed,
     /// Selected Split faces retain their historical selector identity.
     FeatureSplitFaceSelectionNative,
     /// Selected-face Split uses the segment-major-19 control reading.
@@ -802,7 +819,7 @@ impl InventorLossCode {
             Self::FeatureFaceJoinUnsharedFamily => "feature.face-join-unshared-family",
             Self::FeatureFaceJoinIdenticalOwners => "feature.face-join-identical-owners",
             Self::FeatureFaceMatchQualifierAssumed => "feature.face-match-qualifier-assumed",
-            Self::FeatureShellFaceStateAssumed => "feature.shell-face-state-assumed",
+            Self::FeatureFaceJoinStateAssumed => "feature.face-join-state-assumed",
             Self::FeatureThreadDefinitionPartial => "feature.thread-definition-partial",
             Self::FeatureHoleThreadPartial => "feature.hole-thread-partial",
             Self::FeatureThreadDefinitionLayoutNative => "feature.thread-definition-layout-native",
@@ -823,6 +840,7 @@ impl InventorLossCode {
             Self::FeatureSheetMetalBendControlsNative => "feature.sheet-metal-bend-controls-native",
             Self::FeatureCornerSeamNative => "feature.corner-seam-native",
             Self::FeatureCornerSeamGapMeasureAssumed => "feature.corner-seam-gap-measure-assumed",
+            Self::FeatureCornerSeamPairingAssumed => "feature.corner-seam-pairing-assumed",
             Self::FeatureCornerUnchangedEdgesAssumed => "feature.corner-unchanged-edges-assumed",
             Self::FeatureCornerTreatmentAssumed => "feature.corner-treatment-assumed",
             Self::FeatureCornerSeamControlsAssumed => "feature.corner-seam-controls-assumed",
@@ -867,6 +885,7 @@ impl InventorLossCode {
             Self::FeatureSheetMetalContourControlsRetained => {
                 "feature.sheet-metal-contour-controls-retained"
             }
+            Self::FeatureSheetMetalContourSideAssumed => "feature.sheet-metal-contour-side-assumed",
             Self::FeatureSheetMetalContourPositionUnresolved => {
                 "feature.sheet-metal-contour-position-unresolved"
             }
@@ -895,6 +914,11 @@ impl InventorLossCode {
             Self::FeatureSplitModeOneNative => "feature.split-mode-one-native",
             Self::FeatureSplitModeTwoNative => "feature.split-mode-two-native",
             Self::FeatureSplitTrimSideNative => "feature.split-trim-side-native",
+            Self::FeatureSplitTrimSideAssumed => "feature.split-trim-side-assumed",
+            Self::FeatureSplitTrimVersionAssumed => "feature.split-trim-version-assumed",
+            Self::FeatureSplitSketchToolAssumed => "feature.split-sketch-tool-assumed",
+            Self::FeatureSplitResultCountAssumed => "feature.split-result-count-assumed",
+            Self::FeatureSplitFaceCountAssumed => "feature.split-face-count-assumed",
             Self::FeatureSplitFaceSelectionNative => "feature.split-face-selection-native",
             Self::FeatureSplitFaceControlsAssumed => "feature.split-face-controls-assumed",
             Self::FeatureFlatPatternFixedFaceUnstated => "feature.flat-pattern-fixed-face-unstated",
@@ -1104,7 +1128,7 @@ impl InventorLossCode {
             | Self::FeatureFaceJoinUnsharedFamily
             | Self::FeatureFaceJoinIdenticalOwners
             | Self::FeatureFaceMatchQualifierAssumed
-            | Self::FeatureShellFaceStateAssumed
+            | Self::FeatureFaceJoinStateAssumed
             | Self::FeatureExtrusionOperandsNative
             | Self::FeatureExtrusionProfileNative
             | Self::FeatureSheetMetalReliefStyleAssumed
@@ -1142,6 +1166,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalBendControlsNative
             | Self::FeatureCornerSeamNative
             | Self::FeatureCornerSeamGapMeasureAssumed
+            | Self::FeatureCornerSeamPairingAssumed
             | Self::FeatureCornerUnchangedEdgesAssumed
             | Self::FeatureCornerTreatmentAssumed
             | Self::FeatureCornerSeamControlsAssumed
@@ -1164,6 +1189,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalPlateAttachmentNotStored
             | Self::FeatureSheetMetalWallAttachmentRefused
             | Self::FeatureSheetMetalContourControlsRetained
+            | Self::FeatureSheetMetalContourSideAssumed
             | Self::FeatureSheetMetalContourPositionUnresolved
             | Self::FeatureSheetMetalContourFlangeRefused
             | Self::FeatureSheetMetalFoldControlsRetained
@@ -1184,6 +1210,11 @@ impl InventorLossCode {
             | Self::FeatureSplitModeOneNative
             | Self::FeatureSplitModeTwoNative
             | Self::FeatureSplitTrimSideNative
+            | Self::FeatureSplitTrimSideAssumed
+            | Self::FeatureSplitTrimVersionAssumed
+            | Self::FeatureSplitSketchToolAssumed
+            | Self::FeatureSplitResultCountAssumed
+            | Self::FeatureSplitFaceCountAssumed
             | Self::FeatureSplitFaceControlsAssumed
             | Self::FeatureSplitFaceSelectionNative
             | Self::FeatureFlatPatternFixedFaceUnstated
@@ -1319,12 +1350,7 @@ impl InventorLossCode {
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(
-            const {
-                match LossNamespace::new("inventor") {
-                    Ok(namespace) => namespace,
-                    Err(_) => panic!("reserved codec namespace"),
-                }
-            },
+            cadmpeg_ir::loss_namespace!("inventor"),
             self.code(),
             self.shared_taxonomy(),
         )
@@ -1353,7 +1379,6 @@ impl InventorLossCode {
 #[cfg(test)]
 mod tests {
     use super::InventorLossCode;
-    use std::collections::BTreeSet;
 
     /// Value-level golden: the stable string form of every code, pinned.
     #[test]
@@ -1424,7 +1449,7 @@ mod tests {
                 "feature.face-join-unshared-family",
                 "feature.face-join-identical-owners",
                 "feature.face-match-qualifier-assumed",
-                "feature.shell-face-state-assumed",
+                "feature.face-join-state-assumed",
                 "feature.extrusion-operands-native",
                 "feature.extrusion-profile-native",
                 "feature.sheet-metal-cut-layout-assumed",
@@ -1460,6 +1485,7 @@ mod tests {
                 "feature.corner-seam-native",
                 "feature.corner-seam-controls-assumed",
                 "feature.corner-seam-gap-measure-assumed",
+                "feature.corner-seam-pairing-assumed",
                 "feature.corner-unchanged-edges-assumed",
                 "feature.corner-treatment-assumed",
                 "feature.sheet-metal-corner-effect-native",
@@ -1481,6 +1507,7 @@ mod tests {
                 "feature.sheet-metal-plate-attachment-not-stored",
                 "feature.sheet-metal-wall-attachment-refused",
                 "feature.sheet-metal-contour-controls-retained",
+                "feature.sheet-metal-contour-side-assumed",
                 "feature.sheet-metal-contour-position-unresolved",
                 "feature.sheet-metal-contour-flange-refused",
                 "feature.sheet-metal-fold-controls-retained",
@@ -1506,6 +1533,11 @@ mod tests {
                 "feature.split-mode-one-native",
                 "feature.split-mode-two-native",
                 "feature.split-trim-side-native",
+                "feature.split-trim-side-assumed",
+                "feature.split-trim-version-assumed",
+                "feature.split-sketch-tool-assumed",
+                "feature.split-result-count-assumed",
+                "feature.split-face-count-assumed",
                 "feature.split-face-selection-native",
                 "feature.split-face-controls-assumed",
                 "feature.body-selection-native",
@@ -1631,18 +1663,10 @@ mod tests {
     /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
-        for code in InventorLossCode::ALL {
-            let text = code.code();
-            assert!(seen.insert(text), "duplicate code {text}");
-            let (family, detail) = text.split_once('.').expect("family.detail shape");
-            assert!(!family.is_empty() && !detail.is_empty());
-            assert!(
-                text.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
-                "code {text} is not lowercase kebab"
-            );
-        }
+        cadmpeg_test_support::losses::assert_codes_well_formed(
+            InventorLossCode::ALL.iter().map(|code| code.code()),
+            u8::is_ascii_lowercase,
+        );
     }
 
     #[test]

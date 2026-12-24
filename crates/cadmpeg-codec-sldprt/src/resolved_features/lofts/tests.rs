@@ -4,7 +4,11 @@ use super::{operands, LoftOperands};
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
 };
+use crate::test_support::history::bare_feature;
+use crate::test_support::records::input_name;
 use std::collections::BTreeMap;
+
+use crate::test_support::history::bare_lane;
 
 const GENERAL_CURVE_REF: u16 = 0x809c;
 const COMPONENT_PROFILE: u16 = 0x809e;
@@ -230,12 +234,8 @@ fn guide(payload: &mut Vec<u8>, form: Guide, source: u32) {
 
 fn name(id: &str, source: u32, offset: u64) -> FeatureInputName {
     FeatureInputName {
-        id: format!("name:{id}"),
-        parent: "lane#7".into(),
-        ordinal: 0,
-        offset,
         object_id: ObjectId::from_value(source),
-        value: id.into(),
+        ..input_name(&format!("name:{id}"), "lane#7", offset, id)
     }
 }
 
@@ -276,40 +276,19 @@ fn lane_of(
             .map(|(id, source, offset)| name(id, *source, offset + pad)),
     );
     FeatureInputLane {
-        id: id.into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names,
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane(id)
     }
 }
 
 fn native(id: &str, parent: &str, source: u32, class: &str) -> Feature {
     Feature {
-        id: id.into(),
         parent: parent.into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id: FeatureSource::from_value(source),
         ordinal: source,
-        name: id.into(),
-        kind: "Feature".into(),
         input_class: Some(class.into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(id)
     }
 }
 
@@ -343,6 +322,17 @@ fn read_lanes(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> LoftO
 
 fn read(record: &Record, extra: &[(&str, u32, u64)]) -> LoftOperands {
     read_lanes(&[history()], &[lane("lane#7", record, 0, extra)])
+}
+
+/// Operands of a loft of the sections `12` and `11` with the tail `tail`.
+fn read_two_sections(tail: Tail) -> LoftOperands {
+    read(
+        &Record {
+            tail,
+            ..Record::sections(&[12, 11])
+        },
+        &[],
+    )
 }
 
 /// Operands of a loft whose two sections use the long tail and whose one
@@ -405,13 +395,7 @@ fn sections_name_their_sketches_by_source_in_stored_order() {
 
 #[test]
 fn header_word_sections_name_their_sketches_and_state_the_assumed_form() {
-    let read = read(
-        &Record {
-            tail: Tail::HeaderWord,
-            ..Record::sections(&[12, 11])
-        },
-        &[],
-    );
+    let read = read_two_sections(Tail::HeaderWord);
     assert_eq!(sections(&read), Ok(named(&["b", "a"])));
     assert_eq!(guides(&read), Ok(0));
     assert!(read.short_form);
@@ -504,13 +488,7 @@ fn a_surface_loft_reads_its_guide_curves() {
 
 #[test]
 fn short_form_sections_read_at_prefix_41_with_a_short_tail() {
-    let read = read(
-        &Record {
-            tail: Tail::Short,
-            ..Record::sections(&[12, 11])
-        },
-        &[],
-    );
+    let read = read_two_sections(Tail::Short);
     assert_eq!(sections(&read), Ok(named(&["b", "a"])));
     assert_eq!(guides(&read), Ok(0));
     assert!(read.short_form);
@@ -553,13 +531,7 @@ fn a_section_needs_the_loft_section_tail() {
 #[test]
 fn a_section_reads_an_unconfirmed_pair_of_source_and_tail() {
     for tail in [Tail::Sweep, Tail::HeaderWordLong] {
-        let read = read(
-            &Record {
-                tail,
-                ..Record::sections(&[12, 11])
-            },
-            &[],
-        );
+        let read = read_two_sections(tail);
         assert_eq!(sections(&read), Ok(named(&["b", "a"])), "{tail:?}");
         assert_eq!(guides(&read), Ok(0), "{tail:?}");
         assert!(read.short_form, "{tail:?}");

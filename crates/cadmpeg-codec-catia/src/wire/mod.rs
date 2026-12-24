@@ -7,5 +7,8 @@ pub(crate) mod bytes;
 pub(crate) mod compact_unsigned;
 pub(crate) mod cursor;
 pub(crate) mod object_reference;
+pub(crate) mod proxy;
 pub(crate) mod records;
+pub(crate) mod source_frame;
+pub(crate) mod stored_identity;
 pub(crate) mod tokens;

@@ -20,7 +20,7 @@ use super::schema::{
     Edge, Schema,
 };
 use super::Read;
-use crate::unknown_keys::Step;
+use crate::unknown_keys::{value_at, value_at_mut, Step};
 
 /// The slots inside the failing value that pair moves combine.
 const PAIRED_SLOTS: usize = 12;
@@ -834,28 +834,4 @@ pub(super) fn pointer(path: &[Step]) -> String {
         }
     }
     text
-}
-
-pub(super) fn value_at<'v>(value: &'v Value, path: &[Step]) -> Option<&'v Value> {
-    let mut node = value;
-    for step in path {
-        node = match (step, node) {
-            (Step::Key(key), Value::Object(fields)) => fields.get(key)?,
-            (Step::Index(index), Value::Array(items)) => items.get(*index)?,
-            _ => return None,
-        };
-    }
-    Some(node)
-}
-
-pub(super) fn value_at_mut<'v>(value: &'v mut Value, path: &[Step]) -> Option<&'v mut Value> {
-    let mut node = value;
-    for step in path {
-        node = match (step, node) {
-            (Step::Key(key), Value::Object(fields)) => fields.get_mut(key)?,
-            (Step::Index(index), Value::Array(items)) => items.get_mut(*index)?,
-            _ => return None,
-        };
-    }
-    Some(node)
 }

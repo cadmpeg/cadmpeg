@@ -14,7 +14,7 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, RepresentationRef, Sto
 use cadmpeg_ir::report::Severity;
 use serde_json::Value;
 
-use crate::test_support::assembly::{mate, placement};
+use crate::test_support::assembly::{mate, names_from_step, placement};
 use crate::test_support::{fixture, step};
 
 const TRANSFORM_TOLERANCE: f64 = 1e-9;
@@ -364,22 +364,6 @@ fn two_studios_with_distinct_histories_repeated_part_and_nested_assembly() {
     let joints = scope_features(ir, &assembly_def.id);
     assert_eq!(joints.len(), 1);
     assert_eq!(joints[0].component.as_ref(), Some(&assembly_def.id));
-}
-
-fn names_from_step<'a>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'a>,
-    view: cadmpeg_core::decode::View<'a>,
-) -> Result<cadmpeg_ir::codec::Decoded, cadmpeg_core::CodecError> {
-    use cadmpeg_ir::codec::CodecBackend;
-    let mut decoded = cadmpeg_codec_step::StepCodec::default().decode_impl(
-        ctx,
-        cadmpeg_ir::codec::Codec::native_token(&cadmpeg_codec_step::StepCodec::default()),
-        view,
-    )?;
-    for (body, name) in decoded.ir.geometry.bodies.iter_mut().zip(["left", "right"]) {
-        body.name = Some(name.into());
-    }
-    Ok(decoded)
 }
 
 #[test]

@@ -4,8 +4,6 @@
 //! object stores, and an offset plane is offset from its reference by its
 //! distance. An operand that the decoder does not read is an unread input.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::construction::{
     kinds, AnyConstruction, AxisValue, Construction, ConstructionInput, ConstructionKind,
     FrameValue, InputReference, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
@@ -448,7 +446,7 @@ fn offset_plane(
             reversed: None,
         }],
         resolved: value,
-        ..resolved_none()
+        ..Construction::default()
     }
 }
 
@@ -490,7 +488,7 @@ fn axis(axis: Option<&Axis>, read: &Read<'_>) -> Construction<kinds::Axis> {
                 })
                 .collect(),
             resolved: value,
-            ..resolved_none()
+            ..Construction::default()
         },
     }
 }
@@ -597,7 +595,7 @@ fn following<K: ConstructionKind>(value: Option<K::Value>) -> Construction<K> {
             reversed: None,
         }],
         resolved: value,
-        ..resolved_none()
+        ..Construction::default()
     }
 }
 
@@ -605,19 +603,7 @@ fn following<K: ConstructionKind>(value: Option<K::Value>) -> Construction<K> {
 pub(super) fn resolved<K: ConstructionKind>(value: K::Value) -> Construction<K> {
     Construction {
         resolved: Some(value),
-        ..resolved_none()
-    }
-}
-
-/// A construction with no inputs and no resolved value.
-fn resolved_none<K: ConstructionKind>() -> Construction<K> {
-    Construction {
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: BTreeMap::new(),
+        ..Construction::default()
     }
 }
 

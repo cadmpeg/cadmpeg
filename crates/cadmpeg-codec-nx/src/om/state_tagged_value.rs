@@ -98,7 +98,7 @@ impl<'de> Deserialize<'de> for StateTaggedValue {
 #[cfg(test)]
 mod tests {
     use super::StateTaggedValue;
-    use cadmpeg_core::serde_erase::json;
+    use crate::test_support::test_wire::assert_canonical_wire;
 
     #[test]
     fn tagged_wire_preserves_width_marker_and_value() {
@@ -108,8 +108,7 @@ mod tests {
             r#"{"value_marker":224,"value":4294967295,"raw_value":"e0ffffffff"}"#,
             r#"{"value_marker":255,"value":4294967295,"raw_value":"ffffffffff"}"#,
         ] {
-            let value: StateTaggedValue = serde_json::from_str(json).unwrap();
-            assert_eq!(json::to_string(&value).unwrap(), json);
+            assert_canonical_wire::<StateTaggedValue>(json);
         }
     }
 

@@ -286,7 +286,7 @@ pub(super) fn direct_joint_origin_frame(
     if !carrier.admits_inputs(frame) {
         return None;
     }
-    let prefix = &frame[common::ZERO_PREFIX..carrier.matrix];
+    let prefix = &frame[common::ZERO_PREFIX..carrier.prefix_end()];
     let scope_backlink = frame[carrier.scope_backlink..].try_into().ok()?;
     let reference = carrier.construction_index(prefix, scope_backlink, scope.record_index)?;
     if records.offsets(reference).is_empty() {
@@ -294,7 +294,7 @@ pub(super) fn direct_joint_origin_frame(
     }
     Some((
         ScopePlacementFrame {
-            transform: if carrier.identity {
+            transform: if carrier.is_identity {
                 crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
             } else {
                 rigid_transform_at(frame, carrier.matrix)?

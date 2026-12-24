@@ -19,7 +19,84 @@ use super::{
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureInputName};
+use crate::test_support::carchive::declare_at;
+use crate::test_support::end_spec::dimensioned_end_spec;
+use crate::test_support::end_spec::push_child_block;
+use crate::test_support::history::bare_feature;
+use crate::test_support::history::history;
+use crate::test_support::records::feature_lane;
+use crate::test_support::records::input_class;
+use crate::test_support::records::input_name;
 use std::collections::BTreeMap;
+
+/// Writes at `marker` a compact edge vector whose one entry has the token
+/// `token`, a signature of `fill` bytes and the identifier `local_id`.
+fn put_edge_vector(payload: &mut [u8], marker: usize, token: u8, fill: u8, local_id: u32) {
+    payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+    payload[marker + 18..marker + 22].copy_from_slice(&[token, 0x80, 0, 0]);
+    payload[marker + 22..marker + 34].fill(fill);
+    payload[marker + 34..marker + 38].copy_from_slice(&local_id.to_le_bytes());
+}
+
+/// The histories of an extrusion, a child of `input_class` named `child`, and
+/// a chamfer, after termination enrichment over one lane whose through-all end
+/// spec follows the name of the child.
+fn terminations_past_a_child(child: &str, input_class: &str) -> Vec<FeatureHistory> {
+    let mut payload = vec![0; 600];
+    let anchor = 350;
+    payload[anchor..anchor + 2].copy_from_slice(&[0x20, 0x86]);
+    payload[anchor + 4..anchor + 8].copy_from_slice(&1u32.to_le_bytes());
+    payload[anchor + 18..anchor + 22].copy_from_slice(&1u32.to_le_bytes());
+    payload[anchor + 30..anchor + 34].copy_from_slice(&[1, 0, 0, 1]);
+    payload[anchor + 92] = 1;
+
+    let feature = |id: &str, source_id: &str, input_class: &str| Feature {
+        source_id: Some(FeatureSource::try_from(source_id).expect("test feature source id")),
+        ordinal: source_id.parse().expect("required invariant"),
+        input_class: Some(input_class.into()),
+        ..bare_feature(id)
+    };
+    let mut histories = vec![history(vec![
+        feature("extrusion", "10", "moICE_c"),
+        feature(child, "11", input_class),
+        feature("next", "12", "Chamfer_c"),
+    ])];
+    let lane = FeatureInputLane {
+        names: vec![
+            FeatureInputName {
+                object_id: ObjectId::from_value(10),
+                ..input_name("extrusion-name", "lane#7", 10, "extrusion")
+            },
+            FeatureInputName {
+                ordinal: 1,
+                object_id: ObjectId::from_value(11),
+                ..input_name(&format!("{child}-name"), "lane#7", 200, child)
+            },
+            FeatureInputName {
+                ordinal: 2,
+                object_id: ObjectId::from_value(12),
+                ..input_name("next-name", "lane#7", 500, "next")
+            },
+        ],
+        ..feature_lane("lane#7", payload)
+    };
+
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &lane.native_payload,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    enrich_history_extrusion_terminations(
+        &ctx,
+        &mut histories,
+        std::slice::from_ref(&lane),
+        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+    )
+    .unwrap();
+    histories
+}
 
 #[test]
 fn compact_extrusion_through_all_requires_the_complete_end_spec() {
@@ -57,13 +134,7 @@ fn compact_extrusion_through_all_requires_the_complete_end_spec() {
 
 #[test]
 fn compact_extrusion_to_face_requires_a_single_face_reference_child() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
+    let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 200];
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
@@ -74,10 +145,7 @@ fn compact_extrusion_to_face_requires_a_single_face_reference_child() {
     payload[35..46].copy_from_slice(&[0x2d, 0x80, 0x2b, 0x80, 2, 0, 0, 0, 0x40, 0, 0]);
     payload[88..92].copy_from_slice(&1u32.to_le_bytes());
     payload[92..96].copy_from_slice(&[0, 2, 0, 0]);
-    payload[100..116].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
-    payload[118..122].copy_from_slice(&[0x32, 0x80, 0, 0]);
-    payload[122..134].fill(1);
-    payload[134..138].copy_from_slice(&7u32.to_le_bytes());
+    put_edge_vector(&mut payload, 100, 0x32, 1, 7);
     assert_eq!(
         compact_extrusion_to_face_at(&path_ctx, &payload, 0, payload.len())
             .expect("parse the compact extrusion termination at a face"),
@@ -180,13 +248,7 @@ fn compact_extrusion_to_face_accepts_root_adjusted_component_paths() {
         payload[offset + 16..offset + 20].copy_from_slice(&local_id.to_le_bytes());
     }
 
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
+    let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut slotted = payload(3, 3);
     entry(&mut slotted, 118, 0x8049, 1, 0);
@@ -225,13 +287,7 @@ fn compact_extrusion_to_face_accepts_root_adjusted_component_paths() {
 
 #[test]
 fn compact_extrusion_to_face_accepts_the_legacy_end_spec_token() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
+    let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 200];
     payload[..2].copy_from_slice(&[3, 0]);
@@ -242,10 +298,7 @@ fn compact_extrusion_to_face_accepts_the_legacy_end_spec_token() {
     payload[35..46].copy_from_slice(&[0x2d, 0x80, 0x2b, 0x80, 2, 0, 0, 0, 0x40, 0, 0]);
     payload[88..92].copy_from_slice(&1u32.to_le_bytes());
     payload[92..96].copy_from_slice(&[0, 2, 0, 0]);
-    payload[100..116].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
-    payload[118..122].copy_from_slice(&[0x32, 0x80, 0, 0]);
-    payload[122..134].fill(1);
-    payload[134..138].copy_from_slice(&7u32.to_le_bytes());
+    put_edge_vector(&mut payload, 100, 0x32, 1, 7);
 
     assert_eq!(
         compact_extrusion_to_face_at(&path_ctx, &payload, 0, payload.len())
@@ -262,31 +315,21 @@ fn compact_extrusion_to_face_accepts_the_legacy_end_spec_token() {
 
 #[test]
 fn compact_extrusion_to_face_accepts_a_declared_width_two_child() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
+    let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 240];
     payload[..2].copy_from_slice(&[0x09, 0x81]);
     payload[4] = 1;
     payload[18] = 4;
     payload[30..33].copy_from_slice(&[1, 1, 0]);
-    let declaration = b"\xff\xff\x01\x00\x11\x00moSingleFaceRef_w";
-    payload[33..33 + declaration.len()].copy_from_slice(declaration);
-    let body = 33 + declaration.len();
+    declare_at(&mut payload, 33, "moSingleFaceRef_w");
+    let body = 33 + 6 + "moSingleFaceRef_w".len();
     payload[body..body + 14]
         .copy_from_slice(&[0x7e, 0x81, 0x1f, 0x82, 2, 0, 0x22, 2, 0x4a, 2, 0, 0, 4, 0]);
     let marker = 160;
     payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
     payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
-    payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
-    payload[marker + 18..marker + 22].copy_from_slice(&[0x32, 0x80, 0, 0]);
-    payload[marker + 22..marker + 34].fill(1);
-    payload[marker + 34..marker + 38].copy_from_slice(&7u32.to_le_bytes());
+    put_edge_vector(&mut payload, marker, 0x32, 1, 7);
 
     assert_eq!(
         compact_extrusion_to_face_at(&path_ctx, &payload, 0, payload.len())
@@ -303,13 +346,7 @@ fn compact_extrusion_to_face_accepts_a_declared_width_two_child() {
 
 #[test]
 fn compact_extrusion_to_face_preserves_an_unparsed_declared_face_child() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
+    let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let end_spec = b"\xff\xff\x01\x00\x0b\x00moEndSpec_c";
     let face_ref = b"\xff\xff\x01\x00\x11\x00moSingleFaceRef_w";
@@ -370,13 +407,7 @@ fn compact_extrusion_to_face_preserves_an_unparsed_declared_face_child() {
 
 #[test]
 fn compact_extrusion_to_face_prefers_a_modern_marker_over_a_legacy_body_alias() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
+    let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let end_spec = b"\xff\xff\x01\x00\x0b\x00moEndSpec_c";
     let face_ref = b"\xff\xff\x01\x00\x11\x00moSingleFaceRef_w";
@@ -412,10 +443,7 @@ fn compact_extrusion_to_face_prefers_a_modern_marker_over_a_legacy_body_alias() 
     let marker = body + 140;
     payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
     payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
-    payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
-    payload[marker + 18..marker + 22].copy_from_slice(&[0x33, 0x80, 0, 0]);
-    payload[marker + 22..marker + 34].fill(3);
-    payload[marker + 34..marker + 38].copy_from_slice(&9u32.to_le_bytes());
+    put_edge_vector(&mut payload, marker, 0x33, 3, 9);
 
     assert_eq!(
         compact_extrusion_to_face_at(&path_ctx, &payload, anchor, payload.len())
@@ -426,13 +454,7 @@ fn compact_extrusion_to_face_prefers_a_modern_marker_over_a_legacy_body_alias() 
 
 #[test]
 fn extrusion_termination_stops_before_the_following_profile_object() {
-    let identity_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (identity_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &identity_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let identity_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut payload = vec![0; 520];
     let anchor = 100;
     payload[anchor..anchor + 2].copy_from_slice(&[0x20, 0x86]);
@@ -448,76 +470,38 @@ fn extrusion_termination_stops_before_the_following_profile_object() {
     for (marker, signature) in [(220usize, 1u8), (400, 2)] {
         payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
         payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
-        payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
-        payload[marker + 18..marker + 22].copy_from_slice(&[0x32, 0x80, 0, 0]);
-        payload[marker + 22..marker + 34].fill(signature);
-        payload[marker + 34..marker + 38].copy_from_slice(&7u32.to_le_bytes());
+        put_edge_vector(&mut payload, marker, 0x32, signature, 7);
     }
     let feature = |id: &str, source_id: &str, kind: &str, input_class: &str| Feature {
-        id: id.into(),
-        parent: "history".into(),
         xml_tag: if kind == "Sketch" {
             "Sketch"
         } else {
             "Feature"
         }
         .into(),
-        tree_parent: None,
         source_id: Some(FeatureSource::try_from(source_id).expect("test feature source id")),
         ordinal: source_id.parse().expect("required invariant"),
-        name: id.to_string(),
         kind: kind.into(),
         input_class: Some(input_class.into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(id)
     };
-    let mut histories = vec![FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![
-            feature("extrusion", "10", "Boss-Extrude", "moICE_c"),
-            feature("profile", "11", "Sketch", "moProfileFeature_c"),
-        ],
-    }];
+    let mut histories = vec![history(vec![
+        feature("extrusion", "10", "Boss-Extrude", "moICE_c"),
+        feature("profile", "11", "Sketch", "moProfileFeature_c"),
+    ])];
     let lane = FeatureInputLane {
-        id: "lane#7".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![
             FeatureInputName {
-                id: "extrusion-name".into(),
-                parent: "lane#7".into(),
-                ordinal: 0,
-                offset: 10,
-                value: "extrusion".into(),
                 object_id: ObjectId::from_value(10),
+                ..input_name("extrusion-name", "lane#7", 10, "extrusion")
             },
             FeatureInputName {
-                id: "profile-name".into(),
-                parent: "lane#7".into(),
                 ordinal: 1,
-                offset: 300,
-                value: "profile".into(),
                 object_id: ObjectId::from_value(11),
+                ..input_name("profile-name", "lane#7", 300, "profile")
             },
         ],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane#7", payload)
     };
 
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -550,99 +534,7 @@ fn extrusion_termination_stops_before_the_following_profile_object() {
 
 #[test]
 fn extrusion_termination_includes_cosmetic_children_before_the_end_spec() {
-    let mut payload = vec![0; 600];
-    let anchor = 350;
-    payload[anchor..anchor + 2].copy_from_slice(&[0x20, 0x86]);
-    payload[anchor + 4..anchor + 8].copy_from_slice(&1u32.to_le_bytes());
-    payload[anchor + 18..anchor + 22].copy_from_slice(&1u32.to_le_bytes());
-    payload[anchor + 30..anchor + 34].copy_from_slice(&[1, 0, 0, 1]);
-    payload[anchor + 92] = 1;
-
-    let feature = |id: &str, source_id: &str, input_class: &str| Feature {
-        id: id.into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
-        source_id: Some(FeatureSource::try_from(source_id).expect("test feature source id")),
-        ordinal: source_id.parse().expect("required invariant"),
-        name: id.to_string(),
-        kind: "Feature".into(),
-        input_class: Some(input_class.into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
-    };
-    let mut histories = vec![FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![
-            feature("extrusion", "10", "moICE_c"),
-            feature("cosmetic", "11", "moCosmeticThread_c"),
-            feature("next", "12", "Chamfer_c"),
-        ],
-    }];
-    let lane = FeatureInputLane {
-        id: "lane#7".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
-        names: vec![
-            FeatureInputName {
-                id: "extrusion-name".into(),
-                parent: "lane#7".into(),
-                ordinal: 0,
-                offset: 10,
-                value: "extrusion".into(),
-                object_id: ObjectId::from_value(10),
-            },
-            FeatureInputName {
-                id: "cosmetic-name".into(),
-                parent: "lane#7".into(),
-                ordinal: 1,
-                offset: 200,
-                value: "cosmetic".into(),
-                object_id: ObjectId::from_value(11),
-            },
-            FeatureInputName {
-                id: "next-name".into(),
-                parent: "lane#7".into(),
-                ordinal: 2,
-                offset: 500,
-                value: "next".into(),
-                object_id: ObjectId::from_value(12),
-            },
-        ],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    };
-
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &lane.native_payload,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    enrich_history_extrusion_terminations(
-        &ctx,
-        &mut histories,
-        std::slice::from_ref(&lane),
-        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
-    )
-    .unwrap();
+    let histories = terminations_past_a_child("cosmetic", "moCosmeticThread_c");
 
     assert_eq!(
         histories[0].features[0].properties.get("EndCondition"),
@@ -669,45 +561,25 @@ fn extrusion_termination_admits_retained_dimension_with_an_existing_depth() {
         payload
     };
     let resolve = |native_payload| {
-        let mut histories = vec![FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![Feature {
-                id: "extrusion".into(),
-                parent: "history".into(),
-                xml_tag: "Feature".into(),
-                tree_parent: None,
-                source_id: FeatureSource::from_value(10),
-                ordinal: 10,
-                name: "extrusion".into(),
-                kind: "Boss-Extrude".into(),
-                input_class: Some("moICE_c".into()),
-                suppressed: false,
-                parameters: BTreeMap::from([(
-                    cadmpeg_core::nonblank_literal!("D1"),
-                    String::from("5mm"),
-                )]),
-                dimension_properties: BTreeMap::new(),
-                properties: BTreeMap::new(),
-                text: None,
-                content: Vec::new(),
-            }],
-        }];
+        let mut histories = vec![history(vec![Feature {
+            source_id: FeatureSource::from_value(10),
+            ordinal: 10,
+            kind: "Boss-Extrude".into(),
+            input_class: Some("moICE_c".into()),
+            parameters: BTreeMap::from([(
+                cadmpeg_core::nonblank_literal!("D1"),
+                String::from("5mm"),
+            )]),
+            ..bare_feature("extrusion")
+        }])];
         let lane = FeatureInputLane {
             id: "lane#7".into(),
             configuration: None,
             native_payload,
             classes: Vec::new(),
             names: vec![FeatureInputName {
-                id: "extrusion-name".into(),
-                parent: "lane#7".into(),
-                ordinal: 0,
-                offset: 10,
-                value: "extrusion".into(),
                 object_id: ObjectId::from_value(10),
+                ..input_name("extrusion-name", "lane#7", 10, "extrusion")
             }],
             scalars: Vec::new(),
             relation_bindings: Vec::new(),
@@ -757,12 +629,7 @@ fn extrusion_termination_admits_retained_dimension_with_an_existing_depth() {
     through_next[anchor + 100..anchor + 102].copy_from_slice(&[0x83, 0x81]);
     through_next[anchor + 102..anchor + 106].copy_from_slice(&5u32.to_le_bytes());
     through_next[anchor + 106..anchor + 108].copy_from_slice(&[0x74, 0x81]);
-    let block = through_next.len();
-    through_next.resize(block + 16, 0);
-    through_next[block + 9] = 0x20;
-    through_next.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-    through_next.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    through_next.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+    push_child_block(&mut through_next);
     through_next.resize(anchor + 200, 0);
     assert_eq!(
         resolve(through_next.clone().into()),
@@ -783,13 +650,7 @@ fn extrusion_termination_admits_retained_dimension_with_an_existing_depth() {
 
 #[test]
 fn compact_extrusion_to_face_preserves_an_unparsed_framed_face_path() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
+    let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 240];
     payload[..2].copy_from_slice(&[0x95, 0x81]);
@@ -852,13 +713,7 @@ fn termination_consensus_uses_stable_reference_identity_across_lanes() {
 
 #[test]
 fn compact_extrusion_to_face_accepts_the_long_declared_face_path() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
+    let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let end_spec = b"\xff\xff\x01\x00\x0b\x00moEndSpec_c";
     let face_ref = b"\xff\xff\x01\x00\x11\x00moSingleFaceRef_w";
@@ -906,22 +761,15 @@ fn compact_extrusion_to_face_accepts_the_long_declared_face_path() {
 
 #[test]
 fn compact_extrusion_to_face_accepts_extended_legacy_face_path_padding() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
+    let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 300];
     payload[..2].copy_from_slice(&[0x34, 0x80]);
     payload[4] = 1;
     payload[18] = 4;
     payload[30..33].copy_from_slice(&[1, 1, 0]);
-    let declaration = b"\xff\xff\x01\x00\x11\x00moSingleFaceRef_w";
-    payload[33..33 + declaration.len()].copy_from_slice(declaration);
-    let body = 33 + declaration.len();
+    declare_at(&mut payload, 33, "moSingleFaceRef_w");
+    let body = 33 + 6 + "moSingleFaceRef_w".len();
     payload[body..body + 19].copy_from_slice(&[
         0x30, 0x80, 0x2e, 0x80, 2, 0, 0, 0, 0x40, 0, 0, 108, 0, 0, 0, 108, 0, 0, 0,
     ]);
@@ -1000,17 +848,7 @@ fn compact_extrusion_through_next_shares_the_traversal_tail() {
 
 #[test]
 fn compact_extrusion_through_all_accepts_a_retained_dimension_child() {
-    let mut payload = vec![0; 26];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[4] = 1;
-    payload[18] = 1;
-    payload.extend_from_slice(b"\xff\xff\x01\x00\x16\x00moDisplayDistanceDim_c");
-    let block = payload.len();
-    payload.resize(block + 16, 0);
-    payload[block + 9] = 0x20;
-    payload.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-    payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+    let mut payload = dimensioned_end_spec(0, &[(4, 1), (18, 1)]);
 
     assert!(compact_extrusion_through_all_at(&payload, 0));
     payload[22] = 1;
@@ -1041,21 +879,12 @@ fn compact_extrusion_through_all_accepts_a_dimensioned_traversal_body() {
 
 #[test]
 fn compact_extrusion_mid_plane_requires_the_dimension_child() {
-    let dimension_tail = |payload: &mut Vec<u8>| {
-        let block = payload.len();
-        payload.resize(block + 16, 0);
-        payload[block + 9] = 0x20;
-        payload.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-        payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-        payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
-    };
-
     let mut payload = vec![0; 26];
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
     payload[4] = 1;
     payload[18] = 6;
     payload.extend_from_slice(&[0x6a, 0x81]);
-    dimension_tail(&mut payload);
+    push_child_block(&mut payload);
     assert!(compact_extrusion_mid_plane_at(&payload, 0));
 
     payload[18] = 5;
@@ -1065,12 +894,7 @@ fn compact_extrusion_mid_plane_requires_the_dimension_child() {
     payload[last] = 0;
     assert!(!compact_extrusion_mid_plane_at(&payload, 0));
 
-    let mut payload = vec![0; 26];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload[4] = 1;
-    payload[18] = 6;
-    payload.extend_from_slice(b"\xff\xff\x01\x00\x16\x00moDisplayDistanceDim_c");
-    dimension_tail(&mut payload);
+    let payload = dimensioned_end_spec(0, &[(4, 1), (18, 6)]);
     assert!(compact_extrusion_mid_plane_at(&payload, 0));
 }
 
@@ -1082,12 +906,7 @@ fn compact_extrusion_mid_plane_ignores_the_stored_second_direction_code() {
     payload[18] = 6;
     payload[22] = 6;
     payload.extend_from_slice(&[0x6a, 0x81]);
-    let block = payload.len();
-    payload.resize(block + 16, 0);
-    payload[block + 9] = 0x20;
-    payload.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-    payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+    push_child_block(&mut payload);
     assert!(compact_extrusion_mid_plane_at(&payload, 0));
     payload[4] = 0;
     payload[12] = 1;
@@ -1120,15 +939,7 @@ fn compact_extrusion_dimension_child_accepts_both_stored_f32_values() {
 
 #[test]
 fn compact_extrusion_two_direction_blind_returns_the_second_code() {
-    let mut payload = vec![0; 26];
-    payload[..2].copy_from_slice(&[0x0c, 0x8e]);
-    payload.extend_from_slice(b"\xff\xff\x01\x00\x16\x00moDisplayDistanceDim_c");
-    let block = payload.len();
-    payload.resize(block + 16, 0);
-    payload[block + 9] = 0x20;
-    payload.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-    payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+    let mut payload = dimensioned_end_spec(0, &[]);
 
     assert_eq!(
         compact_extrusion_two_direction_blind_at(&payload, 0),
@@ -1156,55 +967,23 @@ fn compact_extrusion_two_direction_blind_returns_the_second_code() {
 
 /// One extrusion record named `extrusion` and one lane that holds `native_payload`.
 fn extrusion_lane(native_payload: Vec<u8>) -> (Vec<FeatureHistory>, FeatureInputLane) {
-    let histories = vec![FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![Feature {
-            id: "extrusion".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(10),
-            ordinal: 10,
-            name: "extrusion".into(),
-            kind: "Boss-Extrude".into(),
-            input_class: Some("moICE_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::from([
-                (cadmpeg_core::nonblank_literal!("D1"), String::from("5mm")),
-                (cadmpeg_core::nonblank_literal!("D2"), String::from("7mm")),
-            ]),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }];
+    let histories = vec![history(vec![Feature {
+        source_id: FeatureSource::from_value(10),
+        ordinal: 10,
+        kind: "Boss-Extrude".into(),
+        input_class: Some("moICE_c".into()),
+        parameters: BTreeMap::from([
+            (cadmpeg_core::nonblank_literal!("D1"), String::from("5mm")),
+            (cadmpeg_core::nonblank_literal!("D2"), String::from("7mm")),
+        ]),
+        ..bare_feature("extrusion")
+    }])];
     let lane = FeatureInputLane {
-        id: "lane#7".into(),
-        configuration: None,
-        native_payload: native_payload.into(),
-        classes: Vec::new(),
         names: vec![FeatureInputName {
-            id: "extrusion-name".into(),
-            parent: "lane#7".into(),
-            ordinal: 0,
-            offset: 10,
-            value: "extrusion".into(),
             object_id: ObjectId::from_value(10),
+            ..input_name("extrusion-name", "lane#7", 10, "extrusion")
         }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane#7", native_payload)
     };
     (histories, lane)
 }
@@ -1213,17 +992,7 @@ fn extrusion_lane(native_payload: Vec<u8>) -> (Vec<FeatureHistory>, FeatureInput
 fn two_direction_blind_end_spec_sets_the_second_termination() {
     let anchor = 100;
     let payload = |directions: u8, second: u8| {
-        let mut payload = vec![0; anchor + 26];
-        payload[anchor..anchor + 2].copy_from_slice(&[0x0c, 0x8e]);
-        payload[anchor + 4] = directions;
-        payload[anchor + 22] = second;
-        payload.extend_from_slice(b"\xff\xff\x01\x00\x16\x00moDisplayDistanceDim_c");
-        let block = payload.len();
-        payload.resize(block + 16, 0);
-        payload[block + 9] = 0x20;
-        payload.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-        payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-        payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+        let mut payload = dimensioned_end_spec(anchor, &[(4, directions), (22, second)]);
         payload.resize(anchor + 200, 0);
         payload
     };
@@ -1273,18 +1042,7 @@ fn two_direction_blind_end_spec_sets_the_second_termination() {
 fn the_boolean_word_states_a_cut_of_the_outside() {
     let anchor = 100;
     let payload = |word: u8| {
-        let mut payload = vec![0; anchor + 26];
-        payload[anchor..anchor + 2].copy_from_slice(&[0x0c, 0x8e]);
-        payload[anchor + 4] = 1;
-        payload[anchor + 8] = word;
-        payload[anchor + 18] = 1;
-        payload.extend_from_slice(b"\xff\xff\x01\x00\x16\x00moDisplayDistanceDim_c");
-        let block = payload.len();
-        payload.resize(block + 16, 0);
-        payload[block + 9] = 0x20;
-        payload.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-        payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-        payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+        let mut payload = dimensioned_end_spec(anchor, &[(4, 1), (8, word), (18, 1)]);
         payload.resize(anchor + 200, 0);
         payload
     };
@@ -1321,12 +1079,7 @@ fn compact_extrusion_blind_requires_code_zero_and_the_dimension_child() {
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
     payload[4] = 1;
     payload.extend_from_slice(b"\xff\xff\x01\x00\x16\x00moDisplayDistanceDim_c");
-    let block = payload.len();
-    payload.resize(block + 16, 0);
-    payload[block + 9] = 0x20;
-    payload.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-    payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+    let block = push_child_block(&mut payload);
 
     assert!(compact_extrusion_blind_at(&payload, 0));
     payload[block + 8] = 0x40;
@@ -1344,15 +1097,6 @@ fn compact_extrusion_blind_requires_code_zero_and_the_dimension_child() {
 
 #[test]
 fn compact_extrusion_through_all_both_accepts_both_carriers() {
-    let dimension_tail = |payload: &mut Vec<u8>| {
-        let block = payload.len();
-        payload.resize(block + 16, 0);
-        payload[block + 9] = 0x20;
-        payload.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-        payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-        payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
-    };
-
     // Traversal carrier: first-direction code 1 with second-direction 1.
     let mut payload = vec![0; 104];
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
@@ -1383,7 +1127,7 @@ fn compact_extrusion_through_all_both_accepts_both_carriers() {
     payload[18] = 9;
     payload[22] = 1;
     payload.extend_from_slice(&[0x6a, 0x81]);
-    dimension_tail(&mut payload);
+    push_child_block(&mut payload);
     assert!(compact_extrusion_through_all_both_at(&payload, 0));
     payload[22] = 0;
     assert!(!compact_extrusion_through_all_both_at(&payload, 0));
@@ -1401,12 +1145,7 @@ fn single_direction_blind_ignores_the_inactive_second_code() {
     payload[4] = 1;
     payload[22] = 1;
     payload.extend_from_slice(&[0x6a, 0x81]);
-    let block = payload.len();
-    payload.resize(block + 16, 0);
-    payload[block + 9] = 0x20;
-    payload.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-    payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+    push_child_block(&mut payload);
     for code in [0_u32, 1, 2, 4, 6, 9, u32::MAX] {
         payload[22..26].copy_from_slice(&code.to_le_bytes());
         assert!(compact_extrusion_blind_at(&payload, 0));
@@ -1450,13 +1189,7 @@ fn end_spec_headers_require_the_anchor_class_identity() {
 
 #[test]
 fn legacy_single_face_reference_requires_a_unique_counted_path() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
+    let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 128];
     payload[0..4].copy_from_slice(&[0x53, 0x81, 0x80, 0x80]);
@@ -1503,13 +1236,7 @@ fn legacy_single_face_reference_requires_a_unique_counted_path() {
 
 #[test]
 fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
+    let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     // Variant A, repeated-token form.
     let mut payload = vec![0; 30];
@@ -1603,13 +1330,7 @@ fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
 
 #[test]
 fn compact_extrusion_to_vertex_requires_one_reference_in_the_feature_interval() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
+    let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 30];
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
@@ -1645,25 +1366,14 @@ fn compact_extrusion_to_vertex_requires_one_reference_in_the_feature_interval() 
 
 #[test]
 fn compact_extrusion_offset_from_face_requires_the_late_face_reference() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
+    let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut payload = vec![0; 26];
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);
     payload[4] = 1;
     payload[18] = 5;
     payload.extend_from_slice(&[0x6a, 0x81]);
-    let block = payload.len();
-    payload.resize(block + 16, 0);
-    payload[block + 9] = 0x20;
-    payload.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-    payload.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
+    push_child_block(&mut payload);
     payload.extend_from_slice(&[0; 40]);
     payload.extend_from_slice(&[1, 1, 0]);
     payload.extend_from_slice(b"\xff\xff\x01\x00\x11\x00moSingleFaceRef_w");
@@ -1849,52 +1559,19 @@ fn enrich_combine_uses_outermost_body_paths() {
         payload[marker + 22..marker + 34].copy_from_slice(&[1; 12]);
         payload[marker + 34..marker + 38].copy_from_slice(&local_id.to_le_bytes());
     }
-    let mut histories = vec![FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![Feature {
-            id: "combine".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(119),
-            ordinal: 0,
-            name: "Combine".into(),
-            kind: "Combine".into(),
-            input_class: Some("moCombineBodies_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }];
+    let mut histories = vec![history(vec![Feature {
+        name: "Combine".into(),
+        source_id: FeatureSource::from_value(119),
+        kind: "Combine".into(),
+        input_class: Some("moCombineBodies_c".into()),
+        ..bare_feature("combine")
+    }])];
     let lanes = [FeatureInputLane {
-        id: "lane#35".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![FeatureInputName {
-            id: "combine-name".into(),
-            parent: "lane#35".into(),
-            ordinal: 0,
-            offset: 0,
             object_id: ObjectId::from_value(119),
-            value: "Combine".into(),
+            ..input_name("combine-name", "lane#35", 0, "Combine")
         }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane#35", payload)
     }];
 
     enrich_history_combine_selections(&mut histories, &lanes).unwrap();
@@ -1912,62 +1589,29 @@ fn enrich_combine_uses_outermost_body_paths() {
 
 #[test]
 fn sweep_section_enrichment_retains_the_general_curve_carrier() {
-    let histories = [FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![Feature {
-            id: "sweep".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(119),
-            ordinal: 0,
-            name: "Sweep".into(),
-            kind: "Sweep".into(),
-            input_class: Some("moSweep_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }];
+    let histories = [history(vec![Feature {
+        name: "Sweep".into(),
+        source_id: FeatureSource::from_value(119),
+        kind: "Sweep".into(),
+        input_class: Some("moSweep_c".into()),
+        ..bare_feature("sweep")
+    }])];
     let mut payload = vec![0; 40];
     payload.extend([0xff, 0xff, 1, 0]);
     payload.extend(19u16.to_le_bytes());
     payload.extend(b"moGeneralCurveRef_w");
     let lanes = [FeatureInputLane {
-        id: "lane#35".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: vec![crate::records::FeatureInputClass {
-            id: "general-curve".into(),
-            parent: "lane#35".into(),
-            ordinal: 0,
-            offset: 40,
-            name: "moGeneralCurveRef_w".into(),
-        }],
+        classes: vec![input_class(
+            "general-curve",
+            "lane#35",
+            40,
+            "moGeneralCurveRef_w",
+        )],
         names: vec![FeatureInputName {
-            id: "sweep-name".into(),
-            parent: "lane#35".into(),
-            ordinal: 0,
-            offset: 0,
             object_id: ObjectId::from_value(119),
-            value: "Sweep".into(),
+            ..input_name("sweep-name", "lane#35", 0, "Sweep")
         }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane#35", payload)
     }];
     let mut admitted = histories.clone();
     super::enrich_history_sweep_profiles(&mut admitted, &lanes);

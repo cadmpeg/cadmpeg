@@ -104,6 +104,17 @@ impl Container {
             Self::Ordered { id, .. } | Self::Unordered { id, .. } | Self::Unstated { id, .. } => id,
         }
     }
+
+    /// The container's members: in order for an ordered container.
+    #[must_use]
+    pub fn members(&self) -> Vec<&Member> {
+        match self {
+            Self::Ordered { members, .. } => members.iter().collect(),
+            Self::Unordered { members, .. } | Self::Unstated { members, .. } => {
+                members.iter().collect()
+            }
+        }
+    }
 }
 
 /// What an ordered container is.
@@ -153,6 +164,17 @@ pub struct Folder {
     pub first: u32,
     /// The index of the last member of the run.
     pub last: u32,
+}
+
+impl Folder {
+    /// Whether the two runs share a member and neither holds the other.
+    #[must_use]
+    pub fn crosses(&self, other: &Self) -> bool {
+        let overlap = self.first <= other.last && other.first <= self.last;
+        let self_holds = self.first <= other.first && other.last <= self.last;
+        let other_holds = other.first <= self.first && self.last <= other.last;
+        overlap && !self_holds && !other_holds
+    }
 }
 
 /// An ordered container's rollback position.

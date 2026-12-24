@@ -62,15 +62,7 @@ pub(crate) fn read(
 ) -> Vec<TemplateDimensions> {
     let mut templates = Vec::new();
     for history in histories {
-        let mut by_source = HashMap::<u32, Option<&Feature>>::new();
-        for feature in &history.features {
-            if let Some(source) = feature.source_value() {
-                by_source
-                    .entry(source)
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(feature));
-            }
-        }
+        let by_source = history.features_by_source();
         for feature in history
             .features
             .iter()
@@ -247,47 +239,19 @@ fn scalar(lane: &FeatureInputLane, feature: &Feature, name: &str) -> Option<f64>
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::test_support::history::bare_lane;
+    use crate::test_support::history::classed_feature;
 
     use super::*;
-    use crate::records::{
-        FeatureInputName, FeatureInputScalar, FeatureInputScalarRole, FeatureSource,
-    };
+    use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole};
     use cadmpeg_ir::scalar::FiniteReal;
 
-    fn feature(id: &str, source: u32, class: Option<&str>) -> Feature {
-        Feature {
-            id: id.into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(source),
-            ordinal: source,
-            name: id.into(),
-            kind: "Feature".into(),
-            input_class: class.map(Into::into),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }
-    }
-
     fn history() -> FeatureHistory {
-        FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![
-                feature("template", 2, Some(TEMPLATE_CLASS)),
-                feature("gauge", 3, Some(GAUGE_TABLE_CLASS)),
-                feature("flange", 4, Some("moSMBaseFlange_c")),
-            ],
-        }
+        crate::test_support::history::history(vec![
+            classed_feature("template", 2, Some(TEMPLATE_CLASS)),
+            classed_feature("gauge", 3, Some(GAUGE_TABLE_CLASS)),
+            classed_feature("flange", 4, Some("moSMBaseFlange_c")),
+        ])
     }
 
     /// The thickness dimension object with its four cells at the fixed gaps.
@@ -340,20 +304,10 @@ mod tests {
             });
         }
         FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
             native_payload: payload.into(),
-            classes: Vec::new(),
             names,
             scalars: records,
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         }
     }
 
