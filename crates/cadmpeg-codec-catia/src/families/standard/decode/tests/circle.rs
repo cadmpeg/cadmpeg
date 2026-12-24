@@ -300,7 +300,7 @@ fn a_circle_about_the_axis_of_a_torus_passes_its_witness() {
         let PcurveGeometry::Line(line) = pcurve else {
             panic!("a circle about the axis runs at a constant latitude");
         };
-        let turned = line.direction().get().u * (range[1] - range[0]);
+        let turned = line.direction().as_raw().u * (range[1] - range[0]);
         assert!(
             (turned - (1.0 - std::f64::consts::TAU)).abs() <= 1e-8,
             "the arc turns by {turned}"
