@@ -963,3 +963,234 @@ fn reports_layer_conflict_extra_view_matrix_and_unclassified_viewlink() {
         .iter()
         .any(|l| l.message.contains("layer") && l.message.contains("visibility")));
 }
+
+#[test]
+fn keeps_curves_and_text_direction_in_mirrored_view() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    // Mirror across the X axis: (x, y) -> (x, -y) with translation (0.1, 0.05) m.
+    push_matrix(
+        &mut s,
+        [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0, 0.1, 0.05, 0.0],
+    );
+    // Line
+    s.push(b'l');
+    push_pt(&mut s, 0.0, 0.01, 0.0);
+    push_pt(&mut s, 0.02, 0.01, 0.0);
+    // Circle (radius 10 mm centered at (0, -20) mm after mirror)
+    s.push(b'C');
+    push_pt(&mut s, 0.01, 0.02, 0.0);
+    push_pt(&mut s, 0.0, 0.03, 0.0);
+    push_pt(&mut s, -0.01, 0.02, 0.0);
+    s.push(0);
+    // Upper semicircle in local coords -> lower semicircle (middle at y = -10 mm) after X-mirror
+    s.push(b'c');
+    push_pt(&mut s, 0.01, 0.0, 0.0);
+    push_pt(&mut s, 0.0, 0.01, 0.0);
+    push_pt(&mut s, -0.01, 0.0, 0.0);
+    s.push(0);
+    // Elliptical arc (0..0.25 turn)
+    s.push(b'e');
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.02, 0.0, 0.0);
+    push_pt(&mut s, 0.0, 0.01, 0.0);
+    s.extend_from_slice(&0.0_f32.to_le_bytes());
+    s.extend_from_slice(&0.25_f32.to_le_bytes());
+    // Text with baseline pointing along (0, +1) -> mirrored to (0, -1) (-pi/2)
+    push_text_with_region(&mut s, 10, [0.02, 0.03, 0.0], b"REG", [0.02, 0.05, 0.0]);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    // Second view mirrored across Y axis with plain text (no region or font rotation).
+    push_open(&mut s, "sheet1");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_matrix(
+        &mut s,
+        [-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.2, 0.04, 0.0],
+    );
+    push_text(&mut s, 10, [0.01, 0.02, 0.0], b"PLAIN");
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (ir, losses, _) = decode_synthetic(&s);
+    assert!(has_loss(
+        &losses,
+        EdrawingsLossCode::DrawingsViewTransformBaked
+    ));
+    assert!(!has_loss(&losses, EdrawingsLossCode::DrawingsItemDropped));
+    let view = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::View(v) if !v.curves.is_empty() => Some(v.as_ref()),
+            _ => None,
+        })
+        .expect("mirrored view");
+    assert_eq!(view.curves.len(), 4);
+    assert!(matches!(
+        view.curves[0].geometry,
+        DrawingCurveGeometry::Line { start, end }
+            if (start.as_raw()[1] + 10.0).abs() < 1e-4 && (end.as_raw()[1] + 10.0).abs() < 1e-4
+    ));
+    assert!(matches!(
+        view.curves[1].geometry,
+        DrawingCurveGeometry::Circle { center, radius }
+            if (center.as_raw()[1] + 20.0).abs() < 1e-4 && (radius.get() - 10.0).abs() < 1e-4
+    ));
+    assert!(matches!(
+        view.curves[2].geometry,
+        DrawingCurveGeometry::Arc { start, middle, end, .. }
+            if (start.as_raw()[0] - 10.0).abs() < 1e-4
+                && (middle.as_raw()[1] + 10.0).abs() < 1e-4
+                && (end.as_raw()[0] + 10.0).abs() < 1e-4
+    ));
+    assert!(matches!(
+        view.curves[3].geometry,
+        DrawingCurveGeometry::Ellipse {
+            major,
+            range: Some([r0, r1]),
+            ..
+        } if (major.get()[0] - 1.0).abs() < 1e-6
+            && r0.get().abs() < 1e-6
+            && (r1.get() + std::f64::consts::FRAC_PI_2).abs() < 1e-6
+    ));
+    let reg = ir
+        .model
+        .pmi
+        .iter()
+        .find_map(|p| match &p.definition {
+            PmiDefinition::Presentation(pr) if pr.text.as_deref() == Some("REG") => Some(pr),
+            _ => None,
+        })
+        .expect("REG text");
+    let Some(Placement::Drawing {
+        at: Some(reg_at),
+        rotation: Some(reg_rot),
+        ..
+    }) = reg.placement
+    else {
+        panic!("expected positioned rotated REG text: {:?}", reg.placement);
+    };
+    assert!((reg_at.as_raw()[0] - 20.0).abs() < 1e-4);
+    assert!((reg_at.as_raw()[1] + 30.0).abs() < 1e-4);
+    assert!((reg_rot.get() + std::f64::consts::FRAC_PI_2).abs() < 1e-6);
+
+    let plain = ir
+        .model
+        .pmi
+        .iter()
+        .find_map(|p| match &p.definition {
+            PmiDefinition::Presentation(pr) if pr.text.as_deref() == Some("PLAIN") => Some(pr),
+            _ => None,
+        })
+        .expect("PLAIN text");
+    let Some(Placement::Drawing {
+        at: Some(plain_at),
+        rotation: Some(plain_rot),
+        ..
+    }) = plain.placement
+    else {
+        panic!(
+            "expected positioned rotated PLAIN text: {:?}",
+            plain.placement
+        );
+    };
+    assert!((plain_at.as_raw()[0] + 10.0).abs() < 1e-4);
+    assert!((plain_at.as_raw()[1] - 20.0).abs() < 1e-4);
+    assert!((plain_rot.get().abs() - std::f64::consts::PI).abs() < 1e-6);
+}
+
+#[test]
+fn charges_drawing_entities_once_across_emit() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    for i in 0_u16..20 {
+        let label = format!("T{i}");
+        push_text(
+            &mut s,
+            10,
+            [0.0, 0.01 * f32::from(i), 0.0],
+            label.as_bytes(),
+        );
+    }
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+
+    // 1 DrawingSet + 1 Sheet + 1 View + 1 root ProductDefinition + 20 texts = 24 entities.
+    // Charging twice would require 22 + 24 = 46 entities.
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_entities = 26;
+    let grammar = Grammar::new(19, 10);
+    let arena = DecodeArena::new();
+    let (ctx, view) = DecodeContext::from_root_bytes(&s, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(view, grammar);
+    assert!(tree.stop.is_none());
+    let structure = Structure::from_tree(&tree);
+    let classification = crate::dialect::classify(None);
+    let mut ir = CadIr::decoded(SourceMeta::classified(
+        DialectLayers::of(classification.into_matched()),
+        BTreeMap::new(),
+    ));
+    let mut claimed = super::super::tree::ClaimedSide::default();
+    let mut losses = Vec::new();
+    let mut given_up = Vec::new();
+    let transferred = emit::emit(
+        &ctx,
+        &emit::EmitInputs {
+            tree: &tree,
+            structure: &structure,
+            materials_xml: None,
+        },
+        &mut ir,
+        &mut claimed,
+        &mut losses,
+        &mut given_up,
+    )
+    .expect("drawing should fit once within max_entities = 26");
+    assert!(transferred);
+    assert_eq!(ir.entity_count(), 24);
+}
+
+#[test]
+fn counts_assumed_encoding_once_for_used_sheet_name_only() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    let opt = b"fit width=0.210,fit height=0.297,name=Caf\xe9";
+    s.push(b'U');
+    s.extend_from_slice(&u16::try_from(opt.len()).unwrap().to_le_bytes());
+    s.extend_from_slice(opt);
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_open(&mut s, "layer1");
+    let layer_opt = b"tag=\xe9,curstate=on";
+    s.push(b'U');
+    s.extend_from_slice(&u16::try_from(layer_opt.len()).unwrap().to_le_bytes());
+    s.extend_from_slice(layer_opt);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (_, losses, transferred) = decode_synthetic(&s);
+    assert!(transferred);
+    let enc_loss = losses
+        .iter()
+        .find(|l| l.code == EdrawingsLossCode::PropertyEncodingAssumed.kind())
+        .expect("expected one encoding-assumed loss for sheet name");
+    assert!(
+        enc_loss.message.starts_with("1 "),
+        "expected count 1, got: {}",
+        enc_loss.message
+    );
+}

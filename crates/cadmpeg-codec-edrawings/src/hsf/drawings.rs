@@ -45,7 +45,7 @@ use crate::loss::EdrawingsLossCode;
 use geometry::{
     decode_circle_or_arc, decode_clip, decode_ellipse, decode_line, decode_nurbs_curve,
     decode_poly_polyline, decode_poly_record, make_curve, nonzero_angle, rewalk, Affine2D,
-    DecodedClip,
+    DecodedClip, CURVE_BYTES, RETAIN_DRAWING,
 };
 use text::{apply_colour, decode_alignment, decode_colour_map, format_named_style, text_rotation};
 
@@ -87,12 +87,8 @@ const ATTR_LINE_STYLE: &str = "edrawings.line_style";
 const ATTR_TEXT_COLOUR: &str = "edrawings.text_colour";
 /// Operation name for entity admission while emitting drawings.
 const ADMIT_DRAWINGS: &str = "edrawings_drawings";
-/// Operation name for retained drawing image and text bytes.
-const RETAIN_DRAWING: &str = "edrawings_drawing";
 /// Batch size for incremental entity admission during drawing walks.
 const ADMIT_BATCH: usize = 256;
-/// Retained bytes charged per simple fixed-size curve record.
-const CURVE_BYTES: u64 = 64;
 /// Retained bytes charged per drawing text annotation record overhead.
 const TEXT_OVERHEAD_BYTES: u64 = 128;
 /// Element tolerance when treating a 2D view root matrix as identity.
@@ -116,19 +112,19 @@ fn segment_display_name(
         return (None, None, false);
     };
     let mut from_option = None;
-    let mut assumed_any = false;
+    let mut option_assumed = false;
     for record in &segment.records {
         for_each_option(record.kind, |k, v, assumed| {
-            assumed_any |= assumed;
             if from_option.is_none() && k == KEY_NAME {
                 let trimmed = v.trim();
                 if !trimmed.is_empty() {
                     from_option = Some(trimmed.to_owned());
+                    option_assumed = assumed && !trimmed.is_ascii();
                 }
             }
         });
         if from_option.is_some() {
-            return (from_option, None, assumed_any);
+            return (from_option, None, option_assumed);
         }
     }
     for record in &segment.records {
@@ -140,12 +136,12 @@ fn segment_display_name(
         {
             if tree.segment(closed).is_some_and(|s| s.name == SEG_NAME) {
                 if let Some(text) = tree.text(id).map(str::trim).filter(|t| !t.is_empty()) {
-                    return (Some(text.to_owned()), Some(id), assumed_any);
+                    return (Some(text.to_owned()), Some(id), false);
                 }
             }
         }
     }
-    (None, None, assumed_any)
+    (None, None, false)
 }
 
 /// Returns direct children of `id` from `tree`.
@@ -163,45 +159,40 @@ fn seg_child_named(tree: &SegmentTree<'_>, parent: SegmentId, name: &str) -> Opt
 
 /// Checks whether a segment is a drawing sheet (`fit width`/`fit height` or a
 /// `view<M>`/`borderview<M>` child with `2dmodel`).
-fn is_drawing_sheet(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (bool, bool) {
-    let mut assumed_any = false;
+fn is_drawing_sheet(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
     if let Some(segment) = tree.segment(seg_id) {
         let mut has_fit = false;
         for record in &segment.records {
-            for_each_option(record.kind, |k, _, assumed| {
-                assumed_any |= assumed;
+            for_each_option(record.kind, |k, _, _| {
                 if k == KEY_FIT_WIDTH || k == KEY_FIT_HEIGHT {
                     has_fit = true;
                 }
             });
             if has_fit {
-                return (true, assumed_any);
+                return true;
             }
         }
     }
-    let has_view = seg_children(tree, seg_id).iter().copied().any(|child| {
+    seg_children(tree, seg_id).iter().copied().any(|child| {
         let Some(seg) = tree.segment(child) else {
             return false;
         };
         (indexed_name(&seg.name, PREFIX_VIEW).is_some()
             || indexed_name(&seg.name, PREFIX_BORDERVIEW).is_some())
             && seg_child_named(tree, child, SEG_2DMODEL).is_some()
-    });
-    (has_view, assumed_any)
+    })
 }
 
 /// Extracts sheet dimensions from `fit width` / `fit height` (metres -> mm).
 /// `fit height` spans X (width) and `fit width` spans Y (height).
-fn sheet_size(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (Option<SheetSize>, bool, bool) {
+fn sheet_size(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (Option<SheetSize>, bool) {
     let Some(segment) = tree.segment(seg_id) else {
-        return (None, false, false);
+        return (None, false);
     };
     let mut fit_w = None;
     let mut fit_h = None;
-    let mut assumed_any = false;
     for record in &segment.records {
-        for_each_option(record.kind, |k, v, assumed| {
-            assumed_any |= assumed;
+        for_each_option(record.kind, |k, v, _| {
             if k == KEY_FIT_WIDTH {
                 fit_w = v.parse::<f64>().ok();
             } else if k == KEY_FIT_HEIGHT {
@@ -210,15 +201,15 @@ fn sheet_size(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (Option<SheetSize>, 
         });
     }
     let (Some(fw), Some(fh)) = (fit_w, fit_h) else {
-        return (None, false, assumed_any);
+        return (None, false);
     };
     let (Some(width), Some(height)) = (
         PositiveLength::new(fh * MM_PER_M),
         PositiveLength::new(fw * MM_PER_M),
     ) else {
-        return (None, false, assumed_any);
+        return (None, false);
     };
-    (Some(SheetSize { width, height }), true, assumed_any)
+    (Some(SheetSize { width, height }), true)
 }
 
 /// Inherited style state while walking a `2dmodel` subtree.
@@ -376,14 +367,14 @@ struct Model3dInfo {
 }
 
 /// Accumulation buffers and loss counters for one drawing emit pass.
-struct Collector<'a, 't, 'c> {
+struct Collector<'a, 't, 'c, 'd> {
     ctx: &'c DecodeContext<'a>,
     tree: &'t SegmentTree<'a>,
     next_drawing: usize,
     next_pmi: usize,
     next_attr: usize,
     next_asset: usize,
-    admitted: u64,
+    admitted: &'d mut u64,
     emitted_entities: u64,
     pending_entities: usize,
     layers: BTreeMap<String, LayerMeta>,
@@ -406,8 +397,13 @@ struct Collector<'a, 't, 'c> {
     drawings: Vec<Drawing>,
 }
 
-impl<'a, 't, 'c> Collector<'a, 't, 'c> {
-    fn new(ctx: &'c DecodeContext<'a>, tree: &'t SegmentTree<'a>, base_entities: u64) -> Self {
+impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
+    fn new(
+        ctx: &'c DecodeContext<'a>,
+        tree: &'t SegmentTree<'a>,
+        admitted: &'d mut u64,
+        base_entities: u64,
+    ) -> Self {
         Self {
             ctx,
             tree,
@@ -415,7 +411,7 @@ impl<'a, 't, 'c> Collector<'a, 't, 'c> {
             next_pmi: 0,
             next_attr: 0,
             next_asset: 0,
-            admitted: base_entities,
+            admitted,
             emitted_entities: base_entities,
             pending_entities: 0,
             layers: BTreeMap::new(),
@@ -454,7 +450,7 @@ impl<'a, 't, 'c> Collector<'a, 't, 'c> {
         if self.pending_entities >= ADMIT_BATCH {
             self.pending_entities = 0;
             self.ctx
-                .admit_entities(self.emitted_entities, &mut self.admitted, ADMIT_DRAWINGS)?;
+                .admit_entities(self.emitted_entities, self.admitted, ADMIT_DRAWINGS)?;
         }
         Ok(())
     }
@@ -462,7 +458,7 @@ impl<'a, 't, 'c> Collector<'a, 't, 'c> {
     fn flush_entities(&mut self) -> Result<(), CodecError> {
         self.pending_entities = 0;
         self.ctx
-            .admit_entities(self.emitted_entities, &mut self.admitted, ADMIT_DRAWINGS)
+            .admit_entities(self.emitted_entities, self.admitted, ADMIT_DRAWINGS)
     }
 
     fn alloc_drawing(&mut self) -> DrawingId {
@@ -507,9 +503,7 @@ impl<'a, 't, 'c> Collector<'a, 't, 'c> {
         };
         let mut found = None;
         for record in &segment.records {
-            let mut record_assumed = false;
-            for_each_option(record.kind, |k, v, assumed| {
-                record_assumed |= assumed;
+            for_each_option(record.kind, |k, v, _| {
                 if matches!(k, "curstate" | "visible") {
                     match v {
                         "on" | "1" | "true" => found = Some(true),
@@ -518,9 +512,6 @@ impl<'a, 't, 'c> Collector<'a, 't, 'c> {
                     }
                 }
             });
-            if record_assumed {
-                self.assumed_encoding += 1;
-            }
         }
         let entry = self.layers.entry(name.to_owned()).or_default();
         if let Some(vis) = found {
@@ -650,9 +641,7 @@ impl<'a, 't, 'c> Collector<'a, 't, 'c> {
         let version = self.tree.grammar.version();
 
         for record in &segment.records {
-            let mut record_assumed = false;
-            if for_each_option(record.kind, |k, v, assumed| {
-                record_assumed |= assumed;
+            if for_each_option(record.kind, |k, v, _| {
                 if k == KEY_VIEWLINK {
                     if let Some((s_part, v_part)) = v.split_once('/') {
                         if let (Some(si), Some(vi)) = (
@@ -668,9 +657,6 @@ impl<'a, 't, 'c> Collector<'a, 't, 'c> {
                     }
                 }
             }) {
-                if record_assumed {
-                    self.assumed_encoding += 1;
-                }
                 continue;
             }
             if apply_style(record.kind, version, &mut style) {
@@ -1250,20 +1236,16 @@ pub(super) fn emit<'a>(
     structure: &Structure,
     ir: &mut CadIr,
     claimed: &mut ClaimedSide,
+    admitted: &mut u64,
     losses: &mut Vec<LossNote>,
 ) -> Result<bool, CodecError> {
-    let mut sheet_assumed = 0_usize;
     let mut sheet_entries: Vec<(usize, SegmentId)> = seg_children(tree, tree.root())
         .iter()
         .copied()
         .filter_map(|child| {
             let name = &tree.segment(child)?.name;
             let idx = indexed_name(name, PREFIX_SHEET)?;
-            let (is_sheet, assumed) = is_drawing_sheet(tree, child);
-            if assumed {
-                sheet_assumed += 1;
-            }
-            is_sheet.then_some((idx, child))
+            is_drawing_sheet(tree, child).then_some((idx, child))
         })
         .collect();
     if sheet_entries.is_empty() {
@@ -1272,8 +1254,7 @@ pub(super) fn emit<'a>(
     sheet_entries.sort_by_key(|&(idx, _)| idx);
 
     let shows_index = ShowsIndex::new(structure, ir);
-    let mut collector = Collector::new(ctx, tree, u64_from_index(ir.entity_count()));
-    collector.assumed_encoding += sheet_assumed;
+    let mut collector = Collector::new(ctx, tree, admitted, u64_from_index(ir.entity_count()));
     collector.collect_line_styles(tree.root());
 
     let set_id = collector.alloc_drawing();
@@ -1293,10 +1274,7 @@ pub(super) fn emit<'a>(
         if let Some(slot) = sheet_name_slot {
             claimed.texts.insert(slot);
         }
-        let (size, swapped, size_assumed) = sheet_size(tree, sheet_seg);
-        if size_assumed {
-            collector.assumed_encoding += 1;
-        }
+        let (size, swapped) = sheet_size(tree, sheet_seg);
         if swapped {
             collector.sheet_size_swapped = true;
         }
@@ -1629,8 +1607,8 @@ pub(super) fn emit<'a>(
     }
     if collector.sheet_size_swapped {
         losses.push(EdrawingsLossCode::DrawingsSheetSizeAssumed.note(
-            "sheet width and height were taken from swapped fit height and fit width options; \
-             fewer than three sample groups confirm this convention",
+            "sheet width and height were taken from fit height and fit width with swapped axes; \
+             the option names state the opposite axes and no stream field confirms the order",
         ));
     }
     if collector.style_dropped || collector.layer_visibility_conflicts > 0 {
