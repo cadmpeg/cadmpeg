@@ -178,25 +178,20 @@ pub(super) fn parse_extent(
     source: cadmpeg_core::decode::View<'_>,
     version: u8,
 ) -> Result<super::PmDcFeaturePropertyPayload, cadmpeg_core::CodecError> {
-    let mut cursor = crate::pmdc::Cursor::new(source);
-    let header = super::content_header(&mut cursor, version)?;
-    let type_value = cursor.i16("coil extent type")?;
-    let value = cursor.u16("coil extent value")?;
-    if cursor.u32("coil extent terminal")? != 0 {
-        return Err(cadmpeg_core::CodecError::malformed(
-            "Inventor Coil extent terminal is invalid",
-        ));
-    }
-    cursor.finish("coil extent")?;
-    Ok(super::property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::Enumeration {
+    super::parse_property(source, version, "coil extent", |cursor| {
+        let type_value = cursor.i16("coil extent type")?;
+        let value = cursor.u16("coil extent value")?;
+        if cursor.u32("coil extent terminal")? != 0 {
+            return Err(cadmpeg_core::CodecError::malformed(
+                "Inventor Coil extent terminal is invalid",
+            ));
+        }
+        Ok(PmDcFeaturePropertyKind::Enumeration {
             family: PmDcFeatureEnumFamily::Auxiliary,
             type_value,
             value,
-        },
-    ))
+        })
+    })
 }
 
 pub(super) fn project(
@@ -237,14 +232,10 @@ pub(super) fn project(
     let turns = source.properties.references()[8]
         .record_ordinal()
         .and_then(|ordinal| {
-            index
-                .parameters
-                .get(&(source.identity.segment_token.as_str(), ordinal))?
-                .as_ref()
-                .and_then(|p| match index.parameter_values.get(p.id().as_str())? {
-                    super::ParameterValue::Real(value) => Some(value.get()),
-                    _ => None,
-                })
+            match index.parameter_value(source.identity.segment_token.as_str(), ordinal)? {
+                super::ParameterValue::Real(value) => Some(value.get()),
+                _ => None,
+            }
         });
     let shape = shape(
         extent,
@@ -374,29 +365,21 @@ fn axis_frame(
 > {
     use cadmpeg_ir::design::construction::Construction;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::units::{reference::ReferenceRule, FinitePoint3, UnitVector3};
     let origin = origin.map(cadmpeg_ir::scalar::FiniteReal::get);
     let span = span.map(cadmpeg_ir::scalar::FiniteReal::get);
     let sign = if reversed { -1.0 } else { 1.0 };
     let z = UnitVector3::normalized(Vector3::new(span[0] * sign, span[1] * sign, span[2] * sign))?;
-    let seed = if z.as_raw().x.abs() < 0.9 {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else {
-        Vector3::new(0.0, 1.0, 0.0)
-    };
-    let x = UnitVector3::normalized(seed - z.as_raw().scale(seed.dot(*z.as_raw())))?;
-    let y = UnitVector3::normalized(z.as_raw().cross(*x.as_raw()))?;
+    let origin = FinitePoint3::new(Point3::new(
+        origin[0] * 10.0,
+        origin[1] * 10.0,
+        origin[2] * 10.0,
+    ))?;
+    let x = ReferenceRule::INVENTOR_COIL.direction(z);
     Some(Construction {
-        resolved: Some(cadmpeg_ir::design::construction::FrameValue {
-            origin: FinitePoint3::new(Point3::new(
-                origin[0] * 10.0,
-                origin[1] * 10.0,
-                origin[2] * 10.0,
-            ))?,
-            x_axis: x,
-            y_axis: y,
-            z_axis: z,
-        }),
+        resolved: Some(cadmpeg_ir::design::construction::FrameValue::from_axes(
+            origin, z, x,
+        )?),
         inputs: Vec::new(),
         after: Vec::new(),
         solution: None,

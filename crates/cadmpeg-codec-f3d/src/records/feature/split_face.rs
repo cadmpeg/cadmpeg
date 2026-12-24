@@ -1,3 +1,4 @@
+use crate::records::feature::work_geometry::PointDirectionVersion;
 use crate::records::identity::Located;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
@@ -148,7 +149,7 @@ impl DesignSplitFaceOperation {
                 .secondary_offset
                 .checked_add(11)
                 .is_none_or(|after| after > frame.end_offset)
-            || !matches!(frame.version, 1 | 2 | 4)
+            || PointDirectionVersion::new(frame.version).is_none()
         {
             return false;
         }
@@ -311,7 +312,7 @@ impl DesignSplitFaceDirectionReference {
             Self::Null => return Some(1),
             Self::Unavailable => return None,
         };
-        if inline.is_some_and(|guid| !crate::bytes::is_guid_hyphenated(guid)) {
+        if inline.is_some_and(|guid| !cadmpeg_core::text::is_guid_hyphenated(guid)) {
             return None;
         }
         let typed = if inline.is_some() { 40 } else { 0 };
@@ -333,7 +334,7 @@ impl DesignSplitFaceDirectionReference {
                 version,
                 ..
             } => {
-                if !crate::bytes::is_guid_hyphenated(target_type_guid)
+                if !cadmpeg_core::text::is_guid_hyphenated(target_type_guid)
                     || inline.is_none() && !external_type_guid_present
                     || !external_type_guid_present
                         && inline.is_some_and(|guid| !guid.eq_ignore_ascii_case(target_type_guid))

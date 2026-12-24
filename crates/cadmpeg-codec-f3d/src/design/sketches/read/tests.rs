@@ -5,6 +5,9 @@ use std::collections::BTreeSet;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{read, Sources};
+use crate::design::dimensions::{
+    MeasuredMembers, RepeatedMeasure, ReplacedMeasures, TypedFrameConflicts,
+};
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::loss::F3dLossCode;
 use crate::records::references::DesignClassTag;
@@ -12,6 +15,8 @@ use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
 use crate::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
+
+mod typed_frames;
 
 fn placement(scope: &str) -> DesignSketchPlacement {
     DesignSketchPlacement {
@@ -140,24 +145,145 @@ fn a_fixed_line_without_a_planar_entity_keeps_its_unprojected_loss() {
         .starts_with(&format!("1 planar sketch line(s) in {scope} store")));
 }
 
+fn circle(scope: &str, record_index: u32, owner: u32, fixed: bool) -> SketchCurveIdentity {
+    SketchCurveIdentity {
+        geometry: Some(
+            SketchCurveGeometry::arc(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                f64::from(record_index),
+                0.0,
+                std::f64::consts::TAU,
+            )
+            .unwrap(),
+        ),
+        ..line(scope, record_index, owner, fixed)
+    }
+}
+
 #[test]
-fn companion_relation_notes_name_each_frame_up_to_the_bound() {
-    let frames = (0..=super::COMPANION_RELATION_NOTES)
+fn a_fixed_circle_states_a_fixed_relation_of_its_entity() {
+    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let curves = [circle(&scope, 10, 42, true), circle(&scope, 11, 42, false)];
+    let (sketches, losses) = read_curves(&[placement(&scope)], &curves);
+    let fixed = format!("{scope}:curve#10");
+    let entity = sketches
+        .entities
+        .iter()
+        .find(|entity| entity.native_ref.as_deref() == Some(fixed.as_str()))
+        .expect("the circle projects");
+    let stated = sketches
+        .constraints
+        .iter()
+        .filter_map(|constraint| match &constraint.definition {
+            SketchConstraintDefinition::Fixed { entity } => {
+                Some((entity, constraint.native_ref.as_deref()))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(stated, [(entity.id(), Some(fixed.as_str()))]);
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != F3dLossCode::SketchFixedLineUnprojected.kind()));
+    let assumed = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::SketchFixedArcAssumed.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(assumed.len(), 1, "{losses:?}");
+    assert!(assumed[0]
+        .message
+        .starts_with(&format!("1 circular sketch curve(s) in {scope} store")));
+}
+
+#[test]
+fn a_fixed_circle_without_a_planar_entity_keeps_its_unprojected_loss() {
+    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let curves = [circle(&scope, 10, 43, true)];
+    let (sketches, losses) = read_curves(&[placement(&scope)], &curves);
+    assert!(sketches.constraints.is_empty());
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != F3dLossCode::SketchFixedArcAssumed.kind()));
+    let unprojected = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::SketchFixedLineUnprojected.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(unprojected.len(), 1);
+    assert!(unprojected[0]
+        .message
+        .starts_with(&format!("1 circular sketch curve(s) in {scope} store")));
+}
+
+#[test]
+fn typed_frame_notes_name_each_frame_up_to_the_bound() {
+    let all = (0..=super::TYPED_FRAME_NOTES)
         .map(|ordinal| format!("frame#{ordinal}"))
         .collect::<Vec<_>>();
-    let mut losses = Vec::new();
-    super::charge_kept_relations(&frames[..super::COMPANION_RELATION_NOTES], &mut losses);
-    assert_eq!(losses.len(), super::COMPANION_RELATION_NOTES);
-    assert!(losses.iter().zip(&frames).all(|(loss, frame)| loss.code
-        == F3dLossCode::DimensionCompanionRelationAssumed.kind()
-        && loss.message.contains(&format!("frame {frame} "))));
-    losses.clear();
-    super::charge_kept_relations(&frames, &mut losses);
-    assert_eq!(losses.len(), super::COMPANION_RELATION_NOTES + 1);
-    assert!(losses[super::COMPANION_RELATION_NOTES]
-        .message
-        .starts_with("1 further typed-reference dimension frame(s)"));
-    losses.clear();
-    super::charge_kept_relations(&[], &mut losses);
-    assert!(losses.is_empty());
+    let charge = |conflicts: &TypedFrameConflicts| {
+        let mut losses = Vec::new();
+        super::charge_typed_frame_conflicts(conflicts, &mut losses);
+        losses
+    };
+    let kept = |frames: &[String]| TypedFrameConflicts {
+        kept: frames.to_vec(),
+        replaced: Vec::new(),
+    };
+    let replaced = |frames: &[String]| TypedFrameConflicts {
+        kept: Vec::new(),
+        replaced: frames
+            .iter()
+            .map(|frame| ReplacedMeasures {
+                frame: frame.clone(),
+                measures: [
+                    RepeatedMeasure {
+                        constraint: "constraint#1".to_owned(),
+                        members: MeasuredMembers::Lines(2),
+                    },
+                    RepeatedMeasure {
+                        constraint: "constraint#2".to_owned(),
+                        members: MeasuredMembers::CarrierLines(3),
+                    },
+                ]
+                .into(),
+            })
+            .collect(),
+    };
+    for (code, keeps, note, rest) in [
+        (
+            F3dLossCode::DimensionCompanionRelationAssumed,
+            true,
+            "states a relation other than the kept relation of its parameter; the companion relation is kept.",
+            "state a relation other than the kept relation of their parameter; the companion relation is kept.",
+        ),
+        (
+            F3dLossCode::DimensionFrameRelationAssumed,
+            false,
+            "states one relation of its parameter, which replaces the repeated relation constraint#1 over 2 lines that are each as long as the value and the repeated relation constraint#2 over 3 lines on two parallel carriers that are the value apart.",
+            "each state one relation of their parameter, which replaces a repeated relation.",
+        ),
+    ] {
+        let conflicts = |frames: &[String]| {
+            if keeps {
+                kept(frames)
+            } else {
+                replaced(frames)
+            }
+        };
+        let losses = charge(&conflicts(&all[..super::TYPED_FRAME_NOTES]));
+        assert_eq!(losses.len(), super::TYPED_FRAME_NOTES);
+        assert!(losses
+            .iter()
+            .zip(&all)
+            .all(|(loss, frame)| loss.code == code.kind()
+                && loss.message == format!("Typed-reference dimension frame {frame} {note}")));
+        let losses = charge(&conflicts(&all));
+        assert_eq!(losses.len(), super::TYPED_FRAME_NOTES + 1);
+        assert_eq!(
+            losses[super::TYPED_FRAME_NOTES].message,
+            format!("1 further typed-reference dimension frame(s) {rest}")
+        );
+    }
+    assert!(charge(&TypedFrameConflicts::default()).is_empty());
 }

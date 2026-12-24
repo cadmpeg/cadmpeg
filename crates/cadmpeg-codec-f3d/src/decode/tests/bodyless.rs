@@ -81,18 +81,21 @@ fn presentation_only_design_is_not_a_geometry_loss() {
         .contains("1 reference-image timeline object(s)")));
 }
 
+/// Assert that `carriers` leave the three geometry losses of the BREP-less
+/// report in place.
+#[track_caller]
+fn assert_keeps_geometry_losses(carriers: &crate::decode::DesignCarriers) {
+    let mut report = brep_less_geometry_report();
+    crate::decode::apply_bodyless_design_classification(&mut report, carriers, false);
+    assert!(!report.transfer.geometry_transferred());
+    assert_eq!(report.losses.len(), 3);
+}
+
 /// A declared body whose BREP stream is absent is a real missing carrier. Its
 /// sketches do not stand in for the solid the document says it has.
 #[test]
 fn a_declared_body_without_a_brep_stream_keeps_its_geometry_losses() {
-    let mut report = brep_less_geometry_report();
-    crate::decode::apply_bodyless_design_classification(
-        &mut report,
-        &bodyless_carriers(0, 0, 1, 13, 0),
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert_eq!(report.losses.len(), 3);
+    assert_keeps_geometry_losses(&bodyless_carriers(0, 0, 1, 13, 0));
 }
 
 /// A document with no sketch entities transferred nothing, so nothing settles
@@ -100,41 +103,20 @@ fn a_declared_body_without_a_brep_stream_keeps_its_geometry_losses() {
 /// produces exactly this: a document with no body and no sketch.
 #[test]
 fn a_document_without_sketch_entities_keeps_its_geometry_losses() {
-    let mut report = brep_less_geometry_report();
-    crate::decode::apply_bodyless_design_classification(
-        &mut report,
-        &bodyless_carriers(0, 0, 0, 0, 0),
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert_eq!(report.losses.len(), 3);
+    assert_keeps_geometry_losses(&bodyless_carriers(0, 0, 0, 0, 0));
 }
 
 /// A present BREP stream that produced no geometry is a decode failure, not a
 /// sketch-only design, however many sketches the document also carries.
 #[test]
 fn a_present_brep_stream_is_never_reclassified_as_sketch_only() {
-    let mut report = brep_less_geometry_report();
-    crate::decode::apply_bodyless_design_classification(
-        &mut report,
-        &bodyless_carriers(1, 0, 0, 13, 0),
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert_eq!(report.losses.len(), 3);
+    assert_keeps_geometry_losses(&bodyless_carriers(1, 0, 0, 13, 0));
 }
 
 /// A text-encoded B-rep carrier is not sketch-only, regardless of sketch count.
 #[test]
 fn a_text_brep_carrier_is_never_reclassified_as_sketch_only() {
-    let mut report = brep_less_geometry_report();
-    crate::decode::apply_bodyless_design_classification(
-        &mut report,
-        &bodyless_carriers(0, 2, 0, 13, 0),
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert_eq!(report.losses.len(), 3);
+    assert_keeps_geometry_losses(&bodyless_carriers(0, 2, 0, 13, 0));
 }
 
 #[test]
@@ -157,6 +139,7 @@ fn empty_model_body_ownership_is_final_without_sketch_wire_ownership() {
                 count: 0,
                 unjoined: 0,
             },
+            occurrence_losses: Vec::new(),
         });
         let bodies = path.component_bodies(&decoded.ir().geometry.bodies, false);
         if model_body_maps_empty {
@@ -604,6 +587,7 @@ fn bodyless_finalization_reports_the_body_history_tails() {
                     model_body_maps_explicitly_empty,
                     has_appearance: false,
                     mesh_projection,
+                    occurrence_losses: Vec::new(),
                 }),
                 prereqs,
                 DesignState::Projected(Box::new(design)),
@@ -788,4 +772,51 @@ fn a_bodyless_note_counts_the_rolled_back_scopes() {
     let message = bodyless_message(&rolled_back);
     assert!(!message.contains("complete geometry"));
     assert!(message.contains("3 parameter scope(s) store the rolled-back flag"));
+}
+
+#[test]
+fn only_a_pair_or_a_member_of_the_current_model_leaves_the_body_set_open() {
+    use crate::records::bodies::{DesignBodyMember, DesignBodyMemberWire};
+    let binding = |entity: u64, history_only: bool| {
+        let mut binding = crate::test_support::body_map_fixture::resolved_body_binding(
+            "Design/BulkStream.dat",
+            1000 + entity * 16,
+            entity,
+            "BREP.body.smbh",
+            "f3d:brep/body.smbh/brep:entity#1",
+        );
+        if history_only {
+            binding.body = None;
+        }
+        binding.history_only = history_only;
+        binding
+    };
+    let member = |stream: &str, entity: u64| {
+        DesignBodyMember::try_from(DesignBodyMemberWire {
+            id: format!("{stream}:design-body-member#{entity}"),
+            byte_offset: entity,
+            entity_suffix: entity,
+            flags: 0,
+        })
+        .unwrap()
+    };
+    let past = binding(338, true);
+    let current = binding(340, false);
+    let stream = crate::ids::native_stream(past.id()).unwrap().to_owned();
+    let of_past = member(&stream, 338);
+    let unpaired = member(&stream, 339);
+    let elsewhere = member("f3d:Other/BulkStream.dat", 338);
+    for (bindings, members, open) in [
+        (vec![], vec![], false),
+        (vec![past.clone()], vec![of_past.clone()], false),
+        (vec![past.clone()], vec![of_past, unpaired.clone()], true),
+        (vec![past.clone()], vec![elsewhere], true),
+        (vec![past, current], vec![], true),
+        (vec![], vec![unpaired], true),
+    ] {
+        assert_eq!(
+            super::super::declares_current_body(&bindings, &members),
+            open
+        );
+    }
 }

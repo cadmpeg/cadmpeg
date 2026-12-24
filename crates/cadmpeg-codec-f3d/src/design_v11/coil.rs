@@ -10,20 +10,18 @@ use cadmpeg_ir::design::ops::swept::{
     Apex, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixStart, HelixTaper,
     SectionPlacement, SectionShape, SpiralLaw,
 };
-use cadmpeg_ir::design::options::{BodyForm, Hand, NativeOptions, SolidOutput, Targets};
+use cadmpeg_ir::design::options::{BodyForm, Hand, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::Exactness;
 
-use super::body::{construction, input, output, Source};
+use super::body::{input, output, Source, TARGET_BODIES};
 use crate::design::datum::Frame;
 use crate::loss::F3dLossCode;
 use crate::records::feature::coil::{
     DesignCoilExtent, DesignCoilScope, DesignCoilSection, DesignCoilSectionPlacement,
 };
-use crate::records::feature::extrude::DesignExtrudeOperation;
 
 /// The parameter of `quantity` with `role`, where `admits` holds for its value.
 fn parameter(
@@ -149,11 +147,12 @@ fn placement(
         .or_else(|| stored.transform.as_ref().map(|stored| stored.transform))
         .and_then(|matrix| {
             let frame = Frame::from(matrix);
-            if reversed {
-                frame.turned_about_x().coordinate_system()
+            let advancing = if reversed {
+                frame.turned_about_x()
             } else {
-                frame.coordinate_system()
-            }
+                frame
+            };
+            advancing.coordinate_system(&source.read.tolerances)
         });
     if reversed && resolved.is_some() {
         source.mark("value.helix.placement.resolved", Exactness::Derived);
@@ -178,7 +177,7 @@ fn placement(
         (None, Some(_)) => None,
         (None, None) => Some(source.unread("the placement")),
     };
-    construction(
+    Construction::new(
         reference
             .map(|reference| input(reference, None))
             .into_iter()
@@ -322,26 +321,27 @@ fn result(source: &mut Source<'_>) -> SolidOutput {
             boolean: None,
         };
     };
-    let mut groups = source.read.groups(scope).iter().copied().filter(|group| {
+    let groups = source.read.groups(scope).iter().copied().filter(|group| {
         scope.coil_target_group_admits(group.role(), group.scope_reference_ordinal)
     });
-    let group = groups.next().filter(|_| groups.next().is_none());
-    let targets = match operation {
-        DesignExtrudeOperation::NewBody => Targets::unread(Anchor::Input),
-        _ => {
-            if let Some(group) = group.filter(|group| group.members().len() != 1) {
-                source.assume(
-                    F3dLossCode::CoilTargetMembersAssumed,
-                    format_args!(
-                        "group {} of {} members is read as the target bodies",
-                        group.record_index,
-                        group.members().len()
-                    ),
-                );
-            }
-            Targets::Selected(source.members(group, "the target bodies"))
+    let groups = groups.collect::<Vec<_>>();
+    let targets = source.targets(operation, !groups.is_empty(), |source| {
+        let group = match groups.as_slice() {
+            [group] => Some(*group),
+            _ => None,
+        };
+        if let Some(group) = group.filter(|group| group.members().len() != 1) {
+            source.assume(
+                F3dLossCode::CoilTargetMembersAssumed,
+                format_args!(
+                    "group {} of {} members is read as the target bodies",
+                    group.record_index,
+                    group.members().len()
+                ),
+            );
         }
-    };
+        source.members(group, TARGET_BODIES)
+    });
     output(operation, Some(BodyForm::Solid), targets)
 }
 

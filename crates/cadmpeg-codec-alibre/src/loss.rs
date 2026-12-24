@@ -11,10 +11,7 @@ use cadmpeg_ir::report::{
     Severity,
 };
 
-const NAMESPACE: LossNamespace<'static> = match LossNamespace::new("alibre") {
-    Ok(namespace) => namespace,
-    Err(_) => panic!("reserved codec namespace"),
-};
+const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("alibre");
 
 cadmpeg_ir::loss_codes! {
 /// A stable, machine-readable identifier for one Alibre transfer loss.
@@ -43,8 +40,6 @@ pub(crate) enum AlibreLossCode {
     EdgeToleranceUnresolved,
     /// A shell has no admissible member or owner.
     TopologyShellUnprojected,
-    /// A standalone source face has no shell owner required by the IR.
-    TopologyFaceOwnerUnprojected,
     /// A face states no loop on an unbounded surface, which no face covers whole.
     TopologyFaceBoundaryUnstated,
     /// A framed record has no leading source-name component.
@@ -83,6 +78,8 @@ pub(crate) enum AlibreLossCode {
     HistoryDirectionFlagAssumed,
     /// A variable fillet takes its first radius at the start of its edge chain in the stored direction of the edge.
     HistoryVariableFilletDirectionAssumed,
+    /// The blend of a variable fillet does not prove how the radius runs between its two ends.
+    HistoryVariableFilletLawUnproven,
     /// A state of the list is unreadable and gives no feature.
     HistoryStateUnread,
     /// A state stores an index that disagrees with its position in the state list.
@@ -156,7 +153,6 @@ impl AlibreLossCode {
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
             Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
             Self::TopologyShellUnprojected => "topology.shell-unprojected",
-            Self::TopologyFaceOwnerUnprojected => "topology.face-owner-unprojected",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::SourceRecordNameUnresolved => "source.record-name-unresolved",
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
@@ -180,6 +176,7 @@ impl AlibreLossCode {
             Self::HistoryVariableFilletDirectionAssumed => {
                 "history.variable-fillet-direction-assumed"
             }
+            Self::HistoryVariableFilletLawUnproven => "history.variable-fillet-law-unproven",
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStateIndexMismatch => "history.state-index-mismatch",
             Self::HistoryHolePositionUnresolved => "history.hole-position-unresolved",
@@ -222,7 +219,6 @@ impl AlibreLossCode {
             | Self::VertexToleranceUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::TopologyShellUnprojected
-            | Self::TopologyFaceOwnerUnprojected
             | Self::TopologyFaceBoundaryUnstated
             | Self::SourceRecordNameUnresolved
             | Self::SourceRecordExtensionsUnprojected
@@ -244,6 +240,7 @@ impl AlibreLossCode {
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
             | Self::HistoryVariableFilletDirectionAssumed
+            | Self::HistoryVariableFilletLawUnproven
             | Self::HistoryStateUnread
             | Self::HistoryStateIndexMismatch
             | Self::HistoryHolePositionUnresolved
@@ -283,7 +280,6 @@ impl AlibreLossCode {
             | Self::VertexToleranceUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::TopologyShellUnprojected
-            | Self::TopologyFaceOwnerUnprojected
             | Self::HeaderScaleUnverified => LossTaxonomy::GeometryNotTransferred,
             Self::SourceDialectUnverified | Self::AssemblyMemberDialectUnverified => {
                 LossTaxonomy::SourceDialectUnverified
@@ -312,6 +308,7 @@ impl AlibreLossCode {
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
             | Self::HistoryVariableFilletDirectionAssumed
+            | Self::HistoryVariableFilletLawUnproven
             | Self::HistoryStateUnread
             | Self::HistoryStateIndexMismatch
             | Self::HistoryHolePositionUnresolved
@@ -356,7 +353,6 @@ impl AlibreLossCode {
 #[cfg(test)]
 mod tests {
     use super::AlibreLossCode;
-    use std::collections::BTreeSet;
 
     /// Value-level golden: the stable string form of every code, pinned.
     #[test]
@@ -376,7 +372,6 @@ mod tests {
                 "vertex.tolerance-unresolved",
                 "edge.tolerance-unresolved",
                 "topology.shell-unprojected",
-                "topology.face-owner-unprojected",
                 "topology.face-boundary-unstated",
                 "source.record-name-unresolved",
                 "source.record-extensions-unprojected",
@@ -398,6 +393,7 @@ mod tests {
                 "history.sweep-sketch-unresolved",
                 "history.direction-flag-assumed",
                 "history.variable-fillet-direction-assumed",
+                "history.variable-fillet-law-unproven",
                 "history.state-unread",
                 "history.state-index-mismatch",
                 "history.hole-position-unresolved",
@@ -431,18 +427,10 @@ mod tests {
     /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
-        for code in AlibreLossCode::ALL {
-            let text = code.code();
-            assert!(seen.insert(text), "duplicate code {text}");
-            let (family, detail) = text.split_once('.').expect("family.detail shape");
-            assert!(!family.is_empty() && !detail.is_empty());
-            assert!(
-                text.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
-                "code {text} is not lowercase kebab"
-            );
-        }
+        cadmpeg_test_support::losses::assert_codes_well_formed(
+            AlibreLossCode::ALL.iter().map(|code| code.code()),
+            u8::is_ascii_lowercase,
+        );
     }
 
     /// The note builder fixes severity from the codec-specific code.

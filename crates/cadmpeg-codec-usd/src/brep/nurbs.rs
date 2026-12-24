@@ -18,27 +18,184 @@ const REMOVAL_CHECKS: usize = 8;
 /// domain.
 type SeedSamples<const N: usize> = ([f64; 2], f64, Vec<(f64, [f64; N])>, bool);
 
+/// Seeds per AABB pruning block in [`OwnedSeeds`].
+const SEED_BLOCK_SIZE: usize = 16;
+
+struct SeedBlock<const N: usize> {
+    start: usize,
+    end: usize,
+    min: [f64; N],
+    max: [f64; N],
+}
+
+impl<const N: usize> SeedBlock<N> {
+    #[inline]
+    fn min_dist_sq(&self, target: [f64; N]) -> f64 {
+        let mut sum = 0.0;
+        for (axis, &t) in target.iter().enumerate() {
+            let lo = self.min[axis];
+            let hi = self.max[axis];
+            let d = if t < lo {
+                lo - t
+            } else if t > hi {
+                t - hi
+            } else {
+                0.0
+            };
+            sum += d * d;
+        }
+        sum
+    }
+}
+
 pub(crate) struct OwnedSeeds<const N: usize> {
     curve: Nurbs<N>,
     domain: [f64; 2],
     step: f64,
-    points: Vec<(f64, [f64; N])>,
+    ts: Vec<f64>,
+    coords: Vec<[f64; N]>,
+    blocks: Vec<SeedBlock<N>>,
     infallible: bool,
 }
 
 impl<const N: usize> OwnedSeeds<N> {
     /// Whether an evaluated curve point proves the distance is within `limit`.
     pub(crate) fn within(&self, target: [f64; N], limit: f64) -> bool {
-        within_points(
-            &self.curve,
+        let limit_bounds = (self.infallible && limit >= 0.0).then(|| {
+            let lo = (limit * (1.0 - 4.0 * f64::EPSILON)).max(0.0);
+            let hi = limit * (1.0 + 4.0 * f64::EPSILON);
+            (limit, lo * lo, hi * hi)
+        });
+        let limit_sq_lo = limit_bounds.map(|(_, lo_sq, _)| lo_sq);
+        let Some(bracket) = bracket_owned(
             self.domain,
             self.step,
-            &self.points,
-            self.infallible,
+            &self.ts,
+            &self.coords,
+            &self.blocks,
             target,
-            limit,
+            limit_sq_lo,
+        ) else {
+            return true;
+        };
+        let ((_, least), _) = bracket;
+        if let Some((limit, limit_sq_lo, limit_sq_hi)) = limit_bounds {
+            if within_squared(least, limit, limit_sq_lo, limit_sq_hi) {
+                return true;
+            }
+        }
+        distance_from_bracket_curve(
+            &self.curve,
+            target,
+            bracket,
+            self.infallible.then_some(limit),
         )
+        .is_some_and(|gap| gap <= limit)
     }
+}
+
+fn build_seed_blocks<const N: usize>(coords: &[[f64; N]]) -> Vec<SeedBlock<N>> {
+    if coords.len() < 2 * SEED_BLOCK_SIZE {
+        return Vec::new();
+    }
+    let mut blocks = Vec::with_capacity(coords.len().div_ceil(SEED_BLOCK_SIZE));
+    let mut start = 0;
+    while start < coords.len() {
+        let end = coords.len().min(start + SEED_BLOCK_SIZE);
+        let mut min = coords[start];
+        let mut max = coords[start];
+        for point in &coords[start + 1..end] {
+            for axis in 0..N {
+                if point[axis] < min[axis] {
+                    min[axis] = point[axis];
+                }
+                if point[axis] > max[axis] {
+                    max[axis] = point[axis];
+                }
+            }
+        }
+        blocks.push(SeedBlock {
+            start,
+            end,
+            min,
+            max,
+        });
+        start = end;
+    }
+    blocks
+}
+
+/// Returns `None` when a seed proves `dist_sq <= limit_sq_lo` (early exit).
+/// Otherwise returns the exact same `((best_t, best_sq), bracket)` as
+/// [`bracket_points`].
+fn bracket_owned<const N: usize>(
+    domain: [f64; 2],
+    step: f64,
+    ts: &[f64],
+    coords: &[[f64; N]],
+    blocks: &[SeedBlock<N>],
+    target: [f64; N],
+    limit_sq_lo: Option<f64>,
+) -> Option<((f64, f64), [f64; 2])> {
+    let [low, high] = domain;
+    if coords.is_empty() {
+        return Some((
+            (low, f64::INFINITY),
+            [(low - step).max(low), (low + step).min(high)],
+        ));
+    }
+    let mut best_idx = 0_usize;
+    let mut best_sq = squared_distance(coords[0], target);
+    if limit_sq_lo.is_some_and(|lo| best_sq <= lo) {
+        return None;
+    }
+    if blocks.is_empty() {
+        for (idx, point) in coords.iter().enumerate().skip(1) {
+            let value = squared_distance(*point, target);
+            if limit_sq_lo.is_some_and(|lo| value <= lo) {
+                return None;
+            }
+            if value < best_sq {
+                best_sq = value;
+                best_idx = idx;
+            }
+        }
+    } else {
+        // Seed `best_sq` from block heads so the AABB pass prunes most blocks
+        // even when the nearest seed lies late in the curve.
+        for block in blocks.iter().skip(1) {
+            let idx = block.start;
+            let value = squared_distance(coords[idx], target);
+            if limit_sq_lo.is_some_and(|lo| value <= lo) {
+                return None;
+            }
+            if value < best_sq || (value == best_sq && idx < best_idx) {
+                best_sq = value;
+                best_idx = idx;
+            }
+        }
+        for block in blocks {
+            if block.min_dist_sq(target) > best_sq {
+                continue;
+            }
+            for (offset, point) in coords[block.start + 1..block.end].iter().enumerate() {
+                let idx = block.start + 1 + offset;
+                let value = squared_distance(*point, target);
+                if limit_sq_lo.is_some_and(|lo| value <= lo) {
+                    return None;
+                }
+                if value < best_sq || (value == best_sq && idx < best_idx) {
+                    best_sq = value;
+                    best_idx = idx;
+                }
+            }
+        }
+    }
+    let best_t = ts[best_idx];
+    Some((
+        (best_t, best_sq),
+        [(best_t - step).max(low), (best_t + step).min(high)],
+    ))
 }
 
 pub(crate) struct Seeds<'c, const N: usize> {
@@ -109,14 +266,25 @@ fn distance_from_bracket_curve<const N: usize>(
     Some(least.min(at_first).min(at_second).sqrt())
 }
 
-/// Bit-identical NURBS point evaluator that caches the active knot span and
-/// polynomial-weight flag across clustered golden-section probes.
+struct ActiveSpan<const N: usize> {
+    first: usize,
+    span: usize,
+    lo: f64,
+    hi: f64,
+    poly: bool,
+    homog: [[f64; N]; 4],
+    homog_w: [f64; 4],
+}
+
+/// Bit-identical NURBS point evaluator that caches the active knot span,
+/// polynomial-weight flag, and weighted control points across clustered
+/// golden-section probes.
 struct SpanPointCache<'c, const N: usize> {
     curve: &'c Nurbs<N>,
     low: f64,
     high: f64,
     last: Option<usize>,
-    active: Option<(usize, usize, f64, f64, bool)>,
+    active: Option<ActiveSpan<N>>,
 }
 
 impl<'c, const N: usize> SpanPointCache<'c, N> {
@@ -147,36 +315,83 @@ impl<'c, const N: usize> SpanPointCache<'c, N> {
         let points = &self.curve.points;
         let weights = &self.curve.weights;
         let t = t.clamp(self.low, self.high);
-        let (first, span, poly) = match self.active {
-            Some((first, span, lo, hi, poly))
-                if (t >= lo && t < hi) || (t >= self.high && span == last) =>
-            {
-                (first, span, poly)
+        let need_reload = !matches!(
+            &self.active,
+            Some(a) if (t >= a.lo && t < a.hi) || (t >= self.high && a.span == last)
+        );
+        if need_reload {
+            let span = if t >= self.high {
+                last
+            } else {
+                knots
+                    .partition_point(|knot| *knot <= t)
+                    .checked_sub(1)?
+                    .clamp(degree, last)
+            };
+            let first = span.checked_sub(degree)?;
+            let poly = weights
+                .get(first..=span)
+                .is_some_and(|w| w.iter().all(|v| *v == 1.0));
+            let lo = knots[span];
+            let hi = knots.get(span + 1).copied().unwrap_or(self.high);
+            let mut homog = [[0.0; N]; 4];
+            let mut homog_w = [0.0; 4];
+            if !poly {
+                for (row, index) in (first..=span).enumerate() {
+                    let weight = *weights.get(index)?;
+                    let src = points.get(index)?;
+                    for axis in 0..N {
+                        homog[row][axis] = src[axis] * weight;
+                    }
+                    homog_w[row] = weight;
+                }
             }
-            _ => {
-                let span = if t >= self.high {
-                    last
-                } else {
-                    knots
-                        .partition_point(|knot| *knot <= t)
-                        .checked_sub(1)?
-                        .clamp(degree, last)
-                };
-                let first = span.checked_sub(degree)?;
-                let poly = weights
-                    .get(first..=span)
-                    .is_some_and(|w| w.iter().all(|v| *v == 1.0));
-                let lo = knots[span];
-                let hi = knots.get(span + 1).copied().unwrap_or(self.high);
-                self.active = Some((first, span, lo, hi, poly));
-                (first, span, poly)
-            }
+            self.active = Some(ActiveSpan {
+                first,
+                span,
+                lo,
+                hi,
+                poly,
+                homog,
+                homog_w,
+            });
+        }
+        let Some(active) = &self.active else {
+            return None;
         };
-        if !poly {
-            return point_at(degree, knots, points, weights, t);
+        let first = active.first;
+        if !active.poly {
+            let mut work = active.homog;
+            let mut ww = active.homog_w;
+            for level in 1..=degree {
+                for j in (level..=degree).rev() {
+                    let index = first + j;
+                    let denominator = knots[index + degree + 1 - level] - knots[index];
+                    let alpha = if denominator == 0.0 {
+                        0.0
+                    } else {
+                        (t - knots[index]) / denominator
+                    };
+                    let one_minus = 1.0 - alpha;
+                    let prev = work[j - 1];
+                    for (dst, prev_val) in work[j].iter_mut().zip(prev) {
+                        *dst = alpha * *dst + one_minus * prev_val;
+                    }
+                    ww[j] = alpha * ww[j] + one_minus * ww[j - 1];
+                }
+            }
+            let weight = ww[degree];
+            if weight == 0.0 {
+                return None;
+            }
+            let mut point = [0.0; N];
+            for (axis, value) in point.iter_mut().enumerate() {
+                *value = work[degree][axis] / weight;
+            }
+            return Some(point);
         }
         let mut work = [[0.0; N]; 4];
-        let pts = points.get(first..=span)?;
+        let pts = points.get(first..=active.span)?;
         for (dst, src) in work[..=degree].iter_mut().zip(pts) {
             *dst = *src;
         }
@@ -200,6 +415,7 @@ impl<'c, const N: usize> SpanPointCache<'c, N> {
     }
 }
 
+#[cfg(test)]
 fn within_points<const N: usize>(
     curve: &Nurbs<N>,
     domain: [f64; 2],
@@ -472,10 +688,7 @@ fn remove_knot(
     if removed == 0 {
         return Some(0);
     }
-    for index in last + 1..knots.len() {
-        knots[index - removed] = knots[index];
-    }
-    knots.truncate(knots.len() - removed);
+    knots.drain(last + 1 - removed..=last);
     let fout = (2 * last - multiplicity - degree) / 2;
     let (mut i, mut j) = (fout, fout);
     for step in 1..removed {
@@ -485,11 +698,7 @@ fn remove_knot(
             j -= 1;
         }
     }
-    for index in i + 1..rows.len() {
-        rows[j] = rows[index].clone();
-        j += 1;
-    }
-    rows.truncate(j);
+    rows.drain(j..=i);
     Some(removed)
 }
 
@@ -503,6 +712,16 @@ pub(crate) struct Nurbs<const N: usize> {
 }
 
 impl<const N: usize> Nurbs<N> {
+    /// `record` as a curve of the NURBS helpers.
+    pub(crate) fn from_record(record: &super::NurbsCurveRecord<N>) -> Option<Self> {
+        Some(Self {
+            degree: record.order.checked_sub(1)?,
+            knots: record.knots.clone(),
+            points: record.points.clone(),
+            weights: record.weights.clone(),
+        })
+    }
+
     /// The parameter domain `[knots[p], knots[n]]`.
     pub(crate) fn domain(&self) -> Option<[f64; 2]> {
         Some([
@@ -517,12 +736,7 @@ impl<const N: usize> Nurbs<N> {
         let [first, last] = [*self.knots.first()?, *self.knots.last()?];
         Some(Self {
             degree: self.degree,
-            knots: self
-                .knots
-                .iter()
-                .rev()
-                .map(|knot| first + last - knot)
-                .collect(),
+            knots: cadmpeg_ir::math::reflected_knots(&self.knots, [first, last]),
             points: self.points.iter().rev().copied().collect(),
             weights: self.weights.iter().rev().copied().collect(),
         })
@@ -727,11 +941,20 @@ impl<const N: usize> Nurbs<N> {
     /// Consumes `self` into owned spaced seed samples shareable across threads.
     pub(crate) fn into_owned_seeds(self) -> Option<OwnedSeeds<N>> {
         let (domain, step, points, infallible) = self.seed_samples()?;
+        let mut ts = Vec::with_capacity(points.len());
+        let mut coords = Vec::with_capacity(points.len());
+        for (t, coord) in points {
+            ts.push(t);
+            coords.push(coord);
+        }
+        let blocks = build_seed_blocks(&coords);
         Some(OwnedSeeds {
             curve: self,
             domain,
             step,
-            points,
+            ts,
+            coords,
+            blocks,
             infallible,
         })
     }
@@ -955,6 +1178,32 @@ mod polynomial_tests {
                 let direct = nurbs.point_at(t).unwrap();
                 for axis in 0..3 {
                     assert_eq!(cached[axis].to_bits(), direct[axis].to_bits());
+                }
+            }
+
+            // Verify rational (non-unit weight) SpanPointCache and AABB-pruned OwnedSeeds match bit-for-bit.
+            let mut rational = nurbs.clone();
+            for (i, w) in rational.weights.iter_mut().enumerate() {
+                *w = 0.5 + 0.3 * f64::from(u32::try_from(i).unwrap_or(0));
+            }
+            let mut rcache = super::SpanPointCache::new(&rational);
+            for step in 0..=80 {
+                let t = f64::from(step) / 80.0;
+                let cached = rcache.point_at(t).unwrap();
+                let direct = rational.point_at(t).unwrap();
+                for axis in 0..3 {
+                    assert_eq!(cached[axis].to_bits(), direct[axis].to_bits());
+                }
+            }
+            let rseeds = rational.seeds().unwrap();
+            let rowned = rational.clone().into_owned_seeds().unwrap();
+            assert!(!rowned.blocks.is_empty());
+            for step in 0..=20 {
+                let on = rational.point_at(f64::from(step) / 20.0).unwrap();
+                for target in [on, [on[0] + 0.05, on[1] - 0.03, on[2] + 0.02]] {
+                    for limit in [0.0, 1e-9, 1e-3, 0.02, 0.1, 1.0] {
+                        assert_eq!(rowned.within(target, limit), rseeds.within(target, limit));
+                    }
                 }
             }
         }

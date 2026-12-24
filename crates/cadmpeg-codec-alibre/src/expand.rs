@@ -8,6 +8,8 @@
 //! recursively. A component that is not available stays an external
 //! definition, with the loss that says so.
 
+use cadmpeg_core::text::is_guid_hyphenated;
+use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{CompanionLoad, DecodeContext, View};
@@ -42,6 +44,7 @@ use cadmpeg_ir::products::{
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
 use crate::assembly::{
@@ -659,7 +662,7 @@ fn open_component<'a>(
         let name = format!("{stem}.{extension}");
         match ctx.open_companion(anchor, &name)? {
             CompanionLoad::Loaded { id, view } => return Ok(Ok(Opened { id, name, view })),
-            CompanionLoad::Unavailable(why) => reasons.push(why),
+            CompanionLoad::Unavailable(why) => reasons.push(format!("{name}: {why}")),
         }
     }
     Ok(Err(informative(&reasons)))
@@ -1056,26 +1059,13 @@ struct Operand {
     world: Option<([f64; 3], [f64; 3])>,
 }
 
-/// Whether `text` has the shape of a GUID: 36 characters, hyphens at 8, 13,
-/// 18, and 23, and hexadecimal digits elsewhere.
-fn is_guid(text: &str) -> bool {
-    text.len() == 36
-        && text.bytes().enumerate().all(|(at, byte)| {
-            if matches!(at, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
-}
-
 fn norm(a: [f64; 3]) -> f64 {
     dot(a, a).sqrt()
 }
 
 /// The frame of a datum: its origin, its direction as the z axis, and its
-/// reference direction as the x axis, or, where it has none, the x axis
-/// that turns the world axis least aligned with z into the plane of z.
+/// reference direction as the x axis, or, where it has none, the x axis of
+/// [`ReferenceRule::ALIBRE_DATUM`].
 fn datum_frame(datum: &Datum) -> Result<Transform, String> {
     let z = datum.direction;
     if !near(norm(z), 1.0) {
@@ -1084,19 +1074,9 @@ fn datum_frame(datum: &Datum) -> Result<Transform, String> {
     let x = match datum.reference {
         Some(x) => x,
         None => {
-            let reference = if z[0].abs() < 0.9 {
-                [1.0, 0.0, 0.0]
-            } else {
-                [0.0, 1.0, 0.0]
-            };
-            let along = dot(reference, z);
-            let flat = [
-                reference[0] - along * z[0],
-                reference[1] - along * z[1],
-                reference[2] - along * z[2],
-            ];
-            let length = norm(flat);
-            [flat[0] / length, flat[1] / length, flat[2] / length]
+            let normal = UnitVector3::normalized(Vector3::new(z[0], z[1], z[2]))
+                .ok_or("its direction is not a unit vector")?;
+            (*ReferenceRule::ALIBRE_DATUM.direction(normal).as_raw()).into()
         }
     };
     transform(&Placement {
@@ -1157,7 +1137,7 @@ fn operand(
     };
     let signature = &target.signature;
     // A datum is named by its GUID and a face by its face record.
-    let key = if is_guid(signature) {
+    let key = if is_guid_hyphenated(signature) {
         signature.to_ascii_uppercase()
     } else if let Some(record) = FaceRecord::from_signature(signature) {
         record.signature()
@@ -1172,7 +1152,7 @@ fn operand(
         ));
     };
     let Some(datum) = datums.get(&key) else {
-        return Err(if is_guid(signature) {
+        return Err(if is_guid_hyphenated(signature) {
             format!("the GUID {signature} names no datum of {file}")
         } else if build
             .split
@@ -1202,7 +1182,13 @@ fn operand(
         .and_then(|placement| transform(placement).ok())
         .map(|placement| world(&placement, &frame));
     Ok(Operand {
-        connector: connector(occurrence, signature, datum, &frame, is_guid(signature)),
+        connector: connector(
+            occurrence,
+            signature,
+            datum,
+            &frame,
+            is_guid_hyphenated(signature),
+        ),
         world: in_assembly,
     })
 }
@@ -1685,14 +1671,6 @@ fn near(a: f64, b: f64) -> bool {
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 /// The placement as a rigid transform, in millimetres. The operator maps a

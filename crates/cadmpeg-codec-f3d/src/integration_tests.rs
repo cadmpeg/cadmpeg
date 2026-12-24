@@ -7,11 +7,14 @@ mod archive_session;
 mod archive_states;
 mod attribute_colors;
 mod body_appearances;
+mod body_display;
 mod body_map_selectors;
 mod body_reference_tails;
 mod cam;
 mod cc0_controller;
 mod component_insert_moved;
+mod component_insert_tail_forms;
+mod component_properties;
 mod configuration_parameters;
 pub(crate) mod configuration_wire;
 mod definition_incomplete;
@@ -21,47 +24,82 @@ mod design_v11;
 mod document_identity;
 mod emboss_operands;
 mod encode_sets;
+mod external_derive;
 mod external_placement;
 mod extrude_through_all;
 mod f30_placements;
+mod face_appearances;
 mod feature_input_geometry;
+mod fillet_set_laws;
+mod flange_heights;
+mod fold_line_angles;
+mod full_native;
+mod fusion_body_to_component;
+mod fusion_boundary_fill;
 mod fusion_box_primitives;
+mod fusion_chamfer_sides;
 mod fusion_circular_patterns;
 mod fusion_coils;
 mod fusion_combine_middle_lists;
 mod fusion_combine_patterns;
 mod fusion_combine_producers;
 mod fusion_combine_tools;
+mod fusion_component_reedit;
 mod fusion_copy_paste;
+mod fusion_cut_taper;
 mod fusion_cylinder_489;
+mod fusion_datum_picks;
+mod fusion_double_tags;
+mod fusion_drafts;
+mod fusion_edge_recipe_nodes;
 mod fusion_extrude_distance_sign;
+mod fusion_extrude_face_side;
 mod fusion_extrude_start_offset;
+mod fusion_extrude_to_object;
+mod fusion_folds;
 mod fusion_gated_occurrence_carriers;
 mod fusion_hidden_contained;
+mod fusion_hole_on_edge;
+mod fusion_hole_participants;
 mod fusion_join_participants;
 mod fusion_joint_record_lanes;
 mod fusion_joint_tail;
+mod fusion_mirror_combine;
+mod fusion_mirror_component;
 mod fusion_mirror_remove;
+mod fusion_motion_links;
 mod fusion_occurrence_placements;
+mod fusion_path_patterns;
 mod fusion_patterns;
 mod fusion_profile_regions;
+mod fusion_removed_component_body;
 mod fusion_reverse_normal;
+mod fusion_rib_web_curves;
 mod fusion_rigid_as_built;
+mod fusion_section_edges;
+mod fusion_sheet_metal_convert;
 mod fusion_shell_removed_faces;
 mod fusion_sketch_origins;
+mod fusion_split_face_curves;
 mod fusion_surface_loft;
 mod fusion_surface_revolve;
 mod fusion_tessellate;
+mod fusion_thicken_corner;
 mod fusion_thin_extrude;
 mod fusion_timeline_state;
+mod fusion_trim_pieces;
 mod fusion_two_sided_extrude;
+mod grounded_occurrences;
 mod history_deltas;
 mod history_scale;
 mod inconsistent_records;
 mod inline_mesh;
 mod measured_geometry;
+mod merged_history_rows;
+mod mesh_current_bodies;
 mod modeling_history_slice;
 mod module_layering;
+mod occurrence_appearances;
 mod optional_payloads;
 mod patch_session;
 mod pcurve_uv_offset;
@@ -72,13 +110,19 @@ mod procedural_support;
 mod product_owners;
 mod profile_region_selection;
 mod reference_rows;
+mod roster_owners;
+mod ruled_surface_controls;
 mod saved_cadir;
 mod scan;
 mod scene;
+mod sheet_contour_flange;
+mod sheet_rule_values;
 mod sidecarless_routes;
+mod sketch_derivation_sources;
 mod sketch_regions;
 mod split_face_secondary_proof;
 mod state_picks;
+mod superseded_poses;
 mod sweep_guide_rails;
 mod tracking_path_headers;
 mod treatment_losses;
@@ -636,6 +680,27 @@ fn named_target(plan: &cadmpeg_ir::codec::write::ExportPlan) -> String {
     .to_string()
 }
 
+/// `plan` names `target` and writes `source` back byte for byte.
+#[track_caller]
+fn assert_replays(
+    plan: cadmpeg_ir::codec::write::ExportPlan,
+    target: &str,
+    source: &[u8],
+    case: &str,
+) {
+    assert!(
+        matches!(
+            plan.report().write_path(),
+            cadmpeg_ir::report::export::WritePath::VerbatimReplay { .. }
+        ),
+        "{case}"
+    );
+    assert_eq!(named_target(&plan), target, "{case}");
+    let mut written = Vec::new();
+    plan.write_to(&mut written).unwrap();
+    assert_eq!(written, source, "{case}");
+}
+
 /// The flagship case: `convert in.f3d -o out.f3d` on an archive that is not the
 /// catalog row keeps the archive it was handed, and says so.
 ///
@@ -649,14 +714,7 @@ fn inherit_replays_an_off_catalog_dialect_and_names_it() {
     let result = decode(source.clone());
     let plan = plan(&result, true, TargetRequest::Unnamed).expect("preservation is available");
 
-    assert!(matches!(
-        plan.report().write_path(),
-        cadmpeg_ir::report::export::WritePath::VerbatimReplay { .. }
-    ));
-    assert_eq!(named_target(&plan), "f3d:unknown");
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    assert_eq!(written, source);
+    assert_replays(plan, "f3d:unknown", &source, "off-catalog source");
 }
 
 /// A dialect this codec reads but cannot generate is written as the catalog
@@ -736,14 +794,12 @@ fn a_same_dialect_request_replays_under_both_spellings() {
         TargetRequest::Explicit("3-2-0-0"),
     ] {
         let plan = plan(&result, true, request).expect("the source's own dialect is writable");
-        assert!(matches!(
-            plan.report().write_path(),
-            cadmpeg_ir::report::export::WritePath::VerbatimReplay { .. }
-        ));
-        assert_eq!(named_target(&plan), "f3d:manifest-3-2-0-0");
-        let mut written = Vec::new();
-        plan.write_to(&mut written).unwrap();
-        assert_eq!(written, source, "{request:?}");
+        assert_replays(
+            plan,
+            "f3d:manifest-3-2-0-0",
+            &source,
+            &format!("{request:?}"),
+        );
     }
 }
 
@@ -863,5 +919,6 @@ mod stale_region_certificate;
 mod move_face;
 
 mod form;
+mod hem_forms;
 
 mod history_floors;

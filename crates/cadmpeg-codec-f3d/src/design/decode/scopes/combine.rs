@@ -3,10 +3,12 @@
 
 use super::draft::contains_consecutive_guid_pair;
 use super::parameter_scope::parameter_scope_payload_length;
+use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::bytes::lp_utf16_bounded;
 use crate::bytes::take_reference;
 use crate::bytes::Reference;
 use crate::design::decode::body_consumers::REMOVE_BODY_TYPE_GUID;
+use crate::design::decode::property_block::PropertyBlock;
 use crate::design::decode::text::fixed_guid_end;
 use crate::metastream::IndexedRecordOffsets;
 
@@ -21,6 +23,7 @@ use crate::layout::combine_external_selector_tail as combine_tail;
 use crate::layout::combine_operand_list_operation_prefix as combine_lists;
 use crate::layout::combine_standard_operation_prefix as combine_standard;
 use crate::loss::F3dLossCode;
+use crate::records::entity_header::SegmentType;
 use crate::records::feature::combine;
 use crate::records::feature::combine::DesignCombineBodyNode;
 use crate::records::feature::combine::DesignCombineBodySelection;
@@ -37,18 +40,72 @@ use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
-const MARKED_REFERENCE_LEN: usize = 11;
 const COMBINE_CLAUSE_LEN: usize = 12;
 /// An empty property block is its u32 entry count.
 const EMPTY_PROPERTY_BLOCK_LEN: usize = 4;
 /// A null reference and its u64 operation-identity value.
 const OPERATION_ENTRY_MIN_LEN: usize = 9;
 
+/// The base type of the `Combine` scope type. Its version sets the number of
+/// lists between the tool list and the target list.
+const COMBINE_BASE_TYPE_GUID: &str = "2EDC2536-D95B-4469-8ACA-DC07124D9C43";
+
+/// How many lists an operand-list prologue stores between its tool list and
+/// its target list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MiddleLists {
+    /// The created-body and consumed-body lists.
+    Two,
+    /// An empty list, then the created-body and consumed-body lists.
+    Three,
+    /// The type table states no known version of the base type.
+    Unstated,
+}
+
+impl MiddleLists {
+    /// The form that the type table of the stream states for `scope`.
+    pub(super) fn of(
+        scope: &DesignParameterScope,
+        class_types: &HashMap<u32, &SegmentType>,
+    ) -> Self {
+        let is_base = |guid: &str| guid.eq_ignore_ascii_case(COMBINE_BASE_TYPE_GUID);
+        let derived = scope
+            .class_tag
+            .as_str()
+            .parse()
+            .ok()
+            .and_then(|class_tag: u32| class_types.get(&class_tag))
+            .and_then(|row| row.base_type_guid.value())
+            .is_some_and(|base| is_base(base.as_str()));
+        if !derived {
+            return Self::Unstated;
+        }
+        let mut versions = class_types
+            .values()
+            .filter(|row| is_base(row.type_guid.as_str()))
+            .map(|row| row.version);
+        match (versions.next(), versions.next()) {
+            (Some(1), None) => Self::Two,
+            (Some(2), None) => Self::Three,
+            _ => Self::Unstated,
+        }
+    }
+
+    /// The list counts to try in order.
+    fn counts(self) -> &'static [usize] {
+        match self {
+            Self::Two => &[2],
+            Self::Three => &[3],
+            Self::Unstated => &[3, 2],
+        }
+    }
+}
+
 pub(super) fn exact_combine_operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    (stream_types, middle_lists): (&HashMap<u64, (&str, u32)>, MiddleLists),
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<DesignCombineOperation>, CodecError> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Combine)
@@ -68,7 +125,13 @@ pub(super) fn exact_combine_operation(
             .lists
             .as_ref()
             .is_some_and(|lists| !lists.entries_stated);
-        match combine_operation_with(bytes, records, scope, stream_types, prologue)? {
+        match combine_operation_with(
+            bytes,
+            records,
+            scope,
+            (stream_types, middle_lists),
+            prologue,
+        )? {
             PrologueReading::Operation(operation, unconfirmed) => {
                 if operation.form == DesignCombineForm::OperandLists
                     && scope.combine_named_tail().is_some()
@@ -99,7 +162,7 @@ pub(super) fn exact_combine_operation(
                 }
                 if unconfirmed.middle_list_assumed {
                     losses.push(F3dLossCode::FeatureCombineMiddleListOmittedAssumed.note(format!(
-                        "{}: the two middle lists are read as created-body and consumed-body lists; the omitted list is assumed empty",
+                        "{}: the two middle lists are read as created-body and consumed-body lists, because the type table states no known version of the Combine base type (DR-271)",
                         scope.id
                     )));
                 }
@@ -331,7 +394,7 @@ fn combine_operation_with(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    (stream_types, middle_lists): (&HashMap<u64, (&str, u32)>, MiddleLists),
     prologue: CombinePrologue,
 ) -> Result<PrologueReading, CodecError> {
     let CombinePrologue {
@@ -436,7 +499,7 @@ fn combine_operation_with(
                 let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
                 let stored = stored_operand_lists(
                     bytes.get(..table_at)?,
-                    lists,
+                    (lists, middle_lists),
                     scope.reference_members().len(),
                     &tool_operations,
                     target_operation?,
@@ -474,8 +537,9 @@ fn combine_operation_with(
                     stored.guid,
                     (&tools, consumed.as_slice()),
                 );
-                unconfirmed.middle_list_assumed =
-                    stored.middle.len() == 2 && lists.companions.is_empty();
+                unconfirmed.middle_list_assumed = middle_lists == MiddleLists::Unstated
+                    && stored.middle.len() == 2
+                    && lists.companions.is_empty();
                 if lists.new_component == 1 {
                     destination = DesignCombineDestination::NewComponent {
                         browser_node_record_index: created.first().copied(),
@@ -515,16 +579,15 @@ struct StoredOperandLists<'a> {
 /// Read the lists of an operand-list prologue when they name
 /// `tool_operations` and `target_operation` and end at the reference table.
 ///
-/// `prologue` holds the stream bytes up to the reference table. A prologue
-/// stores two or three lists between the tool list and the target list.
+/// `prologue` holds the stream bytes up to the reference table.
 fn stored_operand_lists<'a>(
     prologue: &'a [u8],
-    lists: &OperandLists,
+    (lists, middle_lists): (&OperandLists, MiddleLists),
     reference_count: usize,
     tool_operations: &[u32],
     target_operation: u32,
 ) -> Option<StoredOperandLists<'a>> {
-    [3, 2].into_iter().find_map(|middle_count| {
+    middle_lists.counts().iter().find_map(|&middle_count| {
         let mut cursor = lists.tool_count_offset;
         let tools = take_marked_records(prologue, &mut cursor, reference_count)?;
         let mut middle = Vec::new();
@@ -1252,36 +1315,25 @@ fn combine_operation_identity_role(
     frame: &[u8],
     selection_record_index: u32,
 ) -> Option<CombineOperandRole> {
-    if frame.get(11..21)? == [0; 10]
-        && View::u32_le_at(frame, 21)? == 1
-        && operation_identity_selection(frame, 25, selection_record_index)
-    {
-        return Some(CombineOperandRole::Target);
-    }
-    if frame.get(11..20)? != [0; 9] || frame.get(20) != Some(&1) || View::u32_le_at(frame, 21)? != 1
-    {
+    if frame.get(11..20)? != [0; 9] {
         return None;
     }
-    let after_property = lp_ascii_literal(frame, 25, b"DcFeatureOperationIdFlag")?;
-    let after_property_type = lp_ascii_literal(frame, after_property, b"IntrinsicMetaTypeuint64")?;
-    let count_at = after_property_type.checked_add(8)?;
+    let properties = PropertyBlock::read(frame, 20)?;
+    let count_at = properties.end();
     if View::u32_le_at(frame, count_at)? != 1
         || !operation_identity_selection(frame, count_at.checked_add(4)?, selection_record_index)
     {
         return None;
     }
-    Some(CombineOperandRole::Tool)
+    match properties.find("DcFeatureOperationIdFlag") {
+        Some(flag) => flag.value.unsigned().map(|_| CombineOperandRole::Tool),
+        None => Some(CombineOperandRole::Target),
+    }
 }
 
 fn operation_identity_selection(frame: &[u8], mut cursor: usize, selection: u32) -> bool {
     matches!(take_reference(frame, &mut cursor), Some(Reference::Local { target, .. }) if target == u64::from(selection))
 }
 
-fn lp_ascii_literal(bytes: &[u8], at: usize, literal: &[u8]) -> Option<usize> {
-    if View::u32_le_at(bytes, at)? != u32::try_from(literal.len()).ok()? {
-        return None;
-    }
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(literal.len())?;
-    (bytes.get(start..end)? == literal).then_some(end)
-}
+#[cfg(test)]
+mod tests;

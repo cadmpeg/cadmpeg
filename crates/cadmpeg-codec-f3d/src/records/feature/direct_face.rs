@@ -37,6 +37,7 @@ pub(crate) struct DesignOffsetFacesOperation {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_wall_slots, DesignShellWallSlots, "wall_slots");
+cadmpeg_core::named_optional_field!(deserialize_shell_group, u32, "group_record_index");
 cadmpeg_core::named_optional_field!(deserialize_outside_wall, DesignShellOutsideWall, "outside");
 cadmpeg_core::named_optional_field!(
     deserialize_prefix_flag,
@@ -71,6 +72,13 @@ pub(crate) struct DesignShellOperation {
         deserialize_with = "deserialize_prefix_flag"
     )]
     pub(crate) prefix_flag: Option<DesignShellPrefixFlag>,
+    /// Construction group that the scope frame names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_shell_group"
+    )]
+    pub(crate) group_record_index: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) auxiliary_references: Vec<u32>,
 }
@@ -134,6 +142,14 @@ pub(crate) struct DesignThickenOperation {
     pub(crate) symmetric: bool,
     /// Whether the selection extends along tangent faces.
     pub(crate) tangent_chain: bool,
+    /// The stored corner type: whether the corners between adjacent walls are
+    /// rounded.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_thicken_rounded_corners"
+    )]
+    pub(crate) rounded_corners: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) group_record_indices: Vec<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -156,6 +172,7 @@ cadmpeg_core::named_optional_field!(
     u64,
     "thickness_offset"
 );
+cadmpeg_core::named_optional_field!(deserialize_thicken_rounded_corners, bool, "rounded_corners");
 cadmpeg_core::named_optional_field!(deserialize_thicken_boolean, DesignThickenBoolean, "boolean");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,7 +247,7 @@ impl DesignMovePrefix {
                     DesignMoveReference::Null => 1,
                     DesignMoveReference::Local { .. } => 11,
                     DesignMoveReference::Typed { type_guid, .. } => {
-                        if !crate::bytes::is_guid_hyphenated(type_guid) {
+                        if !cadmpeg_core::text::is_guid_hyphenated(type_guid) {
                             return None;
                         }
                         crate::bytes::TYPED_LOCAL_REFERENCE_LEN
@@ -423,6 +440,7 @@ pub(crate) struct DesignDraftFlags {
     pub(crate) parting: Option<DesignDraftParting>,
 }
 
+cadmpeg_core::named_optional_field!(deserialize_draft_moving_direction, u32, "moving_direction");
 cadmpeg_core::named_optional_field!(deserialize_draft_parting, DesignDraftParting, "parting");
 cadmpeg_core::named_optional_field!(
     deserialize_draft_fixed_edges,
@@ -433,6 +451,13 @@ cadmpeg_core::named_optional_field!(
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignDraftParting {
     pub(crate) form: u32,
+    /// The side of a moving parting line that takes the angle.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_draft_moving_direction"
+    )]
+    pub(crate) moving_direction: Option<u32>,
     pub(crate) mode: u32,
     pub(crate) prefix_scalars: [FiniteReal; 2],
     pub(crate) boundary_flag: bool,
@@ -445,6 +470,21 @@ pub(crate) struct DesignDraftParting {
     pub(crate) pull: crate::records::identity::Located<u32>,
     pub(crate) tool: crate::records::identity::Located<u32>,
     pub(crate) faces: crate::records::identity::Located<u32>,
+}
+
+impl DesignDraftParting {
+    /// Anchor kind of a parting line that stays fixed.
+    const FIXED_LINE: u32 = 2;
+    /// Anchor kind of a parting line that moves.
+    pub(crate) const MOVING_LINE: u32 = 3;
+
+    /// The two-sided mode of a fixed parting line. The mode of a moving
+    /// parting line is not known.
+    pub(crate) fn two_sided(&self) -> Option<DesignDraftTwoSided> {
+        (self.form == Self::FIXED_LINE)
+            .then(|| DesignDraftTwoSided::try_from(self.mode).ok())
+            .flatten()
+    }
 }
 
 /// Source mode code of a two-sided `Draft`.
@@ -526,6 +566,7 @@ mod tests {
                 outside,
             }),
             prefix_flag: None,
+            group_record_index: None,
             auxiliary_references: Vec::new(),
         }
     }
@@ -549,7 +590,11 @@ mod tests {
             }),
             ..without.clone()
         };
-        for value in [both, one, without, flagged] {
+        let grouped = DesignShellOperation {
+            group_record_index: Some(290),
+            ..without.clone()
+        };
+        for value in [both, one, without, flagged, grouped] {
             let wire = json::to_value(&value).unwrap();
             assert_eq!(
                 json::from_value::<DesignShellOperation>(wire).unwrap(),

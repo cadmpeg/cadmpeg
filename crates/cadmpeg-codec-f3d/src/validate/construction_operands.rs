@@ -362,12 +362,13 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     group.role() == DesignOperandRole::PROFILE && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::SurfaceRuled) => {
-                    group.role() == DesignOperandRole::BODIES_B
-                        && group.extrude_role().is_none()
+                    group.extrude_role().is_none()
                         && scope.ruled_surface_operation().is_some_and(|operation| {
                             operation
                                 .edge_group_record_indices
-                                .contains(&group.record_index)
+                                .iter()
+                                .chain(&operation.input_record_indices)
+                                .any(|record_index| *record_index == group.record_index)
                         })
                 }
                 Some(design::DesignFeatureFamily::BoundaryFill) => {
@@ -429,6 +430,9 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                 }
                 Some(design::DesignFeatureFamily::SheetMetalBend) => {
                     matches!(group.role(), DesignOperandRole::ROLE_0X10 | DesignOperandRole::ROLE_0X21) && group.extrude_role().is_none()
+                }
+                Some(design::DesignFeatureFamily::SheetMetalConvert) => {
+                    group.role() == DesignOperandRole::ROLE_0X10 && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::SheetMetalHem) => {
                     matches!(

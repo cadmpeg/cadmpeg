@@ -9,11 +9,12 @@ use crate::card::{CardScan, Section};
 use crate::directory::{DirectoryEntry, SeqIndex};
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 use std::cell::RefCell;
-use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
+use std::collections::{btree_map::Entry, BTreeMap};
 
 /// The largest sequence address representable by an IGES pointer constant.
 // resource-cap: MAX_POINTER_SEQUENCE = 1
@@ -202,9 +203,7 @@ impl<'a> ParameterResolver<'a> {
     }
 
     /// Resolves a raw pointer to its target sequence, recording the
-    /// reference edge. A zero raw pointer resolves to `None` before any edge
-    /// is recorded or predicate runs; this check is the single owner of that
-    /// rule, and link builders pass raw pointer fields unguarded.
+    /// reference edge. Link builders pass raw pointer fields unguarded.
     pub(crate) fn resolve(
         &self,
         source: u32,
@@ -213,15 +212,11 @@ impl<'a> ParameterResolver<'a> {
         expected: ReferenceExpectation,
         accepts: impl FnOnce(&DirectoryEntry) -> bool,
     ) -> Option<u32> {
-        if raw_pointer == 0 {
-            return None;
-        }
-        let target_sequence = positive_pointer_sequence(raw_pointer);
         self.resolve_sequence(
             source,
             parameter_index,
             raw_pointer,
-            target_sequence,
+            positive_pointer_sequence(raw_pointer),
             expected,
             accepts,
         )
@@ -235,20 +230,19 @@ impl<'a> ParameterResolver<'a> {
         expected: ReferenceExpectation,
         accepts: impl FnOnce(&DirectoryEntry) -> bool,
     ) -> Option<u32> {
-        if raw_pointer == 0 {
-            return None;
-        }
-        let target_sequence = negative_pointer_sequence(raw_pointer);
         self.resolve_sequence(
             source,
             parameter_index,
             raw_pointer,
-            target_sequence,
+            negative_pointer_sequence(raw_pointer),
             expected,
             accepts,
         )
     }
 
+    /// Records the reference edge of `raw_pointer` to `target_sequence`. A zero
+    /// raw pointer resolves to `None` before any edge is recorded or predicate
+    /// runs.
     fn resolve_sequence(
         &self,
         source: u32,
@@ -258,6 +252,9 @@ impl<'a> ParameterResolver<'a> {
         expected: ReferenceExpectation,
         accepts: impl FnOnce(&DirectoryEntry) -> bool,
     ) -> Option<u32> {
+        if raw_pointer == 0 {
+            return None;
+        }
         let target = target_sequence.and_then(|sequence| self.directory.get(sequence).copied());
         let resolution = classify(target_sequence, target, accepts);
         let mut graph = self.edges.borrow_mut();
@@ -281,6 +278,32 @@ impl<'a> ParameterResolver<'a> {
         }
     }
 
+    fn resolve_typed_sequence(
+        &self,
+        source: u32,
+        parameter_index: usize,
+        raw_pointer: i64,
+        target_sequence: Option<u32>,
+        entity_type: i64,
+        forms: &[i64],
+    ) -> Option<u32> {
+        let expected = ReferenceExpectation::Type {
+            entity_type,
+            forms: forms.to_vec(),
+        };
+        self.resolve_sequence(
+            source,
+            parameter_index,
+            raw_pointer,
+            target_sequence,
+            expected,
+            |target| {
+                target.entity_type == entity_type
+                    && (forms.is_empty() || forms.contains(&target.form))
+            },
+        )
+    }
+
     pub(crate) fn resolve_type(
         &self,
         source: u32,
@@ -289,16 +312,14 @@ impl<'a> ParameterResolver<'a> {
         entity_type: i64,
         forms: &[i64],
     ) -> Option<u32> {
-        if raw_pointer == 0 {
-            return None;
-        }
-        let expected = ReferenceExpectation::Type {
+        self.resolve_typed_sequence(
+            source,
+            parameter_index,
+            raw_pointer,
+            positive_pointer_sequence(raw_pointer),
             entity_type,
-            forms: forms.to_vec(),
-        };
-        self.resolve(source, parameter_index, raw_pointer, expected, |target| {
-            target.entity_type == entity_type && (forms.is_empty() || forms.contains(&target.form))
-        })
+            forms,
+        )
     }
 
     pub(crate) fn resolve_negative_type(
@@ -309,16 +330,14 @@ impl<'a> ParameterResolver<'a> {
         entity_type: i64,
         forms: &[i64],
     ) -> Option<u32> {
-        if raw_pointer == 0 {
-            return None;
-        }
-        let expected = ReferenceExpectation::Type {
+        self.resolve_typed_sequence(
+            source,
+            parameter_index,
+            raw_pointer,
+            negative_pointer_sequence(raw_pointer),
             entity_type,
-            forms: forms.to_vec(),
-        };
-        self.resolve_negative(source, parameter_index, raw_pointer, expected, |target| {
-            target.entity_type == entity_type && (forms.is_empty() || forms.contains(&target.form))
-        })
+            forms,
+        )
     }
 
     pub(crate) fn resolve_any(
@@ -531,45 +550,15 @@ fn accepts(kind: ReferenceKind, source: &DirectoryEntry, target: &DirectoryEntry
     }
 }
 
-fn cyclic_transform_nodes(edges: &BTreeMap<u32, Vec<ReferenceEdge>>) -> BTreeSet<u32> {
-    let mut next = BTreeMap::new();
-    for (source, values) in edges {
-        if let Some(target) = values
+/// The entries on a cycle of transformation matrix pointers.
+fn cyclic_transform_nodes(edges: &BTreeMap<u32, Vec<ReferenceEdge>>) -> Vec<u32> {
+    let transforms = edges.iter().filter_map(|(&source, edges)| {
+        let target = edges
             .iter()
-            .find_map(|edge| edge.resolved_target_sequence_for(ReferenceKind::Transform))
-        {
-            next.insert(*source, target);
-        }
-    }
-    let mut cyclic = BTreeSet::new();
-    let mut completed = BTreeSet::new();
-    let mut active = BTreeMap::<u32, usize>::new();
-    for start in next.keys().copied() {
-        let mut path = Vec::new();
-        let mut current = start;
-        loop {
-            if completed.contains(&current) {
-                break;
-            }
-            if let Some(position) = active.get(&current).copied() {
-                for node in path[position..].iter().copied() {
-                    cyclic.insert(node);
-                }
-                break;
-            }
-            active.insert(current, path.len());
-            path.push(current);
-            let Some(target) = next.get(&current).copied() else {
-                break;
-            };
-            current = target;
-        }
-        for node in path {
-            active.remove(&node);
-            completed.insert(node);
-        }
-    }
-    cyclic
+            .find_map(|edge| edge.resolved_target_sequence_for(ReferenceKind::Transform))?;
+        Some((source, [target]))
+    });
+    keyed_cycles(transforms).members().collect()
 }
 
 const GRAPH_BUILD_CHUNK: usize = 512;

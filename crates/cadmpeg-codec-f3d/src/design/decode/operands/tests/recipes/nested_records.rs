@@ -20,12 +20,16 @@ use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::sketch_links::PersistentSubentityTag;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::construction::DesignConstructionOperandGroupFrame;
+use crate::records::topology::construction::{
+    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole,
+};
 use crate::records::topology::edge_identity::DesignEdgeIdentityOperand;
 use crate::records::topology::edge_recipe::DesignTopologyRecipeSide;
 use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceRecipeNode;
 use crate::records::topology::face::DesignFaceRecipeStructure;
+use crate::test_support::operand_group_frame;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::ids::FaceId;
@@ -506,30 +510,16 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
             lost_edge_references: vec!["f3d:Design/BulkStream.dat:lost-edge#1".into()],
 
             frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 921,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
+                DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![crate::records::identity::Located {
                         value: 91,
                         offset: 950,
                     }],
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 978,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 982,
-                    variant: false,
-                    closing_flag: false,
+                    ..operand_group_frame(921, 978)
                 },
             )
             .unwrap(),
-            operand_role:
-                crate::records::topology::construction::DesignConstructionOperandRole::Other(
-                    DesignOperandRole::BODIES_B,
-                ),
+            operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B),
             role_offset: 960,
 
             paired_class_tag: crate::records::references::DesignClassTag::try_from(
@@ -1212,6 +1202,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
                 selector: 1,
                 token: cadmpeg_core::text::NonBlankString::new("3").unwrap(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![303],
                 ordinal: 0,
             },
@@ -1223,6 +1214,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
                 selector: 1,
                 token: cadmpeg_core::text::NonBlankString::new("3").unwrap(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![303],
                 ordinal: 0,
             },
@@ -1251,6 +1243,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
             selector: 1,
             token: cadmpeg_core::text::NonBlankString::new("3").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![303],
             ordinal: 0,
         }],
@@ -1534,6 +1527,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         selector_offset: 1_101,
         token: "3".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 1,
         design_reference: 303,
         design_reference_offset: 2,
@@ -1555,6 +1549,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
                 selector: 1,
                 token: cadmpeg_core::text::NonBlankString::new("3").unwrap(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![303],
                 ordinal: 0,
             },
@@ -1566,6 +1561,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
                 selector: 1,
                 token: cadmpeg_core::text::NonBlankString::new("4").unwrap(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![303],
                 ordinal: 1,
             },
@@ -1577,6 +1573,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
                 selector: 1,
                 token: cadmpeg_core::text::NonBlankString::new("3").unwrap(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![303],
                 ordinal: 0,
             },
@@ -1600,6 +1597,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         selector_offset: 1_201,
         token: "3".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 1_202,
         design_reference: 303,
         design_reference_offset: 1_203,
@@ -1626,28 +1624,18 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
             }],
             lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 920,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
+                DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![crate::records::identity::Located {
                         value: 91,
                         offset: 935,
                     }],
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 964,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 968,
-                    variant: false,
-                    closing_flag: false,
+                    ..operand_group_frame(920, 964)
                 },
             )
             .unwrap(),
-            operand_role: crate::records::topology::construction::DesignConstructionOperandRole::ExtrudeFaces {
-                encoding: crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding::Faces,
+            operand_role: DesignConstructionOperandRole::ExtrudeFaces {
+                encoding:
+                    crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding::Faces,
                 usage: DesignExtrudeFaceRole::Termination,
             },
             role_offset: 946,
@@ -1816,10 +1804,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         .unwrap();
     let mut split_group = group.clone();
     split_group.scope_reference_ordinal = 2;
-    split_group.operand_role =
-        crate::records::topology::construction::DesignConstructionOperandRole::Other(
-            DesignOperandRole::ROLE_0X10,
-        );
+    split_group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X10);
     split_group
         .try_set_members(
             vec![operand.record_index(), operand.record_index() + 1]

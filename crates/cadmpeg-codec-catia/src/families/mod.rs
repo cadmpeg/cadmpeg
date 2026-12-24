@@ -14,10 +14,17 @@ pub(crate) mod a5a8;
 pub(crate) mod b2;
 pub(crate) mod b5;
 pub(crate) mod chamfer;
+mod chart_curve;
 pub(crate) mod consolidated;
 pub(crate) mod e5;
-mod freeform;
+pub(crate) mod freeform;
+mod knot_lane;
+pub(crate) mod named_carrier;
+pub(crate) mod object_frames;
+mod offset_record;
+mod spline_record;
 pub(crate) mod standard;
+pub(crate) mod stored_elements;
 pub(crate) mod zero_entity;
 
 /// Model layers a family route emits for one decoded storage stream.
@@ -29,6 +36,7 @@ pub(crate) struct FamilyOutput {
     /// Parts the route gave up, committed with the retained unknowns.
     pub(crate) given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     pub(crate) admitted_model_entities: u64,
+    pub(crate) face_families: crate::face_family::FaceFamilies,
 }
 
 pub(crate) struct FamilyEntityAdmission<'a, 'b> {
@@ -46,9 +54,16 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
     }
 
     pub(crate) fn charge(&mut self) -> Result<(), CodecError> {
-        self.ctx
-            .charge_entities(1, "admit CATIA family model entity")?;
-        self.admitted += 1;
+        self.charge_count(1, "admit CATIA family model entity")
+    }
+
+    pub(crate) fn charge_count(
+        &mut self,
+        count: u64,
+        operation: &'static str,
+    ) -> Result<(), CodecError> {
+        self.ctx.charge_entities(count, operation)?;
+        self.admitted += count;
         Ok(())
     }
 
@@ -120,4 +135,12 @@ pub(crate) fn try_decode_wire_fallback(
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<FamilyOutput>, CodecError> {
     freeform::try_decode_freeform_surfaces(ctx, scan, refusal)
+}
+
+pub(crate) fn try_decode_standard(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<Option<FamilyOutput>, CodecError> {
+    standard::decode::try_decode_standard(ctx, scan, refusal)
 }

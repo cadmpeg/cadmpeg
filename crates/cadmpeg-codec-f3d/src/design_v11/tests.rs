@@ -10,7 +10,7 @@ use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
@@ -18,7 +18,8 @@ use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use crate::design::configurations::{Configuration, ParameterCell};
 use crate::design::parameters::{Driven, Owner, Parameter, Value};
 use crate::records::entity_header::{
-    BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, SegmentType, SegmentTypeData,
+    BaseTypeGuid, DesignFeatureTimeline, DesignTimelineFrame, DesignTimelineItemTail, SegmentType,
+    SegmentTypeData,
 };
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
@@ -30,7 +31,7 @@ mod history_states;
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 const GROUND: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
 
-fn timeline(stream: &str, source_ordinal: u32, items: &[u64]) -> DesignFeatureTimeline {
+pub(super) fn timeline(stream: &str, source_ordinal: u32, items: &[u64]) -> DesignFeatureTimeline {
     let byte_offset = 100 * u64::from(source_ordinal);
     DesignFeatureTimeline::try_new(
         crate::ids::native_design_feature_timeline_id_in_stream(stream, byte_offset),
@@ -329,6 +330,15 @@ fn component_document(
     (ir, ids, owners)
 }
 
+/// The id of the component of each feature of `ir`.
+fn components(ir: &cadmpeg_ir::CadIr) -> Vec<Option<&str>> {
+    ir.design
+        .features
+        .iter()
+        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
+        .collect()
+}
+
 fn file_definition(id: &str) -> ProductDefinition {
     ProductDefinition::new(
         ProductDefinitionId::mint(id).unwrap(),
@@ -493,14 +503,8 @@ fn a_feature_names_a_component_the_scope_reaches_through_an_occurrence() {
         &BTreeSet::new(),
         &mut Vec::new(),
     );
-    let components = ir
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
-        .collect::<Vec<_>>();
     assert_eq!(
-        components,
+        components(&ir),
         [Some(scope.as_str()), Some(placed.as_str()), None]
     );
 }
@@ -668,6 +672,7 @@ fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
                 owner_reference_offset: 0,
                 copy_sources: Vec::new(),
                 owner_timeline_name: None,
+                moved_bodies: Vec::new(),
             });
         }
         record
@@ -682,13 +687,7 @@ fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
         &unstated,
         &mut losses,
     );
-    let components = ir
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
-        .collect::<Vec<_>>();
-    assert_eq!(components, [Some(owner), None, None, None]);
+    assert_eq!(components(&ir), [Some(owner), None, None, None]);
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}")
     };
@@ -737,14 +736,8 @@ fn a_component_named_in_one_round_widens_the_span_of_the_next() {
         &BTreeSet::new(),
         &mut Vec::new(),
     );
-    let components = ir
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
-        .collect::<Vec<_>>();
     assert_eq!(
-        components,
+        components(&ir),
         [
             Some(scope.as_str()),
             Some(embedded.as_str()),
@@ -881,7 +874,7 @@ pub(super) fn parameter(
         display: None,
         dependencies: Vec::new(),
         role: None,
-        hole: None,
+        host: None,
         comment: None,
         driven: None,
     }
@@ -1436,6 +1429,7 @@ fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
         &BTreeSet::new(),
         &features,
         &parameters,
+        &[],
         &mut losses,
     );
     assert!(losses.is_empty(), "{losses:?}");
@@ -1526,6 +1520,7 @@ fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
         &hosted,
         &features,
         &parameters,
+        &[],
         &mut losses,
     );
     assert_eq!(
@@ -1621,6 +1616,7 @@ fn configuration_properties_are_named_by_a_loss() {
         &BTreeSet::new(),
         &BTreeSet::new(),
         &[],
+        &[],
         &mut losses,
     );
     assert_eq!(projected.records.len(), 3);
@@ -1700,6 +1696,7 @@ fn part_number_and_description_cells_of_other_rows_override_the_scope_definition
         &BTreeSet::new(),
         &BTreeSet::new(),
         &[],
+        &[],
         &mut losses,
     );
     let [base, typed, blank] = projected.records.as_slice() else {
@@ -1728,9 +1725,13 @@ fn part_number_and_description_cells_of_other_rows_override_the_scope_definition
             }
         )])
     );
-    let [properties] = losses.as_slice() else {
-        panic!("one loss: {losses:?}")
+    let [properties, assumed] = losses.as_slice() else {
+        panic!("two losses: {losses:?}")
     };
+    assert_eq!(
+        assumed.code,
+        F3dLossCode::ConfigurationPartNumberNameAssumed.kind()
+    );
     assert_eq!(
         properties.code,
         F3dLossCode::ConfigurationPropertyUnprojected.kind()
@@ -1808,7 +1809,9 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
     );
 }
 
+mod active_configuration;
 mod definition_incomplete;
+pub(super) mod joint_origin_parameters;
 mod member_component;
 mod parameter_display;
 mod parameter_only;

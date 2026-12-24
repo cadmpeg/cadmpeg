@@ -72,6 +72,13 @@ impl ChartSamples {
         )
     }
 
+    /// The samples of `pairs` of a point and its native parameter.
+    pub(super) fn from_pairs(pairs: Vec<(FinitePoint3, FiniteReal)>) -> Option<Self> {
+        cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(pairs)
+            .filter(|samples| samples.len() >= 2)
+            .map(|samples| Self { samples })
+    }
+
     /// Every model-space chart point in sample order.
     pub(crate) fn points(&self) -> Vec<Point3> {
         self.samples.iter().map(|sample| sample.0.get()).collect()

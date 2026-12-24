@@ -7,6 +7,7 @@
 //! the two documents by multiplicity in ID order and leaves the surplus
 //! unmatched. A class that is not clean is ambiguous.
 
+use cadmpeg_ir::disjoint_set;
 use std::collections::BTreeMap;
 
 /// One class of bodies, by index into the bodies of both documents.
@@ -22,25 +23,11 @@ pub(super) enum Class {
     Ambiguous(Vec<usize>),
 }
 
-/// The root of `index` in a union-find forest, halving the path to it.
-fn root(parent: &mut [usize], mut index: usize) -> usize {
-    while parent[index] != index {
-        parent[index] = parent[parent[index]];
-        index = parent[index];
-    }
-    index
-}
-
 /// The classes of the bodies whose sides are `sides` (`false` for the first
 /// document), whose comparability is `measurable`, connected by the
-/// compatible pairs `edges` and tested for cleanness by `compatible`.
+/// compatible pairs `edges`, each stated once between two distinct bodies.
 /// Indices of each side are in ID order.
-pub(super) fn classes(
-    sides: &[bool],
-    measurable: &[bool],
-    edges: &[(usize, usize)],
-    compatible: &dyn Fn(usize, usize) -> bool,
-) -> Vec<Class> {
+pub(super) fn classes(sides: &[bool], measurable: &[bool], edges: &[(usize, usize)]) -> Vec<Class> {
     let count = sides.len();
     let mut parent: Vec<usize> = (0..count).collect();
     let mut found = Vec::new();
@@ -51,10 +38,17 @@ pub(super) fn classes(
     }
     for &(first, second) in edges {
         if measurable[first] && measurable[second] {
-            let (from, to) = (root(&mut parent, first), root(&mut parent, second));
-            if from != to {
-                parent[to.max(from)] = to.min(from);
-            }
+            disjoint_set::union_to_least(&mut parent, first, second);
+        }
+    }
+    // Every two of `n` members are compatible where their pairs number
+    // n(n - 1)/2.
+    let mut pairs: BTreeMap<usize, usize> = BTreeMap::new();
+    for &(first, second) in edges {
+        if measurable[first] && measurable[second] {
+            *pairs
+                .entry(disjoint_set::root(&mut parent, first))
+                .or_default() += 1;
         }
     }
     let mut components: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -63,7 +57,7 @@ pub(super) fn classes(
         if !measured {
             continue;
         }
-        let label = root(&mut parent, index);
+        let label = disjoint_set::root(&mut parent, index);
         let members = components.entry(label).or_default();
         if members.is_empty() {
             order.push(label);
@@ -74,13 +68,9 @@ pub(super) fn classes(
         let Some(members) = components.remove(&label) else {
             continue;
         };
-        let clean = members.iter().enumerate().all(|(position, first)| {
-            members
-                .iter()
-                .skip(position + 1)
-                .all(|second| compatible(*first, *second))
-        });
-        if !clean {
+        let distinct = members.len().checked_mul(members.len() - 1);
+        let compatible = pairs.get(&label).copied().unwrap_or_default();
+        if distinct.map(|ordered| ordered / 2) != Some(compatible) {
             found.push(Class::Ambiguous(members));
             continue;
         }
@@ -123,7 +113,7 @@ mod tests {
             .flat_map(|first| (first + 1..count).map(move |second| (first, second)))
             .filter(|(first, second)| compatible(*first, *second))
             .collect();
-        super::classes(sides, measurable, &edges, compatible)
+        super::classes(sides, measurable, &edges)
     }
 
     #[test]

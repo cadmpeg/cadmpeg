@@ -38,6 +38,13 @@ pub(crate) struct DesignReferenceEdgeFlange {
         deserialize_with = "deserialize_height_datum"
     )]
     pub(crate) height_datum: Option<Located<u32>>,
+    /// Whether the wall is built from the face opposite the picked edge's face.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_flipped"
+    )]
+    pub(crate) flipped: Option<Located<bool>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -56,6 +63,20 @@ pub(crate) struct DesignReferenceEdgeFlange {
         deserialize_with = "deserialize_height_owner"
     )]
     pub(crate) height_owner: Option<Located<u32>>,
+    /// The owner of the offset from the object that bounds the height.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_height_offset_owner"
+    )]
+    pub(crate) height_offset_owner: Option<Located<u32>>,
+    /// The group that holds the object that bounds the height.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_height_target_group"
+    )]
+    pub(crate) height_target_group: Option<Located<u32>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -89,10 +110,21 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_angle_owner, Located<u32>, "angle_owner");
 cadmpeg_core::named_optional_field!(deserialize_height_owner, Located<u32>, "height_owner");
+cadmpeg_core::named_optional_field!(deserialize_flipped, Located<bool>, "flipped");
+cadmpeg_core::named_optional_field!(
+    deserialize_height_offset_owner,
+    Located<u32>,
+    "height_offset_owner"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_height_target_group,
+    Located<u32>,
+    "height_target_group"
+);
 cadmpeg_core::named_optional_field!(deserialize_settings, Located<u32>, "settings");
 cadmpeg_core::named_optional_field!(deserialize_aggregate_group, Located<u32>, "aggregate_group");
 cadmpeg_core::named_optional_field!(deserialize_result_count, Located<u32>, "result_count");
-rewrite_native_record!(DesignReferenceEdgeFlange, []; {bend_position, edge_count, height_datum, radius_control, angle_owner, height_owner, settings, aggregate_group, result_count, edges, results});
+rewrite_native_record!(DesignReferenceEdgeFlange, []; {bend_position, edge_count, height_datum, flipped, radius_control, angle_owner, height_owner, height_offset_owner, height_target_group, settings, aggregate_group, result_count, edges, results});
 
 impl DesignReferenceEdgeFlange {
     pub(crate) fn valid_for_scope(
@@ -131,9 +163,16 @@ impl DesignReferenceEdgeFlange {
                 .result_count
                 .as_ref()
                 .is_none_or(|count| usize::try_from(count.value).ok() == Some(self.results.len()))
+            && self
+                .flipped
+                .as_ref()
+                .is_none_or(|field| within(field.offset, 1))
+            && self.height_offset_owner.is_some() == self.height_target_group.is_some()
             && [
                 self.angle_owner.as_ref(),
                 self.height_owner.as_ref(),
+                self.height_offset_owner.as_ref(),
+                self.height_target_group.as_ref(),
                 self.settings.as_ref(),
                 self.aggregate_group.as_ref(),
             ]

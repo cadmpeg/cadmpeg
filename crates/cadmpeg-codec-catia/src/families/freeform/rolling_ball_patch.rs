@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded polynomial approximation of a native rolling-ball face carrier.
 
+use super::interval_parameter;
 use super::parameter_cache::memoize;
 
 use cadmpeg_core::convert::f64_from_index;
@@ -328,12 +329,38 @@ pub(super) fn pcurve_seed_knots(pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeo
     }
 }
 
-pub(super) fn fit_edge_with_error(
+pub(crate) fn fit_edge_with_error(
     range: [f64; 2],
     evaluate: impl Fn(f64) -> Option<[f64; 3]>,
     tolerance: f64,
 ) -> Option<NurbsCurve> {
     fit_edge_with_error_seeded(range, &[], evaluate, tolerance)
+}
+
+/// [`fit_edge_with_error_seeded`] for an evaluation that can refuse. The first
+/// refusal is the result.
+pub(crate) fn fit_refusable_edge<E>(
+    range: [f64; 2],
+    seed_knots: &[f64],
+    evaluate: impl Fn(f64) -> Result<Option<[f64; 3]>, E>,
+    tolerance: f64,
+) -> Result<Option<NurbsCurve>, E> {
+    let refusal = std::cell::OnceCell::new();
+    let curve = fit_edge_with_error_seeded(
+        range,
+        seed_knots,
+        |t| {
+            if refusal.get().is_some() {
+                return None;
+            }
+            evaluate(t).unwrap_or_else(|error| {
+                refusal.get_or_init(|| error);
+                None
+            })
+        },
+        tolerance,
+    );
+    refusal.into_inner().map_or(Ok(curve), Err)
 }
 
 pub(super) fn fit_edge_with_error_seeded(
@@ -409,16 +436,23 @@ fn fit_bezier_lanes_seeded<const N: usize>(
             )
         })
         .collect::<Option<Vec<_>>>()?;
-    let mut spans = initial_spans.to_vec();
+    // A split leaves the poles of the other spans as they are.
+    let mut spans = initial_spans
+        .iter()
+        .map(|&span| (span, None))
+        .collect::<Vec<(_, Option<[[f64; N]; EDGE_DEGREE + 1]>)>>();
     for depth in 0..=MAX_EDGE_SPLIT_DEPTH {
         let mut next = Vec::new();
-        let mut controls = Vec::new();
         let mut split = false;
-        for &[lower, upper] in &spans {
+        for &([lower, upper], settled) in &spans {
+            if settled.is_some() {
+                next.push(([lower, upper], settled));
+                continue;
+            }
             let samples = (0..=EDGE_DEGREE)
                 .map(|index| {
                     let fraction = f64_from_index(index)? / f64_from_index(EDGE_DEGREE)?;
-                    evaluate(interpolate_interval([lower, upper], fraction))
+                    evaluate(interval_parameter([lower, upper], fraction))
                 })
                 .collect::<Option<Vec<_>>>()?;
             let mut poles = [[0.0; N]; EDGE_DEGREE + 1];
@@ -434,7 +468,7 @@ fn fit_bezier_lanes_seeded<const N: usize>(
             let mut maximum_error = 0.0_f64;
             for (index, coefficients) in holdout_coefficients.iter().enumerate() {
                 let fraction = f64_from_index(index)? / f64_from_index(EDGE_HOLDOUT_STEPS)?;
-                let actual = evaluate(interpolate_interval([lower, upper], fraction))?;
+                let actual = evaluate(interval_parameter([lower, upper], fraction))?;
                 let mut predicted = [0.0; N];
                 for (pole, coefficient) in poles.iter().zip(coefficients) {
                     for (value, control) in predicted.iter_mut().zip(pole) {
@@ -448,6 +482,9 @@ fn fit_bezier_lanes_seeded<const N: usize>(
                     .sum::<f64>()
                     .sqrt();
                 maximum_error = maximum_error.max(error);
+                if maximum_error > tolerance {
+                    break;
+                }
             }
             if !maximum_error.is_finite() {
                 return None;
@@ -457,22 +494,25 @@ fn fit_bezier_lanes_seeded<const N: usize>(
                     return None;
                 }
                 let midpoint = lower + (upper - lower) * 0.5;
-                next.push([lower, midpoint]);
-                next.push([midpoint, upper]);
+                next.push(([lower, midpoint], None));
+                next.push(([midpoint, upper], None));
                 split = true;
             } else {
-                next.push([lower, upper]);
+                next.push(([lower, upper], Some(poles)));
             }
-            let shared = usize::from(!controls.is_empty());
-            controls.extend(poles.into_iter().skip(shared));
         }
         if !split {
             let mut knots = Vec::new();
-            knots.extend([spans.first()?[0]; EDGE_DEGREE + 1]);
-            for span in spans.iter().skip(1) {
-                knots.extend([span[0]; EDGE_DEGREE]);
+            let mut controls = Vec::new();
+            knots.extend([next.first()?.0[0]; EDGE_DEGREE + 1]);
+            for &([lower, _], poles) in &next {
+                if !controls.is_empty() {
+                    knots.extend([lower; EDGE_DEGREE]);
+                }
+                let shared = usize::from(!controls.is_empty());
+                controls.extend(poles?.into_iter().skip(shared));
             }
-            knots.extend([spans.last()?[1]; EDGE_DEGREE + 1]);
+            knots.extend([next.last()?.0[1]; EDGE_DEGREE + 1]);
             return Some((knots, controls));
         }
         if next.len() > MAX_EDGE_SPANS {
@@ -481,16 +521,6 @@ fn fit_bezier_lanes_seeded<const N: usize>(
         spans = next;
     }
     None
-}
-
-fn interpolate_interval([lo, hi]: [f64; 2], fraction: f64) -> f64 {
-    if fraction == 0.0 {
-        lo
-    } else if fraction == 1.0 {
-        hi
-    } else {
-        (hi - lo).mul_add(fraction, lo)
-    }
 }
 
 pub(super) fn closed_patch(

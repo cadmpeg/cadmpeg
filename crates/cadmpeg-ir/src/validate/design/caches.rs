@@ -14,10 +14,13 @@ pub(super) mod constructions;
 mod placements;
 mod sketches;
 
+use super::dimensions::from_cache;
+use super::parameters::cache_in;
 use super::parameters::references;
 use super::records::DesignRecords;
 use super::Held;
-use crate::design::dimension::{Dimension, ParameterRef, RefTarget};
+use crate::design::configuration::DesignConfiguration;
+use crate::design::dimension::{Bound, Dimension, ParameterRef, RefTarget};
 use crate::design::edit::{cache_value, evaluate, Value};
 use crate::design::expr::{Expression, Node};
 use crate::design::feature::FeatureOperation;
@@ -49,6 +52,21 @@ pub(super) fn check_caches(
             }
         }
     }
+}
+
+/// The value of `dimension`: its literal, or its parameter's cache in the
+/// configuration that `chain` states.
+fn dimension_value<'a, T: Bound + Clone>(
+    index: &DesignRecords<'a>,
+    chain: &[&'a DesignConfiguration],
+    dimension: &Dimension<T>,
+) -> Option<T> {
+    let (parameter, negated) = match dimension {
+        Dimension::Literal(value) => return Some(value.clone()),
+        Dimension::Parameter(parameter) => (parameter, false),
+        Dimension::Negated(parameter) => (parameter, true),
+    };
+    from_cache(cache_in(index, chain, parameter)?, negated)
 }
 
 /// The parameters that at least one dimension binds, each dimension binding

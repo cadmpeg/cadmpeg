@@ -2,6 +2,7 @@
 //! Tests of the design rules: a document that meets every rule, and one
 //! breach per rule, each reported with its check and severity.
 
+use crate::test_support::bare_feature;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -12,13 +13,13 @@ use serde_json::Value;
 
 use crate::design::container::Container;
 use crate::design::evaluation::{CurrentState, EvaluationStatus};
-use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use crate::design::feature::{Feature, FeatureOperation};
 use crate::design::names::{
     GenerationRole, HoleFaceRole, InstanceIndex, NameEntry, NameKind, NameTable, TopoName,
 };
 use crate::design::refs::EntityRef;
 use crate::design::scope::DesignScope;
-use crate::design::selection::{Anchor, PickTarget, Picked, Witness};
+use crate::design::selection::{Anchor, PickDomain, PickTarget, Picked, SketchRegion, Witness};
 use crate::document::{CadIr, Topology};
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
@@ -42,22 +43,7 @@ fn from<T: DeserializeOwned>(value: Value) -> T {
 }
 
 fn feature(name: &str, operation: Value) -> Feature {
-    Feature {
-        unstated: None,
-        id: id("feature", name),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: from(operation),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    bare_feature(id("feature", name), from(operation))
 }
 
 fn principal(entity: &str) -> Value {
@@ -157,6 +143,18 @@ fn timeline(features: Vec<Feature>) -> CadIr {
     ir
 }
 
+/// The plane b, offset 10 mm from `picks` at `anchor`.
+fn offset_plane(anchor: Value, picks: Vec<Value>) -> Feature {
+    feature(
+        "b",
+        plane_datum(construction(vec![input(
+            "offset",
+            Some(named(anchor, picks)),
+            Some(length(10.0)),
+        )])),
+    )
+}
+
 /// A datum plane on the XY plane, and a datum plane offset from it.
 fn planes() -> Vec<Feature> {
     vec![
@@ -168,14 +166,7 @@ fn planes() -> Vec<Feature> {
                 None,
             )])),
         ),
-        feature(
-            "b",
-            plane_datum(construction(vec![input(
-                "offset",
-                Some(named(input_anchor(), vec![datum_pick("a")])),
-                Some(length(10.0)),
-            )])),
-        ),
+        offset_plane(input_anchor(), vec![datum_pick("a")]),
     ]
 }
 
@@ -307,14 +298,7 @@ fn a_cycle_that_no_order_breaks_is_a_warning() {
 #[test]
 fn a_pick_of_a_missing_record_is_an_error() {
     let mut features = planes();
-    features[1] = feature(
-        "b",
-        plane_datum(construction(vec![input(
-            "offset",
-            Some(named(input_anchor(), vec![datum_pick("missing")])),
-            Some(length(10.0)),
-        )])),
-    );
+    features[1] = offset_plane(input_anchor(), vec![datum_pick("missing")]);
     assert_finding(
         &timeline(features),
         Check::Design,
@@ -326,16 +310,9 @@ fn a_pick_of_a_missing_record_is_an_error() {
 #[test]
 fn a_native_pick_without_a_native_name_or_witness_is_an_error() {
     let mut features = planes();
-    features[1] = feature(
-        "b",
-        plane_datum(construction(vec![input(
-            "offset",
-            Some(named(
-                input_anchor(),
-                vec![json!({"target": {"kind": "native", "value": {}}})],
-            )),
-            Some(length(10.0)),
-        )])),
+    features[1] = offset_plane(
+        input_anchor(),
+        vec![json!({"target": {"kind": "native", "value": {}}})],
     );
     assert_finding(
         &timeline(features),
@@ -348,19 +325,12 @@ fn a_native_pick_without_a_native_name_or_witness_is_an_error() {
 #[test]
 fn a_datum_part_the_datum_lacks_is_an_error() {
     let mut features = planes();
-    features[1] = feature(
-        "b",
-        plane_datum(construction(vec![input(
-            "offset",
-            Some(named(
-                input_anchor(),
-                vec![json!({"target": {"kind": "datum", "value": {
-                    "feature": key("feature", "a"),
-                    "part": {"kind": "point", "value": 3}
-                }}})],
-            )),
-            Some(length(10.0)),
-        )])),
+    features[1] = offset_plane(
+        input_anchor(),
+        vec![json!({"target": {"kind": "datum", "value": {
+            "feature": key("feature", "a"),
+            "part": {"kind": "point", "value": 3}
+        }}})],
     );
     assert_finding(
         &timeline(features),
@@ -661,16 +631,9 @@ fn a_coordinates_reference_picks_a_frame_first() {
 #[test]
 fn a_pinned_position_that_does_not_resolve_is_an_error() {
     let mut features = planes();
-    features[1] = feature(
-        "b",
-        plane_datum(construction(vec![input(
-            "offset",
-            Some(named(
-                json!({"kind": "pinned", "value": {"kind": "after", "value": {"kind": "feature", "value": key("feature", "gone")}}}),
-                vec![datum_pick("a")],
-            )),
-            Some(length(10.0)),
-        )])),
+    features[1] = offset_plane(
+        json!({"kind": "pinned", "value": {"kind": "after", "value": {"kind": "feature", "value": key("feature", "gone")}}}),
+        vec![datum_pick("a")],
     );
     assert_finding(
         &timeline(features),
@@ -695,14 +658,7 @@ fn grouped(anchor: Value) -> CadIr {
                 None,
             )])),
         ),
-        feature(
-            "b",
-            plane_datum(construction(vec![input(
-                "offset",
-                Some(named(anchor, vec![datum_pick("a")])),
-                Some(length(10.0)),
-            )])),
-        ),
+        offset_plane(anchor, vec![datum_pick("a")]),
     ];
     let mut ir = timeline(features);
     ir.design.containers[0] = from(json!({
@@ -889,22 +845,15 @@ fn a_linked_datum_states_no_link_source() {
 #[test]
 fn an_occurrence_path_with_an_occurrence_after_a_native_step_is_an_error() {
     let mut features = planes();
-    features[1] = feature(
-        "b",
-        plane_datum(construction(vec![input(
-            "offset",
-            Some(named(
-                input_anchor(),
-                vec![json!({
-                    "target": {"kind": "principal", "value": {"entity": "yz_plane"}},
-                    "context": {"kind": "occurrence", "value": [
-                        {"occurrence": {"kind": "native", "value": {"codec": "test", "value": {"kind": "text", "value": "gone"}}}},
-                        {"occurrence": {"kind": "occurrence", "value": key("occurrence", "1")}}
-                    ]}
-                })],
-            )),
-            Some(length(10.0)),
-        )])),
+    features[1] = offset_plane(
+        input_anchor(),
+        vec![json!({
+            "target": {"kind": "principal", "value": {"entity": "yz_plane"}},
+            "context": {"kind": "occurrence", "value": [
+                {"occurrence": {"kind": "native", "value": {"codec": "test", "value": {"kind": "text", "value": "gone"}}}},
+                {"occurrence": {"kind": "occurrence", "value": key("occurrence", "1")}}
+            ]}
+        })],
     );
     assert_finding(
         &timeline(features),
@@ -1081,6 +1030,31 @@ fn a_publication_states_a_pick_or_no_target() {
         Check::Design,
         Severity::Error,
         "neither a native name nor a witness",
+    );
+}
+
+#[test]
+fn a_limit_of_a_publication_target_is_a_pick_of_the_design() {
+    let limited = |start: PickTarget| {
+        let mut target = current_pick(PickTarget::Entity(generated("face", "a")));
+        target.domain = Some(PickDomain::Limits {
+            start: Some(Box::new(current_pick(start))),
+            end: None,
+        });
+        publishing(Some(target))
+    };
+    assert_clean(&limited(PickTarget::Entity(generated("face", "a"))));
+    assert_finding(
+        &limited(PickTarget::SketchRegion {
+            sketch: id("sketch", "profile"),
+            region: SketchRegion {
+                outer: Vec::new(),
+                holes: Vec::new(),
+            },
+        }),
+        Check::Design,
+        Severity::Error,
+        "a SketchRegion's outer boundary is empty",
     );
 }
 
@@ -1292,15 +1266,14 @@ fn the_walk_reaches_a_selection_inside_an_operation() {
             "source_settings": {}
         }}),
     );
-    let mut into = super::walk::Collect::new(&ctx);
-    super::walk::Walk::walk(&feature, &mut into).unwrap();
+    let mut into = super::walk::Collect::default();
+    crate::design::walk::Walk::walk(&feature, &ctx, &mut into).unwrap();
     assert_eq!(into.selections.len(), 1);
     assert!(matches!(into.selections[0].at, Anchor::Current));
     assert!(matches!(
         into.selections[0].picks,
         super::walk::PicksView::Unread
     ));
-    drop(into);
     ctx.finish_session().unwrap();
 }
 

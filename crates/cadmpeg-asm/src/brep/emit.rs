@@ -32,7 +32,7 @@ use crate::nurbs::proc_surface::{
     EmbeddedVertexBlendBoundaryGeometry, LegacySweepLayout, LoftProfileData,
     ProceduralSurfaceCache, SweepLawOrFormula,
 };
-use crate::nurbs::reader::LEN_TO_MM;
+use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::sab::{Record, Token};
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::geometry::blends::{
@@ -106,6 +106,12 @@ where
     ]
 }
 
+fn nurbs_support_pcurve(
+    nurbs: PcurveNurbs,
+) -> cadmpeg_ir::geometry::procedural_curves::SupportPcurve {
+    cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs { nurbs })
+}
+
 fn append_source_id<T>(
     sources: &mut Vec<(i64, T)>,
     record_index: i64,
@@ -158,8 +164,8 @@ use super::dense::{
 };
 use super::geometry::{
     coedge_pcurve_ref, collect_carrier, double_at, pcurve_inline_tail_flags, pcurve_uv_offset,
-    record_reversed, reverse_curve_geometry, scale_point, straight_parameter_scale,
-    tolerant_coedge_extension, vertex_point_ref, ExtensionTail,
+    record_reversed, reverse_curve_geometry, straight_parameter_scale, tolerant_coedge_extension,
+    tolerant_coedge_parameter_start, vertex_point_ref, ExtensionTail,
 };
 use super::topology::{
     loop_chain_dense, region_chain_dense, ring_coedges_dense, shell_chain_dense, shell_faces_dense,
@@ -167,6 +173,9 @@ use super::topology::{
 };
 use super::{id, inherited_attribute_target, AsmBrep, Carriers, Reachable, WireShellTopology};
 use super::{FastMap, FastSet};
+use cadmpeg_core::graph::follow;
+use std::ops::ControlFlow;
+
 const EPS_EMIT_EMIT_EDGES_E9: f64 = 1.0e-9;
 /// Largest distance, relative to the knot magnitude and at least absolute,
 /// by which a tolerant-coedge interval end may fall outside the knot domain
@@ -958,136 +967,116 @@ fn emit_loft_path_curve(
     Some(LoftPathCurve { id, endpoints })
 }
 
+/// Emit the curves and support surfaces of one loft or net section. The two
+/// constructions key their profile members differently, so `member_keys` gives
+/// the curve key and the support key of one member of an entry.
+fn emit_loft_section(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    section: &cadmpeg_ir::ids::IdentityKey,
+    entries: Vec<EmbeddedLoftSectionEntry>,
+    member_keys: impl Fn(cadmpeg_ir::ids::IdentityKey, usize) -> [cadmpeg_ir::ids::IdentityKey; 2],
+) -> cadmpeg_ir::geometry::lofts::LoftSection {
+    let entries = entries
+        .into_iter()
+        .enumerate()
+        .map(|(entry_index, entry)| {
+            let entry_key = brep_key!(section.clone(), ":", entry_index);
+            let profile = entry
+                .profile
+                .into_iter()
+                .enumerate()
+                .map(|(member_index, member)| {
+                    let [curve_key, support_key] = member_keys(entry_key.clone(), member_index);
+                    let curve = brep_id!(format, CurveId, "procedural_surface", curve_key);
+                    let endpoints = member.data.endpoints();
+                    let form = emit_loft_member_form(
+                        out,
+                        member.data,
+                        brep_id!(format, SurfaceId, "procedural_surface", support_key),
+                    );
+                    out.curves.push(Curve {
+                        parameter_range: None,
+                        id: curve.clone(),
+                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(member.curve)),
+                        source_object: None,
+                    });
+                    cadmpeg_ir::geometry::lofts::LoftProfileMember {
+                        profile: LoftPathCurve {
+                            id: curve,
+                            endpoints,
+                        },
+                        form,
+                    }
+                })
+                .collect();
+            let path = emit_loft_path_curve(
+                out,
+                entry.path.layout,
+                brep_id!(
+                    format,
+                    CurveId,
+                    "procedural_surface",
+                    brep_key!(entry_key.clone(), ":path")
+                ),
+            );
+            let auxiliaries = entry
+                .path
+                .auxiliaries
+                .into_iter()
+                .enumerate()
+                .map(|(index, geometry)| {
+                    let id = brep_id!(
+                        format,
+                        CurveId,
+                        "procedural_surface",
+                        brep_key!(entry_key.clone(), ":auxiliary:", index)
+                    );
+                    out.curves.push(Curve {
+                        parameter_range: None,
+                        id: id.clone(),
+                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
+                        source_object: None,
+                    });
+                    id
+                })
+                .collect();
+            cadmpeg_ir::geometry::lofts::LoftSectionEntry {
+                parameter: entry.parameter,
+                profile,
+                path: cadmpeg_ir::geometry::lofts::LoftPath {
+                    path,
+                    auxiliaries,
+                    flag: entry.path.flag,
+                },
+            }
+        })
+        .collect();
+    cadmpeg_ir::geometry::lofts::LoftSection { entries }
+}
+
 fn emit_loft_surface(
     out: &mut AsmBrep,
     i: i64,
     embedded: EmbeddedLoft,
     format: IdFormat,
 ) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
-    let mut map_section =
-        |section_index: usize,
-         entries: Vec<EmbeddedLoftSectionEntry>|
-         -> Result<cadmpeg_ir::geometry::lofts::LoftSection, cadmpeg_core::CodecError> {
-            let entries =
-                entries
-                    .into_iter()
-                    .enumerate()
-                    .map(|(entry_index, entry)| {
-                        let profile = entry
-                            .profile
-                            .into_iter()
-                            .enumerate()
-                            .map(
-                                |(member_index, member)| -> Result<_, cadmpeg_core::CodecError> {
-                                    Ok({
-                                        let curve = brep_id!(
-                                            format,
-                                            CurveId,
-                                            "procedural_surface",
-                                            brep_key!(
-                                                i,
-                                                ":loft:",
-                                                section_index,
-                                                ":",
-                                                entry_index,
-                                                ":profile:",
-                                                member_index
-                                            )
-                                        );
-                                        let endpoints = member.data.endpoints();
-                                        let form = emit_loft_member_form(
-                                            out,
-                                            member.data,
-                                            brep_id!(
-                                                format,
-                                                SurfaceId,
-                                                "procedural_surface",
-                                                brep_key!(
-                                                    i,
-                                                    ":loft:",
-                                                    section_index,
-                                                    ":",
-                                                    entry_index,
-                                                    ":support:",
-                                                    member_index
-                                                )
-                                            ),
-                                        );
-                                        out.curves.push(Curve {
-                                            parameter_range: None,
-                                            id: curve.clone(),
-                                            geometry: CurveGeometry::Solved(
-                                                SolvedCurveGeometry::Nurbs(member.curve),
-                                            ),
-                                            source_object: None,
-                                        });
-                                        cadmpeg_ir::geometry::lofts::LoftProfileMember {
-                                            profile: LoftPathCurve {
-                                                id: curve,
-                                                endpoints,
-                                            },
-                                            form,
-                                        }
-                                    })
-                                },
-                            )
-                            .collect::<Result<Vec<_>, _>>()?;
-                        let path_curve = emit_loft_path_curve(
-                            out,
-                            entry.path.layout,
-                            brep_id!(
-                                format,
-                                CurveId,
-                                "procedural_surface",
-                                brep_key!(i, ":loft:", section_index, ":", entry_index, ":path")
-                            ),
-                        );
-                        let auxiliaries = entry.path.auxiliaries.into_iter().enumerate().map(
-                            |(auxiliary_index, geometry)| -> Result<_, cadmpeg_core::CodecError> {
-                                Ok({
-                                    let id = brep_id!(
-                                        format,
-                                        CurveId,
-                                        "procedural_surface",
-                                        brep_key!(
-                                            i,
-                                            ":loft:",
-                                            section_index,
-                                            ":",
-                                            entry_index,
-                                            ":auxiliary:",
-                                            auxiliary_index
-                                        )
-                                    );
-                                    out.curves.push(Curve {
-                                            parameter_range: None,
-                                            id: id.clone(),
-                                            geometry: CurveGeometry::Solved(
-                                                SolvedCurveGeometry::Nurbs(geometry)
-                                            ),
-                                            source_object: None,
-                                        });
-                                    id
-                                })
-                            },
-                        ).collect::<Result<Vec<_>, _>>()?;
-                        Ok::<_, cadmpeg_core::CodecError>(
-                            cadmpeg_ir::geometry::lofts::LoftSectionEntry {
-                                parameter: entry.parameter,
-                                profile,
-                                path: cadmpeg_ir::geometry::lofts::LoftPath {
-                                    path: path_curve,
-                                    auxiliaries,
-                                    flag: entry.path.flag,
-                                },
-                            },
-                        )
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-            Ok(cadmpeg_ir::geometry::lofts::LoftSection { entries })
-        };
+    let mut map_section = |section_index: usize, entries| {
+        emit_loft_section(
+            out,
+            format,
+            &brep_key!(i, ":loft:", section_index),
+            entries,
+            |entry, member_index| {
+                [
+                    brep_key!(entry.clone(), ":profile:", member_index),
+                    brep_key!(entry, ":support:", member_index),
+                ]
+            },
+        )
+    };
     let [first, second] = embedded.sections;
-    let sections = [map_section(0, first)?, map_section(1, second)?];
+    let sections = [map_section(0, first), map_section(1, second)];
     Ok(match embedded.layout {
         EmbeddedLoftLayout::Legacy {
             ranges,
@@ -1119,140 +1108,132 @@ fn emit_loft_surface(
     })
 }
 
+/// Emit the curves and support surfaces of one compound-loft scale under `stem`.
+fn emit_compound_loft_scale(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    stem: &cadmpeg_ir::ids::IdentityKey,
+    scale: EmbeddedCompoundLoftScale,
+) -> cadmpeg_ir::geometry::lofts::CompoundLoftScale {
+    let members = scale
+        .members
+        .into_iter()
+        .enumerate()
+        .map(|(member_index, member)| {
+            let curve = brep_id!(
+                format,
+                CurveId,
+                "procedural_surface",
+                brep_key!(stem.clone(), ":member:", member_index, ":curve")
+            );
+            out.curves.push(Curve {
+                parameter_range: None,
+                id: curve.clone(),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(member.curve)),
+                source_object: None,
+            });
+            let (type_code, data) = emit_classic_loft_data(
+                out,
+                member.data,
+                brep_id!(
+                    format,
+                    SurfaceId,
+                    "procedural_surface",
+                    brep_key!(stem.clone(), ":member:", member_index, ":surface")
+                ),
+            );
+            cadmpeg_ir::geometry::lofts::CompoundLoftScaleMember {
+                type_code,
+                curve,
+                data,
+            }
+        })
+        .collect();
+    let path = brep_id!(
+        format,
+        CurveId,
+        "procedural_surface",
+        brep_key!(stem.clone(), ":path")
+    );
+    out.curves.push(Curve {
+        parameter_range: None,
+        id: path.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(scale.path)),
+        source_object: None,
+    });
+    let auxiliaries = scale
+        .auxiliaries
+        .into_iter()
+        .enumerate()
+        .map(|(index, geometry)| {
+            let id = brep_id!(
+                format,
+                CurveId,
+                "procedural_surface",
+                brep_key!(stem.clone(), ":auxiliary:", index)
+            );
+            out.curves.push(Curve {
+                parameter_range: None,
+                id: id.clone(),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
+                source_object: None,
+            });
+            id
+        })
+        .collect();
+    cadmpeg_ir::geometry::lofts::CompoundLoftScale {
+        members,
+        path,
+        auxiliaries,
+        tail: scale.tail,
+    }
+}
+
+/// Emit a compound-loft direction. `key` names the curve of a curve direction.
+fn emit_compound_loft_direction(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    key: cadmpeg_ir::ids::IdentityKey,
+    direction: EmbeddedCompoundLoftDirection,
+) -> cadmpeg_ir::geometry::lofts::CompoundLoftDirection {
+    match direction {
+        EmbeddedCompoundLoftDirection::Vector(value) => {
+            cadmpeg_ir::geometry::lofts::CompoundLoftDirection::Vector { value }
+        }
+        EmbeddedCompoundLoftDirection::Curve { selector, curve } => {
+            let id = brep_id!(format, CurveId, "procedural_surface", key);
+            out.curves.push(Curve {
+                parameter_range: None,
+                id: id.clone(),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                source_object: None,
+            });
+            cadmpeg_ir::geometry::lofts::CompoundLoftDirection::Curve {
+                curve: id,
+                selector,
+            }
+        }
+    }
+}
+
 fn emit_compound_loft_surface(
     out: &mut AsmBrep,
     i: i64,
     embedded: EmbeddedCompoundLoft,
     format: IdFormat,
 ) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
-    let map_scale = |out: &mut AsmBrep,
-                     name: cadmpeg_ir::ids::IdentityKey,
-                     scale: EmbeddedCompoundLoftScale|
-     -> Result<
-        cadmpeg_ir::geometry::lofts::CompoundLoftScale,
-        cadmpeg_core::CodecError,
-    > {
-        let members = scale
-            .members
-            .into_iter()
-            .enumerate()
-            .map(
-                |(member_index, member)| -> Result<_, cadmpeg_core::CodecError> {
-                    Ok({
-                        let curve = {
-                            {
-                                Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                                    format,
-                                    CurveId,
-                                    "procedural_surface",
-                                    brep_key!(
-                                        i,
-                                        ":cloft:",
-                                        name.clone(),
-                                        ":member:",
-                                        member_index,
-                                        ":curve"
-                                    )
-                                ))
-                            }
-                        }?;
-                        out.curves.push(Curve {
-                            parameter_range: None,
-                            id: curve.clone(),
-                            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                                member.curve,
-                            )),
-                            source_object: None,
-                        });
-                        let (type_code, data) = emit_classic_loft_data(out, member.data, {
-                            {
-                                Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                                    format,
-                                    SurfaceId,
-                                    "procedural_surface",
-                                    brep_key!(
-                                        i,
-                                        ":cloft:",
-                                        name.clone(),
-                                        ":member:",
-                                        member_index,
-                                        ":surface"
-                                    )
-                                ))
-                            }
-                        }?);
-                        cadmpeg_ir::geometry::lofts::CompoundLoftScaleMember {
-                            type_code,
-                            curve,
-                            data,
-                        }
-                    })
-                },
-            )
-            .collect::<Result<Vec<_>, _>>()?;
-        let path = {
-            {
-                Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                    format,
-                    CurveId,
-                    "procedural_surface",
-                    brep_key!(i, ":cloft:", name.clone(), ":path")
-                ))
-            }
-        }?;
-        out.curves.push(Curve {
-            parameter_range: None,
-            id: path.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(scale.path)),
-            source_object: None,
-        });
-        let auxiliaries = scale
-            .auxiliaries
-            .into_iter()
-            .enumerate()
-            .map(|(index, geometry)| -> Result<_, cadmpeg_core::CodecError> {
-                Ok({
-                    let id = {
-                        {
-                            Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                                format,
-                                CurveId,
-                                "procedural_surface",
-                                brep_key!(i, ":cloft:", name.clone(), ":auxiliary:", index)
-                            ))
-                        }
-                    }?;
-                    out.curves.push(Curve {
-                        parameter_range: None,
-                        id: id.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-                        source_object: None,
-                    });
-                    id
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(cadmpeg_ir::geometry::lofts::CompoundLoftScale {
-            members,
-            path,
-            auxiliaries,
-            tail: scale.tail,
-        })
+    let map_scale = |out: &mut AsmBrep, name: cadmpeg_ir::ids::IdentityKey, scale| {
+        emit_compound_loft_scale(out, format, &brep_key!(i, ":cloft:", name), scale)
     };
     let mut scale_index = 0;
     let scales = (*embedded.scales).map(|scale| {
         let name = brep_key!("scale", scale_index);
         scale_index += 1;
-        scale
-            .map(|scale| map_scale(&mut *out, name, scale))
-            .transpose()
+        scale.map(|scale| map_scale(&mut *out, name, scale))
     });
-    let [first, second, third, fourth] = scales;
-    let scales = [first?, second?, third?, fourth?];
     let fifth_scale = embedded
         .fifth_scale
-        .map(|scale| map_scale(&mut *out, cadmpeg_ir::identity_key!("fifth"), *scale).map(Box::new))
-        .transpose()?;
+        .map(|scale| map_scale(&mut *out, cadmpeg_ir::identity_key!("fifth"), *scale));
     let tail = match embedded.tail {
         EmbeddedCompoundLoftTail::Six {
             flags,
@@ -1280,7 +1261,7 @@ fn emit_compound_loft_surface(
                     &mut *out,
                     cadmpeg_ir::identity_key!("tail6"),
                     *scale,
-                )?),
+                )),
                 selector,
                 direction,
                 parameter_range,
@@ -1297,18 +1278,19 @@ fn emit_compound_loft_surface(
             trailing_flags,
         } => cadmpeg_ir::geometry::lofts::CompoundLoftTail::Seven {
             first_flag,
-            first_scale: first_scale
-                .map(|scale| {
-                    map_scale(&mut *out, cadmpeg_ir::identity_key!("tail7:first"), *scale)
-                        .map(Box::new)
-                })
-                .transpose()?,
+            first_scale: first_scale.map(|scale| {
+                Box::new(map_scale(
+                    &mut *out,
+                    cadmpeg_ir::identity_key!("tail7:first"),
+                    *scale,
+                ))
+            }),
             second_flag,
             second_scale: Box::new(map_scale(
                 &mut *out,
                 cadmpeg_ir::identity_key!("tail7:second"),
                 *second_scale,
-            )?),
+            )),
             selector,
             direction,
             trailing_flags,
@@ -1318,29 +1300,12 @@ fn emit_compound_loft_surface(
             direction,
             trailing_flags,
         } => {
-            let direction = match direction {
-                EmbeddedCompoundLoftDirection::Vector(value) => {
-                    cadmpeg_ir::geometry::lofts::CompoundLoftDirection::Vector { value }
-                }
-                EmbeddedCompoundLoftDirection::Curve { selector, curve } => {
-                    let id = brep_id!(
-                        format,
-                        CurveId,
-                        "procedural_surface",
-                        brep_key!(i, ":cloft:tail0:direction")
-                    );
-                    out.curves.push(Curve {
-                        parameter_range: None,
-                        id: id.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                        source_object: None,
-                    });
-                    cadmpeg_ir::geometry::lofts::CompoundLoftDirection::Curve {
-                        curve: id,
-                        selector,
-                    }
-                }
-            };
+            let direction = emit_compound_loft_direction(
+                out,
+                format,
+                brep_key!(i, ":cloft:tail0:direction"),
+                direction,
+            );
             cadmpeg_ir::geometry::lofts::CompoundLoftTail::Zero {
                 flags,
                 direction,
@@ -1352,7 +1317,7 @@ fn emit_compound_loft_surface(
         cadmpeg_ir::geometry::surface_payloads::CompoundLoftSurfacePayload::try_new(
             cadmpeg_ir::geometry::lofts::CompoundLoftConstruction {
                 scales: cadmpeg_ir::geometry::lofts::CompoundLoftScales::try_from_slots(
-                    scales.into_iter().chain([fifth_scale.map(|scale| *scale)]),
+                    scales.into_iter().chain([fifth_scale]),
                 )
                 .map_err(cadmpeg_core::CodecError::malformed)?,
                 flags: embedded.flags,
@@ -1371,161 +1336,15 @@ fn emit_scaled_compound_loft_surface(
     format: IdFormat,
 ) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
     let embedded = *embedded;
-    let map_scale = |out: &mut AsmBrep,
-                     name: cadmpeg_ir::ids::IdentityKey,
-                     scale: EmbeddedCompoundLoftScale|
-     -> Result<
-        cadmpeg_ir::geometry::lofts::CompoundLoftScale,
-        cadmpeg_core::CodecError,
-    > {
-        let members = scale
-            .members
-            .into_iter()
-            .enumerate()
-            .map(
-                |(member_index, member)| -> Result<_, cadmpeg_core::CodecError> {
-                    Ok({
-                        let curve = {
-                            {
-                                Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                                    format,
-                                    CurveId,
-                                    "procedural_surface",
-                                    brep_key!(
-                                        i,
-                                        ":scaled_cloft:",
-                                        name.clone(),
-                                        ":member:",
-                                        member_index,
-                                        ":curve"
-                                    )
-                                ))
-                            }
-                        }?;
-                        out.curves.push(Curve {
-                            parameter_range: None,
-                            id: curve.clone(),
-                            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                                member.curve,
-                            )),
-                            source_object: None,
-                        });
-                        let (type_code, data) = emit_classic_loft_data(out, member.data, {
-                            {
-                                Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                                    format,
-                                    SurfaceId,
-                                    "procedural_surface",
-                                    brep_key!(
-                                        i,
-                                        ":scaled_cloft:",
-                                        name.clone(),
-                                        ":member:",
-                                        member_index,
-                                        ":surface"
-                                    )
-                                ))
-                            }
-                        }?);
-                        cadmpeg_ir::geometry::lofts::CompoundLoftScaleMember {
-                            type_code,
-                            curve,
-                            data,
-                        }
-                    })
-                },
-            )
-            .collect::<Result<Vec<_>, _>>()?;
-        let path = {
-            {
-                Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                    format,
-                    CurveId,
-                    "procedural_surface",
-                    brep_key!(i, ":scaled_cloft:", name.clone(), ":path")
-                ))
-            }
-        }?;
-        out.curves.push(Curve {
-            parameter_range: None,
-            id: path.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(scale.path)),
-            source_object: None,
-        });
-        let auxiliaries = scale
-            .auxiliaries
-            .into_iter()
-            .enumerate()
-            .map(|(index, geometry)| -> Result<_, cadmpeg_core::CodecError> {
-                Ok({
-                    let id = {
-                        {
-                            Ok::<_, cadmpeg_core::CodecError>(brep_id!(
-                                format,
-                                CurveId,
-                                "procedural_surface",
-                                brep_key!(i, ":scaled_cloft:", name.clone(), ":auxiliary:", index)
-                            ))
-                        }
-                    }?;
-                    out.curves.push(Curve {
-                        parameter_range: None,
-                        id: id.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-                        source_object: None,
-                    });
-                    id
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(cadmpeg_ir::geometry::lofts::CompoundLoftScale {
-            members,
-            path,
-            auxiliaries,
-            tail: scale.tail,
-        })
+    let map_scale = |out: &mut AsmBrep, name: cadmpeg_ir::ids::IdentityKey, scale| {
+        emit_compound_loft_scale(out, format, &brep_key!(i, ":scaled_cloft:", name), scale)
     };
     let mut scale_index = 0;
     let scales = (*embedded.scales).map(|scale| {
         let name = brep_key!("scale", scale_index);
         scale_index += 1;
-        scale
-            .map(|scale| map_scale(&mut *out, name, scale))
-            .transpose()
+        scale.map(|scale| map_scale(&mut *out, name, scale))
     });
-    let [first, second, third] = scales;
-    let scales = [first?, second?, third?];
-    let map_direction = |out: &mut AsmBrep,
-                         name: cadmpeg_ir::ids::IdentityKey,
-                         direction|
-     -> Result<
-        cadmpeg_ir::geometry::lofts::CompoundLoftDirection,
-        cadmpeg_core::CodecError,
-    > {
-        Ok(match direction {
-            EmbeddedCompoundLoftDirection::Vector(value) => {
-                cadmpeg_ir::geometry::lofts::CompoundLoftDirection::Vector { value }
-            }
-            EmbeddedCompoundLoftDirection::Curve { selector, curve } => {
-                let id = brep_id!(
-                    format,
-                    CurveId,
-                    "procedural_surface",
-                    brep_key!(i, ":scaled_cloft:", name)
-                );
-                out.curves.push(Curve {
-                    parameter_range: None,
-                    id: id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                    source_object: None,
-                });
-                cadmpeg_ir::geometry::lofts::CompoundLoftDirection::Curve {
-                    curve: id,
-                    selector,
-                }
-            }
-        })
-    };
     let branch = match embedded.branch {
         EmbeddedScaledCompoundLoftBranch::ExtendedVector {
             first_scale,
@@ -1533,17 +1352,18 @@ fn emit_scaled_compound_loft_surface(
             selector,
             direction,
         } => cadmpeg_ir::geometry::lofts::ScaledCompoundLoftBranch::ExtendedVector {
-            first_scale: first_scale
-                .map(|scale| {
-                    map_scale(&mut *out, cadmpeg_ir::identity_key!("branch:first"), *scale)
-                        .map(Box::new)
-                })
-                .transpose()?,
+            first_scale: first_scale.map(|scale| {
+                Box::new(map_scale(
+                    &mut *out,
+                    cadmpeg_ir::identity_key!("branch:first"),
+                    *scale,
+                ))
+            }),
             second_scale: Box::new(map_scale(
                 &mut *out,
                 cadmpeg_ir::identity_key!("branch:second"),
                 *second_scale,
-            )?),
+            )),
             selector,
             direction,
         },
@@ -1566,12 +1386,13 @@ fn emit_scaled_compound_loft_surface(
                 source_object: None,
             });
             cadmpeg_ir::geometry::lofts::ScaledCompoundLoftBranch::ExtendedCurve {
-                scale: scale
-                    .map(|scale| {
-                        map_scale(&mut *out, cadmpeg_ir::identity_key!("branch"), *scale)
-                            .map(Box::new)
-                    })
-                    .transpose()?,
+                scale: scale.map(|scale| {
+                    Box::new(map_scale(
+                        &mut *out,
+                        cadmpeg_ir::identity_key!("branch"),
+                        *scale,
+                    ))
+                }),
                 flag,
                 singularity,
                 curve: id,
@@ -1580,11 +1401,12 @@ fn emit_scaled_compound_loft_surface(
         EmbeddedScaledCompoundLoftBranch::Direct { flag, direction } => {
             cadmpeg_ir::geometry::lofts::ScaledCompoundLoftBranch::Direct {
                 flag,
-                direction: map_direction(
-                    &mut *out,
-                    cadmpeg_ir::identity_key!("branch:direction"),
+                direction: emit_compound_loft_direction(
+                    out,
+                    format,
+                    brep_key!(i, ":scaled_cloft:branch:direction"),
                     direction,
-                )?,
+                ),
             }
         }
     };
@@ -2065,135 +1887,22 @@ fn emit_net_surface(
     let prefix = brep_key!(i, ":net:law");
     let scope = LawExpressionScope::Surface(&prefix);
     let embedded = *embedded;
-    let mut map_section = |section_index: usize,
-                           entries: Vec<EmbeddedLoftSectionEntry>|
-     -> Result<
-        cadmpeg_ir::geometry::lofts::LoftSection,
-        cadmpeg_core::CodecError,
-    > {
-        let entries = entries
-            .into_iter()
-            .enumerate()
-            .map(|(entry_index, entry)| {
-                let profile = entry
-                    .profile
-                    .into_iter()
-                    .enumerate()
-                    .map(
-                        |(member_index, member)| -> Result<_, cadmpeg_core::CodecError> {
-                            Ok({
-                                let curve = brep_id!(
-                                    format,
-                                    CurveId,
-                                    "procedural_surface",
-                                    brep_key!(
-                                        i,
-                                        ":net:",
-                                        section_index,
-                                        ":",
-                                        entry_index,
-                                        ":member:",
-                                        member_index,
-                                        ":curve"
-                                    )
-                                );
-                                let endpoints = member.data.endpoints();
-                                let form = emit_loft_member_form(
-                                    out,
-                                    member.data,
-                                    brep_id!(
-                                        format,
-                                        SurfaceId,
-                                        "procedural_surface",
-                                        brep_key!(
-                                            i,
-                                            ":net:",
-                                            section_index,
-                                            ":",
-                                            entry_index,
-                                            ":member:",
-                                            member_index,
-                                            ":surface"
-                                        )
-                                    ),
-                                );
-                                out.curves.push(Curve {
-                                    parameter_range: None,
-                                    id: curve.clone(),
-                                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                                        member.curve,
-                                    )),
-                                    source_object: None,
-                                });
-                                cadmpeg_ir::geometry::lofts::LoftProfileMember {
-                                    profile: LoftPathCurve {
-                                        id: curve,
-                                        endpoints,
-                                    },
-                                    form,
-                                }
-                            })
-                        },
-                    )
-                    .collect::<Result<Vec<_>, _>>()?;
-                let path = emit_loft_path_curve(
-                    out,
-                    entry.path.layout,
-                    brep_id!(
-                        format,
-                        CurveId,
-                        "procedural_surface",
-                        brep_key!(i, ":net:", section_index, ":", entry_index, ":path")
-                    ),
-                );
-                let auxiliaries = entry
-                    .path
-                    .auxiliaries
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, geometry)| -> Result<_, cadmpeg_core::CodecError> {
-                        Ok({
-                            let id = brep_id!(
-                                format,
-                                CurveId,
-                                "procedural_surface",
-                                brep_key!(
-                                    i,
-                                    ":net:",
-                                    section_index,
-                                    ":",
-                                    entry_index,
-                                    ":auxiliary:",
-                                    index
-                                )
-                            );
-                            out.curves.push(Curve {
-                                parameter_range: None,
-                                id: id.clone(),
-                                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                                    geometry,
-                                )),
-                                source_object: None,
-                            });
-                            id
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::geometry::lofts::LoftSectionEntry {
-                    parameter: entry.parameter,
-                    profile,
-                    path: cadmpeg_ir::geometry::lofts::LoftPath {
-                        path,
-                        auxiliaries,
-                        flag: entry.path.flag,
-                    },
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(cadmpeg_ir::geometry::lofts::LoftSection { entries })
+    let mut map_section = |section_index: usize, entries| {
+        emit_loft_section(
+            out,
+            format,
+            &brep_key!(i, ":net:", section_index),
+            entries,
+            |entry, member_index| {
+                [
+                    brep_key!(entry.clone(), ":member:", member_index, ":curve"),
+                    brep_key!(entry, ":member:", member_index, ":surface"),
+                ]
+            },
+        )
     };
     let [first, second] = *embedded.sections;
-    let sections = Box::new([map_section(0, first)?, map_section(1, second)?]);
+    let sections = Box::new([map_section(0, first), map_section(1, second)]);
     let [first_formula, second_formula, third_formula, fourth_formula] = *embedded.formulas;
     let mut map_formula = |formula_index, formula| {
         map_law_formula(formula, |index, variable| {
@@ -3565,32 +3274,8 @@ fn emit_carrier_curve_dense(
                         )
                     }
                     ProceduralCurveConstruction::TwoSidedOffset(embedded) => {
-                        let [first, second] = embedded.surfaces;
-                        let mut emit_support = |side, geometry| -> Result<_, CarrierCurveError> {
-                            let Some(geometry) = geometry else {
-                                return Ok(None);
-                            };
-                            let id = brep_id!(
-                                format,
-                                SurfaceId,
-                                "procedural_curve",
-                                brep_key!(i, ":support", side)
-                            );
-                            out.surfaces.push(Surface {
-                                id: id.clone(),
-                                geometry,
-                                source_object: None,
-                            });
-                            Ok(Some(id))
-                        };
-                        let surfaces = [emit_support(0, first)?, emit_support(1, second)?];
-                        let pcurves = embedded.pcurves.map(|pcurve| {
-                            pcurve.map(|nurbs| {
-                                cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs {
-                                    nurbs,
-                                })
-                            })
-                        });
+                        let surfaces = emit_curve_supports(out, i, format, embedded.surfaces);
+                        let pcurves = embedded.pcurves.map(|pcurve| pcurve.map(nurbs_support_pcurve));
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::TwoSidedOffset(
                             TwoSidedOffsetCurveConstruction::try_new(
                                 cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
@@ -3606,35 +3291,8 @@ fn emit_carrier_curve_dense(
                         )
                     }
                     ProceduralCurveConstruction::Intersection(embedded, discontinuity_flag) => {
-                        let [first, second] = embedded.surfaces;
-                        let mut emit_support =
-                            |side,
-                             slot: crate::nurbs::proc_curve::SupportSlot|
-                             -> Result<_, CarrierCurveError> {
-                                let Some(geometry) = slot.into_surface() else {
-                                    return Ok(None);
-                                };
-                                let id = brep_id!(
-                                    format,
-                                    SurfaceId,
-                                    "procedural_curve",
-                                    brep_key!(i, ":support", side)
-                                );
-                                out.surfaces.push(Surface {
-                                    id: id.clone(),
-                                    geometry,
-                                    source_object: None,
-                                });
-                                Ok(Some(id))
-                            };
-                        let surfaces = [emit_support(0, first)?, emit_support(1, second)?];
-                        let pcurves = embedded.pcurves.map(|pcurve| {
-                            pcurve.map(|nurbs| {
-                                cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs {
-                                    nurbs,
-                                })
-                            })
-                        });
+                        let surfaces = emit_curve_supports(out, i, format, embedded.surfaces.map(crate::nurbs::proc_curve::SupportSlot::into_surface));
+                        let pcurves = embedded.pcurves.map(|pcurve| pcurve.map(nurbs_support_pcurve));
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
                             context: cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
                                 into_support_sides(surfaces, pcurves),
@@ -3649,30 +3307,12 @@ fn emit_carrier_curve_dense(
                     }
                     ProceduralCurveConstruction::ThreeSurface(embedded) => {
                         let [first, second, third] = embedded.surfaces;
-                        let mut emit_support = |side, geometry| -> Result<_, CarrierCurveError> {
-                            let id = brep_id!(
-                                format,
-                                SurfaceId,
-                                "procedural_curve",
-                                brep_key!(i, ":support", side)
-                            );
-                            out.surfaces.push(Surface {
-                                id: id.clone(),
-                                geometry,
-                                source_object: None,
-                            });
-                            Ok(id)
-                        };
                         let surface_ids = [
-                            emit_support(0, first)?,
-                            emit_support(1, second)?,
-                            emit_support(2, third)?,
+                            emit_curve_support_surface(out, i, format, 0, first),
+                            emit_curve_support_surface(out, i, format, 1, second),
+                            emit_curve_support_surface(out, i, format, 2, third),
                         ];
-                        let pcurves = embedded.pcurves.map(|nurbs| {
-                            cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs {
-                                nurbs,
-                            })
-                        });
+                        let pcurves = embedded.pcurves.map(nurbs_support_pcurve);
                         let [first_surface, second_surface, third_surface] = surface_ids;
                         let [first_pcurve, second_pcurve, third_pcurve] = pcurves;
                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::ThreeSurfaceIntersection(cadmpeg_ir::geometry::curve_payloads::ThreeSurfaceIntersectionCurvePayload::try_new(cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
@@ -3734,13 +3374,7 @@ fn emit_carrier_curve_dense(
                                 Ok(Some(id))
                             };
                         let support_ids = [emit_support(0, first)?, emit_support(1, second)?];
-                        let pcurves = context.pcurves.map(|pcurve| {
-                            pcurve.map(|nurbs| {
-                                cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs {
-                                    nurbs,
-                                })
-                            })
-                        });
+                        let pcurves = context.pcurves.map(|pcurve| pcurve.map(nurbs_support_pcurve));
                         let source = match embedded.source {
                         crate::nurbs::proc_curve::EmbeddedDeformableSource::Curve(geometry) => {
                             let curve = brep_id!(
@@ -3960,33 +3594,17 @@ fn emit_surface_curve_layout<F>(
             )
         }
     };
-    let [first, second] = embedded.surfaces;
-    let mut emit_support =
-        |side, slot: crate::nurbs::proc_curve::SupportSlot| -> Result<_, CarrierCurveError> {
-            let Some(geometry) = slot.into_surface() else {
-                return Ok(None);
-            };
-            let id = brep_id!(
-                format,
-                SurfaceId,
-                "procedural_curve",
-                brep_key!(i, ":support", side)
-            );
-            out.surfaces.push(Surface {
-                id: id.clone(),
-                geometry,
-                source_object: None,
-            });
-            Ok(Some(id))
-        };
-    let surfaces = [emit_support(0, first)?, emit_support(1, second)?];
-    let pcurves = embedded.pcurves.map(|pcurve| {
-        pcurve.map(|nurbs| {
-            cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs {
-                nurbs,
-            })
-        })
-    });
+    let surfaces = emit_curve_supports(
+        out,
+        i,
+        format,
+        embedded
+            .surfaces
+            .map(crate::nurbs::proc_curve::SupportSlot::into_surface),
+    );
+    let pcurves = embedded
+        .pcurves
+        .map(|pcurve| pcurve.map(nurbs_support_pcurve));
     let context = cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
         into_support_sides(surfaces, pcurves),
         embedded.parameter_range,
@@ -4032,29 +3650,10 @@ fn emit_silhouette_curve(
     embedded: EmbeddedSilhouette,
     format: IdFormat,
 ) -> Result<cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition, CarrierCurveError> {
-    let [first, second] = embedded.surfaces;
-    let mut emit_support = |side, geometry| -> Result<_, CarrierCurveError> {
-        let id = brep_id!(
-            format,
-            SurfaceId,
-            "procedural_curve",
-            brep_key!(i, ":support", side)
-        );
-        out.surfaces.push(Surface {
-            id: id.clone(),
-            geometry,
-            source_object: None,
-        });
-        Ok(Some(id))
-    };
-    let support_ids = [emit_support(0, first)?, emit_support(1, second)?];
-    let pcurves = embedded.pcurves.map(|pcurve| {
-        Some(
-            cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs {
-                nurbs: pcurve,
-            }),
-        )
-    });
+    let support_ids = emit_curve_supports(out, i, format, embedded.surfaces.map(Some));
+    let pcurves = embedded
+        .pcurves
+        .map(|pcurve| Some(nurbs_support_pcurve(pcurve)));
     let cast_surface = brep_id!(
         format,
         SurfaceId,
@@ -4103,33 +3702,17 @@ fn emit_surface_offset_curve(
             (context, false, base_endpoints, Some(form))
         }
     };
-    let [first, second] = context.surfaces;
-    let mut emit_support =
-        |side, slot: crate::nurbs::proc_curve::SupportSlot| -> Result<_, CarrierCurveError> {
-            let Some(geometry) = slot.into_surface() else {
-                return Ok(None);
-            };
-            let id = brep_id!(
-                format,
-                SurfaceId,
-                "procedural_curve",
-                brep_key!(i, ":support", side)
-            );
-            out.surfaces.push(Surface {
-                id: id.clone(),
-                geometry,
-                source_object: None,
-            });
-            Ok(Some(id))
-        };
-    let support_ids = [emit_support(0, first)?, emit_support(1, second)?];
-    let pcurves = context.pcurves.map(|pcurve| {
-        pcurve.map(|nurbs| {
-            cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs {
-                nurbs,
-            })
-        })
-    });
+    let support_ids = emit_curve_supports(
+        out,
+        i,
+        format,
+        context
+            .surfaces
+            .map(crate::nurbs::proc_curve::SupportSlot::into_surface),
+    );
+    let pcurves = context
+        .pcurves
+        .map(|pcurve| pcurve.map(nurbs_support_pcurve));
     let base = brep_id!(format, CurveId, "procedural_curve", brep_key!(i, ":base"));
     out.curves.push(Curve {
         parameter_range: None,
@@ -4157,7 +3740,7 @@ fn emit_surface_offset_curve(
     )
 }
 
-fn emit_spring_surface(
+fn emit_curve_support_surface(
     out: &mut AsmBrep,
     i: i64,
     format: IdFormat,
@@ -4178,6 +3761,20 @@ fn emit_spring_surface(
     id
 }
 
+/// Emit the support surfaces of a two-sided intcurve context.
+fn emit_curve_supports(
+    out: &mut AsmBrep,
+    i: i64,
+    format: IdFormat,
+    surfaces: [Option<SurfaceGeometry>; 2],
+) -> [Option<SurfaceId>; 2] {
+    let [first, second] = surfaces;
+    [
+        first.map(|geometry| emit_curve_support_surface(out, i, format, 0, geometry)),
+        second.map(|geometry| emit_curve_support_surface(out, i, format, 1, geometry)),
+    ]
+}
+
 fn emit_spring_support(
     out: &mut AsmBrep,
     i: i64,
@@ -4187,9 +3784,9 @@ fn emit_spring_support(
 ) -> cadmpeg_ir::geometry::surface_curves::SpringSupport {
     match support {
         EmbeddedSpringSupport::Surface(geometry) => {
-            cadmpeg_ir::geometry::surface_curves::SpringSupport::Surface(emit_spring_surface(
-                out, i, format, side, geometry,
-            ))
+            cadmpeg_ir::geometry::surface_curves::SpringSupport::Surface(
+                emit_curve_support_surface(out, i, format, side, geometry),
+            )
         }
         EmbeddedSpringSupport::Ranges(ranges) => {
             cadmpeg_ir::geometry::surface_curves::SpringSupport::Ranges(ranges)
@@ -4249,13 +3846,15 @@ fn emit_spring_curve(
                     cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
                         [
                             cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                surface: first_surface
-                                    .map(|surface| emit_spring_surface(out, i, format, 0, surface)),
+                                surface: first_surface.map(|surface| {
+                                    emit_curve_support_surface(out, i, format, 0, surface)
+                                }),
                                 pcurve: first_pcurve.map(emit_pcurve).map(Into::into),
                             },
                             cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                surface: second_surface
-                                    .map(|surface| emit_spring_surface(out, i, format, 1, surface)),
+                                surface: second_surface.map(|surface| {
+                                    emit_curve_support_surface(out, i, format, 1, surface)
+                                }),
                                 pcurve: second_pcurve.map(emit_pcurve).map(Into::into),
                             },
                         ],
@@ -4283,29 +3882,10 @@ fn emit_projection_curve(
     embedded: EmbeddedProjection,
     format: IdFormat,
 ) -> Result<cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition, CarrierCurveError> {
-    let [first, second] = embedded.surfaces;
-    let mut emit_support = |side, geometry| -> Result<_, CarrierCurveError> {
-        let id = brep_id!(
-            format,
-            SurfaceId,
-            "procedural_curve",
-            brep_key!(i, ":support", side)
-        );
-        out.surfaces.push(Surface {
-            id: id.clone(),
-            geometry,
-            source_object: None,
-        });
-        Ok(Some(id))
-    };
-    let surfaces = [emit_support(0, first)?, emit_support(1, second)?];
-    let pcurves = embedded.pcurves.map(|pcurve| {
-        Some(
-            cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs {
-                nurbs: pcurve,
-            }),
-        )
-    });
+    let surfaces = emit_curve_supports(out, i, format, embedded.surfaces.map(Some));
+    let pcurves = embedded
+        .pcurves
+        .map(|pcurve| Some(nurbs_support_pcurve(pcurve)));
     let source = brep_id!(format, CurveId, "procedural_curve", brep_key!(i, ":source"));
     out.curves.push(Curve {
         parameter_range: None,
@@ -4359,33 +3939,17 @@ fn emit_law_curve(
             )
         }
     };
-    let [first, second] = embedded.surfaces;
-    let mut emit_support =
-        |side, slot: crate::nurbs::proc_curve::SupportSlot| -> Result<_, CarrierCurveError> {
-            let Some(geometry) = slot.into_surface() else {
-                return Ok(None);
-            };
-            let id = brep_id!(
-                format,
-                SurfaceId,
-                "procedural_curve",
-                brep_key!(i, ":support", side)
-            );
-            out.surfaces.push(Surface {
-                id: id.clone(),
-                geometry,
-                source_object: None,
-            });
-            Ok(Some(id))
-        };
-    let surfaces = [emit_support(0, first)?, emit_support(1, second)?];
-    let pcurves = embedded.pcurves.map(|pcurve| {
-        pcurve.map(|nurbs| {
-            cadmpeg_ir::geometry::procedural_curves::SupportPcurve::from(PcurveGeometry::Nurbs {
-                nurbs,
-            })
-        })
-    });
+    let surfaces = emit_curve_supports(
+        out,
+        i,
+        format,
+        embedded
+            .surfaces
+            .map(crate::nurbs::proc_curve::SupportSlot::into_surface),
+    );
+    let pcurves = embedded
+        .pcurves
+        .map(|pcurve| pcurve.map(nurbs_support_pcurve));
     let mut map_formula =
         |path: cadmpeg_ir::ids::IdentityKey,
          formula: EmbeddedLawFormula|
@@ -4621,7 +4185,7 @@ pub(super) fn emit_points_dense(
         out.mark(super::units::Pass::Points, r.index);
         let c = collect_carrier(r);
         if let Some(p) = c.first_position() {
-            let position = cadmpeg_ir::units::FinitePoint3::new(scale_point(p))
+            let position = cadmpeg_ir::units::FinitePoint3::new(millimetres(p))
                 .ok_or(Point::NON_FINITE_POSITION)
                 .map_err(cadmpeg_core::CodecError::malformed)?;
             out.points.push(Point::new(
@@ -5001,11 +4565,7 @@ pub(super) fn emit_coedges_dense(
             .ref_at(pos, r, 5)
             .filter(|&p| reach.has_index(view, p, R_COEDGE));
         let tolerant = if kind == RecordKind::TCoedge {
-            let parameter_start = if matches!(view.chunk(pos, r, 9), Some(Token::Long(_))) {
-                11
-            } else {
-                10
-            };
+            let parameter_start = tolerant_coedge_parameter_start(r);
             match (
                 view.chunk(pos, r, parameter_start),
                 view.chunk(pos, r, parameter_start + 1),
@@ -5239,10 +4799,7 @@ pub(super) fn emit_faces_dense(
             view.kinds[sp] == RecordKind::Spline && record_reversed(records[sp].as_ref())
         }) ^ surf_pos.is_some_and(|sp| reach.has(sp, R_INWARD_NORMAL));
         if carrier_flipped {
-            sense = match sense {
-                Sense::Forward => Sense::Reversed,
-                Sense::Reversed => Sense::Forward,
-            };
+            sense = sense.reversed();
         }
         let record_index = u32::try_from(r.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM native record index exceeds the u32 range")
@@ -5724,7 +5281,7 @@ pub(super) fn emit_attributes_dense(
         return Ok(());
     }
 
-    let mut chains = super::AttributeChains::default();
+    let mut inherited = FastMap::default();
     for &pos in &view.attribs {
         let canon = view.canon_pos(pos);
         if reach.has(canon, R_EMITTED_ATTR) {
@@ -5735,16 +5292,25 @@ pub(super) fn emit_attributes_dense(
         let Some(owner) = attribute_owner(record) else {
             continue;
         };
-        let target = chains.resolve(owner, |owner| {
-            let pos = view.pos_of(owner).ok_or(None)?;
+        let target = follow(owner, &mut inherited, |owner| {
+            let Some(pos) = view.pos_of(owner) else {
+                return ControlFlow::Break(None);
+            };
             if let Some(kind) = host_kinds[pos] {
-                return build_attr_target(kind, pos, owner, region_body_pos, view, id_cache)
-                    .ok_or(None);
+                return ControlFlow::Break(build_attr_target(
+                    kind,
+                    pos,
+                    owner,
+                    region_body_pos,
+                    view,
+                    id_cache,
+                ));
             }
             if view.flags[pos] & FLAG_ENDS_WITH_ATTRIB == 0 {
-                return Err(None);
+                return ControlFlow::Break(None);
             }
-            Err(attribute_owner(records[pos].as_ref()))
+            attribute_owner(records[pos].as_ref())
+                .map_or(ControlFlow::Break(None), ControlFlow::Continue)
         });
         if let Some(target) = target {
             reach.insert(canon, R_EMITTED_ATTR);
@@ -5852,17 +5418,17 @@ pub fn emit_attributes(
         }
     }
 
-    let mut chains = super::AttributeChains::default();
+    let mut inherited = FastMap::default();
     for record in records.iter().map(AsRef::as_ref) {
         out.mark(super::units::Pass::InheritedAttributes, record.index);
         let index = i64::try_from(record.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
-        if !record.name.ends_with("-attrib") || emitted_attributes.contains(&index) {
+        if !record.is_attribute() || emitted_attributes.contains(&index) {
             continue;
         }
         if let Some(target) = attribute_owner(record).and_then(|owner| {
-            inherited_attribute_target(owner, by_index, &attribute_targets, &mut chains)
+            inherited_attribute_target(owner, by_index, &attribute_targets, &mut inherited)
         }) {
             emitted_attributes.insert(index);
             out.attributes
@@ -5921,8 +5487,7 @@ pub(super) fn emit_passthrough_unknowns_dense(
                 && edge_tolerance(r).is_some_and(|value| {
                     cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM).is_none()
                 }))
-            || (view.flags[pos] & FLAG_EMPTY_HEAD) != 0
-            || (view.kinds[pos] == RecordKind::Face && view.ref_at(pos, r, 5).is_none());
+            || (view.flags[pos] & FLAG_EMPTY_HEAD) != 0;
         if keep {
             retain_record_dense(ctx, out, r, canon, reach, bytes, format)?;
         }
@@ -5956,17 +5521,14 @@ pub(super) fn count_other_records_dense(
     }
 }
 
+/// Reachability bits with each curve marked by the senses its edges use.
 #[cfg(test)]
-pub(super) fn emit_carrier_records(
-    out: &mut AsmBrep,
-    records: &[impl AsRef<Record>],
-    carriers: &mut Carriers,
+fn curve_sense_reach_bits(
+    view: &RecordTableView,
     reach: &Reachable,
     senses: CurveSenseRefs<'_>,
-    format: IdFormat,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let view = RecordTableView::new(None, records)?;
-    let mut reach_bits = ReachableBits::from_reachable(&view, reach);
+) -> ReachableBits {
+    let mut reach_bits = ReachableBits::from_reachable(view, reach);
     for &c in senses.reversed_curve_refs {
         if let Some(p) = view.pos_of(c) {
             reach_bits.insert(p, R_CURVE_REVERSED_USE);
@@ -5977,6 +5539,20 @@ pub(super) fn emit_carrier_records(
             reach_bits.insert(p, R_CURVE_FORWARD_USE);
         }
     }
+    reach_bits
+}
+
+#[cfg(test)]
+pub(super) fn emit_carrier_records(
+    out: &mut AsmBrep,
+    records: &[impl AsRef<Record>],
+    carriers: &mut Carriers,
+    reach: &Reachable,
+    senses: CurveSenseRefs<'_>,
+    format: IdFormat,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let view = RecordTableView::new(None, records)?;
+    let mut reach_bits = curve_sense_reach_bits(&view, reach, senses);
     let mut id_cache = IdCache::new(format, &view);
     let _carrier_out_idx = emit_carrier_records_dense(
         out,
@@ -6014,17 +5590,7 @@ pub(super) fn emit_edges(
     format: IdFormat,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let view = RecordTableView::new(None, records)?;
-    let mut reach_bits = ReachableBits::from_reachable(&view, reach);
-    for &c in senses.reversed_curve_refs {
-        if let Some(p) = view.pos_of(c) {
-            reach_bits.insert(p, R_CURVE_REVERSED_USE);
-        }
-    }
-    for &c in senses.forward_curve_refs {
-        if let Some(p) = view.pos_of(c) {
-            reach_bits.insert(p, R_CURVE_FORWARD_USE);
-        }
-    }
+    let mut reach_bits = curve_sense_reach_bits(&view, reach, senses);
     let mut id_cache = IdCache::new(format, &view);
     emit_edges_dense(out, records, &view, &mut reach_bits, &mut id_cache, format)
 }

@@ -80,30 +80,79 @@ fn validation_accepts_bodies_that_share_a_guid_record() {
 }
 
 #[test]
-fn mesh_leftovers_are_listed_in_ascending_order() {
-    let lists = |entries: &[u32], guids: &[u32]| {
-        super::super::no_mesh_leftovers(
-            STREAM,
-            [
-                ("entry names", entries.to_vec()),
-                ("GUIDs", guids.to_vec()),
-                ("bodies", Vec::new()),
-                ("textures", Vec::new()),
-                ("wrappers", Vec::new()),
-                ("scopes", Vec::new()),
-            ],
+fn validation_accepts_a_placed_scene_node() {
+    let mut graph = synthetic_mesh_graph(false);
+    let mut transform = [0.0; 16];
+    for diagonal in 0..4 {
+        transform[diagonal * 5] = 1.0;
+    }
+    super::losses::replace_frame(&mut graph, SCENE_NODE_TYPE_GUID, 107, |_| {
+        placed_mesh_scene_node_record(
+            266,
+            107,
+            105,
+            106,
+            transform,
+            [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
         )
+    });
+    assert!(invalid_mesh_features(&graph, None).is_empty());
+}
+
+#[test]
+fn validation_accepts_a_collection_with_an_unjoined_body() {
+    let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
+    let second = typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test")
+        .unwrap()
+        .into_iter()
+        .find(|frame| frame.entity_id == 117)
+        .unwrap()
+        .start;
+    // The second body names a wrapper that no record is.
+    put_reference(&mut graph.bytes, second + mesh_body::WRAPPER_REFERENCE, 140);
+    let feature = super::collection::parse_mesh_graph(&graph)
+        .features
+        .remove(0);
+    assert_eq!(feature.unjoined_bodies().len(), 1);
+    assert!(invalid_mesh_features(&graph, None).is_empty());
+}
+
+#[test]
+fn mesh_leftovers_are_listed_in_ascending_order() {
+    use super::super::MeshLeftovers;
+    let messages = |leftovers: MeshLeftovers| {
+        leftovers
+            .losses()
+            .into_iter()
+            .map(|note| {
+                assert_eq!(note.code.local_code(), "mesh.record-unjoined");
+                note.message
+            })
+            .collect::<Vec<_>>()
     };
-    assert!(lists(&[], &[]).is_ok());
-    let expected = "F3D Design mesh graph leftovers in Design/BulkStream.dat: entry names [7, 212, 357], GUIDs [211, 356], bodies [], textures [], wrappers [], scopes []";
-    for (entries, guids) in [
-        ([357, 7, 212], [356, 211]),
-        ([212, 357, 7], [211, 356]),
-        ([7, 212, 357], [356, 211]),
-    ] {
-        let Err(CodecError::Malformed(message)) = lists(&entries, &guids) else {
-            panic!("a graph with leftovers is refused")
-        };
-        assert_eq!(message, expected);
+    assert!(messages(MeshLeftovers::default()).is_empty());
+    let expected = [
+        "mesh body 7 is in no joined mesh collection, so the design states no mesh for it",
+        "mesh body 212 is in no joined mesh collection, so the design states no mesh for it",
+        "mesh body 357 is in no joined mesh collection, so the design states no mesh for it",
+        "mesh entry-name records [8, 213, 358] belong to no joined mesh body and to no mesh state of their own",
+        "mesh GUID records [9, 214, 359] belong to no joined mesh body and to no mesh state of their own",
+        "mesh texture tables [10, 215, 360] belong to no joined mesh collection",
+        "mesh wrappers [11, 216, 361] name no mesh body that names them back",
+        "mesh feature scopes [12, 217, 362] list a mesh body that does not name them back",
+    ];
+    for order in [[357, 7, 212], [212, 357, 7], [7, 212, 357]] {
+        let records = |kind: u32| order.map(|record| record + kind).to_vec();
+        assert_eq!(
+            messages(MeshLeftovers {
+                bodies: records(0),
+                entry_names: records(1),
+                guids: records(2),
+                texture_tables: records(3),
+                wrappers: records(4),
+                scopes: records(5),
+            }),
+            expected
+        );
     }
 }

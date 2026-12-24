@@ -20,6 +20,7 @@ use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::Point;
 use sha2::{Digest, Sha256};
 
+use super::write_and_decode;
 use crate::layout::file_header;
 use crate::{RhinoArchiveVersion, RhinoCodec};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -317,17 +318,7 @@ fn free_plane_and_rational_nurbs_surface_round_trip() {
         RhinoArchiveVersion::V7,
         RhinoArchiveVersion::V8,
     ] {
-        let mut bytes = Vec::new();
-        RhinoCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .and_then(|plan| plan.write_to(&mut bytes))
-            .expect("required invariant");
-        let decoded = RhinoCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("required invariant");
+        let (_, decoded) = write_and_decode(&ir, version);
         let actual = decoded
             .ir()
             .geometry
@@ -369,17 +360,7 @@ fn standalone_mesh_round_trips_across_archive_versions() {
         RhinoArchiveVersion::V7,
         RhinoArchiveVersion::V8,
     ] {
-        let mut bytes = Vec::new();
-        RhinoCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .and_then(|plan| plan.write_to(&mut bytes))
-            .expect("required invariant");
-        let decoded = RhinoCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("required invariant");
+        let (_, decoded) = write_and_decode(&ir, version);
         assert!(
             decoded
                 .report()
@@ -424,14 +405,16 @@ fn standalone_mesh_round_trips_across_archive_versions() {
     );
 }
 
-#[test]
-fn admitted_mesh_values_outside_rhino_float_range_are_a_writer_limit() {
+/// The mesh check refuses a triangle whose first vertex is at `x` on the x
+/// axis as not implemented.
+#[track_caller]
+fn assert_mesh_x_is_a_writer_limit(x: f64) {
     let mesh = Tessellation::new(
         cadmpeg_ir::tessellation::TessellationId::mint("cadir:model:tessellation#wide-coordinates")
             .expect("valid identity"),
         cadmpeg_ir::tessellation::TessellationMesh::List {
             vertices: vec![
-                Point3::new(f64::MAX, 0.0, 0.0),
+                Point3::new(x, 0.0, 0.0),
                 Point3::new(0.0, 1.0, 0.0),
                 Point3::new(0.0, 0.0, 1.0),
             ],
@@ -445,6 +428,11 @@ fn admitted_mesh_values_outside_rhino_float_range_are_a_writer_limit() {
         .err()
         .expect("Rhino mesh coordinates use finite 32-bit floats");
     assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
+}
+
+#[test]
+fn admitted_mesh_values_outside_rhino_float_range_are_a_writer_limit() {
+    assert_mesh_x_is_a_writer_limit(f64::MAX);
 }
 
 #[test]
@@ -621,8 +609,8 @@ fn mesh_channel_bytes_cannot_impersonate_nested_chunk_framing() {
     );
 }
 
-#[test]
-fn free_vertex_body_preserves_point_cloud_grouping() {
+/// A hidden body with a name and a color that holds two points and no more.
+fn point_cloud_body(kind: cadmpeg_ir::topology::BodyKind) -> CadIr {
     let mut ir = CadIr::empty();
     let body_id: cadmpeg_ir::ids::BodyId =
         "cadir:model:body#cloud".try_into().expect("valid identity");
@@ -642,7 +630,7 @@ fn free_vertex_body_preserves_point_cloud_grouping() {
     ];
     ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
         id: body_id.clone(),
-        kind: cadmpeg_ir::topology::BodyKind::General,
+        kind,
         transform: None,
         name: Some("survey points".into()),
         color: Some(
@@ -684,30 +672,84 @@ fn free_vertex_body_preserves_point_cloud_grouping() {
             None,
         ));
     }
-    let mut bytes = Vec::new();
-    RhinoCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                RhinoArchiveVersion::V8.descriptor().id.as_str(),
-            )),
-        )
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .expect("required invariant");
-    let decoded = RhinoCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("required invariant");
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert_eq!(decoded.ir().geometry.vertices.len(), 2);
-    assert_eq!(decoded.ir().geometry.points.len(), 2);
+    ir
+}
+
+#[test]
+fn a_body_of_points_is_written_as_one_point_cloud() {
+    for kind in [
+        cadmpeg_ir::topology::BodyKind::General,
+        cadmpeg_ir::topology::BodyKind::Wire,
+    ] {
+        let ir = point_cloud_body(kind);
+        let (decoded, losses) = super::written(&ir);
+        assert!(losses.is_empty(), "{kind:?}: {losses:?}");
+        let [body] = decoded.geometry.bodies.as_slice() else {
+            panic!("{kind:?}: one body is written");
+        };
+        assert_eq!(body.kind, cadmpeg_ir::topology::BodyKind::Wire);
+        assert_eq!(body.name.as_deref(), Some("survey points"));
+        assert_eq!(body.color, ir.geometry.bodies[0].color);
+        assert_eq!(body.visible, Some(false));
+        assert_eq!(decoded.geometry.vertices.len(), 2);
+        assert_eq!(decoded.geometry.points.len(), 2);
+    }
+}
+
+#[test]
+fn a_point_with_an_appearance_of_its_own_is_written_as_its_own_object() {
+    let mut ir = point_cloud_body(cadmpeg_ir::topology::BodyKind::Wire);
+    let red = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0).expect("valid color");
+    let appearance = cadmpeg_ir::ids::AppearanceId::mint("cadir:model:appearance#red")
+        .expect("identity grammar");
+    ir.model
+        .appearances
+        .push(cadmpeg_ir::appearance::Appearance {
+            id: appearance.clone(),
+            name: Some("Red".to_owned()),
+            asset_guid: None,
+            library_id: None,
+            visual_guid: None,
+            physical_token: None,
+            schema: None,
+            category: None,
+            base_color: Some(red),
+            properties: std::collections::BTreeMap::new(),
+            textures: Vec::new(),
+        });
+    ir.model
+        .appearance_bindings
+        .push(cadmpeg_ir::appearance::AppearanceBinding {
+            id: cadmpeg_ir::ids::AppearanceBindingId::mint("cadir:model:appearance-binding#point")
+                .expect("identity grammar"),
+            target: cadmpeg_ir::references::InstanceTarget {
+                entity: cadmpeg_ir::appearance::AppearanceTarget::Point(
+                    ir.geometry.points[0].id.clone(),
+                ),
+                path: None,
+                state: None,
+            },
+            appearance,
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: std::collections::BTreeMap::new(),
+            native_ref: None,
+        });
+    let (decoded, losses) = super::written(&ir);
+    let colors = decoded
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.color)
+        .collect::<Vec<_>>();
+    let of_the_default_layer =
+        cadmpeg_ir::topology::Color::new(0.0, 0.0, 0.0, 1.0).expect("valid color");
     assert_eq!(
-        decoded.ir().geometry.bodies[0].name.as_deref(),
-        Some("survey points")
+        colors,
+        [Some(red), Some(of_the_default_layer)],
+        "{losses:?}"
     );
-    assert_eq!(
-        decoded.ir().geometry.bodies[0].color,
-        ir.geometry.bodies[0].color
-    );
-    assert_eq!(decoded.ir().geometry.bodies[0].visible, Some(false));
 }
 
 #[test]
@@ -758,26 +800,7 @@ fn supported_decoded_geometry_can_be_edited_and_rewritten() {
 
 #[test]
 fn unsupported_retained_native_records_are_omitted_and_named() {
-    let mut source = CadIr::empty();
-    source.geometry.points.push(Point::new(
-        PointId::mint("cadir:model:point#retained").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
-            .expect("a finite position is a point"),
-        None,
-    ));
-    let mut bytes = Vec::new();
-    RhinoCodec
-        .plan(
-            EncodeInput::new(&source, None).with_target(TargetRequest::Explicit(
-                RhinoArchiveVersion::V8.descriptor().id.as_str(),
-            )),
-        )
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .expect("required invariant");
-    let decoded = RhinoCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("required invariant");
-    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
+    let mut decoded = super::decoded_point("cadir:model:point#retained");
     decoded
         .ir_mut()
         .native
@@ -794,39 +817,18 @@ fn unsupported_retained_native_records_are_omitted_and_named() {
             .expect("valid native identity"),
         );
 
-    let (rewritten, losses) = super::written(decoded.ir());
-    assert_eq!(rewritten.geometry.points.len(), 1);
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.starts_with("export/native.records-omitted")
-                && loss.contains("rhino:presentation:material#unsupported")),
-        "{losses:?}"
-    );
+    super::assert_record_omitted(&decoded, "rhino:presentation:material#unsupported");
 }
 
 #[test]
 fn noncanonical_nurbs_periodicity_is_written_as_the_stored_knots_state() {
-    let mut ir = CadIr::empty();
-    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        parameter_range: None,
-        id: cadmpeg_ir::ids::CurveId::mint("cadir:model:curve#periodic").expect("identity grammar"),
-        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-            cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-                2,
-                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                vec![
-                    Point3::new(0.0, 0.0, 0.0),
-                    Point3::new(1.0, 1.0, 0.0),
-                    Point3::new(2.0, 0.0, 0.0),
-                ],
-                None,
-                true,
-            )
-            .expect("valid periodic fixture"),
-        )),
-        source_object: None,
-    });
+    let ir = super::single_quadratic_curve(
+        "cadir:model:curve#periodic",
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        true,
+        "valid periodic fixture",
+    );
+
     let (decoded, losses) = super::written(&ir);
     assert_eq!(decoded.geometry.curves.len(), 1);
     let cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(written)) =
@@ -846,48 +848,12 @@ fn noncanonical_nurbs_periodicity_is_written_as_the_stored_knots_state() {
 
 #[test]
 fn mesh_coordinate_above_f32_max_refuses_round_down() {
-    let mesh = Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint("cadir:model:tessellation#wide-coordinates")
-            .expect("valid identity"),
-        cadmpeg_ir::tessellation::TessellationMesh::List {
-            vertices: vec![
-                Point3::new(f64::from(f32::MAX).next_up(), 0.0, 0.0),
-                Point3::new(0.0, 1.0, 0.0),
-                Point3::new(0.0, 0.0, 1.0),
-            ],
-            triangles: vec![[0, 1, 2]],
-        },
-        Vec::new(),
-    )
-    .expect("finite coordinates are admitted by the IR");
-
-    let error = super::super::check_mesh(&mesh)
-        .err()
-        .expect("Rhino mesh coordinates use finite 32-bit floats");
-    assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
+    assert_mesh_x_is_a_writer_limit(f64::from(f32::MAX).next_up());
 }
 
 #[test]
 fn mesh_coordinate_below_negative_f32_max_refuses_round_up() {
-    let mesh = Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint("cadir:model:tessellation#wide-coordinates")
-            .expect("valid identity"),
-        cadmpeg_ir::tessellation::TessellationMesh::List {
-            vertices: vec![
-                Point3::new((-f64::from(f32::MAX)).next_down(), 0.0, 0.0),
-                Point3::new(0.0, 1.0, 0.0),
-                Point3::new(0.0, 0.0, 1.0),
-            ],
-            triangles: vec![[0, 1, 2]],
-        },
-        Vec::new(),
-    )
-    .expect("finite coordinates are admitted by the IR");
-
-    let error = super::super::check_mesh(&mesh)
-        .err()
-        .expect("Rhino mesh coordinates use finite 32-bit floats");
-    assert!(matches!(error, cadmpeg_core::CodecError::NotImplemented(_)));
+    assert_mesh_x_is_a_writer_limit((-f64::from(f32::MAX)).next_down());
 }
 
 #[test]

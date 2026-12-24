@@ -14,11 +14,10 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use cadmpeg_core::decode::ResourceLimits;
-use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::edit::state_view::EvaluationResolver;
 use cadmpeg_ir::design::edit::DesignDependencies;
 use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, StateBase, StateContent};
-use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
+use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId, FeatureId};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::CadIr;
@@ -28,6 +27,7 @@ use clap::Args;
 use super::features::status_text;
 use super::semantic::{self, scope_choices, Cell, ScopeChoice, Table};
 use crate::application::refusal::ApplicationError;
+use crate::design_projection::DesignIndex;
 
 const HEADER: &[&str] = &[
     "scope",
@@ -91,7 +91,16 @@ struct Placed {
 
 fn table(ir: &CadIr, choices: &[ScopeChoice], config_selected: bool) -> Result<Table> {
     let dependencies = ir.design_dependencies()?;
-    let by_id = evaluation_index(ir);
+    let index = DesignIndex::new(ir);
+    let mut depths = BaseDepths {
+        by_id: ir
+            .design
+            .evaluations
+            .iter()
+            .map(|record| (record.id.clone(), record))
+            .collect(),
+        known: BTreeMap::new(),
+    };
     let mut resolver = ir.evaluation_resolver();
     let mut placed = Vec::new();
     for (scope_index, choice) in choices.iter().enumerate() {
@@ -103,12 +112,12 @@ fn table(ir: &CadIr, choices: &[ScopeChoice], config_selected: bool) -> Result<T
                 continue;
             }
             placed.push(evaluation_row(
-                ir,
+                &index,
                 &mut resolver,
                 scope_index,
                 evaluation,
                 &ranks,
-                &by_id,
+                &mut depths,
             ));
         }
         if !keep_current(choice, config_selected) {
@@ -120,7 +129,7 @@ fn table(ir: &CadIr, choices: &[ScopeChoice], config_selected: bool) -> Result<T
             .iter()
             .find(|scope| scope.definition == choice.definition);
         for current in scope.into_iter().flat_map(|scope| &scope.current) {
-            placed.push(current_row(ir, choice, scope_index, current, &ranks));
+            placed.push(current_row(&index, choice, scope_index, current, &ranks));
         }
     }
     placed.sort_by(|left, right| {
@@ -153,16 +162,16 @@ fn keep_current(choice: &ScopeChoice, config_selected: bool) -> bool {
 }
 
 fn evaluation_row(
-    ir: &CadIr,
+    index: &DesignIndex<'_>,
     resolver: &mut EvaluationResolver<'_>,
     scope_index: usize,
     evaluation: &Evaluation,
     ranks: &Ranks,
-    by_id: &BTreeMap<EvaluationId, &Evaluation>,
+    depths: &mut BaseDepths<'_>,
 ) -> Placed {
     let position = evaluated_text(&evaluation.of);
     let feature = match &evaluation.of {
-        Evaluated::Tool(id) => Some(id.as_str()),
+        Evaluated::Tool(id) => Some(id),
         Evaluated::State(position) => position_feature(position),
     };
     let bodies = evaluation.content.as_ref().and_then(|_| {
@@ -181,12 +190,14 @@ fn evaluation_row(
         ),
         Cell::text("evaluation"),
         Cell::text(evaluation.id.as_str()),
-        Cell::optional(feature.and_then(|id| feature_name(ir, id))),
+        Cell::optional(feature.and_then(|id| index.feature_name(id))),
         Cell::text(position),
         Cell::text(status_text(evaluation.status)),
         Cell::optional(base_text(evaluation.content.as_ref())),
         bodies.map_or_else(Cell::null, Cell::count),
-        base_depth(by_id, &evaluation.id).map_or_else(Cell::null, Cell::count),
+        depths
+            .of(&evaluation.id)
+            .map_or_else(Cell::null, Cell::count),
     ];
     Placed {
         scope_index,
@@ -202,7 +213,7 @@ fn evaluation_row(
 }
 
 fn current_row(
-    ir: &CadIr,
+    index: &DesignIndex<'_>,
     choice: &ScopeChoice,
     scope_index: usize,
     current: &CurrentState,
@@ -214,7 +225,7 @@ fn current_row(
         Cell::optional(choice.active.as_ref().map(ConfigurationId::as_str)),
         Cell::text("current_state"),
         Cell::text(position.clone()),
-        Cell::optional(position_feature(&current.at).and_then(|id| feature_name(ir, id))),
+        Cell::optional(position_feature(&current.at).and_then(|id| index.feature_name(id))),
         Cell::text(position.clone()),
         Cell::text(status_text(current.status)),
         Cell::null(),
@@ -238,7 +249,7 @@ fn base_text(content: Option<&StateContent>) -> Option<String> {
     })
 }
 
-fn position_text(position: &Position) -> String {
+pub(super) fn position_text(position: &Position) -> String {
     match position {
         Position::Start(id) => format!("start:{}", id.as_str()),
         Position::After(member) => format!("after:{}", member_text(member)),
@@ -259,19 +270,11 @@ fn evaluated_text(of: &Evaluated) -> String {
     }
 }
 
-fn position_feature(position: &Position) -> Option<&str> {
+fn position_feature(position: &Position) -> Option<&FeatureId> {
     match position {
-        Position::After(Member::Feature(id)) => Some(id.as_str()),
+        Position::After(Member::Feature(id)) => Some(id),
         Position::After(Member::Container(_)) | Position::Start(_) => None,
     }
-}
-
-fn feature_name<'a>(ir: &'a CadIr, id: &str) -> Option<&'a str> {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == id)
-        .and_then(|feature| feature.name.as_deref())
 }
 
 struct Ranks {
@@ -323,7 +326,7 @@ fn propagate_container_ranks(ir: &CadIr, containers: &mut BTreeMap<String, i64>)
     let mut parents: BTreeMap<String, String> = BTreeMap::new();
     for container in &ir.design.containers {
         let id = container.id().as_str();
-        for member in members_of(container) {
+        for member in container.members() {
             let Member::Container(child) = member else {
                 continue;
             };
@@ -347,15 +350,6 @@ fn propagate_container_ranks(ir: &CadIr, containers: &mut BTreeMap<String, i64>)
                 *slot = rank;
             }
             current = parent;
-        }
-    }
-}
-
-fn members_of(container: &Container) -> Vec<&Member> {
-    match container {
-        Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
-            members.iter().collect()
         }
     }
 }
@@ -388,32 +382,40 @@ fn position_rank(position: &Position, ranks: &Ranks) -> i64 {
     }
 }
 
-fn evaluation_index(ir: &CadIr) -> BTreeMap<EvaluationId, &Evaluation> {
-    ir.design
-        .evaluations
-        .iter()
-        .map(|record| (record.id.clone(), record))
-        .collect()
+/// The base depths of evaluations, each read once.
+struct BaseDepths<'a> {
+    by_id: BTreeMap<EvaluationId, &'a Evaluation>,
+    known: BTreeMap<&'a EvaluationId, Option<usize>>,
 }
 
-fn base_depth(by_id: &BTreeMap<EvaluationId, &Evaluation>, id: &EvaluationId) -> Option<usize> {
-    depth_of(by_id, id, &mut BTreeSet::new())
-}
-
-fn depth_of(
-    by_id: &BTreeMap<EvaluationId, &Evaluation>,
-    id: &EvaluationId,
-    seen: &mut BTreeSet<EvaluationId>,
-) -> Option<usize> {
-    let evaluation = by_id.get(id)?;
-    let Some(content) = &evaluation.content else {
-        return Some(0);
-    };
-    if !seen.insert(id.clone()) {
-        return None;
-    }
-    match &content.base {
-        StateBase::Empty | StateBase::Current(_) => Some(1),
-        StateBase::Evaluation(base) => depth_of(by_id, base, seen)?.checked_add(1),
+impl BaseDepths<'_> {
+    fn of(&mut self, id: &EvaluationId) -> Option<usize> {
+        let mut chain = Vec::new();
+        let mut next = self.by_id.get(id).copied();
+        let mut depth = loop {
+            // A missing base.
+            let Some(evaluation) = next else {
+                break None;
+            };
+            if let Some(known) = self.known.get(&evaluation.id) {
+                break *known;
+            }
+            let Some(content) = &evaluation.content else {
+                break Some(0);
+            };
+            // The depth holds for an evaluation that this chain reaches
+            // again, whose base chain is a cycle.
+            self.known.insert(&evaluation.id, None);
+            chain.push(&evaluation.id);
+            match &content.base {
+                StateBase::Empty | StateBase::Current(_) => break Some(0),
+                StateBase::Evaluation(base) => next = self.by_id.get(base).copied(),
+            }
+        };
+        for id in chain.into_iter().rev() {
+            depth = depth.and_then(|depth| depth.checked_add(1));
+            self.known.insert(id, depth);
+        }
+        depth
     }
 }

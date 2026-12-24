@@ -28,3 +28,36 @@ pub(crate) fn located_truncation<T: std::fmt::Debug>(result: Result<T, CodecErro
         Err(error) => error.to_string(),
     }
 }
+
+/// Asserts that each case, a field with its [`displayed_truncation`], reports
+/// that field at offset 0 of space 0.
+#[track_caller]
+pub(crate) fn assert_displayed_truncations<const N: usize>(cases: [(&str, String); N]) {
+    for (field, text) in cases {
+        assert_eq!(
+            text,
+            format!("truncated input during {field} at space 0 offset 0")
+        );
+    }
+}
+
+/// Asserts that each case, a field with its [`located_truncation`], reports
+/// that field at offset 0.
+#[track_caller]
+pub(crate) fn assert_located_truncations<const N: usize>(cases: [(&str, String); N]) {
+    for (field, text) in cases {
+        assert_eq!(text, format!("Truncated {field} at offset 0"));
+    }
+}
+
+/// Asserts that `refused` holds for every truncation of `bytes` and for `bytes`
+/// with a zero byte appended.
+#[track_caller]
+pub(crate) fn assert_exact_frame(bytes: &[u8], refused: impl Fn(&[u8]) -> bool) {
+    for len in 0..bytes.len() {
+        assert!(refused(&bytes[..len]), "truncated to {len} bytes");
+    }
+    let mut extended = bytes.to_vec();
+    extended.push(0);
+    assert!(refused(&extended), "one appended byte");
+}

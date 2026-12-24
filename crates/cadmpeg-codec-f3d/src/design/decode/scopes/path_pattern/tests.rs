@@ -3,15 +3,25 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::indexed_header;
 use crate::test_support::push_marked_reference;
 
+/// The scope reference table of the fixture: both path-start records, the path
+/// group and the parameter owners.
+const MEMBERS: [u32; 5] = [319, 320, 333, 331, 341];
+
 /// Byte-level choices for a synthetic `PathPattern` scope frame.
 #[derive(Clone, Copy)]
 struct PathPatternFrame {
     compact_prefix: bool,
     distance_type: u8,
     flip: u8,
+    symmetric: u8,
+    /// Marked references between the fixed settings and the controls.
+    references: u32,
+    instances: u32,
+    elements: u32,
     marker: u8,
     distance_marker: [u8; 4],
     settings_tail: usize,
+    start_fraction: f64,
     start_parameter: f64,
     foreign_start_frame: bool,
 }
@@ -22,9 +32,14 @@ impl Default for PathPatternFrame {
             compact_prefix: false,
             distance_type: 1,
             flip: 1,
+            symmetric: 0,
+            references: 0,
+            instances: 2,
+            elements: 3,
             marker: 1,
             distance_marker: [0xff; 4],
             settings_tail: 0,
+            start_fraction: 0.5,
             start_parameter: 0.5,
             foreign_start_frame: false,
         }
@@ -32,7 +47,8 @@ impl Default for PathPatternFrame {
 }
 
 /// A `PathPattern` scope frame, its settings record 322 naming path group
-/// 333, and path-start records 319 and 320.
+/// 333, count owner 331 and distance owner 341, and path-start records 319 and
+/// 320.
 fn path_pattern_frame(frame: PathPatternFrame) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"300", 315);
@@ -47,15 +63,38 @@ fn path_pattern_frame(frame: PathPatternFrame) -> Vec<u8> {
     bytes.resize(60, 0);
     let settings_at = bytes.len();
     indexed_header(&mut bytes, *b"301", 322);
-    bytes.resize(settings_at + 267 + frame.settings_tail, 0);
-    bytes[settings_at + 79] = frame.marker;
-    bytes[settings_at + 80] = frame.flip;
-    bytes[settings_at + 81] = 0;
-    let mut reference = Vec::new();
-    push_marked_reference(&mut reference, 333);
-    bytes[settings_at + 83..settings_at + 94].copy_from_slice(&reference);
-    bytes[settings_at + 152..settings_at + 156].copy_from_slice(&frame.distance_marker);
-    bytes[settings_at + 156] = frame.distance_type;
+    bytes.resize(settings_at + 24, 0);
+    push_marked_reference(&mut bytes, 331);
+    bytes.resize(settings_at + 39, 0);
+    push_marked_reference(&mut bytes, 341);
+    bytes.resize(settings_at + 79, 0);
+    bytes.extend([frame.marker, frame.flip, 0, frame.symmetric]);
+    push_marked_reference(&mut bytes, 333);
+    bytes.extend((-0.25f64).to_le_bytes());
+    bytes.resize(settings_at + 124, 0);
+    bytes.extend(frame.start_fraction.to_le_bytes());
+    let references = |bytes: &mut Vec<u8>, count: u32| {
+        bytes.extend(count.to_le_bytes());
+        for _ in 0..count {
+            push_marked_reference(bytes, 292);
+        }
+    };
+    references(&mut bytes, frame.references);
+    bytes.extend([0; 8]);
+    bytes.extend(2u32.to_le_bytes());
+    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(frame.distance_marker);
+    bytes.push(frame.distance_type);
+    bytes.extend(frame.instances.to_le_bytes());
+    for ordinal in 1..=u64::from(frame.instances) {
+        bytes.extend(ordinal.to_le_bytes());
+        bytes.extend((ordinal + 300).to_le_bytes());
+    }
+    references(&mut bytes, frame.elements);
+    for record in [331, 315, 335] {
+        push_marked_reference(&mut bytes, record);
+    }
+    bytes.resize(bytes.len() + 4 + frame.settings_tail, 0);
     if frame.foreign_start_frame {
         let foreign_at = bytes.len();
         indexed_header(&mut bytes, *b"305", 319);
@@ -124,14 +163,14 @@ fn path_pattern_settings_read_the_settings_and_path_start_records() {
             &class_types,
         )
     };
-    let valid = |frame: PathPatternFrame| read(frame, &settings, &other, vec![319, 320, 333]);
+    let valid = |frame: PathPatternFrame| read(frame, &settings, &other, MEMBERS.to_vec());
     let bytes = path_pattern_frame(PathPatternFrame::default());
     let classes =
         std::collections::HashMap::from([(301, &settings), (302, &unregistered), (304, &other)]);
     let partial = super::exact_path_pattern_settings(
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope(vec![319, 333]),
+        &scope(vec![319, 333, 331, 341]),
         &classes,
     )
     .unwrap();
@@ -147,6 +186,11 @@ fn path_pattern_settings_read_the_settings_and_path_start_records() {
         assert!(settings_read.total_extent.unwrap().value);
         assert!(settings_read.flipped.unwrap().value);
         assert!(!settings_read.path_oriented.unwrap().value);
+        assert!(!settings_read.symmetric.unwrap().value);
+        assert!(!settings_read.reordered_owners && !settings_read.assumed_frame);
+        assert_eq!(settings_read.compute_option.unwrap().value, 2);
+        assert_eq!(settings_read.first_distance.unwrap().value.get(), -0.25);
+        assert_eq!(settings_read.start_fraction.unwrap().value.get(), 0.5);
         assert_eq!(settings_read.path_group_record_index, Some(333));
         assert_eq!(settings_read.start_record_index, Some(319));
         assert_eq!(settings_read.start_frame_end, Some(524));
@@ -157,42 +201,61 @@ fn path_pattern_settings_read_the_settings_and_path_start_records() {
         ..PathPatternFrame::default()
     })
     .is_some_and(|read| !read.total_extent.unwrap().value));
-    let mut bytes = path_pattern_frame(PathPatternFrame {
-        settings_tail: 31,
-        ..PathPatternFrame::default()
-    });
-    for (offset, index) in [(24, 331), (39, 341)] {
-        let mut reference = Vec::new();
-        push_marked_reference(&mut reference, index);
-        bytes[60 + offset..60 + offset + 11].copy_from_slice(&reference);
+    // The counted lists before and after the controls set the frame length.
+    for (references, instances, elements) in [(1, 2, 3), (1, 3, 4), (1, 1, 2), (0, 6, 0)] {
+        for distance_type in [0, 1] {
+            let read = valid(PathPatternFrame {
+                references,
+                instances,
+                elements,
+                distance_type,
+                symmetric: 1,
+                ..PathPatternFrame::default()
+            })
+            .unwrap();
+            assert_eq!(read.total_extent.unwrap().value, distance_type == 1);
+            assert_eq!(read.compute_option.unwrap().value, 2);
+            assert!(read.symmetric.unwrap().value && !read.assumed_frame);
+        }
     }
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let class_types =
-        std::collections::HashMap::from([(301, &settings), (302, &start), (304, &other)]);
-    let reordered = super::exact_path_pattern_settings(
-        &bytes,
-        &records,
-        &scope(vec![319, 331, 341, 333]),
-        &class_types,
-    )
-    .unwrap();
+    let members =
+        |members: Vec<u32>| read(PathPatternFrame::default(), &settings, &other, members).unwrap();
+    let reordered = members(vec![319, 331, 341, 333]);
     assert!(reordered.reordered_owners);
     assert!(reordered.total_extent.unwrap().value);
     assert_eq!(reordered.start_parameter.unwrap().value.get(), 0.5);
-    assert!(super::exact_path_pattern_settings(
-        &bytes,
-        &records,
-        &scope(vec![319, 341, 331, 333]),
-        &class_types
-    )
-    .is_some_and(|read| read.start_parameter.is_some() && read.settings_record_index.is_none()));
-    assert!(super::exact_path_pattern_settings(
-        &bytes,
-        &records,
-        &scope(vec![319, 331, 333, 341]),
-        &class_types
-    )
-    .is_some_and(|read| read.start_parameter.is_some() && read.settings_record_index.is_none()));
+    let apart = members(vec![319, 331, 333, 341]);
+    assert!(!apart.reordered_owners && apart.settings_record_index == Some(322));
+    // Records of 267 and 298 bytes keep the place of their controls when their
+    // owners or their lists do not agree with it.
+    for unlinked in [vec![319, 341, 331, 333], vec![319, 333]] {
+        let fixed = members(unlinked.clone());
+        assert!(fixed.assumed_frame && !fixed.reordered_owners);
+        assert!(fixed.total_extent.is_some() && fixed.flipped.is_some());
+        let listed = PathPatternFrame {
+            references: 1,
+            ..PathPatternFrame::default()
+        };
+        let other_length = read(listed, &settings, &other, unlinked).unwrap();
+        assert!(other_length.start_parameter.is_some());
+        assert!(other_length.settings_record_index.is_none());
+    }
+    let unclosed = valid(PathPatternFrame {
+        instances: 1,
+        settings_tail: 16,
+        ..PathPatternFrame::default()
+    })
+    .unwrap();
+    assert!(unclosed.assumed_frame && unclosed.total_extent.unwrap().value);
+    assert!(unclosed.flipped.unwrap().value && unclosed.path_oriented.is_some());
+    let long = PathPatternFrame {
+        settings_tail: 31,
+        ..PathPatternFrame::default()
+    };
+    let unclosed = read(long, &settings, &other, vec![319, 331, 341, 333]).unwrap();
+    assert!(unclosed.assumed_frame && unclosed.reordered_owners);
+    assert!(unclosed.total_extent.unwrap().value && unclosed.flipped.unwrap().value);
+    assert!(valid(long).is_some_and(|read| read.settings_record_index.is_none()));
     for frame in [
         PathPatternFrame {
             distance_type: 2,
@@ -248,35 +311,35 @@ fn path_pattern_settings_read_the_settings_and_path_start_records() {
         PathPatternFrame::default(),
         &old_settings,
         &other,
-        vec![319, 320, 333]
+        MEMBERS.to_vec()
     )
     .is_some_and(|read| read.start_parameter.is_some() && read.settings_record_index.is_none()));
     assert!(read(
         PathPatternFrame::default(),
         &settings,
         &start,
-        vec![319, 320, 333]
+        MEMBERS.to_vec()
     )
     .is_some_and(|settings| settings.start_parameter.is_none() && settings.flipped.is_some()));
     assert!(read(
         PathPatternFrame::default(),
         &settings,
         &newer_start,
-        vec![319, 320, 333]
+        MEMBERS.to_vec()
     )
     .is_some_and(|settings| settings.start_parameter.is_none() && settings.flipped.is_some()));
     assert!(read(
         PathPatternFrame::default(),
         &settings,
         &other,
-        vec![320, 333]
+        vec![320, 333, 331, 341]
     )
     .is_some_and(|settings| settings.start_parameter.is_none() && settings.flipped.is_some()));
     assert!(read(
         PathPatternFrame::default(),
         &settings,
         &other,
-        vec![319, 320]
+        vec![319, 320, 331, 341]
     )
     .is_some_and(|settings| settings.path_group_record_index == Some(333)
         && settings.start_parameter.is_some()));

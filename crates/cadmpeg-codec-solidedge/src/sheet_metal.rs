@@ -27,20 +27,21 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 
 use crate::extents::{
-    double_slot, is, profile_of, profile_selection, MM_PER_M, PART_CLASS, SIDE_AFTER_NAME,
-    SIDE_AGAINST, SIDE_ALONG,
+    double_slot, is, profile_of, profile_selection, MM_PER_M, SIDE_AFTER_NAME, SIDE_AGAINST,
+    SIDE_ALONG,
 };
-use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::{base_tab_slots, variable_record as record, variable_table_header as header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
 /// The stream that lists the document variables.
-const STREAM: &str = "CustomPropertyVariableInfo";
+pub(crate) const STREAM: &str = "CustomPropertyVariableInfo";
 /// The function of a sheet-metal base tab.
 const BASE_TAB_FUNCTION: &str = "JMBaseTabFunction";
 
 /// The variable indices of §15.1.
+const DENSITY: usize = 2;
 const THICKNESS: usize = 4;
 const BEND_RADIUS: usize = 5;
 const RELIEF_WIDTH: usize = 6;
@@ -67,6 +68,8 @@ const SLOTS: usize = BEND_METHOD + 1;
 
 /// The unit types of §15.1: length, density and unitless.
 const UNIT_TYPES: [u16; 3] = [1, 16, 58];
+/// The unit type of the density.
+const UNIT_DENSITY: u16 = 16;
 /// The integral bend-method codes the reader states as an integer.
 const METHOD_CODE_MAX: i32 = 255;
 /// The bend-method codes of §15.1.
@@ -149,6 +152,28 @@ fn variables(bytes: &[u8]) -> Result<Variables, String> {
         }
     }
     Ok(found)
+}
+
+/// The density that the variable table `bytes` lists, in kilograms per cubic
+/// metre.
+pub(crate) fn density(bytes: &[u8]) -> Result<Option<f64>, String> {
+    let Some(density) = variables(bytes)?[DENSITY] else {
+        return Ok(None);
+    };
+    let unit = bytes
+        .get(header::LEN..)
+        .unwrap_or_default()
+        .chunks_exact(record::LEN)
+        .find(|stored| {
+            View::u32_le_at(stored, record::INDEX).and_then(|index| usize::try_from(index).ok())
+                == Some(DENSITY)
+        })
+        .and_then(|stored| View::u16_le_at(stored, record::UNIT));
+    if unit == Some(UNIT_DENSITY) {
+        Ok(Some(density))
+    } else {
+        Err("the density record has another unit type".into())
+    }
 }
 
 fn millimetres(metres: f64) -> Option<Length> {
@@ -414,23 +439,10 @@ pub(crate) fn project_base_tabs(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    for entry in listed {
-        let Kind::Function(Some(function)) = &entry.kind else {
-            continue;
-        };
-        if function != BASE_TAB_FUNCTION {
-            continue;
-        }
-        let Some(object) = cluster.object(entry.object) else {
-            continue;
-        };
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
-            continue;
-        }
-        let Some((_, end)) = function_span(&object) else {
-            continue;
-        };
-        let id = feature_id(entry.object);
+    for (object_id, _, object, end) in part_functions(cluster, types, listed, |function| {
+        function == BASE_TAB_FUNCTION
+    }) {
+        let id = feature_id(object_id);
         match wall(cluster, types, &object, end, ir, &id) {
             Ok(operation) => {
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
@@ -438,43 +450,11 @@ pub(crate) fn project_base_tabs(
                 }
             }
             Err(reason) => losses.push(SolidEdgeLossCode::SheetMetalBaseTabUnread.note(format!(
-                "the base tab of feature object {:#x} does not read: {reason}; the feature stays \
-                 unresolved",
-                entry.object
+                "the base tab of feature object {object_id:#x} does not read: {reason}; the feature stays \
+                 unresolved"
             ))),
         }
     }
-}
-
-/// The `CLSID_JMPart` features of `listed` with function `function`: each
-/// feature's object identifier, its object and the offset after its function
-/// name.
-fn features_of<'a>(
-    cluster: &Cluster<'a>,
-    types: &TypeTable,
-    listed: &[Listed],
-    function: &str,
-) -> Vec<(u32, crate::psm::Object<'a>, usize)> {
-    let mut found = Vec::new();
-    for entry in listed {
-        let Kind::Function(Some(name)) = &entry.kind else {
-            continue;
-        };
-        if name != function {
-            continue;
-        }
-        let Some(object) = cluster.object(entry.object) else {
-            continue;
-        };
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
-            continue;
-        }
-        let Some((_, end)) = function_span(&object) else {
-            continue;
-        };
-        found.push((entry.object, object, end));
-    }
-    found
 }
 
 /// A whole-number code stored as an `f64`.

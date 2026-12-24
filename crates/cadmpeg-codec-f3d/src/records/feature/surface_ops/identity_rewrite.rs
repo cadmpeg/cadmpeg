@@ -3,17 +3,18 @@
 
 use super::{
     DesignPatchContinuity, DesignReplaceFaceOperation, DesignRuledSurfaceCorner,
-    DesignRuledSurfaceMethod, DesignRuledSurfaceOperation, DesignSurfaceExtendOperation,
-    DesignSurfaceOffsetOperation, DesignSurfaceOffsetSupport, DesignSurfacePatchBoundary,
-    DesignSurfacePatchNormalState, DesignSurfacePatchScope, DesignSurfaceStitchOperation,
-    DesignSurfaceUntrimLoops, DesignSurfaceUntrimOperation,
+    DesignRuledSurfaceDirection, DesignRuledSurfaceMethod, DesignRuledSurfaceOperation,
+    DesignSurfaceExtendOperation, DesignSurfaceOffsetOperation, DesignSurfaceOffsetSupport,
+    DesignSurfacePatchBoundary, DesignSurfacePatchNormalState, DesignSurfacePatchScope,
+    DesignSurfaceStitchOperation, DesignSurfaceUntrimLoops, DesignSurfaceUntrimOperation,
 };
 
 rewrite_native_record!(DesignReplaceFaceOperation, []; {tangent_chain, flagged_prefix_word, replacement_group_record_indices, target_group_record_indices, trailing_identity});
 rewrite_native_scalar!(DesignPatchContinuity);
 rewrite_native_scalar!(DesignRuledSurfaceCorner);
 rewrite_native_scalar!(DesignRuledSurfaceMethod);
-rewrite_native_record!(DesignRuledSurfaceOperation, []; {method, method_offset, corner, corner_offset, alternate_face, alternate_face_offset, angle_owner_record_index, distance_owner_record_index, edge_group_record_indices, auxiliary_record_indices, direction_entity_id});
+rewrite_native_record!(DesignRuledSurfaceOperation, []; {property_flag, property_block, method, method_offset, corner, corner_offset, alternate_face, alternate_face_offset, angle_owner_record_index, distance_owner_record_index, edge_group_record_indices, auxiliary_record_indices, input_record_indices, entity_guid, direction});
+rewrite_native_record!(DesignRuledSurfaceDirection, []; {carrier_record_index, selector_record_index, vector});
 rewrite_native_record!(DesignSurfaceExtendOperation, []; {distance, distance_offset, distance_record_index, boundary_record_index, boundary_reference_record_index, boundary_reference_offset, edge_record_indices, tolerance, tolerance_offset});
 rewrite_native_record!(DesignSurfaceOffsetOperation, []; {distance, distance_offset, distance_record_index, support});
 rewrite_native_scalar!(DesignSurfaceUntrimLoops);

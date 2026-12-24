@@ -157,11 +157,8 @@ pub(super) fn bind_with_views(
     let mut newer_versions = cadmpeg_asm::history::SlotVersions::new(0);
     let mut transitions = Vec::new();
     let mut failure = None;
-    let mut walker = cadmpeg_asm::history::EntityVersionWalker::<FastBuildHasher>::new(
-        views,
-        active_count,
-        archived_ids,
-    );
+    let mut walker =
+        cadmpeg_asm::history::EntityVersionWalker::new(views, active_count, archived_ids);
     let mut broke = false;
     while let Some(ordinal) = walker.next_step() {
         let versions = walker.versions();
@@ -387,13 +384,7 @@ fn sorted_mark_records<'a>(
     interner: &SlotInterner,
 ) -> Vec<&'a Record> {
     if interner.has_overflow() {
-        let mut pairs: Vec<(i64, &'a Record)> = slots
-            .items()
-            .iter()
-            .filter_map(|&id| live.table_get(id).map(|rec| (interner.slot(id), rec)))
-            .collect();
-        pairs.sort_unstable_by_key(|&(slot, _)| slot);
-        pairs.into_iter().map(|(_, rec)| rec).collect()
+        sorted_slice_records(slots.items(), live, interner)
     } else {
         let mut ids: Vec<SlotId> = slots
             .items()
@@ -406,6 +397,32 @@ fn sorted_mark_records<'a>(
             .filter_map(|id| live.table_get(id))
             .collect()
     }
+}
+
+/// The slots that the edge `record` depends on.
+#[inline]
+fn edge_dependencies<'a>(
+    record: &'a Record,
+    interner: &'a SlotInterner,
+) -> impl Iterator<Item = SlotId> + 'a {
+    [3, 5, 8]
+        .into_iter()
+        .filter_map(move |field| record.ref_at(field).and_then(|slot| interner.get(slot)))
+}
+
+/// The record indices that the tokens of `record` reference.
+#[inline]
+fn record_refs(record: &Record) -> impl Iterator<Item = i64> + '_ {
+    record
+        .tokens
+        .has_ref()
+        .then(|| record.tokens.iter())
+        .into_iter()
+        .flatten()
+        .filter_map(|token| match token {
+            Token::Ref(reference) if *reference >= 0 => Some(*reference),
+            _ => None,
+        })
 }
 
 /// Returns `true` if `sorted` contains any element of `probe`.
@@ -691,105 +708,55 @@ impl Units {
         );
     }
 
-    fn update_reverse_diff(
-        reverse: &mut [SmallList<PartId>],
-        pid: PartId,
-        old_slots: &[SlotId],
-        new_slots: &[SlotId],
-        transitions: &mut UnitTransitions,
+    /// Moves `member` from the lists at `old` to the lists at `new`, both sorted, and records in
+    /// `changed` each slot whose list this empties or first fills.
+    fn update_list_diff<M: Copy + PartialEq>(
+        lists: &mut [SmallList<M>],
+        member: M,
+        old: &[SlotId],
+        new: &[SlotId],
+        changed: &mut Vec<SlotId>,
+        add: impl Fn(&mut SmallList<M>, M),
     ) {
+        let remove = |slot: SlotId, lists: &mut [SmallList<M>], changed: &mut Vec<SlotId>| {
+            let list = &mut lists[slot.idx()];
+            list.swap_remove(&member);
+            if list.is_empty() {
+                changed.push(slot);
+            }
+        };
+        let insert = |slot: SlotId, lists: &mut [SmallList<M>], changed: &mut Vec<SlotId>| {
+            let list = &mut lists[slot.idx()];
+            if list.is_empty() {
+                changed.push(slot);
+            }
+            add(list, member);
+        };
         let mut i = 0_usize;
         let mut j = 0_usize;
-        while i < old_slots.len() && j < new_slots.len() {
-            let a = old_slots[i];
-            let b = new_slots[j];
+        while i < old.len() && j < new.len() {
+            let a = old[i];
+            let b = new[j];
             match a.cmp(&b) {
                 std::cmp::Ordering::Equal => {
                     i += 1;
                     j += 1;
                 }
                 std::cmp::Ordering::Less => {
-                    let list = &mut reverse[a.idx()];
-                    list.swap_remove(&pid);
-                    if list.is_empty() {
-                        transitions.slots.push(a);
-                    }
+                    remove(a, lists, changed);
                     i += 1;
                 }
                 std::cmp::Ordering::Greater => {
-                    let list = &mut reverse[b.idx()];
-                    if list.is_empty() {
-                        transitions.slots.push(b);
-                    }
-                    list.push_unchecked(pid);
+                    insert(b, lists, changed);
                     j += 1;
                 }
             }
         }
-        for &a in &old_slots[i..] {
-            let list = &mut reverse[a.idx()];
-            list.swap_remove(&pid);
-            if list.is_empty() {
-                transitions.slots.push(a);
-            }
+        for &a in &old[i..] {
+            remove(a, lists, changed);
         }
-        for &b in &new_slots[j..] {
-            let list = &mut reverse[b.idx()];
-            if list.is_empty() {
-                transitions.slots.push(b);
-            }
-            list.push_unchecked(pid);
-        }
-    }
-
-    fn update_edge_diff(
-        edge_users: &mut [SmallList<SlotId>],
-        face: SlotId,
-        old_edges: &[SlotId],
-        new_edges: &[SlotId],
-        transitions: &mut UnitTransitions,
-    ) {
-        let mut i = 0_usize;
-        let mut j = 0_usize;
-        while i < old_edges.len() && j < new_edges.len() {
-            let a = old_edges[i];
-            let b = new_edges[j];
-            match a.cmp(&b) {
-                std::cmp::Ordering::Equal => {
-                    i += 1;
-                    j += 1;
-                }
-                std::cmp::Ordering::Less => {
-                    let users = &mut edge_users[a.idx()];
-                    users.swap_remove(&face);
-                    if users.is_empty() {
-                        transitions.edges.push(a);
-                    }
-                    i += 1;
-                }
-                std::cmp::Ordering::Greater => {
-                    let users = &mut edge_users[b.idx()];
-                    if users.is_empty() {
-                        transitions.edges.push(b);
-                    }
-                    users.insert_unique(face);
-                    j += 1;
-                }
-            }
-        }
-        for &a in &old_edges[i..] {
-            let users = &mut edge_users[a.idx()];
-            users.swap_remove(&face);
-            if users.is_empty() {
-                transitions.edges.push(a);
-            }
-        }
-        for &b in &new_edges[j..] {
-            let users = &mut edge_users[b.idx()];
-            if users.is_empty() {
-                transitions.edges.push(b);
-            }
-            users.insert_unique(face);
+        for &b in &new[j..] {
+            insert(b, lists, changed);
         }
     }
 
@@ -814,12 +781,15 @@ impl Units {
                         .is_some_and(|old| old.matches_built(&unit, &self.slab)) => {}
                 Some(unit) => {
                     if let Some(mut old) = self.faces.remove(&face) {
-                        Self::update_edge_diff(
+                        Self::update_list_diff(
                             &mut self.edge_users,
                             face,
                             &old.reached_edges,
                             &unit.reached_edges,
-                            transitions,
+                            &mut transitions.edges,
+                            |users, face| {
+                                users.insert_unique(face);
+                            },
                         );
                         let mut new_parts = Vec::with_capacity(unit.parts.len());
                         let mut i = 0_usize;
@@ -834,12 +804,13 @@ impl Units {
                                 std::cmp::Ordering::Equal => {
                                     let new_part = &unit.parts[j];
                                     if let Some(entry) = self.slab[old_pid.idx()].as_mut() {
-                                        Self::update_reverse_diff(
+                                        Self::update_list_diff(
                                             &mut self.reverse,
                                             old_pid,
                                             &entry.slots,
                                             &new_part.slots,
-                                            transitions,
+                                            &mut transitions.slots,
+                                            SmallList::push_unchecked,
                                         );
                                         entry.slots.clone_from(&new_part.slots);
                                         entry.attribs = new_part.attribs.clone();
@@ -1204,7 +1175,7 @@ impl<'a> Live<'a> {
             self.containers_and_wires.remove(id);
         }
         self.non_attrib_ref0_targets.remove(id);
-        if record.name.ends_with("-attrib") {
+        if record.is_attribute() {
             if let Some(owner) = attribute_owner(record).and_then(|slot| interner.get(slot)) {
                 if let Some(slots) = self.attributes.get_mut(&owner) {
                     slots.swap_remove(&id);
@@ -1215,15 +1186,9 @@ impl<'a> Live<'a> {
                 }
             }
         }
-        if record.tokens.has_ref() {
-            for token in record.tokens.iter() {
-                if let Token::Ref(reference) = token {
-                    if *reference >= 0 {
-                        if let Some(target) = interner.get(*reference) {
-                            self.incoming[target.idx()].swap_remove(&id);
-                        }
-                    }
-                }
+        for reference in record_refs(record) {
+            if let Some(target) = interner.get(reference) {
+                self.incoming[target.idx()].swap_remove(&id);
             }
         }
         if let Some(target) = record.ref_at(0).and_then(|slot| interner.get(slot)) {
@@ -1263,19 +1228,13 @@ impl<'a> Live<'a> {
         interner: &mut SlotInterner,
     ) -> Option<()> {
         self.seen_refs.clear();
-        if record.tokens.has_ref() {
-            for token in record.tokens.iter() {
-                if let Token::Ref(reference) = token {
-                    if *reference >= 0 {
-                        let target = interner.intern(*reference)?;
-                        if !self.seen_refs.contains(&target) {
-                            self.seen_refs.push(target);
-                        }
-                    }
-                }
+        for reference in record_refs(record) {
+            let target = interner.intern(reference)?;
+            if !self.seen_refs.contains(&target) {
+                self.seen_refs.push(target);
             }
         }
-        let attr_owner = if record.name.ends_with("-attrib") {
+        let attr_owner = if record.is_attribute() {
             match attribute_owner(record) {
                 Some(slot) => Some(interner.intern(slot)?),
                 None => None,
@@ -1303,7 +1262,7 @@ impl<'a> Live<'a> {
         for &target in &self.seen_refs {
             self.incoming[target.idx()].push_unchecked(id);
         }
-        if !record.name.ends_with("-attrib") && self.ref0_owners.contains_key(&id) {
+        if !record.is_attribute() && self.ref0_owners.contains_key(&id) {
             self.non_attrib_ref0_targets.insert(id);
         }
         if let Some(target) = ref0_target {
@@ -1311,10 +1270,7 @@ impl<'a> Live<'a> {
                 .entry(target)
                 .or_default()
                 .push_unchecked(id);
-            if self
-                .table_get(target)
-                .is_some_and(|r| !r.name.ends_with("-attrib"))
-            {
+            if self.table_get(target).is_some_and(|r| !r.is_attribute()) {
                 self.non_attrib_ref0_targets.insert(target);
             }
         }
@@ -1341,14 +1297,11 @@ impl<'a> Live<'a> {
 
     fn valid_changes(&self, changed: &[SlotId], interner: &SlotInterner) -> bool {
         changed.iter().all(|&id| match self.table_get(id) {
-            Some(record) => {
-                if !record.tokens.has_ref() {
-                    return true;
-                }
-                record.tokens.iter().all(|token| {
-                    !matches!(token, Token::Ref(reference) if *reference >= 0 && interner.get(*reference).is_none_or(|target| !self.contains(target)))
-                })
-            }
+            Some(record) => record_refs(record).all(|reference| {
+                interner
+                    .get(reference)
+                    .is_some_and(|target| self.contains(target))
+            }),
             None => self.incoming.get(id.idx()).is_none_or(SmallList::is_empty),
         })
     }
@@ -1397,10 +1350,7 @@ fn finalize_part(anchor: SlotId, unit: &MarkSet<SlotId>, live: &Live<'_>) -> Bui
     slots.sort_unstable();
     let mut attribs = SmallList::Empty;
     for &id in &slots {
-        if live
-            .table_get(id)
-            .is_some_and(|record| record.name.ends_with("-attrib"))
-        {
+        if live.table_get(id).is_some_and(Record::is_attribute) {
             attribs.push_unchecked(id);
         }
     }
@@ -1627,10 +1577,7 @@ fn split_face_unit(
     context.dedup();
     let mut context_attribs = SmallList::Empty;
     for &id in &context {
-        if live
-            .table_get(id)
-            .is_some_and(|r| r.name.ends_with("-attrib"))
-        {
+        if live.table_get(id).is_some_and(Record::is_attribute) {
             context_attribs.push_unchecked(id);
         }
     }
@@ -1783,14 +1730,10 @@ fn close_carriers(
                     }
                 } else {
                     let mut extracted = SmallList::Empty;
-                    for token in record.tokens.iter() {
-                        if let Token::Ref(r) = token {
-                            if *r >= 0 {
-                                extracted.push_unchecked(*r);
-                                if let Some(id) = interner.get(*r) {
-                                    carriers.push(id);
-                                }
-                            }
+                    for r in record_refs(record) {
+                        extracted.push_unchecked(r);
+                        if let Some(id) = interner.get(r) {
+                            carriers.push(id);
                         }
                     }
                     carrier_refs.insert((slot, rev), extracted);
@@ -2009,13 +1952,9 @@ fn container_unit(
         } else {
             // Includes region/shell chains, subshell ancestors, wires, their
             // coedge rings, endpoints, carriers, transforms and attribute chains.
-            for token in record.tokens.iter() {
-                if let Token::Ref(r) = token {
-                    if *r >= 0 {
-                        if let Some(child_id) = interner.get(*r) {
-                            pending.push(child_id);
-                        }
-                    }
+            for r in record_refs(record) {
+                if let Some(child_id) = interner.get(r) {
+                    pending.push(child_id);
                 }
             }
         }
@@ -2055,7 +1994,7 @@ fn container_unit(
                 .ref_at(0)
                 .and_then(|attr| interner.get(attr))
                 .and_then(|attr| live.table_get(attr))
-                .is_some_and(|attr| !attr.name.ends_with("-attrib"));
+                .is_some_and(|attr| !attr.is_attribute());
             if bad_head || bad_next_face || bad_attr {
                 fast_eligible = false;
             }
@@ -2063,7 +2002,7 @@ fn container_unit(
         if matches!(
             head,
             "body" | "lump" | "region" | "shell" | "subshell" | "face"
-        ) || record.name.ends_with("-attrib")
+        ) || record.is_attribute()
         {
             row_slots.push(id);
             if head == "face"
@@ -2310,22 +2249,6 @@ fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> P
     plan_steps_serial(states, env)
 }
 
-fn advance_versions(versions: &mut cadmpeg_asm::history::SlotVersions, state: &DeltaStateView<'_>) {
-    for change in &state.changes {
-        match *change {
-            cadmpeg_asm::history::EntityChange::Update { old, new } => {
-                versions.insert(new, old);
-            }
-            cadmpeg_asm::history::EntityChange::Insert { new } => {
-                versions.remove(new);
-            }
-            cadmpeg_asm::history::EntityChange::Delete { old } => {
-                versions.insert(old, old);
-            }
-        }
-    }
-}
-
 /// Plans independent segments of a long history chain in parallel and
 /// concatenates their plans in exact ordinal order. Returns `None` to fall
 /// back to [`plan_steps_serial`] if planning fails or exceeds budget.
@@ -2345,11 +2268,8 @@ fn plan_steps_parallel<'a>(
         return None;
     }
     let chunk = states.len().div_ceil(k);
-    let mut walker = cadmpeg_asm::history::EntityVersionWalker::<FastBuildHasher>::new(
-        states,
-        env.active_count,
-        env.archived_ids,
-    );
+    let mut walker =
+        cadmpeg_asm::history::EntityVersionWalker::new(states, env.active_count, env.archived_ids);
     let mut ordinals = Vec::with_capacity(states.len());
     let mut raw_snapshots: Vec<(usize, Option<usize>, cadmpeg_asm::history::SlotVersions)> =
         Vec::with_capacity(k);
@@ -2442,7 +2362,7 @@ fn plan_steps_parallel<'a>(
 
         for &ordinal in &ordinals[start_pos..end] {
             let index = newer_index?;
-            advance_versions(&mut versions, &states[index]);
+            versions.apply_undo(&states[index]);
             stats.full_records += versions.len();
             let left = work_left.checked_sub(total_work)?;
             let changed: Slots = states[index]
@@ -2532,11 +2452,8 @@ fn plan_steps_serial<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a
     let mut total_work = 0_usize;
     let mut over_budget = false;
 
-    let mut walker = cadmpeg_asm::history::EntityVersionWalker::<FastBuildHasher>::new(
-        states,
-        active_count,
-        archived_ids,
-    );
+    let mut walker =
+        cadmpeg_asm::history::EntityVersionWalker::new(states, active_count, archived_ids);
     let mut broke = false;
     while let Some(ordinal) = walker.next_step() {
         let versions = walker.versions();
@@ -2820,7 +2737,7 @@ fn try_bind_parallel(
     env: &ParallelBindEnv<'_>,
     planned: Planned<'_>,
 ) -> Option<Statistics> {
-    const WAVE_RECORD_BUDGET: usize = 600_000;
+    const WAVE_RECORD_BUDGET: usize = 200_000;
     let ParallelBindEnv {
         archive,
         bytes,
@@ -3409,10 +3326,8 @@ impl<'a, 'w> Binder<'a, 'w> {
         if !self.free_edges.insert(id) {
             return;
         }
-        for field in [3, 5, 8] {
-            if let Some(target) = record.ref_at(field).and_then(|s| self.interner.get(s)) {
-                refcount_inc(&mut self.free_edge_targets, target);
-            }
+        for target in edge_dependencies(record, &self.interner) {
+            refcount_inc(&mut self.free_edge_targets, target);
         }
     }
 
@@ -3423,10 +3338,8 @@ impl<'a, 'w> Binder<'a, 'w> {
         let Some(record) = self.live.table_get(id) else {
             return;
         };
-        for field in [3, 5, 8] {
-            if let Some(target) = record.ref_at(field).and_then(|s| self.interner.get(s)) {
-                refcount_dec(&mut self.free_edge_targets, target);
-            }
+        for target in edge_dependencies(record, &self.interner) {
+            refcount_dec(&mut self.free_edge_targets, target);
         }
     }
 
@@ -3440,15 +3353,9 @@ impl<'a, 'w> Binder<'a, 'w> {
         if !self.free_vertices.insert(id) {
             return;
         }
-        if record.tokens.has_ref() {
-            for token in record.tokens.iter() {
-                if let Token::Ref(r) = token {
-                    if *r >= 0 {
-                        if let Some(target) = self.interner.get(*r) {
-                            refcount_inc(&mut self.free_vertex_targets, target);
-                        }
-                    }
-                }
+        for reference in record_refs(record) {
+            if let Some(target) = self.interner.get(reference) {
+                refcount_inc(&mut self.free_vertex_targets, target);
             }
         }
     }
@@ -3460,15 +3367,9 @@ impl<'a, 'w> Binder<'a, 'w> {
         let Some(record) = self.live.table_get(id) else {
             return;
         };
-        if record.tokens.has_ref() {
-            for token in record.tokens.iter() {
-                if let Token::Ref(r) = token {
-                    if *r >= 0 {
-                        if let Some(target) = self.interner.get(*r) {
-                            refcount_dec(&mut self.free_vertex_targets, target);
-                        }
-                    }
-                }
+        for reference in record_refs(record) {
+            if let Some(target) = self.interner.get(reference) {
+                refcount_dec(&mut self.free_vertex_targets, target);
             }
         }
     }
@@ -3486,10 +3387,8 @@ impl<'a, 'w> Binder<'a, 'w> {
         if !self.free_saved_edges.insert(id) {
             return false;
         }
-        for field in [3, 5, 8] {
-            if let Some(target) = record.ref_at(field).and_then(|s| self.interner.get(s)) {
-                refcount_inc(&mut self.free_saved_edge_deps, target);
-            }
+        for target in edge_dependencies(record, &self.interner) {
+            refcount_inc(&mut self.free_saved_edge_deps, target);
         }
         true
     }
@@ -3501,10 +3400,8 @@ impl<'a, 'w> Binder<'a, 'w> {
         let Some(record) = self.live.table_get(id) else {
             return;
         };
-        for field in [3, 5, 8] {
-            if let Some(target) = record.ref_at(field).and_then(|s| self.interner.get(s)) {
-                refcount_dec(&mut self.free_saved_edge_deps, target);
-            }
+        for target in edge_dependencies(record, &self.interner) {
+            refcount_dec(&mut self.free_saved_edge_deps, target);
         }
     }
 
@@ -4212,7 +4109,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             let Some(mut next_owner) = self
                 .live
                 .table_get(id)
-                .filter(|record| record.name.ends_with("-attrib"))
+                .filter(|record| record.is_attribute())
                 .and_then(attribute_owner)
                 .and_then(|s| self.interner.get(s))
             else {
@@ -4225,7 +4122,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                 let Some(owner) = self
                     .live
                     .table_get(next_owner)
-                    .filter(|record| record.name.ends_with("-attrib"))
+                    .filter(|record| record.is_attribute())
                     .and_then(attribute_owner)
                     .and_then(|s| self.interner.get(s))
                 else {
@@ -4663,11 +4560,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                             !self.expanded_scratch.contains(id)
                                 && (slots.binary_search(&id).is_ok()
                                     || self.live.table_get(id).is_some_and(|record| {
-                                        [3, 5, 8]
-                                            .iter()
-                                            .filter_map(|&f| {
-                                                record.ref_at(f).and_then(|s| self.interner.get(s))
-                                            })
+                                        edge_dependencies(record, &self.interner)
                                             .any(|dep| slots.binary_search(&dep).is_ok())
                                     }))
                         })
@@ -4682,11 +4575,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                             !self.expanded_scratch.contains(id)
                                 && (self.container_keys_scratch.contains(id)
                                     || self.live.table_get(id).is_some_and(|record| {
-                                        [3, 5, 8]
-                                            .iter()
-                                            .filter_map(|&f| {
-                                                record.ref_at(f).and_then(|s| self.interner.get(s))
-                                            })
+                                        edge_dependencies(record, &self.interner)
                                             .any(|dep| self.container_keys_scratch.contains(dep))
                                     }))
                         })
@@ -4952,7 +4841,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                                         .ref_at(0)
                                         .and_then(|attr| self.interner.get(attr))
                                         .and_then(|attr| self.live.table_get(attr))
-                                        .is_none_or(|attr| attr.name.ends_with("-attrib"))
+                                        .is_none_or(Record::is_attribute)
                                 })
                             }))
                 }
@@ -4978,7 +4867,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                                 .ref_at(0)
                                 .and_then(|attribute| self.interner.get(attribute))
                                 .and_then(|attribute| self.live.table_get(attribute))
-                                .is_none_or(|attribute| attribute.name.ends_with("-attrib"))
+                                .is_none_or(Record::is_attribute)
                     })
                 }),
             };
@@ -5083,7 +4972,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                             matches!(
                                 record.head(),
                                 "body" | "lump" | "region" | "shell" | "subshell" | "face"
-                            ) || record.name.ends_with("-attrib")
+                            ) || record.is_attribute()
                         })
                         .collect();
                     let kept_faces: Vec<i64> = records
@@ -5285,7 +5174,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                             matches!(
                                 record.head(),
                                 "body" | "lump" | "region" | "shell" | "subshell" | "face"
-                            ) || record.name.ends_with("-attrib")
+                            ) || record.is_attribute()
                         })
                         .collect();
                     let kept_faces: Vec<i64> = records
@@ -5409,7 +5298,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                 let Some(r) = self.live.table_get(id) else {
                     return false;
                 };
-                if r.name.ends_with("-attrib") {
+                if r.is_attribute() {
                     return false;
                 }
                 let slot = self.interner.slot(id);
@@ -5428,7 +5317,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                 let Some(r) = self.live.table_get(id) else {
                     return false;
                 };
-                if r.name.ends_with("-attrib") {
+                if r.is_attribute() {
                     return false;
                 }
                 self.live.incoming.get(id.idx()).is_some_and(|owners| {
@@ -5451,9 +5340,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             });
         let p4_free_attr = free_union.is_some_and(|slots| {
             slots.iter().any(|&id| {
-                self.live
-                    .table_get(id)
-                    .is_some_and(|r| r.name.ends_with("-attrib"))
+                self.live.table_get(id).is_some_and(Record::is_attribute)
                     && self
                         .live
                         .incoming
@@ -5517,7 +5404,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                 return false;
             }
             // Shared attributes must retain the global record-order winner.
-            if record.name.ends_with("-attrib") {
+            if record.is_attribute() {
                 return owners.iter().any(|owner| !input.contains(owner));
             }
             let slot = self.interner.slot(id);
@@ -5710,15 +5597,9 @@ fn wire_slots_into(
             }
             "body" | "lump" | "region" | "shell" | "subshell" | "face" | "loop" => &[],
             _ => {
-                if record.tokens.has_ref() {
-                    for token in record.tokens.iter() {
-                        if let Token::Ref(slot) = token {
-                            if *slot >= 0 {
-                                if let Some(target) = interner.get(*slot) {
-                                    pending.push(target);
-                                }
-                            }
-                        }
+                for slot in record_refs(record) {
+                    if let Some(target) = interner.get(slot) {
+                        pending.push(target);
                     }
                 }
                 &[]

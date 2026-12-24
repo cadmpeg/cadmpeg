@@ -18,10 +18,7 @@ use cadmpeg_ir::report::{
     Severity,
 };
 
-const NAMESPACE: LossNamespace<'static> = match LossNamespace::new("step") {
-    Ok(namespace) => namespace,
-    Err(_) => panic!("reserved codec namespace"),
-};
+const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("step");
 
 cadmpeg_ir::loss_codes! {
 /// A stable, machine-readable identifier for one STEP / `.stp` transfer loss.
@@ -350,6 +347,12 @@ pub(crate) enum StepLossCode {
     RegionNoWritableOuterShell,
     /// A region omitted a void shell with no writable faces.
     RegionOmittedVoidShell,
+    /// The shell roles of a solid region are not established, so its first
+    /// shell was written as the outer shell and each later one as a void.
+    RegionShellOrderAssumed,
+    /// A void shell of a solid region lies in the boxes of several of its
+    /// solids and was written as a void of the one with the smallest box.
+    RegionVoidOwnerAssumed,
     /// A solid region was written as a surface model because its shells are open.
     RegionSolidReducedToSheet,
     /// Vertices of unwritable topology were retained as standalone points.
@@ -681,6 +684,8 @@ impl StepLossCode {
             Self::ProceduralDefinitionNotWritten => "geometry.procedural-definition-not-written",
             Self::RegionNoWritableOuterShell => "topology.region-no-writable-outer-shell",
             Self::RegionOmittedVoidShell => "topology.region-omitted-void-shell",
+            Self::RegionShellOrderAssumed => "topology.region-shell-order-assumed",
+            Self::RegionVoidOwnerAssumed => "topology.region-void-owner-assumed",
             Self::RegionSolidReducedToSheet => "topology.region-solid-reduced-to-sheet",
             Self::RegionVerticesRecovered => "topology.region-vertices-recovered",
             Self::RegionEdgesRecovered => "topology.region-edges-recovered",
@@ -880,6 +885,9 @@ impl StepLossCode {
             | Self::DeclaredMeasureNotWritten
             | Self::DeclaredMeasurePrecisionOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::PlacementReferenceInferred => LossTaxonomy::CarrierAxisInferred,
+            Self::RegionShellOrderAssumed | Self::RegionVoidOwnerAssumed => {
+                LossTaxonomy::TopologyGaugeSubstituted
+            }
             Self::ConflictingRepresentationUnits
             | Self::UncertaintyLengthAmbiguous
             | Self::UncertaintyLengthUnresolved
@@ -1081,7 +1089,6 @@ impl StepLossCode {
 mod tests {
     use super::StepLossCode;
     use cadmpeg_ir::report::{strictness::Strictness, Severity};
-    use std::collections::BTreeSet;
 
     /// Value-level golden: the stable string form of every code, pinned.
     #[test]
@@ -1237,6 +1244,8 @@ mod tests {
                 "geometry.procedural-definition-not-written",
                 "topology.region-no-writable-outer-shell",
                 "topology.region-omitted-void-shell",
+                "topology.region-shell-order-assumed",
+                "topology.region-void-owner-assumed",
                 "topology.region-solid-reduced-to-sheet",
                 "topology.region-vertices-recovered",
                 "topology.region-edges-recovered",
@@ -1310,20 +1319,10 @@ mod tests {
     /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
-        for code in StepLossCode::ALL {
-            let text = code.code();
-            assert!(seen.insert(text), "duplicate code {text}");
-            let (family, detail) = text.split_once('.').expect("family.detail shape");
-            assert!(!family.is_empty() && !detail.is_empty());
-            assert!(
-                text.bytes().all(|b| b.is_ascii_lowercase()
-                    || b.is_ascii_digit()
-                    || b == b'.'
-                    || b == b'-'),
-                "code {text} is not lowercase kebab"
-            );
-        }
+        cadmpeg_test_support::losses::assert_codes_well_formed(
+            StepLossCode::ALL.iter().map(|code| code.code()),
+            |byte| byte.is_ascii_lowercase() || byte.is_ascii_digit(),
+        );
     }
 
     /// The note builder fixes severity from the codec-specific code.

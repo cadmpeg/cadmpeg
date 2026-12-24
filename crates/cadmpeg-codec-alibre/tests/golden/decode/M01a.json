@@ -543,7 +543,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0@step:feature#193",
-                "index": 4,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0@step:sketch-entity#162"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -569,7 +572,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0@step:feature#193",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0@step:sketch-entity#159"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -620,7 +626,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0@step:feature#193",
-                "index": 2,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0@step:sketch-entity#160"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -671,7 +680,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0@step:feature#193",
-                "index": 3,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0@step:sketch-entity#161"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -5428,7 +5440,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "2daba8c510738fbc2c38e13fb13ad1e3eaf3ad32ae7e8c8fed51f7d7aaa47fa0",
+    "content_digest": "e4d0566780e7e87c46d8c30a61ba31493938f32fb41b75f0ac53785d185ffabe",
     "decode_digest": "a77d718d911a05cf8911a331ba59c05118d1d065a41df9ff8a8a87d479b2fb25",
     "file_digests": {},
     "retained_records": {},

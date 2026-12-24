@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The fallback face of an Extrude bounded-face operand and its recipe lanes.
 
+use crate::test_support::history::referencing_history_scope;
+use crate::test_support::operand_group_frame;
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -25,35 +26,14 @@ fn face(slot: i64) -> FaceId {
 }
 
 fn scope(kind: DesignFeatureKind) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    referencing_history_scope(
         "f3d:Design/BulkStream.dat:design-parameter-scope#42",
         kind,
         42,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.history_state_id = Some(2);
-            draft.previous_history_state_id = Some(1);
-            draft.reference_members = {
-                let values: Vec<u32> = vec![100, 110];
-                let offsets = (0..values.len())
-                    .map(|ordinal| 14 + 11 * u64_from_index(ordinal))
-                    .collect();
-                crate::records::identity::ReferenceRun::from_columns(
-                    values,
-                    offsets,
-                    "reference_members",
-                )
-                .unwrap()
-            };
-            draft.reference_count_offset = *draft.reference_members.offsets().next().unwrap() - 5;
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope
+        2,
+        1,
+        vec![100, 110],
+    )
 }
 
 /// The token that names a lane's faces in the fixture topology.
@@ -94,6 +74,7 @@ fn history(lanes: &[&[i64]], updated: &[i64]) -> AsmHistory {
                     selector: 1,
                     token: token(faces),
                     token_integer: 0,
+                    discriminator: 0,
                     design_references: vec![300],
                     ordinal: 0,
                 });
@@ -217,8 +198,7 @@ fn selected_start_group() -> crate::records::topology::construction::DesignConst
 {
     use crate::records::topology::construction::{
         DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
-        DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
-        DesignConstructionOperandRole,
+        DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
     };
     use crate::records::topology::extrude_selection::{
         DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
@@ -235,24 +215,8 @@ fn selected_start_group() -> crate::records::topology::construction::DesignConst
             offset: 1010,
         }],
         lost_edge_references: Vec::new(),
-        frame: DesignConstructionOperandGroupFrame::try_from(
-            DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 1008,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
-                trailing_records: Vec::new(),
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
-                opaque_index: 1,
-                opaque_index_offset: 1048,
-                opaque_scalar: 0.0,
-                opaque_scalar_offset: 1052,
-                variant: false,
-                closing_flag: false,
-            },
-        )
-        .unwrap(),
+        frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(1008, 1048))
+            .unwrap(),
         operand_role: DesignConstructionOperandRole::ExtrudeFaces {
             encoding: DesignExtrudeFaceEncoding::SelectedStart,
             usage: DesignExtrudeFaceRole::Start,

@@ -422,6 +422,7 @@ pub(super) fn validate_feature_timelines(
         native_edge_recipe_faces(native),
         &native.design_component_naming_spaces,
         &native.asm_histories,
+        &native.design_feature_timelines,
     );
     for scope in &native.design_parameter_scopes {
         let Some(position) = scope_positions.get(scope.id.as_str()).copied() else {
@@ -536,6 +537,10 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
         }
         valid &= resources_valid;
 
+        valid &= feature
+            .unjoined_bodies()
+            .iter()
+            .all(|body| body_records.insert((stream, body.record_index)));
         for body in feature.all_bodies() {
             let owner_key = (stream, body.owner_record.record_index());
             let owner_consistent = body_owner_records
@@ -560,10 +565,11 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
                 && guid_consistent
                 && wrapper_records.insert((stream, body.wrapper_record.record_index()))
                 && state_records.insert((stream, body.scene_state.record().record_index()))
-                && node_records.insert((stream, body.scene_node.record_index()))
-                && auxiliary_records.insert((stream, body.scene_auxiliary_record.record_index()))
-                && owner_consistent
-                && body.scene_node.frame_length() == 133;
+                && body.scene_link.as_ref().is_none_or(|link| {
+                    node_records.insert((stream, link.node.record_index()))
+                        && auxiliary_records.insert((stream, link.auxiliary_record.record_index()))
+                })
+                && owner_consistent;
             let projection_valid = if body_valid {
                 match body.tessellation_id.as_deref() {
                     Some(id) => tessellation_ids.contains(id) && projected_tessellations.insert(id),

@@ -8,7 +8,7 @@ use super::fillets::{
 use super::operand_groups::{recipe_program_operand_length, recipe_reference_frames_match};
 use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
 use crate::records::topology::extrude_selection::DesignOperandRole;
-use crate::{design, history, ids, records};
+use crate::{design, ids, records};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::{Check, Finding};
@@ -24,8 +24,7 @@ pub(super) fn validate_face_operands<'a>(
     let records_by_index = &ctx.records_by_index;
     let recipes_by_id = &ctx.recipes_by_id;
     let scopes_by_index = &ctx.scopes_by_index;
-    let historical_candidates_retained = history::projection_was_finalized(&native.asm_histories)
-        || ctx.ir.fragment && native.asm_histories.is_empty();
+    let without_histories = ctx.ir.fragment && native.asm_histories.is_empty();
     let face_groups_by_index = native
         .design_construction_operand_groups
         .iter()
@@ -81,6 +80,8 @@ pub(super) fn validate_face_operands<'a>(
     let mut stream_types_by_stream = std::collections::HashMap::new();
     for operand in &native.design_face_operands {
         let native_stream = design_stream(&operand.id);
+        let historical_candidates_retained =
+            without_histories || ctx.documents.is_finalized(&operand.id);
         let stream_types = stream_types_by_stream
             .entry(native_stream)
             .or_insert_with(|| {
@@ -100,23 +101,6 @@ pub(super) fn validate_face_operands<'a>(
         let scope = scopes_by_index.get(&(native_stream, operand.scope_record_index));
         let header = records_by_index.get(&(native_stream, operand.record_index()));
         let recipe = recipes_by_id.get(operand.recipe_id.as_str());
-        let mut expected_faces = recipe
-            .and_then(|recipe| recipe.record_index)
-            .map(|record_index| i64::from(record_index.value))
-            .filter(|value| *value >= 0)
-            .into_iter()
-            .flat_map(|design_reference| {
-                ctx.recipe_tags
-                    .matching(design_reference)
-                    .filter(move |tag| crate::ids::same_native_occurrence(&tag.id, &operand.id))
-                    .filter_map(|tag| match &tag.target {
-                        cadmpeg_ir::attributes::AttributeTarget::Face(id) => Some(id),
-                        _ => None,
-                    })
-            })
-            .collect::<Vec<_>>();
-        expected_faces.sort_by(|left, right| left.as_str().cmp(right.as_str()));
-        expected_faces.dedup();
         let mut expected_references = design::decode::dimension_frames::decode_recipe_references(
             &operand.recipe_prefix_bytes,
             operand.recipe_prefix_offset(),
@@ -130,6 +114,11 @@ pub(super) fn validate_face_operands<'a>(
             .and_then(|recipe| recipe.record_index)
             .map(|record_index| i64::from(record_index.value))
             .filter(|value| *value >= 0);
+        let joined_faces = recipe_design_reference.map_or_else(Vec::new, |design_reference| {
+            ctx.recipe_tags
+                .recipe_faces(design_reference, &expected_references, &operand.id)
+        });
+        let expected_faces = joined_faces.iter().collect::<Vec<_>>();
         let referenced_faces = expected_references
             .iter()
             .filter(|reference| Some(reference.design_reference) == recipe_design_reference)
@@ -383,7 +372,10 @@ pub(super) fn validate_face_operands<'a>(
                                     && operand.recipe_kind
                                         == records::recipes::ConstructionRecipeKind::BoundedFace
                             }
-                            Some(design::DesignFeatureFamily::SheetMetalBend) => {
+                            Some(
+                                design::DesignFeatureFamily::SheetMetalBend
+                                | design::DesignFeatureFamily::SheetMetalConvert,
+                            ) => {
                                 group.is_some_and(|group| {
                                     group.role() == DesignOperandRole::ROLE_0X10
                                 })

@@ -88,7 +88,11 @@ impl Declarations {
                 let tokens = entry.as_ref().as_ref()?;
                 if let Some((named, header)) = tokens.impl_headers.iter().find_map(|header| {
                     Some((
-                        self.foreign_header_names_trait(header, trait_declaration, &names)?,
+                        self.foreign_stream_names_trait(
+                            &header.trait_stream,
+                            trait_declaration,
+                            &names,
+                        )?,
                         header,
                     ))
                 }) {
@@ -97,7 +101,7 @@ impl Declarations {
                 let (tree, named) = tokens.trees.iter().find_map(|tree| {
                     Some((
                         tree,
-                        self.foreign_tree_names_trait(tree, trait_declaration, &names)?,
+                        self.foreign_stream_names_trait(&tree.stream, trait_declaration, &names)?,
                     ))
                 })?;
                 let implementing = tree.kind == TreeKind::Call
@@ -163,6 +167,9 @@ impl TraitIndex {
                 else {
                     continue;
                 };
+                if tree.kind == TreeKind::Call && self.states_each_trait(tree) {
+                    continue;
+                }
                 let spells_impl =
                     |tree: &MacroTree| tree.tokens.iter().any(|token| token == "impl");
                 let why = match tree.kind {
@@ -194,5 +201,25 @@ impl TraitIndex {
             }
         }
         None
+    }
+
+    /// Whether `call` can expand only to impls whose traits the wire crates'
+    /// macro bodies name. A body that names a trait is a tree of its own, so
+    /// the call adds no impl of the traits its own tokens name.
+    ///
+    /// The macro and every macro it reaches must have a wire-crate definition
+    /// or be a standard expression macro, and the call's tokens must hold
+    /// nothing that a body which repeats them would expand to an impl.
+    fn states_each_trait(&self, call: &MacroTree) -> bool {
+        self.definitions_by_name.contains_key(&call.name)
+            && call.calls.is_empty()
+            && !call.spells_any(&["impl", "#"])
+            && self.definitions(&call.name).iter().all(|definition| {
+                definition.states_its_traits()
+                    && definition.calls.iter().all(|called| {
+                        self.definitions_by_name.contains_key(called)
+                            || tokens::expands_to_expression(called)
+                    })
+            })
     }
 }

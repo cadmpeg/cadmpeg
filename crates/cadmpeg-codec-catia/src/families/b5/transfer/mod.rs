@@ -19,10 +19,11 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::AnnotationBuilder;
 
+use super::graph::body_groups::B5BodyGroup;
 use super::graph::{
     bounded_occurrence_range, edge_pcurve_parameters, loop_chain_closes, pcurve_nurbs_knots,
     pcurve_parameter_domain, B5ExtrusionDirectrix, B5ExtrusionSurface, B5Graph, B5OffsetSurface,
-    B5SupportedSurface, B5Surface,
+    B5Pcurve, B5PcurveParameterization, B5SupportedSurface, B5Surface,
 };
 
 mod edges;
@@ -41,7 +42,7 @@ use pcurves::{
     nurbs_isocurve, oriented_circle_plan, oriented_line_plan, oriented_nurbs_range,
     sphere_great_circle_geometry, sphere_great_circle_pcurve,
 };
-use vertices::endpoint_gate_residuals;
+use vertices::{endpoint_gate_residuals, stations_reach_vertices};
 
 /// CATIA's object-stream on-carrier incidence tolerance, in millimetres.
 const POINT_TOLERANCE: f64 = 1e-3;
@@ -103,8 +104,17 @@ struct HelixPlan {
     fit_tolerance: cadmpeg_ir::geometry::legacy_cache::FitTolerance,
 }
 
+/// One body of the plan, which owns a range of face components.
+struct BodyPlan {
+    /// Object id of the class-`5b` group, when the graph names its groups.
+    group: Option<u32>,
+    kind: BodyKind,
+    hidden: bool,
+    components: std::ops::Range<usize>,
+}
+
 struct OwnershipPlan {
-    body_kind: BodyKind,
+    bodies: Vec<BodyPlan>,
     face_components: Vec<usize>,
     loop_owners: HashMap<u32, usize>,
 }
@@ -116,6 +126,29 @@ impl OwnershipPlan {
             components.entry(component).or_default().push(face);
         }
         components
+    }
+
+    /// Append the bodies of `other` after the bodies of `self`.
+    fn append(&mut self, other: Self) {
+        let faces = self.face_components.len();
+        let components = self.bodies.last().map_or(0, |body| body.components.end);
+        self.bodies
+            .extend(other.bodies.into_iter().map(|body| BodyPlan {
+                components: components + body.components.start..components + body.components.end,
+                ..body
+            }));
+        self.face_components.extend(
+            other
+                .face_components
+                .into_iter()
+                .map(|component| components + component),
+        );
+        self.loop_owners.extend(
+            other
+                .loop_owners
+                .into_iter()
+                .map(|(loop_id, face)| (loop_id, faces + face)),
+        );
     }
 }
 
@@ -168,8 +201,132 @@ struct TransferPlan {
     used_vertices: HashSet<usize>,
 }
 
-/// Transfer a complete B5 graph. Returns `false` without mutation when any
-/// referenced face, pcurve, edge endpoint, or loop chain remains unresolved.
+impl TransferPlan {
+    /// Append the plan of a body that shares no edge with the bodies of `self`.
+    fn append(&mut self, other: Self) {
+        self.ownership.append(other.ownership);
+        self.face_senses.extend(other.face_senses);
+        self.surface_plan.extend(other.surface_plan);
+        self.pcurve_plan.extend(other.pcurve_plan);
+        self.edge_curve_plan.extend(other.edge_curve_plan);
+        self.edge_helix_plan.extend(other.edge_helix_plan);
+        self.edge_support_plan.extend(other.edge_support_plan);
+        self.edge_ids.extend(other.edge_ids);
+        self.loop_orientation.extend(other.loop_orientation);
+        self.exact_support_edges.extend(other.exact_support_edges);
+        self.exact_support_curves.extend(other.exact_support_curves);
+        self.used_vertices.extend(other.used_vertices);
+    }
+}
+
+/// Faces of the groups of a graph, by object id.
+#[derive(Default)]
+pub(in crate::families) struct GroupTransfer {
+    pub(in crate::families) transferred: Vec<u32>,
+    /// Faces of the groups that do not close alone.
+    pub(in crate::families) refused: Vec<u32>,
+    /// Group object ids that failed before the edge-disjointness check.
+    pub(in crate::families) refused_alone: BTreeSet<u32>,
+}
+
+/// Transfer each group whose own faces, loops, and edges close as one body.
+/// The graph keeps the faces and loops of the groups that transfer.
+pub(in crate::families) fn transfer_groups(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    graph: &mut B5Graph,
+    groups: &[&B5BodyGroup],
+    payload: &UnknownId,
+    refusal: &mut crate::nurbs::LaneRefusals,
+    admission: &mut FamilyEntityAdmission<'_, '_>,
+) -> Result<GroupTransfer, cadmpeg_core::CodecError> {
+    let mut faces = std::mem::take(&mut graph.faces)
+        .into_iter()
+        .map(|face| (face.object_id, face))
+        .collect::<HashMap<_, _>>();
+    let mut loops = std::mem::take(&mut graph.loops);
+    let base_chart_senses = std::mem::take(&mut graph.chart_senses);
+    let mut planned: Option<TransferPlan> = None;
+    let mut planned_faces = Vec::new();
+    let mut planned_loops = BTreeMap::new();
+    let mut planned_chart_senses = BTreeMap::new();
+    let mut outcome = GroupTransfer::default();
+    for group in groups {
+        graph.faces = group
+            .faces
+            .iter()
+            .filter_map(|id| faces.get(id).cloned())
+            .collect();
+        graph.loops = graph
+            .faces
+            .iter()
+            .flat_map(|face| &face.loops)
+            .filter_map(|id| {
+                loops
+                    .get_key_value(id)
+                    .map(|(&key, value)| (key, value.clone()))
+            })
+            .collect();
+        graph.chart_senses.clone_from(&group.chart_senses);
+        graph.complete = group.complete && graph.faces.len() == group.faces.len() && graph.closes();
+        let plan = if graph.complete {
+            build_plan(admission.ctx, graph, payload, refusal)?
+        } else {
+            None
+        };
+        let Some(plan) = plan else {
+            outcome.refused.extend(&group.faces);
+            outcome.refused_alone.insert(group.object_id);
+            continue;
+        };
+        if planned
+            .as_ref()
+            .is_some_and(|planned| !planned.edge_ids.is_disjoint(&plan.edge_ids))
+        {
+            outcome.refused.extend(&group.faces);
+            continue;
+        }
+        let mut plan = plan;
+        for face in &graph.faces {
+            faces.remove(&face.object_id);
+        }
+        for loop_id in graph.loops.keys() {
+            loops.remove(loop_id);
+        }
+        for body in &mut plan.ownership.bodies {
+            body.group = Some(group.object_id);
+            body.hidden = !group.shown;
+            if body.kind == BodyKind::Solid && !group.solid {
+                body.kind = BodyKind::Sheet;
+            }
+        }
+        match &mut planned {
+            Some(planned) => planned.append(plan),
+            None => planned = Some(plan),
+        }
+        outcome.transferred.extend(&group.faces);
+        planned_faces.append(&mut graph.faces);
+        planned_loops.append(&mut graph.loops);
+        planned_chart_senses.append(&mut graph.chart_senses);
+    }
+    let Some(plan) = planned else {
+        graph.faces = faces.into_values().collect();
+        graph.loops = loops;
+        graph.chart_senses = base_chart_senses;
+        return Ok(outcome);
+    };
+    graph.faces = planned_faces;
+    graph.loops = planned_loops;
+    graph.chart_senses = planned_chart_senses;
+    if !emit(ir, annotations, graph, plan, payload, refusal, admission)? {
+        outcome.refused.append(&mut outcome.transferred);
+    }
+    Ok(outcome)
+}
+
+/// Transfer a complete B5 graph as one body. Returns `false` without mutation
+/// when any referenced face, pcurve, edge endpoint, or loop chain remains
+/// unresolved.
 pub(in crate::families) fn transfer(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -181,9 +338,21 @@ pub(in crate::families) fn transfer(
     if !graph.complete {
         return Ok(false);
     }
-    let Some(mut plan) = build_plan(admission.ctx, graph, payload, refusal)? else {
+    let Some(plan) = build_plan(admission.ctx, graph, payload, refusal)? else {
         return Ok(false);
     };
+    emit(ir, annotations, graph, plan, payload, refusal, admission)
+}
+
+fn emit(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    graph: &B5Graph,
+    mut plan: TransferPlan,
+    payload: &UnknownId,
+    refusal: &mut crate::nurbs::LaneRefusals,
+    admission: &mut FamilyEntityAdmission<'_, '_>,
+) -> Result<bool, cadmpeg_core::CodecError> {
     if let Err(error) = vertices::emit_vertices(ir, annotations, graph, &plan, admission) {
         return semantic_fallthrough_or_resource(error);
     }
@@ -272,7 +441,7 @@ fn referenced_surface_ids(
     referenced
 }
 
-/// Resolve the whole graph into the cross-pass [`TransferPlan`]. Returns `None`
+/// Resolve the faces of the graph into the cross-pass [`TransferPlan`]. Returns `None`
 /// when any referenced surface, pcurve, edge endpoint, or loop chain fails to
 /// close so the caller leaves the model untouched.
 fn build_plan(
@@ -326,6 +495,7 @@ fn build_plan(
         let mut edge_support_plan = B5SupportPlan::new();
         let mut loop_senses = BTreeMap::new();
         let mut edge_ids = BTreeSet::new();
+        let mut unspanned_pcurves = BTreeSet::new();
         for loop_ in graph.loops.values() {
             if loop_.members.is_empty() {
                 return None;
@@ -409,15 +579,25 @@ fn build_plan(
                 {
                     return None;
                 }
+                let Some(parameter_range) = pcurve_parameter_domain(pcurve) else {
+                    unspanned_pcurves.insert(pcurve_id);
+                    edge_ids.insert(edge_id);
+                    continue;
+                };
                 let knots = pcurve_nurbs_knots(pcurve)?;
                 let knots = knots.into_iter().map(FiniteReal::get).collect::<Vec<_>>();
-                let parameter_range = pcurve_parameter_domain(pcurve)?;
                 let surface = graph.surfaces.get(&loop_.surface)?;
                 let cylinder_reparameterized = matches!(surface, B5Surface::Cylinder { .. });
                 let points = pcurve
                     .control_points
                     .iter()
-                    .map(|point| neutral_pcurve_point(point.get(), surface))
+                    .map(|point| {
+                        neutral_pcurve_point(
+                            point.get(),
+                            surface,
+                            graph.rolling_ball_width(loop_.surface),
+                        )
+                    })
                     .collect::<Vec<_>>();
                 let weights = pcurve.weights.as_ref().map(|weights| {
                     weights
@@ -469,6 +649,7 @@ fn build_plan(
                 };
                 if let Some(geometry) = lifted {
                     let [edge_start, edge_end] = graph.vertices.edge_points(edge_id)?;
+                    let reach = POINT_TOLERANCE.max(graph.edge_gap(edge_id));
                     let oriented_plan = if matches!(surface, B5Surface::Plane { .. }) {
                         match edge_pcurve_parameters(graph, edge_id, pcurve_id) {
                             Some(parameters) => admitted!(oriented_nurbs_range(
@@ -476,7 +657,8 @@ fn build_plan(
                                 &geometry,
                                 parameters.map(FiniteReal::get),
                                 edge_start,
-                                edge_end
+                                edge_end,
+                                reach
                             )),
                             None => None,
                         }
@@ -495,7 +677,7 @@ fn build_plan(
                         };
                         match parameters {
                             Some(parameters) => admitted!(oriented_nurbs_range(
-                                ctx, &geometry, parameters, edge_start, edge_end
+                                ctx, &geometry, parameters, edge_start, edge_end, reach
                             )),
                             None => None,
                         }
@@ -503,7 +685,7 @@ fn build_plan(
                         geometry,
                         CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
                     ) {
-                        oriented_line_plan(&geometry, edge_start, edge_end)
+                        oriented_line_plan(&geometry, edge_start, edge_end, reach)
                     } else if matches!(
                         geometry,
                         CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
@@ -516,8 +698,8 @@ fn build_plan(
                                 surface,
                                 &geometry,
                                 parameters.map(FiniteReal::get),
-                                edge_start,
-                                edge_end,
+                                [edge_start, edge_end],
+                                reach,
                             ) {
                                 Ok(plan) => plan,
                                 Err(error) => return Some(Err(error)),
@@ -601,25 +783,23 @@ fn build_plan(
             admitted!(ctx.alloc_filled(graph.faces.len(), Sense::Forward, "catia b5 face senses"));
         let mut withheld_faces = Vec::new();
         for (index, face) in graph.faces.iter().enumerate() {
-            if matches!(
-                graph.surfaces.get(&face.surface),
-                Some(
-                    B5Surface::Plane { .. }
-                        | B5Surface::Cylinder { .. }
-                        | B5Surface::Cone { .. }
-                        | B5Surface::Torus { .. }
-                        | B5Surface::Nurbs(_)
-                        | B5Surface::Revolution { .. }
-                )
-            ) {
-                let unflipped = face
-                    .loops
-                    .iter()
-                    .all(|id| loop_orientation.get(id).is_some_and(|loop_| !loop_.flipped));
-                match faces::native_carrier_face_sense(graph, face) {
-                    Some(sense) if unflipped => face_senses[index] = sense,
-                    _ => withheld_faces.push(face.object_id),
+            match faces::native_carrier_face_sense(graph, face, &loop_orientation) {
+                Some(sense) => face_senses[index] = sense,
+                None if matches!(
+                    graph.surfaces.get(&face.surface),
+                    Some(
+                        B5Surface::Plane { .. }
+                            | B5Surface::Cylinder { .. }
+                            | B5Surface::Cone { .. }
+                            | B5Surface::Torus { .. }
+                            | B5Surface::Nurbs(_)
+                            | B5Surface::Revolution { .. }
+                    )
+                ) =>
+                {
+                    withheld_faces.push(face.object_id);
                 }
+                None => {}
             }
         }
         if !withheld_faces.is_empty() {
@@ -627,6 +807,14 @@ fn build_plan(
             return None;
         }
         let lifts = edges::SupportLifts::new(ctx, &surface_plan, &pcurve_plan);
+        if !admitted!(stations_reach_vertices(
+            &lifts,
+            graph,
+            &edge_support_plan,
+            &surface_plan
+        )) {
+            return None;
+        }
         let gate_residuals = admitted!(endpoint_gate_residuals(&lifts, graph, &edge_support_plan));
         for (&edge, supports) in &mut edge_support_plan {
             let vertices = graph.vertices.edges()[&edge];
@@ -646,19 +834,10 @@ fn build_plan(
         }
         let mut exact_support_edges = HashSet::new();
         for (&edge, supports) in &edge_support_plan {
-            let Some(&vertices) = graph.vertices.edges().get(&edge) else {
-                continue;
-            };
             let Some([start, end]) = graph.vertices.edge_points(edge) else {
                 continue;
             };
-            let tolerances = vertices.map(|vertex| {
-                endpoint_gate_radius(
-                    gate_residuals
-                        .get(&vertex.combined_index(graph.vertices.raw_points().len()))
-                        .copied(),
-                )
-            });
+            let tolerances = [POINT_TOLERANCE.max(graph.edge_gap(edge)); 2];
             let follows = match b5_supports_follow_edge(&lifts, supports, [start, end], tolerances)
             {
                 Ok(follows) => follows,
@@ -689,6 +868,9 @@ fn build_plan(
             }
         }
 
+        if !unspanned_pcurves.is_empty() {
+            refusal.push_b5_pcurves_unspanned(&Vec::from_iter(unspanned_pcurves));
+        }
         Some(Ok(TransferPlan {
             ownership,
             face_senses,
@@ -707,12 +889,13 @@ fn build_plan(
     .transpose()
 }
 
-pub(in crate::families) fn resolved_surface_geometry(
+/// The neutral lowering of one graph surface, absent for an unknown identity.
+fn resolved_neutral_surface(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &B5Graph,
     surface_id: u32,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<SurfaceGeometry>, cadmpeg_core::CodecError> {
+) -> Result<Option<SurfacePlan>, cadmpeg_core::CodecError> {
     let Some(surface) = graph.surfaces.get(&surface_id) else {
         return Ok(None);
     };
@@ -720,8 +903,20 @@ pub(in crate::families) fn resolved_surface_geometry(
         &cadmpeg_ir::identity_namespace!("catia", "payload", "unknown"),
         cadmpeg_ir::identity_key!("b5-surface"),
     );
-    let geometry =
-        surfaces::neutral_surface(ctx, surface, graph, surface_id, &payload, refusal)?.geometry;
+    surfaces::neutral_surface(ctx, surface, graph, surface_id, &payload, refusal).map(Some)
+}
+
+pub(in crate::families) fn resolved_surface_geometry(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    graph: &B5Graph,
+    surface_id: u32,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<Option<SurfaceGeometry>, cadmpeg_core::CodecError> {
+    let Some(SurfacePlan { geometry, .. }) =
+        resolved_neutral_surface(ctx, graph, surface_id, refusal)?
+    else {
+        return Ok(None);
+    };
     Ok((!matches!(
         geometry,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
@@ -753,17 +948,13 @@ pub(in crate::families) fn resolved_revolution_surface(
     surface_id: u32,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<ResolvedRevolutionSurface>, cadmpeg_core::CodecError> {
-    let Some(surface) = graph.surfaces.get(&surface_id) else {
-        return Ok(None);
-    };
-    let payload = UnknownId::compose(
-        &cadmpeg_ir::identity_namespace!("catia", "payload", "unknown"),
-        cadmpeg_ir::identity_key!("b5-surface"),
-    );
-    let SurfacePlan {
+    let Some(SurfacePlan {
         geometry,
         procedure,
-    } = surfaces::neutral_surface(ctx, surface, graph, surface_id, &payload, refusal)?;
+    }) = resolved_neutral_surface(ctx, graph, surface_id, refusal)?
+    else {
+        return Ok(None);
+    };
     let Some(SurfaceProcedure::Revolution(plan)) = procedure else {
         return Ok(None);
     };
@@ -877,13 +1068,16 @@ pub(in crate::families) fn resolved_object_stream_pcurve(
     let Some((knots, control_points)) = pcurve.bspline() else {
         return Ok(None);
     };
+    let rolling_ball_width = graph.and_then(|graph| graph.rolling_ball_width(pcurve.support_id));
     let Some(nurbs) = crate::nurbs::note_refusal(
         PcurveNurbs::from_lanes(
             crate::families::a5a8::records::A8Pcurve::DEGREE,
             knots,
             control_points
                 .into_iter()
-                .map(|point| pcurves::neutral_pcurve_point(point.get(), surface))
+                .map(|point| {
+                    pcurves::neutral_pcurve_point(point.get(), surface, rolling_ball_width)
+                })
                 .collect::<Vec<_>>(),
             None,
             false,
@@ -907,15 +1101,10 @@ pub(in crate::families) fn resolved_surface_procedural_definition(
     surface_id: u32,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<(u32, ProceduralSurfaceDefinition)>, cadmpeg_core::CodecError> {
-    let Some(surface) = graph.surfaces.get(&surface_id) else {
+    let Some(plan) = resolved_neutral_surface(ctx, graph, surface_id, refusal)? else {
         return Ok(None);
     };
-    let payload = UnknownId::compose(
-        &cadmpeg_ir::identity_namespace!("catia", "payload", "unknown"),
-        cadmpeg_ir::identity_key!("b5-surface"),
-    );
-    let procedure = surfaces::neutral_surface(ctx, surface, graph, surface_id, &payload, refusal)?;
-    Ok(match procedure.procedure {
+    Ok(match plan.procedure {
         Some(SurfaceProcedure::RollingBall {
             carrier_object_id,
             definition,
@@ -971,7 +1160,7 @@ pub(in crate::families) struct ResolvedExtrusionSurface {
     pub(in crate::families) directrix_parameter_range: IncreasingParameterInterval,
     /// Unit world-space extrusion direction.
     pub(in crate::families) direction: UnitVector3,
-    /// Increasing native U and V chart bounds.
+    /// Directrix parameter interval, then signed extrusion distance interval.
     pub(in crate::families) parameter_bounds: [IncreasingParameterInterval; 2],
     /// Exact directrix construction.
     pub(in crate::families) directrix: ResolvedExtrusionDirectrix,
@@ -1073,55 +1262,19 @@ pub(in crate::families) fn resolved_extrusion_surface(
     (|| -> Option<Result<ResolvedExtrusionSurface, cadmpeg_core::CodecError>> {
         let construction_id = graph.canonical_surface_id(surface_id)?;
         let extrusion = graph.extrusion_surfaces.get(&construction_id)?;
-        let active = extrusion.parameter_bounds[1];
-        let mut resolve_support = |(
-            surface_object_id,
-            pcurve_object_id,
-            pcurve_parameter_range,
-        ): (u32, u32, [FiniteReal; 2])|
-         -> Result<
-            Option<(ResolvedExtrusionSupport, CurveGeometry)>,
-            cadmpeg_core::CodecError,
-        > {
-            (|| -> Option<Result<(ResolvedExtrusionSupport, CurveGeometry), cadmpeg_core::CodecError>> {
-                let source_surface = graph.surfaces.get(&surface_object_id)?;
-                let surface =
-                    match resolved_surface_geometry(ctx, graph, surface_object_id, refusal) {
-                        Ok(Some(surface)) => surface,
+        let active = extrusion.parameter_bounds[0];
+        let directrix = match &extrusion.directrix {
+            B5ExtrusionDirectrix::SurfaceCurve { support, .. } => {
+                let (support, curve) =
+                    match resolved_directrix_side(ctx, graph, *support, active, refusal) {
+                        Ok(Some(value)) => value,
                         Ok(None) => return None,
                         Err(error) => return Some(Err(error)),
                     };
-                let pcurve = graph.pcurves.get(&pcurve_object_id)?;
-                let domain = pcurve_parameter_domain(pcurve)?;
-                bounded_occurrence_range(pcurve_parameter_range, domain)?;
-                let curve = match pcurves::parameterized_lift(ctx, pcurve, source_surface) {
-                    Ok(Some(curve)) => curve,
-                    Ok(None) => return None,
-                    Err(error) => return Some(Err(error)),
-                };
-                Some(Ok((ResolvedExtrusionSupport {
-                    surface_object_id,
-                    surface,
-                }, curve)))
-            })()
-            .transpose()
-        };
-        let directrix = match &extrusion.directrix {
-            B5ExtrusionDirectrix::SurfaceCurve { support, .. } => {
-                let (resolved_support, curve) = match resolve_support(*support) {
-                    Ok(Some(value)) => value,
-                    Ok(None) => return None,
-                    Err(error) => return Some(Err(error)),
-                };
-                let curve = curve_on_parameter_range(curve, support.2.map(FiniteReal::get), active, &format_args!(
-                        "b5 extrusion directrix on surface record #{}",
-                        resolved_support.surface_object_id
-                    ), refusal)?;
-                ResolvedExtrusionDirectrix::SurfaceCurve { support: resolved_support, curve }
+                ResolvedExtrusionDirectrix::SurfaceCurve { support, curve }
             }
             B5ExtrusionDirectrix::Offset {
                 source,
-                source_parameter_range,
                 distance,
                 direction,
                 ..
@@ -1132,15 +1285,12 @@ pub(in crate::families) fn resolved_extrusion_surface(
                 else {
                     return None;
                 };
-                let (support, source_curve) = match resolve_support(*support) {
-                    Ok(Some(value)) => value,
-                    Ok(None) => return None,
-                    Err(error) => return Some(Err(error)),
-                };
-                let source_curve = curve_on_parameter_range(source_curve, source_parameter_range.endpoints(), active, &format_args!(
-                        "b5 offset extrusion source curve on surface record #{}",
-                        support.surface_object_id
-                    ), refusal)?;
+                let (support, source_curve) =
+                    match resolved_directrix_side(ctx, graph, *support, active, refusal) {
+                        Ok(Some(value)) => value,
+                        Ok(None) => return None,
+                        Err(error) => return Some(Err(error)),
+                    };
                 ResolvedExtrusionDirectrix::Offset {
                     source_object_id: *object_id,
                     support,
@@ -1182,101 +1332,106 @@ fn copy_lifted_curve(curve: &CurveGeometry) -> Result<CurveGeometry, cadmpeg_cor
     })
 }
 
-fn curve_on_parameter_range(
-    curve: CurveGeometry,
-    source: [f64; 2],
-    target: IncreasingParameterInterval,
-    record: &dyn std::fmt::Display,
+/// Lift one side of a directrix through its support surface, in the native
+/// parameter of the pcurve. The curve covers `active`.
+fn resolved_directrix_side(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    graph: &B5Graph,
+    (surface_object_id, pcurve_object_id, pcurve_range): (u32, u32, [FiniteReal; 2]),
+    active: IncreasingParameterInterval,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<CurveGeometry> {
-    let source_interval = IncreasingParameterInterval::new(source)?;
-    let target_interval = target;
-    let target = target_interval.endpoints();
-    if target
-        .into_iter()
-        .all(|value| cadmpeg_ir::math::parameter_in_domain(value, source, 64.0 * f64::EPSILON))
+) -> Result<Option<(ResolvedExtrusionSupport, CurveGeometry)>, cadmpeg_core::CodecError> {
+    let (Some(source_surface), Some(pcurve)) = (
+        graph.surfaces.get(&surface_object_id),
+        graph.pcurves.get(&pcurve_object_id),
+    ) else {
+        return Ok(None);
+    };
+    let pcurve = B5Pcurve {
+        parameterization: B5PcurveParameterization::Native,
+        ..pcurve.clone()
+    };
+    if pcurve_parameter_domain(&pcurve)
+        .and_then(|domain| bounded_occurrence_range(pcurve_range, domain))
+        .is_none()
     {
-        return Some(curve);
+        return Ok(None);
     }
-    let source_span = source[1] - source[0];
-    let target_span = target[1] - target[0];
-    let target_per_source = target_span / source_span;
-    let source_per_target = source_span / target_span;
+    let Some(surface) = resolved_surface_geometry(ctx, graph, surface_object_id, refusal)? else {
+        return Ok(None);
+    };
+    let curve = pcurves::parameterized_lift(ctx, &pcurve, source_surface, refusal)?
+        .filter(|curve| curve_covers(curve, active));
+    Ok(curve.map(|curve| {
+        (
+            ResolvedExtrusionSupport {
+                surface_object_id,
+                surface,
+            },
+            curve,
+        )
+    }))
+}
+
+fn curve_covers(curve: &CurveGeometry, range: IncreasingParameterInterval) -> bool {
     match curve {
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(mut curve)) => {
-            let mapped = curve
-                .knots()
-                .iter()
-                .map(|knot| target[0] + (*knot - source[0]) * target_per_source)
-                .collect::<Vec<_>>();
-            let mapped = if mapped.iter().all(|knot| knot.is_finite()) {
-                mapped
-            } else {
-                curve
-                    .knots()
-                    .iter()
-                    .map(|knot| {
-                        target_interval
-                            .map_from(
-                                source_interval,
-                                cadmpeg_ir::scalar::FiniteReal::new(*knot)?,
-                                false,
-                            )
-                            .ok()
-                            .map(cadmpeg_ir::scalar::FiniteReal::get)
-                    })
-                    .collect::<Option<Vec<_>>>()?
-            };
-            if curve
-                .edit_knots(|knots| knots.copy_from_slice(&mapped))
-                .is_err()
-            {
-                return None;
-            }
-            Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) => nurbs_curve_domain(curve)
+            .is_some_and(|domain| {
+                range.endpoints().into_iter().all(|value| {
+                    cadmpeg_ir::math::parameter_in_domain(value, domain, 64.0 * f64::EPSILON)
+                })
+            }),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(_) | SolvedCurveGeometry::Circle(_)) => {
+            true
         }
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-            let origin = line_curve.origin().get();
-            let direction = *line_curve.direction().as_raw();
-            if source_per_target != 1.0 {
-                return crate::nurbs::note_refusal(
-                    cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-                        1,
-                        vec![target[0], target[0], target[1], target[1]],
-                        source
-                            .into_iter()
-                            .map(|parameter| {
-                                Point3::new(
-                                    origin.x + parameter * direction.x,
-                                    origin.y + parameter * direction.y,
-                                    origin.z + parameter * direction.z,
-                                )
-                            })
-                            .collect::<Vec<_>>(),
-                        None,
-                        false,
-                    ),
-                    refusal,
-                    format_args!(
-                        "b5 line curve reparameterized onto its occurrence range: {record}"
-                    ),
-                )
-                .map(SolvedCurveGeometry::Nurbs)
-                .map(CurveGeometry::Solved);
-            }
-            Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::new(
-                    FinitePoint3::new(Point3::new(
-                        origin.x + (source[0] - target[0] * source_per_target) * direction.x,
-                        origin.y + (source[0] - target[0] * source_per_target) * direction.y,
-                        origin.z + (source[0] - target[0] * source_per_target) * direction.z,
-                    ))?,
-                    line_curve.direction(),
-                ),
-            )))
-        }
-        _ => None,
+        _ => false,
     }
+}
+
+fn nurbs_curve_domain(curve: &NurbsCurve) -> Option<[f64; 2]> {
+    let knots = curve.knots().as_slice();
+    Some([
+        *knots.get(usize::try_from(curve.degree()).ok()?)?,
+        *knots.get(curve.pole_count())?,
+    ])
+}
+
+/// Lift the profile of a revolution whose curve lies on a plane. The curve
+/// must state `interval` as its complete domain.
+fn resolved_revolution_profile(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    graph: &B5Graph,
+    profile_curve: u32,
+    interval: IncreasingParameterInterval,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<Option<NurbsCurve>, cadmpeg_core::CodecError> {
+    let Some(B5ExtrusionDirectrix::SurfaceCurve { support, .. }) =
+        graph.revolution_profiles.get(&profile_curve)
+    else {
+        return Ok(None);
+    };
+    if !matches!(
+        graph.surfaces.get(&support.0),
+        Some(B5Surface::Plane { .. })
+    ) {
+        return Ok(None);
+    }
+    let Some((_, CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))) =
+        resolved_directrix_side(ctx, graph, *support, interval, refusal)?
+    else {
+        return Ok(None);
+    };
+    Ok(nurbs_curve_domain(&curve)
+        .is_some_and(|domain| {
+            domain.into_iter().all(|value| {
+                cadmpeg_ir::math::parameter_in_domain(
+                    value,
+                    interval.endpoints(),
+                    64.0 * f64::EPSILON,
+                )
+            })
+        })
+        .then_some(curve))
 }
 
 pub(in crate::families) fn resolved_offset_surface(
@@ -1296,22 +1451,40 @@ pub(in crate::families) fn resolved_offset_surface(
     if offset.carrier_kind == super::graph::B5OffsetCarrierKind::Cone {
         return Ok(None);
     }
-    let support = if let Some(geometry) =
-        resolved_surface_geometry(ctx, graph, offset.source_surface, refusal)?
-    {
-        ResolvedOffsetSupport::Geometry(geometry)
-    } else if let Some(extrusion) =
-        resolved_extrusion_surface(ctx, graph, offset.source_surface, refusal)?
-    {
-        ResolvedOffsetSupport::Extrusion(Box::new(extrusion))
-    } else {
-        return Ok(None);
+    // An offset of an offset is the offset of the first support by the sum of
+    // the distances.
+    let mut layer = offset;
+    let mut layers = BTreeSet::from([construction_id]);
+    let mut distance = offset.distance;
+    let support = loop {
+        let source = layer.source_surface;
+        if let Some(geometry) = resolved_surface_geometry(ctx, graph, source, refusal)? {
+            break ResolvedOffsetSupport::Geometry(geometry);
+        }
+        if let Some(extrusion) = resolved_extrusion_surface(ctx, graph, source, refusal)? {
+            break ResolvedOffsetSupport::Extrusion(Box::new(extrusion));
+        }
+        let Some((id, inner)) = graph
+            .canonical_surface_id(source)
+            .and_then(|id| Some((id, graph.offset_surfaces.get(&id)?)))
+            .filter(|(_, inner)| inner.carrier_kind != super::graph::B5OffsetCarrierKind::Cone)
+        else {
+            return Ok(None);
+        };
+        let Some(sum) = FiniteReal::new(distance.get() + inner.distance.get()) else {
+            return Ok(None);
+        };
+        if !layers.insert(id) {
+            return Ok(None);
+        }
+        distance = sum;
+        layer = inner;
     };
     Ok(Some(ResolvedOffsetSurface {
         carrier_object_id: offset.carrier_surface,
-        support_object_id: offset.source_surface,
+        support_object_id: layer.source_surface,
         support,
-        distance: offset.distance,
+        distance,
         parameter_bounds: offset.parameter_bounds,
     }))
 }

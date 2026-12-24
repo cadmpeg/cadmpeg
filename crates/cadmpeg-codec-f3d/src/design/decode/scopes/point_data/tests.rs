@@ -5,25 +5,28 @@ use cadmpeg_core::serde_erase::json;
 use super::exact_work_point_construction;
 use super::POINT_DATA_TYPE_GUID;
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
+use crate::design::test_support::append_point_data;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_geometry::DesignWorkPointRule;
 use crate::test_support::lp_utf16;
 use std::collections::HashMap;
 
-/// A `WorkPoint` scope record, its paired header, and one point-data record
-/// frame: the indexed header, the payload prologue with an optional property
-/// block, the class-level members of `version`, a base-level run of `inputs`
-/// references, and the second header that closes the frame.
-fn work_point_stream(
-    class_tag: &str,
-    version: u32,
-    property: bool,
-    pick_point: Option<u64>,
-    position: [f64; 3],
-    reference_type: u32,
-    inputs: u32,
-) -> (Vec<u8>, DesignParameterScope, usize) {
+/// The `WorkPoint` construction of `scope` when the segment names no types.
+fn untyped_work_point(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+) -> Option<crate::records::feature::work_geometry::DesignWorkPointConstruction> {
+    exact_work_point_construction(
+        bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(bytes),
+        scope,
+        &HashMap::new(),
+    )
+}
+
+/// A `WorkPoint` scope record and its paired header.
+fn work_point_scope_record() -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"427");
@@ -43,6 +46,54 @@ fn work_point_stream(
     bytes.extend_from_slice(b"259");
     bytes.extend_from_slice(&12u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 11]);
+    bytes
+}
+
+fn parse_work_point_scope(bytes: &[u8]) -> DesignParameterScope {
+    let header = DesignRecordHeader {
+        id: "generated:scope-header#0".into(),
+        record_index: 12,
+        class_tag: crate::records::references::DesignClassTag::try_from("427".to_owned()).unwrap(),
+        byte_offset: 0,
+    };
+    parse_parameter_scope(
+        bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(bytes),
+        header.record_index,
+        &header.class_tag,
+        header.byte_offset,
+    )
+    .unwrap()
+    .expect("WorkPoint scope")
+}
+
+/// A `WorkPoint` stream whose class `282` point record reads inputs 56 and 57
+/// and spans 208 bytes. The offsets are those of the point record, its
+/// position, and its input count.
+fn direct_work_point_stream(
+    position: [f64; 3],
+    reference_type: u32,
+) -> (Vec<u8>, DesignParameterScope, [usize; 3]) {
+    let mut bytes = work_point_scope_record();
+    let offsets = append_point_data(&mut bytes, 55, position, reference_type, [56, 57]);
+    let scope = parse_work_point_scope(&bytes);
+    (bytes, scope, offsets)
+}
+
+/// A `WorkPoint` scope record, its paired header, and one point-data record
+/// frame: the indexed header, the payload prologue with an optional property
+/// block, the class-level members of `version`, a base-level run of `inputs`
+/// references, and the second header that closes the frame.
+fn work_point_stream(
+    class_tag: &str,
+    version: u32,
+    property: bool,
+    pick_point: Option<u64>,
+    position: [f64; 3],
+    reference_type: u32,
+    inputs: u32,
+) -> (Vec<u8>, DesignParameterScope, usize) {
+    let mut bytes = work_point_scope_record();
 
     bytes.extend_from_slice(
         &(u32::try_from(class_tag.len()).expect("fixture value fits u32")).to_le_bytes(),
@@ -99,21 +150,7 @@ fn work_point_stream(
     bytes.extend_from_slice(b"259");
     bytes.extend_from_slice(&55u32.to_le_bytes());
 
-    let header = DesignRecordHeader {
-        id: "generated:scope-header#0".into(),
-        record_index: 12,
-        class_tag: crate::records::references::DesignClassTag::try_from("427".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
-    let scope = parse_parameter_scope(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        header.record_index,
-        &header.class_tag,
-        header.byte_offset,
-    )
-    .unwrap()
-    .expect("WorkPoint scope");
+    let scope = parse_work_point_scope(&bytes);
     (bytes, scope, position_at)
 }
 
@@ -154,7 +191,7 @@ fn work_point_reads_the_class_version_its_type_table_stores() {
             &scope,
             &HashMap::from([(9, (POINT_DATA_TYPE_GUID, 0))])
         ),
-        exact_work_point_construction(&bytes, &records, &scope, &HashMap::new())
+        untyped_work_point(&bytes, &scope)
     );
 }
 
@@ -193,13 +230,7 @@ fn work_point_position_survives_a_property_block_and_a_present_pick_point() {
     let (bytes, scope, position_at) =
         work_point_stream("282", 3, true, Some(9), [1.25, -2.5, 3.75], 20, 1);
 
-    let frame = exact_work_point_construction(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &HashMap::new(),
-    )
-    .expect("work point frame");
+    let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
     assert_eq!(
         frame.position.map(cadmpeg_ir::scalar::FiniteReal::get),
         [1.25, -2.5, 3.75]
@@ -214,13 +245,8 @@ fn work_point_position_reads_every_class_version_that_stores_one() {
         let (bytes, scope, position_at) =
             work_point_stream("282", version, false, None, [4.0, 5.0, 6.0], 5, 1);
 
-        let frame = exact_work_point_construction(
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &scope,
-            &HashMap::new(),
-        )
-        .unwrap_or_else(|| panic!("class version {version}"));
+        let frame =
+            untyped_work_point(&bytes, &scope).unwrap_or_else(|| panic!("class version {version}"));
         assert_eq!(
             frame.position.map(cadmpeg_ir::scalar::FiniteReal::get),
             [4.0, 5.0, 6.0],
@@ -253,45 +279,44 @@ fn work_point_rejects_a_registered_entity_of_another_type() {
 }
 
 #[test]
+fn work_point_rejects_a_registered_version_whose_members_are_not_known() {
+    let (bytes, scope, position_at) =
+        work_point_stream("282", 3, false, None, [4.0, 5.0, 6.0], 5, 1);
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    for (version, position_offset) in [(3, Some(u64_from_index(position_at))), (4, None)] {
+        assert_eq!(
+            exact_work_point_construction(
+                &bytes,
+                &records,
+                &scope,
+                &HashMap::from([(55, (POINT_DATA_TYPE_GUID, version))]),
+            )
+            .map(|frame| frame.position_offset),
+            position_offset
+        );
+    }
+}
+
+#[test]
 fn work_point_uses_the_serialized_input_count_for_every_rule() {
     // The input count is a member of the point-data level. It frames the
     // run independently of the rule selector, including three-input
     // constructions.
     let (bytes, scope, _) = work_point_stream("282", 2, false, None, [1.0, 2.0, 3.0], 18, 1);
 
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let frame = exact_work_point_construction(&bytes, &records, &scope, &HashMap::new())
-        .expect("work point frame");
+    let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
     assert_eq!(work_point_input_indices(&frame.rule), [70]);
     assert_eq!(frame.rule.reference_type(), 18);
     let (bytes, scope, _) = work_point_stream("282", 2, false, None, [1.0, 2.0, 3.0], 14, 2);
-    let frame = exact_work_point_construction(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &HashMap::new(),
-    )
-    .expect("work point frame");
+    let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
     assert_eq!(work_point_input_indices(&frame.rule), [70, 71]);
 
     let (bytes, scope, _) = work_point_stream("282", 2, false, None, [1.0, 2.0, 3.0], 8, 3);
-    let frame = exact_work_point_construction(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &HashMap::new(),
-    )
-    .expect("work point frame");
+    let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
     assert_eq!(work_point_input_indices(&frame.rule), [70, 71, 72]);
 
     let (bytes, scope, _) = work_point_stream("282", 2, false, None, [1.0, 2.0, 3.0], 18, 2);
-    let frame = exact_work_point_construction(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &HashMap::new(),
-    )
-    .expect("work point frame");
+    let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
     assert_eq!(work_point_input_indices(&frame.rule), [70, 71]);
 }
 
@@ -307,13 +332,7 @@ fn work_point_rule_codes_select_typed_input_arities() {
             reference_type,
             arity,
         );
-        let frame = exact_work_point_construction(
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &scope,
-            &HashMap::new(),
-        )
-        .expect("work point frame");
+        let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
         assert_eq!(frame.rule.reference_type(), reference_type);
         assert_eq!(u32::try_from(frame.rule.inputs().len()).unwrap(), arity);
         assert!(match frame.rule.form() {
@@ -336,13 +355,7 @@ fn work_point_rule_codes_select_typed_input_arities() {
 #[test]
 fn work_point_rule_code_with_wrong_arity_remains_native() {
     let (bytes, scope, _) = work_point_stream("282", 2, false, None, [1.0, 2.0, 3.0], 5, 2);
-    let frame = exact_work_point_construction(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &HashMap::new(),
-    )
-    .expect("work point frame");
+    let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
 
     assert!(matches!(
         frame.rule.form(),
@@ -356,13 +369,7 @@ fn work_point_rule_code_with_wrong_arity_remains_native() {
 #[test]
 fn work_point_rule_rejects_an_incompatible_input_carrier() {
     let (bytes, scope, _) = work_point_stream("282", 2, false, None, [1.0, 2.0, 3.0], 14, 2);
-    let frame = exact_work_point_construction(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &HashMap::new(),
-    )
-    .expect("work point frame");
+    let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
     let mut wire = json::to_value(&frame.rule).expect("serialize valid rule");
 
     wire["inputs"][1]["carrier"] = cadmpeg_core::json!({
@@ -373,73 +380,9 @@ fn work_point_rule_rejects_an_incompatible_input_carrier() {
 
 #[test]
 fn work_point_direct_record_carries_model_space_position() {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"427");
-    bytes.extend_from_slice(&12u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&55u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    bytes.extend_from_slice(&7u32.to_le_bytes());
-    lp_utf16(&mut bytes, "WorkPoint");
-    let mut tail = [0; 78];
-    tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-    tail[31..35].copy_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&tail);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"259");
-    bytes.extend_from_slice(&12u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 11]);
-
-    let point_at = bytes.len();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"282");
-    bytes.extend_from_slice(&55u32.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 27]);
-    let position_at = bytes.len();
-    for value in [1.25, -2.5, 3.75] {
-        bytes.extend_from_slice(&f64::to_le_bytes(value));
-    }
-    bytes.extend_from_slice(&7u32.to_le_bytes());
-    for _ in 0..3 {
-        bytes.extend_from_slice(&f64::to_le_bytes(-1.0));
-    }
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for target in [56u32, 57] {
-        bytes.push(1);
-        bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-        bytes.extend_from_slice(&[0, 0]);
-    }
-    bytes.resize(point_at + 208, 0);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"259");
-    bytes.extend_from_slice(&55u32.to_le_bytes());
-
-    let header = DesignRecordHeader {
-        id: "generated:scope-header#0".into(),
-        record_index: 12,
-        class_tag: crate::records::references::DesignClassTag::try_from("427".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
-    let scope = parse_parameter_scope(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        header.record_index,
-        &header.class_tag,
-        header.byte_offset,
-    )
-    .unwrap()
-    .expect("WorkPoint scope");
-    let frame = exact_work_point_construction(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &HashMap::new(),
-    )
-    .expect("work point frame");
+    let (mut bytes, scope, [point_at, position_at, _]) =
+        direct_work_point_stream([1.25, -2.5, 3.75], 7);
+    let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
     assert_eq!(
         frame.position.map(cadmpeg_ir::scalar::FiniteReal::get),
         [1.25, -2.5, 3.75]
@@ -450,13 +393,7 @@ fn work_point_direct_record_carries_model_space_position() {
     bytes[point_at + 66..point_at + 70].copy_from_slice(&1u32.to_le_bytes());
     bytes[point_at + 94..point_at + 98].copy_from_slice(&1u32.to_le_bytes());
     bytes.drain(point_at + 197..point_at + 208);
-    let frame = exact_work_point_construction(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &HashMap::new(),
-    )
-    .expect("work point frame");
+    let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
     assert_eq!(
         frame.position.map(cadmpeg_ir::scalar::FiniteReal::get),
         [1.25, -2.5, 3.75]
@@ -470,86 +407,21 @@ fn work_point_direct_record_carries_model_space_position() {
 fn work_point_input_count_frames_the_rule_inputs() {
     // The counted input run is framed by its serialized count. The rule
     // selector is retained independently and does not impose a fixed arity.
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"427");
-    bytes.extend_from_slice(&12u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&55u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    bytes.extend_from_slice(&7u32.to_le_bytes());
-    lp_utf16(&mut bytes, "WorkPoint");
-    let mut tail = [0; 78];
-    tail[0..4].copy_from_slice(&1u32.to_le_bytes());
-    tail[31..35].copy_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&tail);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"259");
-    bytes.extend_from_slice(&12u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 11]);
-
-    let point_at = bytes.len();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"282");
-    bytes.extend_from_slice(&55u32.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 27]);
-    let position_at = bytes.len();
-    for value in [4.0, 5.0, 6.0] {
-        bytes.extend_from_slice(&f64::to_le_bytes(value));
-    }
-    bytes.extend_from_slice(&18u32.to_le_bytes());
-    for _ in 0..3 {
-        bytes.extend_from_slice(&f64::to_le_bytes(-1.0));
-    }
-    let count_at = bytes.len();
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for target in [56u32, 57] {
-        bytes.push(1);
-        bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-        bytes.extend_from_slice(&[0, 0]);
-    }
-    bytes.resize(point_at + 208, 0);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"259");
-    bytes.extend_from_slice(&55u32.to_le_bytes());
-
-    let header = DesignRecordHeader {
-        id: "generated:scope-header#0".into(),
-        record_index: 12,
-        class_tag: crate::records::references::DesignClassTag::try_from("427".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let scope = parse_parameter_scope(
-        &bytes,
-        &records,
-        header.record_index,
-        &header.class_tag,
-        header.byte_offset,
-    )
-    .unwrap()
-    .expect("WorkPoint scope");
-    let frame = exact_work_point_construction(&bytes, &records, &scope, &HashMap::new())
-        .expect("work point frame");
+    let (mut bytes, scope, [_, position_at, count_at]) =
+        direct_work_point_stream([4.0, 5.0, 6.0], 18);
+    let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
     assert_eq!(frame.rule.reference_type(), 18);
     assert_eq!(work_point_input_indices(&frame.rule), [56, 57]);
 
     bytes[count_at..count_at + 4].copy_from_slice(&1u32.to_le_bytes());
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let frame = exact_work_point_construction(&bytes, &records, &scope, &HashMap::new())
-        .expect("work point frame");
+    let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
     assert_eq!(frame.rule.reference_type(), 18);
     assert_eq!(work_point_input_indices(&frame.rule), [56]);
 
     // A rule above the values the shipped range check admitted still names a
     // coordinate when its input arity agrees.
     bytes[position_at + 24..position_at + 28].copy_from_slice(&64u32.to_le_bytes());
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let frame = exact_work_point_construction(&bytes, &records, &scope, &HashMap::new())
-        .expect("work point frame");
+    let frame = untyped_work_point(&bytes, &scope).expect("work point frame");
     assert_eq!(
         frame.position.map(cadmpeg_ir::scalar::FiniteReal::get),
         [4.0, 5.0, 6.0]

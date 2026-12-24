@@ -18,10 +18,7 @@ fn listed_point_follows(r: &mut Reader<'_>) -> Res<bool> {
     if r.eq(r.p + RECORD_OBJECT_AT, &[0, 0]) {
         return Ok(false);
     }
-    let snapshot = r.snapshot();
-    let found = point_mask_after_head(r);
-    r.restore(snapshot);
-    found
+    r.look_ahead(point_mask_after_head)
 }
 
 /// Skips the gap between two counted records that holds a u32 other than zero: eight zero
@@ -289,10 +286,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::reader::{
-    bad, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat, WalkedText, V,
+    bad, GlyphOutline, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat, WalkedCharacter,
+    WalkedText, V,
 };
 use super::feature::dimension::SPATIAL_DIM_HANDLE;
-use super::feature::{before_named_string, is_handle_block_version, FIRST_BLOCK_CONTAINER_VERSION};
+use super::feature::ref_plane::bare_face_context_at;
+use super::feature::{
+    before_named_string, class_name_at, is_handle_block_version, FIRST_BLOCK_CONTAINER_VERSION,
+};
 use super::feature::{feature, isclass, isver, objat, ver_or, FFFEFF, M12345, TWO_HANDLE_RUN, UCS};
 use super::refs::refblock;
 use crate::layout::block_definition_identity as block_identity;
@@ -1457,16 +1458,8 @@ fn okat(r: &Reader<'_>, q: usize) -> Res<bool> {
 
 /// `isdim` (inside `sketch`).
 fn isdim(r: &Reader<'_>, q: usize) -> Res<bool> {
-    let w = r.pu16(q)?;
-    let nm: String = if w == 0xffff {
-        let l = usize::from(r.pu16(q + 4)?);
-        r.slice(q + 6, l).iter().map(|&b| char::from(b)).collect()
-    } else if let Some(class) = r.tagged_class_at(q) {
-        class.to_string()
-    } else {
-        return Ok(false);
-    };
-    Ok(nm.starts_with("sg") && (nm.ends_with("Dist") || nm.ends_with("Dim")))
+    Ok(class_name_at(r, q)?
+        .is_some_and(|nm| nm.starts_with("sg") && (nm.ends_with("Dist") || nm.ends_with("Dim"))))
 }
 
 /// `ishandle` (inside `sketch`).
@@ -2379,26 +2372,19 @@ fn slot_map_follows(reader: &Reader<'_>) -> bool {
 /// position does not read as the tail.
 fn region_tail(reader: &mut Reader<'_>) -> Res<V> {
     if !block_map_follows(reader)? {
-        let saved = reader.snapshot();
-        let with_pointer = (|| -> Res<V> {
+        let with_pointer = reader.attempt(|reader| {
             reader.ptr(None)?;
             sktail(reader)
-        })();
-        match with_pointer {
+        })?;
+        let first = match with_pointer {
             Ok(kind) => return Ok(kind),
-            Err(Stop::Refused(limit)) => return Err(Stop::Refused(limit)),
-            Err(first) => {
-                reader.restore(saved);
-                if let Ok(kind) = sktail(reader) {
-                    reader.layout_assumptions.push(
-                        "sketch tail: assume the slot map follows the null region-list pointer"
-                            .to_owned(),
-                    );
-                    return Ok(kind);
-                }
-                return Err(first);
-            }
-        }
+            Err(first) => first,
+        };
+        let kind = sktail(reader).map_err(|_| first)?;
+        reader.layout_assumptions.push(
+            "sketch tail: assume the slot map follows the null region-list pointer".to_owned(),
+        );
+        return Ok(kind);
     }
     sktail(reader)
 }
@@ -3856,7 +3842,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     if !reader.st.mate
         && me == "moCylinderRef_w"
         && entry.obj_class() == Some("moCompFace_c")
-        && in_context_at(reader, at)
+        && bare_face_context_at(reader, at)
     {
         // The in-context form of a cylinder: u16 `0`, u16 `1`, a context component, twelve zero
         // bytes, i32 `-1`, the box and the cylinder (eleven f64), seven zero bytes and u16 `3`.
@@ -3878,7 +3864,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     if !reader.st.mate
         && me == "moSingleFaceRef_w"
         && entry.obj_class() == Some("moCompFace_c")
-        && in_context_at(reader, at)
+        && bare_face_context_at(reader, at)
     {
         // The in-context form: u16 `0`, u16 `1` and a context component (with the component
         // transforms and the face's handle block).
@@ -3912,11 +3898,11 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                     let solid = reader.ptr(None)?;
                     super::feature::body_selector(reader)?;
                     super::endspec::up_to_body_handle(reader)?;
-                    let context_lead = if in_context_at(reader, reader.p) {
+                    let context_lead = if bare_face_context_at(reader, reader.p) {
                         Some(4)
                     } else {
                         // The handle block can end with the form's u16 `0`.
-                        (reader.p >= 2 && in_context_at(reader, reader.p - 2)).then_some(2)
+                        (reader.p >= 2 && bare_face_context_at(reader, reader.p - 2)).then_some(2)
                     };
                     if let Some(lead) = context_lead {
                         // The body's own in-context form: its context component, zero bytes, u32 `1`
@@ -4069,7 +4055,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         }) {
             // Words, the handle block, the line's range and geometry and its direction block.
             let words = reader.slice(at, run.max(at) - at).to_vec();
-            let snapshot = reader.snapshot();
+            let from = reader.p;
             reader.p = run + PLANE_LINE_HANDLE;
             let range = f64s(reader, 2)?;
             let geometry = f64s(reader, 6)?;
@@ -4090,7 +4076,12 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                     ]));
                 }
             }
-            match line_direction(reader) {
+            let direction = if entity_line {
+                reader.attempt(line_direction)?
+            } else {
+                Ok(line_direction(reader)?)
+            };
+            match direction {
                 Ok(direction) => {
                     return Ok(V::map([
                         ("entry", V::from(entry)),
@@ -4101,8 +4092,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                     ]));
                 }
                 // A sketch entity's line can have another tail; its other forms follow.
-                Err(_) if entity_line => reader.restore(snapshot),
-                Err(error) => return Err(error),
+                Err(_) => reader.p = from,
             }
         }
     }
@@ -4495,6 +4485,21 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             reader.skip(end);
             let nm = V::Str(reader.cstring()?);
             return Ok(V::List(vec![V::from(entry), V::List(first), nm]));
+        }
+        if isclass(reader, reader.p, &["moContextChainComponent_c"])? {
+            // The silhouette of another part: its context component, then the version and the name.
+            let context = reader.ptr(None)?;
+            let Some(at) = versioned_name_at(reader, reader.p) else {
+                return Err(bad("silhouette context tail"));
+            };
+            reader.p = at;
+            let nm = V::Str(reader.cstring()?);
+            return Ok(V::List(vec![
+                V::from(entry),
+                V::List(first),
+                V::from(context),
+                nm,
+            ]));
         }
         reader.expect_bytes(&[1, 0, 0, 0], "silhouette u32 1")?;
         let fl = reader.u8()?;
@@ -5160,14 +5165,6 @@ const EDGE_TWO_HANDLE_REACH: usize = 160;
 /// The most zero bytes between that block and the entity's name.
 const EDGE_TWO_HANDLE_NAME_LEAD: usize = 48;
 
-/// Whether a reference's in-context form starts at `at`: u16 `0`, u16 `1` and a context component.
-fn in_context_at(r: &Reader<'_>, at: usize) -> bool {
-    r.zeros(at, 2)
-        && r.eq(at + 2, &[1, 0])
-        && r.tagged_class_at(at + 4)
-            .is_some_and(|c| &**c == "moContextChainComponent_c")
-}
-
 /// The zero bytes before the i32 `-1` that can stand in an in-context body's lead.
 const IN_CONTEXT_BODY_FFS_AT: usize = 12;
 /// The zero bytes after that `-1`, before the body's u32 `1`.
@@ -5338,6 +5335,9 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             (1..CSEH_NAME_REACH).find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &[0xff, 0xfe, 0xff]))
         {
             r.skip(z);
+            return Ok(V::List(vec![V::from(c2), V::Str(r.cstring()?)]));
+        } else if let Some(at) = versioned_name_at(r, r.p) {
+            r.p = at;
             return Ok(V::List(vec![V::from(c2), V::Str(r.cstring()?)]));
         } else if r.zeros(r.p, 12) && r.eq(r.p + 12, &[1, 0, 0, 0, 0, 0]) {
             // Twelve zero bytes, u32 `1` and u16 `0` after the context component's transforms.
@@ -5561,6 +5561,22 @@ const SETTINGS_WORD_TRAILS: [usize; 2] = [12, 4];
 
 /// The zero bytes before an entity's name after backed-up geometry that ends with a point.
 const ENTITY_NAME_LONG_LEAD: usize = 12;
+
+/// The zero bytes between the i32 `-1` and the name of a handle whose context component a version
+/// follows.
+const VERSIONED_NAME_ZEROS: usize = 10;
+
+/// Where the name `CString` of a handle stands whose context component ends at `at`: after a handle
+/// block version, twelve zero bytes, i32 `-1` and ten zero bytes.
+fn versioned_name_at(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let zeros = at + 4 + zeros12_then(&[0xff; 4]).len();
+    let name = zeros + VERSIONED_NAME_ZEROS;
+    (handle_version(r, at)
+        && r.eq(at + 4, &zeros12_then(&[0xff; 4]))
+        && r.zeros(zeros, VERSIONED_NAME_ZEROS)
+        && r.eq(name, &[0xff, 0xfe, 0xff]))
+    .then_some(name)
+}
 
 /// The most zero bytes between a handle tail's context component and the
 /// entity name.
@@ -5848,6 +5864,9 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     let id = r.u32()?;
     let stamp = r.u32()?;
     let handle = r.ptr(None)?;
+    if handle.class() == Some("sgPointHandle") {
+        r.note_sketch_point(id);
+    }
     if r.st.sk.handle_units() {
         // An entry of a dimension handle's entity list ends with a u32.
         let word = r.u32()?;
@@ -5884,17 +5903,21 @@ pub(crate) fn splinepolygon(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("point", V::from(point)), ("slot", V::from(slot))]))
 }
 
-/// `moSplineTangencyControl_c`: the spline point it controls (a reference,
-/// u16, i32 `-1` and u32 `0`), a u16 index, i32 `-1`, u32 `0` and six f64.
-pub(crate) fn splinetangency(r: &mut Reader<'_>) -> Res<V> {
+/// A spline control: its point, its slot, its index and `values` values.
+fn spline_control(
+    r: &mut Reader<'_>,
+    values: usize,
+    head: &'static str,
+    index_head: &'static str,
+) -> Res<V> {
     let point = super::feature::short_or_long_ref(r)?;
     let slot = r.u16()?;
-    r.expect_bytes(&[0xff; 4], "tangency control -1")?;
+    r.expect_bytes(&[0xff; 4], head)?;
     r.u32()?;
     let index = r.u16()?;
-    r.expect_bytes(&[0xff; 4], "tangency control index -1")?;
+    r.expect_bytes(&[0xff; 4], index_head)?;
     r.u32()?;
-    let values = f64s(r, 6)?;
+    let values = f64s(r, values)?;
     Ok(V::map([
         ("point", V::from(point)),
         ("slot", V::from(slot)),
@@ -5903,26 +5926,24 @@ pub(crate) fn splinetangency(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
+/// `moSplineTangencyControl_c`: the spline point it controls (a reference,
+/// u16, i32 `-1` and u32 `0`), a u16 index, i32 `-1`, u32 `0` and six f64.
+pub(crate) fn splinetangency(r: &mut Reader<'_>) -> Res<V> {
+    spline_control(r, 6, "tangency control -1", "tangency control index -1")
+}
+
 /// The f64 values of a spline curvature control.
 const SPLINE_CURVATURE_VALUES: usize = 10;
 
 /// `moSplineCurvatureControl_c`: the spline point it controls and an index, as a tangency
 /// control writes them, then ten f64.
 pub(crate) fn splinecurvature(r: &mut Reader<'_>) -> Res<V> {
-    let point = super::feature::short_or_long_ref(r)?;
-    let slot = r.u16()?;
-    r.expect_bytes(&[0xff; 4], "curvature control -1")?;
-    r.u32()?;
-    let index = r.u16()?;
-    r.expect_bytes(&[0xff; 4], "curvature control index -1")?;
-    r.u32()?;
-    let values = f64s(r, SPLINE_CURVATURE_VALUES)?;
-    Ok(V::map([
-        ("point", V::from(point)),
-        ("slot", V::from(slot)),
-        ("index", V::from(index)),
-        ("values", values),
-    ]))
+    spline_control(
+        r,
+        SPLINE_CURVATURE_VALUES,
+        "curvature control -1",
+        "curvature control index -1",
+    )
 }
 
 /// `mo3DPlaneBackedUpData_c`: the plane's origin, normal and x direction
@@ -8812,9 +8833,11 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
     let pos = V::List(vec![V::from(x), V::from(y), V::from(z)]);
     reader.u32()?;
     let fmt = reader.ptr(None)?;
-    if fmt.is_null() {
-        outlines(reader)?;
-    }
+    let inline_outline = if fmt.is_null() {
+        Some(Arc::new(outlines(reader)?.1))
+    } else {
+        None
+    };
     let format_at = match &fmt {
         Ptr::Obj { .. } => reader.char_formats.last().map(|format| format.at),
         Ptr::Ref { index, .. } => reader.positions.get(index).copied(),
@@ -8828,6 +8851,13 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
             .cloned()
     });
     let mut text = WalkedText {
+        outline: inline_outline.unwrap_or_else(|| {
+            format
+                .as_ref()
+                .map(|format| format.outline.clone())
+                .unwrap_or_default()
+        }),
+        characters: Vec::new(),
         at,
         content: kind.clone(),
         position: [x, y, z],
@@ -8841,16 +8871,20 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
         return Err(bad("text character count"));
     }
     if mask != 0 {
-        for _ in 0..mask * 3 {
-            reader.f64()?;
-        }
+        let mut positions = Vec::new();
         for _ in 0..mask {
-            reader.u32()?;
+            positions.push([reader.f64()?, reader.f64()?, reader.f64()?]);
         }
-        // Per character: a unit vector at right angles to its baseline
-        // (three f64).
-        for _ in 0..mask * 3 {
-            reader.f64()?;
+        let mut loops = Vec::new();
+        for _ in 0..mask {
+            loops.push(reader.u32()?);
+        }
+        for (position, loops) in positions.into_iter().zip(loops) {
+            text.characters.push(WalkedCharacter {
+                position,
+                loops,
+                normal: [reader.f64()?, reader.f64()?, reader.f64()?],
+            });
         }
         reader.u32()?;
         reader.expect_zeros(4, "text flags 0")?;
@@ -8969,7 +9003,7 @@ pub(crate) fn charformat(r: &mut Reader<'_>) -> Res<V> {
     for _ in 0..7 {
         r.f64()?;
     }
-    let mut o = outlines(r)?;
+    let (mut o, outline) = outlines(r)?;
     o.set("font", V::Str(f.clone()));
     o.set("height", V::from(height));
     let size = if height == POINT_SIZED {
@@ -8977,7 +9011,12 @@ pub(crate) fn charformat(r: &mut Reader<'_>) -> Res<V> {
     } else {
         TextSize::CapHeight(height)
     };
-    r.char_formats.push(WalkedCharFormat { at, font: f, size });
+    r.char_formats.push(WalkedCharFormat {
+        at,
+        font: f,
+        size,
+        outline: Arc::new(outline),
+    });
     Ok(o)
 }
 
@@ -8986,7 +9025,8 @@ const POINT_SIZED: f64 = -1.0;
 
 /// `outlines`: a character format's flag and four f64, then the glyph
 /// outlines.
-fn outlines(r: &mut Reader<'_>) -> Res<V> {
+fn outlines(r: &mut Reader<'_>) -> Res<(V, GlyphOutline)> {
+    let mut outline = GlyphOutline::default();
     let flag = r.u32()?;
     if flag > CHAR_FORMAT_FLAG_MAX && r.u32()? > 1 {
         return Err(bad("char format flag"));
@@ -9000,17 +9040,21 @@ fn outlines(r: &mut Reader<'_>) -> Res<V> {
     }
     let mut s: u64 = 0;
     for _ in 0..n {
-        s += u64::from(r.u32()?);
+        let count = r.u32()?;
+        outline.loop_segment_counts.push(count);
+        s += u64::from(count);
     }
     if s > 1_000_000 {
         return Err(bad("glyph segment count"));
     }
     for _ in 0..s {
-        r.u32()?;
+        outline.segment_kinds.push(r.u32()?);
     }
     let mut p: u64 = 0;
     for _ in 0..s {
-        p += u64::from(r.u32()?);
+        let count = r.u32()?;
+        outline.segment_point_counts.push(count);
+        p += u64::from(count);
     }
     let left = i128::try_from(r.len()).map_err(|_| bad("stream length exceeds i128"))?
         - i128::try_from(r.p).map_err(|_| bad("position exceeds i128"))?;
@@ -9018,18 +9062,32 @@ fn outlines(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("glyph point count"));
     }
     let point_bytes = usize::try_from(p).map_err(|_| bad("point count exceeds address space"))?;
-    r.skip(24 * point_bytes);
-    Ok(V::map([
-        ("loops", V::from(n)),
-        (
-            "segments",
-            V::Int(i64::try_from(s).map_err(|_| bad("segment count exceeds i64"))?),
-        ),
-        (
-            "points",
-            V::Int(i64::try_from(p).map_err(|_| bad("point count exceeds i64"))?),
-        ),
-    ]))
+    for _ in 0..point_bytes {
+        outline.points.push([r.f64()?, r.f64()?, r.f64()?]);
+    }
+    Ok((
+        V::map([
+            ("loops", V::from(n)),
+            (
+                "closed_loops",
+                outline
+                    .closed_loop_count()
+                    .map(i64::try_from)
+                    .transpose()
+                    .map_err(|_| bad("closed loop count exceeds i64"))?
+                    .map_or(V::None, V::Int),
+            ),
+            (
+                "segments",
+                V::Int(i64::try_from(s).map_err(|_| bad("segment count exceeds i64"))?),
+            ),
+            (
+                "points",
+                V::Int(i64::try_from(p).map_err(|_| bad("point count exceeds i64"))?),
+            ),
+        ]),
+        outline,
+    ))
 }
 
 /// The most entries a block's entity-handle table holds.

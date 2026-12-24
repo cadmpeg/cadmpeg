@@ -26,9 +26,10 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::FinitePoint3;
 
+use super::key;
 use crate::xt::emitted::chart_refine::REFINED_CHORD_TOLERANCE_MM;
 use crate::xt::emitted::project::site::{refine_intersection_charts, restate_refined_chart_edges};
-use crate::xt::emitted::project::ProjectedBrep;
+use crate::xt::emitted::project::{BoundedChart, ProjectedBrep};
 
 const RADIUS: f64 = 10.0;
 /// The chordal error the chart states: above the sag of a chord over a
@@ -39,10 +40,6 @@ const REFINED_END_GAP: f64 = 1.0e-4;
 /// The departure a refined polyline pcurve keeps from the circle: the sag of
 /// a chord over a 256th turn, 10 · (1 − cos(π/256)) ≈ 7.5e-4, with margin.
 const REFINED_PCURVE_DEPARTURE: f64 = 1.0e-3;
-
-fn key(name: &str) -> String {
-    format!("test:model:entity#synthetic:{name}")
-}
 
 fn on_circle(angle: f64) -> Point3 {
     Point3::new(RADIUS * angle.cos(), RADIUS * angle.sin(), 0.0)
@@ -279,18 +276,17 @@ fn floor_face_on_quarter_circle() -> ProjectedBrep {
     brep
 }
 
-#[test]
-fn a_polyline_pcurve_on_a_refined_chart_is_refined_onto_it() {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut brep = floor_face_on_quarter_circle();
-    let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
+/// Refinement refines the one chart of `brep` and restates its edge. The face
+/// pcurve becomes a B-spline that keeps to the quarter circle within its stated
+/// tolerance.
+#[track_caller]
+fn assert_pcurve_refined_onto_chart(ctx: &DecodeContext<'_>, brep: &mut ProjectedBrep) {
+    let refined = refine_intersection_charts(ctx, None, brep).unwrap();
     assert_eq!(refined.len(), 1);
     let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), None)]
         .into_iter()
         .collect();
-    restate_refined_chart_edges(&ctx, None, &mut brep, &refined, &chart_edges).unwrap();
+    restate_refined_chart_edges(ctx, None, brep, &refined, &chart_edges).unwrap();
 
     let pcurve = &brep.pcurves[0];
     let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
@@ -305,16 +301,25 @@ fn a_polyline_pcurve_on_a_refined_chart_is_refined_onto_it() {
     let stated = pcurve.metadata.fit_tolerance().unwrap().get();
     assert!(stated <= REFINED_PCURVE_DEPARTURE, "{stated}");
     // The refined pcurve passes the circle within its stated tolerance.
-    let [low, high] = [0.0, std::f64::consts::FRAC_PI_2 * RADIUS];
+    let span = std::f64::consts::FRAC_PI_2 * RADIUS;
     for sample in 0..=100 {
-        let t = low + (high - low) * f64::from(sample) / 100.0;
-        let uv = crate::xt::emitted::evaluate::pcurve_uv(&ctx, &pcurve.geometry, t)
+        let t = span * f64::from(sample) / 100.0;
+        let uv = crate::xt::emitted::evaluate::pcurve_uv(ctx, &pcurve.geometry, t)
             .unwrap()
             .unwrap()
             .get();
         let off = (uv.u.hypot(uv.v) - RADIUS).abs();
         assert!(off <= stated, "{t}: {off}");
     }
+}
+
+#[test]
+fn a_polyline_pcurve_on_a_refined_chart_is_refined_onto_it() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut brep = floor_face_on_quarter_circle();
+    assert_pcurve_refined_onto_chart(&ctx, &mut brep);
 }
 
 #[test]
@@ -400,32 +405,80 @@ fn a_line_pcurve_with_understated_tolerance_is_refined_onto_the_chart() {
         Some(FitTolerance::try_new(REFINED_CHORD_TOLERANCE_MM).unwrap()),
     );
 
-    let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
-    assert_eq!(refined.len(), 1);
-    let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), None)]
-        .into_iter()
-        .collect();
-    restate_refined_chart_edges(&ctx, None, &mut brep, &refined, &chart_edges).unwrap();
+    assert_pcurve_refined_onto_chart(&ctx, &mut brep);
+}
 
-    let pcurve = &brep.pcurves[0];
-    let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
-        panic!("expected refined line pcurve to become a B-spline pcurve");
+#[test]
+fn a_copy_of_a_chart_past_its_end_refines_onto_the_same_supports() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut brep = charted_quarter_circle();
+    // A trim past the end of the chart: one more stored point on the circle.
+    let past = std::f64::consts::FRAC_PI_2 + 0.1;
+    let angles: Vec<f64> = (0..=8)
+        .map(|index| std::f64::consts::FRAC_PI_2 * f64::from(index) / 8.0)
+        .chain([past])
+        .collect();
+    let mut knots = vec![0.0];
+    knots.extend(angles.iter().map(|angle| angle * RADIUS));
+    knots.push(past * RADIUS);
+    let chart = NurbsCurve::from_lanes(
+        1,
+        knots,
+        angles.iter().map(|angle| on_circle(*angle)).collect(),
+        None,
+        false,
+    )
+    .unwrap();
+    let stored = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart));
+    for name in ["copy", "unsupported", "plain"] {
+        brep.curves.push(Curve {
+            id: CurveId::mint(key(name)).unwrap(),
+            parameter_range: None,
+            source_object: None,
+            geometry: stored.clone(),
+        });
+    }
+    let bounded = |second: &str| BoundedChart {
+        supports: [
+            SurfaceId::mint(key("floor")).unwrap(),
+            SurfaceId::mint(key(second)).unwrap(),
+        ],
+        fit_tolerance: STATED_FIT_TOLERANCE,
     };
-    let poles = nurbs.knots().as_slice().len() - usize::try_from(nurbs.degree()).unwrap() - 1;
-    assert!(
-        nurbs.degree() >= 3 || poles > 9,
-        "deg={} poles={poles}",
-        nurbs.degree()
-    );
-    let stated = pcurve.metadata.fit_tolerance().unwrap().get();
-    assert!(stated <= REFINED_PCURVE_DEPARTURE, "{stated}");
-    for sample in 0..=100 {
-        let t = span * f64::from(sample) / 100.0;
-        let uv = crate::xt::emitted::evaluate::pcurve_uv(&ctx, &pcurve.geometry, t)
+    brep.bounded_charts = [
+        (CurveId::mint(key("copy")).unwrap(), bounded("tube")),
+        (
+            CurveId::mint(key("unsupported")).unwrap(),
+            bounded("absent"),
+        ),
+    ]
+    .into_iter()
+    .collect();
+
+    let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
+
+    // The chart itself and its copy.
+    assert_eq!(refined.len(), 2);
+    assert_eq!(brep.curves[2].geometry, stored);
+    assert_eq!(brep.curves[3].geometry, stored);
+    let copy = &brep.curves[1].geometry;
+    for sample in 0..=64 {
+        let parameter = past * RADIUS * f64::from(sample) / 64.0;
+        let point = crate::xt::emitted::evaluate::curve_point(&ctx, copy, parameter)
             .unwrap()
             .unwrap()
             .get();
-        let off = (uv.u.hypot(uv.v) - RADIUS).abs();
-        assert!(off <= stated, "{t}: {off}");
+        assert!(point.z.abs() <= REFINED_CHORD_TOLERANCE_MM, "{point:?}");
+        assert!(
+            (point.x.hypot(point.y) - RADIUS).abs() <= 2.0 * REFINED_CHORD_TOLERANCE_MM,
+            "{point:?}"
+        );
     }
+    let end = crate::xt::emitted::evaluate::curve_point(&ctx, copy, past * RADIUS)
+        .unwrap()
+        .unwrap()
+        .get();
+    assert!(end.distance(on_circle(past)) <= REFINED_CHORD_TOLERANCE_MM);
 }

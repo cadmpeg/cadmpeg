@@ -14,7 +14,9 @@ use crate::test_support::{
     assembly_file, cube_file, cube_stream, text_file, transmit_file, wire_file,
 };
 use crate::XtCodec;
-use cadmpeg_parasolid::test_support::transmit::TRANSFERABLE_WIRE_TEXT;
+use cadmpeg_parasolid::test_support::transmit::{
+    finish_transmit_stream, general_acorn_and_wire_stream, ShellVertexCase, TRANSFERABLE_WIRE_TEXT,
+};
 
 fn decode(bytes: &[u8]) -> Result<DecodeResult, DecodeFailure> {
     XtCodec.decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -283,6 +285,37 @@ fn an_assembly_places_its_body_once_per_instance() {
 /// The millimetre tolerance of a position that passes through metres.
 const POSITION_TOLERANCE: f64 = 1.0e-9;
 
+/// Asserts that `curves` holds one polyline whose samples are `samples` as
+/// parameter and position.
+#[track_caller]
+fn assert_one_polyline<'a>(
+    curves: impl Iterator<Item = &'a cadmpeg_ir::geometry::Curve>,
+    samples: &[(f64, cadmpeg_ir::math::Point3)],
+) {
+    let polylines: Vec<_> = curves
+        .filter_map(|curve| match &curve.geometry {
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Polyline(polyline),
+            ) => Some(polyline),
+            _ => None,
+        })
+        .collect();
+    let [polyline] = polylines.as_slice() else {
+        panic!("one polyline curve");
+    };
+    assert_eq!(polyline.point_count(), samples.len());
+    for (index, (parameter, position)) in samples.iter().enumerate() {
+        let point = polyline.point_at(index).unwrap().get();
+        assert_eq!(
+            polyline.parameter_at(index).unwrap().get().to_bits(),
+            parameter.to_bits()
+        );
+        assert!((point.x - position.x).abs() <= POSITION_TOLERANCE);
+        assert!((point.y - position.y).abs() <= POSITION_TOLERANCE);
+        assert!((point.z - position.z).abs() <= POSITION_TOLERANCE);
+    }
+}
+
 #[test]
 fn a_polyline_edge_curve_decodes_to_its_written_samples() {
     let (stream, written) = cadmpeg_parasolid::test_support::polyline::polyline_cube_stream(1.5)
@@ -290,30 +323,11 @@ fn a_polyline_edge_curve_decodes_to_its_written_samples() {
     let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
     let model = &decoded.ir().geometry;
     assert_eq!(model.edges.len(), 12);
-    let polylines = model
-        .curves
+    let samples: Vec<_> = written
         .iter()
-        .filter_map(|curve| match &curve.geometry {
-            cadmpeg_ir::geometry::CurveGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedCurveGeometry::Polyline(polyline),
-            ) => Some(polyline),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let [polyline] = polylines.as_slice() else {
-        panic!("one polyline curve");
-    };
-    assert_eq!(polyline.point_count(), written.len());
-    for (index, sample) in written.iter().enumerate() {
-        let point = polyline.point_at(index).unwrap().get();
-        assert_eq!(
-            polyline.parameter_at(index).unwrap().get().to_bits(),
-            sample.parameter.to_bits()
-        );
-        assert!((point.x - sample.point.x).abs() <= POSITION_TOLERANCE);
-        assert!((point.y - sample.point.y).abs() <= POSITION_TOLERANCE);
-        assert!((point.z - sample.point.z).abs() <= POSITION_TOLERANCE);
-    }
+        .map(|sample| (sample.parameter, sample.point))
+        .collect();
+    assert_one_polyline(model.curves.iter(), &samples);
     assert!(decoded
         .report()
         .losses
@@ -503,6 +517,107 @@ fn written_support_lanes_decode_as_the_intersection_pcurves() {
             assert!((read.v - written.v).abs() <= POSITION_TOLERANCE);
         }
     }
+}
+
+#[test]
+fn acorn_shell_vertex_keeps_only_shell_owned_vertices() {
+    let file = transmit_file(
+        "binary",
+        "\n",
+        &finish_transmit_stream(general_acorn_and_wire_stream(
+            ShellVertexCase::SharedBodyList,
+        )),
+    );
+    let decoded = decode(&file).expect("general body with shell-owned free vertices decodes");
+    let model = &decoded.ir().geometry;
+    assert_eq!(model.bodies.len(), 1);
+    assert_eq!(
+        model.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::General
+    );
+    assert_eq!(model.shells.len(), 3);
+    assert_eq!(model.vertices.len(), 4);
+    assert_eq!(model.edges.len(), 1);
+    let shell0_free = model.shells[0].free_vertices().collect::<Vec<_>>();
+    let shell1_free = model.shells[1].free_vertices().collect::<Vec<_>>();
+    assert_eq!(shell0_free.len(), 1);
+    assert_eq!(shell1_free.len(), 1);
+    assert_ne!(shell0_free[0], shell1_free[0]);
+    assert_eq!(model.shells[2].free_vertices().count(), 0);
+    assert_eq!(
+        model.shells[2].wire_edges().collect::<Vec<_>>(),
+        [&model.edges[0].id]
+    );
+    for (vertex_id, expected) in [
+        (shell0_free[0], cadmpeg_ir::math::Point3::new(0.0, 3.0, 0.0)),
+        (shell1_free[0], cadmpeg_ir::math::Point3::new(0.0, 4.0, 0.0)),
+    ] {
+        let vertex = model
+            .vertices
+            .iter()
+            .find(|vertex| &vertex.id == vertex_id)
+            .expect("free vertex");
+        let point = model
+            .points
+            .iter()
+            .find(|point| point.id == vertex.point)
+            .expect("free vertex point");
+        assert!(point.position().get().distance(expected) < 1.0e-9);
+    }
+    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+    assert!(
+        validation.is_ok(),
+        "unexpected validation findings: {:?}",
+        validation.findings
+    );
+}
+
+#[test]
+fn free_vertex_referenced_by_edge_is_still_refused() {
+    for case in [
+        ShellVertexCase::ShellOwnedEdgeVertex,
+        ShellVertexCase::BodyOwnedEdgeVertex,
+    ] {
+        let file = transmit_file(
+            "binary",
+            "\n",
+            &finish_transmit_stream(general_acorn_and_wire_stream(case)),
+        );
+        let decoded = decode(&file).expect("decode returns IR for validation");
+        let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+        assert!(
+            !validation.is_ok()
+                && validation.findings.iter().any(|finding| {
+                    finding
+                        .message
+                        .contains("free vertex is also referenced by an edge")
+                }),
+            "case {case:?}: {:?}",
+            validation.findings
+        );
+    }
+}
+
+#[test]
+fn null_owner_free_vertex_chain_is_kept() {
+    let file = transmit_file(
+        "binary",
+        "\n",
+        &finish_transmit_stream(general_acorn_and_wire_stream(
+            ShellVertexCase::NullOwnerChain,
+        )),
+    );
+    let decoded = decode(&file).expect("null-owner free vertex chain decodes");
+    let model = &decoded.ir().geometry;
+    assert_eq!(model.shells.len(), 2);
+    assert_eq!(model.shells[0].free_vertices().count(), 2);
+    assert_eq!(model.shells[1].wire_edges().count(), 1);
+    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+    assert!(
+        validation.is_ok(),
+        "unexpected validation findings: {:?}",
+        validation.findings
+    );
 }
 
 mod mesh_body;

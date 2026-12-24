@@ -5,12 +5,15 @@ mod presentation_native_projection;
 mod rse_native_projection;
 
 use cadmpeg_ir::annotations::StreamHandle;
+use cadmpeg_ir::geometry::torus_sheet::state_spindle_sheets;
+use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, View};
+use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
@@ -160,7 +163,7 @@ fn decode_container<'a>(
                     directory_id: descriptor.stream.directory_id(),
                     version: property_set.version,
                     system_identifier: property_set.system_identifier,
-                    clsid: hex(&property_set.clsid),
+                    clsid: lower_hex(&property_set.clsid),
                     section_count: cadmpeg_core::decode::u64_from_index(
                         property_set.sections.iter().flatten().count(),
                     ),
@@ -212,7 +215,7 @@ fn decode_container<'a>(
                             section_ordinal,
                             "Inventor property section ordinal",
                         )?,
-                        fmtid: hex(&section.fmtid),
+                        fmtid: lower_hex(&section.fmtid),
                         code_page: section.code_page,
                         offsets_ordered: section.offsets_ordered,
                         dictionary_entries: cadmpeg_core::decode::u64_from_index(
@@ -265,7 +268,7 @@ fn decode_container<'a>(
                                 section_ordinal,
                                 "Inventor property section ordinal",
                             )?,
-                            fmtid: hex(&section.fmtid),
+                            fmtid: lower_hex(&section.fmtid),
                             property_id: property.id,
                             name: property_name,
                             value_kind: property_value_kind(&property.value),
@@ -356,7 +359,7 @@ fn decode_container<'a>(
             Ok(DatabaseRecord {
                 id: format!("inventor:rse:database#v{}", descriptor.band.value()),
                 band: descriptor.band.value(),
-                database_id: hex(&database.id),
+                database_id: lower_hex(&database.id),
                 schema: database.schema.value(),
                 created_by: version_record(database.created_by),
                 created_filetime: database.created_filetime,
@@ -388,8 +391,8 @@ fn decode_container<'a>(
                     id: format!("inventor:rse:registry-entry#{ordinal}"),
                     ordinal: record_ordinal(ordinal, "Inventor registry ordinal")?,
                     display_name: entry.display_name.clone(),
-                    segment_id: hex(&entry.segment_id),
-                    revision_id: hex(&entry.revision_id),
+                    segment_id: lower_hex(&entry.segment_id),
+                    revision_id: lower_hex(&entry.revision_id),
                     type_name: entry.type_name.clone(),
                     object_count: cadmpeg_core::decode::u64_from_index(entry.objects.len()),
                     node_count: cadmpeg_core::decode::u64_from_index(entry.nodes.len()),
@@ -408,7 +411,7 @@ fn decode_container<'a>(
                 Ok(RevisionRecord {
                     id: format!("inventor:rse:revision#{ordinal}"),
                     ordinal: record_ordinal(ordinal, "Inventor revision ordinal")?,
-                    revision_id: hex(&entry.id),
+                    revision_id: lower_hex(&entry.id),
                     flags: entry.flags,
                     kind: entry.kind,
                     payload_form: match entry.payload {
@@ -511,7 +514,7 @@ fn decode_container<'a>(
                 descriptor.band.value(),
                 ordinal,
                 reference,
-                hex(&reference.database_id),
+                lower_hex(&reference.database_id),
             )?);
         }
     }
@@ -618,6 +621,25 @@ fn decode_container<'a>(
             ctx,
             "am_dc_feature_items",
             &design_inventory.assembly.feature_items,
+        )?;
+    }
+    // The assembly's own work-geometry records. A history datum names the
+    // record it projects, and the copies a constraint side stores stay here.
+    if !design_inventory.assembly.work_planes.is_empty() {
+        namespace.set_arena(
+            ctx,
+            "am_dc_work_planes",
+            &design_inventory.assembly.work_planes,
+        )?;
+    }
+    if !design_inventory.assembly.work_axes.is_empty() {
+        namespace.set_arena(ctx, "am_dc_work_axes", &design_inventory.assembly.work_axes)?;
+    }
+    if !design_inventory.assembly.work_points.is_empty() {
+        namespace.set_arena(
+            ctx,
+            "am_dc_work_points",
+            &design_inventory.assembly.work_points,
         )?;
     }
     namespace.set_arena(ctx, "assembly_record_issues", &assembly_inventory.issues)?;
@@ -1323,9 +1345,14 @@ fn decode_container<'a>(
         && !ctx.container_only()
         && delivered >= DecodeDepth::Geometry
     {
-        if let Some(remainder) =
-            crate::assembly::changed_solids::emit(ctx, token, &container.rse, &mut ir, &mut losses)?
-        {
+        if let Some(remainder) = crate::assembly::changed_solids::emit(
+            ctx,
+            token,
+            &container.rse,
+            &mut ir,
+            &mut losses,
+            &mut given_up,
+        )? {
             geometry_transferred = true;
             kernel_unknowns.extend(remainder.unknowns);
             kernel_annotations.extend(remainder.annotation_records);
@@ -1370,7 +1397,19 @@ fn decode_container<'a>(
     }
     if !ctx.container_only() {
         if delivered >= DecodeDepth::Geometry {
-            select_spindle_sheets(ctx, &mut ir, &mut losses)?;
+            state_spindle_sheets(
+                ctx,
+                &mut ir,
+                &mut losses,
+                |ordinal| {
+                    ProceduralSurfaceId::compose(
+                        &cadmpeg_ir::identity_namespace!("inventor", "brep", "torus-sheet"),
+                        ordinal,
+                    )
+                },
+                |message| InventorLossCode::SurfaceTorusSheetUnresolved.note(message),
+                |message| InventorLossCode::SurfaceTorusSheetAssumed.note(message),
+            )?;
         }
         if let (ActiveCarrierState::Selected(carrier), false) =
             (&container.rse.active_carrier, carrier_given_up)
@@ -2914,7 +2953,7 @@ fn carrier_part<'a>(carrier: &crate::kernel::ActiveCarrier<'a>) -> (Part<'a>, (S
 
 /// The topology record `record` that the kernel decode of `carrier` read and
 /// left out, as a part over its bytes at `offset` in the bulk stream.
-fn withheld_part<'r>(
+pub(crate) fn withheld_part<'r>(
     carrier: &crate::kernel::ActiveCarrier<'_>,
     offset: u64,
     record: &'r cadmpeg_asm::brep::given_up::WithheldRecord,
@@ -3433,8 +3472,8 @@ fn project_ufrx_external_reference(
         display_name: reference.display_name.clone(),
         state_groups: reference.state_groups.clone(),
         state: reference.state,
-        document_id: Some(hex(&reference.document_id)),
-        database_id: hex(&reference.database_id),
+        document_id: Some(lower_hex(&reference.document_id)),
+        database_id: lower_hex(&reference.database_id),
         reference_id: reference.reference_id,
         occurrence_count: reference.occurrence_count,
         version: reference.version,
@@ -3546,7 +3585,7 @@ fn version_record(version: VersionTuple) -> VersionTupleRecord {
         revision: version.revision,
         minor: version.minor,
         major: version.major,
-        state: hex(&version.state),
+        state: lower_hex(&version.state),
     }
 }
 
@@ -4116,25 +4155,6 @@ fn preview_bytes<'a>(value: &'a PropertyValue<'a>) -> Option<(&'a [u8], &'static
     Some((bytes, media_type))
 }
 
-/// Lowercase hexadecimal digits, indexed by nibble.
-const HEX_DIGITS: [char; 16] = [
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
-];
-
-/// Appends `byte` as two lowercase hexadecimal digits.
-pub(crate) fn push_hex(out: &mut String, byte: u8) {
-    out.push(HEX_DIGITS[usize::from(byte >> 4)]);
-    out.push(HEX_DIGITS[usize::from(byte & 0x0f)]);
-}
-
-fn hex(bytes: &[u8]) -> String {
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        push_hex(&mut output, *byte);
-    }
-    output
-}
-
 /// One loss for each decoded history state whose decode states helix axes.
 fn state_helix_losses(
     states: &std::collections::BTreeMap<u32, crate::feature::history_bodies::StateRecords>,
@@ -4148,57 +4168,6 @@ fn state_helix_losses(
                 state.helix_axes_assumed
             ))
         })
-}
-
-/// The losses of the kernel transfer that its stats count.
-fn select_spindle_sheets(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    use cadmpeg_core::decode::u64_from_index;
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use cadmpeg_ir::geometry::torus_sheet::spindle_sheet_selections;
-    use cadmpeg_ir::geometry::ProceduralSurface;
-    use cadmpeg_ir::ids::ProceduralSurfaceId;
-
-    for selection in spindle_sheet_selections(ir, ctx)? {
-        let surface = selection.surface;
-        let sheet = match selection.sheet {
-            Ok(sheet) => sheet,
-            Err(reason) => {
-                losses.push(InventorLossCode::SurfaceTorusSheetUnresolved.note(format!(
-                    "torus surface {surface} carries no sheet selection: {reason}"
-                )));
-                continue;
-            }
-        };
-        let id = ProceduralSurfaceId::compose(
-            &cadmpeg_ir::identity_namespace!("inventor", "brep", "torus-sheet"),
-            u64_from_index(ir.geometry.procedural_surfaces.len()),
-        );
-        let procedural = ProceduralSurface::new(
-            id,
-            ProceduralSurfaceDefinition::DegenerateTorus {
-                select_outer: sheet.select_outer(),
-            },
-            None,
-        );
-        if let Err(error) = ir
-            .geometry
-            .add_procedural_surfaces(vec![(surface.clone(), procedural)])?
-        {
-            losses.push(InventorLossCode::SurfaceTorusSheetUnresolved.note(format!(
-                "torus surface {surface}: sheet selection was refused: {error}"
-            )));
-        } else if let Some(reason) = selection.assumption {
-            losses.push(InventorLossCode::SurfaceTorusSheetAssumed.note(format!(
-                "torus surface {surface} is assumed to be the nearer, {} sheet: {reason}",
-                sheet.name()
-            )));
-        }
-    }
-    Ok(())
 }
 
 fn kernel_stats_losses(stats: &cadmpeg_asm::brep::stats::Stats) -> Vec<LossNote> {

@@ -39,6 +39,7 @@ pub(crate) mod test_support;
 mod tests;
 mod text;
 pub(crate) mod treatment_sets;
+pub(crate) mod trimmed_regions;
 
 use crate::records::recipes::ConstructionRecipeKind;
 
@@ -80,6 +81,7 @@ pub(crate) enum DesignFeatureFamily {
     SheetMetalEdgeFlange,
     SheetMetalHem,
     SheetMetalBend,
+    SheetMetalConvert,
     SheetMetalContourFlange,
     SheetMetalUnfold,
     SheetMetalRefold,
@@ -127,6 +129,7 @@ pub(crate) fn design_feature_family(
         Kind::EdgeFlange => Some(DesignFeatureFamily::SheetMetalEdgeFlange),
         Kind::Hem => Some(DesignFeatureFamily::SheetMetalHem),
         Kind::Bend => Some(DesignFeatureFamily::SheetMetalBend),
+        Kind::ConvertToSheetMetal => Some(DesignFeatureFamily::SheetMetalConvert),
         Kind::ContourFlange => Some(DesignFeatureFamily::SheetMetalContourFlange),
         Kind::Unfold => Some(DesignFeatureFamily::SheetMetalUnfold),
         Kind::Refold => Some(DesignFeatureFamily::SheetMetalRefold),
@@ -225,16 +228,3 @@ pub(crate) const fn construction_recipe_family_name_len(kind: ConstructionRecipe
 }
 
 mod json_value;
-
-/// The one value of each key of `items`.
-pub(crate) fn unique<K: Eq + std::hash::Hash, V>(
-    items: impl Iterator<Item = (K, V)>,
-) -> std::collections::HashMap<K, Option<V>> {
-    let mut map = std::collections::HashMap::new();
-    for (key, value) in items {
-        map.entry(key)
-            .and_modify(|held| *held = None)
-            .or_insert(Some(value));
-    }
-    map
-}

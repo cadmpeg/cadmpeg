@@ -1,22 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed `THRU_CURVE` branch group serialization.
 
+use super::super::borrowed_wires::{serialize_references, ReferenceView};
 use super::FeatureThruCurveConstructionBranchGroup;
 use crate::om::thru_curve_branches::ThruCurveBranch;
 use crate::om::thru_curve_state::ThruCurveBranchItems;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::Serialize;
-
-#[derive(Serialize)]
-struct ReferenceView<'a> {
-    ordinal: u32,
-    #[serde(flatten)]
-    token: &'a crate::om::reference_index::PayloadIndexToken,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    data_block: Option<&'a str>,
-    source_offset: u64,
-}
 
 struct StateLaneView<'a>(
     &'a ThruCurveBranchItems<(
@@ -51,20 +42,15 @@ struct MembersView<'a> {
 impl Serialize for MembersView<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let members = self.branch.members.as_slice();
-        let mut sequence = serializer.serialize_seq(Some(members.len()))?;
-        for (ordinal, ((token, data_block), position)) in members
-            .iter()
-            .zip(self.branch.member_positions())
-            .enumerate()
-        {
-            sequence.serialize_element(&ReferenceView {
-                ordinal: u32::try_from(ordinal).map_err(serde::ser::Error::custom)?,
-                token,
-                data_block: data_block.as_deref(),
-                source_offset: self.offset + position,
-            })?;
-        }
-        sequence.end()
+        serialize_references(
+            serializer,
+            members.len(),
+            members.iter().zip(self.branch.member_positions()).map(
+                |((token, data_block), position)| {
+                    (token, data_block.as_deref(), self.offset + position)
+                },
+            ),
+        )
     }
 }
 
@@ -140,21 +126,15 @@ impl Serialize for FeatureThruCurveConstructionBranchGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_core::serde_erase::json;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
+    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
 
     #[test]
     fn thru_curve_group_borrowed_bytes_and_limit() {
         let json =
             super::super::tests::WIRE.replace("\"id\":\"g\"", "\"id\":\"nx:feature:thru-curve#0\"");
-        let group: FeatureThruCurveConstructionBranchGroup = serde_json::from_str(&json).unwrap();
-        let borrowed = json::to_vec(&group).unwrap();
-        let owned = json::to_vec(&super::super::GroupWire::from(group.clone())).unwrap();
-        assert_eq!(borrowed, owned);
-        assert_eq!(borrowed, json.as_bytes());
-        assert_native_limit(
-            &group,
-            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
-        );
+        assert_borrowed_wire_and_limit::<
+            FeatureThruCurveConstructionBranchGroup,
+            super::super::GroupWire,
+        >(&json);
     }
 }

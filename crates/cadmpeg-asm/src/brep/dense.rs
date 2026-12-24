@@ -220,7 +220,7 @@ impl RecordTableView {
             let head = record.head();
             let kind = RecordKind::from_head(head);
             let mut flag = record.tokens.flags() & TOKEN_MASK;
-            if record.name.ends_with("-attrib") {
+            if record.is_attribute() {
                 flag |= FLAG_ENDS_WITH_ATTRIB;
                 attribs.push(pos);
             }
@@ -688,12 +688,7 @@ impl VisitedMarks {
 
     #[inline]
     pub(super) fn next_epoch(&mut self) {
-        if let Some(next) = self.gen.checked_add(1) {
-            self.gen = next;
-        } else {
-            self.marks.fill(0);
-            self.gen = 1;
-        }
+        cadmpeg_core::collections::next_epoch(&mut self.gen, &mut self.marks);
     }
 
     #[inline]
@@ -807,28 +802,19 @@ pub(super) struct DenseEmit<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn mk_rec(index: usize, name: &str, tokens: Vec<Token>) -> Record {
-        Record {
-            index,
-            name: name.to_owned(),
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }
-    }
+    use crate::test_support::sab::record;
 
     #[test]
     fn record_lookup_dense_sparse_and_duplicate_indices_match_fastmap() {
         // SmallSorted + duplicate index + payload-ident slow path vs O(1) fast path.
         let small_records = vec![
-            mk_rec(2, "face", vec![Token::Ref(1), Token::Long(7)]),
-            mk_rec(
+            record(2, "face", vec![Token::Ref(1), Token::Long(7)]),
+            record(
                 1,
                 "edge",
                 vec![Token::Ident("marker".into()), Token::Ref(2), Token::Long(9)],
             ),
-            mk_rec(2, "face", vec![Token::Ref(1), Token::Long(99)]),
+            record(2, "face", vec![Token::Ref(1), Token::Long(99)]),
         ];
         let small_view = RecordTableView::new(None, &small_records).expect("small view builds");
         assert!(matches!(small_view.lookup, RecordLookup::SmallSorted(_)));
@@ -843,16 +829,16 @@ mod tests {
 
         // Dense (> 32 records) + duplicate index + payload-ident slow path vs O(1) fast path.
         let mut dense_records = vec![
-            mk_rec(2, "face", vec![Token::Ref(1), Token::Long(7)]),
-            mk_rec(
+            record(2, "face", vec![Token::Ref(1), Token::Long(7)]),
+            record(
                 1,
                 "edge",
                 vec![Token::Ident("marker".into()), Token::Ref(2), Token::Long(9)],
             ),
-            mk_rec(2, "face", vec![Token::Ref(1), Token::Long(99)]),
+            record(2, "face", vec![Token::Ref(1), Token::Long(99)]),
         ];
         for idx in 3..40_usize {
-            dense_records.push(mk_rec(idx, "point", vec![Token::Position([0.0, 0.0, 0.0])]));
+            dense_records.push(record(idx, "point", vec![Token::Position([0.0, 0.0, 0.0])]));
         }
         let view = RecordTableView::new(None, &dense_records).expect("dense view builds");
         assert!(matches!(view.lookup, RecordLookup::Dense(_)));
@@ -886,9 +872,9 @@ mod tests {
 
         // Sparse index space (> 32 records, index > 4 * len and > 1024).
         let mut sparse_records: Vec<Record> = (0..35_usize)
-            .map(|i| mk_rec(i * 1000, "body", vec![Token::Ref(100_000)]))
+            .map(|i| record(i * 1000, "body", vec![Token::Ref(100_000)]))
             .collect();
-        sparse_records.push(mk_rec(100_000, "lump", vec![Token::Ref(0)]));
+        sparse_records.push(record(100_000, "lump", vec![Token::Ref(0)]));
         let sparse_view = RecordTableView::new(None, &sparse_records).expect("sparse view builds");
         assert!(matches!(sparse_view.lookup, RecordLookup::Sparse(_)));
         assert!(!sparse_view.has_duplicates);
@@ -901,7 +887,7 @@ mod tests {
     #[test]
     fn small_sorted_lookup_and_zero_scan_flags_preserve_last_duplicate() {
         let records = vec![
-            mk_rec(
+            record(
                 40,
                 "edge",
                 vec![
@@ -910,8 +896,8 @@ mod tests {
                     Token::SubtypeClose,
                 ],
             ),
-            mk_rec(10, "face", vec![Token::Ref(5)]),
-            mk_rec(40, "edge", vec![Token::Ref(7)]),
+            record(10, "face", vec![Token::Ref(5)]),
+            record(40, "edge", vec![Token::Ref(7)]),
         ];
         let view = RecordTableView::new(None, &records).expect("small sorted view builds");
         assert!(matches!(view.lookup, RecordLookup::SmallSorted(_)));
@@ -928,7 +914,7 @@ mod tests {
     #[test]
     fn id_cache_shares_arc_ptr_and_matches_brep_id() {
         let format = crate::asm_format!("f3d");
-        let records = vec![mk_rec(10, "face", vec![]), mk_rec(20, "edge", vec![])];
+        let records = vec![record(10, "face", vec![]), record(20, "edge", vec![])];
         let view = RecordTableView::new(None, &records).expect("view builds");
         let mut cache = IdCache::new(format, &view);
 

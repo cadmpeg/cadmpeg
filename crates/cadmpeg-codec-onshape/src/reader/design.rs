@@ -39,7 +39,7 @@ pub(in crate::reader) mod assembly;
 mod constraints;
 mod operation;
 mod options;
-mod parameters;
+pub(super) mod parameters;
 mod sketches;
 
 /// What the reader reads of a feature record.
@@ -57,6 +57,7 @@ pub(super) enum Read {
 #[derive(Debug)]
 pub(super) struct Legacy {
     pub(super) note: LossNote,
+    pub(super) reason: String,
     pub(super) cause: Cause,
 }
 
@@ -304,8 +305,11 @@ impl<'a> Source<'a> {
     }
 
     fn symmetric_extrude(&self) -> Reading<bool> {
-        Ok(self.peek_flag("symmetric")?
-            && matches!(self.peek_tag("endBound"), Some("BLIND" | "THROUGH_ALL")))
+        Ok(features::symmetric_extrude(self.record)?
+            && matches!(
+                self.peek_tag("endBound"),
+                Some("BLIND" | "THROUGH_ALL" | "SYMMETRIC")
+            ))
     }
 
     fn peek_flag(&self, key: &'static str) -> Reading<bool> {
@@ -461,7 +465,7 @@ impl Source<'_> {
             }
             (Some("moveFace"), "translationDistance") => tag("moveFaceType") == Some("TRANSLATE"),
             (Some("moveFace"), "angle") => tag("moveFaceType") == Some("ROTATE"),
-            (Some("extrude"), "depth") => tag("endBound") == Some("BLIND"),
+            (Some("extrude"), "depth") => matches!(tag("endBound"), Some("BLIND" | "SYMMETRIC")),
             (Some("extrude"), "thickness") => tag("bodyType") == Some("THIN") && flag("midplane"),
             (Some("extrude"), "thickness1" | "thickness2") => {
                 tag("bodyType") == Some("THIN") && !flag("midplane")
@@ -477,7 +481,8 @@ impl Source<'_> {
             }
             (Some("extrude"), "draftAngle") => flag("hasDraft"),
             (Some("extrude"), "offsetDistance") => {
-                flag("hasOffset") && !matches!(tag("endBound"), Some("BLIND" | "THROUGH_ALL"))
+                flag("hasOffset")
+                    && !matches!(tag("endBound"), Some("BLIND" | "THROUGH_ALL" | "SYMMETRIC"))
             }
             (Some("extrude"), "startOffsetDistance") => {
                 flag("startOffset") && tag("startOffsetBound") == Some("BLIND")
@@ -684,19 +689,46 @@ pub(super) fn project<'a>(
             {
                 matches!(revolve.output.body, Some(BodyForm::Sheet))
             }
+            (Ok((FeatureOperation::Extrude(extrude), _)), Some(legacy))
+                if OnshapeLossCode::HistoryNotSupported.matches(&legacy.note) =>
+            {
+                matches!(extrude.output.body, Some(BodyForm::Sheet))
+            }
             (Ok((FeatureOperation::Loft(_), _)), Some(legacy)) if legacy.cause == Cause::Form => {
                 true
             }
             _ => false,
         };
         if let Some(legacy) = legacy.filter(|_| !restated) {
-            notes.push(legacy.note.clone());
+            if typed.is_err() || source.suppressed != Some(true) {
+                notes.push(legacy.note.clone());
+            } else if !matches!(&legacy.cause, Cause::Parameter(key) if source.usage.reports(key)) {
+                note(
+                    notes,
+                    OnshapeLossCode::DesignParameterUnprojected,
+                    name,
+                    &format!(
+                        "{}; the suppressed feature keeps its stored operation",
+                        legacy.reason
+                    ),
+                );
+            }
         }
         let projected = typed.is_ok();
         let operation = match typed {
             Ok((operation, assumed)) => {
                 if let Some(reason) = operation::mirror_plane_unresolved(source, &operation) {
                     note(notes, OnshapeLossCode::MirrorPlaneUnresolved, name, &reason);
+                }
+                if let FeatureOperation::SheetMetal(sheet) = &operation {
+                    for assumed in operation::sheet_metal::flange_placement_assumed(&sheet.kind) {
+                        note(
+                            notes,
+                            OnshapeLossCode::SheetMetalFlangePlacementAssumed,
+                            name,
+                            assumed,
+                        );
+                    }
                 }
                 if matches!(operation, FeatureOperation::Split(_)) {
                     if let Some(assumed) = operation::split_side_assumed(source) {
@@ -771,7 +803,9 @@ pub(super) fn project<'a>(
         let unstated =
             sketched.unread.contains(&feature) || typed_operation && source.usage.unread();
         let mut operation = operation;
-        attach_dependency_identities(&mut operation, &source.dependency_identities);
+        if let Some(settings) = operation.source_settings_mut() {
+            write_dependency_identities(settings, &source.dependency_identities);
+        }
         designed.push(Feature {
             unstated: unstated.then_some(Unstated::Members),
             id: feature,
@@ -933,50 +967,6 @@ pub(super) fn external_definition_id(
         &format!("{document}/{version}/{element}"),
     ))
     .map_err(|_| "the pinned Part Studio identity is invalid".into())
-}
-
-fn attach_dependency_identities(
-    operation: &mut FeatureOperation,
-    identities: &DependencyIdentities,
-) {
-    if identities.is_empty() {
-        return;
-    }
-    let settings = match operation {
-        FeatureOperation::Datum(op) => &mut op.source_settings,
-        FeatureOperation::Extrude(op) => &mut op.source_settings,
-        FeatureOperation::Revolve(op) => &mut op.source_settings,
-        FeatureOperation::Sweep(op) => &mut op.source_settings,
-        FeatureOperation::HelicalSweep(op) => &mut op.source_settings,
-        FeatureOperation::Loft(op) => &mut op.source_settings,
-        FeatureOperation::Fillet(op) => &mut op.source_settings,
-        FeatureOperation::Chamfer(op) => &mut op.source_settings,
-        FeatureOperation::Shell(op) => &mut op.source_settings,
-        FeatureOperation::Draft(op) => &mut op.source_settings,
-        FeatureOperation::Thicken(op) => &mut op.source_settings,
-        FeatureOperation::Offset(op) => &mut op.source_settings,
-        FeatureOperation::Hole(op) => &mut op.source_settings,
-        FeatureOperation::Pattern(op) => &mut op.source_settings,
-        FeatureOperation::Combine(op) => &mut op.source_settings,
-        FeatureOperation::Split(op) => &mut op.source_settings,
-        FeatureOperation::DeleteBodies(op) => &mut op.source_settings,
-        FeatureOperation::TransformBodies(op) => &mut op.source_settings,
-        FeatureOperation::MoveFaces(op) => &mut op.source_settings,
-        FeatureOperation::DeleteFaces(op) => &mut op.source_settings,
-        FeatureOperation::Extend(op) => &mut op.source_settings,
-        FeatureOperation::SheetMetal(op) => &mut op.source_settings,
-        FeatureOperation::Stored {
-            source_settings, ..
-        }
-        | FeatureOperation::Unresolved {
-            source_settings, ..
-        }
-        | FeatureOperation::Native {
-            source_settings, ..
-        } => source_settings,
-        _ => return,
-    };
-    write_dependency_identities(settings, identities);
 }
 
 fn write_dependency_identities(settings: &mut NativeOptions, identities: &DependencyIdentities) {

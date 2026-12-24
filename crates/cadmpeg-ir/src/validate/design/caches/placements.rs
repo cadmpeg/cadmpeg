@@ -17,9 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::frames::frame_transform;
 use super::super::records::DesignRecords;
 use super::super::warning;
-use crate::design::construction::{AxisValue, PlaneValue};
+use crate::design::construction::PlaneValue;
 use crate::design::container::Container;
-use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::assembly::{
     MirrorComponents, MirrorOrientation, MirrorPivot, MirrorReversal, Place, PlacementBase,
@@ -27,10 +26,9 @@ use crate::design::ops::assembly::{
 use crate::design::ops::body::{ScaleFactors, TransformStep, Transformation};
 use crate::design::refs::Member;
 use crate::design::selection::{PickContext, PickTarget, Picks, StepRef};
-use crate::math::portable::Portable;
 use crate::math::Vector3;
 use crate::report::check::Finding;
-use crate::transform::Transform;
+use crate::transform::{Transform, Turn};
 
 /// The document's linear and angular tolerances.
 #[derive(Clone, Copy)]
@@ -65,7 +63,7 @@ pub(super) fn check_placements(index: &DesignRecords<'_>, findings: &mut Vec<Fin
         .iter()
         .map(|occurrence| (occurrence.id.as_str(), occurrence.prototype.as_str()))
         .collect();
-    for (holder, _, definition) in index.feature_definitions() {
+    for (holder, _, definition) in index.ir.design.feature_definitions() {
         match &definition.operation {
             FeatureOperation::TransformBodies(transform) => {
                 check_transformation(holder, &transform.transformation, within, findings);
@@ -127,7 +125,7 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
             distance,
         } => {
             let direction = direction.resolved.map(Vector3::from)?;
-            translation(direction.scale(literal(distance.as_ref()?)?.get()))
+            translation(direction.scale(distance.as_ref()?.literal()?.get()))
         }
         TransformStep::Components {
             frame: Some(frame),
@@ -135,9 +133,9 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
         } => {
             let frame = frame.resolved.as_ref()?;
             let [x, y, z] = [
-                literal(delta[0].as_ref()?)?.get(),
-                literal(delta[1].as_ref()?)?.get(),
-                literal(delta[2].as_ref()?)?.get(),
+                delta[0].as_ref()?.literal()?.get(),
+                delta[1].as_ref()?.literal()?.get(),
+                delta[2].as_ref()?.literal()?.get(),
             ];
             translation(
                 Vector3::from(frame.x_axis).scale(x)
@@ -149,7 +147,10 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
             translation(to.resolved?.get().vector_from(from.resolved?.get()))
         }
         TransformStep::Rotate { axis, angle } => {
-            rotation(axis.resolved.as_ref()?, literal(angle.as_ref()?)?.get())
+            let axis = axis.resolved.as_ref()?;
+            Turn::new(axis.direction, angle.as_ref()?.literal()?.get())
+                .transform(axis.origin.get())
+                .map(Transform::from)
         }
         TransformStep::FrameToFrame { from, to } => {
             let from = frame_transform(from.resolved.as_ref()?)?;
@@ -355,50 +356,12 @@ fn check_containers(index: &DesignRecords<'_>, within: Within, findings: &mut Ve
     }
 }
 
-fn literal<T: Copy>(dimension: &Dimension<T>) -> Option<T> {
-    match dimension {
-        Dimension::Literal(value) => Some(*value),
-        Dimension::Parameter(_) | Dimension::Negated(_) => None,
-    }
-}
-
 fn translation(by: Vector3) -> Option<Transform> {
     Transform::affine([
         [1.0, 0.0, 0.0, by.x],
         [0.0, 1.0, 0.0, by.y],
         [0.0, 0.0, 1.0, by.z],
     ])
-}
-
-/// A turn by `angle` about `axis`, right-handed about its direction.
-fn rotation(axis: &AxisValue, angle: f64) -> Option<Transform> {
-    let k = Vector3::from(axis.direction);
-    let (sin, cos) = angle.portable_sin_cos();
-    let linear = [[0usize, 1, 2], [0, 1, 2], [0, 1, 2]];
-    let component = |v: Vector3, i: usize| [v.x, v.y, v.z][i];
-    let mut rows = [[0.0; 4]; 3];
-    for (row, columns) in linear.iter().enumerate() {
-        for &column in columns {
-            let identity = if row == column { 1.0 } else { 0.0 };
-            let cross = match (row, column) {
-                (0, 1) => -k.z,
-                (0, 2) => k.y,
-                (1, 0) => k.z,
-                (1, 2) => -k.x,
-                (2, 0) => -k.y,
-                (2, 1) => k.x,
-                _ => 0.0,
-            };
-            rows[row][column] = cos * identity
-                + sin * cross
-                + (1.0 - cos) * component(k, row) * component(k, column);
-        }
-    }
-    let about = Transform::affine(rows)?;
-    let origin = axis.origin.get();
-    let to = translation(Vector3::new(origin.x, origin.y, origin.z))?;
-    let from = translation(Vector3::new(-origin.x, -origin.y, -origin.z))?;
-    to.compose(about).ok()?.compose(from).ok()
 }
 
 /// The reflection across `plane`.
@@ -438,16 +401,16 @@ fn reversal(reversed: MirrorReversal) -> Transform {
 fn scale_transform(scale: &ScaleFactors) -> Option<Transform> {
     let [x, y, z] = match scale {
         ScaleFactors::Uniform(factor) => {
-            let factor = literal(factor)?.get();
+            let factor = factor.literal()?.get();
             [factor; 3]
         }
         ScaleFactors::PerAxis {
             factors,
             frame: None,
         } => [
-            literal(factors[0].as_ref()?)?.get(),
-            literal(factors[1].as_ref()?)?.get(),
-            literal(factors[2].as_ref()?)?.get(),
+            factors[0].as_ref()?.literal()?.get(),
+            factors[1].as_ref()?.literal()?.get(),
+            factors[2].as_ref()?.literal()?.get(),
         ],
         ScaleFactors::PerAxis { frame: Some(_), .. } => return None,
     };

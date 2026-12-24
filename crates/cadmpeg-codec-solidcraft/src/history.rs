@@ -20,17 +20,18 @@ mod constraints;
 mod expr;
 mod fit;
 mod make;
-mod names;
+pub(crate) mod names;
 mod operations;
 mod sketch;
 
+use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
-use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
+use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, FrameValue};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
@@ -57,6 +58,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeReal};
+use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 use serde_json::{Map, Value};
 
@@ -403,13 +406,13 @@ impl Walk<'_, '_> {
         if frame.is_none() {
             self.tally.planes += 1;
         }
-        let mut placed: Construction<kinds::Frame> = make::empty();
+        let mut placed: Construction<kinds::Frame> = Construction::default();
         match frame.as_ref().and_then(make::frame_value) {
             Some(value) => placed.resolved = Some(value),
             None => {
                 let source = record.get("plane").unwrap_or(&Value::Null).to_string();
                 placed.inputs = make::unread(source)
-                    .map(make::coincident)
+                    .map(ConstructionInput::coincident)
                     .into_iter()
                     .collect();
             }
@@ -424,7 +427,7 @@ impl Walk<'_, '_> {
                     },
                 )
             }) {
-                placed.inputs = vec![make::coincident(selection)];
+                placed.inputs = vec![ConstructionInput::coincident(selection)];
             }
         }
         let points = sketch::points(body);
@@ -1299,7 +1302,7 @@ fn revolve(
         offset[1] - unit[1] * along,
         offset[2] - unit[2] * along,
     ];
-    let rotation = if dot(sketch::cross(unit, radial), frame.normal()) < 0.0 {
+    let rotation = if dot(cross(unit, radial), frame.normal()) < 0.0 {
         [-unit[0], -unit[1], -unit[2]]
     } else {
         unit
@@ -1336,27 +1339,12 @@ fn revolve(
 
 /// A placement whose z axis is `axis` and whose origin is `origin`.
 fn placement(origin: V3, axis: V3) -> Option<FrameValue> {
-    let length = dot(axis, axis).sqrt();
-    if !length.is_finite() || length <= 0.0 {
-        return None;
-    }
-    let z = [axis[0] / length, axis[1] / length, axis[2] / length];
-    let helper = if z[0].abs() < 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let x = {
-        let along = dot(helper, z);
-        let raw = [
-            helper[0] - z[0] * along,
-            helper[1] - z[1] * along,
-            helper[2] - z[2] * along,
-        ];
-        let norm = dot(raw, raw).sqrt();
-        [raw[0] / norm, raw[1] / norm, raw[2] / norm]
-    };
-    make::frame_of(origin, x, z)
+    let z = make::unit3(axis)?;
+    FrameValue::from_axes(
+        make::point3(origin)?,
+        z,
+        ReferenceRule::SOLIDCRAFT_AXIS.direction(z),
+    )
 }
 
 fn primitive(
@@ -1381,7 +1369,7 @@ fn primitive(
     let axial = || {
         placement(
             sketch::point(record.get("base"), scope)?,
-            sketch::direction(record.get("axis"))?,
+            sketch::numbers3(record.get("axis"))?,
         )
     };
     let (shape, frame) = match kind {
@@ -1403,7 +1391,11 @@ fn primitive(
                 PrimitiveShape::Box {
                     size: size.map(Some),
                 },
-                make::frame_of(corner, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])?,
+                FrameValue::from_axes(
+                    make::point3(corner)?,
+                    UnitVector3::Z_AXIS,
+                    UnitVector3::X_AXIS,
+                )?,
             )
         }
         "cylinder" => (
@@ -1456,7 +1448,7 @@ fn primitive(
     Some(FeatureOperation::Primitive(Box::new(Primitive {
         shape,
         // The identity placement is absent.
-        placement: (!make::is_identity(&frame)).then(|| make::frame(frame)),
+        placement: (!frame.is_identity()).then(|| make::frame(frame)),
         output: make::output(record, bodies),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

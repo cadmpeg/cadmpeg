@@ -6,12 +6,15 @@
 //! otherwise. The rows every sketch-driven item shares are here; each family
 //! adds its own.
 
-use cadmpeg_ir::design::container::{Container, Rollback};
-use cadmpeg_ir::design::feature::FeatureOperation;
+use std::cell::OnceCell;
+
+use cadmpeg_ir::design::construction::{Construction, ConstructionInput, ConstructionKind};
+use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, TopoName};
-use cadmpeg_ir::design::ops::swept::{Extrude, Revolve};
+use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, ProfileRef, SolidOutput,
 };
@@ -26,6 +29,9 @@ use super::extrude::{self, ExtrudePlan};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::revolve::{self, RevolvePlan};
 use super::sketch::{Entity, PlannedSketch, SketchPlan};
+use body_faces::BodyFaces;
+
+pub(super) mod body_faces;
 
 /// The smallest linear tolerance the faces are checked with, in mm: the
 /// decoder's linear resolution.
@@ -321,8 +327,10 @@ pub(super) fn plan<'a>(
         }
         chain.push((position, feature, operation));
     }
+    let body_faces = OnceCell::new();
     let rows = |position: usize, feature: &'a FeatureId, body, items_before| Rows {
         target,
+        body_faces: &body_faces,
         scope,
         features,
         sketches,
@@ -404,8 +412,10 @@ pub(super) fn rolled_back<'a>(
     let feature = features[position];
     let operation =
         typed(target, feature).ok_or("the writer writes no rolled-back item of its family")?;
+    let body_faces = OnceCell::new();
     let rows = Rows {
         target,
+        body_faces: &body_faces,
         scope,
         features,
         sketches,
@@ -427,20 +437,18 @@ fn family_plan<'a>(
     parameters: &mut ParameterPlan,
     ordinal: u32,
 ) -> Result<Item<'a>, &'static str> {
-    let mut trial = parameters.clone();
-    let planned = match operation {
-        Typed::Extrude(operation) => extrude::plan(rows, operation, &mut trial, ordinal)
+    match operation {
+        Typed::Extrude(operation) => extrude::plan(rows, operation, parameters, ordinal)
             .map(|plan| Item::Extrude(Box::new(plan))),
-        Typed::Revolve(operation) => revolve::plan(rows, operation, &mut trial, ordinal)
+        Typed::Revolve(operation) => revolve::plan(rows, operation, parameters, ordinal)
             .map(|plan| Item::Revolve(Box::new(plan))),
-    }?;
-    *parameters = trial;
-    Ok(planned)
+    }
 }
 
 /// What the shared rows read.
 pub(super) struct Rows<'a, 'p> {
     pub(super) target: &'a CadIr,
+    body_faces: &'p OnceCell<BodyFaces<'a>>,
     scope: &'a DesignScope,
     features: &'p [&'a FeatureId],
     pub(super) sketches: &'p SketchPlan<'a>,
@@ -480,6 +488,11 @@ pub(super) struct Profiled<'a, 'p> {
 }
 
 impl<'a, 'p> Rows<'a, 'p> {
+    /// The faces and edges of the design's bodies, indexed on first use.
+    pub(super) fn body_faces(&self) -> &'p BodyFaces<'a> {
+        self.body_faces.get_or_init(|| BodyFaces::new(self.target))
+    }
+
     /// The shared rows of the profile in order; the first that fails names
     /// the reason: the profile `selection` is one region of one written
     /// sketch before the feature, on an origin plane and not mirrored.
@@ -554,7 +567,7 @@ impl<'a, 'p> Rows<'a, 'p> {
                 "the design holds other bodies than its geometry items make"
             });
         }
-        self.rollback()?;
+        self.rollback(items)?;
         self.current(bodies)?;
         Ok(bodies.iter().map(|body| &body.id).collect())
     }
@@ -562,8 +575,9 @@ impl<'a, 'p> Rows<'a, 'p> {
     /// The feature's timeline is rolled to its end, or, where rolled-back
     /// features follow the run, to a feature after the run. An unstated
     /// rollback is read as the end (cadir-v11.md §5.2), which the design's
-    /// report names as an assumption.
-    fn rollback(&self) -> Result<(), &'static str> {
+    /// report names as an assumption. A group has no rollback and no order
+    /// (§5.2), so it gives the place of one geometry item alone.
+    fn rollback(&self, items: usize) -> Result<(), &'static str> {
         let member = Member::Feature(self.feature.clone());
         let container = self
             .target
@@ -572,6 +586,11 @@ impl<'a, 'p> Rows<'a, 'p> {
             .iter()
             .find(|container| match container {
                 Container::Ordered { members, .. } => members.contains(&member),
+                Container::Unordered {
+                    kind: UnorderedKind::Group,
+                    members,
+                    ..
+                } => items == 1 && members.contains(&member),
                 Container::Unordered { .. } | Container::Unstated { .. } => false,
             })
             .ok_or("it is in no ordered timeline")?;
@@ -584,9 +603,10 @@ impl<'a, 'p> Rows<'a, 'p> {
                 rollback: Some(Rollback::Before(Member::Feature(before))),
                 ..
             } if self.ends && !self.features.contains(&before) => Ok(()),
-            Container::Ordered { .. }
-            | Container::Unordered { .. }
-            | Container::Unstated { .. } => Err("its timeline's rollback is not at the end"),
+            Container::Unordered { .. } => Ok(()),
+            Container::Ordered { .. } | Container::Unstated { .. } => {
+                Err("its timeline's rollback is not at the end")
+            }
         }
     }
 
@@ -649,6 +669,44 @@ impl<'a, 'p> Rows<'a, 'p> {
             .ok_or(SKETCH_NOT_WRITTEN)?;
         Ok((index, after))
     }
+}
+
+/// The value a writer builds `construction` from: its resolved value, where
+/// it states no input, or one whose role the decoder did not determine
+/// (cadir-v11.md §5.9, Unread roles).
+pub(super) fn built_from_value<K: ConstructionKind>(
+    construction: &Construction<K>,
+) -> Option<&K::Value> {
+    let fixed = construction.after.is_empty()
+        && construction.solution.is_none()
+        && construction.mode.is_none()
+        && construction.resolved_in.is_empty()
+        && matches!(
+            construction.inputs.as_slice(),
+            [] | [ConstructionInput { role: None, .. }]
+        );
+    construction.resolved.as_ref().filter(|_| fixed)
+}
+
+/// The kept inputs of `feature`'s written item that the item does not store:
+/// it is built from the resolved values of the constructions.
+pub(super) fn unwritten_inputs(feature: &Feature) -> Vec<String> {
+    let inputs = match &feature.definition.operation {
+        FeatureOperation::Extrude(extrude) => match &extrude.direction {
+            Some(ExtrudeDirection::Along { direction, .. }) => direction.inputs.as_slice(),
+            Some(ExtrudeDirection::ProfileNormal { .. }) | None => &[],
+        },
+        FeatureOperation::Revolve(revolve) => revolve
+            .axis
+            .as_ref()
+            .map_or(&[][..], |axis| axis.inputs.as_slice()),
+        _ => &[],
+    };
+    inputs
+        .iter()
+        .filter(|input| input.role.is_none())
+        .map(|_| feature.id.to_string())
+        .collect()
 }
 
 /// Why the writer writes no item of a feature whose profile is not on one

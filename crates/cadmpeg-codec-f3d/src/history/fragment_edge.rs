@@ -48,13 +48,7 @@ fn side_one_ordinals(
         return None;
     }
     let side = structure.sides.first()?;
-    let mut ordinals = BTreeSet::new();
-    for value in std::iter::once(side.header_value)
-        .chain(side.scalars.iter().copied())
-        .filter(|value| *value != 0)
-    {
-        ordinals.insert(usize::try_from(value).ok()?.checked_sub(1)?);
-    }
+    let ordinals = side.reference_ordinals().collect::<Option<BTreeSet<_>>>()?;
     if ordinals.len() < 2 {
         return None;
     }
@@ -292,6 +286,7 @@ mod tests {
                     operand_offset: Some(operand_offset),
                     token: "2".into(),
                     token_integer: 0,
+                    discriminator: 0,
                     token_offset: selector_offset + 8,
                     design_reference: 301,
                     design_reference_offset: selector_offset + 17,
@@ -381,6 +376,7 @@ mod tests {
                     selector_offset: ordinal * 100,
                     token: ordinal.to_string(),
                     token_integer: 0,
+                    discriminator: 0,
                     token_offset: ordinal * 100 + 8,
                     design_reference: 50,
                     design_reference_offset: 0,

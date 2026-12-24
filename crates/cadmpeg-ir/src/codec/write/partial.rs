@@ -13,16 +13,19 @@
 //! and a solid body that holds such a region becomes a sheet body, which a
 //! writer writes as shells.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde_json::Value as Json;
 
 use super::partial_topology_omitted;
-use crate::document::CadIr;
-use crate::ids::ShellId;
+use crate::document::{CadIr, Topology};
+use crate::ids::{BodyId, RegionId, ShellId};
+use crate::index::FastBuildHasher;
 use crate::report::loss::LossNote;
-use crate::topology::BodyKind;
+use crate::topology::{radial_rings, Body, BodyKind, Coedge, Face, Loop, Region, Shell};
 use cadmpeg_core::CodecError;
+
+type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 /// The arenas whose records are left out where only removed records
 /// referenced them.
@@ -69,50 +72,10 @@ pub fn without_partial_topology(
         return Ok(None);
     }
     let losses = partial_topology_omitted(format, geometry, form);
-    let removed_loops: BTreeSet<&str> = geometry
-        .loops
-        .iter()
-        .filter(|loop_| partial_faces.contains(loop_.face.as_str()))
-        .map(|loop_| loop_.id.as_str())
-        .collect();
-    let removed_coedges: BTreeSet<&str> = geometry
-        .coedges
-        .iter()
-        .filter(|coedge| removed_loops.contains(coedge.owner_loop.as_str()))
-        .map(|coedge| coedge.id.as_str())
-        .collect();
-    let mut removed_records = Vec::new();
-    for face in geometry
-        .faces
-        .iter()
-        .filter(|face| partial_faces.contains(face.id.as_str()))
-    {
-        removed_records.push(to_json(face)?);
-    }
-    for loop_ in geometry
-        .loops
-        .iter()
-        .filter(|loop_| removed_loops.contains(loop_.id.as_str()))
-    {
-        removed_records.push(to_json(loop_)?);
-    }
-    for coedge in geometry
-        .coedges
-        .iter()
-        .filter(|coedge| removed_coedges.contains(coedge.id.as_str()))
-    {
-        removed_records.push(to_json(coedge)?);
-    }
 
     let mut out = ir.clone();
     let written = &mut out.geometry;
-    written
-        .faces
-        .retain(|face| !partial_faces.contains(face.id.as_str()));
-    written
-        .loops
-        .retain(|loop_| !removed_loops.contains(loop_.id.as_str()));
-    close_radial_rings(written, geometry, &removed_coedges);
+    let left_out = take_faces(written, |face| partial_faces.contains(face.id.as_str()));
     for region in &mut written.regions {
         if region.unstated.take().is_some() {
             let stated: Vec<ShellId> = region.stated_shells().cloned().collect();
@@ -128,20 +91,191 @@ pub fn without_partial_topology(
             body.kind = BodyKind::Sheet;
         }
     }
-    drop_unreferenced(&mut out, &removed_records)?;
+    drop_unreferenced(&mut out, &left_out)?;
     Ok(Some((out, losses)))
 }
 
+/// The topology that [`leave_out`] takes out of a geometry, and the owners
+/// that it opens.
+#[derive(Debug, Default)]
+pub struct LeftOut {
+    /// The bodies left out.
+    pub bodies: Vec<Body>,
+    /// The regions left out.
+    pub regions: Vec<Region>,
+    /// The shells left out.
+    pub shells: Vec<Shell>,
+    /// The faces left out.
+    pub faces: Vec<Face>,
+    /// The loops of the faces left out.
+    pub loops: Vec<Loop>,
+    /// The coedges of the loops left out.
+    pub coedges: Vec<Coedge>,
+    /// The shells that lost a face and stay.
+    pub opened_shells: BTreeSet<ShellId>,
+    /// The bodies that lost a face and stay.
+    pub opened_bodies: BTreeSet<BodyId>,
+}
+
+impl LeftOut {
+    /// The identity of each record left out.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        let Self {
+            bodies,
+            regions,
+            shells,
+            faces,
+            loops,
+            coedges,
+            opened_shells: _,
+            opened_bodies: _,
+        } = self;
+        (bodies.iter().map(|row| row.id.as_str()))
+            .chain(regions.iter().map(|row| row.id.as_str()))
+            .chain(shells.iter().map(|row| row.id.as_str()))
+            .chain(faces.iter().map(|row| row.id.as_str()))
+            .chain(loops.iter().map(|row| row.id.as_str()))
+            .chain(coedges.iter().map(|row| row.id.as_str()))
+    }
+}
+
+/// Takes the faces for which `faces` holds and the bodies for which `bodies`
+/// holds out of `geometry` (§3.4, Content the target cannot hold): each face
+/// with its loops and their coedges, and each body with its regions, their
+/// shells, and those shells' faces. Every radial ring that ran through a
+/// coedge taken out closes past it. A shell left with no face, wire edge, or
+/// free vertex is taken out, then a region left with no shell, then a body
+/// left with no region.
+///
+/// An opened shell stays one shell also where its faces no longer connect
+/// ([`crate::topology::shell_components`] splits it), an opened body keeps
+/// its kind, and the carriers, edges, and vertices that nothing uses now stay.
+pub fn leave_out(
+    geometry: &mut Topology,
+    faces: impl Fn(&Face) -> bool,
+    bodies: impl Fn(&Body) -> bool,
+) -> LeftOut {
+    let bodies: Vec<Body> = geometry
+        .bodies
+        .extract_if(.., |body| bodies(body))
+        .collect();
+    let gone: FastSet<&str> = bodies.iter().map(|body| body.id.as_str()).collect();
+    let mut regions: Vec<Region> = geometry
+        .regions
+        .extract_if(.., |region| gone.contains(region.body.as_str()))
+        .collect();
+    let gone: FastSet<&str> = regions.iter().map(|region| region.id.as_str()).collect();
+    let mut shells: Vec<Shell> = geometry
+        .shells
+        .extract_if(.., |shell| gone.contains(shell.region.as_str()))
+        .collect();
+    let gone: FastSet<&str> = shells.iter().map(|shell| shell.id.as_str()).collect();
+    let mut left_out = take_faces(geometry, |face| {
+        faces(face) || gone.contains(face.shell.as_str())
+    });
+
+    let mut opened_shells: BTreeSet<ShellId> = left_out
+        .faces
+        .iter()
+        .map(|face| &face.shell)
+        .filter(|shell| !gone.contains(shell.as_str()))
+        .cloned()
+        .collect();
+    let opened_regions: BTreeSet<RegionId> = geometry
+        .shells
+        .iter()
+        .filter(|shell| opened_shells.contains(&shell.id))
+        .map(|shell| shell.region.clone())
+        .collect();
+    let faced: FastSet<&str> = geometry
+        .faces
+        .iter()
+        .map(|face| face.shell.as_str())
+        .collect();
+    let emptied: Vec<Shell> = geometry
+        .shells
+        .extract_if(.., |shell| {
+            opened_shells.contains(&shell.id)
+                && !faced.contains(shell.id.as_str())
+                && shell.members.is_empty()
+        })
+        .collect();
+    for shell in &emptied {
+        opened_shells.remove(&shell.id);
+    }
+    if !emptied.is_empty() {
+        let emptied: FastSet<&str> = emptied.iter().map(|shell| shell.id.as_str()).collect();
+        for region in &mut geometry.regions {
+            region.retain_stated_shells(|shell| !emptied.contains(shell.as_str()));
+        }
+    }
+    shells.extend(emptied);
+
+    let mut opened_bodies: BTreeSet<BodyId> = geometry
+        .regions
+        .iter()
+        .filter(|region| opened_regions.contains(&region.id))
+        .map(|region| region.body.clone())
+        .collect();
+    regions.extend(geometry.regions.extract_if(.., |region| {
+        opened_regions.contains(&region.id) && region.stated_shells().next().is_none()
+    }));
+    let held: FastSet<&str> = geometry
+        .regions
+        .iter()
+        .map(|region| region.body.as_str())
+        .collect();
+    let emptied: Vec<Body> = geometry
+        .bodies
+        .extract_if(.., |body| {
+            opened_bodies.contains(&body.id) && !held.contains(body.id.as_str())
+        })
+        .collect();
+    for body in &emptied {
+        opened_bodies.remove(&body.id);
+    }
+    left_out.bodies = bodies;
+    left_out.bodies.extend(emptied);
+    left_out.regions = regions;
+    left_out.shells = shells;
+    left_out.opened_shells = opened_shells;
+    left_out.opened_bodies = opened_bodies;
+    left_out
+}
+
+/// Takes the faces for which `out` holds out of `geometry` with their loops
+/// and coedges, and closes every radial ring that ran through one of them.
+fn take_faces(geometry: &mut Topology, out: impl Fn(&Face) -> bool) -> LeftOut {
+    let faces: Vec<Face> = geometry.faces.extract_if(.., |face| out(face)).collect();
+    let gone: FastSet<&str> = faces.iter().map(|face| face.id.as_str()).collect();
+    let loops: Vec<Loop> = geometry
+        .loops
+        .extract_if(.., |loop_| gone.contains(loop_.face.as_str()))
+        .collect();
+    let gone: FastSet<&str> = loops.iter().map(|loop_| loop_.id.as_str()).collect();
+    let coedges: Vec<Coedge> = geometry
+        .coedges
+        .extract_if(.., |coedge| gone.contains(coedge.owner_loop.as_str()))
+        .collect();
+    radial_rings::close(
+        &mut geometry.coedges,
+        coedges
+            .iter()
+            .map(|coedge| (coedge.id.as_str(), &coedge.radial_next)),
+    );
+    LeftOut {
+        faces,
+        loops,
+        coedges,
+        ..LeftOut::default()
+    }
+}
+
 /// `ir` without the faces `faces` and the bodies `bodies`, as a writer writes
-/// a document from which it drops them (§3.4, Content the target cannot
-/// hold): each face is left out with its loops and their coedges, and each
-/// body with its regions, their shells, and those shells' faces. Every radial
-/// ring that ran through a coedge left out closes past it. A shell left with
-/// no face, wire edge, or free vertex is left out, then a region left with no
-/// shell, then a body left with no region. A solid body that loses a face
-/// becomes a sheet body, which a writer writes as shells. A carrier, edge,
-/// vertex, point, or pcurve that only the records left out referenced is left
-/// out with them.
+/// a document from which it drops them, by the rules of [`leave_out`]. A solid
+/// body that loses a face becomes a sheet body, which a writer writes as
+/// shells. A carrier, edge, vertex, point, or pcurve that only the records left
+/// out referenced is left out with them.
 ///
 /// # Errors
 ///
@@ -151,162 +285,33 @@ pub fn without_faces_and_bodies(
     faces: &BTreeSet<&str>,
     bodies: &BTreeSet<&str>,
 ) -> Result<CadIr, CodecError> {
-    let geometry = &ir.geometry;
-    let removed_regions: BTreeSet<&str> = geometry
-        .regions
-        .iter()
-        .filter(|region| bodies.contains(region.body.as_str()))
-        .map(|region| region.id.as_str())
-        .collect();
-    let mut removed_shells: BTreeSet<&str> = geometry
-        .shells
-        .iter()
-        .filter(|shell| removed_regions.contains(shell.region.as_str()))
-        .map(|shell| shell.id.as_str())
-        .collect();
-    let removed_faces: BTreeSet<&str> = geometry
-        .faces
-        .iter()
-        .filter(|face| {
-            faces.contains(face.id.as_str()) || removed_shells.contains(face.shell.as_str())
-        })
-        .map(|face| face.id.as_str())
-        .collect();
-    let opened_shells: BTreeSet<&str> = geometry
-        .faces
-        .iter()
-        .filter(|face| removed_faces.contains(face.id.as_str()))
-        .map(|face| face.shell.as_str())
-        .filter(|shell| !removed_shells.contains(shell))
-        .collect();
-    let kept_face_shells: BTreeSet<&str> = geometry
-        .faces
-        .iter()
-        .filter(|face| !removed_faces.contains(face.id.as_str()))
-        .map(|face| face.shell.as_str())
-        .collect();
-    removed_shells.extend(geometry.shells.iter().filter_map(|shell| {
-        let id = shell.id.as_str();
-        (opened_shells.contains(id) && !kept_face_shells.contains(id) && shell.members.is_empty())
-            .then_some(id)
-    }));
-    let opened_regions: BTreeSet<&str> = geometry
-        .shells
-        .iter()
-        .filter(|shell| opened_shells.contains(shell.id.as_str()))
-        .map(|shell| shell.region.as_str())
-        .collect();
-    let mut removed_regions = removed_regions;
-    removed_regions.extend(geometry.regions.iter().filter_map(|region| {
-        let id = region.id.as_str();
-        (opened_regions.contains(id)
-            && region
-                .stated_shells()
-                .all(|shell| removed_shells.contains(shell.as_str())))
-        .then_some(id)
-    }));
-    let opened_bodies: BTreeSet<&str> = geometry
-        .regions
-        .iter()
-        .filter(|region| opened_regions.contains(region.id.as_str()))
-        .map(|region| region.body.as_str())
-        .collect();
-    let mut removed_bodies: BTreeSet<&str> = bodies.clone();
-    removed_bodies.extend(geometry.bodies.iter().filter_map(|body| {
-        let id = body.id.as_str();
-        (opened_bodies.contains(id)
-            && geometry
-                .regions
-                .iter()
-                .filter(|region| region.body == body.id)
-                .all(|region| removed_regions.contains(region.id.as_str())))
-        .then_some(id)
-    }));
-    let removed_loops: BTreeSet<&str> = geometry
-        .loops
-        .iter()
-        .filter(|loop_| removed_faces.contains(loop_.face.as_str()))
-        .map(|loop_| loop_.id.as_str())
-        .collect();
-    let removed_coedges: BTreeSet<&str> = geometry
-        .coedges
-        .iter()
-        .filter(|coedge| removed_loops.contains(coedge.owner_loop.as_str()))
-        .map(|coedge| coedge.id.as_str())
-        .collect();
-    let mut removed_records = Vec::new();
-    macro_rules! record_removed {
-        ($($arena:ident: $set:ident),*) => {$(
-            for record in geometry
-                .$arena
-                .iter()
-                .filter(|record| $set.contains(record.id.as_str()))
-            {
-                removed_records.push(to_json(record)?);
-            }
-        )*};
-    }
-    record_removed!(
-        bodies: removed_bodies,
-        regions: removed_regions,
-        shells: removed_shells,
-        faces: removed_faces,
-        loops: removed_loops,
-        coedges: removed_coedges
-    );
     let mut out = ir.clone();
-    let written = &mut out.geometry;
-    written
-        .bodies
-        .retain(|body| !removed_bodies.contains(body.id.as_str()));
-    written
-        .regions
-        .retain(|region| !removed_regions.contains(region.id.as_str()));
-    written
-        .shells
-        .retain(|shell| !removed_shells.contains(shell.id.as_str()));
-    written
-        .faces
-        .retain(|face| !removed_faces.contains(face.id.as_str()));
-    written
-        .loops
-        .retain(|loop_| !removed_loops.contains(loop_.id.as_str()));
-    close_radial_rings(written, geometry, &removed_coedges);
-    for region in &mut written.regions {
-        region.retain_stated_shells(|shell| !removed_shells.contains(shell.as_str()));
-    }
-    for body in &mut written.bodies {
-        if body.kind == BodyKind::Solid && opened_bodies.contains(body.id.as_str()) {
+    let left_out = leave_out(
+        &mut out.geometry,
+        |face| faces.contains(face.id.as_str()),
+        |body| bodies.contains(body.id.as_str()),
+    );
+    for body in &mut out.geometry.bodies {
+        if body.kind == BodyKind::Solid && left_out.opened_bodies.contains(&body.id) {
             body.kind = BodyKind::Sheet;
         }
     }
-    drop_unreferenced(&mut out, &removed_records)?;
+    drop_unreferenced(&mut out, &left_out)?;
     Ok(out)
 }
 
-/// Leaves out the coedges in `removed` from `written`, the geometry of
-/// `source` without them, and closes every radial ring that ran through one
-/// past it.
-fn close_radial_rings(
-    written: &mut crate::document::Topology,
-    source: &crate::document::Topology,
-    removed: &BTreeSet<&str>,
-) {
-    let radial_next: BTreeMap<_, _> = source
-        .coedges
-        .iter()
-        .filter(|coedge| removed.contains(coedge.id.as_str()))
-        .map(|coedge| (coedge.id.as_str().to_owned(), coedge.radial_next.clone()))
-        .collect();
-    written
-        .coedges
-        .retain(|coedge| !removed.contains(coedge.id.as_str()));
-    crate::topology::close_radial_rings(&mut written.coedges, &radial_next);
-}
-
-/// Leaves out of `out` each carrier that only `removed` referenced, keeping
+/// Leaves out of `out` each carrier that only `left_out` referenced, keeping
 /// those a record outside the geometry names.
-fn drop_unreferenced(out: &mut CadIr, removed: &[Json]) -> Result<(), CodecError> {
+fn drop_unreferenced(out: &mut CadIr, left_out: &LeftOut) -> Result<(), CodecError> {
+    let mut removed = Vec::new();
+    macro_rules! record_removed {
+        ($($arena:ident),*) => {$(
+            for record in &left_out.$arena {
+                removed.push(to_json(record)?);
+            }
+        )*};
+    }
+    record_removed!(bodies, regions, shells, faces, loops, coedges);
     let geometry = std::mem::take(&mut out.geometry);
     let outside = to_json(out);
     out.geometry = geometry;
@@ -314,7 +319,7 @@ fn drop_unreferenced(out: &mut CadIr, removed: &[Json]) -> Result<(), CodecError
     let mut named_outside = Vec::new();
     strings(&outside, &mut named_outside);
     let named_outside: BTreeSet<String> = named_outside.into_iter().map(str::to_owned).collect();
-    remove_unreferenced(&mut out.geometry, removed, &named_outside)
+    remove_unreferenced(&mut out.geometry, &removed, &named_outside)
 }
 
 fn to_json<T: serde::Serialize>(record: &T) -> Result<Json, CodecError> {
@@ -335,7 +340,7 @@ fn strings<'a>(value: &'a Json, into: &mut Vec<&'a str>) {
 /// and in turn each that only records left out referenced. A record that a
 /// record outside the geometry names, in `named_outside`, stays.
 fn remove_unreferenced(
-    geometry: &mut crate::document::Topology,
+    geometry: &mut Topology,
     removed: &[Json],
     named_outside: &BTreeSet<String>,
 ) -> Result<(), CodecError> {

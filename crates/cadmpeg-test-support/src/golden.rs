@@ -69,7 +69,11 @@
 //!   [`fidelity_snapshot`].
 
 use cadmpeg_core::serde_erase::json;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
+
+use cadmpeg_core::decode::InspectOptions;
+use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use cadmpeg_ir::compare::values_agree;
 
@@ -555,7 +559,7 @@ pub fn snapshots_agree(expected: &str, actual: &str) -> Result<(), String> {
 }
 
 /// First differing line, 1-based, with both sides truncated for readability.
-fn first_line_diff(expected: &str, actual: &str) -> (usize, String, String) {
+pub fn first_line_diff(expected: &str, actual: &str) -> (usize, String, String) {
     let mut expected_lines = expected.lines();
     let mut actual_lines = actual.lines();
     let mut line = 0usize;
@@ -629,6 +633,49 @@ pub fn fidelity_snapshot(
         }
     }
     value
+}
+
+/// Serializes one container summary. An inspect error is frozen too: refusing a
+/// container is contract-relevant behavior, so this never panics on codec
+/// output.
+///
+/// # Panics
+///
+/// Panics when the summary does not serialize.
+#[must_use]
+pub fn inspect_snapshot(codec: &impl Codec, bytes: &[u8]) -> String {
+    let value = match codec.inspect(&mut Cursor::new(bytes), &InspectOptions::default()) {
+        Ok(summary) => json::to_value(&summary).expect("serialize inspect summary"),
+        Err(error) => cadmpeg_core::json!({ "inspect_error": error.to_string() }),
+    };
+    snapshot_text(&value)
+}
+
+/// Serializes one decoded document: the IR, the decode report, and
+/// [`fidelity_snapshot`]. A decode error is frozen too: refusing a document is
+/// contract-relevant behavior, so this never panics on codec output.
+#[must_use]
+pub fn decode_snapshot(codec: &impl Codec, bytes: &[u8]) -> String {
+    decode_snapshot_with(codec, bytes, fidelity_snapshot)
+}
+
+/// [`decode_snapshot`] with the source fidelity written as `fidelity` states
+/// it.
+#[must_use]
+pub fn decode_snapshot_with(
+    codec: &impl Codec,
+    bytes: &[u8],
+    fidelity: impl FnOnce(&cadmpeg_ir::CadIr, &cadmpeg_ir::SourceFidelity) -> serde_json::Value,
+) -> String {
+    let value = match codec.decode(&mut Cursor::new(bytes), &DecodeOptions::default()) {
+        Ok(result) => cadmpeg_core::json!({
+            "ir": result.ir(),
+            "report": result.report(),
+            "source_fidelity": fidelity(result.ir(), result.source_fidelity()),
+        }),
+        Err(error) => cadmpeg_core::json!({ "decode_error": error.to_string() }),
+    };
+    snapshot_text(&value)
 }
 
 /// Serializes a value as the stable pretty JSON with trailing newline that the
@@ -873,6 +920,18 @@ mod tests {
         Harness::new(tree.manifest_dir(), "bin", "regenerate").check_determinism(&[]);
     }
 
+    /// Checks the `decode` golden of [`one_input`] in `tree` against
+    /// `snapshot`, after it writes the golden where `regenerate`.
+    fn check_one_input(tree: &TempTree, snapshot: fn(&[u8]) -> String, regenerate: bool) {
+        Harness::new(tree.manifest_dir(), "bin", "regenerate").finish_check_with(
+            &one_input(),
+            &[Branch::named("decode", snapshot)],
+            false,
+            regenerate,
+            false,
+        );
+    }
+
     #[test]
     fn a_regeneration_keeps_a_golden_the_comparison_accepts() {
         let tree = TempTree::named("accepted");
@@ -884,13 +943,7 @@ mod tests {
             "the texts must differ, or this test proves nothing"
         );
 
-        Harness::new(tree.manifest_dir(), "bin", "regenerate").finish_check_with(
-            &one_input(),
-            &[Branch::named("decode", last_place_snapshot)],
-            false,
-            true,
-            false,
-        );
+        check_one_input(&tree, last_place_snapshot, true);
 
         assert_eq!(
             std::fs::read_to_string(tree.golden("fixture")).expect("read the golden back"),
@@ -905,13 +958,7 @@ mod tests {
         std::fs::write(tree.golden("fixture"), committed_text())
             .expect("write the committed golden");
 
-        Harness::new(tree.manifest_dir(), "bin", "regenerate").finish_check_with(
-            &one_input(),
-            &[Branch::named("decode", drifted_snapshot)],
-            false,
-            true,
-            false,
-        );
+        check_one_input(&tree, drifted_snapshot, true);
 
         assert_eq!(
             std::fs::read_to_string(tree.golden("fixture")).expect("read the golden back"),
@@ -927,12 +974,6 @@ mod tests {
         std::fs::write(tree.golden("fixture"), committed_text())
             .expect("write the committed golden");
 
-        Harness::new(tree.manifest_dir(), "bin", "regenerate").finish_check_with(
-            &one_input(),
-            &[Branch::named("decode", drifted_snapshot)],
-            false,
-            false,
-            false,
-        );
+        check_one_input(&tree, drifted_snapshot, false);
     }
 }

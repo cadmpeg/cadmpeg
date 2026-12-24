@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The resolvers and edit helpers on small documents.
 
+use crate::test_support::bare_feature;
+use crate::test_support::driven_parameter;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -9,7 +11,7 @@ use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 
 use super::eval::{check_types, ExpressionSite, Type};
-use super::wire::{positions, retarget};
+use super::wire::retarget;
 use super::{evaluate, EditError, EvalError, Literal, ParameterDrivers, Value};
 use crate::design::configuration::{
     Arrangement, ArrangementKind, ArrangementRef, DesignConfiguration, FeatureStateOverride,
@@ -115,22 +117,7 @@ fn number(text: &str) -> (f64, Quantity) {
 }
 
 fn operation(key: u32, operation: FeatureOperation) -> Feature {
-    Feature {
-        unstated: None,
-        id: feature(key),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    bare_feature(feature(key), operation)
 }
 
 fn unresolved(key: u32) -> Feature {
@@ -160,22 +147,11 @@ fn parameter(
     value: Option<ParameterValue>,
 ) -> DesignParameter {
     DesignParameter {
-        id: parameter_id(key),
-        scope: definition_id(),
-        owner: None,
-        position: None,
         name: Some(NonBlankString::new(format!("p{key}")).unwrap()),
         kind: Some(kind),
-        unit: None,
         definition,
         value,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..driven_parameter(parameter_id(key), definition_id())
     }
 }
 

@@ -1211,6 +1211,45 @@ pub(crate) fn instance_bakes_mesh_subd_and_normals_without_changing_subd_metadat
 }
 
 #[test]
+fn a_mirrored_instance_keeps_each_triangle_on_the_side_of_its_normals() {
+    let archive = ArchiveVersion::V5;
+    let mesh_id = [0x54; 16];
+    let definition_id = [0x65; 16];
+    let mirrored = [
+        [-1.0, 0.0, 0.0, 5.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mut scan = scan_with_objects(&[
+        object_record_with_payload(archive, 0x20, MESH_CLASS, &mesh_payload()),
+        object_record_with_payload(
+            archive,
+            0x1000,
+            INSTANCE_REFERENCE_CLASS,
+            &instance_reference_payload(definition_id, mirrored),
+        ),
+    ]);
+    set_identity(&mut scan, 0, mesh_id, "mesh", None, true);
+    set_identity(&mut scan, 1, [0x76; 16], "reference", None, true);
+    install_definitions(
+        &mut scan,
+        vec![static_definition(definition_id, &[mesh_id])],
+    );
+
+    let result = crate::decode::decode_for_test(&scan);
+    let mesh = &result.ir().model.tessellations[0];
+    let vertices = mesh.vertices();
+    let corner = |at| vertices[usize::try_from(at).expect("a vertex index")].get();
+    let [first, second, third] = mesh.triangles()[0].map(corner);
+    let outside = second.vector_from(first).cross(third.vector_from(first));
+    assert_eq!(second.vector_from(first).norm(), 1.0);
+    for normal in mesh.vertex_normals() {
+        assert!(outside.dot(normal.get()) > 0.0);
+    }
+}
+
+#[test]
 fn failed_instance_expansion_retains_inflated_member_mesh_budget() {
     let archive = ArchiveVersion::V5;
     let mesh_id = [0x54; 16];
@@ -1253,6 +1292,31 @@ fn failed_instance_expansion_retains_inflated_member_mesh_budget() {
     });
 }
 
+/// Decodes a scan of the object `member`, named `name`, and one reference that
+/// places its definition by `rows`. The identities are those of the member, the
+/// definition and the reference.
+fn decode_single_instance(
+    member: Vec<u8>,
+    name: &str,
+    [member_id, definition_id, reference_id]: [[u8; 16]; 3],
+    rows: [[f64; 4]; 4],
+) -> cadmpeg_ir::codec::DecodeResult {
+    let reference = object_record_with_payload(
+        ArchiveVersion::V5,
+        0x1000,
+        INSTANCE_REFERENCE_CLASS,
+        &instance_reference_payload(definition_id, rows),
+    );
+    let mut scan = scan_with_objects(&[member, reference]);
+    set_identity(&mut scan, 0, member_id, name, None, true);
+    set_identity(&mut scan, 1, reference_id, "reference", None, true);
+    install_definitions(
+        &mut scan,
+        vec![static_definition(definition_id, &[member_id])],
+    );
+    crate::decode::decode_for_test(&scan)
+}
+
 #[test]
 pub(crate) fn nonuniform_instance_converts_analytic_circle_to_exact_nurbs() {
     let archive = ArchiveVersion::V5;
@@ -1260,21 +1324,12 @@ pub(crate) fn nonuniform_instance_converts_analytic_circle_to_exact_nurbs() {
     let definition_id = [0x66; 16];
     let reference_id = [0x77; 16];
     let circle = object_record_with_payload(archive, 4, ARC_CURVE_CLASS, &circle_payload());
-    let reference = object_record_with_payload(
-        archive,
-        0x1000,
-        INSTANCE_REFERENCE_CLASS,
-        &instance_reference_payload(definition_id, transform(2.0, [0.0, 0.0, 0.0])),
+    let result = decode_single_instance(
+        circle,
+        "circle",
+        [member_id, definition_id, reference_id],
+        transform(2.0, [0.0, 0.0, 0.0]),
     );
-    let mut scan = scan_with_objects(&[circle, reference]);
-    set_identity(&mut scan, 0, member_id, "circle", None, true);
-    set_identity(&mut scan, 1, reference_id, "reference", None, true);
-    install_definitions(
-        &mut scan,
-        vec![static_definition(definition_id, &[member_id])],
-    );
-
-    let result = crate::decode::decode_for_test(&scan);
     let Some(SolvedCurveGeometry::Nurbs(nurbs)) = result.ir().geometry.curves[0].geometry.solved()
     else {
         panic!("nonuniform circle must become NURBS");
@@ -1303,21 +1358,12 @@ pub(crate) fn transformed_procedural_instance_keeps_solved_carriers_without_dang
         REV_SURFACE_CLASS,
         &crate::surfaces::tests::valid_revolution_payload(0x20),
     );
-    let reference = object_record_with_payload(
-        archive,
-        0x1000,
-        INSTANCE_REFERENCE_CLASS,
-        &instance_reference_payload(definition_id, transform(2.0, [3.0, 0.0, 0.0])),
+    let result = decode_single_instance(
+        revolution,
+        "revolution",
+        [member_id, definition_id, reference_id],
+        transform(2.0, [3.0, 0.0, 0.0]),
     );
-    let mut scan = scan_with_objects(&[revolution, reference]);
-    set_identity(&mut scan, 0, member_id, "revolution", None, true);
-    set_identity(&mut scan, 1, reference_id, "reference", None, true);
-    install_definitions(
-        &mut scan,
-        vec![static_definition(definition_id, &[member_id])],
-    );
-
-    let result = crate::decode::decode_for_test(&scan);
     assert!(!result.ir().geometry.surfaces.is_empty());
     assert!(result.ir().geometry.procedural_surfaces.is_empty());
     assert!(result
@@ -1379,30 +1425,20 @@ fn branching_instance_member_limit_retains_the_wide_reference() {
             static_definition(narrow_definition, &[second_member_id]),
         ],
     );
-    crate::decode::with_expand(&scan, |expand| {
-        let mut context = crate::decode::DecodeContext::new(
-            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-            &scan,
-            expand,
-        )
-        .expect("test transaction");
-        context.set_expansion_limits([16, 1, 128]);
-        context
-            .decode_geometry()
-            .expect("the wide reference exceeding one member is retained");
-        assert_eq!(expand.ctx().resource_refusal(), None);
-        let result =
-            crate::decode::seal_for_test(context.commit().expect("test decode commit"), false);
-        assert_eq!(
-            result.ir().geometry.points.len(),
-            1,
-            "{:?}",
-            result.ir().geometry.points
-        );
-        assert!(result.report().losses.iter().any(|loss| loss
-            .message
-            .contains("instance member budget exceeded (MAX_INSTANCE_MEMBERS)")));
-    });
+    let result = decode_under_limits(
+        &scan,
+        [16, 1, 128],
+        "the wide reference exceeding one member is retained",
+    );
+    assert_eq!(
+        result.ir().geometry.points.len(),
+        1,
+        "{:?}",
+        result.ir().geometry.points
+    );
+    assert!(result.report().losses.iter().any(|loss| loss
+        .message
+        .contains("instance member budget exceeded (MAX_INSTANCE_MEMBERS)")));
 }
 
 #[test]
@@ -1616,6 +1652,28 @@ fn file_reference_fixtures_have_valid_nested_checksums() {
     }
 }
 
+/// Decodes and commits the scan under the expansion limits `limits`, with no
+/// resource refusal.
+#[track_caller]
+fn decode_under_limits(
+    scan: &crate::container::Scan<'_>,
+    limits: [usize; 3],
+    expectation: &str,
+) -> cadmpeg_ir::codec::DecodeResult {
+    crate::decode::with_expand(scan, |expand| {
+        let mut context = crate::decode::DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            scan,
+            expand,
+        )
+        .expect("transaction");
+        context.set_expansion_limits(limits);
+        context.decode_geometry().expect(expectation);
+        assert_eq!(expand.ctx().resource_refusal(), None);
+        crate::decode::seal_for_test(context.commit().expect("test decode commit"), false)
+    })
+}
+
 #[test]
 fn instance_reference_limit_retains_the_reference() {
     let archive = ArchiveVersion::V5;
@@ -1626,25 +1684,15 @@ fn instance_reference_limit_retains_the_reference() {
         &instance_reference_payload([0x41; 16], transform(1.0, [0.0; 3])),
     );
     let scan = scan_with_objects(&[reference]);
-    crate::decode::with_expand(&scan, |expand| {
-        let mut context = crate::decode::DecodeContext::new(
-            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
-            &scan,
-            expand,
-        )
-        .expect("transaction");
-        context.set_expansion_limits([0, 16, 128]);
-        context
-            .decode_geometry()
-            .expect("a zero reference limit retains the reference");
-        assert_eq!(expand.ctx().resource_refusal(), None);
-        let result =
-            crate::decode::seal_for_test(context.commit().expect("test decode commit"), false);
-        assert!(result.ir().geometry.bodies.is_empty());
-        assert!(result.report().losses.iter().any(|loss| loss
-            .message
-            .contains("instance reference budget exceeded (MAX_INSTANCE_REFERENCES)")));
-    });
+    let result = decode_under_limits(
+        &scan,
+        [0, 16, 128],
+        "a zero reference limit retains the reference",
+    );
+    assert!(result.ir().geometry.bodies.is_empty());
+    assert!(result.report().losses.iter().any(|loss| loss
+        .message
+        .contains("instance reference budget exceeded (MAX_INSTANCE_REFERENCES)")));
 }
 
 #[test]

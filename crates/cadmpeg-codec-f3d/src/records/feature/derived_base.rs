@@ -55,16 +55,54 @@ impl DesignDerivedBaseSource {
 rewrite_native_record!(DesignDerivedBaseSource, []; {parameter_body, result_body, owner_record, source_body, result_repeat_offset, snapshot});
 rewrite_native_record!(DesignDerivedBaseSnapshot, []; {body_slot});
 
-/// The record of the timeline object that owns the derived base `scope`.
+/// The record of the timeline object that owns the derived base `scope`. A
+/// source-pair scope names it where a history captures its result body, or
+/// where the scope stores the states after and before it.
 pub(crate) fn derived_base_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
     scope
         .derived_base_owner
         .map(|owner| owner.record_index.value)
         .or_else(|| {
             let source = scope.derived_base_source.as_ref()?;
-            source.snapshot.as_ref()?;
-            u32::try_from(source.owner_record.value).ok()
+            let stated =
+                scope.history_state_id().is_some() && scope.previous_history_state_id().is_some();
+            (source.snapshot.is_some() || stated)
+                .then(|| u32::try_from(source.owner_record.value).ok())
+                .flatten()
         })
+}
+
+/// Whether `scope` names its owner only in its source pair, and no history
+/// captures its result body.
+fn current_source_pair(scope: &super::scope::DesignParameterScope) -> bool {
+    scope.derived_base_owner.is_none()
+        && scope
+            .derived_base_source
+            .as_ref()
+            .is_some_and(|source| source.snapshot.is_none())
+}
+
+/// The owners, by stream and record index, of a source-pair scope that has a
+/// captured result body and of another source-pair scope that has none.
+pub(crate) fn partly_captured_owners<'a>(
+    scopes: impl IntoIterator<Item = &'a super::scope::DesignParameterScope>,
+) -> std::collections::HashSet<(&'a str, u32)> {
+    let mut found = std::collections::HashMap::<_, [bool; 2]>::new();
+    for scope in scopes.into_iter().filter(|scope| is_derived_base(scope)) {
+        let Some(source) = scope.derived_base_source.as_ref() else {
+            continue;
+        };
+        let Ok(owner) = u32::try_from(source.owner_record.value) else {
+            continue;
+        };
+        let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+        found.entry((stream, owner)).or_default()[usize::from(source.snapshot.is_some())] = true;
+    }
+    found
+        .into_iter()
+        .filter(|(_, forms)| *forms == [true; 2])
+        .map(|(owner, _)| owner)
+        .collect()
 }
 
 /// A timeline owner confirmed by the repeated owner reference.
@@ -93,33 +131,46 @@ impl DesignDerivedBaseOwner {
             derived_base_mirror_companion as companion, derived_base_mirror_scope as mirror,
         };
 
-        let first = byte_offset.checked_add(u64_from_index(
-            crate::layout::derived_base_owner_reference::RECORD_INDEX,
-        ));
-        let in_frame = paired_byte_offset.checked_sub(u64_from_index(REPEAT_FROM_END))
-            == Some(self.repeat_offset);
-        let in_companion = self.record_index.value != 0
+        let Some(shift) = byte_offset
+            .checked_add(u64_from_index(
+                crate::layout::derived_base_owner_reference::RECORD_INDEX,
+            ))
+            .and_then(|first| self.record_index.offset.checked_sub(first))
+        else {
+            return false;
+        };
+        let in_run = shift == 0
+            || (shift.is_multiple_of(u64_from_index(2 * BODY_REFERENCE_LEN))
+                && self.record_index.offset < self.repeat_offset);
+        let in_frame = in_run
+            && paired_byte_offset.checked_sub(u64_from_index(REPEAT_FROM_END))
+                == Some(self.repeat_offset);
+        let in_companion = shift == 0
+            && self.record_index.value != 0
             && byte_offset.checked_add(u64_from_index(mirror::PAIRED_HEADER))
                 == Some(paired_byte_offset)
             && byte_offset.checked_add(u64_from_index(mirror::LEN + companion::OWNER_REFERENCE))
                 == Some(self.repeat_offset);
-        first == Some(self.record_index.offset)
-            && match self.result_body {
-                Some(body) => {
-                    in_companion
-                        && body.value != 0
-                        && byte_offset
-                            .checked_add(u64_from_index(mirror::RESULT_BODY_REFERENCE + 1))
-                            == Some(body.offset)
-                }
-                None => in_frame || in_companion,
+        match self.result_body {
+            Some(body) => {
+                in_companion
+                    && body.value != 0
+                    && byte_offset.checked_add(u64_from_index(mirror::RESULT_BODY_REFERENCE + 1))
+                        == Some(body.offset)
             }
+            None => in_frame || in_companion,
+        }
     }
 }
 
 /// Distance from the end of a derived base frame to the repeated owner
 /// reference.
 pub(crate) const REPEAT_FROM_END: usize = 12;
+
+/// The length of one body reference of a derived base frame.
+pub(crate) const BODY_REFERENCE_LEN: usize =
+    crate::layout::derived_base_mirror_scope::RESULT_BODY_REFERENCE
+        - crate::layout::derived_base_mirror_scope::FIRST_BODY_REFERENCE;
 
 /// The type GUID of a `Derived Base Feature` scope.
 pub(crate) const TYPE_GUID: &str = "B1E5B971-C007-48C9-8FF5-F4CCD91F87A4";
@@ -129,7 +180,12 @@ pub(crate) const FAMILY: &str = "Derived Base Feature";
 
 /// Whether `scope` is a `Derived Base Feature` scope.
 pub(crate) fn is_derived_base(scope: &super::scope::DesignParameterScope) -> bool {
-    matches!(scope.kind_name(), FAMILY | "DerivedBaseFeature")
+    is_derived_base_kind(scope.kind_name())
+}
+
+/// Whether `kind` is a kind spelling of a `Derived Base Feature` scope.
+pub(crate) fn is_derived_base_kind(kind: &str) -> bool {
+    matches!(kind, FAMILY | "DerivedBaseFeature")
 }
 
 rewrite_native_record!(DesignDerivedBaseOwner, []; {record_index, repeat_offset, result_body});
@@ -138,7 +194,8 @@ rewrite_native_record!(DesignDerivedBaseOwner, []; {record_index, repeat_offset,
 /// stream and owner record index, in record-index order. A group holds only
 /// when each scope after the first takes the history state of the scope
 /// before it as its previous history state, and no derived base scope that
-/// names no owner continues the group or precedes it.
+/// names no owner continues the group or precedes it. Of an owner of several
+/// scopes, a source-pair scope with no captured result body is in no group.
 pub(crate) fn derived_base_groups<'a>(
     scopes: impl IntoIterator<Item = &'a super::scope::DesignParameterScope>,
 ) -> std::collections::HashMap<(&'a str, u32), Vec<&'a super::scope::DesignParameterScope>> {
@@ -151,6 +208,9 @@ pub(crate) fn derived_base_groups<'a>(
             continue;
         };
         groups.entry((stream, owner)).or_default().push(scope);
+    }
+    for group in groups.values_mut().filter(|group| group.len() > 1) {
+        group.retain(|scope| !current_source_pair(scope));
     }
     groups.retain(|&(stream, _), group| {
         group.sort_by_key(|scope| scope.record_index);

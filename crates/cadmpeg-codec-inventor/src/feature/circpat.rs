@@ -38,9 +38,31 @@ fn tail(source: &PmDcPatternFeature) -> &[PmDcReference] {
     source.property_slots.get(HEAD_SLOTS..).unwrap_or_default()
 }
 
-/// Slot indices of the tail references of a pattern record.
+/// The property slot words of a pattern record that name records. An
+/// unqualified word in the tail of a circular pattern is a value.
+pub(crate) fn record_words(
+    source: &PmDcPatternFeature,
+) -> impl Iterator<Item = PmDcReference> + '_ {
+    let circular = source.family == PmDcPatternFamily::Circular;
+    source
+        .property_slots
+        .iter()
+        .enumerate()
+        .filter(move |(slot, word)| !circular || *slot < HEAD_SLOTS || word.qualified())
+        .map(|(_, word)| *word)
+}
+
+/// Slot indices of the tail references of a circular-pattern record.
 pub(crate) fn tail_slots(source: &PmDcPatternFeature) -> impl Iterator<Item = usize> + '_ {
-    HEAD_SLOTS..source.property_slots.len()
+    (HEAD_SLOTS..source.property_slots.len())
+        .filter(|slot| source.property_slots[*slot].qualified())
+}
+
+fn count_copies_match(source: &PmDcPatternFeature, count: u32) -> bool {
+    tail(source)
+        .iter()
+        .filter(|reference| !reference.qualified() && reference.index() != 0)
+        .all(|reference| reference.index() == count)
 }
 
 /// Whether `angle` states a whole turn.
@@ -101,11 +123,7 @@ fn angle_at(
     ordinal: u32,
     index: &ProjectionIndex<'_>,
 ) -> Option<Angle> {
-    let parameter = index
-        .parameters
-        .get(&(source.identity.segment_token.as_str(), ordinal))?
-        .as_ref()?;
-    match index.parameter_values.get(parameter.id().as_str())? {
+    match index.parameter_value(source.identity.segment_token.as_str(), ordinal)? {
         ParameterValue::Angle(value) => Some(*value),
         _ => None,
     }
@@ -172,7 +190,10 @@ pub(super) fn project(
     let mut axis = None;
     let mut collection = None;
     let mut modes = 0;
-    for reference in tail(source) {
+    for reference in tail(source)
+        .iter()
+        .filter(|reference| reference.qualified())
+    {
         let Some(ordinal) = reference.record_ordinal() else {
             continue;
         };
@@ -227,7 +248,7 @@ pub(super) fn project(
     let count = count?;
     let angle = angle?;
     let (origin, direction) = axis?;
-    if count < 2 || angle.get() <= 0.0 {
+    if count < 2 || angle.get() <= 0.0 || !count_copies_match(source, count) {
         return None;
     }
     let mut seeds = Vec::new();
@@ -299,6 +320,50 @@ fn boolean_at<'a>(
     }
 }
 
+fn native_reason<'a>(
+    source: &PmDcPatternFeature,
+    property: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
+) -> &'static str {
+    if source.control != 0 {
+        return "its control byte states no field layout";
+    }
+    if !source.properties.references().is_empty() {
+        return "its lead list states operands outside this form";
+    }
+    if tail(source)
+        .iter()
+        .filter(|reference| reference.qualified())
+        .any(|reference| {
+            reference
+                .record_ordinal()
+                .and_then(&property)
+                .is_some_and(|record| {
+                    matches!(
+                        record.kind,
+                        PmDcFeaturePropertyKind::Boolean { value: true, .. }
+                    )
+                })
+        })
+    {
+        return "a tail Boolean can change the construction";
+    }
+    if !tail(source)
+        .iter()
+        .filter(|reference| reference.qualified())
+        .any(|reference| {
+            reference
+                .record_ordinal()
+                .and_then(&property)
+                .is_some_and(|record| {
+                    matches!(record.kind, PmDcFeaturePropertyKind::WorkAxis { .. })
+                })
+        })
+    {
+        return "its tail states no resolved work axis";
+    }
+    "construction operands are unresolved"
+}
+
 /// One loss per circular pattern that stays native, and one per assumption the
 /// projected patterns rest on.
 pub(crate) fn losses<'a>(
@@ -330,13 +395,7 @@ pub(crate) fn losses<'a>(
     let mut notes = Vec::new();
     for source in sources.filter(|source| source.family == PmDcPatternFamily::Circular) {
         if !projected.contains(source.id().as_str()) {
-            let reason = match source.control {
-                0 if !source.properties.references().is_empty() => {
-                    "its lead list states operands outside this form"
-                }
-                0 => "construction operands are unresolved",
-                _ => "its control byte states no field layout",
-            };
+            let reason = native_reason(source, |ordinal| property(source, ordinal));
             notes.push(
                 InventorLossCode::FeatureCircularPatternOperandsNative.note(format!(
                     "Circular pattern {} stays native: {reason}.",
@@ -345,13 +404,25 @@ pub(crate) fn losses<'a>(
             );
             continue;
         }
-        let mode = tail(source).iter().find_map(|reference| {
-            let ordinal = reference.record_ordinal()?;
-            match &property(source, ordinal)?.kind {
-                PmDcFeaturePropertyKind::CircularPatternMode { value, .. } => Some(*value),
-                _ => None,
-            }
-        });
+        if tail(source)
+            .iter()
+            .any(|reference| !reference.qualified() && reference.index() != 0)
+        {
+            notes.push(InventorLossCode::FeatureCircularPatternCountCopyAssumed.note(format!(
+                "Circular pattern {} reads unqualified nonzero tail words as redundant instance counts; each equals the count variable.",
+                source.id()
+            )));
+        }
+        let mode = tail(source)
+            .iter()
+            .filter(|reference| reference.qualified())
+            .find_map(|reference| {
+                let ordinal = reference.record_ordinal()?;
+                match &property(source, ordinal)?.kind {
+                    PmDcFeaturePropertyKind::CircularPatternMode { value, .. } => Some(*value),
+                    _ => None,
+                }
+            });
         if let Some(value) = mode {
             notes.push(InventorLossCode::FeatureCircularPatternModeUnread.note(format!(
                 "Circular pattern {} states mode {value}, whose construction meaning is not established.",

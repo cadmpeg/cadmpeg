@@ -28,6 +28,8 @@ use cadmpeg_ir::ids::{
     ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex,
 };
@@ -638,7 +640,8 @@ pub(crate) fn emit_topology(
         });
     }
 
-    let mut regions: BTreeMap<u32, (RegionId, BodyId)> = BTreeMap::new();
+    // Each region with its owner and its position in the region arena.
+    let mut regions: BTreeMap<u32, (RegionId, BodyId, usize)> = BTreeMap::new();
     let mut shells: BTreeMap<u32, ShellId> = BTreeMap::new();
     let mut hierarchy_shells: Vec<HierarchyShell> = Vec::new();
     for &node in &admitted_shells {
@@ -669,56 +672,58 @@ pub(crate) fn emit_topology(
             withhold("it names no REGION".to_owned())?;
             continue;
         };
-        let region_id = if let Some((region, owner)) = regions.get(&region_xmt) {
-            if owner != &body {
-                withhold(format!("its REGION {region_xmt} belongs to {owner}"))?;
-                continue;
-            }
-            region.clone()
-        } else {
-            let region: RegionId = scope.id_from_display_kind(
-                host.profiles.identity.kind(XtIdentityKind::Region),
-                region_xmt,
-            )?;
-            if let Some(region_node) = graph.get(NodeKind::Region, region_xmt) {
-                annotate_node(
-                    annotations,
-                    &region,
-                    source_stream,
-                    region_node,
-                    label_for(host.projection, XtProjectionSite::Region, "REGION"),
-                );
+        let (region_id, region_index) =
+            if let Some((region, owner, index)) = regions.get(&region_xmt) {
+                if owner != &body {
+                    withhold(format!("its REGION {region_xmt} belongs to {owner}"))?;
+                    continue;
+                }
+                (region.clone(), *index)
             } else {
-                annotations.note(
-                    &region,
-                    source_stream,
-                    cadmpeg_core::decode::u64_from_index(node.pos()),
-                    Some(
-                        host.profiles
-                            .annotation
-                            .label(XtAnnotationSite::UnresolvedRegionReference),
-                    ),
-                );
-                write_exactness(
+                let region: RegionId = scope.id_from_display_kind(
+                    host.profiles.identity.kind(XtIdentityKind::Region),
+                    region_xmt,
+                )?;
+                if let Some(region_node) = graph.get(NodeKind::Region, region_xmt) {
+                    annotate_node(
+                        annotations,
+                        &region,
+                        source_stream,
+                        region_node,
+                        label_for(host.projection, XtProjectionSite::Region, "REGION"),
+                    );
+                } else {
+                    annotations.note(
+                        &region,
+                        source_stream,
+                        cadmpeg_core::decode::u64_from_index(node.pos()),
+                        Some(
+                            host.profiles
+                                .annotation
+                                .label(XtAnnotationSite::UnresolvedRegionReference),
+                        ),
+                    );
+                    write_exactness(
+                        annotations,
+                        host.projection,
+                        XtProjectionSite::UnresolvedRegion,
+                        &region,
+                    );
+                }
+                write_fields(
                     annotations,
                     host.projection,
-                    XtProjectionSite::UnresolvedRegion,
+                    XtProjectionSite::Region,
                     &region,
-                );
-            }
-            write_fields(
-                annotations,
-                host.projection,
-                XtProjectionSite::Region,
-                &region,
-            )?;
+                )?;
 
-            ir.geometry
-                .regions
-                .push(Region::new(region.clone(), body.clone(), Vec::new()));
-            regions.insert(region_xmt, (region.clone(), body.clone()));
-            region
-        };
+                let index = ir.geometry.regions.len();
+                ir.geometry
+                    .regions
+                    .push(Region::new(region.clone(), body.clone(), Vec::new()));
+                regions.insert(region_xmt, (region.clone(), body.clone(), index));
+                (region, index)
+            };
         let shell_id: ShellId = scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::Shell),
             node.xmt(),
@@ -739,15 +744,8 @@ pub(crate) fn emit_topology(
         }
         ir.geometry
             .shells
-            .push(Shell::new(shell_id.clone(), region_id.clone()));
-        if let Some(parent) = ir
-            .geometry
-            .regions
-            .iter_mut()
-            .find(|candidate| candidate.id == region_id)
-        {
-            parent.push_shell(shell_id.clone());
-        }
+            .push(Shell::new(shell_id.clone(), region_id));
+        ir.geometry.regions[region_index].push_shell(shell_id.clone());
         hierarchy_shells.push((
             shell_id.clone(),
             node.xmt().to_string(),
@@ -884,22 +882,14 @@ pub(crate) fn emit_topology(
             curve_indices.insert(curve.id.clone(), index);
         }
     }
-    let mut procedural_owners: Lookup<&ProceduralCurveId, (usize, &CurveId)> = Lookup::default();
-    for curve in &ir.geometry.curves {
-        if let Some(construction) = curve.geometry.procedural_construction() {
-            procedural_owners
-                .entry(construction)
-                .and_modify(|(count, _)| *count += 1)
-                .or_insert((1, &curve.id));
-        }
-    }
+    let procedural_owners = ir.geometry.procedural_curve_owners();
     let mut procedural_curve_ids: Membership<CurveId> = Membership::default();
     let mut curve_cache_tolerances: Lookup<CurveId, f64> = Lookup::default();
     for procedural in &ir.geometry.procedural_curves {
-        if let Some((1, owner)) = procedural_owners.get(&procedural.id) {
-            procedural_curve_ids.insert((*owner).clone());
+        if let Some(owner) = procedural_owners.get(procedural.id.as_str()) {
+            procedural_curve_ids.insert(owner.clone());
             if let Some(tolerance) = procedural.cache_fit_tolerance() {
-                curve_cache_tolerances.insert((*owner).clone(), tolerance.get());
+                curve_cache_tolerances.insert(owner.clone(), tolerance.get());
             }
         }
     }
@@ -991,7 +981,12 @@ pub(crate) fn emit_topology(
         let curve = curve_xmt.and_then(|xmt| curves.get(&xmt)).cloned();
         let param_range = curve_xmt.and_then(|xmt| trim_ranges.get(&xmt)).copied();
         let closed_edge = graph.closed_null_fin_edge(fin.xmt());
-        let mut lifted_start = None;
+        // A closed edge takes a synthesized vertex, unless the edge is refused
+        // as a ring.
+        let synthesizes_start = closed_edge
+            && (host.ring_partners == RingPartners::Optional
+                || ring_partner_refusal(graph, fin.xmt(), &fin_fields).is_none());
+        let mut procedural_start = None;
         let trim_unbound = curve.is_some()
             && param_range.is_none()
             && curve_xmt.is_some_and(|xmt| graph.get(NodeKind::TrimmedCurve, xmt).is_some());
@@ -1052,19 +1047,46 @@ pub(crate) fn emit_topology(
                     None => Some(pole),
                 }
             });
-            if pole.and_then(FinitePoint3::new).is_none() && closed_edge {
+            if synthesizes_start && pole.and_then(FinitePoint3::new).is_none() {
                 if let Some((surface, pcurve, range, _)) = &lifted {
-                    lifted_start = surface_curve_point(
+                    procedural_start = lifted_curve_start(
                         &source_index,
                         surface,
                         pcurve,
                         range[0],
-                        adaptive_geometry_budget,
+                        &GeometryWorkBudget::from_context(
+                            adaptive_geometry_budget.ctx,
+                            MAX_CLOSED_EDGE_VERTEX_WORK,
+                        ),
                     )?;
                 }
             }
             (pole, lifted)
         } else {
+            if let Some((curve, construction)) = curve
+                .as_ref()
+                .filter(|_| synthesizes_start)
+                .and_then(|curve| {
+                    let index = *curve_indices.get(curve)?;
+                    match &ir.geometry.curves[index].geometry {
+                        CurveGeometry::Procedural {
+                            construction,
+                            cache: None,
+                        } => Some((curve, construction)),
+                        _ => None,
+                    }
+                })
+            {
+                procedural_start = surface_curve_start(
+                    &source_index,
+                    curve,
+                    construction,
+                    &GeometryWorkBudget::from_context(
+                        adaptive_geometry_budget.ctx,
+                        MAX_CLOSED_EDGE_VERTEX_WORK,
+                    ),
+                )?;
+            }
             (None, None)
         };
         edge_inputs.push((
@@ -1076,7 +1098,7 @@ pub(crate) fn emit_topology(
             curve,
             param_range,
             closed_edge,
-            lifted_start,
+            procedural_start,
             trim_unbound,
             pole,
             lifted,
@@ -1092,7 +1114,7 @@ pub(crate) fn emit_topology(
         mut curve,
         mut param_range,
         closed_edge,
-        lifted_start,
+        procedural_start,
         trim_unbound,
         pole,
         lifted,
@@ -1245,19 +1267,16 @@ pub(crate) fn emit_topology(
             let position = match curve.as_ref().and_then(|curve| {
                 curve_indices
                     .get(curve)
-                    .copied()
-                    .map(|index| (curve, index))
+                    .map(|&index| (curve, &ir.geometry.curves[index].geometry))
             }) {
-                Some((curve, curve_index)) => closed_edge_curve_point(
-                    ir,
+                Some((_, CurveGeometry::Procedural { cache: None, .. })) | None => procedural_start,
+                Some((curve, geometry)) => closed_edge_curve_point(
                     curve,
-                    curve_index,
+                    geometry,
                     param_range,
                     &mut curve_point_cache,
                     adaptive_geometry_budget,
-                )?
-                .or(lifted_start),
-                None => lifted_start,
+                )?,
             };
             match position {
                 Some(position) => {
@@ -1757,6 +1776,16 @@ pub(crate) fn emit_topology(
         face_surfaces_by_xmt.insert(node.xmt(), surface_ref);
         faces.insert(node.xmt(), id);
     }
+    if faces.is_empty() {
+        let stated = graph.stated_face_count();
+        if stated > 0 {
+            projection_issues.push(XtProjectIssue::FacesNotEmitted {
+                stream: stream_index,
+                faces: stated,
+                refusal: graph.shell_refusal(),
+            });
+        }
+    }
     leave_out_unresolved_boundaries(
         &mut left_out,
         (graph, &left_out_id),
@@ -2244,7 +2273,7 @@ pub(crate) fn emit_topology(
             .edge
             .is_some_and(|target| edges_against_source.contains(&u32::from(target)))
         {
-            reversed(fields.sense)
+            fields.sense.reversed()
         } else {
             fields.sense
         };
@@ -3190,82 +3219,32 @@ fn ring_partner_refusal(
     (partner.sense == fin.sense).then_some("has two FINs of the same sense")
 }
 
-/// The point of a closed edge's curve at the start of its range, or at the
-/// first knot of a NURBS curve with no range.
+/// The point of a closed edge's curve `geometry` at the start of its range, or
+/// at the first knot of a NURBS curve with no range.
 fn closed_edge_curve_point(
-    ir: &CadIr,
     curve: &CurveId,
-    curve_index: usize,
+    geometry: &CurveGeometry,
     range: Option<[f64; 2]>,
     curve_point_cache: &mut CurvePointCache,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<FinitePoint3>, CodecError> {
-    let parameter = {
-        let geometry = &ir.geometry.curves[curve_index].geometry;
+    let parameter = range.map_or_else(
         // A procedural curve evaluates through its solved cache, in the
         // cache's parameter.
-        let solved = match geometry {
-            CurveGeometry::Solved(solved)
-            | CurveGeometry::Procedural {
-                cache: Some(solved),
-                ..
-            } => Some(solved),
-            CurveGeometry::Procedural { cache: None, .. } => None,
-        };
-        range.map_or_else(
-            || match solved {
-                Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                    nurbs.knots().first().copied().unwrap_or(0.0)
-                }
-                Some(SolvedCurveGeometry::Polyline(polyline)) => polyline
-                    .parameter_at(0)
-                    .map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get),
-                _ => 0.0,
-            },
-            |range| range[0],
-        )
-    };
+        || match geometry.solved() {
+            Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
+                nurbs.knots().first().copied().unwrap_or(0.0)
+            }
+            Some(SolvedCurveGeometry::Polyline(polyline)) => polyline
+                .parameter_at(0)
+                .map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get),
+            _ => 0.0,
+        },
+        |range| range[0],
+    );
     let vertex_budget =
         GeometryWorkBudget::from_context(geometry_budget.ctx, MAX_CLOSED_EDGE_VERTEX_WORK);
-    match &ir.geometry.curves[curve_index].geometry {
-        CurveGeometry::Procedural {
-            construction,
-            cache: None,
-        } => surface_curve_start(ir, curve, construction, &vertex_budget),
-        geometry => curve_point_cache.point_with_budget(curve, geometry, parameter, &vertex_budget),
-    }
-}
-
-/// The point of a surface-parameter curve: its pcurve at `parameter` mapped
-/// through the support surface.
-fn surface_curve_point(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
-    pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
-    parameter: f64,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<FinitePoint3>, CodecError> {
-    let Some(surface) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex) else {
-        return Ok(None);
-    };
-    let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx);
-    let Some(uv) = finite_or_refusal(admission.within_work_slice(geometry_budget, |admission| {
-        cadmpeg_ir::eval::decode::pcurve_uv(admission, pcurve, parameter)
-    }))?
-    else {
-        return Ok(None);
-    };
-    let uv = uv.get();
-    if surface.geometry.procedural_construction().is_none() {
-        return finite_or_refusal(admission.within_work_slice(geometry_budget, |admission| {
-            cadmpeg_ir::eval::decode::surface_point(admission, &surface.geometry, uv.u, uv.v)
-        }))
-        .map_err(CodecError::from);
-    }
-    finite_or_refusal(admission.within_work_slice(geometry_budget, |admission| {
-        cadmpeg_ir::eval::model_surface_point_by_id(admission, index, &surface.id, uv.u, uv.v)
-    }))
-    .map_err(CodecError::from)
+    curve_point_cache.point_with_budget(curve, geometry, parameter, &vertex_budget)
 }
 
 fn synthesize_closed_edge_vertex(
@@ -3427,25 +3406,21 @@ fn vertex_range(
 /// does not evaluate, such as a cacheless `BLEND_SURF`, evaluates through the
 /// Parasolid carrier construction at the same support parameters.
 fn surface_curve_start(
-    ir: &CadIr,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
     curve: &CurveId,
     construction: &ProceduralCurveId,
     vertex_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<FinitePoint3>, CodecError> {
-    let Some(ProceduralCurveDefinition::SurfaceCurve { family, .. }) = ir
-        .geometry
-        .procedural_curves
-        .iter()
-        .find(|procedural| &procedural.id == construction)
+    let Some(ProceduralCurveDefinition::SurfaceCurve { family, .. }) = index
+        .procedural_curves(construction.as_str(), cadmpeg_ir::index::StandardIndex)
         .map(ProceduralCurve::definition)
     else {
         return Ok(None);
     };
     let [start, _] = family.context().parameter_range().endpoints();
-    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(vertex_budget.ctx);
     match admission.within_work_slice(vertex_budget, |admission| {
-        cadmpeg_ir::eval::model_curve_point_by_id(admission, &index, curve, start)
+        cadmpeg_ir::eval::model_curve_point_by_id(admission, index, curve, start)
     }) {
         Err(cadmpeg_ir::eval::EvaluationFailure::NoValue) => {}
         evaluated => return Ok(finite_or_refusal(evaluated)?),
@@ -3461,8 +3436,22 @@ fn surface_curve_start(
     if pcurve.parameter_range.is_some() {
         return Ok(None);
     }
+    lifted_curve_start(index, surface, &pcurve.geometry, start, vertex_budget)
+}
+
+/// The point of `surface` at the parameters that `pcurve` has at `start`,
+/// through the Parasolid carrier construction for a support that the model
+/// evaluator does not evaluate.
+fn lifted_curve_start(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    pcurve: &PcurveGeometry,
+    start: f64,
+    vertex_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<FinitePoint3>, CodecError> {
+    let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(vertex_budget.ctx);
     let Some(uv) = finite_or_refusal(admission.within_work_slice(vertex_budget, |admission| {
-        cadmpeg_ir::eval::decode::pcurve_uv(admission, &pcurve.geometry, start)
+        cadmpeg_ir::eval::decode::pcurve_uv(admission, pcurve, start)
     }))?
     else {
         return Ok(None);
@@ -3470,7 +3459,7 @@ fn surface_curve_start(
     let uv = uv.get();
     Ok(
         super::carrier::blend::decoded_surface_point_inner_with_budget(
-            &index,
+            index,
             surface,
             uv.u,
             uv.v,
@@ -3614,7 +3603,7 @@ impl CurvePointCache {
 /// A `TRIMMED_CURVE` applies its sense after that of its basis curve, so each
 /// `-` in the chain of basis curves reverses the direction once
 /// (`parasolid.md` §6.4).
-fn curve_sense(
+pub(crate) fn curve_sense(
     graph: &Graph,
     reversed_curves: &BTreeSet<u32>,
     mut xmt: u32,
@@ -3716,7 +3705,7 @@ pub(crate) fn face_sense(graph: &Graph, fields: &FaceFields) -> cadmpeg_ir::topo
         .surface
         .is_some_and(|target| model_normal_reversed(graph, u32::from(target)));
     if reverse {
-        reversed(fields.sense)
+        fields.sense.reversed()
     } else {
         fields.sense
     }
@@ -3724,42 +3713,28 @@ pub(crate) fn face_sense(graph: &Graph, fields: &FaceFields) -> cadmpeg_ir::topo
 
 /// Whether the model normal `∂u × ∂v` of the carrier `xmt` is opposite the
 /// sense-oriented normal of its record.
-///
-/// An analytic, swept, spun, or offset carrier states its sense only in the
-/// record header. A spun carrier's model parameters transpose its serialized
-/// parameters, and an offset carrier inherits the parameters of its
-/// recursive support, so both reverse once more over a `SPUN_SURF`.
 fn model_normal_reversed(graph: &Graph, xmt: u32) -> bool {
-    let header_reversed = |node: &Node| {
-        node.common_header()
-            .is_some_and(|(sense, _)| sense == cadmpeg_ir::topology::Sense::Reversed)
-    };
-    if let Some(node) = [
+    [
         NodeKind::Plane,
         NodeKind::Cylinder,
         NodeKind::Cone,
         NodeKind::Sphere,
         NodeKind::Torus,
         NodeKind::SweptSurface,
+        NodeKind::SpunSurface,
+        NodeKind::OffsetSurface,
     ]
     .into_iter()
-    .find_map(|kind| graph.get(kind, xmt))
-    {
-        return header_reversed(node);
-    }
-    if let Some(node) = graph.get(NodeKind::SpunSurface, xmt) {
-        return !header_reversed(node);
-    }
-    graph.get(NodeKind::OffsetSurface, xmt).is_some_and(|node| {
-        header_reversed(node) != crate::xt::carrier::offset::spun_offset_lineage(graph, node)
+    .find_map(|kind| Some((kind, graph.get(kind, xmt)?)))
+    .and_then(|(kind, node)| {
+        crate::geometry::model_normal_reversed(
+            u16::from(kind.code()),
+            node.common_header()
+                .is_some_and(|(sense, _)| sense == cadmpeg_ir::topology::Sense::Reversed),
+            || crate::xt::carrier::offset::spun_offset_lineage(graph, node),
+        )
     })
-}
-
-fn reversed(sense: cadmpeg_ir::topology::Sense) -> cadmpeg_ir::topology::Sense {
-    match sense {
-        cadmpeg_ir::topology::Sense::Forward => cadmpeg_ir::topology::Sense::Reversed,
-        cadmpeg_ir::topology::Sense::Reversed => cadmpeg_ir::topology::Sense::Forward,
-    }
+    .unwrap_or(false)
 }
 
 /// A pcurve trim range can exceed the pcurve's knot domain by modeler
@@ -4699,231 +4674,6 @@ pub(crate) fn copy_endpoint_witnesses(target: &mut EndpointWitnesses, source: &E
     }
 }
 
-/// The surfaces and curves that a face, an edge, or a construction of a used
-/// carrier references.
-fn used_carriers(ir: &CadIr) -> (Membership<SurfaceId>, Membership<CurveId>) {
-    let mut used_surfaces: Membership<SurfaceId> = Membership::default();
-    for face in &ir.geometry.faces {
-        used_surfaces.insert(face.surface.clone());
-    }
-    let mut used_curves: Membership<CurveId> = Membership::default();
-    for edge in &ir.geometry.edges {
-        if let Some(curve) = edge.curve() {
-            used_curves.insert(curve.clone());
-        }
-    }
-    let surface_owners = ir.geometry.procedural_surface_owners();
-    let curve_owners = ir.geometry.procedural_curve_owners();
-    loop {
-        let previous = (used_surfaces.len(), used_curves.len());
-        for procedural in &ir.geometry.procedural_surfaces {
-            let Some(owner) = surface_owners.get(procedural.id.as_str()) else {
-                continue;
-            };
-            if !used_surfaces.contains(owner) {
-                continue;
-            }
-            match procedural.definition() {
-                ProceduralSurfaceDefinition::Offset(definition_payload) => {
-                    let support = definition_payload.support();
-                    used_surfaces.insert(support.clone());
-                }
-                ProceduralSurfaceDefinition::Blend(definition_payload) => {
-                    let supports = definition_payload.supports();
-                    let spine = definition_payload.spine();
-
-                    for support in supports.iter().flatten() {
-                        used_surfaces.insert(support.surface.clone());
-                    }
-                    if let Some(spine) = spine {
-                        used_curves.insert(spine.clone());
-                    }
-                }
-                _ => {}
-            }
-        }
-        for procedural in &ir.geometry.procedural_curves {
-            let Some(owner) = curve_owners.get(procedural.id.as_str()) else {
-                continue;
-            };
-            if !used_curves.contains(owner) {
-                continue;
-            }
-            match procedural.definition() {
-                ProceduralCurveDefinition::Intersection { context, .. } => {
-                    for side in context.sides() {
-                        if let Some(surface) = &side.surface {
-                            used_surfaces.insert(surface.clone());
-                        }
-                    }
-                }
-                ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
-                    for side in family.context().sides() {
-                        if let Some(surface) = &side.surface {
-                            used_surfaces.insert(surface.clone());
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        if previous == (used_surfaces.len(), used_curves.len()) {
-            break;
-        }
-    }
-    (used_surfaces, used_curves)
-}
-
-/// Drop unknown surface and curve carriers that no emission or construction uses.
-pub(crate) fn prune_unreferenced_unknown_carriers(ir: &mut CadIr) {
-    let (used_surfaces, used_curves) = used_carriers(ir);
-    ir.geometry.surfaces.retain(|surface| {
-        !matches!(
-            surface.geometry,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
-        ) || used_surfaces.contains(&surface.id)
-    });
-    ir.geometry.curves.retain(|curve| {
-        !matches!(
-            curve.geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
-        ) || used_curves.contains(&curve.id)
-    });
-}
-
-/// The carriers [`prune_unreferenced_carriers`] dropped.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PrunedCarriers {
-    /// Surface carriers no face or construction references.
-    pub surfaces: usize,
-    /// Curve carriers no edge or construction references.
-    pub curves: usize,
-}
-
-/// Drop every surface and curve carrier that no face, edge, retained
-/// construction, carrier geometry, or unknown-record link references, with
-/// the procedural constructions no retained carrier owns, until no further
-/// carrier drops.
-///
-/// # Errors
-///
-/// Propagates the nesting refusal of the reference walk.
-pub fn prune_unreferenced_carriers(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-    unknowns: &[cadmpeg_ir::unknown::UnknownRecord],
-) -> Result<PrunedCarriers, CodecError> {
-    use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
-    let (surfaces, curves) = (ir.geometry.surfaces.len(), ir.geometry.curves.len());
-    loop {
-        let s_len = ir.geometry.surfaces.len();
-        let c_len = ir.geometry.curves.len();
-        let ps_len = ir.geometry.procedural_surfaces.len();
-        let pc_len = ir.geometry.procedural_curves.len();
-        let total = s_len + c_len + ps_len + pc_len;
-        let mut keep = ctx.alloc_filled(total, false, "prune unreferenced carriers")?;
-        {
-            let mut slot_by_id: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
-                total,
-                cadmpeg_ir::index::FastBuildHasher::default(),
-            );
-            for (i, item) in ir.geometry.surfaces.iter().enumerate() {
-                slot_by_id.insert(item.id.as_str(), i);
-            }
-            let c_off = s_len;
-            for (i, item) in ir.geometry.curves.iter().enumerate() {
-                slot_by_id.insert(item.id.as_str(), c_off + i);
-            }
-            let ps_off = c_off + c_len;
-            for (i, item) in ir.geometry.procedural_surfaces.iter().enumerate() {
-                slot_by_id.insert(item.id.as_str(), ps_off + i);
-            }
-            let pc_off = ps_off + ps_len;
-            for (i, item) in ir.geometry.procedural_curves.iter().enumerate() {
-                slot_by_id.insert(item.id.as_str(), pc_off + i);
-            }
-            let mut visit = |id: &str| {
-                if let Some(&slot) = slot_by_id.get(id) {
-                    keep[slot] = true;
-                }
-                Ok(())
-            };
-            for face in &ir.geometry.faces {
-                visit(face.surface.as_str())?;
-            }
-            for edge in &ir.geometry.edges {
-                if let Some(curve) = edge.curve() {
-                    visit(curve.as_str())?;
-                }
-            }
-            for procedural in &ir.geometry.procedural_surfaces {
-                procedural
-                    .definition()
-                    .visit_identity_references(ctx, &mut visit)?;
-            }
-            for procedural in &ir.geometry.procedural_curves {
-                procedural
-                    .definition()
-                    .visit_identity_references(ctx, &mut visit)?;
-            }
-            for surface in &ir.geometry.surfaces {
-                surface
-                    .geometry
-                    .visit_identity_references(ctx, &mut visit)?;
-            }
-            for curve in &ir.geometry.curves {
-                curve.geometry.visit_identity_references(ctx, &mut visit)?;
-            }
-            for record in unknowns {
-                for link in record.links() {
-                    visit(link.as_ref())?;
-                }
-            }
-        }
-        let before = (s_len, c_len, ps_len, pc_len);
-        let c_off = s_len;
-        let ps_off = c_off + c_len;
-        let pc_off = ps_off + ps_len;
-        let mut i = 0;
-        ir.geometry.surfaces.retain(|_| {
-            let k = keep[i];
-            i += 1;
-            k
-        });
-        let mut i = 0;
-        ir.geometry.curves.retain(|_| {
-            let k = keep[c_off + i];
-            i += 1;
-            k
-        });
-        let mut i = 0;
-        ir.geometry.procedural_surfaces.retain(|_| {
-            let k = keep[ps_off + i];
-            i += 1;
-            k
-        });
-        let mut i = 0;
-        ir.geometry.procedural_curves.retain(|_| {
-            let k = keep[pc_off + i];
-            i += 1;
-            k
-        });
-        let after = (
-            ir.geometry.surfaces.len(),
-            ir.geometry.curves.len(),
-            ir.geometry.procedural_surfaces.len(),
-            ir.geometry.procedural_curves.len(),
-        );
-        if before == after {
-            break;
-        }
-    }
-    Ok(PrunedCarriers {
-        surfaces: surfaces - ir.geometry.surfaces.len(),
-        curves: curves - ir.geometry.curves.len(),
-    })
-}
-
 /// End-pole gap, as a fraction of the polygon's length, below which a control polygon is closed.
 const CLOSED_POLYGON_GAP: f64 = 1.0e-6;
 
@@ -5145,27 +4895,15 @@ pub(crate) fn finalize_point_topology(
         free_vertices.push(vertex_id);
     }
 
-    if free_vertices.is_empty() {
-        return Ok(());
-    }
-    ir.geometry.shells.push(Shell::with_members(
-        shell_id.clone(),
-        region_id.clone(),
+    ir.geometry.push_wire_body(
+        WireBodyIds {
+            body: body_id,
+            region: region_id,
+            shell: shell_id,
+        },
         Vec::new(),
         free_vertices,
-    ));
-    ir.geometry
-        .regions
-        .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
-    ir.geometry.bodies.push(Body {
-        id: body_id,
-        kind: BodyKind::General,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    );
     Ok(())
 }
 
@@ -5308,66 +5046,61 @@ fn split_partial_hierarchy(
         }
     }
     let any_lost = !lost_shells.is_empty();
-    let components = shell_face_components(ir, hierarchy_shells);
-    let mut source_of: BTreeMap<ShellId, ShellId> = BTreeMap::new();
-    let mut pieces_of: BTreeMap<ShellId, Vec<ShellId>> = BTreeMap::new();
-    let mut face_pieces: BTreeMap<FaceId, ShellId> = BTreeMap::new();
-    let shell_regions: BTreeMap<ShellId, RegionId> = ir
-        .geometry
-        .shells
+    let partial_shells: BTreeMap<&ShellId, &str> = hierarchy_shells
         .iter()
-        .map(|shell| (shell.id.clone(), shell.region.clone()))
+        .map(|(shell, key, _)| (shell, key.as_str()))
         .collect();
-    for (shell, key, _) in hierarchy_shells {
-        let Some(shell_components) = components.get(shell) else {
-            continue;
-        };
-        let mut pieces = vec![shell.clone()];
-        for (ordinal, faces) in shell_components.iter().enumerate().skip(1) {
-            let piece: ShellId = scope.id_from_display_kind(
+    let with_partial_face: BTreeSet<ShellId> = ir
+        .geometry
+        .faces
+        .iter()
+        .filter(|face| face.loops.is_partial())
+        .map(|face| face.shell.clone())
+        .collect();
+    let mut source_of: BTreeMap<ShellId, ShellId> = BTreeMap::new();
+    let mut minted = Ok(());
+    ShellArenas {
+        faces: &mut ir.geometry.faces,
+        loops: &ir.geometry.loops,
+        coedges: &ir.geometry.coedges,
+        edges: &ir.geometry.edges,
+        shells: &mut ir.geometry.shells,
+        regions: &mut ir.geometry.regions,
+    }
+    .split_shells(
+        Join::Edge,
+        |shell| partial_shells.contains_key(&shell.id) && !with_partial_face.contains(&shell.id),
+        |shell, ordinal, _| {
+            let key = partial_shells[shell];
+            let piece: ShellId = match scope.id_from_display_kind(
                 host.profiles.identity.kind(XtIdentityKind::Shell),
                 format_args!("{key}.component-{ordinal}"),
-            )?;
+            ) {
+                Ok(piece) => piece,
+                Err(error) => {
+                    minted = Err(error);
+                    return shell.clone();
+                }
+            };
             annotations.exactness(&piece, cadmpeg_ir::Exactness::Derived);
-            for face in faces {
-                face_pieces.insert(face.clone(), piece.clone());
-            }
-            let region = shell_regions
-                .get(shell)
-                .cloned()
-                .ok_or_else(|| CodecError::malformed("a split XT shell has no region"))?;
-            ir.geometry.shells.push(Shell::new(piece.clone(), region));
             source_of.insert(piece.clone(), shell.clone());
-            pieces.push(piece);
-        }
-        if pieces.len() > 1 {
-            pieces_of.insert(shell.clone(), pieces);
-        }
-    }
-    for face in &mut ir.geometry.faces {
-        if let Some(piece) = face_pieces.get(&face.id) {
-            face.shell = piece.clone();
-        }
-    }
+            piece
+        },
+    );
+    minted?;
     for emitted in &mut ir.geometry.shells {
         let source = source_of.get(&emitted.id).unwrap_or(&emitted.id);
         if lost_shells.contains(source) || (derived && any_lost) {
             emitted.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
         }
     }
-    let partial_shells: BTreeSet<&ShellId> =
-        hierarchy_shells.iter().map(|(shell, _, _)| shell).collect();
     for region in &mut ir.geometry.regions {
-        let stated: Vec<ShellId> = region.stated_shells().cloned().collect();
-        if !stated.iter().any(|shell| partial_shells.contains(shell)) {
+        let shells: Vec<ShellId> = region.stated_shells().cloned().collect();
+        if !shells
+            .iter()
+            .any(|shell| partial_shells.contains_key(shell))
+        {
             continue;
-        }
-        let mut shells = Vec::new();
-        for shell in stated {
-            match pieces_of.get(&shell) {
-                Some(pieces) => shells.extend(pieces.iter().cloned()),
-                None => shells.push(shell),
-            }
         }
         if shells.len() > 1 {
             region.set_shells(Vec::new());
@@ -5377,79 +5110,6 @@ fn split_partial_hierarchy(
         }
     }
     Ok(())
-}
-
-/// The faces of each shell of `hierarchy_shells` grouped into the pieces
-/// their shared edges connect, each sorted by id, in the order of their first
-/// face. A shell that holds a partial face is one piece.
-fn shell_face_components(
-    ir: &CadIr,
-    hierarchy_shells: &[HierarchyShell],
-) -> BTreeMap<ShellId, Vec<Vec<FaceId>>> {
-    let wanted: BTreeSet<&ShellId> = hierarchy_shells.iter().map(|(shell, _, _)| shell).collect();
-    let mut shell_faces: BTreeMap<&ShellId, Vec<&Face>> = BTreeMap::new();
-    for face in &ir.geometry.faces {
-        if wanted.contains(&face.shell) {
-            shell_faces.entry(&face.shell).or_default().push(face);
-        }
-    }
-    let face_shells: BTreeMap<&FaceId, &ShellId> = shell_faces
-        .iter()
-        .flat_map(|(shell, faces)| faces.iter().map(move |face| (&face.id, *shell)))
-        .collect();
-    let loop_faces: BTreeMap<&LoopId, &FaceId> = ir
-        .geometry
-        .loops
-        .iter()
-        .filter(|loop_| face_shells.contains_key(&loop_.face))
-        .map(|loop_| (&loop_.id, &loop_.face))
-        .collect();
-    let mut faces_by_edge: BTreeMap<&EdgeId, BTreeSet<&FaceId>> = BTreeMap::new();
-    for coedge in &ir.geometry.coedges {
-        if let Some(face) = loop_faces.get(&coedge.owner_loop) {
-            faces_by_edge.entry(&coedge.edge).or_default().insert(*face);
-        }
-    }
-    let mut neighbors: BTreeMap<&FaceId, BTreeSet<&FaceId>> = BTreeMap::new();
-    for edge_faces in faces_by_edge.values() {
-        for &face in edge_faces {
-            let adjacent = neighbors.entry(face).or_default();
-            adjacent.extend(edge_faces.iter().copied().filter(|other| {
-                *other != face && face_shells.get(other) == face_shells.get(&face)
-            }));
-        }
-    }
-    let mut components = BTreeMap::new();
-    for (shell, candidates) in shell_faces {
-        if candidates.iter().any(|face| face.loops.is_partial()) {
-            let mut component: Vec<FaceId> =
-                candidates.iter().map(|face| face.id.clone()).collect();
-            component.sort();
-            components.insert(shell.clone(), vec![component]);
-            continue;
-        }
-        let mut assigned = BTreeSet::new();
-        let mut pieces = Vec::new();
-        for face in &candidates {
-            if !assigned.insert(&face.id) {
-                continue;
-            }
-            let mut component = Vec::new();
-            let mut pending = vec![&face.id];
-            while let Some(current) = pending.pop() {
-                component.push(current.clone());
-                for &neighbor in neighbors.get(current).into_iter().flatten() {
-                    if assigned.insert(neighbor) {
-                        pending.push(neighbor);
-                    }
-                }
-            }
-            component.sort();
-            pieces.push(component);
-        }
-        components.insert(shell.clone(), pieces);
-    }
-    components
 }
 
 /// Classify every body from its shell members and coedge uses.

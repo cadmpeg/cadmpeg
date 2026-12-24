@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-less attribute, link, and tag encoders.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::native::F3dNative;
 use crate::records::{
@@ -47,7 +47,65 @@ impl LinkOwner {
     }
 }
 
+/// The number of attribute records before each entity's own in the sections
+/// of the record table: the colors, the names, then the persistent groups and
+/// the sketch-curve links.
+struct RecordCounts<'a> {
+    /// The color records before each body's and each face's, by position.
+    body_colors: Vec<usize>,
+    face_colors: Vec<usize>,
+    colors: usize,
+    /// The name records before the first body and the first face of each id.
+    body_names: HashMap<&'a str, usize>,
+    face_names: HashMap<&'a str, usize>,
+    names: usize,
+    links: usize,
+}
+
+impl<'a> RecordCounts<'a> {
+    fn new(target: &'a CadIr, links: usize) -> Self {
+        let geometry = &target.geometry;
+        let mut colors = 0;
+        let mut before = |colored: bool| {
+            let preceding = colors;
+            colors += usize::from(colored);
+            preceding
+        };
+        let body_colors = geometry
+            .bodies
+            .iter()
+            .map(|body| before(body.color.is_some()))
+            .collect();
+        let face_colors = geometry
+            .faces
+            .iter()
+            .map(|face| before(face.color.is_some()))
+            .collect();
+        let mut names = 0;
+        let mut body_names = HashMap::with_capacity(geometry.bodies.len());
+        for body in &geometry.bodies {
+            body_names.entry(body.id.as_str()).or_insert(names);
+            names += usize::from(body.name.is_some());
+        }
+        let mut face_names = HashMap::with_capacity(geometry.faces.len());
+        for face in &geometry.faces {
+            face_names.entry(face.id.as_str()).or_insert(names);
+            names += usize::from(face.name.is_some());
+        }
+        Self {
+            body_colors,
+            face_colors,
+            colors,
+            body_names,
+            face_names,
+            names,
+            links,
+        }
+    }
+}
+
 pub(super) struct AttributeIndex<'a> {
+    counts: RecordCounts<'a>,
     creation_timestamps: &'a [CreationTimestamp],
     body_group_ordinals: HashMap<String, usize>,
     face_group_ordinals: HashMap<String, usize>,
@@ -225,6 +283,11 @@ impl<'a> AttributeIndex<'a> {
             .enumerate()
             .map(|(ordinal, edge)| (edge.id.as_str().to_owned(), ordinal))
             .collect();
+        let links = sketch_links
+            .values()
+            .flat_map(HashMap::values)
+            .map(Vec::len)
+            .sum();
         let mut sketch_ordinals = HashMap::new();
         let mut preceding = 0;
         let owners = target
@@ -253,6 +316,7 @@ impl<'a> AttributeIndex<'a> {
             }
         }
         Self {
+            counts: RecordCounts::new(target, links),
             creation_timestamps: &native.creation_timestamps,
             body_group_ordinals,
             face_group_ordinals,
@@ -271,16 +335,25 @@ impl<'a> AttributeIndex<'a> {
         }
     }
 
-    fn body_group_count(&self) -> usize {
-        self.body_group_ordinals.len()
+    /// The attribute records before the first body group.
+    fn before_body_groups(&self) -> usize {
+        self.counts.colors + self.counts.names
     }
 
-    fn face_group_count(&self) -> usize {
-        self.face_group_ordinals.len()
+    fn before_face_groups(&self) -> usize {
+        self.before_body_groups() + self.body_group_ordinals.len()
     }
 
-    fn edge_group_count(&self) -> usize {
-        self.edge_group_ordinals.len()
+    fn before_edge_groups(&self) -> usize {
+        self.before_face_groups() + self.face_group_ordinals.len()
+    }
+
+    fn before_sketch_links(&self) -> usize {
+        self.before_edge_groups() + self.edge_group_ordinals.len()
+    }
+
+    fn before_timestamps(&self) -> usize {
+        self.before_sketch_links() + self.counts.links
     }
 
     fn indexed_timestamp(
@@ -386,27 +459,14 @@ enum ColorOwner {
 }
 
 fn color_attribute_ref(
-    geometry: &cadmpeg_ir::document::Topology,
+    index: &AttributeIndex<'_>,
     ordinal: usize,
     owner: ColorOwner,
     attribute_start: i64,
 ) -> Result<i64, CodecError> {
     let preceding = match owner {
-        ColorOwner::Body => geometry.bodies[..ordinal]
-            .iter()
-            .filter(|body| body.color.is_some())
-            .count(),
-        ColorOwner::Face => {
-            geometry
-                .bodies
-                .iter()
-                .filter(|body| body.color.is_some())
-                .count()
-                + geometry.faces[..ordinal]
-                    .iter()
-                    .filter(|face| face.color.is_some())
-                    .count()
-        }
+        ColorOwner::Body => index.counts.body_colors[ordinal],
+        ColorOwner::Face => index.counts.face_colors[ordinal],
     };
     native_record_index(attribute_start, preceding)
 }
@@ -425,33 +485,13 @@ fn timestamp_attribute_ordinal(
     index.timestamp_ordinal(entity)
 }
 
-fn existing_source_less_attribute_count(target: &CadIr, index: &AttributeIndex<'_>) -> usize {
-    source_less_color_count(target)
-        + source_less_name_count(target)
-        + index.body_group_count()
-        + index.face_group_count()
-        + index.edge_group_count()
-        + index
-            .sketch_links
-            .values()
-            .flat_map(HashMap::values)
-            .map(Vec::len)
-            .sum::<usize>()
-}
-
 pub(super) fn timestamp_attribute_ref(
-    target: &CadIr,
     index: &AttributeIndex<'_>,
     entity: &cadmpeg_ir::attributes::AttributeTarget,
     attribute_start: i64,
 ) -> Result<Option<i64>, CodecError> {
     timestamp_attribute_ordinal(index, entity)
-        .map(|ordinal| {
-            native_record_index(
-                attribute_start,
-                existing_source_less_attribute_count(target, index) + ordinal,
-            )
-        })
+        .map(|ordinal| native_record_index(attribute_start, index.before_timestamps() + ordinal))
         .transpose()
 }
 
@@ -486,7 +526,6 @@ fn edge_persistent_tags<'i, 'n>(
 }
 
 fn body_persistent_attribute_ref(
-    target: &CadIr,
     index: &AttributeIndex<'_>,
     body: &Body,
     attribute_start: i64,
@@ -495,30 +534,19 @@ fn body_persistent_attribute_ref(
         return Ok(None);
     }
     let ordinal = index.body_group_ordinals[body.id.as_str()];
-    let color_count = source_less_color_count(target);
-    native_record_index(
-        attribute_start,
-        color_count + source_less_name_count(target) + ordinal,
-    )
-    .map(Some)
+    native_record_index(attribute_start, index.before_body_groups() + ordinal).map(Some)
 }
 
 fn body_name_attribute_ref(
-    target: &CadIr,
+    index: &AttributeIndex<'_>,
     body: &Body,
     attribute_start: i64,
 ) -> Result<Option<i64>, CodecError> {
     if body.name.is_none() {
         return Ok(None);
     }
-    let ordinal = target
-        .geometry
-        .bodies
-        .iter()
-        .take_while(|candidate| candidate.id != body.id)
-        .filter(|candidate| candidate.name.is_some())
-        .count();
-    native_record_index(attribute_start, source_less_color_count(target) + ordinal).map(Some)
+    let ordinal = index.counts.body_names[body.id.as_str()];
+    native_record_index(attribute_start, index.counts.colors + ordinal).map(Some)
 }
 
 /// A source-less attribute owner with a color/name/tag chain.
@@ -529,7 +557,6 @@ pub(super) enum AttributeOwner<'a> {
 }
 
 pub(super) fn owner_attribute_ref(
-    target: &CadIr,
     index: &AttributeIndex<'_>,
     owner: AttributeOwner<'_>,
     ordinal: usize,
@@ -540,22 +567,18 @@ pub(super) fn owner_attribute_ref(
         AttributeOwner::Face(face) => (face.color.is_some(), ColorOwner::Face),
     };
     if has_color {
-        return color_attribute_ref(&target.geometry, ordinal, color_owner, attribute_start);
+        return color_attribute_ref(index, ordinal, color_owner, attribute_start);
     }
     let name = match owner {
-        AttributeOwner::Body(body) => body_name_attribute_ref(target, body, attribute_start),
-        AttributeOwner::Face(face) => face_name_attribute_ref(target, face, attribute_start),
+        AttributeOwner::Body(body) => body_name_attribute_ref(index, body, attribute_start),
+        AttributeOwner::Face(face) => face_name_attribute_ref(index, face, attribute_start),
     }?;
     if let Some(reference) = name {
         return Ok(reference);
     }
     let persistent = match owner {
-        AttributeOwner::Body(body) => {
-            body_persistent_attribute_ref(target, index, body, attribute_start)
-        }
-        AttributeOwner::Face(face) => {
-            face_persistent_attribute_ref(target, index, face, attribute_start)
-        }
+        AttributeOwner::Body(body) => body_persistent_attribute_ref(index, body, attribute_start),
+        AttributeOwner::Face(face) => face_persistent_attribute_ref(index, face, attribute_start),
     }?;
     if let Some(reference) = persistent {
         return Ok(reference);
@@ -564,11 +587,10 @@ pub(super) fn owner_attribute_ref(
         AttributeOwner::Body(body) => AttributeTarget::Body(body.id.clone()),
         AttributeOwner::Face(face) => AttributeTarget::Face(face.id.clone()),
     };
-    Ok(timestamp_attribute_ref(target, index, &entity, attribute_start)?.unwrap_or(-1))
+    Ok(timestamp_attribute_ref(index, &entity, attribute_start)?.unwrap_or(-1))
 }
 
 fn face_persistent_attribute_ref(
-    target: &CadIr,
     index: &AttributeIndex<'_>,
     face: &Face,
     attribute_start: i64,
@@ -577,46 +599,22 @@ fn face_persistent_attribute_ref(
         return Ok(None);
     }
     let ordinal = index.face_group_ordinals[face.id.as_str()];
-    native_record_index(
-        attribute_start,
-        source_less_color_count(target)
-            + source_less_name_count(target)
-            + index.body_group_count()
-            + ordinal,
-    )
-    .map(Some)
+    native_record_index(attribute_start, index.before_face_groups() + ordinal).map(Some)
 }
 
 fn face_name_attribute_ref(
-    target: &CadIr,
+    index: &AttributeIndex<'_>,
     face: &Face,
     attribute_start: i64,
 ) -> Result<Option<i64>, CodecError> {
     if face.name.is_none() {
         return Ok(None);
     }
-    let ordinal = target
-        .geometry
-        .faces
-        .iter()
-        .take_while(|candidate| candidate.id != face.id)
-        .filter(|candidate| candidate.name.is_some())
-        .count();
-    let body_name_count = target
-        .geometry
-        .bodies
-        .iter()
-        .filter(|body| body.name.is_some())
-        .count();
-    native_record_index(
-        attribute_start,
-        source_less_color_count(target) + body_name_count + ordinal,
-    )
-    .map(Some)
+    let ordinal = index.counts.face_names[face.id.as_str()];
+    native_record_index(attribute_start, index.counts.colors + ordinal).map(Some)
 }
 
 pub(super) fn edge_persistent_attribute_ref(
-    target: &CadIr,
     index: &AttributeIndex<'_>,
     edge: &Edge,
     _edge_ordinal: usize,
@@ -626,45 +624,7 @@ pub(super) fn edge_persistent_attribute_ref(
         return Ok(None);
     }
     let ordinal = index.edge_group_ordinals[edge.id.as_str()];
-    native_record_index(
-        attribute_start,
-        source_less_color_count(target)
-            + source_less_name_count(target)
-            + index.body_group_count()
-            + index.face_group_count()
-            + ordinal,
-    )
-    .map(Some)
-}
-
-fn source_less_color_count(target: &CadIr) -> usize {
-    target
-        .geometry
-        .bodies
-        .iter()
-        .filter(|body| body.color.is_some())
-        .count()
-        + target
-            .geometry
-            .faces
-            .iter()
-            .filter(|face| face.color.is_some())
-            .count()
-}
-
-fn source_less_name_count(target: &CadIr) -> usize {
-    target
-        .geometry
-        .bodies
-        .iter()
-        .filter(|body| body.name.is_some())
-        .count()
-        + target
-            .geometry
-            .faces
-            .iter()
-            .filter(|face| face.name.is_some())
-            .count()
+    native_record_index(attribute_start, index.before_edge_groups() + ordinal).map(Some)
 }
 
 /// The sketch-curve links of the entity `id` of kind `owner`, in the order of
@@ -684,7 +644,6 @@ fn sketch_links<'i, 'n>(
 /// The record of the `link`th sketch-curve link of the entity `id` of kind
 /// `owner`.
 fn sketch_link_ref(
-    target: &CadIr,
     index: &AttributeIndex<'_>,
     owner: LinkOwner,
     id: &str,
@@ -693,20 +652,13 @@ fn sketch_link_ref(
 ) -> Result<i64, CodecError> {
     native_record_index(
         attribute_start,
-        source_less_color_count(target)
-            + source_less_name_count(target)
-            + index.body_group_count()
-            + index.face_group_count()
-            + index.edge_group_count()
-            + index.sketch_ordinals[&(owner, id)]
-            + link,
+        index.before_sketch_links() + index.sketch_ordinals[&(owner, id)] + link,
     )
 }
 
 /// The record of the last sketch-curve link of the entity `id` of kind
 /// `owner`, which the timestamp follows.
 fn last_sketch_link_ref(
-    target: &CadIr,
     index: &AttributeIndex<'_>,
     owner: LinkOwner,
     id: &str,
@@ -714,24 +666,23 @@ fn last_sketch_link_ref(
 ) -> Result<Option<i64>, CodecError> {
     match sketch_links(index, owner, id).len() {
         0 => Ok(None),
-        links => sketch_link_ref(target, index, owner, id, links - 1, attribute_start).map(Some),
+        links => sketch_link_ref(index, owner, id, links - 1, attribute_start).map(Some),
     }
 }
 
 /// The first record of the link chain of `entity`, an edge, coedge or
 /// vertex: its first sketch-curve link, else its timestamp, else `-1`.
 pub(super) fn link_chain_attribute_ref(
-    target: &CadIr,
     index: &AttributeIndex<'_>,
     entity: &AttributeTarget,
     attribute_start: i64,
 ) -> Result<i64, CodecError> {
     if let Some((owner, id)) = LinkOwner::of(entity) {
         if !sketch_links(index, owner, id).is_empty() {
-            return sketch_link_ref(target, index, owner, id, 0, attribute_start);
+            return sketch_link_ref(index, owner, id, 0, attribute_start);
         }
     }
-    Ok(timestamp_attribute_ref(target, index, entity, attribute_start)?.unwrap_or(-1))
+    Ok(timestamp_attribute_ref(index, entity, attribute_start)?.unwrap_or(-1))
 }
 
 fn attribute_before_timestamp(
@@ -749,23 +700,16 @@ fn attribute_before_timestamp(
                 .get(owner_ordinal)
                 .filter(|body| body.id == *id)
                 .ok_or_else(|| CodecError::malformed(format_args!("missing F3D body {id}")))?;
-            if let Some(reference) =
-                body_persistent_attribute_ref(target, index, body, attribute_start)?
-            {
+            if let Some(reference) = body_persistent_attribute_ref(index, body, attribute_start)? {
                 return Ok(reference);
             }
-            if let Some(reference) = body_name_attribute_ref(target, body, attribute_start)? {
+            if let Some(reference) = body_name_attribute_ref(index, body, attribute_start)? {
                 return Ok(reference);
             }
             if body.color.is_none() {
                 Ok(-1)
             } else {
-                color_attribute_ref(
-                    &target.geometry,
-                    owner_ordinal,
-                    ColorOwner::Body,
-                    attribute_start,
-                )
+                color_attribute_ref(index, owner_ordinal, ColorOwner::Body, attribute_start)
             }
         }
         AttributeTarget::Face(id) => {
@@ -775,23 +719,16 @@ fn attribute_before_timestamp(
                 .get(owner_ordinal)
                 .filter(|face| face.id == *id)
                 .ok_or_else(|| CodecError::malformed(format_args!("missing F3D face {id}")))?;
-            if let Some(reference) =
-                face_persistent_attribute_ref(target, index, face, attribute_start)?
-            {
+            if let Some(reference) = face_persistent_attribute_ref(index, face, attribute_start)? {
                 return Ok(reference);
             }
-            if let Some(reference) = face_name_attribute_ref(target, face, attribute_start)? {
+            if let Some(reference) = face_name_attribute_ref(index, face, attribute_start)? {
                 return Ok(reference);
             }
             if face.color.is_none() {
                 Ok(-1)
             } else {
-                color_attribute_ref(
-                    &target.geometry,
-                    owner_ordinal,
-                    ColorOwner::Face,
-                    attribute_start,
-                )
+                color_attribute_ref(index, owner_ordinal, ColorOwner::Face, attribute_start)
             }
         }
         AttributeTarget::Edge(id) => {
@@ -802,12 +739,12 @@ fn attribute_before_timestamp(
                 .filter(|edge| edge.id == *id)
                 .ok_or_else(|| CodecError::malformed(format_args!("missing F3D edge {id}")))?;
             if let Some(reference) =
-                last_sketch_link_ref(target, index, LinkOwner::Edge, id.as_str(), attribute_start)?
+                last_sketch_link_ref(index, LinkOwner::Edge, id.as_str(), attribute_start)?
             {
                 return Ok(reference);
             }
             Ok(
-                edge_persistent_attribute_ref(target, index, edge, owner_ordinal, attribute_start)?
+                edge_persistent_attribute_ref(index, edge, owner_ordinal, attribute_start)?
                     .unwrap_or(-1),
             )
         }
@@ -819,7 +756,6 @@ fn attribute_before_timestamp(
                 .filter(|coedge| coedge.id == *id)
                 .ok_or_else(|| CodecError::malformed(format_args!("missing F3D coedge {id}")))?;
             Ok(last_sketch_link_ref(
-                target,
                 index,
                 LinkOwner::Coedge,
                 coedge.id.as_str(),
@@ -834,14 +770,10 @@ fn attribute_before_timestamp(
                 .get(owner_ordinal)
                 .is_some_and(|vertex| vertex.id == *id)
             {
-                Ok(last_sketch_link_ref(
-                    target,
-                    index,
-                    LinkOwner::Vertex,
-                    id.as_str(),
-                    attribute_start,
-                )?
-                .unwrap_or(-1))
+                Ok(
+                    last_sketch_link_ref(index, LinkOwner::Vertex, id.as_str(), attribute_start)?
+                        .unwrap_or(-1),
+                )
             } else {
                 Err(CodecError::malformed(format_args!(
                     "missing F3D vertex {id}"
@@ -865,7 +797,6 @@ fn native_attribute_base(records: &mut Vec<u8>, next: i64, previous: i64, owner:
 fn native_persistent_design_attribute(
     records: &mut Vec<u8>,
     links: &[&PersistentDesignLink],
-    kind: i64,
     next: i64,
     previous: i64,
     owner: i64,
@@ -874,7 +805,7 @@ fn native_persistent_design_attribute(
     native_ident(records, "attrib")?;
     native_attribute_base(records, next, previous, owner);
     native_string(records, "generic_tag_attrib_def")?;
-    for value in [kind, kind, -1] {
+    for value in [3, 3, -1] {
         native_i64(records, value);
     }
     native_string(records, "generic_tag_attrib_def ")?;
@@ -884,8 +815,13 @@ fn native_persistent_design_attribute(
             .map_err(|_| CodecError::NotImplemented("too many persistent body IDs".into()))?,
     );
     for link in links {
-        native_i64(records, kind);
-        native_string(records, link.design_id.as_str())?;
+        let design_id = link.design_id.as_str();
+        native_i64(
+            records,
+            i64::try_from(design_id.len())
+                .map_err(|_| CodecError::NotImplemented("persistent body ID length".into()))?,
+        );
+        native_string(records, design_id)?;
         for value in [link.design_reference, 0, 0] {
             native_i64(records, value);
         }
@@ -926,7 +862,7 @@ fn native_persistent_subentity_attribute(
         for reference in &tag.design_references {
             native_i64(records, *reference);
         }
-        native_i64(records, 0);
+        native_i64(records, i64::from(tag.discriminator));
     }
     Ok(())
 }
@@ -1000,11 +936,9 @@ pub(super) fn encode_source_less_attributes(
             (Vec::new(), Vec::new())
         }
     };
-    for (ordinal, timestamp) in index.creation_timestamps.iter().enumerate() {
-        if index.creation_timestamps[..ordinal]
-            .iter()
-            .any(|before| before.target == timestamp.target)
-        {
+    let mut timestamped = BTreeSet::new();
+    for timestamp in index.creation_timestamps {
+        if !timestamped.insert(&timestamp.target) {
             return Err(CodecError::malformed(format_args!(
                 "multiple F3D creation timestamps target the same entity: {}",
                 timestamp.id
@@ -1024,15 +958,13 @@ pub(super) fn encode_source_less_attributes(
         .filter_map(|(ordinal, body)| Some((ordinal, body, body.color?)))
     {
         let owner_target = AttributeTarget::Body(body.id.clone());
-        let next = if let Some(reference) = body_name_attribute_ref(target, body, attribute_start)?
-        {
+        let next = if let Some(reference) = body_name_attribute_ref(index, body, attribute_start)? {
             reference
-        } else if let Some(reference) =
-            body_persistent_attribute_ref(target, index, body, attribute_start)?
+        } else if let Some(reference) = body_persistent_attribute_ref(index, body, attribute_start)?
         {
             reference
         } else {
-            timestamp_attribute_ref(target, index, &owner_target, attribute_start)?.unwrap_or(-1)
+            timestamp_attribute_ref(index, &owner_target, attribute_start)?.unwrap_or(-1)
         };
         native_color_attribute(
             records,
@@ -1048,15 +980,13 @@ pub(super) fn encode_source_less_attributes(
         .filter_map(|(ordinal, face, start)| Some((ordinal, face, start, face.color?)))
     {
         let owner_target = AttributeTarget::Face(face.id.clone());
-        let next = if let Some(reference) = face_name_attribute_ref(target, face, attribute_start)?
-        {
+        let next = if let Some(reference) = face_name_attribute_ref(index, face, attribute_start)? {
             reference
-        } else if let Some(reference) =
-            face_persistent_attribute_ref(target, index, face, attribute_start)?
+        } else if let Some(reference) = face_persistent_attribute_ref(index, face, attribute_start)?
         {
             reference
         } else {
-            timestamp_attribute_ref(target, index, &owner_target, attribute_start)?.unwrap_or(-1)
+            timestamp_attribute_ref(index, &owner_target, attribute_start)?.unwrap_or(-1)
         };
         native_color_attribute(
             records,
@@ -1073,22 +1003,16 @@ pub(super) fn encode_source_less_attributes(
         .filter_map(|(ordinal, body)| Some((ordinal, body, body.name.as_deref()?)))
     {
         let owner_target = AttributeTarget::Body(body.id.clone());
-        let next = if let Some(reference) =
-            body_persistent_attribute_ref(target, index, body, attribute_start)?
-        {
-            reference
-        } else {
-            timestamp_attribute_ref(target, index, &owner_target, attribute_start)?.unwrap_or(-1)
-        };
+        let next =
+            if let Some(reference) = body_persistent_attribute_ref(index, body, attribute_start)? {
+                reference
+            } else {
+                timestamp_attribute_ref(index, &owner_target, attribute_start)?.unwrap_or(-1)
+            };
         let previous = if body.color.is_none() {
             -1
         } else {
-            color_attribute_ref(
-                &target.geometry,
-                body_ordinal,
-                ColorOwner::Body,
-                attribute_start,
-            )?
+            color_attribute_ref(index, body_ordinal, ColorOwner::Body, attribute_start)?
         };
         native_name_attribute(
             records,
@@ -1105,22 +1029,16 @@ pub(super) fn encode_source_less_attributes(
         .filter_map(|(ordinal, face, start)| Some((ordinal, face, start, face.name.as_deref()?)))
     {
         let owner_target = AttributeTarget::Face(face.id.clone());
-        let next = if let Some(reference) =
-            face_persistent_attribute_ref(target, index, face, attribute_start)?
-        {
-            reference
-        } else {
-            timestamp_attribute_ref(target, index, &owner_target, attribute_start)?.unwrap_or(-1)
-        };
+        let next =
+            if let Some(reference) = face_persistent_attribute_ref(index, face, attribute_start)? {
+                reference
+            } else {
+                timestamp_attribute_ref(index, &owner_target, attribute_start)?.unwrap_or(-1)
+            };
         let previous = if face.color.is_none() {
             -1
         } else {
-            color_attribute_ref(
-                &target.geometry,
-                face_ordinal,
-                ColorOwner::Face,
-                attribute_start,
-            )?
+            color_attribute_ref(index, face_ordinal, ColorOwner::Face, attribute_start)?
         };
         native_name_attribute(
             records,
@@ -1137,29 +1055,22 @@ pub(super) fn encode_source_less_attributes(
             continue;
         }
         let next = timestamp_attribute_ref(
-            target,
             index,
             &AttributeTarget::Body(body.id.clone()),
             attribute_start,
         )?
         .unwrap_or(-1);
         let previous =
-            if let Some(reference) = body_name_attribute_ref(target, body, attribute_start)? {
+            if let Some(reference) = body_name_attribute_ref(index, body, attribute_start)? {
                 reference
             } else if body.color.is_none() {
                 -1
             } else {
-                color_attribute_ref(
-                    &target.geometry,
-                    body_ordinal,
-                    ColorOwner::Body,
-                    attribute_start,
-                )?
+                color_attribute_ref(index, body_ordinal, ColorOwner::Body, attribute_start)?
             };
         native_persistent_design_attribute(
             records,
             links,
-            3,
             next,
             previous,
             native_record_index(owners.body, body_ordinal)?,
@@ -1172,24 +1083,18 @@ pub(super) fn encode_source_less_attributes(
             continue;
         }
         let next = timestamp_attribute_ref(
-            target,
             index,
             &AttributeTarget::Face(face.id.clone()),
             attribute_start,
         )?
         .unwrap_or(-1);
         let previous =
-            if let Some(reference) = face_name_attribute_ref(target, face, attribute_start)? {
+            if let Some(reference) = face_name_attribute_ref(index, face, attribute_start)? {
                 reference
             } else if face.color.is_none() {
                 -1
             } else {
-                color_attribute_ref(
-                    &target.geometry,
-                    face_ordinal,
-                    ColorOwner::Face,
-                    attribute_start,
-                )?
+                color_attribute_ref(index, face_ordinal, ColorOwner::Face, attribute_start)?
             };
         native_persistent_subentity_attribute(
             records,
@@ -1206,7 +1111,6 @@ pub(super) fn encode_source_less_attributes(
             continue;
         }
         let next = link_chain_attribute_ref(
-            target,
             index,
             &AttributeTarget::Edge(edge.id.clone()),
             attribute_start,
@@ -1231,8 +1135,7 @@ pub(super) fn encode_source_less_attributes(
             Ok((
                 AttributeTarget::Edge(edge.id.clone()),
                 native_record_index(owners.edge, ordinal)?,
-                edge_persistent_attribute_ref(target, index, edge, ordinal, attribute_start)?
-                    .unwrap_or(-1),
+                edge_persistent_attribute_ref(index, edge, ordinal, attribute_start)?.unwrap_or(-1),
             ))
         })
         .chain(coedges.iter().map(
@@ -1262,17 +1165,16 @@ pub(super) fn encode_source_less_attributes(
         if links.is_empty() {
             continue;
         }
-        let timestamp =
-            timestamp_attribute_ref(target, index, &entity, attribute_start)?.unwrap_or(-1);
+        let timestamp = timestamp_attribute_ref(index, &entity, attribute_start)?.unwrap_or(-1);
         for (ordinal, link) in links.iter().enumerate() {
             let next = if ordinal + 1 < links.len() {
-                sketch_link_ref(target, index, kind, id, ordinal + 1, attribute_start)?
+                sketch_link_ref(index, kind, id, ordinal + 1, attribute_start)?
             } else {
                 timestamp
             };
             let previous = match ordinal {
                 0 => before,
-                _ => sketch_link_ref(target, index, kind, id, ordinal - 1, attribute_start)?,
+                _ => sketch_link_ref(index, kind, id, ordinal - 1, attribute_start)?,
             };
             native_sketch_link_attribute(records, link, next, previous, owner_record)?;
             records.push(0x11);

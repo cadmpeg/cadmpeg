@@ -34,6 +34,7 @@ use cadmpeg_asm::kernel_header::{BinaryHeader, KernelHeader};
 use cadmpeg_asm::{acis_header, asm_header};
 
 use crate::dialect::F3dDialect;
+use crate::history_records::framing::HistoryHeaderIndex;
 use crate::manifest;
 
 // resource-cap: MAX_ARCHIVE_BYTES = N
@@ -239,87 +240,9 @@ impl KernelFraming {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct CachedHistoryHeaderIndex {
-    pub(crate) preamble_offset: Option<usize>,
-    pub(crate) preamble: Option<(i64, i64)>,
-    pub(crate) states: Vec<cadmpeg_asm::history::DeltaStateHeader>,
-}
-
-#[derive(Debug, Clone)]
 pub(crate) enum CachedHistoryHeader {
     Absent,
-    Decoded(Arc<CachedHistoryHeaderIndex>),
-}
-
-const HISTORY_PREAMBLE: &[u8] = b"\x0d\x0ehistory_stream";
-const DELTA_STATE_MARKER_LEN: usize = b"\x11\x0d\x0bdelta_state".len();
-
-fn take_history_int(
-    bytes: &[u8],
-    position: &mut usize,
-    tag: u8,
-    width: cadmpeg_asm::kernel_header::RefWidth,
-) -> Option<i64> {
-    if bytes.get(*position) != Some(&tag) {
-        return None;
-    }
-    let value = crate::bytes::int_at(bytes, *position + 1, width)?;
-    *position += 1 + width.bytes();
-    Some(value)
-}
-
-fn scan_history_header_index_from(
-    bytes: &[u8],
-    width: cadmpeg_asm::kernel_header::RefWidth,
-    history_boundary: usize,
-) -> Option<CachedHistoryHeaderIndex> {
-    let start = if history_boundary > 0 {
-        history_boundary - 1
-    } else {
-        0
-    }
-    .min(bytes.len());
-    let tail = &bytes[start..];
-    let preamble_offset =
-        cadmpeg_core::bytes::find(tail, HISTORY_PREAMBLE).map(|offset| start + offset);
-    let delta_offsets: Vec<usize> = cadmpeg_asm::history::delta_state_offsets(tail)
-        .into_iter()
-        .map(|offset| start + offset)
-        .collect();
-    let mut states = Vec::new();
-    for offset in delta_offsets {
-        let header = match cadmpeg_asm::history::read_delta_state_header(bytes, offset, width) {
-            cadmpeg_asm::history::DeltaStateHeaderRead::Framed(header) => header,
-            cadmpeg_asm::history::DeltaStateHeaderRead::Unframed => continue,
-            cadmpeg_asm::history::DeltaStateHeaderRead::Invalid
-                if bytes
-                    .len()
-                    .checked_sub(offset)
-                    .is_none_or(|rest| rest <= DELTA_STATE_MARKER_LEN) =>
-            {
-                continue;
-            }
-            cadmpeg_asm::history::DeltaStateHeaderRead::Invalid => return None,
-        };
-        cadmpeg_asm::history::walk_bulletin_boards(bytes, header.body_start, width, |_| {})?;
-        states.push(header);
-    }
-    if states.is_empty() {
-        return None;
-    }
-    let preamble = preamble_offset.and_then(|offset| {
-        let mut pos = offset + HISTORY_PREAMBLE.len();
-        let size = take_history_int(bytes, &mut pos, 0x04, width)?;
-        let duplicate = take_history_int(bytes, &mut pos, 0x04, width)?;
-        let zero = take_history_int(bytes, &mut pos, 0x04, width)?;
-        let entry_count = take_history_int(bytes, &mut pos, 0x04, width)?;
-        (size == duplicate && zero == 0).then_some((size, entry_count))
-    });
-    Some(CachedHistoryHeaderIndex {
-        preamble_offset,
-        preamble,
-        states,
-    })
+    Decoded(Arc<HistoryHeaderIndex>),
 }
 
 /// One decoded BREP stream's header facts, kept for the summary and decode
@@ -374,6 +297,28 @@ impl F3dContainerKind {
             Self::Document { matched, .. } | Self::MultiDocument { matched } => matched,
         }
     }
+}
+
+/// The value that `cache` holds for the entry `name`, from `build` on the
+/// first read.
+fn cached_entry<T>(
+    cache: &std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<T>>>,
+    name: &str,
+    build: impl FnOnce() -> Result<T, CodecError>,
+) -> Result<std::sync::Arc<T>, CodecError> {
+    if let Some(cached) = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(name)
+    {
+        return Ok(std::sync::Arc::clone(cached));
+    }
+    let built = std::sync::Arc::new(build()?);
+    cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(name.to_owned(), std::sync::Arc::clone(&built));
+    Ok(built)
 }
 
 /// The full result of reading a Fusion ZIP: the entry list plus decoded BREP
@@ -713,23 +658,8 @@ impl<'a> ContainerScan<'a> {
         name: &str,
         f: impl FnOnce(&[u8]) -> Result<R, CodecError>,
     ) -> Result<R, CodecError> {
-        if let Some(view) = self.entry_view(name) {
-            return f(view.window());
-        }
-        if let Some(checkpoint) = self.deferred_breps.get(name) {
-            let arena = DecodeArena::new();
-            let local = checkpoint.resume(&arena);
-            local.take_trace();
-            let archive = self
-                .archive
-                .as_ref()
-                .ok_or_else(|| CodecError::malformed("F3D archive snapshot is absent"))?;
-            let view = archive.open(&local, name)?;
-            return f(view.window());
-        }
-        Err(CodecError::malformed(format_args!(
-            "entry {name} not found"
-        )))
+        self.try_with_entry_bytes(name, f)?
+            .ok_or_else(|| CodecError::malformed(format_args!("entry {name} not found")))
     }
 
     /// Like [`Self::with_entry_bytes`], returning `Ok(None)` when `name` is not
@@ -813,24 +743,9 @@ impl<'a> ContainerScan<'a> {
         &self,
         name: &str,
     ) -> Result<std::sync::Arc<crate::metastream::MetaStream>, CodecError> {
-        if let Some(cached) = self
-            .metastream_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(name)
-        {
-            return Ok(std::sync::Arc::clone(cached));
-        }
-        let parsed = crate::metastream::parse(self.entry_bytes(name)?, name)?;
-        let mut cache = self
-            .metastream_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-        let key = name.to_owned();
-        let parsed = std::sync::Arc::new(parsed);
-        cache.insert(key, std::sync::Arc::clone(&parsed));
-        Ok(parsed)
+        cached_entry(&self.metastream_cache, name, || {
+            crate::metastream::parse(self.entry_bytes(name)?, name)
+        })
     }
 
     /// The indexed-record offsets of one `BulkStream` entry, computed at most once per scan.
@@ -838,23 +753,11 @@ impl<'a> ContainerScan<'a> {
         &self,
         name: &str,
     ) -> Result<std::sync::Arc<crate::metastream::IndexedRecordOffsets>, CodecError> {
-        if let Some(cached) = self
-            .record_offsets_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(name)
-        {
-            return Ok(std::sync::Arc::clone(cached));
-        }
-        let built = std::sync::Arc::new(crate::metastream::IndexedRecordOffsets::build(
-            self.entry_bytes(name)?,
-        ));
-        let mut cache = self
-            .record_offsets_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cache.insert(name.to_owned(), std::sync::Arc::clone(&built));
-        Ok(built)
+        cached_entry(&self.record_offsets_cache, name, || {
+            Ok(crate::metastream::IndexedRecordOffsets::build(
+                self.entry_bytes(name)?,
+            ))
+        })
     }
 
     /// Memoizes one optional computed value per key and value type for the scan's duration.
@@ -989,6 +892,40 @@ pub(crate) fn scan_member<'a>(
     scan_in(ctx, root, Some(&stream), ScanScope::Full, None, 1)
 }
 
+/// Read only the manifests, design streams, reference tables, and BREP kernel
+/// headers needed to classify an F3Z member.
+pub(crate) fn scan_member_metadata<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
+    path: &str,
+) -> Result<ContainerScan<'a>, CodecError> {
+    let stream = StreamName::try_from(path.to_owned())
+        .map_err(|_| CodecError::malformed("F3Z member path is empty"))?;
+    scan_in(ctx, root, Some(&stream), ScanScope::Metadata, None, 1)
+}
+
+/// Read only the manifests, design streams, and history-bearing BREP streams
+/// needed to project an F3Z member's stored states.
+pub(crate) fn scan_member_history_breps<'a>(
+    ctx: &DecodeContext<'a>,
+    expand_arena: &'a DecodeArena,
+    root: View<'a>,
+    path: &str,
+    workers: usize,
+) -> Result<ContainerScan<'a>, CodecError> {
+    let stream = StreamName::try_from(path.to_owned())
+        .map_err(|_| CodecError::malformed("F3Z member path is empty"))?;
+    scan_in_with_arena(
+        ctx,
+        root,
+        Some(&stream),
+        ScanScope::HistoryBreps,
+        None,
+        Some(expand_arena),
+        workers,
+    )
+}
+
 /// Read only the container members needed by the configuration decoder.
 pub(crate) fn scan_configurations<'a>(
     ctx: &DecodeContext<'a>,
@@ -1006,6 +943,38 @@ enum ScanScope {
     Full,
     Write,
     Configurations,
+    Metadata,
+    HistoryBreps,
+}
+
+fn metadata_needed(role: ContainerRole, name: &str) -> bool {
+    matches!(
+        role,
+        ContainerRole::Manifest
+            | ContainerRole::Bulkstream
+            | ContainerRole::Metastream
+            | ContainerRole::Properties
+            | ContainerRole::BrepSmb
+            | ContainerRole::BrepSmbh
+            | ContainerRole::BrepText
+    ) || matches!(
+        name,
+        "ComponentReferenceData.json"
+            | REDIRECTIONS_ENTRY
+            | "Manifest.json"
+            | "DesignDescription.json"
+    )
+}
+
+fn history_needed(role: ContainerRole) -> bool {
+    matches!(
+        role,
+        ContainerRole::Manifest
+            | ContainerRole::Bulkstream
+            | ContainerRole::Metastream
+            | ContainerRole::BrepSmb
+            | ContainerRole::BrepSmbh
+    )
 }
 
 pub(crate) fn scan_for_write<'a>(
@@ -1155,6 +1124,45 @@ fn inspect_brep(buf: &[u8]) -> InspectedBrep {
     inspect_brep_with_header(buf, false)
 }
 
+fn inspect_brep_metadata(buf: &[u8]) -> InspectedBrep {
+    let kernel = if asm_header::has_asm_magic(buf) {
+        asm_header::parse(buf).map(|header| KernelFraming::Asm {
+            solved_record_limit: None,
+            header,
+        })
+    } else {
+        acis_header::parse(buf).map(KernelFraming::Acis)
+    };
+    InspectedBrep {
+        kernel,
+        sha: Sha256Digest::from_bytes([0; 32]),
+        empty_history: false,
+        history_boundary: None,
+        cached_history_header: None,
+    }
+}
+
+fn inspect_brep_history(buf: &[u8]) -> InspectedBrep {
+    let kernel = if asm_header::has_asm_magic(buf) {
+        asm_header::parse(buf).map(|header| KernelFraming::Asm {
+            solved_record_limit: asm_header::solved_record_limit_with_header(buf, &header),
+            header,
+        })
+    } else {
+        acis_header::parse(buf).map(KernelFraming::Acis)
+    };
+    let history_boundary = kernel.as_ref().and_then(KernelFraming::solved_record_limit);
+    let empty_history =
+        history_boundary.and_then(|limit| buf.get(limit..)) == Some(EMPTY_HISTORY_TAIL.as_slice());
+    InspectedBrep {
+        kernel,
+        sha: Sha256Digest::from_bytes([0; 32]),
+        empty_history,
+        history_boundary,
+        cached_history_header: None,
+    }
+}
+
 fn inspect_brep_with_header(buf: &[u8], cache_history_header: bool) -> InspectedBrep {
     let kernel = if asm_header::has_asm_magic(buf) {
         asm_header::parse(buf).map(|header| KernelFraming::Asm {
@@ -1182,7 +1190,7 @@ fn inspect_brep_with_header(buf: &[u8], cache_history_header: bool) -> Inspected
                 header.width
             });
         Some(
-            match scan_history_header_index_from(buf, width, history_boundary.unwrap_or(0)) {
+            match HistoryHeaderIndex::read(buf, width, history_boundary.unwrap_or(0)) {
                 Some(header) => CachedHistoryHeader::Decoded(Arc::new(header)),
                 None => CachedHistoryHeader::Absent,
             },
@@ -1211,6 +1219,19 @@ fn stored_payload<'a>(
         .ok_or_else(|| CodecError::malformed("F3D ZIP payload escapes the archive"))
 }
 
+/// Open the BREP member `name` in `ctx` and keep its view only where the
+/// stream holds a history partition.
+fn open_history_brep<'a>(
+    ctx: &DecodeContext<'a>,
+    archive: &ArchiveSnapshot<'a>,
+    name: &str,
+) -> Result<(InspectedBrep, Option<View<'a>>), CodecError> {
+    let view = archive.open(ctx, name)?;
+    let facts = inspect_brep_history(view.window());
+    let view = facts.has_history().then_some(view);
+    Ok((facts, view))
+}
+
 enum Payload<'a> {
     Discard,
     LazyBrep,
@@ -1224,7 +1245,19 @@ fn scan_in<'a, 'h: 'a>(
     root: View<'h>,
     stream: Option<&StreamName>,
     scope: ScanScope,
+    buffers: Option<&mut ProjectionBuffers<'a, 'h>>,
+    workers: usize,
+) -> Result<ContainerScan<'a>, CodecError> {
+    scan_in_with_arena(ctx, root, stream, scope, buffers, None, workers)
+}
+
+fn scan_in_with_arena<'a, 'h: 'a>(
+    ctx: &DecodeContext<'h>,
+    root: View<'h>,
+    stream: Option<&StreamName>,
+    scope: ScanScope,
     mut buffers: Option<&mut ProjectionBuffers<'a, 'h>>,
+    expand_arena: Option<&'a DecodeArena>,
     workers: usize,
 ) -> Result<ContainerScan<'a>, CodecError> {
     const WAVE_BYTES: u64 = 128 * 1024 * 1024;
@@ -1247,6 +1280,8 @@ fn scan_in<'a, 'h: 'a>(
     let mut given_up = Vec::new();
     let mut stored_ranges = BTreeMap::new();
 
+    let is_metadata = scope == ScanScope::Metadata;
+    let is_history_breps = scope == ScanScope::HistoryBreps;
     let wants_history = ctx.wants(cadmpeg_core::decode::Product::ModelingHistory)
         || ctx.wants(cadmpeg_core::decode::Product::StoredStates)
         || ctx.wants_native("f3d");
@@ -1256,13 +1291,16 @@ fn scan_in<'a, 'h: 'a>(
         && ctx.depth() == cadmpeg_core::decode::DecodeDepth::Geometry
         && !ctx.wants_native("f3d");
     let skip = |role, name: &str| {
-        geometry
-            && matches!(role, ContainerRole::Preview | ContainerRole::OgsCache)
-            && scan_only(role, name)
+        (is_metadata && !metadata_needed(role, name))
+            || (is_history_breps && !history_needed(role))
+            || (lazy_breps
+                && matches!(role, ContainerRole::Preview | ContainerRole::OgsCache)
+                && scan_only(role, name))
     };
     let files = archive.entries();
     let defer_history = buffers.is_some() && !defer_members;
-    let workers = if buffers.is_some() && !defer_members {
+    let parallel_history = is_history_breps && expand_arena.is_some() && !defer_members;
+    let workers = if (buffers.is_some() || parallel_history) && !defer_members {
         workers
     } else {
         1
@@ -1304,10 +1342,24 @@ fn scan_in<'a, 'h: 'a>(
                         return Some((local.take_trace(), Payload::LazyBrep, None));
                     }
                     let view = archive.open(local, &file.name).ok()?;
-                    let cache_history_header = scope == ScanScope::Full && wants_history;
-                    let framing = is_brep_role
-                        .then(|| inspect_brep_with_header(view.window(), cache_history_header));
-                    let payload = if scan_only(role, &file.name) {
+                    let framing = is_brep_role.then(|| {
+                        if is_history_breps {
+                            inspect_brep_history(view.window())
+                        } else {
+                            let cache_history_header = scope == ScanScope::Full && wants_history;
+                            inspect_brep_with_header(view.window(), cache_history_header)
+                        }
+                    });
+                    let payload = if is_history_breps {
+                        if is_brep_role && !framing.as_ref().is_some_and(InspectedBrep::has_history)
+                        {
+                            Payload::Discard
+                        } else if file.compression == cadmpeg_container::ZipCompression::Stored {
+                            Payload::Stored(stored_payload(source_image, file).ok()?.window())
+                        } else {
+                            Payload::Expanded(view.window().into())
+                        }
+                    } else if scan_only(role, &file.name) {
                         Payload::Discard
                     } else if file.compression == cadmpeg_container::ZipCompression::Stored {
                         Payload::Stored(stored_payload(source_image, file).ok()?.window())
@@ -1363,7 +1415,9 @@ fn scan_in<'a, 'h: 'a>(
                     || std::path::Path::new(&name)
                         .extension()
                         .is_some_and(|extension| extension.eq_ignore_ascii_case("f2d")));
-            let discard = scope == ScanScope::Full && !defer_members && scan_only(role, &name);
+            let discard = (scope == ScanScope::Full && !defer_members && scan_only(role, &name))
+                || (is_metadata && !metadata_needed(role, &name))
+                || (is_history_breps && !history_needed(role));
             let checkpoint = ctx.checkpoint();
             let temporary = DecodeArena::new();
             let staged = pending.next().and_then(|fork| {
@@ -1378,8 +1432,39 @@ fn scan_in<'a, 'h: 'a>(
             let mut framing = None;
             let mut solved = None;
             let mut lazy_brep = false;
-            let opened = if let (Some((payload, facts)), Some(buffers)) =
-                (staged, buffers.as_deref_mut())
+            let mut dropped_brep = false;
+            let retained = |bytes: Option<&'a [u8]>| {
+                bytes
+                    .map(|bytes| {
+                        checkpoint.resume(&temporary).register_slice(
+                            View::over_retained(bytes),
+                            cadmpeg_core::decode::ByteRange {
+                                start: 0,
+                                end: u64_from_index(bytes.len()),
+                            },
+                        )
+                    })
+                    .transpose()
+            };
+            let (staged_history, staged) = if parallel_history {
+                (staged, None)
+            } else {
+                (None, staged)
+            };
+            let opened = if let Some((target_arena, (payload, facts))) =
+                expand_arena.zip(staged_history)
+            {
+                framing = facts;
+                Ok(retained(match payload {
+                    Payload::Discard => {
+                        dropped_brep = is_brep;
+                        None
+                    }
+                    Payload::Stored(bytes) => Some(bytes),
+                    Payload::Expanded(bytes) => Some(target_arena.alloc(bytes)),
+                    Payload::LazyBrep | Payload::DeferredHistory { .. } => None,
+                })?)
+            } else if let (Some((payload, facts)), Some(buffers)) = (staged, buffers.as_deref_mut())
             {
                 framing = facts;
                 let bytes = match payload {
@@ -1434,18 +1519,7 @@ fn scan_in<'a, 'h: 'a>(
                     }
                     Payload::Expanded(bytes) => Some(buffers.design.alloc(bytes)),
                 };
-                let view = bytes
-                    .map(|bytes| {
-                        checkpoint.resume(&temporary).register_slice(
-                            View::over_retained(bytes),
-                            cadmpeg_core::decode::ByteRange {
-                                start: 0,
-                                end: u64_from_index(bytes.len()),
-                            },
-                        )
-                    })
-                    .transpose()?;
-                Ok(view)
+                Ok(retained(bytes)?)
             } else {
                 ctx.run_part(|| {
                     if skip(role, &name) {
@@ -1466,6 +1540,32 @@ fn scan_in<'a, 'h: 'a>(
                             framing = Some(facts);
                             Ok(None)
                         })
+                    } else if is_metadata && is_brep {
+                        if compression == cadmpeg_container::ZipCompression::Stored {
+                            let stored = stored_payload(source_image, file)?;
+                            framing = Some(inspect_brep_metadata(stored.window()));
+                            dropped_brep = true;
+                            Ok(None)
+                        } else {
+                            ctx.with_arena(&temporary, |local| {
+                                let view = archive.open(local, &file.name)?;
+                                framing = Some(inspect_brep_metadata(view.window()));
+                                dropped_brep = true;
+                                Ok(None)
+                            })
+                        }
+                    } else if is_history_breps && is_brep {
+                        let inflated = expand_arena
+                            .filter(|_| compression != cadmpeg_container::ZipCompression::Stored);
+                        let (facts, view) = match inflated {
+                            Some(target) => ctx.with_arena(target, |local| {
+                                open_history_brep(local, &archive, &name)
+                            })?,
+                            None => open_history_brep(ctx, &archive, &name)?,
+                        };
+                        framing = Some(facts);
+                        dropped_brep = view.is_none();
+                        Ok(view)
                     } else if deferred || discard {
                         ctx.with_arena(&temporary, |local| {
                             archive.open(local, &file.name).map(|_| None)
@@ -1535,7 +1635,7 @@ fn scan_in<'a, 'h: 'a>(
                 Ok(view) => {
                     if deferred {
                         deferred_members.insert(name.clone(), checkpoint.clone());
-                    } else if discard {
+                    } else if discard || dropped_brep {
                         scanned_names.push(name.clone());
                     }
                     view
@@ -1584,7 +1684,27 @@ fn scan_in<'a, 'h: 'a>(
                 }
                 Err(error) => return Err(error),
             };
-            if let Some(buf) = solved
+            if (is_metadata || is_history_breps) && is_brep {
+                if let Some(InspectedBrep {
+                    kernel,
+                    sha,
+                    empty_history,
+                    history_boundary,
+                    cached_history_header,
+                }) = framing.take()
+                {
+                    breps.push(BrepFacts {
+                        name: name.clone(),
+                        uncompressed_len: uncompressed_size,
+                        kernel,
+                        sha256: sha,
+                        empty_history,
+                        history_boundary,
+                        cached_history_header,
+                        lazy: false,
+                    });
+                }
+            } else if let Some(buf) = solved
                 .as_deref()
                 .or_else(|| view.filter(|_| is_brep).map(View::window))
             {

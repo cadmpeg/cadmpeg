@@ -14,14 +14,14 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::selection::PickTarget;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{parallel, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::super::swept::Context;
-use super::super::typed::{listed, named, profile_differs, profile_unchecked};
+use super::super::typed::{counted_note, listed, named, profile_differs, profile_unchecked};
 use super::picks::coincident;
 use super::sizes::ANGLE;
 use super::swept::{source_boolean, Profiles, SourceBoolean};
@@ -153,13 +153,11 @@ impl Losses {
 /// and, where several lines lie on the axis, how many. `what` says what they
 /// state.
 fn axis_lines(code: SldprtLossCode, what: &str, revolves: &[AxisPick]) -> Option<LossNote> {
-    if revolves.is_empty() {
-        return None;
-    }
-    Some(code.note(format!(
-        "{} revolves {what}: {}",
-        revolves.len(),
-        listed(revolves.iter().map(|(feature, name, line, among)| {
+    counted_note(
+        code,
+        revolves,
+        format_args!("revolves {what}"),
+        |(feature, name, line, among)| {
             let among = if *among > 1 {
                 format!(", one of {among} lines on the axis")
             } else {
@@ -171,8 +169,8 @@ fn axis_lines(code: SldprtLossCode, what: &str, revolves: &[AxisPick]) -> Option
                 line.as_ref()
                     .map_or("no line on the axis", SketchEntityId::as_str)
             )
-        })),
-    )))
+        },
+    )
 }
 
 pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
@@ -575,14 +573,19 @@ fn line_record<'a>(
     lines.get(usize::from(position)).map(|(_, entity)| *entity)
 }
 
-/// Whether `entity` is a line, where its curve is known. A block instance or
-/// a text, placed or not, has no line record of its own.
+/// Whether `entity` is a line, where its curve is known. A block instance, a
+/// text, placed or not, or a curve of a text's outline has no line record of
+/// its own.
 fn is_line(entity: &SketchEntity<Planar>) -> Option<bool> {
     let curve = match &entity.definition {
         EntityDefinition::Free(curve) => Some(curve),
         EntityDefinition::Defined { form, solved } => match form.as_ref() {
             EntityForm::BlockInstance(_) | EntityForm::Text(_) => return Some(false),
-            EntityForm::Native(kind) if kind.as_str() == "sldprt:text" => return Some(false),
+            EntityForm::Native(kind)
+                if matches!(kind.as_str(), "sldprt:text" | "sldprt:text_outline") =>
+            {
+                return Some(false)
+            }
             _ => solved.as_ref(),
         },
     };
@@ -625,7 +628,15 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
         .filter(|entity| &entity.sketch == sketch && entity.construction != Some(true))
         .collect::<Vec<_>>();
     let mut found: Option<AxisValue> = None;
-    for (point, unit) in context.surfaces.iter().filter_map(revolution_axis) {
+    let axes = context
+        .surfaces
+        .iter()
+        .filter_map(|surface| match &surface.geometry {
+            SurfaceGeometry::Solved(surface) => surface.revolution_axis(),
+            SurfaceGeometry::Procedural { .. } => None,
+        });
+    for (point, unit) in axes {
+        let point = point.get();
         let direction = *unit.as_raw();
         if axis_in_plane(point, direction, origin, normal) != Some(true) {
             continue;
@@ -635,10 +646,12 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
             direction,
         };
         if found.as_ref().is_some_and(|axis| {
-            let along = axis.direction.as_raw().cross(direction).norm();
-            along <= EPS_REVOLVE_ANGLE_RAD
-                && line.distance(Vector3::new(axis.origin.x, axis.origin.y, axis.origin.z))
-                    <= LINEAR_RESOLUTION_MM
+            parallel::lines(
+                (point, unit),
+                (axis.origin.get(), axis.direction),
+                EPS_REVOLVE_ANGLE_RAD,
+            )
+            .is_some_and(|(_, distance)| distance <= LINEAR_RESOLUTION_MM)
         }) {
             continue;
         }
@@ -659,24 +672,6 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
         });
     }
     found
-}
-
-/// The axis of a surface of revolution: a point on it and its direction.
-fn revolution_axis(
-    surface: &Surface,
-) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::units::UnitVector3)> {
-    match &surface.geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
-            Some((cylinder.origin().get(), *cylinder.frame().axis()))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
-            Some((cone.origin().get(), *cone.frame().axis()))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
-            Some((torus.center().get(), *torus.frame().axis()))
-        }
-        _ => None,
-    }
 }
 
 /// A sketch's plane in model space.
@@ -769,24 +764,7 @@ impl Frame {
     /// the linear resolution of it, and runs along its direction; `None` where
     /// it is no line or does not lie on it.
     fn along(&self, entity: &SketchEntity<Planar>, line: &Line) -> Option<bool> {
-        let curve = match &entity.definition {
-            EntityDefinition::Free(curve) => curve,
-            EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
-        };
-        let PlanarCurve::Line { start, end } = curve else {
-            return None;
-        };
-        let (u, normal) = (self.u?, self.normal?);
-        let v = normal.cross(u);
-        let place = |point: cadmpeg_ir::units::FinitePoint2| {
-            let point = point.get();
-            self.origin + u.scale(point.u) + v.scale(point.v)
-        };
-        let (start, end) = (place(*start), place(*end));
-        let run = end - start;
-        (run.norm() > LINEAR_RESOLUTION_MM
-            && line.distance(start) <= LINEAR_RESOLUTION_MM
-            && line.distance(end) <= LINEAR_RESOLUTION_MM)
-            .then(|| run.dot(line.direction) > 0.0)
+        self.on(entity, line)
+            .map(|[start, end]| (end - start).dot(line.direction) > 0.0)
     }
 }

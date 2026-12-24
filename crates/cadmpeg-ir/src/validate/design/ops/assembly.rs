@@ -8,9 +8,7 @@ use super::picks::{self, Class};
 use super::{body, error, Site};
 use crate::design::construction::FrameAxis;
 use crate::design::container::Container;
-use crate::design::feature::{
-    boolean_field, BooleanField, Driver, Feature, FeatureOperation, OperationFamily,
-};
+use crate::design::feature::{BooleanField, Driver, Feature, FeatureOperation, OperationFamily};
 use crate::design::ops::assembly::{
     AssemblyContext, ComponentPattern, ContextEffect, MirrorComponents, Namer, Place, PlaceSet,
     PlacementBase, RigidGroup,
@@ -32,8 +30,9 @@ use crate::report::check::Finding;
 use crate::scalar::{Angle, Length};
 
 use super::super::constructions::input_selections;
-use super::super::dimensions::Bound;
-use super::super::records::{members, DesignRecords, MemberKey};
+use super::super::records::{DesignRecords, MemberKey};
+use crate::design::dimension::Bound;
+use crate::validate::products::definitions::last_prototype;
 
 /// The definition whose `occurrences` lists an occurrence (§8.1).
 fn owner<'a>(index: &DesignRecords<'a>, occurrence: &str) -> Option<&'a str> {
@@ -737,7 +736,7 @@ pub(super) fn check_mirror(
 
 /// Part 10 (§6.7): a definition that states `assembly` "is no `Place`,
 /// `PlaceSet`, `Joint`, `RigidGroup`, `ComponentPattern`, `MirrorComponents`,
-/// `Stored`, `DeleteBodies`, `TransformBodies`, `Flex`, `Graft`, `Knit`, or
+/// `Stored`, `DeleteBodies`, `ReverseBodies`, `TransformBodies`, `Flex`, `Graft`, `Knit`, or
 /// `Mesh`, and no `Unresolved` whose `family` names one of these; it is no
 /// `Split` in `Mutual` mode and no `SheetMetal` `Convert`; every
 /// `Boolean::Apply.targets` and `Targets` in it, and its
@@ -765,10 +764,7 @@ pub(super) fn check_assembly_feature(
             crate::rule!("design.definition-states-assembly-states-body-operand", "a definition that states assembly states a body operand of its own, {operand}; assembly.participants states what the feature changes"),
         );
     }
-    if matches!(
-        boolean_field(operation),
-        BooleanField::Stated(Boolean::NewBody)
-    ) {
+    if matches!(operation.boolean(), BooleanField::Stated(Boolean::NewBody)) {
         error(
             findings,
             site.entity,
@@ -939,6 +935,11 @@ fn excluded_operation(operation: &FeatureOperation) -> Option<&'static str> {
             family: Family::DeleteBodies,
             ..
         } => Some("DeleteBodies"),
+        Op::ReverseBodies(_)
+        | Op::Unresolved {
+            family: Family::ReverseBodies,
+            ..
+        } => Some("ReverseBodies"),
         Op::TransformBodies(_)
         | Op::Unresolved {
             family: Family::TransformBodies,
@@ -978,7 +979,7 @@ fn excluded_operation(operation: &FeatureOperation) -> Option<&'static str> {
 /// requires `None` in an assembly feature.
 fn stated_body_operand(operation: &FeatureOperation) -> Option<&'static str> {
     if matches!(
-        boolean_field(operation),
+        operation.boolean(),
         BooleanField::Stated(Boolean::Apply {
             targets: Some(_),
             ..
@@ -1122,7 +1123,7 @@ pub(super) fn check_driven_definition(
         targets.extend(
             paths
                 .into_iter()
-                .filter_map(|path| path_prototype(index, path)),
+                .filter_map(|path| last_prototype(index, path)),
         );
     }
     let own = feature
@@ -1156,7 +1157,7 @@ pub(super) fn check_occurrence_creators(index: &DesignRecords<'_>, findings: &mu
         if matches!(container, Container::Unordered { .. }) {
             continue;
         }
-        for member in members(container) {
+        for member in container.members() {
             if let MemberKey::Feature(feature) = MemberKey::of(member) {
                 order.entry(feature).or_insert(container.id().as_str());
             }
@@ -1286,7 +1287,8 @@ fn container_chain<'a>(index: &DesignRecords<'a>, feature: &str) -> Option<Vec<(
             return (!chain.is_empty()).then_some(chain);
         };
         let container = index.containers.get(parent)?;
-        let at = members(container)
+        let at = container
+            .members()
             .into_iter()
             .position(|candidate| MemberKey::of(candidate) == member)?;
         chain.push((parent, at));
@@ -1398,14 +1400,6 @@ fn participant_paths(
     Some(paths)
 }
 
-/// The prototype of a path's last occurrence.
-fn path_prototype<'a>(index: &DesignRecords<'a>, path: &OccurrencePath) -> Option<&'a str> {
-    match &path.0.last()?.occurrence {
-        StepRef::Occurrence(occurrence) => index.prototype(occurrence.as_str()),
-        StepRef::Native(_) => None,
-    }
-}
-
 /// Part 10 (§6.5, §6.7): a hole series' parts and a split's piece picks are
 /// participants. "Each `SeriesStage.parts` pick resolves to a member of one of
 /// that context's selections"; a `PartFeature` stage's feature "is a `Hole`
@@ -1447,7 +1441,7 @@ fn check_participant_operands(
                 let [part] = parts else {
                     continue;
                 };
-                let Some(definition) = pick_path(part).and_then(|path| path_prototype(index, path))
+                let Some(definition) = pick_path(part).and_then(|path| last_prototype(index, path))
                 else {
                     continue;
                 };
@@ -1470,7 +1464,7 @@ fn check_participant_operands(
                 }
                 let placed = members
                     .iter()
-                    .filter(|path| path_prototype(index, path) == Some(definition))
+                    .filter(|path| last_prototype(index, path) == Some(definition))
                     .count();
                 if placed != 1 {
                     error(

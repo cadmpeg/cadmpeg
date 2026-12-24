@@ -11,12 +11,11 @@
 )]
 
 use cadmpeg_ir::codec::write::EncodeInput;
-use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::Encoder;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
+use crate::test_support::round_trip::{self, into_source_less, write};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
@@ -31,11 +30,7 @@ fn generated_source_less_unit_cube_writes_body_transform() {
     ])
     .expect("affine transform");
     source_less.geometry.bodies[0].transform = Some(expected);
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less transformed cube encode");
+    let encoded = write(&source_less, "source-less transformed cube encode");
     let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(round_trip.ir().geometry.bodies[0].transform, Some(expected));
     let hints = &f3d_native(round_trip.ir()).transform_hints[0];
@@ -54,11 +49,7 @@ fn generated_source_less_unit_cube_writes_body_and_face_colors() {
     source_less.geometry.bodies[0].color = Some(body_color);
     source_less.geometry.faces[2].color = Some(face_color);
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less colored cube encode");
+    let encoded = write(&source_less, "source-less colored cube encode");
     let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(round_trip.ir().geometry.bodies[0].color, Some(body_color));
     assert_eq!(round_trip.ir().geometry.faces[2].color, Some(face_color));
@@ -149,6 +140,7 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
             selector: 1,
             token: cadmpeg_core::text::NonBlankString::new("8").unwrap(),
             token_integer: 4012,
+            discriminator: 0,
             design_references: vec![301, -314, 411],
             ordinal: 0,
         },
@@ -158,6 +150,7 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
             selector: 2,
             token: cadmpeg_core::text::NonBlankString::new("-1").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![511],
             ordinal: 0,
         },
@@ -167,6 +160,7 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
             selector: 3,
             token: cadmpeg_core::text::NonBlankString::new("42").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: Vec::new(),
             ordinal: 1,
         },
@@ -198,11 +192,7 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
     .collect();
 
     drop(native);
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less provenance attribute encode");
+    let encoded = write(&source_less, "source-less provenance attribute encode");
     let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     {
         use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -354,6 +344,41 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
         None,
         "export/native.records-omitted",
         "multiple F3D creation timestamps target the same entity",
+    );
+}
+
+#[test]
+fn a_generated_body_link_states_the_length_of_its_design_id() {
+    use crate::records::sketch_links::PersistentDesignLink;
+    use cadmpeg_ir::attributes::AttributeTarget;
+
+    let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
+    let body = source_less.geometry.bodies[0].id.clone();
+    let ids = ["311", "1092", "12345"];
+    f3d_native_mut(&mut source_less).persistent_design_links = (0u32..)
+        .zip(ids)
+        .map(|(ordinal, id)| PersistentDesignLink {
+            id: format!("f3d:generated:persistent-design-link#{ordinal}"),
+            target: AttributeTarget::Body(body.clone()),
+            design_id: id.to_owned().try_into().unwrap(),
+            design_reference: 7,
+            ordinal,
+        })
+        .collect();
+    let mut encoded = Vec::new();
+    F3dCodec
+        .plan(EncodeInput::new(&source_less, None))
+        .and_then(|plan| plan.write_to(&mut encoded))
+        .expect("body links encode");
+    let decoded = crate::test_support::native_fixture::decode_full(&encoded);
+    let native = f3d_native(decoded.ir());
+    assert_eq!(
+        native
+            .persistent_design_links
+            .iter()
+            .map(|link| link.design_id.as_str())
+            .collect::<Vec<_>>(),
+        ids
     );
 }
 
@@ -511,11 +536,7 @@ fn generated_source_less_writes_two_independent_cube_bodies() {
         .curves
         .append(&mut second.geometry.curves);
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less two-body encode");
+    let encoded = write(&source_less, "source-less two-body encode");
     let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(round_trip.ir().geometry.bodies.len(), 2);
     assert_eq!(round_trip.ir().geometry.regions.len(), 2);
@@ -540,15 +561,7 @@ fn generated_source_less_writes_two_independent_cube_bodies() {
 fn source_less_with_history() -> (Vec<u8>, cadmpeg_ir::document::CadIr) {
     let source = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
     let decoded = crate::test_support::native_fixture::decode_full(&source);
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let source_less = into_source_less(decoded);
     (source, source_less)
 }
 
@@ -596,27 +609,17 @@ fn generated_source_less_writes_typed_asm_history_graph() {
     let expected = f3d_native(&source_less).asm_histories[0].clone();
     assert!(!expected.holds_state_headers_only());
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less history encode");
+    let encoded = write(&source_less, "source-less history encode");
     let mut preambleless = source_less.clone();
     {
         let mut native = f3d_native_mut(&mut preambleless);
         native.asm_histories[0].preamble = None;
     }
-    let mut preambleless_bytes = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&preambleless, None))
-        .and_then(|plan| plan.write_to(&mut preambleless_bytes))
-        .expect("source-less preambleless history encode");
-    let preambleless_round_trip = F3dCodec
-        .decode(
-            &mut Cursor::new(preambleless_bytes),
-            &DecodeOptions::default(),
-        )
-        .expect("source-less preambleless history round trip");
+    let preambleless_round_trip = round_trip::write_and_decode(
+        &preambleless,
+        "source-less preambleless history encode",
+        "source-less preambleless history round trip",
+    );
     assert_eq!(
         f3d_native(preambleless_round_trip.ir()).asm_histories[0].stream_size(),
         None

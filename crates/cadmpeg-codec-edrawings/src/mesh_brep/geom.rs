@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Small vector helpers and checked slot access.
 
+use cadmpeg_core::convert::truncate_f64_to_i64;
+
 use super::MeshBrepError;
 
 /// A point or vector in millimetres.
@@ -9,20 +11,25 @@ pub(super) type V3 = [f64; 3];
 /// Sentinel for "no index" in dense index tables.
 pub(super) const NONE: usize = usize::MAX;
 
+/// One cell of a spatial hash grid.
+pub(super) type Cell = [i64; 3];
+
+/// The cell of `p` in the grid of edge `1 / inverse`.
+pub(super) fn cell_of(p: V3, inverse: f64) -> Result<Cell, MeshBrepError> {
+    let mut cell = [0_i64; 3];
+    for (slot, coordinate) in cell.iter_mut().zip(p) {
+        *slot = truncate_f64_to_i64((coordinate * inverse).floor())
+            .ok_or(MeshBrepError::CoordinateTooLarge)?;
+    }
+    Ok(cell)
+}
+
 pub(super) fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
 pub(super) fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-pub(super) fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 pub(super) fn norm(a: V3) -> f64 {

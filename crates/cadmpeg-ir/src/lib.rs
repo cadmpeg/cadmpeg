@@ -41,6 +41,7 @@ pub mod container;
 pub mod declared_measures;
 pub mod design;
 pub mod diff;
+pub mod disjoint_set;
 pub mod document;
 #[doc(hidden)]
 pub mod draft;
@@ -58,6 +59,7 @@ pub mod index;
 pub mod math;
 pub mod members;
 pub mod native;
+pub mod native_refs;
 mod one_zero;
 pub mod physics;
 pub mod pmi;

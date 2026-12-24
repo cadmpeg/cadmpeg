@@ -183,7 +183,7 @@ fn operands(
             },
         )
     };
-    Some([bind(mapping.source_operand)?, bind(mapping.target_operand)?])
+    Some([bind(mapping.target_operand)?, bind(mapping.source_operand)?])
 }
 
 pub(super) fn mapped_range(
@@ -431,7 +431,7 @@ pub(super) fn mapped_circle_endpoint(
             },
         )
     };
-    if bind(mapping.source_operand)? != circle || mapping.target_range.endpoints() != range {
+    if bind(mapping.target_operand)? != circle || mapping.target_range.endpoints() != range {
         return None;
     }
     let station_bytes = payload(bytes, typed(station, 0x06)?)?;
@@ -439,7 +439,7 @@ pub(super) fn mapped_circle_endpoint(
     if station_bytes.first() != Some(&0x83)
         || resolve(station, allocation_reference(station_bytes, &mut at)?)? != map
         || resolve(station, allocation_reference(station_bytes, &mut at)?)?
-            != bind(mapping.target_operand)?
+            != bind(mapping.source_operand)?
         || resolve(station, allocation_reference(station_bytes, &mut at)?)? != circle
     {
         return None;
@@ -486,10 +486,10 @@ pub(super) fn mapped_spline_parameter(
             },
         )
     };
-    if bind(mapping.source_operand)? != curve || mapping.target_range.endpoints() != range {
+    if bind(mapping.target_operand)? != curve || mapping.target_range.endpoints() != range {
         return None;
     }
-    let basis = bind(mapping.target_operand)?;
+    let basis = bind(mapping.source_operand)?;
     let companion_record = records.get(basis)?;
     let companion = owned_pcurve_from_record(bytes, companion_record)?;
     let knots = companion
@@ -806,28 +806,53 @@ mod tests {
     mod map_identity;
     mod roster_reference;
 
-    fn station_value(
-        bytes: &[u8],
-        record: usize,
-        curve: usize,
-        domain: Domain<'_>,
-        resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
-    ) -> Option<f64> {
+    fn line_domain(range: [f64; 2]) -> Domain<'static> {
+        Domain {
+            range,
+            knots: None,
+            line: true,
+        }
+    }
+
+    /// A non-line carrier without a knot vector.
+    fn value_domain(range: [f64; 2]) -> Domain<'static> {
+        Domain {
+            range,
+            knots: None,
+            line: false,
+        }
+    }
+
+    fn spline_domain(
+        range: [f64; 2],
+        knots: &[f64],
+        first_arc: usize,
+        extrapolation: usize,
+    ) -> Domain<'_> {
+        Domain {
+            range,
+            knots: Some((knots, first_arc, extrapolation)),
+            line: false,
+        }
+    }
+
+    fn incidence(bytes: &[u8], curve: usize, domain: Domain<'_>) -> Option<(f64, bool)> {
         incidence_parameter(
             bytes,
-            record,
+            0,
             curve,
             domain,
-            resolve,
+            &|_, reference| usize::try_from(reference.value).ok(),
             &mut LaneRefusals::new(),
         )
-        .map(|(t, _)| t)
+    }
+
+    fn station_value(bytes: &[u8], curve: usize, domain: Domain<'_>) -> Option<f64> {
+        incidence(bytes, curve, domain).map(|(t, _)| t)
     }
 
     #[test]
     fn repeated_map_incidence_keeps_the_spline_span_tag() {
-        let resolve =
-            |_: usize, reference: AllocationReference| usize::try_from(reference.value).ok();
         let mut bytes = vec![0x84, 3, 3, 7, 11, 0x80];
         bytes.extend(0.25_f64.to_le_bytes());
         bytes.push(1);
@@ -837,55 +862,23 @@ mod tests {
         bytes.extend(7.0_f64.to_le_bytes());
         let knots = [-5.0, 0.0, 1.0];
         assert_eq!(
-            station_value(
-                &bytes,
-                0,
-                1,
-                Domain {
-                    range: [0.0, 1.0],
-                    knots: Some((&knots, 1, 1)),
-                    line: false
-                },
-                &resolve
-            ),
+            station_value(&bytes, 1, spline_domain([0.0, 1.0], &knots, 1, 1)),
             Some(-4.75)
         );
         assert_eq!(
-            station_value(
-                &bytes,
-                0,
-                2,
-                Domain {
-                    range: [0.0, 10.0],
-                    knots: None,
-                    line: true
-                },
-                &resolve
-            ),
+            station_value(&bytes, 2, line_domain([0.0, 10.0])),
             Some(7.0)
         );
     }
 
     #[test]
     fn zero_arc_station_selects_the_leading_extrapolation_span() {
-        let resolve =
-            |_: usize, reference: AllocationReference| usize::try_from(reference.value).ok();
         let mut bytes = vec![0x83, 3, 7, 11, 0x81];
         bytes.extend(0.25_f64.to_le_bytes());
         bytes.push(1);
         let knots = [-5.0, 0.0, 1.0];
         assert_eq!(
-            station_value(
-                &bytes,
-                0,
-                1,
-                Domain {
-                    range: [0.0, 1.0],
-                    knots: Some((&knots, 1, 1)),
-                    line: false
-                },
-                &resolve
-            ),
+            station_value(&bytes, 1, spline_domain([0.0, 1.0], &knots, 1, 1)),
             Some(-4.75)
         );
     }
@@ -901,8 +894,6 @@ mod tests {
 
     #[test]
     fn mixed_station_lanes_keep_their_own_parameter_gauges() {
-        let resolve =
-            |_: usize, reference: AllocationReference| usize::try_from(reference.value).ok();
         let mut bytes = vec![0x83, 3, 7, 11, 0x10];
         bytes.extend(0.5_f64.to_le_bytes());
         bytes.push(0x21);
@@ -911,31 +902,11 @@ mod tests {
         let first_arc =
             spline_first_arc(&[5, 0x15, 0x0d, 8, 0x17], &knots).expect("valid fixture station");
         assert_eq!(
-            station_value(
-                &bytes,
-                0,
-                1,
-                Domain {
-                    range: [2.0, 7.0],
-                    knots: Some((&knots, first_arc, 0)),
-                    line: false
-                },
-                &resolve
-            ),
+            station_value(&bytes, 1, spline_domain([2.0, 7.0], &knots, first_arc, 0)),
             Some(4.5)
         );
         assert_eq!(
-            station_value(
-                &bytes,
-                0,
-                2,
-                Domain {
-                    range: [10.0, 15.0],
-                    knots: None,
-                    line: true
-                },
-                &resolve
-            ),
+            station_value(&bytes, 2, line_domain([10.0, 15.0])),
             Some(12.25)
         );
     }
@@ -944,225 +915,99 @@ mod tests {
 
     #[test]
     fn endpoint_parameters_select_the_resolved_occurrence_lane() {
-        let resolve =
-            |_: usize, reference: AllocationReference| usize::try_from(reference.value).ok();
         let mut bytes = vec![0x83, 3, 7, 11, 0x80];
         bytes.extend(2.0_f64.to_le_bytes());
         bytes.push(0x05);
         bytes.extend((-3.0_f64).to_le_bytes());
         bytes.push(0x09);
         assert_eq!(
-            station_value(
-                &bytes,
-                0,
-                1,
-                Domain {
-                    range: [0.0, 10.0],
-                    knots: None,
-                    line: false
-                },
-                &resolve
-            ),
+            station_value(&bytes, 1, value_domain([0.0, 10.0])),
             Some(2.0)
         );
         assert_eq!(
-            station_value(
-                &bytes,
-                0,
-                2,
-                Domain {
-                    range: [-5.0, 0.0],
-                    knots: None,
-                    line: false
-                },
-                &resolve
-            ),
+            station_value(&bytes, 2, value_domain([-5.0, 0.0])),
             Some(-3.0)
         );
-        assert_eq!(
-            station_value(
-                &bytes,
-                0,
-                2,
-                Domain {
-                    range: [0.0, 10.0],
-                    knots: None,
-                    line: false
-                },
-                &resolve
-            ),
-            None
-        );
-        assert_eq!(
-            station_value(
-                &bytes,
-                0,
-                0,
-                Domain {
-                    range: [0.0, 10.0],
-                    knots: None,
-                    line: false
-                },
-                &resolve
-            ),
-            None
-        );
+        assert_eq!(station_value(&bytes, 2, value_domain([0.0, 10.0])), None);
+        assert_eq!(station_value(&bytes, 0, value_domain([0.0, 10.0])), None);
     }
 
     #[test]
     fn tagged_endpoint_parameters_use_the_distinct_knot_span() {
-        let resolve =
-            |_: usize, reference: AllocationReference| usize::try_from(reference.value).ok();
         let mut bytes = vec![0x82, 3, 7, 0x80];
         bytes.extend(0.5_f64.to_le_bytes());
         bytes.push(0x09);
         let knots = [-1.0, 2.0, 4.0];
         assert_eq!(
-            incidence_parameter(
-                &bytes,
-                0,
-                1,
-                Domain {
-                    range: [0.0, 4.0],
-                    knots: Some((&knots, 1, 0)),
-                    line: false
-                },
-                &resolve,
-                &mut LaneRefusals::new(),
-            ),
+            incidence(&bytes, 1, spline_domain([0.0, 4.0], &knots, 1, 0)),
             Some((2.5, true))
         );
         bytes[12] = 0x0d;
         assert_eq!(
-            incidence_parameter(
-                &bytes,
-                0,
-                1,
-                Domain {
-                    range: [0.0, 4.0],
-                    knots: Some((&knots, 1, 0)),
-                    line: false
-                },
-                &resolve,
-                &mut LaneRefusals::new(),
-            ),
+            incidence(&bytes, 1, spline_domain([0.0, 4.0], &knots, 1, 0)),
             None
         );
     }
 
     #[test]
     fn extended_endpoint_tag_selects_an_absolute_knot_span() {
-        let resolve =
-            |_: usize, reference: AllocationReference| usize::try_from(reference.value).ok();
         let mut bytes = vec![0x82, 3, 7, 0x80];
         bytes.extend(0.5_f64.to_le_bytes());
         bytes.extend([0x04, 0x45]);
         let knots = [-1.0, 2.0, 4.0];
-        let domain = Domain {
-            range: [-1.0, 4.0],
-            knots: Some((&knots, 1, 1)),
-            line: false,
-        };
-        assert_eq!(
-            incidence_parameter(&bytes, 0, 1, domain, &resolve, &mut LaneRefusals::new(),),
-            Some((2.5, true))
-        );
+        let domain = spline_domain([-1.0, 4.0], &knots, 1, 1);
+        assert_eq!(incidence(&bytes, 1, domain), Some((2.5, true)));
         bytes[13] = 0x46;
-        assert_eq!(
-            incidence_parameter(&bytes, 0, 1, domain, &resolve, &mut LaneRefusals::new(),),
-            None
-        );
+        assert_eq!(incidence(&bytes, 1, domain), None);
     }
 
     #[test]
     fn uncompressed_incidence_reads_f64_and_u32_arc_lanes() {
-        let resolve =
-            |_: usize, reference: AllocationReference| usize::try_from(reference.value).ok();
         let mut bytes = vec![0x82, 3, 7];
         bytes.extend(1.25_f64.to_le_bytes());
         bytes.extend(1_u32.to_le_bytes());
         bytes.extend(0.5_f64.to_le_bytes());
         bytes.extend(2_u32.to_le_bytes());
         let knots = [0.0, 2.0, 4.0];
-        let line_domain = Domain {
-            range: [0.0, 5.0],
-            knots: None,
-            line: true,
-        };
-        assert_eq!(
-            incidence_parameter(
-                &bytes,
-                0,
-                0,
-                line_domain,
-                &resolve,
-                &mut LaneRefusals::new(),
-            ),
-            Some((1.25, false))
-        );
-        let spline_domain = Domain {
-            range: [0.0, 4.0],
-            knots: Some((&knots, 1, 0)),
-            line: false,
-        };
-        assert_eq!(
-            incidence_parameter(
-                &bytes,
-                0,
-                1,
-                spline_domain,
-                &resolve,
-                &mut LaneRefusals::new(),
-            ),
-            Some((2.5, true))
-        );
+        let line_domain = line_domain([0.0, 5.0]);
+        assert_eq!(incidence(&bytes, 0, line_domain), Some((1.25, false)));
+        let spline_domain = spline_domain([0.0, 4.0], &knots, 1, 0);
+        assert_eq!(incidence(&bytes, 1, spline_domain), Some((2.5, true)));
     }
 
     #[test]
     fn three_lane_incidence_bitfield_maps_lanes_msb_to_lsb() {
-        let resolve =
-            |_: usize, reference: AllocationReference| usize::try_from(reference.value).ok();
-        let line_domain = Domain {
-            range: [1.0, 5.0],
-            knots: None,
-            line: true,
-        };
+        let line_domain = line_domain([1.0, 5.0]);
         // 0x86 (lane 0 elided, lane 1 = hi, lane 2 = lo) and 0x89 (lane 1 = lo, lane 2 = hi).
         assert_eq!(
-            station_value(&[0x83, 3, 7, 11, 0x86], 0, 1, line_domain, &resolve),
+            station_value(&[0x83, 3, 7, 11, 0x86], 1, line_domain),
             Some(5.0)
         );
         assert_eq!(
-            station_value(&[0x83, 3, 7, 11, 0x86], 0, 2, line_domain, &resolve),
+            station_value(&[0x83, 3, 7, 11, 0x86], 2, line_domain),
             Some(1.0)
         );
         assert_eq!(
-            station_value(&[0x83, 3, 7, 11, 0x89], 0, 1, line_domain, &resolve),
+            station_value(&[0x83, 3, 7, 11, 0x89], 1, line_domain),
             Some(1.0)
         );
         assert_eq!(
-            station_value(&[0x83, 3, 7, 11, 0x89], 0, 2, line_domain, &resolve),
+            station_value(&[0x83, 3, 7, 11, 0x89], 2, line_domain),
             Some(5.0)
         );
         // 0x82: lane 1 explicit (2.25), lane 2 = lo (1.0).
         let mut mixed = vec![0x83, 3, 7, 11, 0x82];
         mixed.extend(2.25_f64.to_le_bytes());
         mixed.push(0x05);
-        assert_eq!(
-            station_value(&mixed, 0, 1, line_domain, &resolve),
-            Some(2.25)
-        );
-        assert_eq!(
-            station_value(&mixed, 0, 2, line_domain, &resolve),
-            Some(1.0)
-        );
+        assert_eq!(station_value(&mixed, 1, line_domain), Some(2.25));
+        assert_eq!(station_value(&mixed, 2, line_domain), Some(1.0));
         // 0x26: all three lanes encoded as endpoints (lane 0 = lo, lane 1 = hi, lane 2 = lo).
         assert_eq!(
-            station_value(&[0x83, 3, 7, 11, 0x26], 0, 1, line_domain, &resolve),
+            station_value(&[0x83, 3, 7, 11, 0x26], 1, line_domain),
             Some(5.0)
         );
         assert_eq!(
-            station_value(&[0x83, 3, 7, 11, 0x26], 0, 2, line_domain, &resolve),
+            station_value(&[0x83, 3, 7, 11, 0x26], 2, line_domain),
             Some(1.0)
         );
         // 0x01: lanes 0 and 1 explicit (3.0, 4.25), lane 2 = hi (5.0).
@@ -1171,13 +1016,7 @@ mod tests {
         two_explicit.push(0x05);
         two_explicit.extend(4.25_f64.to_le_bytes());
         two_explicit.push(0x05);
-        assert_eq!(
-            station_value(&two_explicit, 0, 1, line_domain, &resolve),
-            Some(4.25)
-        );
-        assert_eq!(
-            station_value(&two_explicit, 0, 2, line_domain, &resolve),
-            Some(5.0)
-        );
+        assert_eq!(station_value(&two_explicit, 1, line_domain), Some(4.25));
+        assert_eq!(station_value(&two_explicit, 2, line_domain), Some(5.0));
     }
 }

@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The parameters of operations that remain native or unresolved in the design
-//! layer.
+//! layer, and of couplings, whose ratio is the quotient of two parameters.
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::shared::JointKind;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
@@ -29,14 +28,17 @@ pub(super) fn project(
         }
     }
     for feature in features {
-        let (FeatureOperation::Native { native_options, .. }
-        | FeatureOperation::Unresolved { native_options, .. }) = &mut feature.definition.operation
-        else {
-            continue;
+        let native_options = match &mut feature.definition.operation {
+            FeatureOperation::Native { native_options, .. }
+            | FeatureOperation::Unresolved { native_options, .. } => native_options,
+            FeatureOperation::Joint(joint) if matches!(joint.kind, JointKind::Coupling { .. }) => {
+                &mut joint.native_options
+            }
+            _ => continue,
         };
         let mut unstated = Vec::new();
         for parameter in owned.get(&feature.id).into_iter().flatten() {
-            let option = binding(parameter);
+            let option = NativeOption::of_parameter(parameter);
             if native_options
                 .values()
                 .any(|held| Some(held) == option.as_ref())
@@ -63,17 +65,4 @@ pub(super) fn project(
             )));
         }
     }
-}
-
-fn binding(parameter: &DesignParameter) -> Option<NativeOption> {
-    let id = parameter.id.clone();
-    Some(match parameter.kind.as_ref()? {
-        ValueKind::Quantity(Quantity::LENGTH) => NativeOption::Length(Dimension::Parameter(id)),
-        ValueKind::Quantity(Quantity::ANGLE) => NativeOption::Angle(Dimension::Parameter(id)),
-        ValueKind::Quantity(Quantity::REAL) => NativeOption::Real(Dimension::Parameter(id)),
-        ValueKind::Integer => NativeOption::Integer(Dimension::Parameter(id)),
-        ValueKind::Boolean => NativeOption::Bool(Dimension::Parameter(id)),
-        ValueKind::Text => NativeOption::Text(Dimension::Parameter(id)),
-        ValueKind::Quantity(_) | ValueKind::Native(_) => return None,
-    })
 }

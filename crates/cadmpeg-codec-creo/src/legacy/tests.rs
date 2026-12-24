@@ -60,8 +60,7 @@ use super::scan;
 #[test]
 fn unknown_declaration_codes_retain_scope_identity() {
     let data = b"@future 1 8\n@future 1 12\n0 1 value\n@next 2 255\n0 2 value\n";
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
     assert_eq!(persistence.conflicting_declaration_count(), 1);
     assert_eq!(persistence.unresolved_value_count(), 1);
     assert_eq!(persistence.scopes[0].values.len(), 1);
@@ -97,8 +96,7 @@ fn scan_resolves_declarations_values_and_continuations() {
     let data = b"#P_OBJECT 6\n@root 1 0\n0 1 ->\n@matrix 2 2\n1 2 [2][2]\n\
                      $3FF,0\n$0,3FF\n#END_OF_UGC\n";
 
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
     let scope = &persistence.scopes[0];
 
     assert_eq!(scope.declarations.len(), 2);
@@ -140,8 +138,7 @@ fn scan_resolves_identifiers_within_independent_scopes() {
 fn model_name_prefers_root_solid_over_null_view_placeholder() {
     let data = b"@Solid 1 0\n@model_name 2 10\n0 1 ->\n1 2 ROOT\n\
 @View 3 0\n@model_name 4 10\n0 3 ->\n1 4 NULL\n";
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
     let expected_offset = data
         .windows(b"1 2 ROOT".len())
         .position(|window| window == b"1 2 ROOT")
@@ -207,8 +204,7 @@ fn principal_unit_requires_one_complete_known_type_10_scalar() {
     );
 
     let inch = b"@principal_sys_units 25 10\n2 25 Inch lbm Second (Pro/E Default)\n";
-    let persistence = scan(inch, std::iter::once(0..inch.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(inch);
     assert_eq!(
         persistence.principal_unit_system(),
         Some(PrincipalUnitSystem::InchPoundMassSecond)
@@ -248,8 +244,7 @@ fn legacy_unit_array_supplies_length_scale_when_principal_scalar_is_absent() {
 ",
         factor_bits = factor.to_bits()
     );
-    let persistence = scan(data.as_bytes(), std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data.as_bytes());
 
     assert_eq!(
         persistence
@@ -282,8 +277,7 @@ fn legacy_unit_array_conflict_withholds_length_scale() {
         factor_bits = factor.to_bits(),
         other_factor_bits = (factor * 2.0).to_bits()
     );
-    let persistence = scan(data.as_bytes(), std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data.as_bytes());
 
     assert_eq!(persistence.principal_unit_system(), None);
 }
@@ -294,8 +288,7 @@ fn type_2_reals_decode_compact_bits_runs_and_child_rows() {
             @scale 2 2\n0 2 40396R\n\
             @matrix 3 2\n0 3 [2][2]\n$3FF,2*0,\n$3FF\n\
             @single 4 2\n0 4 [1]\n1 4 400\n";
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
 
     assert_eq!(persistence.real_values.rows.len(), 4);
     assert!(persistence.real_values.unresolved.is_empty());
@@ -351,8 +344,7 @@ fn type_2_reals_withhold_incomplete_or_nonfinite_values() {
     let data = b"@short 1 2\n0 1 [3]\n$2*0\n\
             @lower 2 2\n0 2 3ff\n\
             @infinite 3 2\n0 3 7FF\n";
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
 
     assert!(persistence.real_values.rows.is_empty());
     assert_eq!(persistence.real_values.unresolved.len(), 3);
@@ -363,8 +355,7 @@ fn type_1_integers_decode_signed_scalars_runs_and_child_rows() {
     let data = b"@minimum 1 1\n0 1 -2147483648\n\
             @array 2 1\n0 2 [4]\n$1,2*-1,0\n\
             @single 3 1\n0 3 [1]\n1 3 42\n";
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
 
     assert_eq!(persistence.integer_values.rows.len(), 3);
     assert!(persistence.integer_values.unresolved.is_empty());
@@ -404,8 +395,7 @@ fn type_1_integers_decode_signed_scalars_runs_and_child_rows() {
 fn type_1_integers_withhold_incomplete_arrays_and_overflow() {
     let data = b"@short 1 1\n0 1 [2]\n$0\n\
             @overflow 2 1\n0 2 2147483648\n";
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
 
     assert!(persistence.integer_values.rows.is_empty());
     assert_eq!(persistence.integer_values.unresolved.len(), 2);
@@ -422,8 +412,7 @@ fn remaining_numeric_types_decode_their_scalar_and_array_grammars() {
         .windows(b"0 1 ->".len())
         .position(|window| window == b"0 1 ->")
         .expect("root offset");
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
 
     assert_eq!(persistence.type_5_values.rows.len(), 2);
     assert!(persistence.type_5_values.unresolved.is_empty());
@@ -473,8 +462,7 @@ fn remaining_numeric_types_decode_their_scalar_and_array_grammars() {
 fn remaining_numeric_types_withhold_undefined_values() {
     let data = b"@negative 1 5\n0 1 -1\n@nonfinite 2 6\n0 2 7FF\n\
             @short 3 11\n0 3 [2]\n$1\n";
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
 
     assert!(persistence.type_5_values.rows.is_empty());
     assert_eq!(persistence.type_5_values.unresolved.len(), 1);
@@ -493,8 +481,7 @@ fn type_3_and_type_4_decode_exact_scalar_bytes() {
         .windows(b"0 1 ->".len())
         .position(|window| window == b"0 1 ->")
         .expect("root offset");
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
 
     assert_eq!(persistence.type_3_values.rows.len(), 3);
     assert_eq!(persistence.type_3_values.unresolved.len(), 1);
@@ -538,8 +525,7 @@ fn type_10_strings_decode_null_bytes_and_direct_element_arrays() {
         .windows(b"0 1 ->".len())
         .position(|window| window == b"0 1 ->")
         .expect("root offset");
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
 
     assert_eq!(persistence.string_values.len(), 5);
     assert_eq!(persistence.incomplete_string_array_count, 0);
@@ -604,8 +590,7 @@ fn type_10_strings_decode_null_bytes_and_direct_element_arrays() {
 fn type_10_strings_retain_incomplete_arrays_and_withhold_continuations() {
     let data = b"@names 1 10\n0 1 [2]\n1 1 only\n\
             @continued 2 10\n0 2 first\n$second\n";
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
 
     assert_eq!(persistence.string_values.len(), 1);
     assert_eq!(persistence.incomplete_string_array_count, 1);
@@ -627,8 +612,7 @@ fn type_10_strings_retain_incomplete_arrays_and_withhold_continuations() {
 fn array_completeness_wire_retains_continuation_failures() {
     let data = b"@names 1 10\n0 1 [1]\n$header\n1 1 value\n\
         @other 2 10\n0 2 [1]\n1 2 value\n$child\n";
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
     // Continuation forms have no reading; they break no stated count.
     assert_eq!(persistence.incomplete_string_array_count, 0);
     assert_eq!(persistence.unresolved_string_value_count, 2);
@@ -675,8 +659,7 @@ fn type_0_objects_define_scoped_ownership_and_array_elements() {
         .windows(b"2 3 NULL".len())
         .position(|window| window == b"2 3 NULL")
         .expect("second child offset");
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
 
     assert_eq!(persistence.objects.len(), 4);
     assert_eq!(persistence.incomplete_object_array_count, 0);
@@ -706,8 +689,7 @@ fn type_0_objects_define_scoped_ownership_and_array_elements() {
 #[test]
 fn type_0_objects_retain_incomplete_and_opaque_forms() {
     let data = b"@array 1 0\n0 1 [2]\n@future 2 0\n0 2 token\n";
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
 
     assert_eq!(persistence.objects.len(), 2);
     // A header without element rows stores no objects; it breaks no count.
@@ -730,8 +712,7 @@ fn type_0_objects_retain_incomplete_and_opaque_forms() {
 fn scan_withholds_ambiguous_and_undeclared_values() {
     let data = b"#P_OBJECT 6\n$orphan\n@field 7 1\n@other 7 2\n1 7 4\n2 99 5\n";
 
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
     let scope = &persistence.scopes[0];
 
     assert!(scope.values.is_empty());
@@ -1366,8 +1347,7 @@ fn typed_value_results_keep_grammar_and_unresolved_counts_together() {
     let data = b"@nullable 1 3\n@bytes 2 4\n@unsigned 3 5\n@real 4 6\n\
         0 1 NULL\n0 1 text\n$continued\n0 1 other\n$continued\n\
         0 2 NULL\n0 3 7\n0 3 -1\n0 4 3FF\n";
-    let persistence = scan(data, std::iter::once(0..data.len()))
-        .expect("the fixture states every scope inside its own bytes");
+    let persistence = crate::test_support::legacy_persistence(data);
     assert_eq!(persistence.type_3_values.rows[0].payload, StringValue::Null);
     assert_eq!(persistence.type_3_values.unresolved.len(), 2);
     assert_eq!(
@@ -1438,7 +1418,7 @@ fn model_name_indexes_only_root_solid_owners() {
     for id in 3..103 {
         data.extend_from_slice(format!("@View {id} 0\n0 {id} ->\n").as_bytes());
     }
-    let persistence = scan(&data, std::iter::once(0..data.len())).expect("persistence");
+    let persistence = crate::test_support::legacy_persistence(&data);
     assert_eq!(
         persistence.model_name().map(|(name, _)| name),
         Some("ROOT".into())
@@ -1448,13 +1428,12 @@ fn model_name_indexes_only_root_solid_owners() {
 #[test]
 fn value_index_retains_only_uniqueness_for_repeated_fields() {
     let data = b"@Solid 1 0\n@value 2 1\n0 1 ->\n1 2 7\n";
-    let persistence = scan(data, std::iter::once(0..data.len())).expect("persistence");
+    let persistence = crate::test_support::legacy_persistence(data);
     let record = &persistence.integer_values.rows[0];
     let parent = record.parent.expect("value belongs to Solid");
-    let mut index = std::collections::BTreeMap::new();
-    super::value_index([record], &mut index);
+    let index = super::value_index([record]);
     assert_eq!(index.get(&(parent, "value")), Some(&Some(record)));
-    super::value_index(std::iter::repeat_n(record, 10_000), &mut index);
+    let index = super::value_index(std::iter::repeat_n(record, 10_000));
     assert_eq!(index.len(), 1);
     assert_eq!(index.get(&(parent, "value")), Some(&None));
 }

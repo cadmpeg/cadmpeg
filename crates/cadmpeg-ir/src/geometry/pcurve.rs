@@ -18,6 +18,7 @@ use cadmpeg_core::CodecError;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 mod construction;
 pub mod evaluator;
@@ -1653,6 +1654,18 @@ impl PolarPcurveNurbs {
         &self.knots
     }
 
+    /// Reverse poles and reflect knots within an admitted parameter range.
+    /// The curve stays unchanged when a reflected knot is not finite.
+    pub fn reverse_parameterization_in_range(
+        &mut self,
+        start: FiniteReal,
+        end: FiniteReal,
+    ) -> Option<()> {
+        self.knots.reverse_reflected(start, end)?;
+        self.poles.reverse();
+        Some(())
+    }
+
     /// Build a polar NURBS from a source's pole and weight lanes.
     pub fn from_lanes<
         P: PoleValue<FinitePoint2>,
@@ -1771,9 +1784,15 @@ impl<'de> Deserialize<'de> for PolarPcurveNurbs {
 }
 
 /// Checked two-dimensional NURBS payload for pcurves and sketch curves.
+#[derive(Clone, cadmpeg_derive::StructuralOrd)]
+pub struct PcurveNurbs {
+    inner: Arc<PcurveNurbsInner>,
+}
+
+/// Checked two-dimensional NURBS payload for pcurves and sketch curves.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-pub struct PcurveNurbs {
+struct PcurveNurbsInner {
     /// Polynomial degree.
     degree: u32,
     /// Knots in parameter order, repeated by multiplicity.
@@ -1786,6 +1805,71 @@ pub struct PcurveNurbs {
     periodic: bool,
 }
 
+impl std::fmt::Debug for PcurveNurbs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PcurveNurbs")
+            .field("degree", &self.inner.degree)
+            .field("knots", &self.inner.knots)
+            .field("poles", &self.inner.poles)
+            .field("periodic", &self.inner.periodic)
+            .finish()
+    }
+}
+
+impl PartialEq for PcurveNurbs {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner) || *self.inner == *other.inner
+    }
+}
+
+impl Serialize for PcurveNurbs {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        PcurveNurbsInner::serialize(&self.inner, serializer)
+    }
+}
+
+#[cfg(feature = "schema")]
+impl JsonSchema for PcurveNurbs {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "PcurveNurbs".into()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        concat!(module_path!(), "::PcurveNurbs").into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        PcurveNurbsInner::json_schema(generator)
+    }
+}
+
+impl PcurveNurbsInner {
+    fn has_negative_zero(&self) -> bool {
+        let is_neg = super::nurbs::is_negative_zero;
+        super::nurbs::knots_have_negative_zero(&self.knots)
+            || match &self.poles {
+                PcurveNurbsPoles::Polynomial { points } => points.iter().any(|point| {
+                    let p = point.get();
+                    is_neg(p.u) || is_neg(p.v)
+                }),
+                PcurveNurbsPoles::Rational { points } => points.iter().any(|pole| {
+                    let p = pole.point.get();
+                    is_neg(p.u) || is_neg(p.v) || is_neg(pole.weight.get())
+                }),
+            }
+    }
+}
+
+impl crate::one_zero::OneZero for PcurveNurbs {
+    fn one_zero(&mut self) {
+        if self.inner.has_negative_zero() {
+            let inner = Arc::make_mut(&mut self.inner);
+            crate::one_zero::OneZero::one_zero(&mut inner.knots);
+            crate::one_zero::OneZero::one_zero(&mut inner.poles);
+        }
+    }
+}
+
 impl PcurveNurbs {
     /// Map admitted pole positions in place without allocating storage.
     ///
@@ -1796,7 +1880,7 @@ impl PcurveNurbs {
         &mut self,
         mut map: impl FnMut(FinitePoint2) -> Result<FinitePoint2, E>,
     ) -> Result<(), E> {
-        match &mut self.poles {
+        match &mut Arc::make_mut(&mut self.inner).poles {
             PcurveNurbsPoles::Polynomial { points } => {
                 for point in points {
                     *point = map(*point)?;
@@ -1838,23 +1922,29 @@ impl PcurveNurbs {
     /// Refuses a lifted pole with a non-finite coordinate.
     pub fn lift(&self, mut lift: impl FnMut(Point2) -> Point3) -> Result<NurbsCurve, NurbsError> {
         let points: Vec<Point3> = self
+            .inner
             .poles
             .points()
             .into_iter()
             .map(|point| lift(point.get()))
             .collect();
         let poles = super::nurbs::pair_curve_lanes(points, self.weights(), |_, weight| Ok(weight))?;
-        NurbsCurve::new(self.degree, self.knots.clone(), poles, self.periodic)
+        NurbsCurve::new(
+            self.inner.degree,
+            self.inner.knots.clone(),
+            poles,
+            self.inner.periodic,
+        )
     }
 
     /// Curve degree.
-    pub const fn degree(&self) -> u32 {
-        self.degree
+    pub fn degree(&self) -> u32 {
+        self.inner.degree
     }
 
     /// Full knot vector.
     pub fn knots(&self) -> &KnotVector {
-        &self.knots
+        &self.inner.knots
     }
 
     /// Build a parameter-space NURBS from a source's pole and weight lanes.
@@ -1907,21 +1997,21 @@ impl PcurveNurbs {
 
     /// Poles in parameter order, with the pcurve's rational form and admitted
     /// positions.
-    pub const fn pole_rows(&self) -> &PcurveNurbsPoles<FinitePoint2> {
-        &self.poles
+    pub fn pole_rows(&self) -> &PcurveNurbsPoles<FinitePoint2> {
+        &self.inner.poles
     }
 
     /// Control points in parameter order.
     #[must_use]
     pub fn control_points(&self) -> Vec<FinitePoint2> {
-        self.poles.points()
+        self.inner.poles.points()
     }
 
     /// Replace every admitted pole position when the supplied lane has the same cardinality.
     ///
     /// The check precedes mutation. Pole weights and knots stay in place.
     pub fn replace_admitted_control_points(&mut self, positions: &[FinitePoint2]) -> bool {
-        let count = match &self.poles {
+        let count = match &self.inner.poles {
             PcurveNurbsPoles::Polynomial { points } => points.len(),
             PcurveNurbsPoles::Rational { points } => points.len(),
         };
@@ -1929,7 +2019,7 @@ impl PcurveNurbs {
             return false;
         }
 
-        match &mut self.poles {
+        match &mut Arc::make_mut(&mut self.inner).poles {
             PcurveNurbsPoles::Polynomial { points } => {
                 for (point, position) in points.iter_mut().zip(positions) {
                     *point = *position;
@@ -1951,7 +2041,7 @@ impl PcurveNurbs {
         &mut self,
         map: impl Fn(usize, FinitePoint2) -> Result<FinitePoint2, E>,
     ) -> Result<(), E> {
-        match &self.poles {
+        match &self.inner.poles {
             PcurveNurbsPoles::Polynomial { points } => {
                 for (index, point) in points.iter().copied().enumerate() {
                     map(index, point)?;
@@ -1963,7 +2053,7 @@ impl PcurveNurbs {
                 }
             }
         }
-        match &mut self.poles {
+        match &mut Arc::make_mut(&mut self.inner).poles {
             PcurveNurbsPoles::Polynomial { points } => {
                 for (index, point) in points.iter_mut().enumerate() {
                     *point = map(index, *point)?;
@@ -1980,7 +2070,7 @@ impl PcurveNurbs {
 
     /// Rational weights in pole order.
     pub fn weights(&self) -> Option<Vec<NonZeroReal>> {
-        match &self.poles {
+        match &self.inner.poles {
             PcurveNurbsPoles::Polynomial { .. } => None,
             PcurveNurbsPoles::Rational { points } => {
                 Some(points.iter().map(|pole| pole.weight).collect())
@@ -1989,14 +2079,28 @@ impl PcurveNurbs {
     }
 
     /// Whether the parameter-space curve is periodic.
-    pub const fn periodic(&self) -> bool {
-        self.periodic
+    pub fn periodic(&self) -> bool {
+        self.inner.periodic
     }
 
     /// Reverse poles, weights, and the signed knot parameterization together.
     pub fn reverse_parameterization(&mut self) {
-        self.knots.reverse_negated();
-        self.poles.reverse();
+        let inner = Arc::make_mut(&mut self.inner);
+        inner.knots.reverse_negated();
+        inner.poles.reverse();
+    }
+
+    /// Reverse poles and reflect knots within an admitted parameter range.
+    /// The curve stays unchanged when a reflected knot is not finite.
+    pub fn reverse_parameterization_in_range(
+        &mut self,
+        start: FiniteReal,
+        end: FiniteReal,
+    ) -> Option<()> {
+        let inner = Arc::make_mut(&mut self.inner);
+        inner.knots.reverse_reflected(start, end)?;
+        inner.poles.reverse();
+        Some(())
     }
 }
 

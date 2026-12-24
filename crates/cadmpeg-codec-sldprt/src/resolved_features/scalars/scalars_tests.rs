@@ -1,10 +1,15 @@
 //! Tests for the `scalars` module.
 
 use super::super::names::object_names;
-use super::super::{COMPACT_SCALAR_HEADER, NAME_MARKER, SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER};
+use super::super::{COMPACT_SCALAR_HEADER, SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER};
 use super::named_scalars;
 use crate::records::operand_tag::NativeOperandTag;
-use crate::records::FeatureInputOperandKind;
+use crate::records::{FeatureInputLane, FeatureInputOperandKind};
+use crate::test_support::history::bare_feature;
+use crate::test_support::history::history;
+use crate::test_support::name_record;
+use crate::test_support::records::feature_lane;
+use crate::test_support::records::input_name;
 
 fn decoded_names(payload: &[u8]) -> Vec<crate::records::FeatureInputName> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -14,14 +19,18 @@ fn decoded_names(payload: &[u8]) -> Vec<crate::records::FeatureInputName> {
     object_names(&ctx, payload, "lane").expect("compute the object names")
 }
 
+/// The one scalar of the lane payload `payload`.
+#[track_caller]
+fn only_scalar(payload: &[u8]) -> crate::records::FeatureInputScalar {
+    let names = decoded_names(payload);
+    let mut scalars = named_scalars(payload, "lane", &names).unwrap();
+    assert_eq!(scalars.len(), 1, "expected one scalar");
+    scalars.remove(0)
+}
+
 #[test]
 fn named_scalar_identity_decodes_record_fields() {
-    let mut payload = Vec::new();
-    payload.extend_from_slice(NAME_MARKER);
-    payload.push(2);
-    for unit in "D1".encode_utf16() {
-        payload.extend_from_slice(&unit.to_le_bytes());
-    }
+    let mut payload = name_record("D1");
     payload.extend_from_slice(SCALAR_HEADER);
     payload.extend_from_slice(&0.025f64.to_le_bytes());
     let trailer = payload.len();
@@ -51,12 +60,7 @@ fn named_scalar_identity_decodes_record_fields() {
 
 #[test]
 fn scalar_trailer_is_relative_to_variable_length_name() {
-    let mut payload = Vec::new();
-    payload.extend_from_slice(NAME_MARKER);
-    payload.push(3);
-    for unit in "D10".encode_utf16() {
-        payload.extend_from_slice(&unit.to_le_bytes());
-    }
+    let mut payload = name_record("D10");
     payload.extend_from_slice(SCALAR_HEADER);
     payload.extend_from_slice(&0.025f64.to_le_bytes());
     let trailer = payload.len();
@@ -69,11 +73,7 @@ fn scalar_trailer_is_relative_to_variable_length_name() {
             .copy_from_slice(&index.to_le_bytes());
         payload[trailer + relative + 4..trailer + relative + 8].fill(0xff);
     }
-    let names = decoded_names(&payload);
-    let scalars = named_scalars(&payload, "lane", &names).unwrap();
-    let [scalar] = scalars.as_slice() else {
-        panic!("expected one scalar");
-    };
+    let scalar = only_scalar(&payload);
     assert_eq!(scalar.object_id, Some(42));
     assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Driving);
     assert_eq!(scalar.entity_indices(), [7, 9]);
@@ -81,12 +81,7 @@ fn scalar_trailer_is_relative_to_variable_length_name() {
 
 #[test]
 fn compact_scalar_header_ends_at_the_value() {
-    let mut payload = Vec::new();
-    payload.extend_from_slice(NAME_MARKER);
-    payload.push(2);
-    for unit in "D1".encode_utf16() {
-        payload.extend_from_slice(&unit.to_le_bytes());
-    }
+    let mut payload = name_record("D1");
     payload.extend_from_slice(COMPACT_SCALAR_HEADER);
     payload.extend_from_slice(&0.0f64.to_le_bytes());
     let trailer = payload.len();
@@ -101,11 +96,7 @@ fn compact_scalar_header_ends_at_the_value() {
     payload[trailer + 45..trailer + 47].copy_from_slice(&9u16.to_le_bytes());
     payload[trailer + 47..trailer + 51].fill(0xff);
 
-    let names = decoded_names(&payload);
-    let scalars = named_scalars(&payload, "lane", &names).unwrap();
-    let [scalar] = scalars.as_slice() else {
-        panic!("expected one scalar");
-    };
+    let scalar = only_scalar(&payload);
     assert_eq!(scalar.value.unwrap().get(), 0.0);
     assert_eq!(scalar.object_id, Some(115));
     assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Driving);
@@ -133,23 +124,14 @@ fn compact_scalar_header_ends_at_the_value() {
 fn an_unclassified_zero_cell_is_not_assumed_to_be_an_f64() {
     // The same bytes frame either a zero f64 or a zero count after a compact
     // header. Without the parameter class neither reading is established.
-    let mut payload = Vec::new();
-    payload.extend_from_slice(NAME_MARKER);
-    payload.push(2);
-    for unit in "D1".encode_utf16() {
-        payload.extend_from_slice(&unit.to_le_bytes());
-    }
+    let mut payload = name_record("D1");
     payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
     payload.extend_from_slice(&0.0f64.to_le_bytes());
     let trailer = payload.len();
     payload.resize(trailer + 24, 0);
     payload[trailer + 3..trailer + 7].copy_from_slice(&132u32.to_le_bytes());
 
-    let names = decoded_names(&payload);
-    let scalars = named_scalars(&payload, "lane", &names).unwrap();
-    let [scalar] = scalars.as_slice() else {
-        panic!("expected one scalar");
-    };
+    let scalar = only_scalar(&payload);
     assert_eq!(scalar.value, None);
     assert_eq!(scalar.object_id, Some(132));
     assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Native);
@@ -158,22 +140,13 @@ fn an_unclassified_zero_cell_is_not_assumed_to_be_an_f64() {
 
 #[test]
 fn a_count_framed_cell_does_not_state_an_f64() {
-    let mut payload = Vec::new();
-    payload.extend_from_slice(NAME_MARKER);
-    payload.push(2);
-    for unit in "D2".encode_utf16() {
-        payload.extend_from_slice(&unit.to_le_bytes());
-    }
+    let mut payload = name_record("D2");
     payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
     payload.extend_from_slice(&1_i32.to_le_bytes());
     payload.extend_from_slice(&[0, 0, 0]);
     payload.extend_from_slice(&106_u32.to_le_bytes());
     payload.resize(payload.len() + 40, 0);
-    let names = decoded_names(&payload);
-    let scalars = named_scalars(&payload, "lane", &names).unwrap();
-    let [scalar] = scalars.as_slice() else {
-        panic!("expected one scalar")
-    };
+    let scalar = only_scalar(&payload);
     assert_eq!(scalar.value, None);
     assert_eq!(scalar.object_id, Some(106));
 }
@@ -182,11 +155,7 @@ fn a_count_framed_cell_does_not_state_an_f64() {
 fn a_short_header_witness_recovers_ambiguous_reals() {
     fn real(payload: &mut Vec<u8>, name: &str, token: u16, padding: usize, value: f64, id: u32) {
         payload.extend_from_slice(&token.to_le_bytes());
-        payload.extend_from_slice(NAME_MARKER);
-        payload.push(u8::try_from(name.encode_utf16().count()).unwrap());
-        for unit in name.encode_utf16() {
-            payload.extend_from_slice(&unit.to_le_bytes());
-        }
+        payload.extend(name_record(name));
         payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
         payload.resize(payload.len() + padding, 0);
         payload.extend_from_slice(&value.to_le_bytes());
@@ -238,12 +207,7 @@ fn a_short_header_witness_recovers_ambiguous_reals() {
 /// after its header, with the scalar trailer `object_id` after the value, and
 /// the offset of that value.
 fn padded_value_only_scalar(value: f64, object_id: u32) -> (Vec<u8>, usize) {
-    let mut payload = Vec::new();
-    payload.extend_from_slice(NAME_MARKER);
-    payload.push(2);
-    for unit in "D1".encode_utf16() {
-        payload.extend_from_slice(&unit.to_le_bytes());
-    }
+    let mut payload = name_record("D1");
     payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
     payload.extend_from_slice(&[0; 4]);
     let value_offset = payload.len();
@@ -259,10 +223,7 @@ fn padded_value_only_scalar_value_follows_its_four_zero_bytes() {
     for value in [0.000_76, 2.0, 0.0127] {
         let (payload, value_offset) = padded_value_only_scalar(value, 0x465);
         let names = decoded_names(&payload);
-        let scalars = named_scalars(&payload, "lane", &names).unwrap();
-        let [scalar] = scalars.as_slice() else {
-            panic!("expected one scalar");
-        };
+        let scalar = only_scalar(&payload);
         assert_eq!(scalar.value.unwrap().get(), value);
         assert_eq!(
             scalar.offset,
@@ -286,12 +247,7 @@ fn padded_value_only_scalar_value_follows_its_four_zero_bytes() {
 
 #[test]
 fn eight_byte_padded_scalar_reads_the_value_and_its_own_identifier() {
-    let mut payload = Vec::new();
-    payload.extend_from_slice(NAME_MARKER);
-    payload.push(2);
-    for unit in "D3".encode_utf16() {
-        payload.extend_from_slice(&unit.to_le_bytes());
-    }
+    let mut payload = name_record("D3");
     payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
     payload.extend_from_slice(&[0; 8]);
     let value_offset = payload.len();
@@ -300,10 +256,7 @@ fn eight_byte_padded_scalar_reads_the_value_and_its_own_identifier() {
     payload.resize(trailer + 24, 0);
     payload[trailer + 3..trailer + 7].copy_from_slice(&48_u32.to_le_bytes());
     let names = decoded_names(&payload);
-    let scalars = named_scalars(&payload, "lane", &names).unwrap();
-    let [scalar] = scalars.as_slice() else {
-        panic!("expected one scalar");
-    };
+    let scalar = only_scalar(&payload);
     assert_eq!(scalar.value.unwrap().get(), 0.00762);
     assert_eq!(
         scalar.offset,
@@ -330,11 +283,7 @@ fn push_value_only(
     value: f64,
     opening: &[u8],
 ) -> usize {
-    payload.extend_from_slice(NAME_MARKER);
-    payload.push(u8::try_from(name.encode_utf16().count()).unwrap());
-    for unit in name.encode_utf16() {
-        payload.extend_from_slice(&unit.to_le_bytes());
-    }
+    payload.extend(name_record(name));
     payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
     payload.resize(payload.len() + padding, 0);
     let value_offset = payload.len();
@@ -434,11 +383,7 @@ fn a_padded_sketch_dimension_trailer_carries_two_operand_cells() {
     opening.extend_from_slice(&[0x81, 0x80, 0x02, 0x00, 0xff, 0xff, 0xff, 0xff]);
     let mut payload = Vec::new();
     let value_offset = push_value_only(&mut payload, "D1", 8, 0.0825, &opening);
-    let names = decoded_names(&payload);
-    let scalars = named_scalars(&payload, "lane", &names).unwrap();
-    let [scalar] = scalars.as_slice() else {
-        panic!("expected one scalar");
-    };
+    let scalar = only_scalar(&payload);
     assert_eq!(
         scalar.offset,
         cadmpeg_core::decode::u64_from_index(value_offset)
@@ -468,11 +413,7 @@ fn a_padded_value_only_scalar_whose_trailer_opens_with_a_class_reference_holds_i
     for opening in [token.as_slice(), declaration.as_slice()] {
         let (mut payload, value_offset) = padded_value_only_scalar(0.0127, 0x465);
         payload[value_offset + 8..value_offset + 8 + opening.len()].copy_from_slice(opening);
-        let names = decoded_names(&payload);
-        let scalars = named_scalars(&payload, "lane", &names).unwrap();
-        let [scalar] = scalars.as_slice() else {
-            panic!("expected one scalar");
-        };
+        let scalar = only_scalar(&payload);
         assert_eq!(scalar.value.unwrap().get(), 0.0127);
         assert_eq!(
             scalar.offset,
@@ -483,12 +424,7 @@ fn a_padded_value_only_scalar_whose_trailer_opens_with_a_class_reference_holds_i
 
 #[test]
 fn legacy_scalar_layout_carries_shifted_role_and_operand() {
-    let mut payload = Vec::new();
-    payload.extend_from_slice(NAME_MARKER);
-    payload.push(2);
-    for unit in "D1".encode_utf16() {
-        payload.extend_from_slice(&unit.to_le_bytes());
-    }
+    let mut payload = name_record("D1");
     payload.extend_from_slice(SCALAR_HEADER);
     payload.extend_from_slice(&0.004f64.to_le_bytes());
     let trailer = payload.len();
@@ -500,11 +436,7 @@ fn legacy_scalar_layout_carries_shifted_role_and_operand() {
     payload[trailer + 38..trailer + 40].copy_from_slice(&0u16.to_le_bytes());
     payload[trailer + 40..trailer + 44].fill(0xff);
 
-    let names = decoded_names(&payload);
-    let scalars = named_scalars(&payload, "lane", &names).unwrap();
-    let [scalar] = scalars.as_slice() else {
-        panic!("expected one scalar");
-    };
+    let scalar = only_scalar(&payload);
     assert_eq!(scalar.role, crate::records::FeatureInputScalarRole::Driving);
     assert_eq!(scalar.operands.len(), 1);
     assert_eq!(
@@ -520,12 +452,7 @@ fn legacy_scalar_layout_carries_shifted_role_and_operand() {
 
 #[test]
 fn shifted_value_only_scalar_carries_standard_operand_cells() {
-    let mut payload = Vec::new();
-    payload.extend_from_slice(NAME_MARKER);
-    payload.push(2);
-    for unit in "D1".encode_utf16() {
-        payload.extend_from_slice(&unit.to_le_bytes());
-    }
+    let mut payload = name_record("D1");
     payload.extend_from_slice(VALUE_ONLY_SCALAR_HEADER);
     payload.extend_from_slice(&[0; 4]);
     let value_offset = payload.len();
@@ -543,11 +470,7 @@ fn shifted_value_only_scalar_carries_standard_operand_cells() {
         payload[trailer + relative + 4..trailer + relative + 8].fill(0xff);
     }
 
-    let names = decoded_names(&payload);
-    let scalars = named_scalars(&payload, "lane", &names).unwrap();
-    let [scalar] = scalars.as_slice() else {
-        panic!("expected one scalar");
-    };
+    let scalar = only_scalar(&payload);
     assert_eq!(
         scalar.offset,
         cadmpeg_core::decode::u64_from_index(value_offset)
@@ -581,12 +504,14 @@ fn indexed_feature_names_preserve_precedence_and_ambiguity() {
 
     let mut names = (0u32..5)
         .map(|index| FeatureInputName {
-            id: format!("name#{index}"),
-            parent: "lane".into(),
             ordinal: index,
-            offset: u64::from(index),
             object_id: ObjectId::from_value(index + 1),
-            value: format!("F{index}"),
+            ..input_name(
+                &format!("name#{index}"),
+                "lane",
+                u64::from(index),
+                &format!("F{index}"),
+            )
         })
         .collect::<Vec<_>>();
     names.push(names[0].clone());
@@ -602,12 +527,10 @@ fn indexed_feature_names_preserve_precedence_and_ambiguity() {
 
 #[test]
 fn indexed_feature_objects_match_the_linear_scans() {
-    use super::{feature_object_name, FeatureObjectNames, FeatureObjectStarts};
+    use super::{feature_object_name, FeatureObjects};
     use crate::records::{
         Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
     };
-    use std::collections::BTreeMap;
-
     const PAYLOAD_LEN: usize = 2_100;
     let mut state = 0x2545_f491_u64;
     let mut next = |bound: u64| {
@@ -617,40 +540,26 @@ fn indexed_feature_objects_match_the_linear_scans() {
         u32::try_from((state >> 33) % bound).unwrap()
     };
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: vec![0; PAYLOAD_LEN].into(),
-        classes: Vec::new(),
         names: (0u32..400)
-            .map(|index| FeatureInputName {
-                id: format!("name#{index}"),
-                parent: "lane".into(),
-                ordinal: index,
-                offset: u64::from(next(2_000)),
-                object_id: if next(4) == 0 {
+            .map(|index| {
+                let offset = u64::from(next(2_000));
+                let object_id = if next(4) == 0 {
                     None
                 } else {
                     ObjectId::from_value(next(600))
-                },
-                value: format!("F{}", next(400)),
+                };
+                let value = format!("F{}", next(400));
+                FeatureInputName {
+                    ordinal: index,
+                    object_id,
+                    ..input_name(&format!("name#{index}"), "lane", offset, &value)
+                }
             })
             .collect(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane", vec![0; PAYLOAD_LEN])
     };
     let mut features = (0u32..300)
         .map(|index| Feature {
-            id: format!("feature#{index}"),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
             source_id: match next(4) {
                 0 => None,
                 1 => Some(FeatureSource::Reserved),
@@ -658,81 +567,116 @@ fn indexed_feature_objects_match_the_linear_scans() {
             },
             ordinal: index,
             name: format!("F{}", next(500)),
-            kind: "Feature".into(),
-            input_class: None,
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
+            ..bare_feature(&format!("feature#{index}"))
         })
         .collect::<Vec<_>>();
     let history = |id: &str, features| FeatureHistory {
         id: id.into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features,
+        ..history(features)
     };
     let second = features.split_off(150);
     let histories = [history("first", features), history("second", second)];
 
-    let names = FeatureObjectNames::new(&lane.names);
-    let starts = FeatureObjectStarts::new(&histories, &names);
+    let objects = FeatureObjects::new(&histories, &lane);
     let mut found = 0;
+    let mut shared = 0;
     for feature in histories.iter().flat_map(|history| &history.features) {
-        let linear = feature_object_name(feature, &lane).map(|name| name.id.as_str());
-        assert_eq!(names.of(feature).map(|name| name.id.as_str()), linear);
-        found += usize::from(linear.is_some());
-    }
-    assert!(found > 0 && found < 300);
-    let probes = (0..200).map(|_| u64::from(next(2_100))).collect::<Vec<_>>();
-    for start in lane.names.iter().map(|name| name.offset).chain(probes) {
-        let linear = histories
+        let linear = feature_object_name(feature, &lane);
+        assert_eq!(objects.names().of(feature), linear);
+        let Some(name) = linear else {
+            assert_eq!(objects.span(feature), None);
+            continue;
+        };
+        found += 1;
+        let starts = histories
             .iter()
             .flat_map(|history| &history.features)
             .filter_map(|feature| feature_object_name(feature, &lane))
-            .filter(|candidate| candidate.offset > start)
-            .map(|candidate| candidate.offset)
+            .map(|name| usize::try_from(name.offset).unwrap())
+            .collect::<Vec<_>>();
+        let start = usize::try_from(name.offset).unwrap();
+        shared += usize::from(starts.iter().filter(|other| **other == start).count() > 1);
+        let end = starts
+            .iter()
+            .copied()
+            .filter(|other| *other > start)
             .min()
-            .and_then(|offset| usize::try_from(offset).ok())
             .unwrap_or(PAYLOAD_LEN);
-        assert_eq!(starts.end(start, PAYLOAD_LEN), linear);
+        assert_eq!(objects.span(feature), Some(start..end));
+        assert_eq!(
+            objects.before(start).len(),
+            starts.iter().filter(|other| **other < start).count()
+        );
+        assert_eq!(
+            objects.after(start).len(),
+            starts.iter().filter(|other| **other > start).count()
+        );
     }
+    assert!(found > 0 && found < 300 && shared > 0);
+    let mut owned = histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter_map(|feature| Some((objects.interval(feature)?, feature.id.as_str())))
+        .filter(|((start, end), _)| *end != Some(*start))
+        .collect::<Vec<_>>();
+    owned.sort_unstable();
+    let intervals = objects
+        .intervals()
+        .map(|(start, end, feature)| ((start, end), feature.id.as_str()));
+    assert!(owned.into_iter().eq(intervals));
+}
+
+/// An object ends at the next object of the set that `ends` it, and a feature
+/// outside the set ends no object.
+#[test]
+fn an_object_ends_at_the_next_one_that_counts() {
+    use super::FeatureObjects;
+    use crate::records::FeatureHistory;
+
+    let names = [("a", 10), ("b", 20), ("c", 30)]
+        .into_iter()
+        .map(|(value, offset)| input_name(value, "lane", offset, value))
+        .collect();
+    let lane = FeatureInputLane {
+        names,
+        ..feature_lane("lane", vec![0; 40])
+    };
+    let feature = |name: &str| crate::records::Feature {
+        name: name.into(),
+        ..bare_feature(name)
+    };
+    let histories: [FeatureHistory; 1] = [history(vec![feature("a"), feature("b"), feature("c")])];
+    let [a, b, c] = histories[0].features.as_slice() else {
+        panic!("the history holds three features");
+    };
+    let all = FeatureObjects::new(&histories, &lane);
+    assert_eq!(all.span(a), Some(10..20));
+    assert_eq!(all.span_until(a, |next| next.name == "c"), Some(10..30));
+    assert_eq!(all.span_until(b, |next| next.name == "a"), Some(20..40));
+    assert_eq!(all.span(c), Some(30..40));
+    let some = FeatureObjects::among([a, c], &lane);
+    assert_eq!(some.span(a), Some(10..30));
+    assert_eq!(some.span(b), Some(20..30));
 }
 
 #[test]
 fn a_flat_sketch_repeated_with_each_state_takes_its_last_name() {
     use super::FeatureObjectNames;
     use crate::records::{Feature, FeatureInputName, FeatureSource, ObjectId};
-    use std::collections::{BTreeMap, HashSet};
+    use std::collections::HashSet;
 
     let name = |index: u32, offset: u64, source: u32, value: &str| FeatureInputName {
-        id: format!("name#{index}"),
-        parent: "lane".into(),
         ordinal: index,
-        offset,
         object_id: ObjectId::from_value(source),
-        value: value.into(),
+        ..input_name(&format!("name#{index}"), "lane", offset, value)
     };
     let feature = |id: &str, source: u32, value: &str| Feature {
-        id: id.into(),
-        parent: "history".into(),
-        xml_tag: "Sketch".into(),
-        tree_parent: None,
-        source_id: FeatureSource::try_from(source.to_string().as_str()).ok(),
-        ordinal: 0,
         name: value.into(),
+        xml_tag: "Sketch".into(),
+        source_id: FeatureSource::try_from(source.to_string().as_str()).ok(),
         kind: "Sketch".into(),
         input_class: Some("moProfileFeature_c".into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(id)
     };
     let names = [
         name(0, 100, 7, "Bend-Lines2"),

@@ -104,7 +104,7 @@ pub(crate) fn recover(
     version: Option<u32>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    use super::scalars::{FeatureObjectNames, FeatureObjectStarts};
+    use super::scalars::FeatureObjects;
     use crate::layout::mfc_new_class_header;
     use cadmpeg_core::decode::u64_from_index;
 
@@ -127,8 +127,12 @@ pub(crate) fn recover(
             continue;
         }
         for lane in lanes {
-            let names = FeatureObjectNames::new(&lane.names);
-            let Some(name) = names.of(feature).filter(|name| name.value == feature.name) else {
+            let objects = FeatureObjects::new(histories, lane);
+            let Some(name) = objects
+                .names()
+                .of(feature)
+                .filter(|name| name.value == feature.name)
+            else {
                 continue;
             };
             let direct = lane.classes.iter().any(|class| {
@@ -138,22 +142,20 @@ pub(crate) fn recover(
                         .checked_add(u64_from_index(mfc_new_class_header::LEN + class.name.len()))
                         == Some(name.offset)
             });
-            let Some(offset) = usize::try_from(name.offset).ok() else {
+            let Some(span) = objects.span(feature) else {
                 continue;
             };
             if !(direct
                 || base
-                    && super::operations::repeated_class_token(&lane.native_payload, offset)
+                    && super::operations::repeated_class_token(&lane.native_payload, span.start)
                         .is_some_and(super::is_class_token))
             {
                 continue;
             }
-            let end = FeatureObjectStarts::new(histories, &names)
-                .end(name.offset, lane.native_payload.len());
             let reading = crate::carchive::recover_base_body(
                 ctx,
-                &lane.native_payload[..end],
-                offset,
+                &lane.native_payload[..span.end],
+                span.start,
                 &feature.name,
                 version,
             )?;
@@ -174,36 +176,14 @@ pub(crate) fn recover(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::test_support::records::history_feature;
 
     use super::*;
-    use crate::records::Feature;
 
     fn history() -> Vec<FeatureHistory> {
-        vec![FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![Feature {
-                id: "base".into(),
-                parent: "history".into(),
-                xml_tag: "Feature".into(),
-                tree_parent: None,
-                source_id: None,
-                ordinal: 0,
-                name: "Base".into(),
-                kind: "Imported".into(),
-                input_class: Some("moBaseBody_c".into()),
-                suppressed: false,
-                parameters: BTreeMap::new(),
-                dimension_properties: BTreeMap::new(),
-                properties: BTreeMap::new(),
-                text: None,
-                content: Vec::new(),
-            }],
-        }]
+        vec![crate::test_support::history::history(vec![
+            history_feature("base", "Base", "Imported", Some("moBaseBody_c")),
+        ])]
     }
 
     fn body(word: &str) -> BaseBody {

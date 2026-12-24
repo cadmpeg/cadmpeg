@@ -20,13 +20,26 @@ pub(super) fn append_timeline(
     type_ordinal: usize,
     item: u64,
 ) {
+    append_timeline_of(out, records, type_ordinal, &[item]);
+}
+
+/// [`append_timeline`] with the scopes at `items` as its items.
+pub(super) fn append_timeline_of(
+    out: &mut Vec<u8>,
+    records: &mut Vec<(u64, u64)>,
+    type_ordinal: usize,
+    items: &[u64],
+) {
     let offset = u64::try_from(out.len()).expect("synthetic timeline offset");
     records.push((35, offset));
     lp_ascii(out, &(256 + type_ordinal).to_string());
     out.extend_from_slice(&35_u64.to_le_bytes());
     lp_ascii(out, "Timeline");
     out.extend_from_slice(&[0, 0]);
-    push_reference_u64(out, item);
-    out.extend_from_slice(&1_u32.to_le_bytes());
-    push_reference_u64(out, item);
+    push_reference_u64(out, items[0]);
+    let count = u32::try_from(items.len()).expect("synthetic timeline length");
+    out.extend_from_slice(&count.to_le_bytes());
+    for item in items {
+        push_reference_u64(out, *item);
+    }
 }

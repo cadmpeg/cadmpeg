@@ -245,8 +245,9 @@ pub(in crate::design) struct ParsedDesignParameter {
 #[derive(Clone, Copy, Default)]
 struct TrailerFlagNotes {
     /// Whether the expression trailer sets a flag the decoder does not
-    /// interpret: a compact opaque, third, or fourth flag, or a flag byte of a nine-byte or
-    /// ten-byte trailer that `DiscriminatedTrailer.uninterpreted` names.
+    /// interpret: a compact opaque, third, or fourth flag, or a flag byte of a
+    /// nine-byte, ten-byte or wide trailer that the `uninterpreted` field of
+    /// `DiscriminatedTrailer` or `WideTrailerFlags` names.
     uninterpreted: bool,
     /// Whether the driven flag of a nine-byte or ten-byte trailer is set.
     assumed_driven: bool,
@@ -543,23 +544,28 @@ fn trailer_flag(bytes: &[u8], at: usize) -> Option<bool> {
 struct WideTrailerFlags {
     record: crate::records::parameters::DesignParameterFlags,
     text: bool,
+    /// Whether the first or the fourth flag byte is set (f3d-open-items.md
+    /// DR-144).
+    uninterpreted: bool,
     document: bool,
 }
 
 /// Flags of the wide expression trailer that starts `bytes`.
 fn wide_expression_trailer_flags(bytes: &[u8]) -> Option<WideTrailerFlags> {
-    if bytes.get(wide_trailer::ZERO_RUN_5..wide_trailer::DRIVEN) != Some(&[0; 5][..])
+    if bytes.get(wide_trailer::ZERO_RUN_4..wide_trailer::FIRST_FLAG) != Some(&[0; 4][..])
         || bytes.get(wide_trailer::RESERVED_7) != Some(&wide_trailer::RESERVED_7_VALUE)
-        || bytes.get(wide_trailer::RESERVED_9) != Some(&wide_trailer::RESERVED_9_VALUE)
     {
         return None;
     }
+    let first = trailer_flag(bytes, wide_trailer::FIRST_FLAG)?;
+    let fourth = trailer_flag(bytes, wide_trailer::FOURTH_FLAG)?;
     Some(WideTrailerFlags {
         record: crate::records::parameters::DesignParameterFlags {
             driven: trailer_flag(bytes, wide_trailer::DRIVEN)?,
             favorite: trailer_flag(bytes, wide_trailer::FAVORITE)?,
         },
         text: trailer_flag(bytes, wide_trailer::TEXT)?,
+        uninterpreted: first || fourth,
         document: trailer_flag(bytes, wide_trailer::DOCUMENT)?,
     })
 }
@@ -635,7 +641,7 @@ fn parse_header_form(
         && family_discriminator.is_some_and(|value| matches!(value.code(), 0 | 2 | 4 | 5 | 6)))
     .then(|| wide_expression_trailer_flags(expression_trailer))
     .flatten()
-    .filter(|wide| wide.document == owner_record_index.is_none());
+    .filter(|wide| !wide.document || owner_record_index.is_none());
     let extended_kind = if wide_flags.is_some() {
         lp_utf16_bounded(payload, expression_end + wide_trailer::LEN, 1..=256)
     } else {
@@ -755,7 +761,8 @@ fn parse_header_form(
             uninterpreted: compact_flag
                 || (compact_flags.is_some()
                     && compact_owned_trailer_sets_a_later_flag(expression_trailer))
-                || flagged.is_some_and(|flagged| flagged.uninterpreted),
+                || flagged.is_some_and(|flagged| flagged.uninterpreted)
+                || wide_flags.is_some_and(|wide| wide.uninterpreted),
             assumed_driven: flagged.is_some_and(|flagged| flagged.record.driven),
         },
         compact_null_owner: false,
@@ -871,7 +878,9 @@ fn parse_comment_discriminated_parameter(
 /// 22 through 29 zero, which also read as a discriminator at offset 22.
 fn wide_discriminated_parameter(payload: &[u8]) -> bool {
     let discriminator_at = prefix::FAMILY_DISCRIMINATOR + WIDE_DISCRIMINATED_SHIFT;
-    payload.get(prefix::ZERO_RUN_10..discriminator_at) == Some(&[0; 15])
+    payload.get(prefix::ZERO_RUN_10..prefix::HEADER_FLAG) == Some(&[0; 10])
+        && payload.get(prefix::FAMILY_DISCRIMINATOR..discriminator_at)
+            == Some(&[0; WIDE_DISCRIMINATED_SHIFT])
         && View::u32_le_at(payload, discriminator_at).is_some_and(|value| {
             crate::records::parameters::DesignParameterDiscriminator::try_from(u64::from(value))
                 .is_ok()
@@ -2378,6 +2387,51 @@ pub(crate) fn bind_parameter_companion_payloads<S: std::hash::BuildHasher>(
         );
     }
     bound
+}
+
+/// The number of bound companions of each stream scope whose payload holds a
+/// parameter (f3d-open-items.md DR-4322).
+pub(crate) fn companions_past_a_parameter<S: std::hash::BuildHasher>(
+    companions: &[DesignParameterCompanion],
+    inputs: &ParameterCompanionInputs<'_, S>,
+) -> std::collections::BTreeMap<String, usize> {
+    companions_past(companions, inputs, CompanionBounds::passes_a_parameter)
+}
+
+/// The number of bound companions of each stream scope whose payload holds a
+/// Position scope without ordered references (f3d-open-items.md DR-4471).
+pub(crate) fn companions_past_a_position<S: std::hash::BuildHasher>(
+    companions: &[DesignParameterCompanion],
+    inputs: &ParameterCompanionInputs<'_, S>,
+) -> std::collections::BTreeMap<String, usize> {
+    companions_past(companions, inputs, CompanionBounds::passes_a_position)
+}
+
+fn companions_past<'a, S: std::hash::BuildHasher>(
+    companions: &[DesignParameterCompanion],
+    inputs: &ParameterCompanionInputs<'a, S>,
+    passes: impl Fn(&CompanionBounds<'a>, &str, std::ops::Range<u64>) -> bool,
+) -> std::collections::BTreeMap<String, usize> {
+    let bounds = CompanionBounds::new(
+        inputs.parameters,
+        inputs.owners,
+        inputs.scopes,
+        inputs.headers,
+    );
+    let mut counts = std::collections::BTreeMap::new();
+    for companion in companions {
+        let payload = companion.payload().and_then(|payload| {
+            let start = payload.byte_offset();
+            Some(start..start.checked_add(payload.byte_length())?)
+        });
+        let (Some(stream), Some(payload)) = (native_stream(companion.id()), payload) else {
+            continue;
+        };
+        if passes(&bounds, stream, payload) {
+            *counts.entry(stream.to_owned()).or_insert(0) += 1;
+        }
+    }
+    counts
 }
 
 /// The entity headers, scope preambles and construction recipes that cut and

@@ -22,19 +22,13 @@ use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
 
+/// The signed little-endian integer of `width` bytes at `offset`.
+#[must_use]
 pub(crate) fn int_le_at(bytes: &[u8], offset: usize, width: RefWidth) -> Option<i64> {
     match width {
         RefWidth::Four => Some(i64::from(View::i32_le_at(bytes, offset)?)),
         RefWidth::Eight => View::i64_le_at(bytes, offset),
     }
-}
-
-pub(crate) fn vec3_le_at(bytes: &[u8], offset: usize) -> Option<[f64; 3]> {
-    Some([
-        View::f64_le_at(bytes, offset)?,
-        View::f64_le_at(bytes, offset.checked_add(8)?)?,
-        View::f64_le_at(bytes, offset.checked_add(16)?)?,
-    ])
 }
 
 /// Whether an exact short identifier token begins at `at`.
@@ -529,16 +523,7 @@ impl TokenSlice {
         if tokens.is_empty() {
             return Self::empty();
         }
-        let Ok(len) = u32::try_from(tokens.len()) else {
-            return Self::empty();
-        };
-        let flags = Self::compute_flags(&tokens);
-        Self {
-            slab: Arc::from(tokens),
-            start: 0,
-            len,
-            flags,
-        }
+        Self::from(Arc::<[Token]>::from(tokens))
     }
 
     /// Return the underlying slice of tokens.
@@ -664,16 +649,7 @@ impl From<&[Token]> for TokenSlice {
         if tokens.is_empty() {
             return Self::empty();
         }
-        let Ok(len) = u32::try_from(tokens.len()) else {
-            return Self::empty();
-        };
-        let flags = Self::compute_flags(tokens);
-        Self {
-            slab: Arc::from(tokens),
-            start: 0,
-            len,
-            flags,
-        }
+        Self::from(Arc::<[Token]>::from(tokens))
     }
 }
 
@@ -740,6 +716,16 @@ impl Record {
             i += 1;
         }
         &self.name
+    }
+
+    /// Whether the record is an attribute: the last name component, the base
+    /// class, is `attrib`.
+    #[inline]
+    #[must_use]
+    pub fn is_attribute(&self) -> bool {
+        self.name
+            .strip_suffix("attrib")
+            .is_some_and(|derived| derived.is_empty() || derived.ends_with('-'))
     }
 
     /// Returns the `i`th payload value token. Payload identifiers leave field
@@ -1194,11 +1180,15 @@ fn lex_fast<const WIDE: bool>(
         0x10 => (Lexed::Value(Token::SubtypeClose), p),
         0x11 => (Lexed::Terminator, p),
         0x13 => (
-            Lexed::Value(Token::Position(vec3_le_at(bytes, p).ok_or_else(truncated)?)),
+            Lexed::Value(Token::Position(
+                View::f64s_le_at(bytes, p).ok_or_else(truncated)?,
+            )),
             p + 24,
         ),
         0x14 => (
-            Lexed::Value(Token::Vector3(vec3_le_at(bytes, p).ok_or_else(truncated)?)),
+            Lexed::Value(Token::Vector3(
+                View::f64s_le_at(bytes, p).ok_or_else(truncated)?,
+            )),
             p + 24,
         ),
         0x15 => {
@@ -1270,9 +1260,9 @@ impl ExtendedBaseRemoval {
 /// the shared decoders read: entity id, then pattern reference. Returns what
 /// it removed, for the caller to report.
 ///
-/// A record qualifies when it is not an attribute record (its name does not end
-/// in `attrib`; attribute records keep their stored form) and its third value
-/// is an integer followed by a reference. That integer is removed. A `body`
+/// A record qualifies when it is not an attribute record (attribute records
+/// keep their stored form) and its third value is an integer followed by a
+/// reference. That integer is removed. A `body`
 /// record then also stores one integer before its first-lump reference, which
 /// is removed too.
 pub fn normalize_extended_base(
@@ -1286,7 +1276,7 @@ pub fn normalize_extended_base(
         return removed;
     }
     for record in records {
-        if record.name.ends_with("attrib") {
+        if record.is_attribute() {
             continue;
         }
         let value_positions: Vec<usize> = record
@@ -1729,6 +1719,7 @@ mod tests {
     };
     use crate::kernel_header::RefWidth;
     use crate::stream_error::{StreamError, StreamFailure};
+    use crate::test_support::sab::record;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 
     #[test]
@@ -1847,23 +1838,7 @@ mod tests {
         } else {
             frame_stream(&ctx, bytes, start, limit, width, None)
         };
-        match outcome {
-            Ok(records) => Ok(records),
-            Err(
-                StreamFailure::Parse(error)
-                | StreamFailure::Malformed(error)
-                | StreamFailure::NotImplemented(error),
-            ) => Err(error),
-            Err(StreamFailure::Operation(error)) => {
-                panic!("test context operation failed: {error}")
-            }
-            Err(StreamFailure::Resource(error)) => {
-                panic!(
-                    "test stream exhausted a resource: {}",
-                    StreamFailure::Resource(error)
-                )
-            }
-        }
+        crate::test_support::stream_outcome(outcome)
     }
 
     fn frame(
@@ -1981,22 +1956,26 @@ mod tests {
         assert_eq!(records[0].len, bytes.len());
     }
 
-    #[test]
-    fn history_marker_dispatches_its_embedded_edge_record() {
+    /// A `kernel` history section marker followed by the record `name` with
+    /// `references`, and the offset of that record.
+    fn marked_history_record(kernel: &str, name: &str, references: &[i64]) -> (Vec<u8>, usize) {
         let mut bytes = Vec::new();
-        for part in ["End", "of", "ASM", "History"] {
-            bytes.extend_from_slice(&[0x0e, u8::try_from(part.len()).unwrap()]);
-            bytes.extend_from_slice(part.as_bytes());
+        for part in ["End", "of", kernel, "History"] {
+            push_name(&mut bytes, 0x0e, part);
         }
-        bytes.extend_from_slice(&[0x0d, 7]);
-        bytes.extend_from_slice(b"Section");
-        bytes.extend_from_slice(&[0x0d, 4]);
-        bytes.extend_from_slice(b"edge");
-        for reference in [4i64, -1, 5, 6, 7, 8] {
-            bytes.push(0x0c);
-            bytes.extend_from_slice(&reference.to_le_bytes());
+        push_name(&mut bytes, 0x0d, "Section");
+        let offset = bytes.len();
+        push_name(&mut bytes, 0x0d, name);
+        for reference in references {
+            push_ints(&mut bytes, RefWidth::Eight, &[(0x0c, *reference)]);
         }
         bytes.push(0x11);
+        (bytes, offset)
+    }
+
+    #[test]
+    fn history_marker_dispatches_its_embedded_edge_record() {
+        let (bytes, _) = marked_history_record("ASM", "edge", &[4, -1, 5, 6, 7, 8]);
 
         let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).expect("wrapped edge");
         assert_eq!(records.len(), 1);
@@ -2018,21 +1997,7 @@ mod tests {
 
     #[test]
     fn acis_history_marker_dispatches_its_embedded_edge_record() {
-        let mut bytes = Vec::new();
-        for part in ["End", "of", "ACIS", "History"] {
-            bytes.extend_from_slice(&[0x0e, u8::try_from(part.len()).unwrap()]);
-            bytes.extend_from_slice(part.as_bytes());
-        }
-        bytes.extend_from_slice(&[0x0d, 7]);
-        bytes.extend_from_slice(b"Section");
-        let edge_offset = bytes.len();
-        bytes.extend_from_slice(&[0x0d, 4]);
-        bytes.extend_from_slice(b"edge");
-        for reference in [4i64, -1, 5, 6, 7, 8] {
-            bytes.push(0x0c);
-            bytes.extend_from_slice(&reference.to_le_bytes());
-        }
-        bytes.push(0x11);
+        let (mut bytes, edge_offset) = marked_history_record("ACIS", "edge", &[4, -1, 5, 6, 7, 8]);
 
         let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).expect("wrapped edge");
         assert_eq!(records.len(), 1);
@@ -2047,21 +2012,7 @@ mod tests {
 
     #[test]
     fn history_marker_dispatches_its_embedded_body_record() {
-        let mut bytes = Vec::new();
-        for part in ["End", "of", "ASM", "History"] {
-            bytes.extend_from_slice(&[0x0e, u8::try_from(part.len()).unwrap()]);
-            bytes.extend_from_slice(part.as_bytes());
-        }
-        bytes.extend_from_slice(&[0x0d, 7]);
-        bytes.extend_from_slice(b"Section");
-        let body_offset = bytes.len();
-        bytes.extend_from_slice(&[0x0d, 4]);
-        bytes.extend_from_slice(b"body");
-        for reference in [1263i64, -1, 3, -1, 4] {
-            bytes.push(0x0c);
-            bytes.extend_from_slice(&reference.to_le_bytes());
-        }
-        bytes.push(0x11);
+        let (mut bytes, body_offset) = marked_history_record("ASM", "body", &[1263, -1, 3, -1, 4]);
         let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].name, "body");
@@ -2075,21 +2026,8 @@ mod tests {
 
     #[test]
     fn history_marker_dispatches_its_embedded_face_record() {
-        let mut bytes = Vec::new();
-        for part in ["End", "of", "ASM", "History"] {
-            bytes.extend_from_slice(&[0x0e, u8::try_from(part.len()).unwrap()]);
-            bytes.extend_from_slice(part.as_bytes());
-        }
-        bytes.extend_from_slice(&[0x0d, 7]);
-        bytes.extend_from_slice(b"Section");
-        let face_offset = bytes.len();
-        bytes.extend_from_slice(&[0x0d, 4]);
-        bytes.extend_from_slice(b"face");
-        for reference in [4i64, -1, 5, 6, 7, -1, 8] {
-            bytes.push(0x0c);
-            bytes.extend_from_slice(&reference.to_le_bytes());
-        }
-        bytes.push(0x11);
+        let (mut bytes, face_offset) =
+            marked_history_record("ASM", "face", &[4, -1, 5, 6, 7, -1, 8]);
         let records = frame_history(&bytes, 0, bytes.len(), RefWidth::Eight).unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].name, "face");
@@ -2364,237 +2302,186 @@ mod tests {
         }
     }
 
-    fn generated_pcurve_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0d, 6];
-        bytes.extend_from_slice(b"pcurve");
-        for (tag, value) in [(0x0c, -1i64), (0x04, -1), (0x0c, -1), (0x04, 0)] {
+    /// Appends each integer field as its tag and its value in the record width.
+    fn push_ints(bytes: &mut Vec<u8>, ref_width: RefWidth, fields: &[(u8, i64)]) {
+        for &(tag, value) in fields {
             bytes.push(tag);
             bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
         }
-        bytes.extend_from_slice(&[0x0b, 0x0f, 0x0d, 11]);
-        bytes.extend_from_slice(b"exp_par_cur");
-        bytes.extend_from_slice(&[0x02, 0x7f, 0x10, 0x11]);
-        bytes
     }
 
-    fn generated_ref_pcurve_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0d, 6];
-        bytes.extend_from_slice(b"pcurve");
-        for (tag, value) in [(0x0c, -1i64), (0x04, -1), (0x0c, -1), (0x04, 2), (0x0c, 20)] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
-        for value in [-2.0f64, 4.0] {
+    fn push_doubles(bytes: &mut Vec<u8>, values: &[f64]) {
+        for value in values {
             bytes.push(0x06);
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        bytes.push(0x11);
-        bytes
     }
 
-    fn generated_cone_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0e, 4];
-        bytes.extend_from_slice(b"cone");
-        bytes.extend_from_slice(&[0x0d, 7]);
-        bytes.extend_from_slice(b"surface");
-        for (tag, value) in [(0x0c, -1i64), (0x04, -1), (0x0c, -1)] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
-        for (tag, values) in [
-            (0x13, [1.0f64, 2.0, 3.0]),
-            (0x14, [0.0, 0.0, 1.0]),
-            (0x14, [4.0, 0.0, 0.0]),
-        ] {
+    /// Appends each position or vector as its tag and three values.
+    fn push_triples(bytes: &mut Vec<u8>, fields: &[(u8, [f64; 3])]) {
+        for &(tag, values) in fields {
             bytes.push(tag);
             for value in values {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
         }
-        bytes.push(0x06);
-        bytes.extend_from_slice(&0.5f64.to_le_bytes());
+    }
+
+    /// Appends one name part with its tag and length.
+    fn push_name(bytes: &mut Vec<u8>, tag: u8, name: &str) {
+        bytes.extend_from_slice(&[tag, u8::try_from(name.len()).expect("short name")]);
+        bytes.extend_from_slice(name.as_bytes());
+    }
+
+    /// The names and the attribute, ID, and owner fields of a `kind-base` record.
+    fn geometry_head(kind: &str, base: &str, ref_width: RefWidth) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        push_name(&mut bytes, 0x0e, kind);
+        push_name(&mut bytes, 0x0d, base);
+        push_ints(&mut bytes, ref_width, &[(0x0c, -1), (0x04, -1), (0x0c, -1)]);
+        bytes
+    }
+
+    /// The name and the integer fields of a record with a one-part name.
+    fn record_head(name: &str, ref_width: RefWidth, fields: &[(u8, i64)]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        push_name(&mut bytes, 0x0d, name);
+        push_ints(&mut bytes, ref_width, fields);
+        bytes
+    }
+
+    fn generated_pcurve_record(ref_width: RefWidth) -> Vec<u8> {
+        let mut bytes = record_head(
+            "pcurve",
+            ref_width,
+            &[(0x0c, -1), (0x04, -1), (0x0c, -1), (0x04, 0)],
+        );
+        bytes.extend_from_slice(&[0x0b, 0x0f]);
+        push_name(&mut bytes, 0x0d, "exp_par_cur");
+        bytes.extend_from_slice(&[0x02, 0x7f, 0x10, 0x11]);
+        bytes
+    }
+
+    fn generated_ref_pcurve_record(ref_width: RefWidth) -> Vec<u8> {
+        let mut bytes = record_head(
+            "pcurve",
+            ref_width,
+            &[(0x0c, -1), (0x04, -1), (0x0c, -1), (0x04, 2), (0x0c, 20)],
+        );
+        push_doubles(&mut bytes, &[-2.0, 4.0]);
+        bytes.push(0x11);
+        bytes
+    }
+
+    fn generated_cone_record(ref_width: RefWidth) -> Vec<u8> {
+        let mut bytes = geometry_head("cone", "surface", ref_width);
+        push_triples(
+            &mut bytes,
+            &[
+                (0x13, [1.0, 2.0, 3.0]),
+                (0x14, [0.0, 0.0, 1.0]),
+                (0x14, [4.0, 0.0, 0.0]),
+            ],
+        );
+        push_doubles(&mut bytes, &[0.5]);
         bytes.extend_from_slice(&[0x0b, 0x0b]);
-        for value in [-0.25f64, 0.75, 4.0] {
-            bytes.push(0x06);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
+        push_doubles(&mut bytes, &[-0.25, 0.75, 4.0]);
         bytes.extend_from_slice(&[0x0b; 5]);
         bytes.push(0x11);
         bytes
     }
 
     fn generated_sphere_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0e, 6];
-        bytes.extend_from_slice(b"sphere");
-        bytes.extend_from_slice(&[0x0d, 7]);
-        bytes.extend_from_slice(b"surface");
-        for (tag, value) in [(0x0c, -1i64), (0x04, -1), (0x0c, -1)] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
-        bytes.push(0x13);
-        for value in [1.0f64, 2.0, 3.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.push(0x06);
-        bytes.extend_from_slice(&(-2.5f64).to_le_bytes());
-        for values in [[1.0f64, 0.0, 0.0], [0.0, 0.0, 1.0]] {
-            bytes.push(0x14);
-            for value in values {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
+        let mut bytes = geometry_head("sphere", "surface", ref_width);
+        push_triples(&mut bytes, &[(0x13, [1.0, 2.0, 3.0])]);
+        push_doubles(&mut bytes, &[-2.5]);
+        push_triples(
+            &mut bytes,
+            &[(0x14, [1.0, 0.0, 0.0]), (0x14, [0.0, 0.0, 1.0])],
+        );
         bytes.extend_from_slice(&[0x0b; 5]);
         bytes.push(0x11);
         bytes
     }
 
     fn generated_torus_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0e, 5];
-        bytes.extend_from_slice(b"torus");
-        bytes.extend_from_slice(&[0x0d, 7]);
-        bytes.extend_from_slice(b"surface");
-        for (tag, value) in [(0x0c, -1i64), (0x04, -1), (0x0c, -1)] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
-        for (tag, values) in [(0x13, [1.0f64, 2.0, 3.0]), (0x14, [0.0, 0.0, 1.0])] {
-            bytes.push(tag);
-            for value in values {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        for value in [4.0f64, -5.0] {
-            bytes.push(0x06);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.push(0x14);
-        for value in [1.0f64, 0.0, 0.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
+        let mut bytes = geometry_head("torus", "surface", ref_width);
+        push_triples(
+            &mut bytes,
+            &[(0x13, [1.0, 2.0, 3.0]), (0x14, [0.0, 0.0, 1.0])],
+        );
+        push_doubles(&mut bytes, &[4.0, -5.0]);
+        push_triples(&mut bytes, &[(0x14, [1.0, 0.0, 0.0])]);
         bytes.extend_from_slice(&[0x0b; 5]);
         bytes.push(0x11);
         bytes
     }
 
     fn generated_plane_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0e, 5];
-        bytes.extend_from_slice(b"plane");
-        bytes.extend_from_slice(&[0x0d, 7]);
-        bytes.extend_from_slice(b"surface");
-        for (tag, value) in [(0x0c, -1i64), (0x04, -1), (0x0c, -1)] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
-        for (tag, values) in [
-            (0x13, [1.0f64, 2.0, 3.0]),
-            (0x14, [0.0, 0.0, 1.0]),
-            (0x14, [1.0, 0.0, 0.0]),
-        ] {
-            bytes.push(tag);
-            for value in values {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
+        let mut bytes = geometry_head("plane", "surface", ref_width);
+        push_triples(
+            &mut bytes,
+            &[
+                (0x13, [1.0, 2.0, 3.0]),
+                (0x14, [0.0, 0.0, 1.0]),
+                (0x14, [1.0, 0.0, 0.0]),
+            ],
+        );
         bytes.extend_from_slice(&[0x0b, 0x11]);
         bytes
     }
 
     fn generated_ellipse_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0e, 7];
-        bytes.extend_from_slice(b"ellipse");
-        bytes.extend_from_slice(&[0x0d, 5]);
-        bytes.extend_from_slice(b"curve");
-        for (tag, value) in [(0x0c, -1i64), (0x04, -1), (0x0c, -1)] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
-        for (tag, values) in [
-            (0x13, [1.0f64, 2.0, 3.0]),
-            (0x14, [0.0, 0.0, 1.0]),
-            (0x14, [4.0, 0.0, 0.0]),
-        ] {
-            bytes.push(tag);
-            for value in values {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        bytes.push(0x06);
-        bytes.extend_from_slice(&(-0.5f64).to_le_bytes());
+        let mut bytes = geometry_head("ellipse", "curve", ref_width);
+        push_triples(
+            &mut bytes,
+            &[
+                (0x13, [1.0, 2.0, 3.0]),
+                (0x14, [0.0, 0.0, 1.0]),
+                (0x14, [4.0, 0.0, 0.0]),
+            ],
+        );
+        push_doubles(&mut bytes, &[-0.5]);
         bytes.push(0x11);
         bytes
     }
 
     fn generated_straight_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0e, 8];
-        bytes.extend_from_slice(b"straight");
-        bytes.extend_from_slice(&[0x0d, 5]);
-        bytes.extend_from_slice(b"curve");
-        for (tag, value) in [(0x0c, -1i64), (0x04, -1), (0x0c, -1)] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
-        for (tag, values) in [(0x13, [1.0f64, 2.0, 3.0]), (0x14, [4.0, 5.0, 6.0])] {
-            bytes.push(tag);
-            for value in values {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
+        let mut bytes = geometry_head("straight", "curve", ref_width);
+        push_triples(
+            &mut bytes,
+            &[(0x13, [1.0, 2.0, 3.0]), (0x14, [4.0, 5.0, 6.0])],
+        );
         bytes.push(0x11);
         bytes
     }
 
     fn generated_degenerate_curve_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0e, 16];
-        bytes.extend_from_slice(b"degenerate_curve");
-        bytes.extend_from_slice(&[0x0d, 5]);
-        bytes.extend_from_slice(b"curve");
-        for (tag, value) in [(0x0c, -1i64), (0x04, -1), (0x0c, -1)] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
-        bytes.push(0x13);
-        for value in [1.0f64, 2.0, 3.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
+        let mut bytes = geometry_head("degenerate_curve", "curve", ref_width);
+        push_triples(&mut bytes, &[(0x13, [1.0, 2.0, 3.0])]);
         bytes.extend_from_slice(&[0x0b, 0x0b, 0x11]);
         bytes
     }
 
     fn generated_point_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0d, 5];
-        bytes.extend_from_slice(b"point");
-        for (tag, value) in [(0x0c, -1i64), (0x04, -1), (0x0c, -1)] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
-        bytes.push(0x13);
-        for value in [1.0f64, 2.0, 3.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
+        let mut bytes = record_head("point", ref_width, &[(0x0c, -1), (0x04, -1), (0x0c, -1)]);
+        push_triples(&mut bytes, &[(0x13, [1.0, 2.0, 3.0])]);
         bytes.push(0x11);
         bytes
     }
 
     fn generated_edge_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0d, 4];
-        bytes.extend_from_slice(b"edge");
-        for (tag, value) in [(0x0c, -1i64), (0x04, -1), (0x0c, -1), (0x0c, 10)] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
-        bytes.push(0x06);
-        bytes.extend_from_slice(&(-2.0f64).to_le_bytes());
-        bytes.push(0x0c);
-        bytes.extend_from_slice(&11i64.to_le_bytes()[..ref_width.bytes()]);
-        bytes.push(0x06);
-        bytes.extend_from_slice(&3.0f64.to_le_bytes());
-        for value in [-1i64, 12] {
-            bytes.push(0x0c);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
-        bytes.extend_from_slice(&[0x0b, 0x07, 7]);
-        bytes.extend_from_slice(b"unknown");
+        let mut bytes = record_head(
+            "edge",
+            ref_width,
+            &[(0x0c, -1), (0x04, -1), (0x0c, -1), (0x0c, 10)],
+        );
+        push_doubles(&mut bytes, &[-2.0]);
+        push_ints(&mut bytes, ref_width, &[(0x0c, 11)]);
+        push_doubles(&mut bytes, &[3.0]);
+        push_ints(&mut bytes, ref_width, &[(0x0c, -1), (0x0c, 12)]);
+        bytes.push(0x0b);
+        push_name(&mut bytes, 0x07, "unknown");
         bytes.push(0x11);
         bytes
     }
@@ -2603,181 +2490,145 @@ mod tests {
         let mut bytes = generated_edge_record(ref_width);
         bytes.splice(1..6, [5, b't', b'e', b'd', b'g', b'e']);
         bytes.pop();
-        bytes.push(0x06);
-        bytes.extend_from_slice(&0.0035f64.to_le_bytes());
-        for value in [22800i64, 0] {
-            bytes.push(0x04);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
+        push_doubles(&mut bytes, &[0.0035]);
+        push_ints(&mut bytes, ref_width, &[(0x04, 22800), (0x04, 0)]);
         bytes.push(0x11);
         bytes
     }
 
     fn generated_tcoedge_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0d, 7];
-        bytes.extend_from_slice(b"tcoedge");
-        for (tag, value) in [
-            (0x0c, -1i64),
-            (0x04, -1),
-            (0x0c, -1),
-            (0x0c, 1),
-            (0x0c, 2),
-            (0x0c, 3),
-            (0x0c, 4),
-        ] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
+        let mut bytes = record_head(
+            "tcoedge",
+            ref_width,
+            &[
+                (0x0c, -1),
+                (0x04, -1),
+                (0x0c, -1),
+                (0x0c, 1),
+                (0x0c, 2),
+                (0x0c, 3),
+                (0x0c, 4),
+            ],
+        );
         bytes.push(0x0b);
-        for (tag, value) in [(0x0c, 5i64), (0x04, 0), (0x0c, 6)] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
-        for value in [-2.0f64, 3.0] {
-            bytes.push(0x06);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        for value in [-1i64, 0, 0] {
-            bytes.push(if value == -1 { 0x0c } else { 0x04 });
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
+        push_ints(&mut bytes, ref_width, &[(0x0c, 5), (0x04, 0), (0x0c, 6)]);
+        push_doubles(&mut bytes, &[-2.0, 3.0]);
+        push_ints(&mut bytes, ref_width, &[(0x0c, -1), (0x04, 0), (0x04, 0)]);
         bytes.push(0x11);
         bytes
     }
 
     fn generated_face_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0d, 4];
-        bytes.extend_from_slice(b"face");
-        for (tag, value) in [
-            (0x0c, -1i64),
-            (0x04, -1),
-            (0x0c, -1),
-            (0x0c, -1),
-            (0x0c, 1),
-            (0x0c, 2),
-            (0x04, 0),
-            (0x0c, 3),
-        ] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
+        let mut bytes = record_head(
+            "face",
+            ref_width,
+            &[
+                (0x0c, -1),
+                (0x04, -1),
+                (0x0c, -1),
+                (0x0c, -1),
+                (0x0c, 1),
+                (0x0c, 2),
+                (0x04, 0),
+                (0x0c, 3),
+            ],
+        );
         bytes.extend_from_slice(&[0x0b, 0x0a, 0x0b, 0x11]);
         bytes
     }
 
     fn generated_tvertex_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0d, 7];
-        bytes.extend_from_slice(b"tvertex");
-        for (tag, value) in [
-            (0x0c, -1i64),
-            (0x04, -1),
-            (0x0c, -1),
-            (0x0c, 10),
-            (0x04, 1),
-            (0x0c, 11),
-        ] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
+        let mut bytes = record_head(
+            "tvertex",
+            ref_width,
+            &[
+                (0x0c, -1),
+                (0x04, -1),
+                (0x0c, -1),
+                (0x0c, 10),
+                (0x04, 1),
+                (0x0c, 11),
+            ],
+        );
         // The fixture writes two `-1` sentinels, the evaluated tolerance, and
         // integer 0.
-        for value in [-1.0f64, -1.0, 0.001] {
-            bytes.push(0x06);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.push(0x04);
-        bytes.extend_from_slice(&0i64.to_le_bytes()[..ref_width.bytes()]);
+        push_doubles(&mut bytes, &[-1.0, -1.0, 0.001]);
+        push_ints(&mut bytes, ref_width, &[(0x04, 0)]);
         bytes.push(0x11);
         bytes
     }
 
     fn generated_body_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0d, 4];
-        bytes.extend_from_slice(b"body");
-        for (tag, value) in [
-            (0x0c, -1i64),
-            (0x04, 42),
-            (0x0c, -1),
-            (0x0c, 1),
-            (0x0c, -1),
-            (0x0c, -1),
-        ] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
+        let mut bytes = record_head(
+            "body",
+            ref_width,
+            &[
+                (0x0c, -1),
+                (0x04, 42),
+                (0x0c, -1),
+                (0x0c, 1),
+                (0x0c, -1),
+                (0x0c, -1),
+            ],
+        );
         bytes.push(0x11);
         bytes
     }
 
     fn generated_transform_record() -> Vec<u8> {
-        let mut bytes = vec![0x0d, 9];
-        bytes.extend_from_slice(b"transform");
-        for vector in [
-            [1.0f64, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [2.0, 3.0, 4.0],
-        ] {
-            bytes.push(0x14);
-            for value in vector {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        bytes.push(0x06);
-        bytes.extend_from_slice(&1.0f64.to_le_bytes());
+        let mut bytes = Vec::new();
+        push_name(&mut bytes, 0x0d, "transform");
+        push_triples(
+            &mut bytes,
+            &[
+                (0x14, [1.0, 0.0, 0.0]),
+                (0x14, [0.0, 1.0, 0.0]),
+                (0x14, [0.0, 0.0, 1.0]),
+                (0x14, [2.0, 3.0, 4.0]),
+            ],
+        );
+        push_doubles(&mut bytes, &[1.0]);
         bytes.extend_from_slice(&[0x0b, 0x0a, 0x0b, 0x11]);
         bytes
     }
 
     fn generated_wire_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0d, 4];
-        bytes.extend_from_slice(b"wire");
-        for (tag, value) in [
-            (0x0c, -1i64),
-            (0x04, -1),
-            (0x0c, -1),
-            (0x0c, -1),
-            (0x0c, 1),
-            (0x0c, 2),
-            (0x0c, -1),
-        ] {
-            bytes.push(tag);
-            bytes.extend_from_slice(&value.to_le_bytes()[..ref_width.bytes()]);
-        }
+        let mut bytes = record_head(
+            "wire",
+            ref_width,
+            &[
+                (0x0c, -1),
+                (0x04, -1),
+                (0x0c, -1),
+                (0x0c, -1),
+                (0x0c, 1),
+                (0x0c, 2),
+                (0x0c, -1),
+            ],
+        );
         bytes.extend_from_slice(&[0x0b, 0x11]);
         bytes
     }
 
     fn generated_rgb_attribute_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0e, 9];
-        bytes.extend_from_slice(b"rgb_color");
-        bytes.extend_from_slice(&[0x0e, 2]);
-        bytes.extend_from_slice(b"st");
-        bytes.extend_from_slice(&[0x0d, 6]);
-        bytes.extend_from_slice(b"attrib");
-        bytes.push(0x0c);
-        bytes.extend_from_slice(&(-1i64).to_le_bytes()[..ref_width.bytes()]);
-        for value in [0.1f64, 0.2, 0.3] {
-            bytes.push(0x06);
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
+        let mut bytes = Vec::new();
+        push_name(&mut bytes, 0x0e, "rgb_color");
+        push_name(&mut bytes, 0x0e, "st");
+        push_name(&mut bytes, 0x0d, "attrib");
+        push_ints(&mut bytes, ref_width, &[(0x0c, -1)]);
+        push_doubles(&mut bytes, &[0.1, 0.2, 0.3]);
         bytes.push(0x11);
         bytes
     }
 
     fn generated_timestamp_attribute_record(ref_width: RefWidth) -> Vec<u8> {
-        let mut bytes = vec![0x0e, 13];
-        bytes.extend_from_slice(b"ATTRIB_CUSTOM");
-        bytes.extend_from_slice(&[0x0d, 6]);
-        bytes.extend_from_slice(b"attrib");
-        bytes.push(0x0c);
-        bytes.extend_from_slice(&(-1i64).to_le_bytes()[..ref_width.bytes()]);
-        bytes.extend_from_slice(&[0x07, 20]);
-        bytes.extend_from_slice(b"Timestamp_attrib_def");
-        bytes.push(0x04);
-        bytes.extend_from_slice(&1i64.to_le_bytes()[..ref_width.bytes()]);
-        bytes.push(0x06);
-        bytes.extend_from_slice(&1_579_392_000_000_007.0f64.to_le_bytes());
+        let mut bytes = Vec::new();
+        push_name(&mut bytes, 0x0e, "ATTRIB_CUSTOM");
+        push_name(&mut bytes, 0x0d, "attrib");
+        push_ints(&mut bytes, ref_width, &[(0x0c, -1)]);
+        push_name(&mut bytes, 0x07, "Timestamp_attrib_def");
+        push_ints(&mut bytes, ref_width, &[(0x04, 1)]);
+        push_doubles(&mut bytes, &[1_579_392_000_000_007.0]);
         bytes.push(0x11);
         bytes
     }
@@ -2826,121 +2677,94 @@ mod tests {
         }
     }
 
+    /// Asserts the payload field tags of the record that `generate` writes, at both widths.
+    fn assert_payload_tags(generate: fn(RefWidth) -> Vec<u8>, name: &str, fields: &[(usize, u8)]) {
+        for ref_width in [RefWidth::Four, RefWidth::Eight] {
+            let bytes = generate(ref_width);
+            let records = frame(&bytes, 0, bytes.len(), ref_width)
+                .unwrap_or_else(|error| panic!("generated {name}: {error:?}"));
+            for &(index, tag) in fields {
+                let (offset, _) = payload_token(&bytes, &records[0], ref_width, index)
+                    .unwrap_or_else(|| panic!("{name} field {index} offset"));
+                assert_eq!(bytes[offset], tag, "{name} field {index}");
+            }
+        }
+    }
+
     #[test]
     fn generated_cone_geometry_has_fixed_payload_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_cone_record(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated cone");
-            let record = &records[0];
-            for (index, tag) in [
-                (3usize, 0x13),
+        assert_payload_tags(
+            generated_cone_record,
+            "cone",
+            &[
+                (3, 0x13),
                 (4, 0x14),
                 (5, 0x14),
                 (6, 0x06),
                 (9, 0x06),
                 (10, 0x06),
                 (11, 0x06),
-            ] {
-                let (offset, _) =
-                    payload_token(&bytes, record, ref_width, index).expect("cone field offset");
-                assert_eq!(bytes[offset], tag);
-            }
-        }
+            ],
+        );
     }
 
     #[test]
     fn generated_sphere_geometry_has_fixed_payload_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_sphere_record(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated sphere");
-            let record = &records[0];
-            for (index, tag) in [(3usize, 0x13), (4, 0x06), (5, 0x14), (6, 0x14)] {
-                let (offset, _) =
-                    payload_token(&bytes, record, ref_width, index).expect("sphere field offset");
-                assert_eq!(bytes[offset], tag);
-            }
-        }
+        assert_payload_tags(
+            generated_sphere_record,
+            "sphere",
+            &[(3, 0x13), (4, 0x06), (5, 0x14), (6, 0x14)],
+        );
     }
 
     #[test]
     fn generated_torus_geometry_has_fixed_payload_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_torus_record(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated torus");
-            let record = &records[0];
-            for (index, tag) in [(3usize, 0x13), (4, 0x14), (5, 0x06), (6, 0x06), (7, 0x14)] {
-                let (offset, _) =
-                    payload_token(&bytes, record, ref_width, index).expect("torus field offset");
-                assert_eq!(bytes[offset], tag);
-            }
-        }
+        assert_payload_tags(
+            generated_torus_record,
+            "torus",
+            &[(3, 0x13), (4, 0x14), (5, 0x06), (6, 0x06), (7, 0x14)],
+        );
     }
 
     #[test]
     fn generated_plane_geometry_has_fixed_payload_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_plane_record(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated plane");
-            let record = &records[0];
-            for (index, tag) in [(3usize, 0x13), (4, 0x14), (5, 0x14)] {
-                let (offset, _) =
-                    payload_token(&bytes, record, ref_width, index).expect("plane field offset");
-                assert_eq!(bytes[offset], tag);
-            }
-        }
+        assert_payload_tags(
+            generated_plane_record,
+            "plane",
+            &[(3, 0x13), (4, 0x14), (5, 0x14)],
+        );
     }
 
     #[test]
     fn generated_ellipse_geometry_has_fixed_payload_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_ellipse_record(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated ellipse");
-            let record = &records[0];
-            for (index, tag) in [(3usize, 0x13), (4, 0x14), (5, 0x14), (6, 0x06)] {
-                let (offset, _) =
-                    payload_token(&bytes, record, ref_width, index).expect("ellipse field offset");
-                assert_eq!(bytes[offset], tag);
-            }
-        }
+        assert_payload_tags(
+            generated_ellipse_record,
+            "ellipse",
+            &[(3, 0x13), (4, 0x14), (5, 0x14), (6, 0x06)],
+        );
     }
 
     #[test]
     fn generated_straight_geometry_has_fixed_payload_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_straight_record(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated straight");
-            let record = &records[0];
-            for (index, tag) in [(3usize, 0x13), (4, 0x14)] {
-                let (offset, _) =
-                    payload_token(&bytes, record, ref_width, index).expect("straight field offset");
-                assert_eq!(bytes[offset], tag);
-            }
-        }
+        assert_payload_tags(
+            generated_straight_record,
+            "straight",
+            &[(3, 0x13), (4, 0x14)],
+        );
     }
 
     #[test]
     fn generated_degenerate_curve_has_fixed_point_field_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_degenerate_curve_record(ref_width);
-            let records =
-                frame(&bytes, 0, bytes.len(), ref_width).expect("generated degenerate curve");
-            let record = &records[0];
-            let (offset, _) =
-                payload_token(&bytes, record, ref_width, 3).expect("degenerate point offset");
-            assert_eq!(bytes[offset], 0x13);
-        }
+        assert_payload_tags(
+            generated_degenerate_curve_record,
+            "degenerate curve",
+            &[(3, 0x13)],
+        );
     }
 
     #[test]
     fn generated_point_has_fixed_position_field_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_point_record(ref_width);
-            let records = frame(&bytes, 0, bytes.len(), ref_width).expect("generated point");
-            let record = &records[0];
-            let (offset, _) =
-                payload_token(&bytes, record, ref_width, 3).expect("point position offset");
-            assert_eq!(bytes[offset], 0x13);
-        }
+        assert_payload_tags(generated_point_record, "point", &[(3, 0x13)]);
     }
 
     #[test]
@@ -3010,25 +2834,19 @@ mod tests {
 
     #[test]
     fn generated_tolerant_vertex_has_fixed_metadata_fields_at_both_widths() {
-        for ref_width in [RefWidth::Four, RefWidth::Eight] {
-            let bytes = generated_tvertex_record(ref_width);
-            let records =
-                frame(&bytes, 0, bytes.len(), ref_width).expect("generated tolerant vertex");
-            let record = &records[0];
-            for (index, tag) in [
-                (3usize, 0x0c),
+        assert_payload_tags(
+            generated_tvertex_record,
+            "tolerant vertex",
+            &[
+                (3, 0x0c),
                 (4, 0x04),
                 (5, 0x0c),
                 (6, 0x06),
                 (7, 0x06),
                 (8, 0x06),
                 (9, 0x04),
-            ] {
-                let (offset, _) = payload_token(&bytes, record, ref_width, index)
-                    .expect("tolerant vertex metadata field");
-                assert_eq!(bytes[offset], tag);
-            }
-        }
+            ],
+        );
     }
 
     #[test]
@@ -3155,16 +2973,6 @@ mod tests {
         assert!(format!("{error:?}").contains("not valid UTF-8"));
     }
 
-    fn base_record(name: &str, tokens: Vec<Token>) -> Record {
-        Record {
-            index: 0,
-            name: name.to_owned(),
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }
-    }
-
     #[test]
     fn extended_base_normalization_reports_what_it_removes() {
         let reference = |at| Token::Ref(at);
@@ -3176,9 +2984,10 @@ mod tests {
                 reference(-1),
             ];
             tokens.extend(extra);
-            base_record(name, tokens)
+            record(0, name, tokens)
         };
-        let attribute = base_record(
+        let attribute = record(
+            0,
             "name_attrib-gen-attrib",
             vec![
                 reference(-1),
@@ -3192,7 +3001,11 @@ mod tests {
             extended("face", vec![reference(3)]),
             attribute.clone(),
             // The third value is a reference: the record has no extended base.
-            base_record("point", vec![reference(-1), Token::Long(7), reference(-1)]),
+            record(
+                0,
+                "point",
+                vec![reference(-1), Token::Long(7), reference(-1)],
+            ),
         ];
         let removed = super::normalize_extended_base(&mut records, Some(3300));
         assert_eq!(
@@ -3224,7 +3037,8 @@ mod tests {
     #[test]
     fn extended_base_constants_are_removed_without_a_deviation() {
         let mut records = vec![
-            base_record(
+            record(
+                0,
                 "body",
                 vec![
                     Token::Ref(-1),
@@ -3235,7 +3049,8 @@ mod tests {
                     Token::Ref(2),
                 ],
             ),
-            base_record(
+            record(
+                0,
                 "face",
                 vec![
                     Token::Ref(-1),
@@ -3256,7 +3071,8 @@ mod tests {
 
     #[test]
     fn extended_base_normalization_leaves_other_save_formats_alone() {
-        let record = base_record(
+        let record = record(
+            0,
             "body",
             vec![
                 Token::Ref(-1),

@@ -142,9 +142,7 @@
         "asm_delta_states": [],
         "asm_histories": [],
         "body_native_keys": [],
-        "body_visibilities": [],
         "construction_recipes": [],
-        "creation_timestamps": [],
         "design_body_members": [],
         "design_configurations": [],
         "design_entity_headers": [],
@@ -156,23 +154,12 @@
         "design_parameters": [],
         "design_record_headers": [],
         "design_types": [],
-        "edge_continuities": [],
-        "edge_ownerships": [],
-        "face_sidedness": [],
-        "lost_edge_references": [],
-        "mesh_surface_sentinels": [],
         "persistent_design_links": [],
-        "persistent_references": [],
         "persistent_subentity_tags": [],
         "sketch_curve_identities": [],
-        "sketch_curve_links": [],
         "sketch_points": [],
         "sketch_relations": [],
         "sketch_texts": [],
-        "tolerant_coedge_parameters": [],
-        "tolerant_edge_tails": [],
-        "tolerant_vertex_tails": [],
-        "transform_hints": [],
         "unknowns": [
           {
             "id": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:unknown#0",
@@ -182,9 +169,7 @@
             "id": "f3d:source:part#41742afaf94bce5444f6c381b0b23532b451f9e337cf36a2e1e0174f9a663ec1",
             "links": []
           }
-        ],
-        "vertex_ownerships": [],
-        "wire_topologies": []
+        ]
       }
     }
   },

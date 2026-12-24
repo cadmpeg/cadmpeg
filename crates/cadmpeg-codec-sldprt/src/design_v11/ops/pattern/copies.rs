@@ -219,7 +219,10 @@ pub(super) fn unstated_axis(
     for members in &groups.members {
         let Some(lines) = members
             .iter()
-            .map(|face| axis_line(groups.surface_of.get(face)?))
+            .map(|face| {
+                let (point, axis) = groups.surface_of.get(face)?.revolution_axis()?;
+                Some((point.get(), *axis.as_raw()))
+            })
             .collect::<Option<Vec<_>>>()
         else {
             continue;
@@ -259,22 +262,6 @@ pub(super) fn unstated_axis(
     (!contradicted(&axis, source, wrapped, identities, faces, surfaces)).then_some(axis)
 }
 
-/// The axis point and unit axis direction of a cylinder, cone or torus.
-fn axis_line(surface: &SolvedSurfaceGeometry) -> Option<(Point3, Vector3)> {
-    match surface {
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            Some((cylinder.origin().get(), *cylinder.frame().axis().as_raw()))
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            Some((cone.origin().get(), *cone.frame().axis().as_raw()))
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            Some((torus.center().get(), *torus.frame().axis().as_raw()))
-        }
-        _ => None,
-    }
-}
-
 /// `along` or its opposite: the direction about which a right-hand turn
 /// carries the seed face of the group `members`, whose faces have the axis
 /// points `lines`, towards its copy of least instance about the line through
@@ -309,20 +296,11 @@ fn turn_sense(
 /// around that line: the axis point of a cylinder, cone or torus whose axis
 /// is parallel to the direction, or the centre of a sphere.
 fn centre(surface: &SolvedSurfaceGeometry, direction: Vector3) -> Option<Point3> {
-    let parallel = |axis: Vector3| axis.cross(direction).norm() < EPS_PARALLEL_SINE;
-    match surface {
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            parallel(*cylinder.frame().axis().as_raw()).then(|| cylinder.origin().get())
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            parallel(*cone.frame().axis().as_raw()).then(|| cone.origin().get())
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            parallel(*torus.frame().axis().as_raw()).then(|| torus.center().get())
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => Some(sphere.center().get()),
-        _ => None,
+    if let SolvedSurfaceGeometry::Sphere(sphere) = surface {
+        return Some(sphere.center().get());
     }
+    let (point, axis) = surface.revolution_axis()?;
+    (axis.as_raw().cross(direction).norm() < EPS_PARALLEL_SINE).then(|| point.get())
 }
 
 /// The centre of the circle that `points`, seen along the unit `direction`,

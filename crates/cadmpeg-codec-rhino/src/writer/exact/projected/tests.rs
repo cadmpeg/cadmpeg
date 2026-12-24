@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::quadratic_arc;
 use std::f64::consts::{FRAC_PI_4, TAU};
 
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -38,25 +39,15 @@ fn cone(slope: f64) -> Support {
 /// unit arc `(C, S, W)`, its lanes are `c C`, `c S`,
 /// `height (W - e C) + tilt c C` and `W - e C`.
 fn cone_cut(slope: f64, height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2]) -> Spline {
-    let half = (hi - lo) / (2.0 * f64::from(spans));
     let (scale, eccentricity) = (RADIUS + slope * height, slope * tilt);
     let point = |angle: f64, weight: f64| {
         let (cos, sin) = (angle.cos(), angle.sin());
         let w = weight - eccentricity * cos;
         [scale * cos, scale * sin, height * w + tilt * scale * cos, w]
     };
-    let mut knots = vec![lo; 3];
-    let mut poles = Vec::new();
-    for span in 0..spans {
-        let start = lo + 2.0 * half * f64::from(span);
-        poles.push(point(start, 1.0));
-        poles.push(point(start + half, half.cos()));
-        if span + 1 < spans {
-            knots.extend([start + 2.0 * half; 2]);
-        }
-    }
-    poles.push(point(hi, 1.0));
-    knots.extend([hi; 3]);
+    let (knots, poles) = quadratic_arc(spans, [lo, hi], |angle, middle| {
+        point(angle, middle.unwrap_or(1.0))
+    });
     Spline {
         degree: 2,
         knots,
@@ -126,24 +117,14 @@ fn tilted_arc(height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2]) -> Spline 
 /// from the axis by the factor `bulge`, which keeps the arc ends on the
 /// cylinder and moves its middle off it.
 fn bulged_arc(height: f64, tilt: f64, spans: u32, [lo, hi]: [f64; 2], bulge: f64) -> Spline {
-    let half = (hi - lo) / (2.0 * f64::from(spans));
-    let weight = half.cos();
     let point = |angle: f64, scale: f64, weight: f64| {
         let (x, y) = (RADIUS * angle.cos() * scale, RADIUS * angle.sin() * scale);
         [x * weight, y * weight, (height + tilt * x) * weight, weight]
     };
-    let mut knots = vec![lo; 3];
-    let mut poles = Vec::new();
-    for span in 0..spans {
-        let start = lo + 2.0 * half * f64::from(span);
-        poles.push(point(start, 1.0, 1.0));
-        poles.push(point(start + half, bulge / weight, weight));
-        if span + 1 < spans {
-            knots.extend([start + 2.0 * half; 2]);
-        }
-    }
-    poles.push(point(hi, 1.0, 1.0));
-    knots.extend([hi; 3]);
+    let (knots, poles) = quadratic_arc(spans, [lo, hi], |angle, middle| match middle {
+        Some(weight) => point(angle, bulge / weight, weight),
+        None => point(angle, 1.0, 1.0),
+    });
     Spline {
         degree: 2,
         knots,
@@ -164,6 +145,87 @@ fn at(spline: &Spline, parameter: f64) -> [f64; 4] {
     let (from, to) = (knots[index].max(lo), knots[index + 1].min(hi));
     let piece = spline.clamped(from, to).expect("a knot span");
     value(&piece.poles, (parameter - from) / (to - from))
+}
+
+/// The B-spline basis function `index` of `degree` over `knots` at
+/// `parameter`, from its recursive definition.
+fn basis(knots: &[f64], index: usize, degree: usize, parameter: f64) -> f64 {
+    if degree == 0 {
+        return f64::from(knots[index] <= parameter && parameter < knots[index + 1]);
+    }
+    let ratio = |part: f64, width: f64| if width > 0.0 { part / width } else { 0.0 };
+    let end = index + degree;
+    ratio(parameter - knots[index], knots[end] - knots[index])
+        * basis(knots, index, degree - 1, parameter)
+        + ratio(
+            knots[end + 1] - parameter,
+            knots[end + 1] - knots[index + 1],
+        ) * basis(knots, index + 1, degree - 1, parameter)
+}
+
+#[test]
+fn a_clamped_range_keeps_the_points_of_the_spline() {
+    for (degree, knots) in [
+        (1, vec![0.0, 0.0, 0.3, 0.7, 1.0, 1.0]),
+        (
+            2,
+            vec![0.0, 0.0, 0.0, 0.1, 0.4, 0.4, 0.45, 0.9, 1.0, 1.0, 1.0],
+        ),
+        (
+            3,
+            vec![
+                0.0, 0.0, 0.0, 0.0, 0.2, 0.3, 0.3, 0.3, 0.55, 0.6, 0.6, 0.8, 1.0, 1.0, 1.0, 1.0,
+            ],
+        ),
+        (3, (0..14).map(|knot| 0.1 * f64::from(knot)).collect()),
+    ] {
+        let poles = (0..knots.len() - degree - 1)
+            .map(|index| {
+                let at = f64::from(u32::try_from(index).expect("a small index"));
+                [at.sin(), (1.3 * at).cos(), 0.7 * at, 1.0 + 0.1 * at.sin()]
+            })
+            .collect();
+        let spline = Spline {
+            degree,
+            knots,
+            poles,
+            rational: true,
+        };
+        let [start, end] = spline.domain();
+        let mut breaks = spline.knots.clone();
+        breaks.retain(|knot| start <= *knot && *knot <= end);
+        breaks.dedup();
+        assert!(breaks.len() > 2);
+        let middles: Vec<f64> = breaks
+            .windows(2)
+            .map(|pair| f64::midpoint(pair[0], pair[1]))
+            .collect();
+        breaks.extend(middles);
+        breaks.sort_by(f64::total_cmp);
+        let point = |spline: &Spline, parameter: f64| -> [f64; 4] {
+            std::array::from_fn(|lane| {
+                (0..spline.poles.len())
+                    .map(|index| {
+                        basis(&spline.knots, index, degree, parameter) * spline.poles[index][lane]
+                    })
+                    .sum()
+            })
+        };
+        for (at, &lo) in breaks.iter().enumerate() {
+            for &hi in &breaks[at + 1..] {
+                let piece = spline.clamped(lo, hi).expect("a range of the domain");
+                assert_eq!(piece.domain(), [lo, hi], "degree {degree}");
+                for share in [0.0, 0.2, 0.5, 0.9] {
+                    let parameter = lo + share * (hi - lo);
+                    let (expected, found) = (point(&spline, parameter), point(&piece, parameter));
+                    assert!(
+                        (0..4).all(|lane| (expected[lane] - found[lane]).abs() <= 1e-12),
+                        "degree {degree}, [{lo}, {hi}] at {parameter}: {found:?} for {expected:?}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 fn polynomial(roots: &[f64]) -> Vec<f64> {

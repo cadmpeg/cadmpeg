@@ -6,14 +6,15 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 
 use super::{
-    PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
+    parse_property, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeaturePropertyPayload,
 };
 use crate::layout::{
     pm_dc_content_header as header, pm_dc_content_header_v28 as header_v28,
     pm_dc_derived_component_fields as fields, pm_dc_derived_component_suffix as suffix,
     pm_dc_derived_source_field as source_field, pm_dc_derived_source_stamp as stamp,
 };
-use crate::pmdc::{content_header, state_content_header, Cursor, PmDcReference};
+use crate::pmdc::{state_content_header, Cursor, PmDcReference};
 use crate::sketch::PmDcTransform;
 
 pub(crate) const CLASS_ID: super::ClassId =
@@ -162,17 +163,12 @@ fn parse_source(
             "Inventor derived source version is outside the stored-body form",
         ));
     }
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let component = cursor.reference("derived component")?;
-    cursor.finish("derived source")?;
-    Ok(super::property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::Derived {
+    parse_property(source, version, "derived source", |cursor| {
+        let component = cursor.reference("derived component")?;
+        Ok(PmDcFeaturePropertyKind::Derived {
             definition: Property::Source { component },
-        },
-    ))
+        })
+    })
 }
 
 fn parse_component(

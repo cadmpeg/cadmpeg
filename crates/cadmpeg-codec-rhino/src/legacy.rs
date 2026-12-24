@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino V1 flat geometry and direct-record decoding.
 
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
@@ -21,9 +22,10 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use cadmpeg_ir::tessellation::Tessellation;
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, PcurveUse, Point, Region, Sense,
-    Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, PcurveUse, Point,
+    Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
@@ -1568,22 +1570,6 @@ fn curve_domain(curve: &NurbsCurve) -> Result<[f64; 2], CodecError> {
     Ok([curve.knots()[degree], curve.knots()[end]])
 }
 
-fn find_root(parents: &mut [usize], mut index: usize) -> usize {
-    while parents[index] != index {
-        parents[index] = parents[parents[index]];
-        index = parents[index];
-    }
-    index
-}
-
-fn union(parents: &mut [usize], left: usize, right: usize) {
-    let left = find_root(parents, left);
-    let right = find_root(parents, right);
-    if left != right {
-        parents[right] = left;
-    }
-}
-
 fn append_legacy_brep(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1638,7 +1624,7 @@ fn append_legacy_brep(
     };
     let glue_edges = |parents: &mut [usize], left: usize, right: usize| {
         if has_edge(left) != has_edge(right) {
-            union(parents, left, right);
+            disjoint_set::union(parents, left, right);
         }
     };
     for (face_index, face) in brep.faces.iter().enumerate() {
@@ -1673,7 +1659,7 @@ fn append_legacy_brep(
     }
     let mut roots = Vec::new();
     for index in 0..trim_paths.len() {
-        roots.push(find_root(&mut parents, index));
+        roots.push(disjoint_set::root(&mut parents, index));
     }
     let mut group_roots = roots.clone();
     group_roots.sort_unstable();
@@ -1775,7 +1761,7 @@ fn append_legacy_brep(
                 let next_root = roots[next];
                 let current_end = usize::from(!current.reversed);
                 let next_start = usize::from(following.reversed);
-                union(
+                disjoint_set::union(
                     &mut endpoint_parents,
                     current_root * 2 + current_end,
                     next_root * 2 + next_start,
@@ -1792,7 +1778,7 @@ fn append_legacy_brep(
             } else {
                 endpoint
             };
-            union(&mut endpoint_parents, index * 2 + endpoint, root * 2 + slot);
+            disjoint_set::union(&mut endpoint_parents, index * 2 + endpoint, root * 2 + slot);
         }
     }
 
@@ -1804,7 +1790,7 @@ fn append_legacy_brep(
             .copied()
             .ok_or_else(|| CodecError::malformed("V1 edge group has no recorded tolerance"))?;
         for (slot, point) in points.into_iter().enumerate() {
-            let class = find_root(&mut endpoint_parents, root * 2 + slot);
+            let class = disjoint_set::root(&mut endpoint_parents, root * 2 + slot);
             class_samples
                 .entry(class)
                 .or_default()
@@ -1889,8 +1875,8 @@ fn append_legacy_brep(
 
     let mut group_vertices = BTreeMap::new();
     for root in &group_roots {
-        let start_class = find_root(&mut endpoint_parents, root * 2);
-        let end_class = find_root(&mut endpoint_parents, root * 2 + 1);
+        let start_class = disjoint_set::root(&mut endpoint_parents, root * 2);
+        let end_class = disjoint_set::root(&mut endpoint_parents, root * 2 + 1);
         let start = vertex_by_class.get(&start_class).cloned().ok_or_else(|| {
             CodecError::malformed("V1 edge start endpoint has no admitted vertex")
         })?;
@@ -1952,7 +1938,6 @@ fn append_legacy_brep(
     }
     let mut shell_faces = Vec::<cadmpeg_ir::ids::FaceId>::new();
 
-    let mut coedges_by_root = BTreeMap::<usize, Vec<cadmpeg_ir::ids::CoedgeId>>::new();
     let mut global_trim = 0_usize;
     for (face_index, face_record) in brep.faces.into_iter().enumerate() {
         let surface_id = cadmpeg_ir::ids::SurfaceId::compose(
@@ -2057,10 +2042,6 @@ fn append_legacy_brep(
                         "{suffix}.face-{face_index}-{loop_index}-{trim_index}"
                     ))?,
                 );
-                coedges_by_root
-                    .entry(root)
-                    .or_default()
-                    .push(coedge_id.clone());
                 coedge_ids.push(coedge_id.clone());
                 geometry.coedges.push(Coedge {
                     id: coedge_id.clone(),
@@ -2072,20 +2053,8 @@ fn append_legacy_brep(
                     } else {
                         Sense::Forward
                     },
-                    pcurves: vec![PcurveUse {
-                        pcurve: pcurve_id,
-                        isoparametric: None,
-                        parameter_range: Some(
-                            cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                                if face_reversed {
-                                    [pcurve_domain[1], pcurve_domain[0]]
-                                } else {
-                                    pcurve_domain
-                                },
-                            )
-                            .map_err(CodecError::malformed)?,
-                        ),
-                    }],
+                    pcurves: vec![PcurveUse::over(pcurve_id, pcurve_domain, face_reversed)
+                        .map_err(CodecError::malformed)?],
                     use_curve: None,
                 });
                 global_trim += 1;
@@ -2145,18 +2114,7 @@ fn append_legacy_brep(
         shell_faces.push(face_id);
     }
 
-    let mut coedge_positions = BTreeMap::new();
-    for (index, coedge) in geometry.coedges.iter().enumerate() {
-        let id = cadmpeg_ir::ids::CoedgeId::try_from(coedge.id.as_str().to_owned())
-            .map_err(|error| CodecError::malformed(error.to_string()))?;
-        coedge_positions.insert(id, index);
-    }
-    for ring in coedges_by_root.values() {
-        for index in 0..ring.len() {
-            geometry.coedges[coedge_positions[&ring[index]]].radial_next =
-                ring[(index + 1) % ring.len()].clone();
-        }
-    }
+    radial_rings::link(&mut geometry.coedges);
     if shell_faces.is_empty() {
         return Err(cadmpeg_core::CodecError::Malformed(
             cadmpeg_ir::members::BodySelectionError::Empty.to_string(),
@@ -2728,25 +2686,15 @@ pub(crate) fn decode_v1(
                 point: point_id,
                 tolerance: None,
             });
-            ir.geometry.shells.push(Shell::with_free_vertex(
-                shell_id.clone(),
-                region_id.clone(),
-                vertex_id,
-            ));
-            ir.geometry.regions.push(Region::new(
-                region_id.clone(),
-                body_id.clone(),
-                vec![shell_id],
-            ));
-            ir.geometry.bodies.push(Body {
-                id: body_id,
-                kind: BodyKind::General,
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            });
+            ir.geometry.push_wire_body(
+                WireBodyIds {
+                    body: body_id,
+                    region: region_id,
+                    shell: shell_id,
+                },
+                Vec::new(),
+                vec![vertex_id],
+            );
             push_v1_record(
                 ctx,
                 &mut typed_source_records,
@@ -2912,25 +2860,15 @@ pub(crate) fn decode_v1(
                             )),
                             tolerance: None,
                         });
-                        ir.geometry.shells.push(Shell::with_wire_edge(
-                            shell_id.clone(),
-                            region_id.clone(),
-                            edge_id,
-                        ));
-                        ir.geometry.regions.push(Region::new(
-                            region_id.clone(),
-                            body_id.clone(),
-                            vec![shell_id],
-                        ));
-                        ir.geometry.bodies.push(Body {
-                            id: body_id,
-                            kind: BodyKind::General,
-                            transform: None,
-                            name: None,
-                            color: None,
-                            visible: None,
-                            unstated: None,
-                        });
+                        ir.geometry.push_wire_body(
+                            WireBodyIds {
+                                body: body_id,
+                                region: region_id,
+                                shell: shell_id,
+                            },
+                            vec![edge_id],
+                            Vec::new(),
+                        );
                         decoded_curves += 1;
                     }
                     push_v1_record(
@@ -3854,6 +3792,12 @@ mod tests {
         )
     }
 
+    /// The sealed result of a version 1 archive that decodes.
+    #[track_caller]
+    fn sealed_v1(data: &[u8], expectation: &str) -> cadmpeg_ir::codec::DecodeResult {
+        crate::decode::seal_for_test(decode_v1(data).expect(expectation), false)
+    }
+
     fn legacy_face_archive_with(corners: &[[f64; 3]], trim_flags: &[u8], glue: &[u16]) -> Vec<u8> {
         assert_eq!(corners.len(), trim_flags.len());
         let mut boundary = (i32::try_from(corners.len()).expect("fixture value fits i32"))
@@ -4047,10 +3991,9 @@ mod tests {
 
     #[test]
     fn v1_flat_points_decode_to_neutral_points() {
-        let result = crate::decode::seal_for_test(
-            decode_v1(&archive(&[[1.0, 2.0, 3.0], [-4.0, 5.0, 6.0]]))
-                .expect("valid V1 point archive"),
-            false,
+        let result = sealed_v1(
+            &archive(&[[1.0, 2.0, 3.0], [-4.0, 5.0, 6.0]]),
+            "valid V1 point archive",
         );
         assert_eq!(result.ir().geometry.points.len(), 2);
         assert_eq!(
@@ -4074,10 +4017,8 @@ mod tests {
         let point = chunk(TCODE_RH_POINT, &point_body);
         data.extend(&point);
 
-        let result = EditableDecodeResult::from(crate::decode::seal_for_test(
-            decode_v1(&data).expect("valid V1 point with attribute suffix"),
-            false,
-        ));
+        let result =
+            EditableDecodeResult::from(sealed_v1(&data, "valid V1 point with attribute suffix"));
         assert_eq!(result.ir().geometry.points.len(), 1);
         let retained = result.source_fidelity().retained_records();
         assert_eq!(retained.len(), 1);
@@ -4091,9 +4032,9 @@ mod tests {
 
     #[test]
     fn v1_settings_presentation_records_are_opaque_and_table_end_is_structural() {
-        let result = EditableDecodeResult::from(crate::decode::seal_for_test(
-            decode_v1(&v1_settings_archive()).expect("valid V1 settings stream"),
-            false,
+        let result = EditableDecodeResult::from(sealed_v1(
+            &v1_settings_archive(),
+            "valid V1 settings stream",
         ));
         assert_eq!(result.ir().tolerances.linear.get(), 10.0);
         let retained = result.source_fidelity().retained_records();
@@ -4138,10 +4079,8 @@ mod tests {
         let record = chunk(0x0020_0004, b"legacy annotation payload");
         bytes.extend(&record);
 
-        let result = EditableDecodeResult::from(crate::decode::seal_for_test(
-            decode_v1(&bytes).expect("framed malformed direct V1 record"),
-            false,
-        ));
+        let result =
+            EditableDecodeResult::from(sealed_v1(&bytes, "framed malformed direct V1 record"));
         assert_eq!(result.ir().geometry.points.len(), 1);
         let retained = &result.source_fidelity().retained_records();
         // `53b52e008` retains the source boundary of a V1 record the decode
@@ -4203,10 +4142,7 @@ mod tests {
         bytes.extend(rhinoio_surface_object());
         bytes.extend(rhinoio_brep_object());
 
-        let result = EditableDecodeResult::from(crate::decode::seal_for_test(
-            decode_v1(&bytes).expect("valid V1 direct records"),
-            false,
-        ));
+        let result = EditableDecodeResult::from(sealed_v1(&bytes, "valid V1 direct records"));
         let namespace = result
             .ir()
             .native
@@ -4274,10 +4210,7 @@ mod tests {
 
     #[test]
     fn v1_legacy_face_decodes_complete_brep_topology() {
-        let result = crate::decode::seal_for_test(
-            decode_v1(&legacy_face_archive()).expect("valid V1 face archive"),
-            false,
-        );
+        let result = sealed_v1(&legacy_face_archive(), "valid V1 face archive");
         let geometry = &result.ir().geometry;
         assert_eq!(geometry.bodies.len(), 1, "{:?}", result.report());
         assert_eq!(geometry.faces.len(), 1);
@@ -4294,10 +4227,7 @@ mod tests {
 
     #[test]
     fn v1_legacy_shell_decodes_nested_faces() {
-        let result = crate::decode::seal_for_test(
-            decode_v1(&legacy_shell_archive()).expect("valid V1 shell archive"),
-            false,
-        );
+        let result = sealed_v1(&legacy_shell_archive(), "valid V1 shell archive");
         assert_eq!(
             result.ir().geometry.bodies.len(),
             1,
@@ -4314,10 +4244,7 @@ mod tests {
     #[test]
     fn v1_rejected_brep_retains_its_source_without_partial_model_entities() {
         let mut source = legacy_face_archive();
-        let baseline = crate::decode::seal_for_test(
-            decode_v1(&source).expect("valid legacy face baseline"),
-            false,
-        );
+        let baseline = sealed_v1(&source, "valid legacy face baseline");
         assert_eq!(baseline.ir().geometry.bodies.len(), 1);
         let offsets = source
             .windows(4)
@@ -4365,10 +4292,8 @@ mod tests {
             false,
         )
         .expect("framed face");
-        let result = EditableDecodeResult::from(crate::decode::seal_for_test(
-            decode_v1(&source).expect("invalid BREP remains source-retained"),
-            false,
-        ));
+        let result =
+            EditableDecodeResult::from(sealed_v1(&source, "invalid BREP remains source-retained"));
         let [root] = result.ir().model.product_definitions.as_slice() else {
             panic!("only the root definition is a model entity");
         };
@@ -4396,10 +4321,9 @@ mod tests {
             [0.0005, 0.0, 0.0],
             [0.0, 1.0, 0.0],
         ];
-        let result = crate::decode::seal_for_test(
-            decode_v1(&legacy_face_archive_with(&corners, &[1, 1, 1, 1], &[]))
-                .expect("nearby but topologically distinct V1 vertices are valid"),
-            false,
+        let result = sealed_v1(
+            &legacy_face_archive_with(&corners, &[1, 1, 1, 1], &[]),
+            "nearby but topologically distinct V1 vertices are valid",
         );
         assert_eq!(result.ir().geometry.vertices.len(), 4);
         assert_eq!(result.ir().geometry.edges.len(), 4);
@@ -4425,14 +4349,9 @@ mod tests {
             [1.0, 1.0, 0.0],
             [0.0, 1.0, 0.0],
         ];
-        let result = crate::decode::seal_for_test(
-            decode_v1(&legacy_face_archive_with(
-                &corners,
-                &[3, 3, 3, 3],
-                &[1, 0, 3, 2],
-            ))
-            .expect("explicit seam edge curves are valid"),
-            false,
+        let result = sealed_v1(
+            &legacy_face_archive_with(&corners, &[3, 3, 3, 3], &[1, 0, 3, 2]),
+            "explicit seam edge curves are valid",
         );
         assert_eq!(result.ir().geometry.edges.len(), 4);
         assert_eq!(result.ir().geometry.curves.len(), 4);
@@ -4452,14 +4371,9 @@ mod tests {
             [1.0, 1.0, 0.0],
             [0.0, 1.0, 0.0],
         ];
-        let result = crate::decode::seal_for_test(
-            decode_v1(&legacy_face_archive_with(
-                &corners,
-                &[3, 2, 3, 2],
-                &[1, 0, 3, 2],
-            ))
-            .expect("curve-less seam partners are valid"),
-            false,
+        let result = sealed_v1(
+            &legacy_face_archive_with(&corners, &[3, 2, 3, 2], &[1, 0, 3, 2]),
+            "curve-less seam partners are valid",
         );
         assert_eq!(result.ir().geometry.edges.len(), 2);
         assert_eq!(result.ir().geometry.curves.len(), 2);

@@ -17,6 +17,7 @@ use super::{
 };
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink};
+use crate::test_support::design::line_entity;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
@@ -27,6 +28,37 @@ const EPS_RADIUS: f64 = 1.0e-9;
 const EPS_TANGENT_BOUND: f64 = 1.0e-9;
 const EPS_ANGLE_E12: f64 = 1.0e-12;
 const EPS_ANGLE_E9: f64 = 1.0e-9;
+
+/// A sketch entity holding `definition`, with its native and endpoint records.
+fn sketch_entity(
+    sketch: &SketchId,
+    id: &str,
+    definition: SketchGeometryDefinition,
+    native_ref: &str,
+    endpoint_refs: &[&str],
+) -> SketchEntity {
+    SketchEntity::new(
+        SketchEntityId::mint(id).unwrap(),
+        sketch.clone(),
+        SketchGeometry::try_from(definition).unwrap(),
+    )
+    .with_native_ref(Some(native_ref.into()))
+    .with_endpoint_refs(endpoint_refs.iter().map(|id| (*id).into()).collect())
+}
+
+fn point_at(u: f64, v: f64) -> SketchGeometryDefinition {
+    SketchGeometryDefinition::Point {
+        position: Point2::new(u, v),
+    }
+}
+
+/// A marker geometry that no native record has solved.
+fn unsolved_marker_geometry() -> SketchGeometryDefinition {
+    SketchGeometryDefinition::Native {
+        native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-geometry:2")
+            .expect("nonempty source identity"),
+    }
+}
 
 fn resolve_connected_arc_test(entities: &mut [SketchEntity], tolerance: f64) {
     super::resolve_connected_marker_arcs(entities, tolerance);
@@ -80,18 +112,12 @@ fn chain_addresses(payload: &[u8]) -> Option<Vec<u16>> {
 #[test]
 fn shared_endpoint_block_cycles_remain_profile_chains() {
     let sketch = SketchId::mint("synthetic:test:id#block-sketch").unwrap();
-    let line = |id: &str, start: &str, end: &str| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(0.0, 0.0),
-                end: Point2::new(1.0, 0.0),
-            })
-            .unwrap(),
-        )
-        .with_native_ref(Some(id.into()))
-        .with_endpoint_refs(vec![start.into(), end.into()])
+    let line = |id, start: &str, end: &str| {
+        let definition = SketchGeometryDefinition::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(1.0, 0.0),
+        };
+        sketch_entity(&sketch, id, definition, id, &[start, end])
     };
     let entities = vec![
         line("synthetic:test:id#bottom", "p0", "p1"),
@@ -105,6 +131,24 @@ fn shared_endpoint_block_cycles_remain_profile_chains() {
     let profiles = closed_marker_profiles_allowing_shared_endpoints(&entities);
     assert_eq!(profiles.len(), 1);
     assert_eq!(profiles[0].len(), 4);
+}
+
+#[test]
+fn two_lines_between_the_same_markers_close_no_profile() {
+    let sketch = SketchId::mint("synthetic:test:id#two-lines").unwrap();
+    let line = |id| {
+        let definition = SketchGeometryDefinition::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(1.0, 0.0),
+        };
+        sketch_entity(&sketch, id, definition, id, &["p0", "p1"])
+    };
+    let entities = [
+        line("synthetic:test:id#first"),
+        line("synthetic:test:id#second"),
+    ];
+    assert!(super::closed_marker_profiles(&entities).is_empty());
+    assert!(closed_marker_profiles_allowing_shared_endpoints(&entities).is_empty());
 }
 
 #[test]
@@ -826,11 +870,7 @@ fn compact_line_endpoint_pairs_form_one_oriented_cycle() {
         ),
     ];
 
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    let profile = ordered_compact_line_profile(&ctx, &lines)
-        .expect("profile allocation")
-        .expect("closed line cycle");
+    let profile = ordered_compact_line_profile(&lines).expect("closed line cycle");
     assert_eq!(
         profile
             .iter()
@@ -843,10 +883,7 @@ fn compact_line_endpoint_pairs_form_one_oriented_cycle() {
             ("synthetic:test:id#left", true)
         ]
     );
-    assert_eq!(
-        complete_ordered_compact_line_profile(&ctx, &lines, 5).unwrap(),
-        None
-    );
+    assert_eq!(complete_ordered_compact_line_profile(&lines, 5), None);
 }
 
 fn linked_semicircle_fixture() -> (Vec<u8>, [SketchInputEntity; 2], Vec<SketchEntity>) {
@@ -901,12 +938,9 @@ fn linked_semicircle_fixture() -> (Vec<u8>, [SketchInputEntity; 2], Vec<SketchEn
     ];
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let point = |id: &str, position| {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("synthetic:test:id#entity-{id}")).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
-        )
-        .with_native_ref(Some(id.into()))
+        let definition = SketchGeometryDefinition::Point { position };
+        let entity_id = format!("synthetic:test:id#entity-{id}");
+        sketch_entity(&sketch, &entity_id, definition, id, &[])
     };
     let curve = |id: &str| {
         SketchEntity::new(
@@ -1048,57 +1082,31 @@ fn bounded_arc_normalization_uses_angular_tolerance() {
 #[test]
 fn unresolved_fillet_without_tangent_record_remains_native() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let entity = |id: &str, geometry, endpoint_refs: &[&str]| {
-        crate::design_read::sketches::SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            geometry,
-        )
-        .with_native_ref(Some(id.into()))
-        .with_endpoint_refs(endpoint_refs.iter().map(|id| (*id).into()).collect())
+    let entity = |id: &str, definition, endpoint_refs: &[&str]| {
+        sketch_entity(&sketch, id, definition, id, endpoint_refs)
     };
     let mut entities = vec![
-        entity(
-            "synthetic:test:id#start",
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(1.0, 0.0),
-            })
-            .unwrap(),
-            &[],
-        ),
-        entity(
-            "synthetic:test:id#end",
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(0.0, 1.0),
-            })
-            .unwrap(),
-            &[],
-        ),
+        entity("synthetic:test:id#start", point_at(1.0, 0.0), &[]),
+        entity("synthetic:test:id#end", point_at(0.0, 1.0), &[]),
         entity(
             "synthetic:test:id#start-line",
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
+            SketchGeometryDefinition::Line {
                 start: Point2::new(1.0, -1.0),
                 end: Point2::new(1.0, 0.0),
-            })
-            .unwrap(),
+            },
             &["start-line-other", "start"],
         ),
         entity(
             "synthetic:test:id#end-line",
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
+            SketchGeometryDefinition::Line {
                 start: Point2::new(0.0, 1.0),
                 end: Point2::new(-1.0, 1.0),
-            })
-            .unwrap(),
+            },
             &["end", "end-line-other"],
         ),
         entity(
             "synthetic:test:id#fillet",
-            SketchGeometry::try_from(SketchGeometryDefinition::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-geometry:2")
-                    .expect("nonempty source identity"),
-            })
-            .unwrap(),
+            unsolved_marker_geometry(),
             &["start", "end"],
         ),
     ];
@@ -1114,57 +1122,35 @@ fn unresolved_fillet_without_tangent_record_remains_native() {
 #[test]
 fn unresolved_fillet_between_arcs_remains_native_without_tangent_relation() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let entity = |id: &str, geometry, endpoint_refs: &[&str]| {
-        SketchEntity::new(SketchEntityId::mint(id).unwrap(), sketch.clone(), geometry)
-            .with_native_ref(Some(id.into()))
-            .with_endpoint_refs(endpoint_refs.iter().map(|id| (*id).into()).collect())
+    let entity = |id: &str, definition, endpoint_refs: &[&str]| {
+        sketch_entity(&sketch, id, definition, id, endpoint_refs)
     };
     let mut entities = vec![
-        entity(
-            "synthetic:test:id#start",
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(1.0, 0.0),
-            })
-            .unwrap(),
-            &[],
-        ),
-        entity(
-            "synthetic:test:id#end",
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(0.0, 1.0),
-            })
-            .unwrap(),
-            &[],
-        ),
+        entity("synthetic:test:id#start", point_at(1.0, 0.0), &[]),
+        entity("synthetic:test:id#end", point_at(0.0, 1.0), &[]),
         entity(
             "synthetic:test:id#start-arc",
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
+            SketchGeometryDefinition::Arc {
                 center: Point2::new(2.0, 0.0),
                 radius: Length::new(1.0).unwrap(),
                 start_angle: Angle::new(0.0).unwrap(),
                 end_angle: Angle::new(std::f64::consts::PI).unwrap(),
-            })
-            .unwrap(),
+            },
             &["start", "start-other"],
         ),
         entity(
             "synthetic:test:id#end-arc",
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
+            SketchGeometryDefinition::Arc {
                 center: Point2::new(0.0, 2.0),
                 radius: Length::new(1.0).unwrap(),
                 start_angle: Angle::new(0.0).unwrap(),
                 end_angle: Angle::new(std::f64::consts::PI).unwrap(),
-            })
-            .unwrap(),
+            },
             &["end", "end-other"],
         ),
         entity(
             "synthetic:test:id#fillet",
-            SketchGeometry::try_from(SketchGeometryDefinition::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-geometry:2")
-                    .expect("nonempty source identity"),
-            })
-            .unwrap(),
+            unsolved_marker_geometry(),
             &["start", "end"],
         ),
     ];
@@ -1180,51 +1166,31 @@ fn unresolved_fillet_between_arcs_remains_native_without_tangent_relation() {
 #[test]
 fn connected_marker_arc_uses_unique_equidistant_point_witness() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let entity = |id: &str, geometry, native_ref: &str, endpoint_refs: &[&str]| {
-        SketchEntity::new(SketchEntityId::mint(id).unwrap(), sketch.clone(), geometry)
-            .with_native_ref(Some(native_ref.into()))
-            .with_endpoint_refs(
-                endpoint_refs
-                    .iter()
-                    .map(|reference| (*reference).into())
-                    .collect(),
-            )
+    let entity = |id: &str, definition, native_ref: &str, endpoint_refs: &[&str]| {
+        sketch_entity(&sketch, id, definition, native_ref, endpoint_refs)
     };
     let mut entities = vec![
         entity(
             "synthetic:test:id#center",
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(0.0, 0.0),
-            })
-            .unwrap(),
+            point_at(0.0, 0.0),
             "point:10",
             &[],
         ),
         entity(
             "synthetic:test:id#start",
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(1.0, 0.0),
-            })
-            .unwrap(),
+            point_at(1.0, 0.0),
             "point:100",
             &[],
         ),
         entity(
             "synthetic:test:id#end",
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(0.0, 1.0),
-            })
-            .unwrap(),
+            point_at(0.0, 1.0),
             "point:200",
             &[],
         ),
         entity(
             "synthetic:test:id#arc",
-            SketchGeometry::try_from(SketchGeometryDefinition::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-geometry:2")
-                    .expect("nonempty source identity"),
-            })
-            .unwrap(),
+            unsolved_marker_geometry(),
             "curve:300",
             &["point:100", "point:200"],
         ),
@@ -1245,12 +1211,8 @@ fn connected_marker_arc_uses_unique_equidistant_point_witness() {
 fn connected_marker_arc_with_mirror_centers_remains_native() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let point = |id: &str, native_ref: &str, position| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
-        )
-        .with_native_ref(Some(native_ref.into()))
+        let definition = SketchGeometryDefinition::Point { position };
+        sketch_entity(&sketch, id, definition, native_ref, &[])
     };
     let mut entities = vec![
         point(
@@ -1269,17 +1231,13 @@ fn connected_marker_arc_with_mirror_centers_remains_native() {
             "point:400",
             Point2::new(1.0, 1.0),
         ),
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#arc").unwrap(),
-            sketch,
-            SketchGeometry::try_from(SketchGeometryDefinition::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-geometry:2")
-                    .expect("nonempty source identity"),
-            })
-            .unwrap(),
-        )
-        .with_native_ref(Some("curve:500".into()))
-        .with_endpoint_refs(vec!["point:100".into(), "point:300".into()]),
+        sketch_entity(
+            &sketch,
+            "synthetic:test:id#arc",
+            unsolved_marker_geometry(),
+            "curve:500",
+            &["point:100", "point:300"],
+        ),
     ];
 
     resolve_connected_arc_test(&mut entities, EPS_ARC_CONNECT);
@@ -1293,26 +1251,17 @@ fn connected_marker_arc_with_mirror_centers_remains_native() {
 #[test]
 fn connected_marker_arc_uses_one_resolved_arc_in_a_closed_cycle() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let point = |id: &str, position| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
-        )
-        .with_native_ref(Some(id.rsplit_once('#').map_or(id, |(_, key)| key).into()))
+    let key = |id: &'static str| id.rsplit_once('#').map_or(id, |(_, key)| key);
+    let point = |id, position| {
+        let definition = SketchGeometryDefinition::Point { position };
+        sketch_entity(&sketch, id, definition, key(id), &[])
     };
-    let line = |id: &str, start: &str, end: &str, start_position, end_position| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: start_position,
-                end: end_position,
-            })
-            .unwrap(),
-        )
-        .with_native_ref(Some(id.rsplit_once('#').map_or(id, |(_, key)| key).into()))
-        .with_endpoint_refs(vec![start.into(), end.into()])
+    let line = |id, start: &str, end: &str, start_position, end_position| {
+        let definition = SketchGeometryDefinition::Line {
+            start: start_position,
+            end: end_position,
+        };
+        sketch_entity(&sketch, id, definition, key(id), &[start, end])
     };
     let center = Point2::new(9.5, 0.0);
     let radius = (9.5_f64.powi(2) + 2.0_f64.powi(2)).sqrt();
@@ -1335,30 +1284,25 @@ fn connected_marker_arc_uses_one_resolved_arc_in_a_closed_cycle() {
             Point2::new(19.0, -2.0),
             Point2::new(0.0, -2.0),
         ),
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#left-arc").unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Arc {
+        sketch_entity(
+            &sketch,
+            "synthetic:test:id#left-arc",
+            SketchGeometryDefinition::Arc {
                 center,
                 radius: Length::new(radius).unwrap(),
                 start_angle: Angle::new((2.0_f64).atan2(-9.5)).unwrap(),
                 end_angle: Angle::new((-2.0_f64).atan2(-9.5)).unwrap(),
-            })
-            .unwrap(),
-        )
-        .with_native_ref(Some("left-arc".into()))
-        .with_endpoint_refs(vec!["left-top".into(), "left-bottom".into()]),
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#right-arc").unwrap(),
-            sketch,
-            SketchGeometry::try_from(SketchGeometryDefinition::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new("sldprt:marker-geometry:2")
-                    .expect("nonempty source identity"),
-            })
-            .unwrap(),
-        )
-        .with_native_ref(Some("right-arc".into()))
-        .with_endpoint_refs(vec!["right-top".into(), "right-bottom".into()]),
+            },
+            "left-arc",
+            &["left-top", "left-bottom"],
+        ),
+        sketch_entity(
+            &sketch,
+            "synthetic:test:id#right-arc",
+            unsolved_marker_geometry(),
+            "right-arc",
+            &["right-top", "right-bottom"],
+        ),
     ];
 
     let mut ambiguous_entities = entities.clone();
@@ -1491,12 +1435,8 @@ fn a_profile_arc_whose_sweep_opposes_its_endpoint_references_reverses() {
     let b = Point2::new(1.0, 0.0);
     // The chord runs from A to B; the upper semicircle sweeps counter-clockwise
     // from B to A while its endpoint references list A first.
-    let chord = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#chord").unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line { start: a, end: b }).unwrap(),
-    )
-    .with_endpoint_refs(vec!["a".into(), "b".into()]);
+    let chord = line_entity("synthetic:test:id#chord", &sketch, a, b)
+        .with_endpoint_refs(vec!["a".into(), "b".into()]);
     let arc = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#arc").unwrap(),
         sketch,

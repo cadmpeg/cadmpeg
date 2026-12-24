@@ -4,6 +4,7 @@
 //! by the body placement.
 
 use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::math::solve::fast_gauss_newton_step;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FiniteVector3;
 
@@ -68,11 +69,7 @@ impl ProceduralChart<'_> {
                 v,
             )
         })?;
-        Ok(Partials {
-            point: self.placement.point(local.point.get()),
-            du: self.placement.vector(local.du.get()),
-            dv: self.placement.vector(local.dv.get()),
-        })
+        Ok(self.placement.partials(local.point, local.du, local.dv))
     }
 
     /// `uv` with each periodic parameter taken into its seed interval and
@@ -149,7 +146,7 @@ impl ProceduralChart<'_> {
                         (low + (high - low) * f64::from(index) / f64::from(count)).clamp(low, high)
                     }
                 });
-                match chart.point_charging_partials_with_hint(eval, uv[0], uv[1], &mut span_hint) {
+                match chart.point_with_hint(eval, uv[0], uv[1], &mut span_hint) {
                     Ok(reached) => starts.push((reached.distance(point), uv)),
                     Err(failure) if skipped(&failure) => {}
                     Err(failure) => return Err(failure),
@@ -200,7 +197,7 @@ pub(super) fn refine(
             break;
         };
         let Some((step_u, step_v)) =
-            cadmpeg_ir::math::solve::least_squares_step(du, dv, point.vector_from(partials.point))
+            fast_gauss_newton_step(du, dv, point.vector_from(partials.point))
         else {
             break;
         };
@@ -219,12 +216,8 @@ pub(super) fn refine(
             }
         };
         if small_move && matches!(chart, Chart::Nurbs(_)) {
-            let reached_point = match chart.point_charging_partials_with_hint(
-                eval,
-                next[0],
-                next[1],
-                &mut span_hint,
-            ) {
+            let reached_point = match chart.point_with_hint(eval, next[0], next[1], &mut span_hint)
+            {
                 Ok(p) => p,
                 Err(failure) if skipped(&failure) => break,
                 Err(failure) => return Err(failure),

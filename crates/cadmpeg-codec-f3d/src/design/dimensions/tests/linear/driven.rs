@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::presentation_frame;
 use super::super::project_dimension_constraints;
 use super::super::EPS_DIMENSION_PROJECTION_LINEAR;
-use super::{exact_pair, ExactPair};
+use super::{
+    exact_pair, ExactPair, Point2, SketchConstraintDefinition, SketchEntity, SketchGeometry,
+};
+use crate::design::dimensions::TypedFrameConflicts;
+use crate::design::sketches::SketchLocus;
+use crate::design::test_support::typed_annotation_of;
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
 };
@@ -14,7 +20,7 @@ fn styled(style: u8) -> Vec<u8> {
 }
 
 /// [`styled`], with the measured value `cm` in the linear measurement.
-fn measured(style: u8, cm: f64) -> Vec<u8> {
+pub(super) fn measured(style: u8, cm: f64) -> Vec<u8> {
     let mut bytes = vec![0; 129];
     bytes[97..105].copy_from_slice(&cm.to_le_bytes());
     bytes.push(style);
@@ -76,55 +82,6 @@ fn annotation_of(stream: &str, annotation_bytes: Vec<u8>) -> DesignDimensionAnno
     .unwrap()
 }
 
-/// [`annotation_of`] with every reference spelled as a 51-byte typed local
-/// reference, and paired flag byte `0`.
-fn typed_annotation_of(stream: &str, annotation_bytes: Vec<u8>) -> DesignDimensionAnnotationFrame {
-    let owner_reference_at = 194 + u64_from_index(annotation_bytes.len()) + 1;
-    let operand =
-        |index: u32, at: u64| crate::records::dimensions::DesignDimensionAnnotationOperand {
-            geometry_record_index: std::num::NonZeroU32::new(index),
-            geometry_reference_offset: at + 1,
-            role: 1,
-            role_offset: at + 51,
-        };
-    DesignDimensionAnnotationFrame::try_new_typed(
-        crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
-            id: format!("{stream}:design-dimension-annotation-frame#50"),
-            companion_record_index: None,
-            governing_companion_record_index: 22,
-            byte_offset: 0,
-            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
-                .unwrap(),
-            record_index: 50,
-            frame_length: 600,
-            operands: vec![operand(0, 24), operand(40, 79), operand(41, 134)],
-            entity_genesis: None,
-            metadata_absent: false,
-            annotation_bytes,
-            annotation_byte_offset: 194,
-            governing_owner_record_index: 21,
-            governing_owner_reference_offset: owner_reference_at,
-            return_members: [40, 41]
-                .into_iter()
-                .zip([owner_reference_at + 55, owner_reference_at + 106])
-                .map(|(value, offset)| crate::records::identity::Located {
-                    value: std::num::NonZeroU32::new(value).unwrap(),
-                    offset,
-                })
-                .collect(),
-            paired_class_tag: crate::records::references::DesignClassTag::try_from(
-                "257".to_owned(),
-            )
-            .unwrap(),
-            paired_byte_offset: 600,
-            owner_reference: 100,
-            owner_reference_offset: 620,
-        },
-        0,
-    )
-    .unwrap()
-}
-
 /// The presentation frame of the fixture's dimension, with text style
 /// `style` after an empty property block.
 fn presentation(stream: &str, style: u8) -> DesignDimensionPresentationFrame {
@@ -136,33 +93,15 @@ fn presentation(stream: &str, style: u8) -> DesignDimensionPresentationFrame {
 fn presentation_of(stream: &str, bytes: Vec<u8>) -> DesignDimensionPresentationFrame {
     let mut presentation_bytes = vec![0];
     presentation_bytes.extend(bytes);
+    let id = format!("{stream}:design-dimension-presentation-frame#60");
     DesignDimensionPresentationFrame {
-        id: format!("{stream}:design-dimension-presentation-frame#60"),
-        byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("289".to_owned()).unwrap(),
         record_index: 60,
-        frame_length: 0,
-        operands: [40, 41]
-            .into_iter()
-            .map(
-                |record_index| crate::records::dimensions::DesignDimensionPresentationOperand {
-                    geometry_record_index: std::num::NonZeroU32::new(record_index).unwrap(),
-                    geometry_reference_offset: 0,
-                    role: 0,
-                    role_offset: 0,
-                },
-            )
-            .collect(),
         presentation_bytes: presentation_bytes.into(),
-        presentation_byte_offset: 0,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("291".to_owned())
-            .unwrap(),
-        paired_byte_offset: 0,
         owner_reference: 100,
-        owner_reference_offset: 0,
         governing_owner_record_index: 21,
         governing_parameter_record_index: 20,
         governing_companion_record_index: 22,
+        ..presentation_frame(id, [40, 41])
     }
 }
 
@@ -263,6 +202,67 @@ fn a_driven_text_style_makes_the_constraint_driven() {
             );
         }
     }
+}
+
+/// The literal of a driven dimension can be older than its geometry (f3d.md
+/// §3.1, "Sketch dimensions"), so the operands of its presentation frame are
+/// checked against the measured value of the frame.
+#[test]
+fn a_driven_presentation_frame_binds_operands_at_its_measured_value() {
+    let ExactPair {
+        stream,
+        placement,
+        parameter,
+        owner,
+        companion,
+        points,
+        sketch,
+        mut entities,
+        ..
+    } = exact_pair();
+    assert_eq!(parameter.evaluated_value().get(), 0.2);
+    entities[1] = SketchEntity::new(
+        entities[1].id().clone(),
+        sketch,
+        SketchGeometry::point(Point2::new(0.0, 3.0)).unwrap(),
+    )
+    .with_native_ref(entities[1].native_ref.clone());
+    let definitions = |style: u8| {
+        crate::design::dimensions::project_dimension_constraints(
+            &crate::design::dimensions::DimensionConstraintInputs {
+                placements: std::slice::from_ref(&placement),
+                parameters: std::slice::from_ref(&parameter),
+                owners: std::slice::from_ref(&owner),
+                pairs: &[],
+                groups: &[],
+                annotation_frames: &[],
+                null_pairs: &[],
+                companions: std::slice::from_ref(&companion),
+                recipe_records: &[],
+                points: &points,
+                curves: &[],
+                entities: &entities,
+            },
+            &[presentation_of(stream, measured(style, 0.3))],
+            &[],
+            EPS_DIMENSION_PROJECTION_LINEAR,
+        )
+        .0
+        .into_iter()
+        .map(|constraint| constraint.definition)
+        .collect::<Vec<_>>()
+    };
+    let driven = definitions(1);
+    assert!(
+        matches!(
+            driven.as_slice(),
+            [SketchConstraintDefinition::VerticalDistance { first, second, .. }]
+                if *first == SketchLocus::Entity(entities[0].id().clone())
+                    && *second == SketchLocus::Entity(entities[1].id().clone())
+        ),
+        "{driven:#?}"
+    );
+    assert!(definitions(0).is_empty());
 }
 
 /// A parameter of a driven dimension is driven: its record's trailer states
@@ -415,7 +415,7 @@ fn a_typed_frame_gives_its_driven_style_to_the_kept_relation() {
     } = exact_pair();
     for (style, driving) in [(1, Some(false)), (0, None)] {
         let frame = typed_annotation_of(stream, measured(style, 0.2));
-        let (constraints, kept) = crate::design::dimensions::project_dimension_constraints(
+        let (constraints, conflicts) = crate::design::dimensions::project_dimension_constraints(
             &crate::design::dimensions::DimensionConstraintInputs {
                 placements: std::slice::from_ref(&placement),
                 parameters: std::slice::from_ref(&parameter),
@@ -434,7 +434,7 @@ fn a_typed_frame_gives_its_driven_style_to_the_kept_relation() {
             &[],
             EPS_DIMENSION_PROJECTION_LINEAR,
         );
-        assert!(kept.is_empty(), "style {style}: {kept:?}");
+        assert_eq!(conflicts, TypedFrameConflicts::default(), "style {style}");
         assert!(
             !constraints.is_empty()
                 && constraints

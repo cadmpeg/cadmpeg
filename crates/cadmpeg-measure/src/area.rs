@@ -13,7 +13,7 @@
 use crate::ahead::integrate_piece;
 use crate::boundary::piece::{Piece, Sample};
 use crate::boundary::ResolvedLoop;
-use crate::canonical::column::{span_basis_table, Column, SpanBasis};
+use crate::canonical::column::{Column, SpanBasis};
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
@@ -44,6 +44,15 @@ fn antiderivative(chart: &Chart, v: f64) -> Measure<f64> {
     chart.area_antiderivative(v).ok_or_else(elliptic_cone)
 }
 
+/// Whether the chart has no closed form, so its area integrals run the
+/// generic quadrature.
+fn needs_generic_quadrature(chart: &Chart<'_>) -> bool {
+    matches!(
+        chart,
+        Chart::Nurbs(_) | Chart::Procedural(_) | Chart::Canal(_)
+    ) || chart.elliptic()
+}
+
 /// `∮ (G(v) − G(base)) du` over one loop on an analytic chart, or
 /// `∮ F du` with the generic inner integral `F(u, v) = −∫_base^v |N(u, s)| ds`
 /// on a NURBS or procedural chart. `scale` is the length the quadrature target
@@ -55,11 +64,7 @@ pub(crate) fn loop_integral(
     base: f64,
     scale: f64,
 ) -> Measure<LoopIntegral> {
-    if matches!(
-        chart,
-        Chart::Nurbs(_) | Chart::Procedural(_) | Chart::Canal(_)
-    ) || chart.elliptic()
-    {
+    if needs_generic_quadrature(chart) {
         return generic_loop_integral(eval, chart, resolved, base, scale);
     }
     cut_loop_integral(eval, chart, resolved, base, None, scale)
@@ -75,11 +80,7 @@ pub(crate) fn loop_integral_for_classification(
     base: f64,
     scale: f64,
 ) -> Measure<(LoopIntegral, bool)> {
-    if matches!(
-        chart,
-        Chart::Nurbs(_) | Chart::Procedural(_) | Chart::Canal(_)
-    ) || chart.elliptic()
-    {
+    if needs_generic_quadrature(chart) {
         if let Some(coarse) = generic_loop_integral_coarse(eval, chart, resolved, base, scale)? {
             return Ok((coarse, false));
         }
@@ -292,7 +293,7 @@ fn crease_shift(
         for t in piece.knot_crossings(eval, chart, axis)? {
             let sample = piece.sample(eval, chart, t)?;
             let off = distance(&creases, sample.uv[axis]);
-            if off > distance(&knots, sample.uv[axis]) {
+            if off > distance(knots, sample.uv[axis]) {
                 continue;
             }
             let offset = off + sample.uncertainty[axis];
@@ -335,28 +336,22 @@ fn accept(error: f64, scale: f64) -> Measure<()> {
     Ok(())
 }
 
-fn chart_span_bases(chart: &Chart<'_>, along_u: bool) -> Option<Vec<Option<SpanBasis>>> {
-    let Chart::Nurbs(nurbs) = chart else {
-        return None;
-    };
-    if nurbs.evaluation.is_some() || nurbs.column_offset.is_some() {
-        return None;
+/// `|N|` at the `K` nodes `xs` of one panel, in one batch where the column
+/// admits it, else node by node in `order`.
+fn eval_normals<const K: usize>(
+    eval: &Eval<'_, '_>,
+    column: &Column<'_, '_>,
+    xs: [f64; K],
+    order: [usize; K],
+) -> Measure<[[f64; 1]; K]> {
+    if let Some(norms) = column.sample_span_normals_norm::<K>(eval, &xs)? {
+        return Ok(norms.map(|n| [n]));
     }
-    if along_u {
-        let degree = usize::try_from(nurbs.surface.u_degree()).ok()?;
-        span_basis_table(
-            nurbs.surface.u_knots().as_slice(),
-            degree,
-            nurbs.surface.u_count(),
-        )
-    } else {
-        let degree = usize::try_from(nurbs.surface.v_degree()).ok()?;
-        span_basis_table(
-            nurbs.surface.v_knots().as_slice(),
-            degree,
-            nurbs.surface.v_count(),
-        )
+    let mut out = [[0.0; 1]; K];
+    for idx in order {
+        out[idx] = [column.normal(eval, xs[idx])?.norm()];
     }
+    Ok(out)
 }
 
 fn eval_gk15_normals(
@@ -366,15 +361,7 @@ fn eval_gk15_normals(
     b: f64,
 ) -> Measure<[[f64; 1]; NODES]> {
     const FALLBACK_ORDER: [usize; NODES] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
-    let xs = gauss_kronrod_nodes(a, b);
-    if let Some(norms) = column.sample_span_normals_norm::<NODES>(eval, &xs)? {
-        return Ok(norms.map(|n| [n]));
-    }
-    let mut out = [[0.0; 1]; NODES];
-    for idx in FALLBACK_ORDER {
-        out[idx] = [column.normal(eval, xs[idx])?.norm()];
-    }
-    Ok(out)
+    eval_normals(eval, column, gauss_kronrod_nodes(a, b), FALLBACK_ORDER)
 }
 
 fn eval_gk7_normals(
@@ -384,15 +371,39 @@ fn eval_gk7_normals(
     b: f64,
 ) -> Measure<[[f64; 1]; NODES_GK7]> {
     const FALLBACK_ORDER: [usize; NODES_GK7] = [3, 0, 6, 1, 5, 2, 4];
-    let xs = nodes_gk7(a, b);
-    if let Some(norms) = column.sample_span_normals_norm::<NODES_GK7>(eval, &xs)? {
-        return Ok(norms.map(|n| [n]));
+    eval_normals(eval, column, nodes_gk7(a, b), FALLBACK_ORDER)
+}
+
+/// `∫ |N| ds` over `[from, to]` of one isoline and its error estimate.
+/// `breaks` and `width` are [`Chart::isoline_breaks`] of the isoline.
+fn isoline_area(
+    eval: &Eval<'_, '_>,
+    column: &Column<'_, '_>,
+    [from, to]: [f64; 2],
+    (breaks, width): (&[f64], f64),
+    scale: f64,
+) -> Measure<(f64, f64)> {
+    if let Some((value, error)) = column.affine(eval)?.and_then(|a| a.area(from, to)) {
+        return Ok((value, error));
     }
-    let mut out = [[0.0; 1]; NODES_GK7];
-    for idx in FALLBACK_ORDER {
-        out[idx] = [column.normal(eval, xs[idx])?.norm()];
+    let mut charge = |units| eval.charge(units);
+    let mut eval_panel = |a: f64, b: f64| eval_gk15_normals(eval, column, a, b);
+    let integral = integrate_panels(
+        &mut charge,
+        &mut eval_panel,
+        from,
+        to,
+        breaks,
+        Target::inner([scale * scale / width]),
+    )?;
+    if !integral.converged {
+        return Err(MeasureFailure::unavailable(
+            UnavailableReason::QuadratureNotConverged,
+            None,
+            "the inner area quadrature did not converge",
+        ));
     }
-    Ok(out)
+    Ok((integral.value[0], integral.error[0]))
 }
 
 /// `∫_from^to |N(u, s)| ds` along a `v`-isoline and its error estimate.
@@ -404,32 +415,8 @@ fn inner(
     scale: f64,
     span_bases: Option<&[Option<SpanBasis>]>,
 ) -> Measure<(f64, f64)> {
-    let column = Column::new_with_bases(eval, chart, u, span_bases)?;
-    if let Some((value, error)) = column.affine(eval)?.and_then(|a| a.area(from, to)) {
-        return Ok((value, error));
-    }
-    let (breaks, width) = match chart {
-        Chart::Nurbs(nurbs) => (nurbs.v_breaks(), nurbs.width(0)),
-        _ => (Vec::new(), 1.0),
-    };
-    let mut charge = |units| eval.charge(units);
-    let mut eval_panel = |a: f64, b: f64| eval_gk15_normals(eval, &column, a, b);
-    let integral = integrate_panels(
-        &mut charge,
-        &mut eval_panel,
-        from,
-        to,
-        &breaks,
-        Target::inner([scale * scale / width]),
-    )?;
-    if !integral.converged {
-        return Err(MeasureFailure::unavailable(
-            UnavailableReason::QuadratureNotConverged,
-            None,
-            "the inner area quadrature did not converge",
-        ));
-    }
-    Ok((integral.value[0], integral.error[0]))
+    let column = Column::new_with_bases_in_range(eval, chart, u, span_bases, Some([from, to]))?;
+    isoline_area(eval, &column, [from, to], chart.isoline_breaks(0), scale)
 }
 
 /// `∫_from^to |N(s, v)| ds` along a `u`-isoline of a NURBS chart and its
@@ -442,32 +429,8 @@ fn inner_across(
     scale: f64,
     span_bases: Option<&[Option<SpanBasis>]>,
 ) -> Measure<(f64, f64)> {
-    let row = Column::across_with_bases(eval, chart, v, span_bases)?;
-    if let Some((value, error)) = row.affine(eval)?.and_then(|a| a.area(from, to)) {
-        return Ok((value, error));
-    }
-    let (breaks, width) = match chart {
-        Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
-        _ => (Vec::new(), 1.0),
-    };
-    let mut charge = |units| eval.charge(units);
-    let mut eval_panel = |a: f64, b: f64| eval_gk15_normals(eval, &row, a, b);
-    let integral = integrate_panels(
-        &mut charge,
-        &mut eval_panel,
-        from,
-        to,
-        &breaks,
-        Target::inner([scale * scale / width]),
-    )?;
-    if !integral.converged {
-        return Err(MeasureFailure::unavailable(
-            UnavailableReason::QuadratureNotConverged,
-            None,
-            "the inner area quadrature did not converge",
-        ));
-    }
-    Ok((integral.value[0], integral.error[0]))
+    let row = Column::across_with_bases_in_range(eval, chart, v, span_bases, Some([from, to]))?;
+    isoline_area(eval, &row, [from, to], chart.isoline_breaks(1), scale)
 }
 
 fn generic_loop_integral(
@@ -482,7 +445,7 @@ fn generic_loop_integral(
         Chart::Nurbs(nurbs) if chart.inner_along_u() => Some(nurbs.domain[0][0]),
         _ => None,
     };
-    let span_bases = chart_span_bases(chart, along_u.is_some());
+    let span_bases = chart.span_bases(along_u.is_some());
     let bases = span_bases.as_deref();
     let mut value = 0.0_f64;
     let mut error = 0.0_f64;
@@ -558,6 +521,34 @@ const COARSE_INNER_PANELS: usize = 32;
 const COARSE_OUTER_RELATIVE: f64 = 1.0e-2;
 const COARSE_INNER_RELATIVE: f64 = 1.0e-3;
 
+/// [`isoline_area`] by the 7-point rule at the coarse tolerance, `None` where
+/// it does not converge.
+fn isoline_area_coarse(
+    eval: &Eval<'_, '_>,
+    column: &Column<'_, '_>,
+    [from, to]: [f64; 2],
+    (breaks, width): (&[f64], f64),
+    scale: f64,
+) -> Measure<Option<(f64, f64)>> {
+    if let Some((value, error)) = column.affine(eval)?.and_then(|a| a.area(from, to)) {
+        return Ok(Some((value, error)));
+    }
+    let mut charge = |units| eval.charge(units);
+    let mut eval_panel = |a: f64, b: f64| eval_gk7_normals(eval, column, a, b);
+    let integral = integrate_gk7_panels(
+        &mut charge,
+        &mut eval_panel,
+        from,
+        to,
+        breaks,
+        Target::inner([scale * scale / width]).with_relative(COARSE_INNER_RELATIVE),
+        COARSE_INNER_PANELS,
+    )?;
+    Ok(integral
+        .converged
+        .then_some((integral.value[0], integral.error[0])))
+}
+
 fn inner_coarse(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
@@ -566,28 +557,8 @@ fn inner_coarse(
     scale: f64,
     span_bases: Option<&[Option<SpanBasis>]>,
 ) -> Measure<Option<(f64, f64)>> {
-    let column = Column::new_with_bases(eval, chart, u, span_bases)?;
-    if let Some((value, error)) = column.affine(eval)?.and_then(|a| a.area(from, to)) {
-        return Ok(Some((value, error)));
-    }
-    let (breaks, width) = match chart {
-        Chart::Nurbs(nurbs) => (nurbs.v_breaks(), nurbs.width(0)),
-        _ => (Vec::new(), 1.0),
-    };
-    let mut charge = |units| eval.charge(units);
-    let mut eval_panel = |a: f64, b: f64| eval_gk7_normals(eval, &column, a, b);
-    let integral = integrate_gk7_panels(
-        &mut charge,
-        &mut eval_panel,
-        from,
-        to,
-        &breaks,
-        Target::inner([scale * scale / width]).with_relative(COARSE_INNER_RELATIVE),
-        COARSE_INNER_PANELS,
-    )?;
-    Ok(integral
-        .converged
-        .then_some((integral.value[0], integral.error[0])))
+    let column = Column::new_with_bases_in_range(eval, chart, u, span_bases, Some([from, to]))?;
+    isoline_area_coarse(eval, &column, [from, to], chart.isoline_breaks(0), scale)
 }
 
 fn inner_across_coarse(
@@ -598,28 +569,8 @@ fn inner_across_coarse(
     scale: f64,
     span_bases: Option<&[Option<SpanBasis>]>,
 ) -> Measure<Option<(f64, f64)>> {
-    let row = Column::across_with_bases(eval, chart, v, span_bases)?;
-    if let Some((value, error)) = row.affine(eval)?.and_then(|a| a.area(from, to)) {
-        return Ok(Some((value, error)));
-    }
-    let (breaks, width) = match chart {
-        Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
-        _ => (Vec::new(), 1.0),
-    };
-    let mut charge = |units| eval.charge(units);
-    let mut eval_panel = |a: f64, b: f64| eval_gk7_normals(eval, &row, a, b);
-    let integral = integrate_gk7_panels(
-        &mut charge,
-        &mut eval_panel,
-        from,
-        to,
-        &breaks,
-        Target::inner([scale * scale / width]).with_relative(COARSE_INNER_RELATIVE),
-        COARSE_INNER_PANELS,
-    )?;
-    Ok(integral
-        .converged
-        .then_some((integral.value[0], integral.error[0])))
+    let row = Column::across_with_bases_in_range(eval, chart, v, span_bases, Some([from, to]))?;
+    isoline_area_coarse(eval, &row, [from, to], chart.isoline_breaks(1), scale)
 }
 
 fn generic_loop_integral_coarse(
@@ -636,7 +587,7 @@ fn generic_loop_integral_coarse(
         Chart::Nurbs(nurbs) if chart.inner_along_u() => Some(nurbs.domain[0][0]),
         _ => None,
     };
-    let span_bases = chart_span_bases(chart, along_u.is_some());
+    let span_bases = chart.span_bases(along_u.is_some());
     let bases = span_bases.as_deref();
     let mut value = 0.0_f64;
     let mut error = 0.0_f64;
@@ -766,7 +717,7 @@ pub(crate) fn domain_area(eval: &Eval<'_, '_>, chart: &Chart<'_>, scale: f64) ->
         ));
     };
     let [[u0, u1], v] = nurbs.domain;
-    let span_bases = chart_span_bases(chart, false);
+    let span_bases = chart.span_bases(false);
     let bases = span_bases.as_deref();
     let mut charge = |units| eval.charge(units);
     let mut integrand = |u: f64| -> Measure<[f64; 2]> {
@@ -778,7 +729,7 @@ pub(crate) fn domain_area(eval: &Eval<'_, '_>, chart: &Chart<'_>, scale: f64) ->
         &mut integrand,
         u0,
         u1,
-        &nurbs.u_breaks(),
+        nurbs.u_breaks(),
         Target::outer([scale * scale, scale * scale]),
     )?;
     let numeric_error = integral.error[0] + integral.value[1].abs();

@@ -267,3 +267,57 @@ fn reference_edge_version_seven_reads_ordered_group_slots() {
         );
     });
 }
+
+/// A one-edge version-7 operation with the flip byte `flip` and the two
+/// nullable references of the height target.
+fn version_seven_operation(flip: u8, target: [Option<u32>; 2]) -> Vec<u8> {
+    let mut bytes = operation(1, 1, true, false, false);
+    let side = 21 + prologue::LEN + 4 * 11 + 4;
+    let radius_end = side + v7_side::RADIUS_CONTROL + 8;
+    let mut tail = v7_side::RADIUS_CONTROL_CODE_VALUE.to_le_bytes().to_vec();
+    tail.extend([0; 4]);
+    for index in target {
+        reference(&mut tail, index, false);
+    }
+    bytes.splice(radius_end..radius_end + 6, tail);
+    bytes[side + 4] = flip;
+    bytes.resize(4096, 0);
+    bytes
+}
+
+#[test]
+fn reference_edge_version_seven_reads_the_flip_and_the_height_target() {
+    with_decode_context(|ctx| {
+        let read = |flip, target| {
+            let bytes = version_seven_operation(flip, target);
+            let mut scopes = [scope()];
+            let types = HashMap::from([(10, (OPERATION_GUID, 7))]);
+            let records = IndexedRecordOffsets::build(&bytes);
+            bind(ctx, &bytes, &records, &types, &mut scopes).expect("bounded native read");
+            let [scope] = scopes;
+            let parsed = scope.edge_flange_construction().cloned();
+            assert!(parsed
+                .as_ref()
+                .is_none_or(|parsed| parsed.valid_for_scope(&scope)));
+            parsed
+        };
+        let value = |field: Option<Located<u32>>| field.map(|field| field.value);
+        for (flip, flipped) in [(0, false), (1, true)] {
+            let parsed = read(flip, [None, None]).expect("distance height");
+            assert_eq!(parsed.flipped.expect("flip").value, flipped);
+            assert!(parsed.height_offset_owner.is_none());
+            assert!(parsed.height_target_group.is_none());
+        }
+        let parsed = read(0, [Some(73), Some(72)]).expect("height up to an object");
+        assert_eq!(value(parsed.height_offset_owner), Some(73));
+        assert_eq!(value(parsed.height_target_group), Some(72));
+        for (flip, target) in [
+            (2, [None, None]),
+            (0, [Some(73), None]),
+            (0, [None, Some(72)]),
+            (0, [Some(73), Some(99)]),
+        ] {
+            assert!(read(flip, target).is_none());
+        }
+    });
+}

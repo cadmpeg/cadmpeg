@@ -7,6 +7,7 @@
     clippy::uninlined_format_args
 )]
 
+use crate::test_support::zip_fixture::design_stream_archive;
 use cadmpeg_core::decode::u64_from_index;
 
 use std::io::{Cursor, Write};
@@ -25,7 +26,7 @@ fn flat_pattern_settings_retain_the_complete_type_table_and_related_headers() {
     let stored = crate::zip_write::file_options(CompressionMethod::Stored);
     let meta_name = "FlatPatternAssetSubType/Design1/MetaStream.dat";
     let bulk_name = "FlatPatternAssetSubType/Design1/BulkStream.dat";
-    for (version, expected_types) in [(2, 3), (1, 0)] {
+    for (version, expected_types) in [(1, 3), (2, 3), (4, 0)] {
         let meta = design_metastream_with_records(
             &[
                 (SETTINGS_GUID, "", version, "Fusion", &[50]),
@@ -65,7 +66,7 @@ fn flat_pattern_settings_retain_the_complete_type_table_and_related_headers() {
             let types = super::decode_types(scan).unwrap();
             assert_eq!(types.len(), expected_types);
             let timelines = super::decode_feature_timelines(scan, &mut Vec::new()).unwrap();
-            if version == 2 {
+            if expected_types != 0 {
                 assert_eq!(timelines.len(), 1);
                 assert_eq!(timelines[0].record_index.get(), 35);
                 assert_eq!(timelines[0].context_record_index.get(), 50);
@@ -151,15 +152,8 @@ fn design_type_copy_keeps_table_entities_module_and_id() {
         )],
         &[],
     );
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
-        .unwrap();
-    zip.write_all(&[]).unwrap();
-    zip.start_file(meta_name, stored).unwrap();
-    zip.write_all(&meta).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive =
+        design_stream_archive("FusionAssetName[Active]/Design1/BulkStream.dat", &[], &meta);
     let types = with_scan(&archive, super::decode_types).unwrap();
     assert_eq!(types.len(), 1);
     assert_eq!(types[0].module, "Component");
@@ -951,15 +945,7 @@ fn component_naming_space_keeps_context_and_id() {
     bulk.extend_from_slice(&17_u64.to_le_bytes());
     bulk.extend_from_slice(&[0, 0]);
     crate::test_support::lp_utf16(&mut bulk, context_uuid);
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(bulk_name, stored).unwrap();
-    zip.write_all(&bulk).unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&meta).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = design_stream_archive(bulk_name, &bulk, &meta);
     let spaces = with_scan(&archive, super::decode_component_naming_spaces)
         .unwrap()
         .spaces;
@@ -1462,6 +1448,7 @@ fn component_origins_pairs_strictly_interleaved_complete_runs() {
         context_uuid_offset: 0,
         name: None,
         name_offset: None,
+        body_context: None,
     };
 
     let mut types = origin_design_types(meta, 40);

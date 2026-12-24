@@ -60,6 +60,7 @@ use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
 use cadmpeg_ir::design::names::TopoName;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
@@ -797,6 +798,33 @@ pub(super) fn plan_with_expressions<'a>(
                 None => feature.to_string(),
             }),
     ));
+    losses.extend(named_loss(
+        F3dLossCode::WriterDesignRecordOmitted,
+        "native option",
+        "the F3D Revolve item has no carrier for these options",
+        item.items()
+            .iter()
+            .chain(&rolled_items)
+            .filter_map(|item| records.get(item.feature()))
+            .flat_map(|record| match &record.definition.operation {
+                FeatureOperation::Revolve(revolve) => revolve
+                    .native_options
+                    .keys()
+                    .map(|name| format!("{} {name}", record.id))
+                    .collect(),
+                _ => Vec::new(),
+            }),
+    ));
+    losses.extend(named_loss(
+        F3dLossCode::WriterDesignRecordOmitted,
+        "direction or axis input",
+        "the document does not state the role of the input, so the item is built from the resolved value",
+        item.items()
+            .iter()
+            .chain(&rolled_items)
+            .filter_map(|item| records.get(item.feature()))
+            .flat_map(|record| item::unwritten_inputs(record)),
+    ));
     losses.extend(unwritten_records(
         target,
         scope,
@@ -1323,6 +1351,54 @@ fn sketch_plan<'a>(
     }
 }
 
+/// The native record of each sketch of the root scope whose every curve the
+/// writer writes in its `Sketch` item with `fallback`.
+pub(super) fn written_sketch_records<'a>(
+    target: &'a CadIr,
+    fallback: &Fallback,
+) -> BTreeSet<&'a str> {
+    if fallback.reason(Part::Sketches).is_some() {
+        return BTreeSet::new();
+    }
+    let Some(scope) = root_scope(target) else {
+        return BTreeSet::new();
+    };
+    let features = scope_features(target, scope);
+    let plan = sketch_plan(
+        target,
+        &features,
+        fallback.reason(Part::Planes),
+        &fallback.sketches,
+    );
+    plan.items
+        .iter()
+        .filter(|item| {
+            target
+                .design
+                .sketch_entities
+                .iter()
+                .filter(|entity| {
+                    &entity.sketch == item.sketch
+                        && !matches!(
+                            entity.definition.solved_curve(),
+                            Some(PlanarCurve::Point(_))
+                        )
+                })
+                .all(|entity| item.entities.contains_key(&entity.id))
+        })
+        .filter_map(|item| {
+            target
+                .design
+                .sketches
+                .iter()
+                .find(|sketch| &sketch.id == item.sketch)?
+                .native_ref
+                .as_ref()
+        })
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        .collect()
+}
+
 /// The design scope of the root definition: the document's one scope, or
 /// the scope whose definition no occurrence places.
 pub(in crate::writer::generate) fn root_scope(target: &CadIr) -> Option<&DesignScope> {
@@ -1787,7 +1863,8 @@ fn member_id(member: &Member) -> &str {
 /// Every feature of the scope's containers, in container order. Beside the
 /// written timeline the stateless members of a group come first: they have
 /// no place in the timeline (cadir-v11.md §5.2), so no feature of it stands
-/// before them and its marker does not roll them back.
+/// before them and its marker does not roll them back. They also come first
+/// in a scope without an ordered container, whose members have no order.
 fn scope_features<'a>(target: &'a CadIr, scope: &'a DesignScope) -> Vec<&'a FeatureId> {
     let containers = target
         .design
@@ -1800,9 +1877,20 @@ fn scope_features<'a>(target: &'a CadIr, scope: &'a DesignScope) -> Vec<&'a Feat
     for root in &scope.roots {
         walk(root, &containers, &mut visited, &mut features);
     }
-    if let Some(Container::Ordered { id, .. }) = written_timeline(target, scope) {
-        let mut listed = Vec::new();
-        walk(id, &containers, &mut BTreeSet::new(), &mut listed);
+    let mut listed = Vec::new();
+    let timeline = written_timeline(target, scope);
+    if let Some(timeline) = timeline {
+        walk(
+            timeline.id(),
+            &containers,
+            &mut BTreeSet::new(),
+            &mut listed,
+        );
+    }
+    let ordered = visited
+        .iter()
+        .any(|id| matches!(containers.get(id), Some(Container::Ordered { .. })));
+    if timeline.is_some() || !ordered {
         let listed = listed.into_iter().collect::<BTreeSet<_>>();
         features.sort_by_cached_key(|feature| {
             listed.contains(feature) || !target.is_stateless(feature, None).unwrap_or(false)

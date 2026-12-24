@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::{nonblank_literal, CodecError};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::codec_id;
@@ -471,114 +472,12 @@ impl<'a> WalkDepths<'a> {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-struct CycleNode {
-    order: Option<usize>,
-    low: usize,
-    on_stack: bool,
-}
-
-fn lower_cycle_link(nodes: &mut [CycleNode], node: usize, low: usize) {
-    if let Some(state) = nodes.get_mut(node) {
-        state.low = state.low.min(low);
-    }
-}
-
-/// Features on a reference cycle, a self-reference included, found by an
-/// iterative Tarjan walk over child references.
+/// Features on a reference cycle, a self-reference included.
 fn cyclic_features<'a>(entities: &BTreeMap<&'a str, &'a Entity>) -> BTreeSet<&'a str> {
-    let keys = entities.keys().copied().collect::<Vec<_>>();
-    let positions = keys
-        .iter()
-        .enumerate()
-        .map(|(position, key)| (*key, position))
-        .collect::<BTreeMap<_, _>>();
     let children = entities
-        .values()
-        .map(|feature| {
-            child_feature_ids(feature)
-                .filter_map(|child| positions.get(child).copied())
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let no_children: &[usize] = &[];
-    let mut nodes = vec![CycleNode::default(); keys.len()];
-    let mut discovered = 0_usize;
-    let mut stack = Vec::new();
-    let mut cyclic = BTreeSet::new();
-    for root in 0..keys.len() {
-        if nodes.get(root).is_none_or(|node| node.order.is_some()) {
-            continue;
-        }
-        let mut frames = Vec::new();
-        let mut next = Some(root);
-        loop {
-            if let Some(node) = next.take() {
-                let Some(state) = nodes.get_mut(node) else {
-                    break;
-                };
-                *state = CycleNode {
-                    order: Some(discovered),
-                    low: discovered,
-                    on_stack: true,
-                };
-                let Some(after) = discovered.checked_add(1) else {
-                    break;
-                };
-                discovered = after;
-                stack.push(node);
-                let edges = children.get(node).map_or(no_children, Vec::as_slice);
-                frames.push((node, edges.iter()));
-            }
-            let Some((node, edges)) = frames.last_mut() else {
-                break;
-            };
-            let node = *node;
-            if let Some(child) = edges.next().copied() {
-                match nodes.get(child).copied() {
-                    Some(CycleNode { order: None, .. }) => next = Some(child),
-                    Some(CycleNode {
-                        order: Some(order),
-                        on_stack: true,
-                        ..
-                    }) => lower_cycle_link(&mut nodes, node, order),
-                    _ => {}
-                }
-                continue;
-            }
-            frames.pop();
-            let Some(state) = nodes.get(node).copied() else {
-                break;
-            };
-            if let Some((parent, _)) = frames.last() {
-                lower_cycle_link(&mut nodes, *parent, state.low);
-            }
-            if state.order != Some(state.low) {
-                continue;
-            }
-            let mut members = Vec::new();
-            while let Some(member) = stack.pop() {
-                if let Some(member_state) = nodes.get_mut(member) {
-                    member_state.on_stack = false;
-                }
-                members.push(member);
-                if member == node {
-                    break;
-                }
-            }
-            let self_reference = children
-                .get(node)
-                .is_some_and(|edges| edges.contains(&node));
-            if members.len() > 1 || self_reference {
-                cyclic.extend(
-                    members
-                        .into_iter()
-                        .filter_map(|member| keys.get(member).copied()),
-                );
-            }
-        }
-    }
-    cyclic
+        .iter()
+        .map(|(&id, &feature)| (id, child_feature_ids(feature)));
+    keyed_cycles(children).members().collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -866,21 +765,23 @@ fn parse_entity(
         match section {
             "Strings" if !seen_strings => {
                 seen_strings = true;
-                let Some(values) = read_strings(cursor) else {
+                let Some(values) = read_map(cursor, 2, "EndStrings", |cursor| {
+                    pstr(cursor).map(str::to_owned)
+                }) else {
                     return Ok(None);
                 };
                 entity.strings = values;
             }
             "Integers" if !seen_integers => {
                 seen_integers = true;
-                let Some(values) = read_integers(cursor) else {
+                let Some(values) = read_map(cursor, 5, "EndIntegers", View::i32_le) else {
                     return Ok(None);
                 };
                 entity.integers = values;
             }
             "Doubles" if !seen_doubles => {
                 seen_doubles = true;
-                let Some(values) = read_doubles(cursor) else {
+                let Some(values) = read_map(cursor, 9, "EndDoubles", View::f64_le) else {
                     return Ok(None);
                 };
                 entity.doubles = values;
@@ -912,52 +813,40 @@ fn parse_entity(
     }
 }
 
-fn read_strings(cursor: &mut View<'_>) -> Option<BTreeMap<String, String>> {
+/// A counted map of distinct names to values, closed by the `end` tag.
+fn read_map<'a, T>(
+    cursor: &mut View<'a>,
+    min_entry_bytes: usize,
+    end: &str,
+    read_value: impl Fn(&mut View<'a>) -> Option<T>,
+) -> Option<BTreeMap<String, T>> {
+    let count = cursor.u32_le()?;
+    let count = cursor.counted(u64::from(count), min_entry_bytes)?.get();
+    let mut values = BTreeMap::new();
+    for _ in 0..count {
+        let (Some(name), Some(value)) = (pstr(cursor), read_value(cursor)) else {
+            return None;
+        };
+        if values.contains_key(name) {
+            return None;
+        }
+        values.insert(name.to_owned(), value);
+    }
+    (pstr(cursor) == Some(end)).then_some(values)
+}
+
+/// A counted list of string pairs, each made into a value by `make`.
+fn read_pairs<T>(cursor: &mut View<'_>, make: impl Fn(&str, &str) -> T) -> Option<Vec<T>> {
     let count = cursor.u32_le()?;
     let count = cursor.counted(u64::from(count), 2)?.get();
-    let mut values = BTreeMap::new();
+    let mut pairs = Vec::new();
     for _ in 0..count {
-        let (Some(name), Some(value)) = (pstr(cursor), pstr(cursor)) else {
+        let (Some(first), Some(second)) = (pstr(cursor), pstr(cursor)) else {
             return None;
         };
-        if values.contains_key(name) {
-            return None;
-        }
-        values.insert(name.to_owned(), value.to_owned());
+        pairs.push(make(first, second));
     }
-    (pstr(cursor) == Some("EndStrings")).then_some(values)
-}
-
-fn read_integers(cursor: &mut View<'_>) -> Option<BTreeMap<String, i32>> {
-    let count = cursor.u32_le()?;
-    let count = cursor.counted(u64::from(count), 5)?.get();
-    let mut values = BTreeMap::new();
-    for _ in 0..count {
-        let (Some(name), Some(value)) = (pstr(cursor), cursor.i32_le()) else {
-            return None;
-        };
-        if values.contains_key(name) {
-            return None;
-        }
-        values.insert(name.to_owned(), value);
-    }
-    (pstr(cursor) == Some("EndIntegers")).then_some(values)
-}
-
-fn read_doubles(cursor: &mut View<'_>) -> Option<BTreeMap<String, f64>> {
-    let count = cursor.u32_le()?;
-    let count = cursor.counted(u64::from(count), 9)?.get();
-    let mut values = BTreeMap::new();
-    for _ in 0..count {
-        let (Some(name), Some(value)) = (pstr(cursor), cursor.f64_le()) else {
-            return None;
-        };
-        if values.contains_key(name) {
-            return None;
-        }
-        values.insert(name.to_owned(), value);
-    }
-    (pstr(cursor) == Some("EndDoubles")).then_some(values)
+    Some(pairs)
 }
 
 fn read_objects(
@@ -966,25 +855,12 @@ fn read_objects(
     end: &str,
     child_depth: usize,
 ) -> Result<Option<ObjectSection>, CodecError> {
-    let Some(count) = cursor.u32_le() else {
+    let Some(references) = read_pairs(cursor, |id, class| Reference {
+        id: id.to_owned(),
+        class: class.to_owned(),
+    }) else {
         return Ok(None);
     };
-    let Some(count) = cursor
-        .counted(u64::from(count), 2)
-        .map(cadmpeg_core::decode::BoundedCount::get)
-    else {
-        return Ok(None);
-    };
-    let mut references = Vec::new();
-    for _ in 0..count {
-        let (Some(id), Some(class)) = (pstr(cursor), pstr(cursor)) else {
-            return Ok(None);
-        };
-        references.push(Reference {
-            id: id.to_owned(),
-            class: class.to_owned(),
-        });
-    }
     let mut entities = Vec::new();
     loop {
         let Some(next) = peek_pstr(cursor) else {
@@ -1012,22 +888,10 @@ fn read_related(
     cursor: &mut View<'_>,
     child_depth: usize,
 ) -> Result<Option<Vec<RelatedObject>>, CodecError> {
-    let Some(count) = cursor.u32_le() else {
-        return Ok(None);
-    };
-    let Some(count) = cursor
-        .counted(u64::from(count), 2)
-        .map(cadmpeg_core::decode::BoundedCount::get)
+    let Some(descriptors) = read_pairs(cursor, |name, class| (name.to_owned(), class.to_owned()))
     else {
         return Ok(None);
     };
-    let mut descriptors = Vec::new();
-    for _ in 0..count {
-        let (Some(name), Some(class)) = (pstr(cursor), pstr(cursor)) else {
-            return Ok(None);
-        };
-        descriptors.push((name.to_owned(), class.to_owned()));
-    }
     let mut related = Vec::new();
     for (name, class) in descriptors {
         let Some(entity) = parse_entity(ctx, cursor, child_depth)? else {
@@ -1966,9 +1830,10 @@ fn project_dimension(
             (cadmpeg_ir::codec_name!("sldprt:lower_deviation"), lower),
             (cadmpeg_ir::codec_name!("sldprt:upper_deviation"), upper),
         ] {
-            annotation
-                .native_options
-                .insert(key, measure_option(PmiValue::from_parts(value, quantity)));
+            annotation.native_options.insert(
+                key,
+                NativeOption::measured(PmiValue::from_parts(value, quantity)),
+            );
         }
     }
     Ok(Some((annotation, inferred_spherical_target)))
@@ -2025,31 +1890,35 @@ fn implicit_dimension_nominal(
     feature_index: &FeatureIndex<'_>,
     rendered: &[RenderedDimension],
 ) -> Result<Option<FiniteReal>, CodecError> {
-    let source =
-        match short_class(&entity.class) {
-            "GdtDiameter" => diameter_nominal(ctx, counterbores, entity, feature_index)?,
-            "GdtDepth" => depth_nominal(ctx, counterbores, entity, feature_index)?,
-            "GdtWidth" => {
-                width_from_applied_geometry(ctx, entity, feature_index)?.map(ImplicitNominal::Exact)
-            }
-            "GdtRadius" => radius_from_applied_geometry(ctx, entity, feature_index)?
-                .map(ImplicitNominal::Exact),
-            "GdtLength" => length_from_applied_geometry(ctx, entity, feature_index)?
-                .map(ImplicitNominal::Exact),
-            "GdtDistanceBetween" => {
-                directional_distance(ctx, entity, feature_index)?.map(ImplicitNominal::Exact)
-            }
-            "GdtCounterBore" => {
-                counterbore_from_direct_geometry(entity, feature_index).map(ImplicitNominal::Exact)
-            }
-            "GdtCounterSinkDiameter" => {
-                countersink_diameter_from_direct_geometry(entity, feature_index)
-                    .map(ImplicitNominal::Exact)
-            }
-            "GdtCounterSinkAngle" => countersink_angle_from_direct_geometry(entity, feature_index)
-                .map(ImplicitNominal::Exact),
-            _ => None,
-        };
+    let source = match short_class(&entity.class) {
+        "GdtDiameter" => diameter_nominal(ctx, counterbores, entity, feature_index)?,
+        "GdtDepth" => depth_nominal(ctx, counterbores, entity, feature_index)?,
+        "GdtWidth" => measurement_from_applied_geometry(entity, |id| {
+            width_for_feature(ctx, id, feature_index)
+        })?
+        .map(ImplicitNominal::Exact),
+        "GdtRadius" => measurement_from_applied_geometry(entity, |id| {
+            radius_for_feature(ctx, id, feature_index)
+        })?
+        .map(ImplicitNominal::Exact),
+        "GdtLength" => measurement_from_applied_geometry(entity, |id| {
+            length_for_feature(ctx, id, feature_index)
+        })?
+        .map(ImplicitNominal::Exact),
+        "GdtDistanceBetween" => {
+            directional_distance(ctx, entity, feature_index)?.map(ImplicitNominal::Exact)
+        }
+        "GdtCounterBore" => {
+            counterbore_from_direct_geometry(entity, feature_index).map(ImplicitNominal::Exact)
+        }
+        "GdtCounterSinkDiameter" => {
+            countersink_diameter_from_direct_geometry(entity, feature_index)
+                .map(ImplicitNominal::Exact)
+        }
+        "GdtCounterSinkAngle" => countersink_angle_from_direct_geometry(entity, feature_index)
+            .map(ImplicitNominal::Exact),
+        _ => None,
+    };
     let Some(source) = source else {
         return Ok(None);
     };
@@ -2075,20 +1944,6 @@ fn implicit_dimension_nominal(
             .and_then(|decimal_places| rendered_nominal(geometry, decimal_places, kind, rendered))
             .or(Some(FiniteReal::from(exact))),
     })
-}
-
-fn measure_option(value: PmiValue) -> NativeOption {
-    match value.quantity {
-        PmiQuantity::Length => NativeOption::Length(Dimension::Literal(
-            cadmpeg_ir::scalar::Length::from_assigned_real(value.value),
-        )),
-        PmiQuantity::Angle => NativeOption::Angle(Dimension::Literal(
-            cadmpeg_ir::scalar::Angle::from_assigned_real(value.value),
-        )),
-        PmiQuantity::Ratio | PmiQuantity::Area => {
-            NativeOption::Real(Dimension::Literal(value.value))
-        }
-    }
 }
 
 fn dimension_quantity(dimension: &DimensionKind) -> PmiQuantity {
@@ -2557,14 +2412,6 @@ fn collect_diameter_contributors(
     )
 }
 
-fn depth_from_applied_geometry(
-    ctx: &DecodeContext<'_>,
-    annotation: &Entity,
-    feature_index: &FeatureIndex<'_>,
-) -> Result<Option<PositiveReal>, CodecError> {
-    measurement_from_applied_geometry(annotation, |id| depth_for_feature(ctx, id, feature_index))
-}
-
 fn depth_nominal(
     ctx: &DecodeContext<'_>,
     counterbores: &Counterbores<'_>,
@@ -2593,14 +2440,13 @@ fn depth_nominal(
             exact,
         }));
     }
-    Ok(
-        depth_from_applied_geometry(ctx, annotation, feature_index)?.map(|geometry| {
-            ImplicitNominal::Rendered {
-                kind: RenderedDimensionKind::Depth,
-                geometry,
-            }
-        }),
-    )
+    Ok(measurement_from_applied_geometry(annotation, |id| {
+        depth_for_feature(ctx, id, feature_index)
+    })?
+    .map(|geometry| ImplicitNominal::Rendered {
+        kind: RenderedDimensionKind::Depth,
+        geometry,
+    }))
 }
 
 fn counterbore_depth_from_sibling(
@@ -2751,30 +2597,6 @@ fn thread_depth_from_direct_geometry(
             })
             .flatten()
     })
-}
-
-fn width_from_applied_geometry(
-    ctx: &DecodeContext<'_>,
-    annotation: &Entity,
-    feature_index: &FeatureIndex<'_>,
-) -> Result<Option<PositiveReal>, CodecError> {
-    measurement_from_applied_geometry(annotation, |id| width_for_feature(ctx, id, feature_index))
-}
-
-fn radius_from_applied_geometry(
-    ctx: &DecodeContext<'_>,
-    annotation: &Entity,
-    feature_index: &FeatureIndex<'_>,
-) -> Result<Option<PositiveReal>, CodecError> {
-    measurement_from_applied_geometry(annotation, |id| radius_for_feature(ctx, id, feature_index))
-}
-
-fn length_from_applied_geometry(
-    ctx: &DecodeContext<'_>,
-    annotation: &Entity,
-    feature_index: &FeatureIndex<'_>,
-) -> Result<Option<PositiveReal>, CodecError> {
-    measurement_from_applied_geometry(annotation, |id| length_for_feature(ctx, id, feature_index))
 }
 
 fn counterbore_from_direct_geometry(
@@ -3264,6 +3086,15 @@ fn nominal_measurement(feature: &Entity, object: &str, field: &str) -> Option<Po
     )
 }
 
+/// The distance from `from` to `to`, when they differ only along the unit
+/// `axis`.
+fn distance_along(axis: [f64; 3], from: [f64; 3], to: [f64; 3]) -> Option<f64> {
+    let [dx, dy, dz] = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    let displacement = dx.hypot(dy).hypot(dz);
+    let axial = (dx * axis[0] + dy * axis[1] + dz * axis[2]).abs();
+    approximately_equal(displacement, axial).then_some(axial)
+}
+
 fn nominal_cylinder_depth(feature: &Entity) -> Option<PositiveReal> {
     let cylinder = &unique_related(feature, "NomCylinder")?.entity;
     let top = &unique_related(feature, "NomTop")?.entity;
@@ -3275,14 +3106,12 @@ fn nominal_cylinder_depth(feature: &Entity) -> Option<PositiveReal> {
     if !approximately_equal(axis_norm, 1.0) {
         return None;
     }
-    let dx = top_x - bottom_x;
-    let dy = top_y - bottom_y;
-    let dz = top_z - bottom_z;
-    let displacement = dx.hypot(dy).hypot(dz);
-    let axial = (dx * i + dy * j + dz * k).abs();
-    approximately_equal(displacement, axial)
-        .then_some(axial)
-        .and_then(PositiveReal::new)
+    distance_along(
+        [i, j, k],
+        [bottom_x, bottom_y, bottom_z],
+        [top_x, top_y, top_z],
+    )
+    .and_then(PositiveReal::new)
 }
 
 fn nominal_cone_angle(feature: &Entity) -> Option<PositiveReal> {
@@ -3312,14 +3141,11 @@ fn nominal_cone_top_diameter(feature: &Entity) -> Option<PositiveReal> {
     {
         return None;
     }
-    let dx = top_x - apex_x;
-    let dy = top_y - apex_y;
-    let dz = top_z - apex_z;
-    let displacement = dx.hypot(dy).hypot(dz);
-    let axial = (dx * axis_x + dy * axis_y + dz * axis_z).abs();
-    if !approximately_equal(displacement, axial) {
-        return None;
-    }
+    let axial = distance_along(
+        [axis_x, axis_y, axis_z],
+        [apex_x, apex_y, apex_z],
+        [top_x, top_y, top_z],
+    )?;
     PositiveReal::new(axial * (angle / 2.0).tan() * 2.0)
 }
 
@@ -3607,7 +3433,7 @@ fn native_value_key(value: &cadmpeg_ir::design::names::NativeNameValue) -> Strin
             .collect::<Vec<_>>()
             .join(","),
         cadmpeg_ir::design::names::NativeNameValue::Bytes(bytes) => {
-            crate::carchive::reader::hex(&bytes.0)
+            cadmpeg_core::text::lower_hex(&bytes.0)
         }
     }
 }

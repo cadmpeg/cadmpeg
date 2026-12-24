@@ -132,6 +132,9 @@ pub(super) struct Decoded<'a> {
     pub(super) classes: HashMap<&'a str, Option<ArchiveParameterClass>>,
     pub(super) stated: HashMap<&'a str, Statement>,
     pub(super) named: HashMap<(&'a str, &'a str), Vec<NamedScalar>>,
+    /// The keys of `named` whose feature follows from the order of the object
+    /// numbers ([`holders`]).
+    pub(super) numbered: HashSet<(&'a str, &'a str)>,
 }
 
 /// A scalar a history feature holds under a dimension's name: what its
@@ -198,6 +201,7 @@ impl<'a> Decoded<'a> {
             classes,
             stated,
             named,
+            numbered: HashSet::new(),
         }
     }
 
@@ -570,9 +574,10 @@ const UNSTATED_UNIT_MM: [f64; 3] = [1.0, 25.4, 1000.0];
 /// Where the document's `unit` is known, the record's value in that unit,
 /// rounded to the places the text shows (and no coarser than the part's
 /// `places`), is the number. Where it is unknown, exactly one of the
-/// millimetre, inch and metre readings is. `None` where the text is not a
-/// nonzero bare number without an exponent, the record is zero, or the
-/// readings do not decide one unit.
+/// millimetre, inch and metre readings is. A zero shows a zero record where
+/// the unit is known. `None` where the text is not a bare number without an
+/// exponent, only one of the two is zero, or the readings do not decide one
+/// unit.
 pub(crate) fn displayed_length(
     text: &str,
     metres: f64,
@@ -584,6 +589,16 @@ pub(crate) fn displayed_length(
         return None;
     }
     let shown = Shown::of(text)?.at_places(places);
+    if shown.number == 0.0 && metres == 0.0 {
+        // Zero is zero in each unit, so the text shows the record's value.
+        return match canonical(unit?)? {
+            (Quantity::LENGTH, mm_per_unit) => Some(DisplayedLength {
+                number: 0.0,
+                mm_per_unit,
+            }),
+            _ => None,
+        };
+    }
     if shown.number == 0.0 || metres == 0.0 {
         return None;
     }
@@ -756,7 +771,7 @@ pub(crate) fn bare_display_number(text: &str) -> Option<f64> {
 
 /// The number text of a dimension display, after its count, its diameter or
 /// radius modifier, and a parenthesized comment.
-fn display_body(text: &str) -> &str {
+pub(crate) fn display_body(text: &str) -> &str {
     let mut body = text.trim();
     if let Some((count, rest)) = body.split_once(['X', 'x']) {
         if !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -867,6 +882,9 @@ pub(super) struct Entries<'a> {
     pub(super) length_unit: Option<UnitSymbol>,
     /// Dimensions seen only in another configuration have no active value.
     configuration_only: HashSet<ParameterId>,
+    /// The records whose dimensions each record shows again
+    /// ([`repeats::shown_records`]).
+    pub(super) shown: HashMap<&'a str, Vec<&'a str>>,
 }
 
 /// The decoder's parameter of a dimension of a feature outside the timeline
@@ -906,6 +924,7 @@ impl<'a> Entries<'a> {
             held: HashMap::new(),
             length_unit: None,
             configuration_only: HashSet::new(),
+            shown: HashMap::new(),
         })
     }
 
@@ -1131,6 +1150,52 @@ impl<'a> Entries<'a> {
         losses
     }
 
+    /// Gives each dimension of `read` without a value the reading of the
+    /// dimension that it shows again: the first one with a value, its name and
+    /// its text among the records that [`Self::shown`] gives its own record,
+    /// and the ones that these show in turn.
+    fn repeat_readings(&self, read: &mut [Reading]) {
+        let places = self
+            .list
+            .iter()
+            .enumerate()
+            .map(|(place, entry)| ((entry.feature.id.as_str(), entry.name.as_str()), place))
+            .collect::<HashMap<_, _>>();
+        for (place, entry) in self.list.iter().enumerate() {
+            if entry.owner.is_none() || entry.added || !read[place].repeats() {
+                continue;
+            }
+            let mut records = vec![entry.feature.id.as_str()];
+            let mut next = 0;
+            while let Some(record) = records.get(next) {
+                next += 1;
+                let sources = self.shown.get(record).map_or(&[][..], Vec::as_slice);
+                let reading = sources.iter().find_map(|source| {
+                    let source = *places.get(&(*source, entry.name.as_str()))?;
+                    let shown = self.list[source].text == entry.text;
+                    read[source].repeated().filter(|_| shown)
+                });
+                if let Some(reading) = reading {
+                    let own = &mut read[place];
+                    let expression = match &reading.expression {
+                        Expression::Neutral(_) => reading.expression.clone(),
+                        Expression::Source { .. } => own.expression.clone(),
+                    };
+                    *own = Reading {
+                        expression,
+                        ..reading
+                    };
+                    break;
+                }
+                for source in sources {
+                    if !records.contains(source) {
+                        records.push(source);
+                    }
+                }
+            }
+        }
+    }
+
     /// The parameters and their expressions, with notes on unread values.
     pub(super) fn parameters(
         &self,
@@ -1153,10 +1218,12 @@ impl<'a> Entries<'a> {
                 }
             }
         }
+        self.repeat_readings(&mut read_entries);
         let as_text = link_bare_references(&self.list, &mut read_entries, &readings.driven);
         let mut rounded = NamedCount::default();
         let mut class_unread = NamedCount::default();
         let mut assumed = NamedCount::default();
+        let mut numbered = NamedCount::default();
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
         let mut unread_added = Vec::new();
@@ -1172,6 +1239,10 @@ impl<'a> Entries<'a> {
                     Origin::Rounded if active => rounded.push(entry.id.as_str()),
                     Origin::ClassUnread if active => class_unread.push(entry.id.as_str()),
                     _ => {}
+                }
+                let key = (entry.feature.id.as_str(), entry.name.as_str());
+                if reading.value.is_some() && readings.decoded.numbered.contains(&key) {
+                    numbered.push(entry.id.as_str());
                 }
                 if reading.assumed {
                     assumed.push(entry.id.as_str());
@@ -1241,6 +1312,14 @@ impl<'a> Entries<'a> {
                  record states a parameter class of that scalar that the decoder reads, and \
                  that real shows the display in more than one class reading: {class_unread}",
                 class_unread.count()
+            )));
+        }
+        if !numbered.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterOwnerAssumed.note(format!(
+                "{} dimensions take the value of a dimension object of the Config-N stream that \
+                 no record binds to a sketch. Its object number follows that of their sketch with \
+                 no other history record between, and its value shows their display: {numbered}",
+                numbered.count()
             )));
         }
         if !assumed.is_empty() {
@@ -1499,6 +1578,37 @@ struct Reading {
     decided: bool,
     /// Why a dimension whose text is a bare number has no value.
     unvalued: Option<Unvalued>,
+}
+
+impl Reading {
+    /// Whether the dimension can take the reading of one that it shows again:
+    /// it has no value, and its text names no parameter. The same name in the
+    /// text of the other dimension can be another parameter.
+    fn repeats(&self) -> bool {
+        let named = match &self.expression {
+            Expression::Source { tokens, .. } => tokens
+                .iter()
+                .any(|token| matches!(token, ExpressionToken::Reference(_))),
+            Expression::Neutral(_) => false,
+        };
+        self.value.is_none() && !named
+    }
+
+    /// The reading of a dimension that shows this one again, where this one
+    /// has a value.
+    fn repeated(&self) -> Option<Self> {
+        self.value.as_ref()?;
+        Some(Self {
+            kind: self.kind.clone(),
+            expression: self.expression.clone(),
+            value: self.value.clone(),
+            display: self.display,
+            origin: self.origin,
+            assumed: self.assumed,
+            decided: self.decided,
+            unvalued: None,
+        })
+    }
 }
 
 /// Where a reading's value comes from.
@@ -2532,5 +2642,7 @@ impl Aliases {
     }
 }
 
+mod holders;
+pub(super) mod repeats;
 #[cfg(test)]
 mod tests;

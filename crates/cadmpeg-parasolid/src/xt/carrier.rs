@@ -39,19 +39,66 @@ mod revolution;
 pub mod support_uv;
 mod sweep;
 
+use std::collections::BTreeMap;
+
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{
+    procedural_surfaces::ProceduralSurfaceDefinition, CurveGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::Magnification;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::geometry::{Analytic, Refusal};
+use crate::records::primary::Node;
 use crate::xt::framing::{
     fixed_record_boundary, fixed_record_candidates, skip_sequence_at, FixedRecordFrame,
 };
 use crate::xt::node_kind::NodeKind;
 use crate::xt::record::FixedLayout;
 use crate::xt::vec3_at::vec3_be_at;
+
+/// Resolves a pointer field to a node of `kind`.
+fn linked<'a>(
+    nodes: &BTreeMap<u32, Node<'a>>,
+    pointer: Option<u32>,
+    kind: u16,
+    cause: &'static str,
+) -> Result<Node<'a>, &'static str> {
+    let node = pointer
+        .and_then(|index| nodes.get(&index).copied())
+        .ok_or(cause)?;
+    (node.kind() == kind)
+        .then_some(node)
+        .ok_or("names a node of another kind")
+}
+
+/// The definition of the procedural surface that `surface` is, or offsets
+/// through fewer than `depth` links, and whether an offset lies between them.
+fn offset_basis<'a>(
+    index: &'a ModelIndex<'_>,
+    surface: &SurfaceId,
+    depth: usize,
+) -> Option<(&'a ProceduralSurfaceDefinition, bool)> {
+    let mut current = index.surfaces(surface.as_str(), StandardIndex)?;
+    let mut offset = false;
+    for _ in 0..depth {
+        let SurfaceGeometry::Procedural { construction, .. } = &current.geometry else {
+            return None;
+        };
+        let procedural = index.procedural_surfaces(construction.as_str(), StandardIndex)?;
+        match procedural.definition() {
+            ProceduralSurfaceDefinition::Offset(definition) => {
+                offset = true;
+                current = index.surfaces(definition.support().as_str(), StandardIndex)?;
+            }
+            definition => return Some((definition, offset)),
+        }
+    }
+    None
+}
 
 /// Why a fixed analytic surface record has no surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,7 +229,7 @@ fn analytic_candidate(
         | NodeKind::Torus => {
             decode_surface_record(record_bytes, kind, frame.shift() + frame.payload_shift())
                 .ok()
-                .map(|(geometry, _)| AnalyticRecord::Surface(geometry))?
+                .map(AnalyticRecord::Surface)?
         }
         NodeKind::Line | NodeKind::Circle | NodeKind::Ellipse => {
             decode_curve_record(record_bytes, kind, frame.shift() + frame.payload_shift())
@@ -224,19 +271,13 @@ fn analytic(record: &[u8], kind: NodeKind, shift: usize) -> Result<Analytic, Ref
 }
 
 /// Decode a graph-owned analytic surface at its resolved payload shift.
-///
-/// The flag reports a torus whose stored major radius is negative; its
-/// geometry uses the magnitude and its parameter frame is reversed.
 pub(crate) fn decode_surface_record(
     record: &[u8],
     kind: NodeKind,
     shift: usize,
-) -> Result<(SurfaceGeometry, bool), SurfaceRefusal> {
+) -> Result<SurfaceGeometry, SurfaceRefusal> {
     match analytic(record, kind, shift).map_err(SurfaceRefusal::Analytic)? {
-        Analytic::Surface {
-            geometry,
-            negative_major,
-        } => Ok((geometry, negative_major)),
+        Analytic::Surface(geometry) => Ok(geometry),
         Analytic::Curve(_) => Err(SurfaceRefusal::Analytic(Refusal::Fields)),
     }
 }
@@ -250,7 +291,7 @@ pub(crate) fn decode_curve_record(
 ) -> Option<CurveGeometry> {
     match analytic(record, kind, shift).ok()? {
         Analytic::Curve(geometry) => Some(geometry),
-        Analytic::Surface { .. } => None,
+        Analytic::Surface(_) => None,
     }
 }
 

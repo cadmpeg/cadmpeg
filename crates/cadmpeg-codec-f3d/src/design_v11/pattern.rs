@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular patterns in the v11 design layer (§6.5).
 
+use cadmpeg_ir::design::construction::Construction;
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -20,13 +21,14 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
 
-use super::body::{construction, input, Source, MM_PER_CM};
+use super::body::{input, Source, MM_PER_CM};
 use super::parameters::OwnerPlace;
 use super::pattern_layouts::{pattern, seeds};
 use crate::design::feature_project::pattern_seeds::{
     payload_conflicts, BODY_SEED, FACE_SEED, FEATURE_SEED,
 };
 use crate::loss::F3dLossCode;
+use crate::records::feature::mesh_operation::DesignMeshSettings;
 use crate::records::feature::patterns::{
     suppressed_instance_position, DesignRectangularPatternConstruction,
     DesignRectangularPatternDirection, DesignRectangularPatternInstances,
@@ -35,8 +37,8 @@ use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
 const EPS_DIRECTION_AGREEMENT: f64 = 1e-9;
 
-/// Give the parameters that state an instance count of a pattern an integer
-/// value.
+/// Give the parameters that state an instance count of a pattern or the face
+/// count of a mesh reduction an integer value.
 pub(crate) fn type_counts<'a>(
     features: impl IntoIterator<Item = &'a Feature>,
     scopes: &[DesignParameterScope],
@@ -72,6 +74,15 @@ pub(crate) fn type_counts<'a>(
             (Some([u, v, ..]), _, _) => vec![(0, Some(u)), (1, Some(v))],
             (None, Some(count), _) => vec![(0, Some(count))],
             (None, None, DesignScopePayload::PathPattern(_)) => vec![(0, None)],
+            (None, None, DesignScopePayload::Native(_)) => {
+                match scope.mesh_operation.as_ref().map(|stored| stored.settings) {
+                    Some(DesignMeshSettings::Reduce {
+                        face_count_owner: Some(count),
+                        ..
+                    }) => vec![(0, Some(count))],
+                    _ => continue,
+                }
+            }
             _ => continue,
         };
         for (ordinal, record) in counts {
@@ -179,7 +190,7 @@ pub(super) fn rectangular(
     stored: &DesignRectangularPatternConstruction,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
-    let active = active(stored);
+    let active = stored.active_directions();
     // The first generated instance of one active direction states it.
     let generated = displacement(stored, 1)
         .filter(|_| active[0] != active[1])
@@ -287,34 +298,12 @@ pub(super) fn rectangular(
                     ),
                 );
             }
-            let option = distribution.compute_option.value;
-            match (&mut seeds, option) {
-                (PatternSeeds::Features { method, .. }, 1) => {
-                    *method = Some(PatternMethod::Identical);
-                }
-                (PatternSeeds::Features { method, .. }, 2) => {
-                    *method = Some(PatternMethod::Adjust { against: None });
-                }
-                (PatternSeeds::Features { method, .. }, 0) => {
-                    *method = Some(PatternMethod::Adjust { against: None });
-                    source.assume(
-                        F3dLossCode::FeaturePatternOptimizedComputeAssumed,
-                        "the stored Compute option is Optimized, and the pattern is read as the Adjust method",
-                    );
-                }
-                (PatternSeeds::Bodies { .. }, _) => {
-                    source_settings.insert(
-                        cadmpeg_ir::codec_name!("f3d:compute_option"),
-                        NativeOption::Integer(Dimension::Literal(i64::from(option))),
-                    );
-                }
-                _ => {
-                    native_options.insert(
-                        cadmpeg_ir::codec_name!("f3d:compute_option"),
-                        NativeOption::Integer(Dimension::Literal(i64::from(option))),
-                    );
-                }
-            }
+            state_compute_option(
+                distribution.compute_option.value,
+                &mut seeds,
+                [&mut native_options, &mut source_settings],
+                source,
+            );
             for key in &distribution.suppressed.value {
                 match suppressed_instance(stored, *key) {
                     Some(index) => instances.push(InstanceOverride {
@@ -332,6 +321,38 @@ pub(super) fn rectangular(
         pattern.source_settings = source_settings;
     }
     Some(operation)
+}
+
+/// State a stored Compute option as the method of feature seeds. For face seeds
+/// it is a native option, and for body seeds a source setting.
+pub(super) fn state_compute_option(
+    option: u32,
+    seeds: &mut PatternSeeds,
+    [native_options, source_settings]: [&mut NativeOptions; 2],
+    source: &mut Source<'_>,
+) {
+    let options = match (seeds, option) {
+        (PatternSeeds::Features { method, .. }, 1) => {
+            *method = Some(PatternMethod::Identical);
+            return;
+        }
+        (PatternSeeds::Features { method, .. }, 0 | 2) => {
+            *method = Some(PatternMethod::Adjust { against: None });
+            if option == 0 {
+                source.assume(
+                    F3dLossCode::FeaturePatternOptimizedComputeAssumed,
+                    "the stored Compute option is Optimized, and the pattern is read as the Adjust method",
+                );
+            }
+            return;
+        }
+        (PatternSeeds::Bodies { .. }, _) => source_settings,
+        _ => native_options,
+    };
+    options.insert(
+        cadmpeg_ir::codec_name!("f3d:compute_option"),
+        NativeOption::Integer(Dimension::Literal(i64::from(option))),
+    );
 }
 
 /// The instance that a stored key suppresses: an odd position of a symmetric
@@ -371,7 +392,7 @@ fn symmetric(stored: &DesignRectangularPatternConstruction, axis: usize) -> Opti
         let sides = [&distribution.symmetric, &distribution.symmetric_two];
         return Some(sides[axis].value);
     }
-    if active(stored) != [axis == 0, axis == 1] {
+    if stored.active_directions() != [axis == 0, axis == 1] {
         return None;
     }
     let first = displacement(stored, 1)?;
@@ -389,15 +410,6 @@ fn displacement(stored: &DesignRectangularPatternConstruction, position: usize) 
         instance[1][3] - seed[1][3],
         instance[2][3] - seed[2][3],
     ))
-}
-
-/// The directions that the pattern repeats along.
-fn active(stored: &DesignRectangularPatternConstruction) -> [bool; 2] {
-    [
-        (stored.u_count(), stored.u_extent()),
-        (stored.v_count(), stored.v_extent()),
-    ]
-    .map(|(count, extent)| count > 1 && extent != 0.0)
 }
 
 /// The origin axis that the selection of a kind-`8` direction `record` names,
@@ -483,7 +495,9 @@ fn run(
             }
             Some(source.selection(vec![pick], "a direction"))
         }
-        None if active(stored)[axis] && direction.is_none() => Some(source.unread("a direction")),
+        None if stored.active_directions()[axis] && direction.is_none() => {
+            Some(source.unread("a direction"))
+        }
         None if direction.is_none() => Some(super::selections::unread()),
         None => None,
     };
@@ -492,7 +506,7 @@ fn run(
         .into_iter()
         .collect();
     Some(LinearRun {
-        direction: construction(inputs, direction),
+        direction: Construction::new(inputs, direction),
         run: PatternRun {
             spacing: if adjacent {
                 Spacing::Pitch {

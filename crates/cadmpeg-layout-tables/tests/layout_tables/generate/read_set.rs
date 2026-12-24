@@ -101,11 +101,27 @@ fn production_tokens(stream: TokenStream) -> TokenStream {
     output
 }
 
+fn source_tokens(
+    path: &Path,
+    streams: &mut BTreeMap<PathBuf, TokenStream>,
+) -> Result<TokenStream, String> {
+    if let Some(tokens) = streams.get(path) {
+        return Ok(tokens.clone());
+    }
+    let tokens = std::fs::read_to_string(path)
+        .map_err(|error| error.to_string())?
+        .parse::<TokenStream>()
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    streams.insert(path.to_owned(), tokens.clone());
+    Ok(tokens)
+}
+
 fn test_modules(
     tokens: TokenStream,
     directory: &Path,
     inherited: bool,
     files: &mut BTreeSet<PathBuf>,
+    streams: &mut BTreeMap<PathBuf, TokenStream>,
 ) -> Result<(), String> {
     // Only module declarations affect external test-file ownership. Parsing
     // function bodies and expressions into a full syntax tree repeats work
@@ -144,7 +160,7 @@ fn test_modules(
                 if group.delimiter() != Delimiter::Brace {
                     return Err("inline module has no body".to_owned());
                 }
-                test_modules(group.stream(), &child, test_only, files)?;
+                test_modules(group.stream(), &child, test_only, files, streams)?;
             } else {
                 let sibling = child.with_extension("rs");
                 let path = if sibling.is_file() {
@@ -156,12 +172,8 @@ fn test_modules(
                     if test_only {
                         files.insert(path.clone());
                     }
-                    let source =
-                        std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
-                    let tokens = source
-                        .parse::<TokenStream>()
-                        .map_err(|error| format!("{}: {error}", path.display()))?;
-                    test_modules(tokens, &child, test_only, files)?;
+                    let tokens = source_tokens(&path, streams)?;
+                    test_modules(tokens, &child, test_only, files, streams)?;
                 }
             }
         }
@@ -241,7 +253,11 @@ fn scope(
     let mut body = Vec::new();
     let mut index = 0;
     while index < tokens.len() {
-        if matches!(&tokens[index], TokenTree::Ident(ident) if ident == "use") {
+        // `use<'a>` is a capture bound of an `impl` type, not an import.
+        let captures = tokens
+            .get(index + 1)
+            .is_some_and(|token| is_punct(token, '<'));
+        if matches!(&tokens[index], TokenTree::Ident(ident) if ident == "use") && !captures {
             let end = tokens[index..]
                 .iter()
                 .position(|token| is_punct(token, ';'))
@@ -327,6 +343,7 @@ fn parent_imports(
     path: &Path,
     root: &Path,
     cache: &mut BTreeMap<PathBuf, Imports>,
+    streams: &mut BTreeMap<PathBuf, TokenStream>,
 ) -> Result<Imports, String> {
     let mut parents = Vec::new();
     let mut directory = path.parent();
@@ -349,10 +366,7 @@ fn parent_imports(
             imports = cached.clone();
             continue;
         }
-        let source = std::fs::read_to_string(&parent).map_err(|error| error.to_string())?;
-        let tokens = source
-            .parse::<TokenStream>()
-            .map_err(|error| error.to_string())?;
+        let tokens = source_tokens(&parent, streams)?;
         imports = scope(tokens, &imports)?.0.into_owned();
         cache.insert(parent, imports.clone());
     }
@@ -364,23 +378,18 @@ pub(super) fn layout_reads(root: &Path) -> Result<Reads, String> {
     let mut paths = Vec::new();
     sources(root, &mut paths)?;
     paths.sort();
-    let source = std::fs::read_to_string(root.join("lib.rs")).map_err(|error| error.to_string())?;
-    let tokens = source
-        .parse::<TokenStream>()
-        .map_err(|error| error.to_string())?;
+    let mut streams = BTreeMap::new();
+    let tokens = source_tokens(&root.join("lib.rs"), &mut streams)?;
     let mut test_files = BTreeSet::new();
-    test_modules(tokens, root, false, &mut test_files)?;
+    test_modules(tokens, root, false, &mut test_files, &mut streams)?;
     let mut reads = Reads::default();
     // Each parent has one inherited import context within this source tree.
     // Save the imports found by its own scan so children need no second parse.
     let mut import_cache = BTreeMap::new();
     for path in paths {
         let result = (|| {
-            let source = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
-            let tokens = source
-                .parse::<TokenStream>()
-                .map_err(|error| error.to_string())?;
-            let imports = parent_imports(&path, root, &mut import_cache)?;
+            let tokens = source_tokens(&path, &mut streams)?;
+            let imports = parent_imports(&path, root, &mut import_cache, &mut streams)?;
             let own_imports = scan(tokens.clone(), &imports, &mut reads.all)?;
             import_cache.insert(path.clone(), own_imports.into_owned());
             if !test_files.contains(&path) {
@@ -439,6 +448,17 @@ mod tests {
                 ("header", "OFFSET"),
                 ("header", "VALUE")
             ])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_capture_bound_is_not_an_import() -> Result<(), String> {
+        assert_eq!(
+            reads(
+                "use crate::layout::header as h; fn f<'a>() -> impl Sized + use<'a> { h::LEN } const M: u8 = h::MAGIC;"
+            )?,
+            expected(&[("header", "LEN"), ("header", "MAGIC")])
         );
         Ok(())
     }

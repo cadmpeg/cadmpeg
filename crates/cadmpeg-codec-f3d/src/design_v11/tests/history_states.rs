@@ -306,7 +306,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
         paired_class_tag: "259".to_owned().try_into().unwrap(),
         frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
     };
-    let sketches = Sketches {
+    let mut sketches = Sketches {
         planar: vec![Sketch {
             id: crate::record_ids::neutral_sketch_id(&placement),
             name: None,
@@ -338,11 +338,12 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
         design_sketch_placements: vec![placement],
         ..Default::default()
     };
+    let mut params = Vec::new();
     let sources = super::super::Sources {
         body_tails: Ok(Vec::new()),
         records: &mut records,
-        sketches: &sketches,
-        parameters: &[],
+        sketches: &mut sketches,
+        parameters: &mut params,
     };
     let mut ir = cadmpeg_ir::CadIr::empty();
     let root = crate::tree::file_root_id();
@@ -466,10 +467,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                     draft.previous_history_state_id = prev;
                     draft.history_state_id = Some(curr);
                     draft.reference_members = ReferenceRun::unlocated(refs.to_vec());
-                    draft.layout_fixture_references();
-                    draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                    draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                    draft.layout_fixture_tail();
+                    draft.layout_fixture_frame();
                 })
                 .unwrap();
                 s
@@ -485,6 +483,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                 slot: historical_face_slot,
                 witness: Witness::default(),
                 reversed: false,
+                plain_edge: false,
             }],
         )];
         let e4 = make_extrude(40, Some(5), 6, &[400], DesignExtrudeStart::ProfilePlane);

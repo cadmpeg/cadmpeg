@@ -37,7 +37,6 @@ pub(crate) mod design_v11;
 pub(crate) mod emit;
 pub(crate) mod ids;
 pub(crate) mod jpeg;
-pub(crate) mod procedural_owners;
 pub(crate) mod report;
 mod selection;
 mod xt_host;
@@ -322,12 +321,7 @@ fn give_up_bounded_om_entries(
             entry.name,
             crate::om::MAX_INDEXED_SECTION_REGISTRY_WORK,
         );
-        let payload = entry.file_span().and_then(|(offset, length)| {
-            let start = usize::try_from(offset).ok()?;
-            let end = start.checked_add(usize::try_from(length).ok()?)?;
-            Some((offset, scan.container.data.get(start..end)?))
-        });
-        let Some((offset, bytes)) = payload else {
+        let Some((offset, bytes)) = entry.payload_in(&scan.container.data) else {
             decoded
                 .body
                 .losses

@@ -8,6 +8,7 @@ mod caps;
 mod hole_start;
 mod join;
 mod name_order;
+mod radius_law;
 mod resolved;
 
 #[cfg(test)]
@@ -31,6 +32,7 @@ use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::{NameEntry, NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity};
+use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, FaceId, Identity, ProductDefinitionId};
@@ -48,6 +50,8 @@ use super::{
 };
 use crate::brep::attrib::NativeIdentity;
 use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
+use crate::design_v11::break_corner::{carriers, prove, Carrier, JoinedCorners};
+use crate::design_v11::edge_flange::length_of;
 use crate::design_v11::names::{Names, Persistent};
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
@@ -72,6 +76,8 @@ pub(in crate::design_v11) struct Latest<'a> {
     pub(in crate::design_v11) evaluations: &'a mut [Evaluation],
     /// The sketch geometry the caps of each extrusion are read against.
     pub(in crate::design_v11) caps: Option<&'a Caps<'a>>,
+    /// The operation that each break corner states from its records.
+    pub(in crate::design_v11) corner_breaks: &'a BTreeMap<FeatureId, FeatureOperation>,
 }
 
 #[derive(Default)]
@@ -84,12 +90,31 @@ pub(in crate::design_v11) struct Between {
     /// Generated-identity blend edge picks whose geometry is unavailable in
     /// the resolved input state, by feature.
     pub(in crate::design_v11) blend_unavailable: Vec<BlendUnavailable>,
+    /// The stored states beside each break corner.
+    corner_solids: Vec<CornerSolid>,
+    /// What the states beside each break corner that stays native do not
+    /// state.
+    pub(in crate::design_v11) corners_unproven: BTreeMap<FeatureId, &'static str>,
     /// The extrusions whose caps give their profile regions.
     pub(in crate::design_v11) regions: Vec<Regions>,
     /// Hole starts whose input state carries the start list on at least one
     /// face. The later pass names a start only from the faces the current
     /// body still holds on the placement sketch's plane.
     pub(in crate::design_v11) hole_start_carriers: Vec<HoleStartCarriers>,
+}
+
+/// A stored state beside a break corner.
+struct CornerSolid {
+    feature: FeatureId,
+    side: CornerSide,
+}
+
+enum CornerSide {
+    /// The state that the feature reads, and the paths of the `resolved`
+    /// fields that are derived in it.
+    Before(JoinedCorners, Evaluated, Vec<FieldName>),
+    /// The surfaces of the state that the feature leaves.
+    After(Vec<Carrier>),
 }
 
 pub(in crate::design_v11) struct HoleStartCarriers {
@@ -123,10 +148,61 @@ pub(in crate::design_v11) struct BlendUnavailable {
     pub(in crate::design_v11) reasons: Vec<&'static str>,
 }
 
-/// Operations, blend edges, and hole starts read from one stored state.
-type ResolvedFromState = (Vec<Resolved>, Vec<BlendUnavailable>, Vec<HoleStartCarriers>);
+/// Operations, blend edges, hole starts, and break corners read from one
+/// stored state.
+#[derive(Default)]
+struct ResolvedFromState {
+    resolved: Vec<Resolved>,
+    blend_unavailable: Vec<BlendUnavailable>,
+    hole_start_carriers: Vec<HoleStartCarriers>,
+    corner_solids: Vec<CornerSolid>,
+}
 
 impl Between {
+    /// State each break corner of `stated` whose shape the states beside it
+    /// prove. `current` holds the surfaces of the current state, which stands
+    /// for a state after the feature that is not stored. `parameters` hold the
+    /// sizes.
+    fn prove_corners(
+        &mut self,
+        stated: &BTreeMap<FeatureId, FeatureOperation>,
+        current: Option<&[Carrier]>,
+        parameters: &[DesignParameter],
+    ) {
+        for feature in stated.keys() {
+            let mut before = None;
+            let mut after = None;
+            for solid in &self.corner_solids {
+                match &solid.side {
+                    _ if &solid.feature != feature => {}
+                    CornerSide::Before(joined, at, derived) => before = Some((joined, at, derived)),
+                    CornerSide::After(carriers) => after = Some(carriers.as_slice()),
+                }
+            }
+            let joined = before.map(|(joined, ..)| joined);
+            let proven = prove(joined, after.or(current), |id| length_of(parameters, id));
+            match (proven, before) {
+                (Ok(operation), Some((_, at, derived))) => {
+                    let mut derived = derived.clone();
+                    derived.push(cadmpeg_ir::field_name!(
+                        "definition.operation.value.kind.value.shape"
+                    ));
+                    self.resolved.push(Resolved {
+                        feature: feature.clone(),
+                        operation,
+                        at: at.clone(),
+                        derived,
+                    });
+                }
+                (Err(reason), _) => {
+                    self.corners_unproven.insert(feature.clone(), reason);
+                }
+                (Ok(_), None) => {}
+            }
+        }
+        self.corner_solids.clear();
+    }
+
     /// Keep the resolved picks that read a state of the configuration `active`
     /// alone, and mark what the decoder derived of them. `others` are the
     /// states of the part beside those between features.
@@ -196,6 +272,25 @@ pub(in crate::design_v11) fn apply_plane_starts(
         })
         .collect::<Vec<_>>();
     hole_start::apply_plane_starts(features, &carriers, current, sketches, entities)
+}
+
+/// State the radius law of each variable fillet whose blend in `geometry`
+/// proves it, and mark it in `annotations` as derived. `makers` holds the
+/// position in `features` of the feature that made each face.
+pub(in crate::design_v11) fn apply_radius_laws(
+    features: &mut [Feature],
+    makers: &HashMap<&FaceId, usize>,
+    geometry: &Topology,
+    annotations: &mut Annotations,
+) -> Result<(), CodecError> {
+    let stated =
+        radius_law::apply(features, makers, geometry).map_err(CodecError::ResourceLimit)?;
+    let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
+    for (feature, field) in stated {
+        builder.derived_field(&feature, field);
+    }
+    *annotations = builder.build();
+    Ok(())
 }
 
 /// Emit a named loss when any fillet or chamfer edge selected by generated
@@ -377,6 +472,7 @@ pub(in crate::design_v11) fn states(
         features: scope.features,
         solves: sources.solves,
         caps: latest.caps,
+        corner_breaks: latest.corner_breaks,
     };
     let mut between = Between::default();
     let mut output = Output {
@@ -396,6 +492,7 @@ pub(in crate::design_v11) fn states(
         let joined = joined(&active_index, active.stored, sources.lanes)?;
         Some((active, joined))
     });
+    let mut current_carriers = None;
     if let Some((Active { section, stored }, joined)) = active {
         let has_current = !scope.current.is_empty();
         let end = End {
@@ -422,6 +519,9 @@ pub(in crate::design_v11) fn states(
         };
         let unread = reader.site(&site, stored, &end, joined, &mut output)?;
         output.losses.extend(unread.note(end.configuration));
+        if has_current && !latest.corner_breaks.is_empty() {
+            current_carriers = Some(carriers(&end.held.state(ctx)?));
+        }
     }
 
     let timeline = name_order::Timeline::new(scope.features);
@@ -506,6 +606,11 @@ pub(in crate::design_v11) fn states(
             .losses
             .extend(timeline.project(evaluation, &mut output.between.evaluations[start..]));
     }
+    between.prove_corners(
+        latest.corner_breaks,
+        current_carriers.as_deref(),
+        &scope.resolver.design.parameters,
+    );
     between.settle(scope.active, latest.evaluations);
     between.records += between
         .evaluations
@@ -731,6 +836,8 @@ struct Reader<'a, 'c> {
     features: &'a [Feature],
     solves: &'a ReplaySolves,
     caps: Option<&'a Caps<'a>>,
+    /// The operation that each break corner states from its records.
+    corner_breaks: &'a BTreeMap<FeatureId, FeatureOperation>,
 }
 
 impl Reader<'_, '_> {
@@ -878,7 +985,13 @@ impl Reader<'_, '_> {
         let prefix = joined.prefix.clone();
         std::thread::scope(|scope| {
             for _ in 0..workers {
-                scope.spawn(|| queue.work(Some(self.solves), &read, &prefix));
+                if std::thread::Builder::new()
+                    .name("cadmpeg-state".to_owned())
+                    .spawn_scoped(scope, || queue.work(Some(self.solves), &read, &prefix))
+                    .is_err()
+                {
+                    break;
+                }
             }
             let _closing = Closing(&queue);
             let ahead = Ahead {
@@ -1032,8 +1145,7 @@ impl Reader<'_, '_> {
             };
 
             if let Some(chain) = &chain {
-                let (resolved, unavailable, start_carriers) =
-                    self.resolve_state(end, &feature, chain.state(), &identities)?;
+                let found = self.resolve_state(end, &feature, chain.state(), &identities)?;
                 if end.status == EvaluationStatus::Current {
                     let held = self.features.iter().find(|held| held.id == feature);
                     if let Some((caps, held)) = self.caps.zip(held) {
@@ -1051,9 +1163,16 @@ impl Reader<'_, '_> {
                         }
                     }
                 }
-                output.between.resolved.extend(resolved);
-                output.between.blend_unavailable.extend(unavailable);
-                output.between.hole_start_carriers.extend(start_carriers);
+                output.between.resolved.extend(found.resolved);
+                output
+                    .between
+                    .blend_unavailable
+                    .extend(found.blend_unavailable);
+                output
+                    .between
+                    .hole_start_carriers
+                    .extend(found.hole_start_carriers);
+                output.between.corner_solids.extend(found.corner_solids);
             }
             let mut held = HashSet::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
             topology_ids(&content.delta.records, |record| {
@@ -1093,7 +1212,7 @@ impl Reader<'_, '_> {
     ) -> Vec<Resolved> {
         self.resolve_state(end, feature, state, identities)
             .unwrap()
-            .0
+            .resolved
     }
 
     /// The features after `feature` up to and including the first that is not
@@ -1108,20 +1227,42 @@ impl Reader<'_, '_> {
         state: &HeldState,
         identities: &[NativeIdentity<FaceId>],
     ) -> Result<ResolvedFromState, CodecError> {
+        let mut found = ResolvedFromState::default();
         if end.status != EvaluationStatus::Current || matches!(end.base, StateBase::Evaluation(_)) {
-            return Ok((Vec::new(), Vec::new(), Vec::new()));
+            return Ok(found);
         }
         let Some(index) = self.features.iter().position(|held| &held.id == feature) else {
-            return Ok((Vec::new(), Vec::new(), Vec::new()));
+            return Ok(found);
         };
-        let mut found = Vec::new();
-        let mut unavailable = Vec::new();
-        let mut start_carriers = Vec::new();
         let at = Evaluated::State(Position::After(Member::Feature(feature.clone())));
+        found.corner_solids.extend(self.broken_corner(index, state));
         for next in self.features.iter().skip(index).skip(1) {
-            let resolution =
-                resolved::resolve_operation(&next.definition.operation, state, identities)
-                    .map_err(CodecError::ResourceLimit)?;
+            let corners = self
+                .corner_breaks
+                .get(&next.id)
+                .filter(|_| !super::stateless(next));
+            let resolution = resolved::resolve_operation(
+                corners.unwrap_or(&next.definition.operation),
+                state,
+                identities,
+            )
+            .map_err(CodecError::ResourceLimit)?;
+            if corners.is_some() {
+                if let (Some((operation, derived)), false) =
+                    (resolution.resolved, resolution.corners.is_empty())
+                {
+                    let joined = JoinedCorners {
+                        operation,
+                        corners: resolution.corners,
+                        before: carriers(state),
+                    };
+                    found.corner_solids.push(CornerSolid {
+                        feature: next.id.clone(),
+                        side: CornerSide::Before(joined, at, derived),
+                    });
+                }
+                break;
+            }
             let recorded = {
                 let operation = resolution
                     .resolved
@@ -1134,14 +1275,14 @@ impl Reader<'_, '_> {
                 }
             };
             if let Some(faces) = recorded {
-                start_carriers.push(HoleStartCarriers {
+                found.hole_start_carriers.push(HoleStartCarriers {
                     feature: next.id.clone(),
                     faces,
                     at: at.clone(),
                 });
             }
             if let Some((operation, derived)) = resolution.resolved {
-                found.push(Resolved {
+                found.resolved.push(Resolved {
                     feature: next.id.clone(),
                     operation,
                     at: at.clone(),
@@ -1149,7 +1290,7 @@ impl Reader<'_, '_> {
                 });
             }
             if !resolution.blend_unavailable.is_empty() {
-                unavailable.push(BlendUnavailable {
+                found.blend_unavailable.push(BlendUnavailable {
                     feature: next.id.clone(),
                     at: at.clone(),
                     reasons: resolution.blend_unavailable,
@@ -1159,7 +1300,24 @@ impl Reader<'_, '_> {
                 break;
             }
         }
-        Ok((found, unavailable, start_carriers))
+        Ok(found)
+    }
+
+    /// The surfaces that the break corner at `index`, or before stateless
+    /// features that end there, leaves in `state`.
+    fn broken_corner(&self, index: usize, state: &HeldState) -> Option<CornerSolid> {
+        let feature = self
+            .features
+            .get(..=index)?
+            .iter()
+            .rev()
+            .find(|feature| !super::stateless(feature))?;
+        self.corner_breaks
+            .contains_key(&feature.id)
+            .then(|| CornerSolid {
+                feature: feature.id.clone(),
+                side: CornerSide::After(carriers(state)),
+            })
     }
 }
 

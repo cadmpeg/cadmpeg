@@ -155,8 +155,39 @@ fn decode_pinned(
     crate::UsdCodec.decode(&mut std::io::Cursor::new(text.as_bytes()), &options)
 }
 
+/// The reason of a mesh that states no points, or no face of three points.
+const NO_MESH: &str = "the mesh states no points, or no face of three points";
+
+/// Decodes `text` and asserts that exactly one loss gives up `record`, for
+/// `cause` and `reason`. Returns the result and the message of that loss.
+#[track_caller]
+fn give_up(
+    text: &str,
+    record: &str,
+    cause: cadmpeg_ir::unknown::part::Cause,
+    reason: &str,
+) -> (cadmpeg_ir::codec::DecodeResult, String) {
+    let message = format!("record {record} given up: {reason}; dropped=[]");
+    let result = decode(text);
+    assert_given_up_once(&result.report().losses, record, cause, &message);
+    (result, message)
+}
+
+/// The loss with which a pinned decode refuses `text`.
+#[track_caller]
+fn pinned_refusal(text: &str) -> LossNote {
+    match decode_pinned(text) {
+        Err(cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection }) => {
+            rejection.loss().clone()
+        }
+        Ok(_) => panic!("expected a strict refusal"),
+        Err(other) => panic!("expected a strict refusal, got {other:?}"),
+    }
+}
+
 /// Asserts that `record` is given up by exactly one loss of `losses`, for
 /// `cause`, with the message `message`.
+#[track_caller]
 fn assert_given_up_once(
     losses: &[LossNote],
     record: &str,
@@ -180,19 +211,13 @@ fn assert_given_up_once(
 fn a_mesh_with_no_points_is_undecoded() {
     let text = mesh("int[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]");
     let tessellation = crate::ids::tessellation("/M");
-    let message = format!(
-        "record {tessellation} given up: the mesh states no points, or no face of three \
-         points; dropped=[]"
-    );
-
-    let result = decode(&text);
-    assert!(result.ir().model.tessellations.is_empty());
-    assert_given_up_once(
-        &result.report().losses,
+    let (result, _) = give_up(
+        &text,
         tessellation.as_str(),
         cadmpeg_ir::unknown::part::Cause::Undecoded,
-        &message,
+        NO_MESH,
     );
+    assert!(result.ir().model.tessellations.is_empty());
     let pinned = decode_pinned(&text).expect("a pinned decode accepts an undecoded mesh");
     assert!(pinned.ir().model.tessellations.is_empty());
 }
@@ -204,30 +229,19 @@ fn a_mesh_with_no_points_is_undecoded() {
 fn a_mesh_whose_faces_index_no_point_is_unreadable() {
     let text = mesh("int[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 5]\npoint3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]");
     let tessellation = crate::ids::tessellation("/M");
-    let message = format!(
-        "record {tessellation} given up: the mesh states no points, or no face of three \
-         points; dropped=[]"
-    );
-
-    let result = decode(&text);
-    assert!(result.ir().model.tessellations.is_empty());
-    assert_given_up_once(
-        &result.report().losses,
+    let (result, message) = give_up(
+        &text,
         tessellation.as_str(),
         cadmpeg_ir::unknown::part::Cause::Unreadable,
-        &message,
+        NO_MESH,
     );
-    match decode_pinned(&text) {
-        Err(cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection }) => {
-            assert_eq!(
-                rejection.loss().code,
-                cadmpeg_ir::unknown::part::record_unreadable_kind()
-            );
-            assert_eq!(rejection.loss().message, message);
-        }
-        Ok(_) => panic!("expected a strict refusal"),
-        Err(other) => panic!("expected a strict refusal, got {other:?}"),
-    }
+    assert!(result.ir().model.tessellations.is_empty());
+    let refusal = pinned_refusal(&text);
+    assert_eq!(
+        refusal.code,
+        cadmpeg_ir::unknown::part::record_unreadable_kind()
+    );
+    assert_eq!(refusal.message, message);
 }
 
 /// A rejected mesh keeps the binding on its occurrence.
@@ -237,10 +251,7 @@ fn a_rejected_mesh_keeps_its_occurrence_binding() {
     let result = decode(text);
     assert_eq!(result.ir().model.appearance_bindings.len(), 1);
     let tessellation = crate::ids::tessellation("/M");
-    let message = format!(
-        "record {tessellation} given up: the mesh states no points, or no face of three \
-         points; dropped=[]"
-    );
+    let message = format!("record {tessellation} given up: {NO_MESH}; dropped=[]");
     assert_given_up_once(
         &result.report().losses,
         tessellation.as_str(),
@@ -256,17 +267,14 @@ fn a_rejected_mesh_keeps_its_occurrence_binding() {
 fn a_curve_batch_with_an_unsupported_basis_is_undecoded() {
     let text = "#usda 1.0\ndef BasisCurves \"C\"\n{\n    uniform token basis = \"hermite\"\n    int[] curveVertexCounts = [4]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0)]\n}\n";
     let body = crate::ids::body("/C");
-    let message = format!("record {body} given up: no curve of the batch transfers; dropped=[]");
-
-    let result = decode(text);
-    assert!(result.ir().geometry.edges.is_empty());
-    let losses = &result.report().losses;
-    assert_given_up_once(
-        losses,
+    let (result, _) = give_up(
+        text,
         body.as_str(),
         cadmpeg_ir::unknown::part::Cause::Undecoded,
-        &message,
+        "no curve of the batch transfers",
     );
+    assert!(result.ir().geometry.edges.is_empty());
+    let losses = &result.report().losses;
     assert!(!emitted(losses, UsdLossCode::CurvesRejected), "{losses:#?}");
     let pinned = decode_pinned(text).expect("a pinned decode accepts an undecoded batch");
     assert!(pinned.ir().geometry.edges.is_empty());
@@ -282,26 +290,14 @@ fn a_patch_whose_counts_disagree_is_unreadable() {
         PATCH.replace("int uVertexCount = 2", "int uVertexCount = 3")
     );
     let body = crate::ids::body("/P");
-    let message = format!(
-        "record {body} given up: the NURBS patch states no counts, orders, knots, and points \
-         that agree; dropped=[]"
-    );
-
-    let result = decode(&text);
-    assert!(result.ir().geometry.faces.is_empty());
-    assert_given_up_once(
-        &result.report().losses,
+    let (result, message) = give_up(
+        &text,
         body.as_str(),
         cadmpeg_ir::unknown::part::Cause::Unreadable,
-        &message,
+        "the NURBS patch states no counts, orders, knots, and points that agree",
     );
-    match decode_pinned(&text) {
-        Err(cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection }) => {
-            assert_eq!(rejection.loss().message, message);
-        }
-        Ok(_) => panic!("expected a strict refusal"),
-        Err(other) => panic!("expected a strict refusal, got {other:?}"),
-    }
+    assert!(result.ir().geometry.faces.is_empty());
+    assert_eq!(pinned_refusal(&text).message, message);
 }
 
 #[test]
@@ -774,15 +770,13 @@ fn unfloored_codes_accept_a_pinned_decode() {
 fn a_curve_batch_whose_knots_decrease_is_unreadable() {
     let text = "#usda 1.0\ndef NurbsCurves \"C\"\n{\n    int[] curveVertexCounts = [2]\n    int[] order = [2]\n    double[] knots = [0, 1, 0.5, 1]\n    point3f[] points = [(0, 0, 0), (1, 0, 0)]\n}\n";
     let body = crate::ids::body("/C");
-    let message = format!("record {body} given up: no curve of the batch transfers; dropped=[]");
-    let result = decode(text);
-    assert!(result.ir().geometry.edges.is_empty());
-    assert_given_up_once(
-        &result.report().losses,
+    let (result, _) = give_up(
+        text,
         body.as_str(),
         cadmpeg_ir::unknown::part::Cause::Unreadable,
-        &message,
+        "no curve of the batch transfers",
     );
+    assert!(result.ir().geometry.edges.is_empty());
 }
 
 /// A NURBS patch whose U knots decrease breaks §14: one `record.unreadable`
@@ -797,18 +791,14 @@ fn a_patch_whose_knots_decrease_is_unreadable() {
         )
     );
     let body = crate::ids::body("/P");
-    let message = format!(
-        "record {body} given up: the NURBS patch has a point that is not finite, or knots or \
-         weights that no NURBS surface admits; dropped=[]"
-    );
-    let result = decode(&text);
-    assert!(result.ir().geometry.faces.is_empty());
-    assert_given_up_once(
-        &result.report().losses,
+    let (result, _) = give_up(
+        &text,
         body.as_str(),
         cadmpeg_ir::unknown::part::Cause::Unreadable,
-        &message,
+        "the NURBS patch has a point that is not finite, or knots or weights that no NURBS \
+         surface admits",
     );
+    assert!(result.ir().geometry.faces.is_empty());
 }
 
 /// A malformed value that leaves a mesh with no points is one fact: the
@@ -1028,4 +1018,42 @@ fn pmi_mesh_is_not_written_as_geometry() {
         .losses
         .iter()
         .any(|loss| loss.code == UsdLossCode::ExportDisplayMeshNotWritten.kind()));
+}
+
+/// A material that a folded `BrepArray` binds and the layer does not hold is
+/// reported as one that an occurrence binds is.
+#[test]
+fn a_missing_material_of_a_folded_brep_is_reported_as_a_material() {
+    let text = std::fs::read_to_string(format!(
+        "{}/tests/golden/fixtures/brep_array_box.usda",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("fixture");
+    let bound = text
+        .replacen(
+            "def Xform \"Occurrence\"\n{\n",
+            "def Xform \"Occurrence\"\n{\n    rel material:binding = </Looks/Absent>\n",
+            1,
+        )
+        .replacen(
+            "        float3[] extent = [",
+            "        rel material:binding = </Looks/Absent>\n        float3[] extent = [",
+            1,
+        );
+    assert_eq!(bound.matches("</Looks/Absent>").count(), 2, "{bound}");
+    let result = decode(&bound);
+    let messages: Vec<&str> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == UsdLossCode::MaterialNotTransferred.kind())
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "material bindings were not transferred: /Occurrence/Brep: material /Looks/Absent, \
+          /Occurrence: material /Looks/Absent"
+        ]
+    );
 }

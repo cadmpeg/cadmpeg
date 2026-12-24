@@ -8,13 +8,15 @@ use cadmpeg_ir::document::{EntityRewrite, Model};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities, TextReplacements};
+use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
 use cadmpeg_ir::SourceFidelity;
 use cadmpeg_ir::{Native, NativeRecord};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+pub(crate) mod derive_source;
 mod hidden;
+pub(crate) mod pose_passes;
 
 use super::archive::ClassifiedMember;
 use super::{F3zDecodedMember, F3zSession};
@@ -24,6 +26,21 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
 use crate::xref::{self, XrefTable};
+use crate::xref_compose::insertion_frame::InsertionFrames;
+use crate::xref_compose::own_path::OwnPlaced;
+
+/// The name that a merge message gives the member path `path`.
+fn member_message_name<'a>(
+    archive: &super::archive::ArchiveSession,
+    table: Option<&XrefTable>,
+    path: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    let members = archive.members.keys().map(String::as_str);
+    xref::message_name(
+        path,
+        members.chain(table.into_iter().flat_map(XrefTable::paths)),
+    )
+}
 
 /// What the merge states beside the merged document.
 #[derive(Default)]
@@ -44,7 +61,7 @@ pub(super) fn merge_archive(
     session: &F3zSession<'_>,
     decoded: &mut std::collections::BTreeMap<String, F3zDecodedMember>,
     placement: (
-        super::session::OperationPoses,
+        super::session::MemberPoses,
         &mut crate::scene::Sources,
         Vec<ScopeJoint>,
         &mut super::derives::Followed,
@@ -53,7 +70,7 @@ pub(super) fn merge_archive(
     report: &mut cadmpeg_ir::codec::DecodeBody,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
 ) -> Result<(usize, Stated), CodecError> {
-    let (operation_poses, scene_sources, joints, followed) = placement;
+    let (poses, scene_sources, joints, followed) = placement;
     let scan = &session.scan;
     let table = xref_table_from_ir(ctx, session.token, ir)?;
 
@@ -69,7 +86,8 @@ pub(super) fn merge_archive(
         stack,
         members: std::collections::BTreeMap::new(),
         failed: std::collections::BTreeSet::new(),
-        operation_poses,
+        operation_poses: poses.operations,
+        insertion_frames: poses.insertion_frames,
         scene_sources,
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
@@ -215,6 +233,8 @@ struct MergeSession<'r, 'a> {
     /// give-up states the failure for every reference to it.
     failed: std::collections::BTreeSet<String>,
     operation_poses: std::collections::BTreeMap<String, crate::xref::operation_pose::OperationPose>,
+    /// The compact legacy placements of the merged documents.
+    insertion_frames: InsertionFrames,
     scene_sources: &'r mut crate::scene::Sources,
     operation_protected: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
     component_path_tables: Vec<(cadmpeg_ir::ids::OccurrenceId, XrefTable)>,
@@ -267,102 +287,27 @@ impl MergeSession<'_, '_> {
             &unplaced_members,
             &mut parent_report.losses,
         );
-        let (legacy, qualified): (Vec<_>, Vec<_>) =
-            table.references.iter().cloned().partition(|reference| {
-                reference
-                    .contained_poses
-                    .iter()
-                    .all(|pose| !xref::component_path_has_inline_local_type(&pose.frame_bytes))
-                    && reference
-                        .owned_poses
-                        .iter()
-                        .all(|pose| !xref::component_path_has_inline_local_type(&pose.frame_bytes))
-            });
-        let legacy_table = XrefTable {
-            references: legacy,
-            ..Default::default()
-        };
-        let qualified_table = XrefTable {
-            references: qualified,
-            ..Default::default()
-        };
-        let mut pose_index = None;
-        let mut left_identity = place_contained_poses_in_members_cached(
-            self.ctx,
-            parent_ir,
-            &legacy_table,
-            &mut parent_report.losses,
-            &mut self.operation_protected,
-            PoseScope {
-                token: self.session.token,
-                pass: ContainedPass::Ordered,
-                boundary: None,
-                instance_scopes: &*self.instance_scopes,
-            },
-            &mut pose_index,
-        )?;
-        let ctx = self.ctx;
-        let component_path_tables = &self.component_path_tables;
-        let instance_scopes = &*self.instance_scopes;
-        let scope = PoseScope {
+        let frame_transforms = self.insertion_frames.transforms(&parent_ir.model);
+        let posed = pose_passes::PosePasses {
             token: self.session.token,
-            pass: ContainedPass::Ordered,
-            boundary: None,
-            instance_scopes,
-        };
-        left_identity += project_operation_poses_around(
-            ctx,
-            self.session.token,
+            table,
+            member_tables: &self.component_path_tables,
+            operation_poses: &self.operation_poses,
+            instance_scopes: self.instance_scopes,
+            joints: &mut self.joints,
+        }
+        .place(
+            self.ctx,
             parent_ir,
-            (&self.operation_poses, instance_scopes),
             &mut self.operation_protected,
             &mut parent_report.losses,
-            |parent_ir, protected, losses| {
-                let mut placed = place_member_boundary_poses_cached(
-                    ctx,
-                    parent_ir,
-                    component_path_tables,
-                    losses,
-                    protected,
-                    scope,
-                    &mut pose_index,
-                )?;
-                placed += place_contained_poses_in_members_cached(
-                    ctx,
-                    parent_ir,
-                    &qualified_table,
-                    losses,
-                    protected,
-                    scope,
-                    &mut pose_index,
-                )?;
-                Ok(placed)
-            },
         )?;
-        left_identity += place_contained_poses_in_members_cached(
-            self.ctx,
-            parent_ir,
-            table,
+        self.insertion_frames.charge(
+            &parent_ir.model,
+            &frame_transforms,
+            &posed,
             &mut parent_report.losses,
-            &mut std::collections::BTreeSet::new(),
-            PoseScope {
-                token: self.session.token,
-                pass: ContainedPass::Nested,
-                boundary: None,
-                instance_scopes: &*self.instance_scopes,
-            },
-            &mut pose_index,
-        )?;
-        crate::design::assembly::rigid_group_poses::state_member_poses(
-            self.ctx,
-            self.session.token,
-            parent_ir,
-            &self.joints,
-            &self.operation_protected,
-            self.instance_scopes,
-            &mut parent_report.losses,
-        )?;
-        crate::design::assembly::release_joint_placed(&mut parent_report.losses, left_identity);
+        );
         // A document that a member definition now stands for at every
         // placement was read.
         let placed = self::placed_documents(&parent_ir.model);
@@ -394,10 +339,13 @@ impl MergeSession<'_, '_> {
         for placement in placements {
             let reference = placement.reference;
             let occurrence = placement.scope;
-            let label = xref::design_for(table, reference)
-                .map_or(reference.relative_path.as_str(), |design| {
-                    design.display_name.as_str()
-                });
+            let design = xref::design_for(table, reference);
+            let label = design.map_or(reference.relative_path.as_str(), |design| {
+                design.display_name.as_str()
+            });
+            let path_name =
+                member_message_name(self.archive, Some(table), reference.relative_path.as_str());
+            let message_label = design.map_or(&*path_name, |design| design.display_name.as_str());
             if self
                 .stack
                 .iter()
@@ -407,8 +355,7 @@ impl MergeSession<'_, '_> {
                     &mut parent_report.losses,
                     F3dLossCode::XrefCycle,
                     format_args!(
-                        "xref {label}: reference cycle through {}; the occurrence was not resolved",
-                        reference.relative_path
+                        "xref {message_label}: reference cycle through {path_name}; the occurrence was not resolved"
                     ),
                 );
                 continue;
@@ -449,8 +396,7 @@ impl MergeSession<'_, '_> {
                             &mut parent_report.losses,
                             F3dLossCode::XrefMemberMissing,
                             format_args!(
-                                "xref {label}: member {} is not present in the archive; the occurrence was not resolved",
-                                reference.relative_path
+                                "xref {message_label}: member {path_name} is not present in the archive; the occurrence was not resolved"
                             ),
                         );
                     }
@@ -477,12 +423,17 @@ impl MergeSession<'_, '_> {
                             })?;
                             self.scene_sources.insert(key, pair);
                         }
-                        for (key, pose) in &component_poses {
+                        for (key, pose) in &component_poses.operations {
                             let key = rescope(key, &occurrence).ok_or_else(|| {
                                 CodecError::malformed("invalid F3Z operation-pose identity")
                             })?;
                             self.operation_poses.insert(key, pose.clone());
                         }
+                        self.insertion_frames.append(
+                            component_poses
+                                .insertion_frames
+                                .in_member(message_label, |id| rescope(id, &occurrence))?,
+                        );
                         (component, component_joints)
                     }
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -631,8 +582,10 @@ impl MergeSession<'_, '_> {
                     )?;
                 }
                 for loss in &mut component_report.losses {
-                    loss.message =
-                        format!("xref {label}: {}", rescope_text(&loss.message, &occurrence));
+                    loss.message = format!(
+                        "xref {message_label}: {}",
+                        rescope_text(&loss.message, &occurrence)
+                    );
                     cadmpeg_ir::unknown::part::map_give_up(loss, |id| {
                         Ok(rescope_text(id, &occurrence))
                     })?;
@@ -709,8 +662,7 @@ impl MergeSession<'_, '_> {
                 .push((placement.parent.clone(), member.table.clone()));
             merged += descendants + 1;
             parent_report.notes.push(format!(
-                "xref {label}: merged {} as occurrence {occurrence} (shared definition; {descendants} nested occurrence(s))",
-                reference.relative_path
+                "xref {message_label}: merged {path_name} as occurrence {occurrence} (shared definition; {descendants} nested occurrence(s))"
             ));
         }
         Ok(merged)
@@ -747,7 +699,7 @@ impl MergeSession<'_, '_> {
         scope: &str,
     ) -> Result<Option<MemberDefinition>, CodecError> {
         let occurrence = scope.to_owned();
-        let label = path;
+        let name = member_message_name(self.archive, None, path);
         if self.failed.contains(path) {
             return Ok(None);
         }
@@ -776,7 +728,7 @@ impl MergeSession<'_, '_> {
                     &mut parent_report.losses,
                     F3dLossCode::XrefMemberMissing,
                     format_args!(
-                        "xref {label}: member {path} is not present in the archive; the occurrence was not resolved"
+                        "xref {name}: member {name} is not present in the archive; the occurrence was not resolved"
                     ),
                 );
             }
@@ -791,19 +743,30 @@ impl MergeSession<'_, '_> {
                 .session
                 .take_member(self.ctx, path, self.decoded, self.design)
             {
-                Ok((component, component_poses, component_sources, component_joints, _)) => {
+                Ok((mut component, component_poses, component_sources, component_joints, _)) => {
                     for (key, pair) in component_sources {
                         let key = rescope(&key, &occurrence).ok_or_else(|| {
                             CodecError::malformed("invalid F3Z scene source identity")
                         })?;
                         self.scene_sources.insert(key, pair);
                     }
-                    for (key, pose) in &component_poses {
+                    for (key, pose) in &component_poses.operations {
                         let key = rescope(key, &occurrence).ok_or_else(|| {
                             CodecError::malformed("invalid F3Z operation-pose identity")
                         })?;
                         self.operation_poses.insert(key, pose.clone());
                     }
+                    derive_source::charge_insertion_frames(
+                        self.ctx,
+                        self.session.token,
+                        &component_poses
+                            .insertion_frames
+                            .in_member(&name, |id| Some(id.to_owned()))?,
+                        &mut component.ir,
+                        &component_joints,
+                        &component_poses.operations,
+                        &mut parent_report.losses,
+                    )?;
                     (component, component_joints)
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -830,7 +793,7 @@ impl MergeSession<'_, '_> {
             body: mut component_report,
             source_fidelity: component_fidelity,
         } = component;
-        let definition = define_member(self.ctx, &mut component_ir, label, path)?;
+        let definition = define_member(self.ctx, &mut component_ir, path, path)?;
         self.linear_tolerances.insert(
             format!("{occurrence}@"),
             component_ir.tolerances.linear.get(),
@@ -940,7 +903,7 @@ impl MergeSession<'_, '_> {
             )?;
         }
         for loss in &mut component_report.losses {
-            loss.message = format!("xref {label}: {}", rescope_text(&loss.message, &occurrence));
+            loss.message = format!("xref {name}: {}", rescope_text(&loss.message, &occurrence));
             cadmpeg_ir::unknown::part::map_give_up(loss, |id| Ok(rescope_text(id, &occurrence)))?;
         }
         parent_report.losses.append(&mut component_report.losses);
@@ -952,7 +915,9 @@ impl MergeSession<'_, '_> {
 /// Projects the operation poses before and after `place_parents` places the
 /// boundary and contained parents. The occurrences that either projection
 /// places join `protected` only after the second projection, so that the
-/// second projection places them under their parents' final poses.
+/// second projection places them under their parents' final poses. Returns the
+/// result of `place_parents` and the second projection, with the occurrences
+/// that either projection places.
 fn project_operation_poses_around(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -968,7 +933,7 @@ fn project_operation_poses_around(
         &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ) -> Result<usize, CodecError>,
-) -> Result<usize, CodecError> {
+) -> Result<(usize, crate::xref_compose::operation_pose::Projection), CodecError> {
     let first = crate::xref_compose::operation_pose::project_in_members_protected(
         ctx,
         token,
@@ -986,7 +951,7 @@ fn project_operation_poses_around(
         .filter_map(|occurrence| Some((occurrence.id.clone(), occurrence.transform?)))
         .collect();
     let placed = place_parents(ir, protected, losses)?;
-    let second = crate::xref_compose::operation_pose::project_in_members_protected(
+    let mut second = crate::xref_compose::operation_pose::project_in_members_protected(
         ctx,
         token,
         ir,
@@ -995,12 +960,17 @@ fn project_operation_poses_around(
         losses,
         &earlier,
     )?;
-    let mut assumed_frames = second.assumed_frames;
-    assumed_frames.extend(first.assumed_frames.intersection(&second.kept).cloned());
+    let mut assumed_frames = std::mem::take(&mut second.assumed_frames);
+    assumed_frames.extend(
+        first
+            .assumed_frames
+            .into_iter()
+            .filter(|(definition, _)| second.kept.contains(definition)),
+    );
     crate::xref_compose::operation_pose::charge_assumed_frames(&assumed_frames, losses);
-    protected.extend(first.occurrences);
-    protected.extend(second.occurrences);
-    Ok(placed)
+    second.occurrences.extend(first.occurrences);
+    protected.extend(second.occurrences.iter().cloned());
+    Ok((placed, second))
 }
 
 /// The external document definitions that an occurrence of `model` places.
@@ -1287,19 +1257,11 @@ fn contained_frames_agree(
     left: cadmpeg_ir::transform::Transform,
     right: cadmpeg_ir::transform::Transform,
 ) -> bool {
-    left.rows()
-        .iter()
-        .flatten()
-        .zip(right.rows().iter().flatten())
-        .enumerate()
-        .all(|(at, (a, b))| {
-            let tolerance = if at % 4 == 3 {
-                CONTAINED_POSE_TRANSLATION_MM
-            } else {
-                CONTAINED_POSE_ROTATION
-            };
-            (a - b).abs() <= tolerance
-        })
+    left.agrees_with(
+        right,
+        CONTAINED_POSE_TRANSLATION_MM,
+        CONTAINED_POSE_ROTATION,
+    )
 }
 
 #[cfg(test)]
@@ -1397,6 +1359,11 @@ struct MemberPoseIndex {
     children: std::collections::HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
     by_native_ref:
         std::collections::HashMap<String, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
+    /// The occurrences that their own component paths place with a list of
+    /// every owner.
+    own_placed: Vec<OwnPlaced>,
+    /// The occurrences that a component path places.
+    posed: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
 }
 
 impl MemberPoseIndex {
@@ -1465,8 +1432,55 @@ impl MemberPoseIndex {
             parent_positions,
             children,
             by_native_ref,
+            own_placed: Vec::new(),
+            posed: std::collections::BTreeSet::new(),
         })
     }
+}
+
+/// Whether the component paths of a reference place it before the operation
+/// tables place its owners. An own pose whose chain names every owner is a pose
+/// below the final pose of those owners.
+fn places_before_operation_tables(reference: &XrefReference) -> bool {
+    reference
+        .contained_poses
+        .iter()
+        .all(|pose| !xref::component_path_has_inline_local_type(&pose.frame_bytes))
+        && reference.owned_poses.iter().all(|pose| {
+            !xref::component_path_has_inline_local_type(&pose.frame_bytes)
+                && !xref::owned_path_states_chain(&pose.frame_bytes)
+        })
+}
+
+/// The reference without the own poses whose chain names every owner of an
+/// instance and matches none of the `instances`, which are given by their
+/// complete owner lists, innermost first.
+fn without_superseded(
+    reference: &XrefReference,
+    instances: impl FnOnce() -> Vec<Vec<u64>>,
+) -> std::borrow::Cow<'_, XrefReference> {
+    use std::borrow::Cow;
+
+    if !reference
+        .owned_poses
+        .iter()
+        .any(|pose| xref::owned_path_states_chain(&pose.frame_bytes))
+    {
+        return Cow::Borrowed(reference);
+    }
+    let instances = instances();
+    let superseded = |pose: &crate::records::xref::XrefOwnedPose| {
+        xref::owned_path_states_chain(&pose.frame_bytes)
+            && !instances
+                .iter()
+                .any(|owners| xref::owned_pose_reaches(pose, owners, true))
+    };
+    if !reference.owned_poses.iter().any(superseded) {
+        return Cow::Borrowed(reference);
+    }
+    let mut current = reference.clone();
+    current.owned_poses.retain(|pose| !superseded(pose));
+    Cow::Owned(current)
 }
 
 /// Which carriers one placement pass reads and how it resolves the placement
@@ -1516,11 +1530,13 @@ fn place_contained_poses_in_members_cached(
         instance_scopes,
     } = scope;
 
-    if !table
-        .references
-        .iter()
-        .any(|reference| pass.places(reference))
-    {
+    if !table.references.iter().any(|reference| {
+        pass.places(reference)
+            || reference
+                .owned_poses
+                .iter()
+                .any(|pose| xref::owned_path_states_chain(&pose.frame_bytes))
+    }) {
         return Ok(0);
     }
     let Some(namespace) = ir.native.own(token) else {
@@ -1594,6 +1610,22 @@ fn place_contained_poses_in_members_cached(
     });
     let children = &pose_index.children;
     let local_root = |id: &str| crate::ids::member_key(id).is_none();
+    // Whether every owner of an instance below the root occurrence or the
+    // boundary has a record.
+    let lists_every_owner = |instance: usize, listed: usize| {
+        let mut at = parent_of(instance);
+        for _ in 0..listed {
+            at = at.and_then(parent_of);
+        }
+        at.filter(|at| Some(*at) != boundary_index)
+            .is_none_or(|at| {
+                ir.model
+                    .occurrences
+                    .get(at)
+                    .is_some_and(|occurrence| occurrence.native_ref.is_none())
+                    && parent_of(at).is_none_or(|parent| Some(parent) == boundary_index)
+            })
+    };
     let owners_of = |instance: usize| {
         let mut owners = Vec::new();
         let mut at = parent_of(instance);
@@ -1630,50 +1662,88 @@ fn place_contained_poses_in_members_cached(
         }
         owners
     };
-    let mut placed = Vec::new();
-    let mut disagreeing = 0usize;
-    let mut owned_disagreeing = 0usize;
-    let mut bound = BTreeSet::new();
-    let mut bound_owned = BTreeSet::new();
-    let mut owned_placed = 0usize;
-    let mut qualified_constraints = false;
-    let saved_state_native = table
-        .references
-        .iter()
-        .flat_map(|reference| &reference.contained_poses)
-        .any(|pose| !pose.owner_record_indices.is_empty() && xref::contained_pose_is_nested(pose));
-    for reference in table
-        .references
-        .iter()
-        .filter(|reference| pass.places(reference))
-    {
-        let instances = pose_index
+    let instances_of = |reference: &XrefReference| {
+        pose_index
             .by_native_ref
             .get(reference.id.as_str())
             .into_iter()
             .flatten()
             .copied()
             .filter(|&position| in_scope(position))
-            .collect::<Vec<_>>();
+            .collect::<Vec<_>>()
+    };
+    let mut superseded = 0usize;
+    let references = table
+        .references
+        .iter()
+        .map(|reference| {
+            let mut at_root = false;
+            let current = without_superseded(reference, || {
+                instances_of(reference)
+                    .into_iter()
+                    .filter_map(|instance| {
+                        let owners = owners_of(instance);
+                        let complete = lists_every_owner(instance, owners.len());
+                        at_root |= complete
+                            && owners.is_empty()
+                            && crate::xref_compose::stands_at_chain_pose(
+                                reference,
+                                ir.model.occurrences[instance].transform,
+                            );
+                        complete.then_some(owners)
+                    })
+                    .collect()
+            });
+            // The only chain can place its occurrence at the document root.
+            let removed = reference.owned_poses.len() - current.owned_poses.len();
+            superseded += match removed {
+                0 => 0,
+                removed if at_root => removed - 1,
+                removed => removed,
+            };
+            current
+        })
+        .collect::<Vec<_>>();
+    let mut placed = Vec::new();
+    let mut disagreeing = 0usize;
+    let mut owned_disagreeing = 0usize;
+    let mut bound = BTreeSet::new();
+    let mut bound_owned = BTreeSet::new();
+    let mut owned_placed = 0usize;
+    let mut own_placed = Vec::new();
+    let mut qualified_constraints = false;
+    let saved_state_native = references
+        .iter()
+        .flat_map(|reference| &reference.contained_poses)
+        .any(|pose| !pose.owner_record_indices.is_empty() && xref::contained_pose_is_nested(pose));
+    for reference in references
+        .iter()
+        .map(std::ops::Deref::deref)
+        .filter(|reference| pass.places(reference))
+    {
+        let instances = instances_of(reference);
         let instance_owners = instances
             .iter()
-            .map(|&instance| owners_of(instance))
+            .map(|&instance| {
+                let owners = owners_of(instance);
+                let complete = lists_every_owner(instance, owners.len());
+                (owners, complete)
+            })
             .collect::<Vec<_>>();
         let unique_owners = |owners: &[u64]| {
             instance_owners
                 .iter()
-                .filter(|chain| chain.starts_with(owners))
+                .filter(|(chain, _)| chain.starts_with(owners))
                 .count()
                 == 1
         };
-        for instance in instances {
-            let owners = owners_of(instance);
+        for (instance, (owners, complete)) in instances.into_iter().zip(&instance_owners) {
             let independent = reference.contained_poses.iter().any(|pose| {
                 !xref::contained_pose_is_nested(pose)
                     && owners.starts_with(&pose.owner_record_indices)
                     && xref::component_path_has_inline_local_type(&pose.frame_bytes)
             }) || reference.owned_poses.iter().any(|pose| {
-                owners.starts_with(&pose.owner_record_indices)
+                xref::owned_pose_reaches(pose, owners, *complete)
                     && xref::component_path_has_inline_local_type(&pose.frame_bytes)
             }) || (pass == ContainedPass::Nested
                 && !nested_contained_only(reference)
@@ -1835,8 +1905,16 @@ fn place_contained_poses_in_members_cached(
             let own_pose = target_poses.is_empty() || independent;
             if own_pose {
                 for (ordinal, pose) in reference.owned_poses.iter().enumerate() {
-                    if !owners.starts_with(&pose.owner_record_indices)
-                        || (independent && !unique_owners(&pose.owner_record_indices))
+                    let reaches = |(owners, complete): &(Vec<u64>, bool)| {
+                        xref::owned_pose_reaches(pose, owners, *complete)
+                    };
+                    if !xref::owned_pose_reaches(pose, owners, *complete)
+                        || (independent
+                            && instance_owners
+                                .iter()
+                                .filter(|chain| reaches(chain))
+                                .count()
+                                != 1)
                     {
                         continue;
                     }
@@ -1892,13 +1970,19 @@ fn place_contained_poses_in_members_cached(
                 placed.push((target, first));
                 if own_pose {
                     owned_placed += 1;
+                    if *complete && reach == owners.len() {
+                        own_placed.push(OwnPlaced {
+                            position: target,
+                            frame: boundary_index,
+                        });
+                    }
                 }
             }
         }
     }
-    let unbound = table
-        .references
+    let unbound = references
         .iter()
+        .map(std::ops::Deref::deref)
         .flat_map(|reference| {
             reference
                 .contained_poses
@@ -1918,17 +2002,23 @@ fn place_contained_poses_in_members_cached(
         })
         .filter(|key| !bound.contains(key))
         .count();
-    let owned_unbound = table
-        .references
+    let owned_unbound = references
         .iter()
+        .map(std::ops::Deref::deref)
         .filter(|reference| pass == ContainedPass::Ordered && pass.places(reference))
         .flat_map(|reference| {
             (0..reference.owned_poses.len()).map(move |ordinal| (reference.id.as_str(), ordinal))
         })
         .filter(|key| !bound_owned.contains(key))
-        .count();
+        .count()
+        + if pass == ContainedPass::Ordered {
+            superseded
+        } else {
+            0
+        };
     let count = placed.len() - owned_placed;
     let mut left_identity = 0usize;
+    let mut posed = Vec::with_capacity(placed.len());
     placed.sort_by_key(|(position, _)| {
         let mut depth = 0;
         let mut at = parent_of(*position);
@@ -1969,8 +2059,11 @@ fn place_contained_poses_in_members_cached(
                 left_identity += 1;
             }
             occurrence.transform = Some(local);
+            posed.push(occurrence.id.clone());
         }
     }
+    pose_index.own_placed.extend(own_placed);
+    pose_index.posed.extend(posed);
     if count != 0 {
         let message = if qualified_constraints {
             format!(
@@ -2007,7 +2100,7 @@ fn place_contained_poses_in_members_cached(
     }
     if owned_unbound != 0 {
         losses.push(F3dLossCode::XrefOwnedPoseNative.note(format!(
-            "{owned_unbound} own component-path carrier(s) of external occurrences below local owners stay native: a contained-occurrence carrier places their instance, or no merged instance has their owner chain"
+            "{owned_unbound} own component-path carrier(s) of external occurrences place no instance below local owners: a contained-occurrence carrier places the instance, or no instance has their owner chain"
         )));
     }
     if unbound != 0 {
@@ -2130,7 +2223,7 @@ fn define_member(
             .product_definitions
             .retain(|definition| !definition.id.as_str().ends_with(STORED_FRAME_GROUP_SUFFIX));
     }
-    let (top_level, mut identity) = ir
+    let (top_level, mut identity, part_number, description) = ir
         .model
         .product_definitions
         .iter()
@@ -2141,7 +2234,12 @@ fn define_member(
                 Storage::File { document, .. } => document,
                 _ => ExternalDocument::default(),
             };
-            (root.occurrences, document)
+            (
+                root.occurrences,
+                document,
+                root.part_number,
+                root.description,
+            )
         })
         .unwrap_or_default();
     let owned = ir
@@ -2176,6 +2274,8 @@ fn define_member(
         definition.bodies.extend(bodies);
         definition.label = (!label.trim().is_empty()).then(|| label.to_owned());
         definition.occurrences.extend(top_level);
+        definition.part_number = part_number.or(definition.part_number.take());
+        definition.description = description.or(definition.description.take());
         definition.storage = storage;
         crate::tree::retarget_meshes(&mut ir.model, &crate::tree::file_root_id(), &id);
         return Ok(id);
@@ -2185,6 +2285,8 @@ fn define_member(
     definition.label = (!label.trim().is_empty()).then(|| label.to_owned());
     definition.bodies = bodies;
     definition.occurrences = top_level;
+    definition.part_number = part_number;
+    definition.description = description;
     ir.model.product_definitions.push(definition);
     crate::tree::retarget_meshes(&mut ir.model, &crate::tree::file_root_id(), &id);
     Ok(id)
@@ -2598,22 +2700,27 @@ fn is_attribute_target_entity_kind(kind: &str) -> bool {
     )
 }
 
-fn try_rescope_string_array(
+/// Walk the comma-separated members of the compact JSON container that `open`
+/// and `close` bound. `member` reads the one at a position and returns the
+/// offset that follows it. Returns whether the walk reached `close`, or `None`
+/// when `s` is not such a container.
+fn walk_json_members(
     s: &str,
-    typed_check: bool,
-    scope: &dyn Fn(&str) -> Option<String>,
-) -> Option<Result<Option<String>, CodecError>> {
+    open: u8,
+    close: u8,
+    mut member: impl FnMut(usize) -> Option<Result<usize, CodecError>>,
+) -> Option<Result<bool, CodecError>> {
     let bytes = s.as_bytes();
-    if bytes.first() != Some(&b'[') || bytes.last() != Some(&b']') {
+    if bytes.first() != Some(&open) || bytes.last() != Some(&close) {
         return None;
     }
     let mut pos = 1_usize;
     let mut first = true;
-    let mut out = String::new();
-    let mut copy_from = 0_usize;
+    let mut closed = false;
     while pos < bytes.len() {
-        if bytes[pos] == b']' {
+        if bytes[pos] == close {
             pos += 1;
+            closed = true;
             break;
         }
         if !first {
@@ -2623,6 +2730,63 @@ fn try_rescope_string_array(
             pos += 1;
         }
         first = false;
+        pos = match member(pos)? {
+            Ok(after_member) => after_member,
+            Err(error) => return Some(Err(error)),
+        };
+    }
+    (pos == bytes.len()).then_some(Ok(closed))
+}
+
+/// The key of the object member at `pos` and the offset of its value.
+fn scan_json_key(s: &str, pos: usize) -> Option<(std::borrow::Cow<'_, str>, usize)> {
+    let (after_key, key) = scan_json_string(s, pos)?;
+    (s.as_bytes().get(after_key) == Some(&b':')).then(|| (key, after_key + 1))
+}
+
+/// A rewrite of `source` that replaces spans in ascending order. It allocates
+/// at the first replacement.
+struct Splice<'s> {
+    source: &'s str,
+    out: String,
+    copied: usize,
+}
+
+impl<'s> Splice<'s> {
+    fn new(source: &'s str) -> Self {
+        Self {
+            source,
+            out: String::new(),
+            copied: 0,
+        }
+    }
+
+    /// Replace `start..end` with what `write` appends.
+    fn replace(&mut self, start: usize, end: usize, write: impl FnOnce(&mut String)) {
+        if self.out.is_empty() {
+            self.out.reserve(self.source.len());
+        }
+        self.out.push_str(&self.source[self.copied..start]);
+        write(&mut self.out);
+        self.copied = end;
+    }
+
+    /// The rewritten text, or `None` when no span was replaced.
+    fn finish(mut self) -> Option<String> {
+        (self.copied != 0).then(|| {
+            self.out.push_str(&self.source[self.copied..]);
+            self.out
+        })
+    }
+}
+
+fn try_rescope_string_array(
+    s: &str,
+    typed_check: bool,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Option<Result<Option<String>, CodecError>> {
+    let mut splice = Splice::new(s);
+    let walked = walk_json_members(s, b'[', b']', |pos| {
         let (val_end, val_str) = scan_json_string(s, pos)?;
         if let Some(rescoped) = scope(&val_str) {
             if typed_check {
@@ -2632,84 +2796,42 @@ fn try_rescope_string_array(
                     return Some(Err(err));
                 }
             }
-            if out.is_empty() {
-                out.reserve(s.len());
-            }
-            out.push_str(&s[copy_from..pos]);
-            push_json_string(&mut out, &rescoped);
-            copy_from = val_end;
+            splice.replace(pos, val_end, |out| push_json_string(out, &rescoped));
         }
-        pos = val_end;
-    }
-    if pos != bytes.len() {
-        return None;
-    }
-    if copy_from == 0 {
-        return Some(Ok(None));
-    }
-    out.push_str(&s[copy_from..]);
-    Some(Ok(Some(out)))
+        Some(Ok(val_end))
+    })?;
+    Some(walked.map(|_| splice.finish()))
 }
 
 fn try_rescope_record_id_object(
     s: &str,
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Result<Option<String>, CodecError>> {
-    let bytes = s.as_bytes();
-    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
-        return None;
-    }
-    let mut pos = 1_usize;
-    let mut first = true;
-    let mut out = String::new();
-    let mut copy_from = 0_usize;
-    while pos < bytes.len() {
-        if bytes[pos] == b'}' {
-            pos += 1;
-            break;
+    let mut splice = Splice::new(s);
+    let walked = walk_json_members(s, b'{', b'}', |pos| {
+        let (key, val_start) = scan_json_key(s, pos)?;
+        if key != "id" {
+            let (mut depth, mut max_depth) = (0_usize, 0_usize);
+            let val_end = skip_json_value_tracking_depth(
+                s.as_bytes(),
+                val_start,
+                &mut depth,
+                &mut max_depth,
+            )?;
+            return Some(Ok(val_end));
         }
-        if !first {
-            if bytes[pos] != b',' {
-                return None;
+        let (val_end, val_str) = scan_json_string(s, val_start)?;
+        if let Some(rescoped) = scope(&val_str) {
+            if let Err(err) =
+                cadmpeg_ir::ids::Identity::new(&rescoped).map_err(CodecError::malformed)
+            {
+                return Some(Err(err));
             }
-            pos += 1;
+            splice.replace(val_start, val_end, |out| push_json_string(out, &rescoped));
         }
-        first = false;
-        let (after_key, key) = scan_json_string(s, pos)?;
-        if bytes.get(after_key) != Some(&b':') {
-            return None;
-        }
-        let val_start = after_key + 1;
-        if key == "id" {
-            let (val_end, val_str) = scan_json_string(s, val_start)?;
-            if let Some(rescoped) = scope(&val_str) {
-                if let Err(err) =
-                    cadmpeg_ir::ids::Identity::new(&rescoped).map_err(CodecError::malformed)
-                {
-                    return Some(Err(err));
-                }
-                if out.is_empty() {
-                    out.reserve(s.len());
-                }
-                out.push_str(&s[copy_from..val_start]);
-                push_json_string(&mut out, &rescoped);
-                copy_from = val_end;
-            }
-            pos = val_end;
-        } else {
-            let mut d = 0_usize;
-            let mut md = 0_usize;
-            pos = skip_json_value_tracking_depth(bytes, val_start, &mut d, &mut md)?;
-        }
-    }
-    if pos != bytes.len() {
-        return None;
-    }
-    if copy_from == 0 {
-        return Some(Ok(None));
-    }
-    out.push_str(&s[copy_from..]);
-    Some(Ok(Some(out)))
+        Some(Ok(val_end))
+    })?;
+    Some(walked.map(|_| splice.finish()))
 }
 
 fn try_rescope_attribute_target(
@@ -2717,48 +2839,24 @@ fn try_rescope_attribute_target(
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Result<Option<String>, CodecError>> {
     let bytes = s.as_bytes();
-    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
-        return None;
-    }
-    let mut pos = 1_usize;
-    let mut first = true;
     let mut kind: Option<std::borrow::Cow<'_, str>> = None;
     let mut value_span: Option<(usize, usize)> = None;
-    while pos < bytes.len() {
-        if bytes[pos] == b'}' {
-            pos += 1;
-            break;
-        }
-        if !first {
-            if bytes[pos] != b',' {
-                return None;
-            }
-            pos += 1;
-        }
-        first = false;
-        let (after_key, key) = scan_json_string(s, pos)?;
-        if bytes.get(after_key) != Some(&b':') {
-            return None;
-        }
-        let val_start = after_key + 1;
+    let walked = walk_json_members(s, b'{', b'}', |pos| {
+        let (key, val_start) = scan_json_key(s, pos)?;
         if key == "kind" {
             let (val_end, val_str) = scan_json_string(s, val_start)?;
             kind = Some(val_str);
-            pos = val_end;
-        } else if key == "value" {
-            let mut d = 0_usize;
-            let mut md = 0_usize;
-            let val_end = skip_json_value_tracking_depth(bytes, val_start, &mut d, &mut md)?;
-            value_span = Some((val_start, val_end));
-            pos = val_end;
-        } else {
-            let mut d = 0_usize;
-            let mut md = 0_usize;
-            pos = skip_json_value_tracking_depth(bytes, val_start, &mut d, &mut md)?;
+            return Some(Ok(val_end));
         }
-    }
-    if pos != bytes.len() {
-        return None;
+        let (mut depth, mut max_depth) = (0_usize, 0_usize);
+        let val_end = skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
+        if key == "value" {
+            value_span = Some((val_start, val_end));
+        }
+        Some(Ok(val_end))
+    })?;
+    if let Err(err) = walked {
+        return Some(Err(err));
     }
     let kind = kind?;
     match kind.as_ref() {
@@ -2772,11 +2870,9 @@ fn try_rescope_attribute_target(
                 Ok(None) => return Some(Ok(None)),
                 Err(err) => return Some(Err(err)),
             };
-            let mut out = String::with_capacity(s.len());
-            out.push_str(&s[..val_start]);
-            out.push_str(&rescoped);
-            out.push_str(&s[val_end..]);
-            Some(Ok(Some(out)))
+            let mut splice = Splice::new(s);
+            splice.replace(val_start, val_end, |out| out.push_str(&rescoped));
+            Some(Ok(splice.finish()))
         }
         other if is_attribute_target_entity_kind(other) => {
             let Some((val_start, val_end)) = value_span else {
@@ -2797,11 +2893,9 @@ fn try_rescope_attribute_target(
             {
                 return Some(Err(err));
             }
-            let mut out = String::with_capacity(s.len());
-            out.push_str(&s[..val_start]);
-            push_json_string(&mut out, &rescoped);
-            out.push_str(&s[val_end..]);
-            Some(Ok(Some(out)))
+            let mut splice = Splice::new(s);
+            splice.replace(val_start, val_end, |out| push_json_string(out, &rescoped));
+            Some(Ok(splice.finish()))
         }
         _ => None,
     }
@@ -2924,9 +3018,6 @@ fn try_rescope_record_fast(
     let full = serde_json::to_string(record).ok()?;
     let s = full.as_str();
     let bytes = s.as_bytes();
-    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
-        return None;
-    }
 
     let id_str = scope(record.id()).unwrap_or_else(|| record.id().to_string());
     let new_id = match cadmpeg_ir::ids::Identity::new(id_str).map_err(CodecError::malformed) {
@@ -2936,57 +3027,21 @@ fn try_rescope_record_fast(
 
     let mut depth = 1_usize;
     let mut max_depth = 1_usize;
-    let mut pos = 1_usize;
-    let mut first = true;
-    let mut out = String::new();
-    let mut copy_from = 0_usize;
-
-    while pos < bytes.len() {
-        if bytes[pos] == b'}' {
-            pos += 1;
-            depth -= 1;
-            break;
-        }
-        if !first {
-            if bytes[pos] != b',' {
-                return None;
-            }
-            pos += 1;
-        }
-        first = false;
-        let (after_key, key) = scan_json_string(s, pos)?;
-        if bytes.get(after_key) != Some(&b':') {
-            return None;
-        }
-        let val_start = after_key + 1;
+    let mut splice = Splice::new(s);
+    let walked = walk_json_members(s, b'{', b'}', |pos| {
+        let (key, val_start) = scan_json_key(s, pos)?;
         if key == "id" {
             let (val_end, _) = scan_json_string(s, val_start)?;
             if new_id.as_str() != record.id() {
-                if out.is_empty() {
-                    out.reserve(s.len());
-                }
-                out.push_str(&s[copy_from..val_start]);
-                push_json_string(&mut out, new_id.as_str());
-                copy_from = val_end;
+                splice.replace(val_start, val_end, |out| {
+                    push_json_string(out, new_id.as_str());
+                });
             }
-            pos = val_end;
-        } else if has_attribute_target && key == "target" {
-            let val_end =
-                skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
-            match try_rescope_attribute_target(&s[val_start..val_end], scope)? {
-                Ok(Some(rescoped)) => {
-                    if out.is_empty() {
-                        out.reserve(s.len());
-                    }
-                    out.push_str(&s[copy_from..val_start]);
-                    out.push_str(&rescoped);
-                    copy_from = val_end;
-                }
-                Ok(None) => {}
-                Err(err) => return Some(Err(err)),
-            }
-            pos = val_end;
-        } else if target_fields.contains(&key.as_ref()) && bytes.get(val_start) == Some(&b'"') {
+            return Some(Ok(val_end));
+        }
+        let rescopes_attribute = has_attribute_target && key == "target";
+        let names_target = target_fields.contains(&key.as_ref());
+        if !rescopes_attribute && names_target && bytes.get(val_start) == Some(&b'"') {
             let (val_end, val_str) = scan_json_string(s, val_start)?;
             if let Some(rescoped) = scope(&val_str) {
                 if typed_check {
@@ -2996,43 +3051,35 @@ fn try_rescope_record_fast(
                         return Some(Err(err));
                     }
                 }
-                if out.is_empty() {
-                    out.reserve(s.len());
-                }
-                out.push_str(&s[copy_from..val_start]);
-                push_json_string(&mut out, &rescoped);
-                copy_from = val_end;
+                splice.replace(val_start, val_end, |out| push_json_string(out, &rescoped));
             }
-            pos = val_end;
-        } else if target_fields.contains(&key.as_ref()) && bytes.get(val_start) == Some(&b'[') {
-            let val_end =
-                skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
-            match try_rescope_string_array(&s[val_start..val_end], typed_check, scope)? {
-                Ok(Some(rescoped)) => {
-                    if out.is_empty() {
-                        out.reserve(s.len());
-                    }
-                    out.push_str(&s[copy_from..val_start]);
-                    out.push_str(&rescoped);
-                    copy_from = val_end;
-                }
-                Ok(None) => {}
-                Err(err) => return Some(Err(err)),
-            }
-            pos = val_end;
-        } else {
-            pos = skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
+            return Some(Ok(val_end));
         }
-    }
-    if pos != bytes.len() || depth != 0 {
-        return None;
+        let val_end = skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
+        let held = &s[val_start..val_end];
+        let rescoped = if rescopes_attribute {
+            try_rescope_attribute_target(held, scope)?
+        } else if names_target && bytes.get(val_start) == Some(&b'[') {
+            try_rescope_string_array(held, typed_check, scope)?
+        } else {
+            Ok(None)
+        };
+        match rescoped {
+            Ok(Some(rescoped)) => {
+                splice.replace(val_start, val_end, |out| out.push_str(&rescoped));
+            }
+            Ok(None) => {}
+            Err(err) => return Some(Err(err)),
+        }
+        Some(Ok(val_end))
+    })?;
+    match walked {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(err) => return Some(Err(err)),
     }
 
-    if copy_from == 0 {
-        s.clone_into(&mut out);
-    } else {
-        out.push_str(&s[copy_from..]);
-    }
+    let out = splice.finish().unwrap_or_else(|| s.to_owned());
     Some(
         NativeRecord::from_canonical_identity(ctx, new_id, out, max_depth)
             .map_err(CodecError::from),
@@ -3116,35 +3163,37 @@ fn scope_typed_array_field(
     Ok(())
 }
 
-fn scope_historical_contexts(
+/// Apply `visit` to each object of an array value. Other values are left alone.
+fn for_each_object(
     value: &mut Value,
-    scope: &dyn Fn(&str) -> Option<String>,
+    mut visit: impl FnMut(&mut Map<String, Value>) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     let Value::Array(items) = value else {
         return Ok(());
     };
     for item in items {
         if let Value::Object(fields) = item {
-            scope_typed_array_field(fields, "result_faces", scope)?;
-            scope_typed_array_field(fields, "preceding_faces", scope)?;
+            visit(fields)?;
         }
     }
     Ok(())
+}
+
+fn scope_historical_contexts(
+    value: &mut Value,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    for_each_object(value, |fields| {
+        scope_typed_array_field(fields, "result_faces", scope)?;
+        scope_typed_array_field(fields, "preceding_faces", scope)
+    })
 }
 
 fn scope_boundary_use_array(
     value: &mut Value,
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), CodecError> {
-    let Value::Array(uses) = value else {
-        return Ok(());
-    };
-    for boundary_use in uses {
-        if let Value::Object(use_fields) = boundary_use {
-            scope_typed_field(use_fields, "entity", scope)?;
-        }
-    }
-    Ok(())
+    for_each_object(value, |fields| scope_typed_field(fields, "entity", scope))
 }
 
 fn scope_selected_regions(
@@ -3152,13 +3201,10 @@ fn scope_selected_regions(
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), CodecError> {
     scope_typed_field(region_fields, "sketch", scope)?;
-    let Some(Value::Array(regions)) = region_fields.get_mut("regions") else {
+    let Some(regions) = region_fields.get_mut("regions") else {
         return Ok(());
     };
-    for region in regions {
-        let Value::Object(fields) = region else {
-            continue;
-        };
+    for_each_object(regions, |fields| {
         if let Some(outer) = fields.get_mut("outer") {
             scope_boundary_use_array(outer, scope)?;
         }
@@ -3167,8 +3213,8 @@ fn scope_selected_regions(
                 scope_boundary_use_array(hole, scope)?;
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn scope_recipe_references(
@@ -3176,18 +3222,15 @@ fn scope_recipe_references(
     key: &str,
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), CodecError> {
-    let Some(Value::Array(references)) = fields.get_mut(key) else {
+    let Some(references) = fields.get_mut(key) else {
         return Ok(());
     };
-    for reference in references {
-        if let Value::Object(ref_fields) = reference {
-            scope_typed_array_field(ref_fields, "candidate_faces", scope)?;
-            scope_typed_array_field(ref_fields, "candidate_edges", scope)?;
-            scope_typed_array_field(ref_fields, "alternate_selector_faces", scope)?;
-            scope_typed_array_field(ref_fields, "alternate_selector_edges", scope)?;
-        }
-    }
-    Ok(())
+    for_each_object(references, |fields| {
+        scope_typed_array_field(fields, "candidate_faces", scope)?;
+        scope_typed_array_field(fields, "candidate_edges", scope)?;
+        scope_typed_array_field(fields, "alternate_selector_faces", scope)?;
+        scope_typed_array_field(fields, "alternate_selector_edges", scope)
+    })
 }
 
 fn scope_work_point_input(
@@ -3522,86 +3565,22 @@ fn rescope_typed_fields(
 pub(super) fn extend_topology_parallel(
     ctx: &DecodeContext<'_>,
     target: &mut cadmpeg_ir::document::Topology,
-    mut source: cadmpeg_ir::document::Topology,
+    source: cadmpeg_ir::document::Topology,
     native_text: &TextReplacements<'_>,
     map_fn: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<(), CodecError> {
-    let empty_text = TextReplacements::default();
-    let workers = cadmpeg_core::parallelism();
-    macro_rules! rewrite_arena {
-        ($field:ident, $text:expr) => {{
-            let mut items = std::mem::take(&mut source.$field);
-            if !items.is_empty() {
-                if workers > 1 && items.len() >= 64 {
-                    let chunk_size = (items.len() / workers).clamp(32, 2048);
-                    let forks = ctx.fork_each(
-                        workers,
-                        &items.chunks(chunk_size).collect::<Vec<_>>(),
-                        |local, chunk| {
-                            let mut id_map = IdentityMap::new(|id: &str| {
-                                Ok(map_fn(id).unwrap_or_else(|| id.to_owned()))
-                            })
-                            .with_text_replacements($text);
-                            let mut out = Vec::with_capacity(chunk.len());
-                            for item in *chunk {
-                                out.push(item.clone().rewrite_identities(local, &mut id_map).ok()?);
-                            }
-                            id_map.finish().ok()?;
-                            Some(out)
-                        },
-                    );
-                    let mut committed = 0usize;
-                    for fork in forks {
-                        if !ctx.commit_fork(&fork) {
-                            break;
-                        }
-                        committed += fork.value.len();
-                        target.$field.extend(fork.value);
-                    }
-                    if committed < items.len() {
-                        let mut id_map = IdentityMap::new(|id: &str| {
-                            Ok(map_fn(id).unwrap_or_else(|| id.to_owned()))
-                        })
-                        .with_text_replacements($text);
-                        for item in items.drain(committed..) {
-                            target
-                                .$field
-                                .push(item.rewrite_identities(ctx, &mut id_map)?);
-                        }
-                        id_map.finish()?;
-                    }
-                } else {
-                    let mut id_map =
-                        IdentityMap::new(
-                            |id: &str| Ok(map_fn(id).unwrap_or_else(|| id.to_owned())),
-                        )
-                        .with_text_replacements($text);
-                    target.$field.reserve(items.len());
-                    for item in items {
-                        target
-                            .$field
-                            .push(item.rewrite_identities(ctx, &mut id_map)?);
-                    }
-                    id_map.finish()?;
-                }
-            }
-        }};
+    let map = || IdentityMap::new(move |id: &str| Ok(map_fn(id).unwrap_or_else(|| id.to_owned())));
+    let native_map = || map().with_text_replacements(native_text);
+    macro_rules! extend {
+        ($map:expr; $($arena:ident),* $(,)?) => {$(
+            target
+                .$arena
+                .extend(cadmpeg_ir::schema::rewrite::arena(ctx, source.$arena, $map)?);
+        )*};
     }
-    rewrite_arena!(bodies, &empty_text);
-    rewrite_arena!(regions, &empty_text);
-    rewrite_arena!(shells, &empty_text);
-    rewrite_arena!(faces, &empty_text);
-    rewrite_arena!(loops, &empty_text);
-    rewrite_arena!(coedges, &empty_text);
-    rewrite_arena!(edges, &empty_text);
-    rewrite_arena!(vertices, &empty_text);
-    rewrite_arena!(points, &empty_text);
-    rewrite_arena!(surfaces, &empty_text);
-    rewrite_arena!(curves, &empty_text);
-    rewrite_arena!(subds, native_text);
-    rewrite_arena!(pcurves, &empty_text);
-    rewrite_arena!(procedural_surfaces, native_text);
-    rewrite_arena!(procedural_curves, native_text);
+    extend!(&map; bodies, regions, shells, faces, loops, coedges, edges, vertices, points);
+    extend!(&map; surfaces, curves, pcurves);
+    extend!(&native_map; subds, procedural_surfaces, procedural_curves);
     Ok(())
 }
 
@@ -3776,6 +3755,7 @@ mod tests {
     mod linked_members;
     mod occurrence;
     mod operation_poses;
+    mod rigid_groups;
     mod unplaced;
 
     use super::define_member;
@@ -3842,6 +3822,33 @@ mod tests {
             ir.model.product_definitions[0].bodies,
             [ir.geometry.bodies[0].id.clone()]
         );
+    }
+
+    #[test]
+    fn member_definition_keeps_the_part_number_and_description_of_the_member_root() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        for defined in [false, true] {
+            let mut ir = cadmpeg_ir::CadIr::empty();
+            ir.source = Some(member_source());
+            let root = crate::tree::file_root(&mut ir.model);
+            root.part_number = Some("P-7".to_owned());
+            root.description = Some("Plate".to_owned());
+            if defined {
+                ir.model
+                    .product_definitions
+                    .push(cadmpeg_ir::products::ProductDefinition::new(
+                        crate::ids::archive_product_definition_id(),
+                        cadmpeg_ir::products::Storage::Embedded,
+                    ));
+            }
+            let id = define_member(&ctx, &mut ir, "member", "member.f3d").unwrap();
+            let [definition] = ir.model.product_definitions.as_slice() else {
+                panic!("one definition")
+            };
+            assert_eq!(definition.id, id);
+            assert_eq!(definition.part_number.as_deref(), Some("P-7"));
+            assert_eq!(definition.description.as_deref(), Some("Plate"));
+        }
     }
 
     #[test]

@@ -8,8 +8,10 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::View;
 
 use super::component_paths::is_profile_feature_object;
+use super::lane_objects;
 use super::sheet_classes::{GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
-use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
+use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sole::unanimous;
 
 const BASE_FLANGE_CLASS: &str = "moSMBaseFlange_c";
 
@@ -72,15 +74,7 @@ struct Reading {
 pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<BaseFlange> {
     let mut flanges = Vec::new();
     for history in histories {
-        let mut by_source = HashMap::<u32, Option<&Feature>>::new();
-        for feature in &history.features {
-            if let Some(source) = feature.source_value() {
-                by_source
-                    .entry(source)
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(feature));
-            }
-        }
+        let by_source = history.features_by_source();
         for feature in history
             .features
             .iter()
@@ -88,7 +82,10 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
         {
             let reading = feature
                 .source_value()
-                .map(|source| agreed(lanes, source, &by_source))
+                .and_then(|source| {
+                    let lanes = lanes.iter();
+                    unanimous(lanes.filter_map(|lane| lane_reading(lane, source, &by_source)))
+                })
                 .unwrap_or_default();
             flanges.push(BaseFlange {
                 feature: feature.id.clone(),
@@ -102,22 +99,6 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
     flanges
 }
 
-/// The reading of the lanes that hold the object `source`, where they agree.
-fn agreed(
-    lanes: &[FeatureInputLane],
-    source: u32,
-    by_source: &HashMap<u32, Option<&Feature>>,
-) -> Reading {
-    let readings = lanes
-        .iter()
-        .filter_map(|lane| lane_reading(lane, source, by_source))
-        .collect::<Vec<_>>();
-    match readings.split_first() {
-        Some((first, rest)) if rest.iter().all(|other| other == first) => first.clone(),
-        _ => Reading::default(),
-    }
-}
-
 /// What `lane` states of the base flange object `source`, or `None` where the
 /// lane holds no such object.
 fn lane_reading(
@@ -125,33 +106,17 @@ fn lane_reading(
     source: u32,
     by_source: &HashMap<u32, Option<&Feature>>,
 ) -> Option<Reading> {
-    let mut first = HashMap::<u32, u64>::new();
-    for name in &lane.names {
-        if let Some(id) = name.object_id.and_then(ObjectId::value) {
-            first
-                .entry(id)
-                .and_modify(|offset| *offset = (*offset).min(name.offset))
-                .or_insert(name.offset);
-        }
-    }
-    let start = *first.get(&source)?;
-    let mut order = first
-        .into_iter()
-        .map(|(id, offset)| (offset, id))
-        .collect::<Vec<_>>();
-    order.sort_unstable();
-    let at = order.iter().position(|&(_, id)| id == source)?;
-    let end = match order.get(at + 1) {
-        Some(&(offset, _)) => usize::try_from(offset).ok()?,
-        None => lane.native_payload.len(),
-    };
-    let window = lane.native_payload.get(usize::try_from(start).ok()?..end)?;
+    let (start, after) = lane_objects::from_object(lane, source)?;
+    let end = after
+        .first()
+        .map_or(lane.native_payload.len(), |(offset, _)| *offset);
+    let window = lane.native_payload.get(start..end)?;
     let words = tail_words(window);
     let side = words.and_then(side_of);
     let first_flag_unread = side.is_some() && matches!(words, Some((1, 1)));
     let mut profile = None;
     let mut template = None;
-    for &(_, id) in order[..at].iter().rev() {
+    for id in lane_objects::before(lane, start) {
         let Some(Some(candidate)) = by_source.get(&id) else {
             break;
         };
@@ -238,10 +203,12 @@ fn side_of(words: (u32, u32)) -> Option<Side> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::test_support::history::bare_lane;
+    use crate::test_support::history::classed_feature;
+    use crate::test_support::history::history;
 
     use super::*;
-    use crate::records::{FeatureInputName, FeatureSource};
+    use crate::records::{FeatureInputName, ObjectId};
 
     fn closing_block(first: u32, second: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -256,44 +223,10 @@ mod tests {
         bytes
     }
 
-    fn feature(id: &str, source: u32, class: Option<&str>) -> Feature {
-        Feature {
-            id: id.into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(source),
-            ordinal: source,
-            name: id.into(),
-            kind: "Feature".into(),
-            input_class: class.map(Into::into),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }
-    }
-
-    fn history(features: Vec<Feature>) -> FeatureHistory {
-        FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features,
-        }
-    }
-
     /// A lane whose objects start at the given offsets, over `payload`.
     fn lane(payload: Vec<u8>, objects: &[(u32, u64)]) -> FeatureInputLane {
         FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
             native_payload: payload.into(),
-            classes: Vec::new(),
             names: objects
                 .iter()
                 .map(|&(source, offset)| FeatureInputName {
@@ -305,15 +238,7 @@ mod tests {
                     value: format!("object-{source}"),
                 })
                 .collect(),
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         }
     }
 
@@ -332,11 +257,11 @@ mod tests {
 
     fn sheet() -> FeatureHistory {
         history(vec![
-            feature("profile", 1, Some("moProfileFeature_c")),
-            feature("template", 2, Some(TEMPLATE_CLASS)),
-            feature("gauge", 3, Some(GAUGE_TABLE_CLASS)),
-            feature("flange", 4, Some(BASE_FLANGE_CLASS)),
-            feature("next", 5, Some("moEdgeFlange_c")),
+            classed_feature("profile", 1, Some("moProfileFeature_c")),
+            classed_feature("template", 2, Some(TEMPLATE_CLASS)),
+            classed_feature("gauge", 3, Some(GAUGE_TABLE_CLASS)),
+            classed_feature("flange", 4, Some(BASE_FLANGE_CLASS)),
+            classed_feature("next", 5, Some("moEdgeFlange_c")),
         ])
     }
 
@@ -427,8 +352,8 @@ mod tests {
         payload.extend_from_slice(&[7; 8]);
         let lane = lane(payload, &[(4, 40), (5, next)]);
         let history = history(vec![
-            feature("flange", 4, Some(BASE_FLANGE_CLASS)),
-            feature("next", 5, None),
+            classed_feature("flange", 4, Some(BASE_FLANGE_CLASS)),
+            classed_feature("next", 5, None),
         ]);
         assert_eq!(read(&[history], &[lane])[0].side, None);
     }

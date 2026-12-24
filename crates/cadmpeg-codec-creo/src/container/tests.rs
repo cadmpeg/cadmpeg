@@ -5,6 +5,11 @@ use crate::container;
 mod aggregation;
 mod sections;
 
+#[track_caller]
+fn whole_section<'a>(name: &str, data: &'a [u8]) -> super::ScannedSection<'a> {
+    super::Section::scan(name.to_string(), 0, data.len(), None, data).expect("bounded section")
+}
+
 #[test]
 fn topology_face_ids_deduplicate_repeated_nodes() {
     let ids = super::topology_face_ids([7_u32, 7, 8]);
@@ -72,8 +77,7 @@ fn banner_release_major_reads_the_creo_banner() {
 #[test]
 fn named_datum_plane_aggregates_one_plane() {
     let payload = b"\xe0\x01geom_id\0\x02\xe0\x01feat_id\0\x01outline\0\xf9\x02\x03\x18\x46\x08\0\0\0\0\0\0\x46\x08\0\0\0\0\0\0\x18\x46\x08\0\0\0\0\0\0\x46\x08\0\0\0\0\0\0";
-    let section = super::Section::scan("ActDatums".to_string(), 0, payload.len(), None, payload)
-        .expect("bounded datum section");
+    let section = whole_section("ActDatums", payload);
     let planes =
         super::datum_planes(std::slice::from_ref(&section), &mut Vec::new()).expect("named plane");
     assert_eq!(planes.len(), 1);
@@ -139,8 +143,7 @@ fn model_dimension_aggregation_reads_full_data_sections_at_file_offsets() {
 #[test]
 fn feature_definition_aggregation_collects_one_definition() {
     let payload = b"feat_defs_917\0template\xe3S2D0004\0replay";
-    let section = super::Section::scan("FeatDefs".to_string(), 0, payload.len(), None, payload)
-        .expect("bounded feature section");
+    let section = whole_section("FeatDefs", payload);
     let rows = super::feature_definitions(std::slice::from_ref(&section)).expect("definition");
     assert_eq!(rows.len(), 1);
 }
@@ -150,9 +153,7 @@ fn feature_row_aggregation_collects_one_row() {
     use std::collections::BTreeSet;
 
     let payload = crate::test_support::allfeatur_row(4, [0xeb, 0x04], 917, &[0xaa]);
-    let section =
-        container::Section::scan("AllFeatur".to_string(), 0, payload.len(), None, &payload)
-            .expect("bounded AllFeatur section");
+    let section = whole_section("AllFeatur", &payload);
     let rows = super::feature_rows(std::slice::from_ref(&section), &BTreeSet::from([4]));
     assert_eq!(rows.len(), 1);
 }
@@ -246,8 +247,7 @@ fn two_chart_pcurves_collect_both_rows() {
     payload.extend_from_slice(&[8, 0, 4, 0xf6, 1]);
     payload.extend_from_slice(&samples);
     payload.extend_from_slice(&[10, 11, 9, 7, 0, 0, 0xe3, 0xe1, 0xe3]);
-    let section = super::Section::scan("body".to_string(), 0, payload.len(), None, &payload)
-        .expect("one bounded section");
+    let section = whole_section("body", &payload);
     let sections = [section];
     let face_ids = BTreeSet::from([10, 11]);
     let rows = crate::decode::with_service_context(|ctx| {
@@ -277,8 +277,7 @@ fn duplicate_two_chart_rows_are_recorded_as_ambiguous() {
     let scan = crate::decode::with_service_context(|ctx| {
         super::two_chart_pcurves_with_modes(
             ctx,
-            &sections,
-            &BTreeSet::from([10, 11]),
+            &super::curve_sections(&sections, &BTreeSet::from([10, 11])),
             &mut Vec::new(),
         )
     })
@@ -290,8 +289,7 @@ fn duplicate_two_chart_rows_are_recorded_as_ambiguous() {
 #[test]
 fn feature_reference_names_collect_one_reference() {
     let payload = b"\xf7\x71\x01\x05\x02N\xff\0\x01\x01";
-    let section = super::Section::scan("MdlRefInfo".to_string(), 0, payload.len(), None, payload)
-        .expect("one bounded reference section");
+    let section = whole_section("MdlRefInfo", payload);
     let sections = [section];
     let names = super::feature_reference_names(&sections);
     assert_eq!(names.len(), 1);
@@ -344,50 +342,42 @@ fn expanded_section_above_the_local_ceiling_stays_compressed() {
 mod parent_features;
 mod unit_selection;
 
+/// The message of the one loss a packed-row `reading` at file byte 100 charges,
+/// which carries `code`.
+#[track_caller]
+fn packed_row_loss_message(
+    reading: crate::surface::PackedRowReading,
+    code: crate::loss::CreoLossCode,
+) -> String {
+    let mut losses = Vec::new();
+    container::charge_packed_row_readings(100, vec![reading], &mut losses);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, code.note(String::new()).code);
+    losses.remove(0).message
+}
+
 #[test]
 fn packed_row_reading_loss_states_the_file_byte() {
-    let mut losses = Vec::new();
-    container::charge_packed_row_readings(
-        100,
-        vec![crate::surface::PackedRowReading {
+    let message = packed_row_loss_message(
+        crate::surface::PackedRowReading {
             frame_start: Some(12),
             kept: crate::surface::KeptRowReading::Packed,
             replaced: 1,
-        }],
-        &mut losses,
+        },
+        crate::loss::CreoLossCode::SurfaceRowPackedReading,
     );
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::CreoLossCode::SurfaceRowPackedReading
-            .note(String::new())
-            .code
-    );
-    assert!(losses[0]
-        .message
-        .starts_with("srf_array frame at byte 112 "));
+    assert!(message.starts_with("srf_array frame at byte 112 "));
 }
 
 #[test]
 fn compact_row_reading_loss_names_the_passed_over_packed_rows() {
-    let mut losses = Vec::new();
-    container::charge_packed_row_readings(
-        100,
-        vec![crate::surface::PackedRowReading {
+    let message = packed_row_loss_message(
+        crate::surface::PackedRowReading {
             frame_start: None,
             kept: crate::surface::KeptRowReading::Compact,
             replaced: 2,
-        }],
-        &mut losses,
+        },
+        crate::loss::CreoLossCode::SurfaceRowCompactReading,
     );
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::CreoLossCode::SurfaceRowCompactReading
-            .note(String::new())
-            .code
-    );
-    assert!(losses[0]
-        .message
-        .ends_with("dropped 2 rows of the packed c0..df XX YY reading"));
+    assert!(message.ends_with("dropped 2 rows of the packed c0..df XX YY reading"));
 }

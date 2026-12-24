@@ -3,12 +3,15 @@
 //!
 //! A parameter of the design is a parameter of the scope of the document
 //! that holds it: a model parameter owned by the feature of a timeline item,
-//! or a user parameter. A model parameter whose owner is unresolved or is a
-//! feature with no timeline item, a parameter with a blank name, and a
-//! parameter of a document with no scope of its own are no parameters of the
-//! design, and one loss per class names them. Its value is the number its
-//! record stores, in canonical units. Typed Fusion arithmetic becomes a
-//! neutral tree. Other expressions keep the source text and each resolved
+//! or a user parameter. `Host` names the feature that takes a parameter of a
+//! companion scope with no timeline item. The feature of a timeline item
+//! without a parameter scope owns the parameters whose owner records the item
+//! names. Another model parameter whose owner
+//! is unresolved or is a feature with no timeline item, a parameter with a
+//! blank name, and a parameter of a document with no scope of its own are no
+//! parameters of the design, and one loss per class names them. Its value is
+//! the number its record stores, in canonical units. Typed Fusion arithmetic
+//! becomes a neutral tree. Other expressions keep the source text and each resolved
 //! reference. The parameter of a driven dimension is `Driven`. Its value is the
 //! measured value its dimension frame stores, and it has none where no frame
 //! states one; its record stores the value of its literal, which can differ
@@ -22,6 +25,7 @@ pub(crate) mod formula;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
@@ -39,9 +43,12 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
-use crate::design::parameters::{design_no_unit, Display, Owner, Parameter, Value};
+use crate::design::parameters::{
+    design_no_unit, item_owners, Display, Host, Owner, Parameter, Value,
+};
 use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
+use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::parameters::{
     DesignParameter as NativeParameter, DesignParameterOwner as NativeOwner,
 };
@@ -95,6 +102,47 @@ pub(crate) fn owner_places(
         .collect()
 }
 
+/// `stated` with the feature of a timeline item without a parameter scope as
+/// the owner of each parameter whose owner record that item names. `items`
+/// gives the stream and the record of the item of each feature.
+pub(super) fn with_item_owners<'a, 'b>(
+    stated: &'a [Parameter],
+    places: &HashMap<String, OwnerPlace>,
+    timelines: &[DesignFeatureTimeline],
+    items: impl Iterator<Item = (&'b FeatureId, &'b (String, u64))>,
+) -> Cow<'a, [Parameter]> {
+    let named = item_owners(timelines);
+    if named.is_empty() {
+        return Cow::Borrowed(stated);
+    }
+    let features = items
+        .map(|(feature, (stream, record))| ((stream.as_str(), *record), feature))
+        .collect::<HashMap<_, _>>();
+    let feature = |parameter: &Parameter| {
+        if !matches!(parameter.owner, Owner::Unresolved(_)) {
+            return None;
+        }
+        let place = places.get(&parameter.record)?;
+        let (stream, item) = (place.list.0.as_str(), u64::from(place.list.1));
+        if !named.contains(&(stream, item, u64::from(place.owner_index))) {
+            return None;
+        }
+        features
+            .get(&(stream, item))
+            .map(|feature| FeatureId::clone(feature))
+    };
+    stated
+        .iter()
+        .map(|parameter| {
+            let mut parameter = parameter.clone();
+            if let Some(feature) = feature(&parameter) {
+                parameter.owner = Owner::Feature(feature);
+            }
+            parameter
+        })
+        .collect()
+}
+
 /// The parameters of the scopes keyed by document prefix in `scopes`.
 /// `features` holds the ids of the scopes' features. A parameter owned by a
 /// document's parameter scope, the root's or a referenced design's, is a user
@@ -108,7 +156,10 @@ pub(crate) fn owner_places(
 /// parameter scope and state distinct local ordinals. A parameter whose owner
 /// is a Thread with no timeline item, where that Thread is the one that names
 /// a Hole of the timeline and every Thread of its stream is decoded, belongs
-/// to that Hole and takes no position.
+/// to that Hole and takes no position. A placement parameter of a joint origin
+/// that has a `Host::Joint` belongs to that joint, takes no position, and is
+/// charged. Where the design does not state the feature of that joint or the
+/// scope of the document, the owner of the parameter is unresolved.
 pub(crate) fn project(
     stated: &[Parameter],
     places: &HashMap<String, OwnerPlace>,
@@ -130,17 +181,23 @@ pub(crate) fn project(
                 return None;
             };
             let prefix = document_prefix(stream);
+            let assumed = matches!(parameter.host, Some(Host::Joint(_)));
             let owner = match &parameter.owner {
                 Owner::Document => None,
                 Owner::Feature(owner) if features.contains(owner.as_str()) => Some(owner),
                 Owner::Feature(_) => match parameter
-                    .hole
+                    .host
                     .as_ref()
-                    .filter(|hole| features.contains(hole.as_str()))
+                    .filter(|host| features.contains(host.feature().as_str()))
                 {
-                    Some(hole) => Some(hole),
+                    Some(host) => Some(host.feature()),
                     None => {
-                        outside.push(id);
+                        if assumed {
+                            &mut unresolved
+                        } else {
+                            &mut outside
+                        }
+                        .push(id);
                         return None;
                     }
                 },
@@ -152,7 +209,12 @@ pub(crate) fn project(
             let scope = match scopes.get(prefix) {
                 Some(scope) if owner.is_some() || !hosted.contains(prefix) => scope,
                 Some(_) | None => {
-                    unscoped.push(id);
+                    if assumed {
+                        &mut unresolved
+                    } else {
+                        &mut unscoped
+                    }
+                    .push(id);
                     return None;
                 }
             };
@@ -199,6 +261,20 @@ pub(crate) fn project(
             .feature()
             .is_some_and(|owner| !features.contains(owner.as_str()))
     };
+    let joint_origins = scoped
+        .iter()
+        .filter(|(parameter, ..)| {
+            moved(parameter) && matches!(parameter.host, Some(Host::Joint(_)))
+        })
+        .map(|(parameter, ..)| parameter.id.as_str())
+        .collect::<Vec<_>>();
+    if !joint_origins.is_empty() {
+        losses.push(F3dLossCode::ParameterJointOriginOwnerAssumed.note(format!(
+            "{} model parameter(s) of joint origin(s) with no timeline position are assumed to be parameters, without a position, of the one joint whose decoded operands name the joint origin; a joint scope with no decoded operand frame and no datum envelope is not compared: {}",
+            joint_origins.len(),
+            joint_origins.join(" ")
+        )));
+    }
     let mut lists = HashMap::<_, Vec<Option<&OwnerPlace>>>::new();
     for (parameter, scope, owner, _) in &scoped {
         if let Some(owner) = owner.as_ref().filter(|_| !moved(parameter)) {

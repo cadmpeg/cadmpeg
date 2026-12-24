@@ -98,7 +98,7 @@ impl Part {
             &self.datums,
             Hops::default(),
             super::objects(&self.native.feature_histories, &[]),
-            self.ir.tolerances.angular.get(),
+            self.ir.tolerances,
         )
     }
 
@@ -242,12 +242,7 @@ fn part() -> Part {
             ("moRefPlane_c", "Plane5", 37),
         ],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let mut part = Part {
         ir,
         native,

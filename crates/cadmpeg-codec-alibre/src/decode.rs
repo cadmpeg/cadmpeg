@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
-use cadmpeg_asm::kernel_header::{KernelHeader, RefWidth};
+use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_asm::{acis_header, sab};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -179,22 +179,7 @@ pub(crate) fn decode_kernel_stream(
     kernel: &KernelStream,
 ) -> Result<(AsmBrep, sab::ExtendedBaseRemoval), CodecError> {
     let header = &kernel.header;
-    let limit = acis_header::solved_record_limit_with_header(bytes, header);
-    let framed = sab::frame_for_header(
-        ctx,
-        bytes,
-        kernel.records_at,
-        limit.unwrap_or(bytes.len()),
-        RefWidth::Four,
-        &header.metadata,
-        limit.is_none(),
-    );
-    let mut records = framed.map_err(|failure| {
-        failure.into_codec_error(ctx, |error| {
-            CodecError::malformed(format_args!("ACIS SAB framing failed: {error}"))
-        })
-    })?;
-    let removed = sab::normalize_extended_base(&mut records, header.metadata.save_format_version);
+    let (records, removed) = acis_header::frame_records(ctx, bytes, kernel.records_at, header)?;
     let brep = decode_with_header(
         ctx,
         &records,
@@ -419,7 +404,14 @@ fn from_kernel(
     )?;
     if let Some((history, autograph)) = history {
         match crate::design::project(ctx, &mut ir, history, autograph, &root, &mut body.losses) {
-            Ok(()) => {}
+            Ok(derived) => {
+                let annotations = std::mem::take(&mut source_fidelity.annotations);
+                let mut annotations = AnnotationBuilder::resume(annotations);
+                for (feature, field) in derived {
+                    annotations.derived_field(&feature, field);
+                }
+                source_fidelity.annotations = annotations.build();
+            }
             Err(CodecError::Malformed(reason)) => {
                 let message =
                     format!("the feature history is not projected into the design layer: {reason}");
@@ -448,9 +440,6 @@ fn unknown_record_loss(id: &str) -> Option<LossNote> {
     } else if id.contains(":brep:shell#") {
         (AlibreLossCode::TopologyShellUnprojected,
             "shell has no admissible members or owner; shell omitted from region references; source record retained")
-    } else if id.contains(":brep:face#") {
-        (AlibreLossCode::TopologyFaceOwnerUnprojected,
-            "standalone source face has no shell owner required by the IR; face omitted; source record retained")
     } else if id.contains(":brep:untyped-record#") {
         (AlibreLossCode::SourceRecordNameUnresolved,
             "record name has no leading component; identity uses its record-table index; source record retained")
@@ -490,10 +479,6 @@ mod tests {
             (
                 "alibre:brep:shell#3",
                 AlibreLossCode::TopologyShellUnprojected,
-            ),
-            (
-                "alibre:brep:face#9",
-                AlibreLossCode::TopologyFaceOwnerUnprojected,
             ),
             (
                 "alibre:brep:untyped-record#12",

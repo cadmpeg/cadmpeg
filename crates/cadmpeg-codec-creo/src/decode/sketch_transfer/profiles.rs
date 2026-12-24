@@ -13,277 +13,128 @@ use crate::decode::sketch_transfer::loci::{
     section_skamp_active, unique_bounded_curve_segment, unique_centered_line_segment,
     unique_circle_segment, unique_point_segment, unique_reference_line_segment,
 };
-use crate::feature::definitions::FeatureRelationTable;
+use crate::feature::definitions::{
+    FeatureDefinition, FeatureRelationTable, FeatureSegment, FeatureSegmentKind,
+};
 use crate::feature::segment_rows::SegmentRow;
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::regions::chains::{begun_by_least, chains, Chain, Link};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The curve uses of a chain, where `row` gives the external id of the curve at
+/// a position and whether its stored arc runs against its two vertices.
+fn chain_uses(
+    sketch: &SketchId,
+    links: Vec<Link>,
+    row: impl Fn(usize) -> (u32, bool),
+) -> Option<Vec<SectionUse>> {
+    links
+        .into_iter()
+        .map(|link| {
+            let (external_id, against) = row(link.curve);
+            Some(SectionUse {
+                entity: sketch_entity_id(sketch, external_id)?,
+                reversed: link.reversed ^ against,
+            })
+        })
+        .collect()
+}
+
+/// Whether a segment is an arc that runs from its second point to its first.
+fn runs_against_its_points(segment: &FeatureSegment) -> bool {
+    matches!(segment.kind, FeatureSegmentKind::Arc(_)) && segment.arc_orientation == Some(0)
+}
+
 pub(in super::super) fn resolved_profile_chains(
-    ctx: &DecodeContext<'_>,
-    definition: &crate::feature::definitions::FeatureDefinition,
+    definition: &FeatureDefinition,
     sketch: &SketchId,
     emitted: &BTreeSet<u32>,
-) -> Result<Vec<Vec<SectionUse>>, CodecError> {
+) -> Vec<Vec<SectionUse>> {
     let Some(table) = &definition.trim_entities else {
-        return resolved_segment_profile_chains(ctx, definition, sketch, emitted);
+        return resolved_segment_profile_chains(definition, sketch, emitted);
     };
     if !table.has_complete_bucket_frame() || !table.has_unique_external_ids() {
         // A present trim table is authoritative; its failure cannot authorize
         // the point-incidence fallback reserved for an absent table.
-        return Ok(Vec::new());
+        return Vec::new();
     }
-    let mut rows = Vec::new();
-    for row in &table.rows {
-        if let Some(id) = trim_segment_id(definition, row) {
-            rows.push((row, id));
-        }
-    }
-    let mut incident = BTreeMap::<u32, Vec<usize>>::new();
-    for (index, row) in rows.iter().enumerate() {
-        for vertex in row.0.vertices {
-            let indices = incident.entry(vertex).or_default();
-            indices.push(index);
-        }
-    }
-    let mut remaining = BTreeSet::new();
-    for index in 0..rows.len() {
-        remaining.insert(index);
-    }
-    let mut profiles = Vec::new();
-    while let Some(seed) = remaining.first().copied() {
-        let mut component = BTreeSet::from([seed]);
-        let mut frontier = ctx.alloc_filled(1, seed, "creo trim profile frontier")?;
-        while let Some(index) = frontier.pop() {
-            for vertex in rows[index].0.vertices {
-                for adjacent in &incident[&vertex] {
-                    if component.insert(*adjacent) {
-                        frontier.push(*adjacent);
-                    }
-                }
-            }
-        }
-        remaining.retain(|index| !component.contains(index));
-        if incident
-            .values()
-            .any(|rows| rows.iter().filter(|row| component.contains(row)).count() > 2)
-        {
-            continue;
-        }
-        if component
-            .iter()
-            .any(|index| !emitted.contains(&rows[*index].1))
-        {
-            continue;
-        }
-        let mut endpoints = [0u32; 2];
-        let mut endpoint_count = 0usize;
-        for (&vertex, rows) in &incident {
-            if rows.iter().filter(|row| component.contains(row)).count() == 1 {
-                if endpoint_count < endpoints.len() {
-                    endpoints[endpoint_count] = vertex;
-                }
-                endpoint_count += 1;
-            }
-        }
-        if !matches!(endpoint_count, 0 | 2) {
-            continue;
-        }
-        let Some(first_row) = component
-            .iter()
-            .min_by_key(|index| rows[**index].1)
-            .copied()
-        else {
-            continue;
-        };
-        let mut vertex = if endpoint_count == 2 {
-            endpoints[0]
-        } else {
-            rows[first_row].0.vertices[0]
-        };
-        let start_vertex = vertex;
-        let mut unused = component;
-        let mut profile = Vec::new();
-        while !unused.is_empty() {
-            let mut candidates = incident[&vertex]
+    let rows = table
+        .rows
+        .iter()
+        .filter_map(|row| Some((trim_segment_id(definition, row)?, row.vertices)))
+        .collect::<Vec<_>>();
+    let against = |external_id: u32| {
+        definition
+            .segments
+            .as_ref()
+            .and_then(|table| table.segment(external_id))
+            .is_some_and(runs_against_its_points)
+    };
+    let vertices = rows.iter().map(|row| row.1).collect::<Vec<_>>();
+    chains(&vertices)
+        .into_iter()
+        .filter_map(|chain| {
+            let links = match chain {
+                Chain::Closed(links) => begun_by_least(links, |row| rows[row].0),
+                Chain::Open(links) => links,
+                Chain::Branched(_) => return None,
+            };
+            links
                 .iter()
-                .filter(|index| unused.contains(index))
-                .copied();
-            let first_candidate = candidates.next();
-            let second_candidate = candidates.next();
-            let index = if profile.is_empty() && endpoint_count == 0 {
-                if incident[&vertex]
-                    .iter()
-                    .any(|candidate| *candidate == first_row && unused.contains(candidate))
-                {
-                    first_row
-                } else {
-                    break;
-                }
-            } else if let (Some(index), None) = (first_candidate, second_candidate) {
-                index
-            } else {
-                break;
-            };
-            let (row, external_id) = rows[index];
-            let row_reversed = row.vertices[1] == vertex;
-            if !row_reversed && row.vertices[0] != vertex {
-                break;
-            }
-            let arc_orientation_reversed = definition
-                .segments
-                .as_ref()
-                .and_then(|table| table.segment(external_id))
-                .is_some_and(|segment| {
-                    matches!(
-                        segment.kind,
-                        crate::feature::definitions::FeatureSegmentKind::Arc(_)
-                    ) && segment.arc_orientation == Some(0)
-                });
-            let Some(entity) = sketch_entity_id(sketch, external_id) else {
-                continue;
-            };
-            profile.push(SectionUse {
-                entity,
-                reversed: row_reversed ^ arc_orientation_reversed,
-            });
-            vertex = if row_reversed {
-                row.vertices[0]
-            } else {
-                row.vertices[1]
-            };
-            unused.remove(&index);
-        }
-        let terminal_ok = if endpoint_count == 0 {
-            vertex == start_vertex
-        } else {
-            endpoints.contains(&vertex) && vertex != start_vertex
-        };
-        if unused.is_empty() && terminal_ok {
-            profiles.push(profile);
-        }
-    }
-    Ok(profiles)
+                .all(|link| emitted.contains(&rows[link.curve].0))
+                .then(|| chain_uses(sketch, links, |row| (rows[row].0, against(rows[row].0))))?
+        })
+        .collect()
 }
 
 fn resolved_segment_profile_chains(
-    ctx: &DecodeContext<'_>,
-    definition: &crate::feature::definitions::FeatureDefinition,
+    definition: &FeatureDefinition,
     sketch: &SketchId,
     emitted: &BTreeSet<u32>,
-) -> Result<Vec<Vec<SectionUse>>, CodecError> {
+) -> Vec<Vec<SectionUse>> {
     let Some(table) = definition
         .segments
         .as_ref()
         .filter(|table| table.is_complete())
     else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
-    let mut rows = Vec::new();
-    for segment in table.rows.ordinary().filter(|segment| {
-        emitted.contains(&segment.external_id)
-            && matches!(
-                segment.kind,
-                crate::feature::definitions::FeatureSegmentKind::Line(_)
-                    | crate::feature::definitions::FeatureSegmentKind::Arc(_)
-            )
-    }) {
-        rows.push(segment);
-    }
-    let mut incident = BTreeMap::<u32, Vec<usize>>::new();
-    for (index, segment) in rows.iter().enumerate() {
-        for point in segment.point_ids() {
-            let indices = incident.entry(point).or_default();
-            indices.push(index);
-        }
-    }
-    let mut remaining = BTreeSet::new();
-    for index in 0..rows.len() {
-        remaining.insert(index);
-    }
-    let mut profiles = Vec::new();
-    while let Some(seed) = remaining.first().copied() {
-        let mut component = BTreeSet::from([seed]);
-        let mut frontier = ctx.alloc_filled(1, seed, "creo segment profile frontier")?;
-        while let Some(index) = frontier.pop() {
-            for point in rows[index].point_ids() {
-                for adjacent in &incident[&point] {
-                    if component.insert(*adjacent) {
-                        frontier.push(*adjacent);
-                    }
-                }
-            }
-        }
-        remaining.retain(|index| !component.contains(index));
-        if component.iter().any(|index| {
-            rows[*index].point_ids().into_iter().any(|point| {
-                incident[&point]
-                    .iter()
-                    .filter(|row| component.contains(row))
-                    .count()
-                    != 2
+    let rows = table
+        .rows
+        .ordinary()
+        .filter(|segment| {
+            emitted.contains(&segment.external_id)
+                && matches!(
+                    segment.kind,
+                    FeatureSegmentKind::Line(_) | FeatureSegmentKind::Arc(_)
+                )
+        })
+        .collect::<Vec<_>>();
+    // A segment runs from its lesser point here, so that a loop starts there.
+    let points = rows
+        .iter()
+        .map(|segment| {
+            let [first, second] = segment.point_ids();
+            [first.min(second), first.max(second)]
+        })
+        .collect::<Vec<_>>();
+    chains(&points)
+        .into_iter()
+        .filter_map(|chain| {
+            let Chain::Closed(links) = chain else {
+                return None;
+            };
+            let links = begun_by_least(links, |row| rows[row].external_id);
+            chain_uses(sketch, links, |row| {
+                let segment = rows[row];
+                let [first, second] = segment.point_ids();
+                (
+                    segment.external_id,
+                    (first > second) ^ runs_against_its_points(segment),
+                )
             })
-        }) {
-            continue;
-        }
-        let Some(first) = component
-            .iter()
-            .min_by_key(|index| rows[**index].external_id)
-            .copied()
-        else {
-            continue;
-        };
-        let mut point = rows[first].point_ids()[0].min(rows[first].point_ids()[1]);
-        let start = point;
-        let mut unused = component;
-        let mut profile = Vec::new();
-        while !unused.is_empty() {
-            let mut candidates = incident[&point]
-                .iter()
-                .filter(|index| unused.contains(index))
-                .copied();
-            let first_candidate = candidates.next();
-            let second_candidate = candidates.next();
-            let index = if profile.is_empty()
-                && incident[&point]
-                    .iter()
-                    .any(|candidate| *candidate == first && unused.contains(candidate))
-            {
-                first
-            } else if let (Some(index), None) = (first_candidate, second_candidate) {
-                index
-            } else {
-                break;
-            };
-            let segment = rows[index];
-            let traversal_reversed = segment.point_ids()[1] == point;
-            if !traversal_reversed && segment.point_ids()[0] != point {
-                break;
-            }
-            let analytic_reversed = matches!(
-                segment.kind,
-                crate::feature::definitions::FeatureSegmentKind::Arc(_)
-            ) && segment.arc_orientation == Some(0);
-            let Some(entity) = sketch_entity_id(sketch, segment.external_id) else {
-                continue;
-            };
-            profile.push(SectionUse {
-                entity,
-                reversed: traversal_reversed ^ analytic_reversed,
-            });
-            point = if traversal_reversed {
-                segment.point_ids()[0]
-            } else {
-                segment.point_ids()[1]
-            };
-            unused.remove(&index);
-        }
-        if unused.is_empty() && point == start {
-            profiles.push(profile);
-        }
-    }
-    Ok(profiles)
+        })
+        .collect()
 }
 
 pub(in super::super) fn solver_only_section_entities(
@@ -781,10 +632,7 @@ mod tests {
         let sketch =
             cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
         let emitted = std::collections::BTreeSet::from([42]);
-        let profiles = crate::decode::with_service_context(|ctx| {
-            resolved_profile_chains(ctx, &definition, &sketch, &emitted)
-        })
-        .expect("resolve the profile chains");
+        let profiles = resolved_profile_chains(&definition, &sketch, &emitted);
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].len(), 1);
         assert_eq!(
@@ -793,8 +641,32 @@ mod tests {
         );
     }
 
+    /// A sketch outside the `creo:model:sketch` namespace, whose entities have
+    /// no identity.
+    fn foreign_sketch() -> cadmpeg_ir::design::ids::SketchId {
+        let sketch =
+            cadmpeg_ir::design::ids::SketchId::mint("creo:test:sketch#917").expect("sketch ID");
+        assert_eq!(super::sketch_entity_id(&sketch, 42), None);
+        sketch
+    }
+
     #[test]
-    fn two_segments_resolve_one_profile_chain() {
+    fn trim_row_without_an_entity_identity_ends_the_chain_walk() {
+        let definition = single_trim_profile();
+        let emitted = std::collections::BTreeSet::from([42]);
+        let profiles = resolved_profile_chains(&definition, &foreign_sketch(), &emitted);
+        assert!(profiles.is_empty());
+    }
+
+    #[test]
+    fn segment_without_an_entity_identity_ends_the_chain_walk() {
+        let definition = two_segment_profile();
+        let emitted = std::collections::BTreeSet::from([10, 11]);
+        let profiles = resolved_profile_chains(&definition, &foreign_sketch(), &emitted);
+        assert!(profiles.is_empty());
+    }
+
+    fn two_segment_profile() -> crate::feature::definitions::FeatureDefinition {
         let mut definition = definition(201, false);
         let segment = |external_id| crate::feature::definitions::FeatureSegment {
             kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
@@ -808,23 +680,20 @@ mod tests {
             body: Vec::new(),
             offset: usize::try_from(external_id).expect("fixture index fits usize"),
         };
-        definition.segments = Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 2,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: [segment(10), segment(11)]
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-            offset: 0,
-        });
+        definition.segments = Some(crate::test_support::segment_table(vec![
+            segment(10),
+            segment(11),
+        ]));
+        definition
+    }
+
+    #[test]
+    fn two_segments_resolve_one_profile_chain() {
+        let definition = two_segment_profile();
         let sketch =
             cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#917").expect("sketch ID");
         let emitted = std::collections::BTreeSet::from([10, 11]);
-        let profiles = crate::decode::with_service_context(|ctx| {
-            resolved_profile_chains(ctx, &definition, &sketch, &emitted)
-        })
-        .expect("resolve the profile chains");
+        let profiles = resolved_profile_chains(&definition, &sketch, &emitted);
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].len(), 2);
         assert_eq!(

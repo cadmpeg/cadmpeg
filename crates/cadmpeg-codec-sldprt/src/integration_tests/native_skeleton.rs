@@ -42,34 +42,18 @@ fn written_cube() -> Vec<u8> {
 fn generated_part_object_streams_walk_to_their_end() {
     let bytes = written_cube();
     let scan = crate::test_support::container::scan(&bytes);
-    let payload = |name: &str| {
-        scan.sections()
-            .find(|section| section.name() == Some(name))
-            .map_or_else(
-                || panic!("{name} is written"),
-                crate::container::Section::payload,
-            )
-    };
-    let config = payload("Contents/Config-0");
-    let resolved = payload("Contents/Config-0-ResolvedFeatures");
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let config = written_payload(&scan, "Contents/Config-0");
+    let resolved = written_payload(&scan, "Contents/Config-0-ResolvedFeatures");
     let version =
-        crate::carchive::walk_version(crate::container::declared_sw_version(&scan), config);
-    let count = crate::archive::resolved_count(resolved).expect("map count");
-    let map = crate::archive::class_index_map(config, count, resolved, &ctx)
-        .expect("class map")
-        .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
-        .expect("walk")
-        .expect("the Config-0 class map reaches the ResolvedFeatures count");
-    assert_eq!(walk.status, crate::carchive::Status::End);
+        crate::carchive::walk_version(crate::container::declared_sw_version(&scan), config, None);
+    walk_to_the_end(config, resolved, version);
     for stream in [
         "swXmlContents/KeyWords",
         "swXmlContents/Features",
         "Contents/OleItems",
         "Contents/eModelLic",
     ] {
-        payload(stream);
+        written_payload(&scan, stream);
     }
     assert!(scan
         .sections()
@@ -118,29 +102,40 @@ fn write_with_losses(ir: &cadmpeg_ir::CadIr) -> (Vec<u8>, Vec<cadmpeg_ir::report
     (bytes, report.losses)
 }
 
-/// The decoder's exact walk of the written part's `Config-0` and
-/// `ResolvedFeatures`, and the `ResolvedFeatures` payload.
-fn walk(bytes: &[u8]) -> (crate::carchive::Walk, Vec<u8>) {
-    let scan = crate::test_support::container::scan(bytes);
-    let payload = |name: &str| {
-        scan.sections()
-            .find(|section| section.name() == Some(name))
-            .map_or_else(
-                || panic!("{name} is written"),
-                crate::container::Section::payload,
-            )
-    };
-    let config = payload("Contents/Config-0");
-    let resolved = payload("Contents/Config-0-ResolvedFeatures");
+/// The payload of the section `name` of a written part.
+#[track_caller]
+fn written_payload<'a>(scan: &'a crate::container::ContainerScan<'_>, name: &str) -> &'a [u8] {
+    scan.sections()
+        .find(|section| section.name() == Some(name))
+        .map_or_else(
+            || panic!("{name} is written"),
+            crate::container::Section::payload,
+        )
+}
+
+/// The decoder's exact walk of `resolved` in file version `version` under the
+/// class map of `config`, which reaches the end of `resolved`.
+#[track_caller]
+fn walk_to_the_end(config: &[u8], resolved: &[u8], version: Option<u32>) -> crate::carchive::Walk {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let count = crate::archive::resolved_count(resolved).expect("map count");
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000), &[])
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
         .expect("walk")
         .expect("the class map reconciles");
     assert_eq!(walk.status, crate::carchive::Status::End);
+    walk
+}
+
+/// The decoder's exact walk of the written part's `Config-0` and
+/// `ResolvedFeatures`, and the `ResolvedFeatures` payload.
+fn walk(bytes: &[u8]) -> (crate::carchive::Walk, Vec<u8>) {
+    let scan = crate::test_support::container::scan(bytes);
+    let config = written_payload(&scan, "Contents/Config-0");
+    let resolved = written_payload(&scan, "Contents/Config-0-ResolvedFeatures");
+    let walk = walk_to_the_end(config, resolved, Some(14000));
     (walk, resolved.to_vec())
 }
 

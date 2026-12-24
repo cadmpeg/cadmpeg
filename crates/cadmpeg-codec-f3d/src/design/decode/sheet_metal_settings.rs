@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode MetaStream-bounded common sheet-metal settings frames.
 
-use crate::bytes::lp_ascii_filtered_view;
+use super::sheet_metal_rule_record;
+use crate::bytes::{lp_ascii_filtered_view, take_reference, Reference};
 use crate::container::ContainerScan;
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
+use crate::loss::F3dLossCode;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
+use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::{
-    DesignSheetMetalSettings, DesignSheetMetalSettingsInputs, DesignSheetMetalSettingsWire,
-    V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID, SETTINGS_GUID,
-    V3_LEADING_ZERO_RUN,
+    slot_roles_hold, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
+    DesignSheetMetalSettingsWire, V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID,
+    SETTINGS_GUID, SETTINGS_VERSIONS,
 };
 use cadmpeg_core::container::{ContainerEntry, ContainerRole};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use std::collections::{HashMap, HashSet};
 
 /// Settings also occur in the flat-pattern asset's Design segment. This does
@@ -37,7 +42,7 @@ pub(super) fn is_settings_stream(
 pub(super) fn has_supported_settings(meta: &crate::metastream::MetaStream) -> bool {
     meta.types.iter().any(|row| {
         row.type_guid.as_str().eq_ignore_ascii_case(SETTINGS_GUID)
-            && matches!(row.version, 2 | 3)
+            && SETTINGS_VERSIONS.contains(&row.version)
             && row.entities.values().len() != 0
     })
 }
@@ -59,6 +64,26 @@ pub(crate) fn linked_record_indices(settings: &[DesignSheetMetalSettings]) -> Ve
                 .map(move |index| (stream.clone(), index))
         })
         .collect()
+}
+
+/// The losses of the settings records that decode under an assumption.
+pub(crate) fn assumptions(settings: &[DesignSheetMetalSettings]) -> Vec<LossNote> {
+    let mut losses = Vec::new();
+    for settings in settings {
+        if settings.mask_order_assumed {
+            losses.push(F3dLossCode::SheetMetalSettingsMaskOrderAssumed.note(format!(
+                "Sheet-metal settings record {} has version 3 and closes only with its mask before its optional references; that order is assumed (DR-09A).",
+                settings.id()
+            )));
+        }
+        if settings.slot_roles_assumed {
+            losses.push(F3dLossCode::SheetMetalSettingsSlotRoleAssumed.note(format!(
+                "Sheet-metal settings record {} has optional slots, slot types or mask bits that do not agree with the known slot roles; mask bit 4 and slot 1 are assumed to override the bend radius (DR-09A).",
+                settings.id()
+            )));
+        }
+    }
+    losses
 }
 
 pub(crate) fn decode_settings(
@@ -104,16 +129,16 @@ pub(crate) fn decode_settings(
             by_entity: &by_entity,
             frames_by_entity: &frames_by_entity,
         };
-        let mut thickness_by_rule = HashMap::new();
+        let mut rules = HashMap::new();
         for frame in &frames {
             let Some((guid, version)) = by_entity.get(&frame.entity_id) else {
                 continue;
             };
-            if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !matches!(version, 2 | 3) {
+            if !guid.eq_ignore_ascii_case(SETTINGS_GUID) || !SETTINGS_VERSIONS.contains(version) {
                 continue;
             }
             let Some(record) = super::record::recover_frame(
-                stream.record(frame, *version, &mut thickness_by_rule),
+                stream.record(frame, *version, &mut rules),
                 given_up,
                 cadmpeg_ir::unknown::part::Cause::Undecoded,
                 super::record::RecordFrame::new(&entry.name, frame.start, frame.end),
@@ -132,7 +157,7 @@ fn rule_thickness(
     mut view: View<'_>,
     version: u32,
     types: &HashMap<u64, (&str, u32)>,
-) -> Option<(cadmpeg_ir::scalar::PositiveReal, u64)> {
+) -> Option<(PositiveReal, u64)> {
     use crate::layout::sheet_metal_rule_prefix as rule;
     view.skip(rule::ZERO_RUN_11)?;
     if view.take(rule::ENTRY_WORD - rule::ZERO_RUN_11)? != [0; 10] {
@@ -156,19 +181,17 @@ fn rule_thickness(
     }
     view.skip(width)?;
     let offset = u64_from_index(view.position());
-    Some((
-        cadmpeg_ir::scalar::PositiveReal::new(view.f64_le()?)?,
-        offset,
-    ))
+    Some((PositiveReal::new(view.f64_le()?)?, offset))
 }
 
 struct SettingsFields {
-    mask: Option<u32>,
+    mask: u32,
     inputs: DesignSheetMetalSettingsInputs,
     rule: u64,
     presentation: u64,
     owner: u64,
     context: u64,
+    mask_order_assumed: bool,
 }
 
 fn header<'a>(view: &mut View<'a>, record_index: u64) -> Option<&'a str> {
@@ -188,7 +211,40 @@ fn local(view: &mut View<'_>) -> Result<Option<u64>, ()> {
         _ => Err(()),
     }
 }
-type RuleThickness = Option<(cadmpeg_ir::scalar::PositiveReal, u64)>;
+/// The target of the nullable local reference at `view`, and whether the
+/// reference carries an inline type GUID. The GUID is that of the target's
+/// registration.
+fn typed_local(
+    view: &mut View<'_>,
+    types: &HashMap<u64, (&str, u32)>,
+) -> Option<(Option<u64>, bool)> {
+    let mut end = 0;
+    let read = match take_reference(view.unread(), &mut end)? {
+        Reference::Null => (None, false),
+        Reference::Local {
+            target,
+            inline_type_guid,
+        } => {
+            if let Some(inline) = inline_type_guid {
+                let (registered, _) = types.get(&target)?;
+                registered.eq_ignore_ascii_case(inline).then_some(())?;
+            }
+            (Some(target), inline_type_guid.is_some())
+        }
+        Reference::CrossSegment { .. } | Reference::CrossDocument { .. } => return None,
+    };
+    view.skip(end)?;
+    Some(read)
+}
+
+/// What the settings of a rule repeat from its record.
+#[derive(Clone, Copy, Default)]
+struct Rule {
+    thickness: Option<(PositiveReal, u64)>,
+    bend_radius: Option<Located<NonNegativeReal>>,
+    k_factor: Option<Located<FiniteReal>>,
+    assumed: bool,
+}
 
 /// The primary frames of one settings stream and the registrations that type
 /// them.
@@ -202,12 +258,44 @@ struct SettingsStream<'a> {
 }
 
 impl SettingsStream<'_> {
-    /// The settings record at `frame`, with the thickness of the rule it names.
+    fn primary_view(&self, entity: u64) -> Option<View<'_>> {
+        let frame = self.frames_by_entity.get(&entity)?;
+        View::over_retained(self.bytes).child(frame.start, frame.member_end)
+    }
+
+    fn rule(&self, entity: u64) -> Option<Rule> {
+        let (_, version) = self.by_entity.get(&entity)?;
+        let view = self.primary_view(entity)?;
+        let values = sheet_metal_rule_record::read(view, *version, self.by_entity, |index| {
+            self.primary_view(u64::from(index))
+        });
+        let thickness = rule_thickness(view, *version, self.by_entity).or_else(|| {
+            let thickness = values.as_ref()?.thickness?;
+            Some((thickness.value, thickness.offset))
+        });
+        let bend_radius = values.as_ref().and_then(|values| values.bend_radius);
+        let k_factor = values.as_ref().and_then(|values| values.k_factor);
+        let assumed = match version {
+            0 | 1 => {
+                (bend_radius.is_some() || k_factor.is_some())
+                    && values.is_some_and(|values| values.assumed)
+            }
+            _ => thickness.is_some(),
+        };
+        Some(Rule {
+            thickness,
+            bend_radius,
+            k_factor,
+            assumed,
+        })
+    }
+
+    /// The settings record at `frame`, with the values of the rule it names.
     fn record(
         &self,
         frame: &PrimaryRecordFrame,
         version: u32,
-        thickness_by_rule: &mut HashMap<u64, RuleThickness>,
+        rules: &mut HashMap<u64, Rule>,
     ) -> Result<DesignSheetMetalSettings, CodecError> {
         let fields = parse_settings(
             self.bytes,
@@ -220,17 +308,19 @@ impl SettingsStream<'_> {
         .ok_or_else(|| {
             CodecError::malformed("F3D sheet-metal settings frame or typed link is invalid")
         })?;
-        let rule = *thickness_by_rule.entry(fields.rule).or_insert_with(|| {
-            let frame = self.frames_by_entity.get(&fields.rule)?;
-            let (_, version) = self.by_entity.get(&fields.rule)?;
-            let view = View::over_retained(self.bytes).child(frame.start, frame.member_end)?;
-            rule_thickness(view, *version, self.by_entity)
-        });
+        let rule = *rules
+            .entry(fields.rule)
+            .or_insert_with(|| self.rule(fields.rule).unwrap_or_default());
         let id = super::text::design_record_id(
             self.entry_name,
             ":design-sheet-metal-settings#",
             u64_from_index(frame.start),
         );
+        let slot_roles = slot_roles_hold(fields.mask, fields.inputs.slots(), |record, guid| {
+            self.by_entity
+                .get(&record)
+                .is_some_and(|(found, _)| found.eq_ignore_ascii_case(guid))
+        });
         DesignSheetMetalSettings::try_from(DesignSheetMetalSettingsWire {
             id,
             record_index: frame.entity_id,
@@ -242,15 +332,31 @@ impl SettingsStream<'_> {
             presentation_record_index: fields.presentation,
             owner_record_index: fields.owner,
             context_record_index: fields.context,
-            rule_thickness: rule.map(|(thickness, _)| thickness),
-            rule_thickness_offset: rule.map(|(_, offset)| offset),
+            rule_thickness: rule.thickness.map(|(thickness, _)| thickness),
+            rule_thickness_offset: rule.thickness.map(|(_, offset)| offset),
+            rule_bend_radius: rule.bend_radius,
+            rule_k_factor: rule.k_factor,
+            rule_values_assumed: rule.assumed,
+            mask_order_assumed: fields.mask_order_assumed,
+            slot_roles_assumed: !slot_roles,
         })
         .map_err(CodecError::Malformed)
     }
 }
 
-/// The mask-and-slots reading comes first; a version-3 frame that it does not
-/// close is read as the leading-reference form.
+fn optional_slots<const N: usize>(
+    mut reference: impl FnMut() -> Option<Option<u64>>,
+) -> Option<[Option<u64>; N]> {
+    let mut slots = [None; N];
+    for slot in &mut slots {
+        *slot = reference()?;
+    }
+    Some(slots)
+}
+
+/// Versions 1 and 2 store the override mask before their optional references,
+/// and version 3 stores it after them. A version-3 frame that closes only in
+/// the order of the earlier versions is read in that order as an assumption.
 fn parse_settings(
     bytes: &[u8],
     frame: PrimaryRecordFrame,
@@ -259,22 +365,37 @@ fn parse_settings(
     types: &HashMap<u64, (&str, u32)>,
     registrations: &[crate::records::entity_header::SegmentTypeData],
 ) -> Option<SettingsFields> {
-    parse_form(bytes, frame, version, primary, types, registrations, false).or_else(|| {
-        if version != 3 {
-            return None;
-        }
-        parse_form(bytes, frame, version, primary, types, registrations, true)
-    })
+    let read = |mask_first| {
+        parse_order(
+            bytes,
+            frame,
+            version,
+            primary,
+            types,
+            registrations,
+            mask_first,
+        )
+    };
+    match version {
+        1 | 2 => read(true),
+        3 => read(false).or_else(|| {
+            Some(SettingsFields {
+                mask_order_assumed: true,
+                ..read(true)?
+            })
+        }),
+        _ => None,
+    }
 }
 
-fn parse_form(
+fn parse_order(
     bytes: &[u8],
     frame: PrimaryRecordFrame,
     version: u32,
     primary: &HashSet<u64>,
     types: &HashMap<u64, (&str, u32)>,
     registrations: &[crate::records::entity_header::SegmentTypeData],
-    leading: bool,
+    mask_first: bool,
 ) -> Option<SettingsFields> {
     let mut view = View::over_retained(bytes.get(frame.start..frame.end)?);
     let primary_class = header(&mut view, frame.entity_id)?;
@@ -291,56 +412,69 @@ fn parse_form(
     if view.take(settings_prefix::OVERRIDE_MASK)? != [0; settings_prefix::OVERRIDE_MASK] {
         return None;
     }
-    let mask = if leading { None } else { Some(view.u32_le()?) };
-    let (inputs, rule) = match version {
-        2 => {
-            let mut slots = [None; 7];
-            for slot in &mut slots {
-                *slot = local(&mut view).ok()?;
-            }
-            let rule = local(&mut view).ok()??;
+    let leading_mask = if mask_first {
+        Some(view.u32_le()?)
+    } else {
+        None
+    };
+    let mut inline_types = 0;
+    let mut reference = |view: &mut View<'_>| -> Option<Option<u64>> {
+        if version != 1 {
+            return local(view).ok();
+        }
+        let (target, inline_type) = typed_local(view, types)?;
+        inline_types += u32::from(inline_type);
+        Some(target)
+    };
+    let (mask, mut inputs, rule) = match version {
+        1 => {
+            let slots = optional_slots(|| reference(&mut view))?;
+            let rule = reference(&mut view)??;
             if view.take(4)? != [0; 4] {
                 return None;
             }
-            (DesignSheetMetalSettingsInputs::V2 { slots }, rule)
+            let inputs = DesignSheetMetalSettingsInputs::V1 {
+                slots,
+                inline_types: 0,
+            };
+            (leading_mask?, inputs, rule)
+        }
+        2 => {
+            let slots = optional_slots(|| reference(&mut view))?;
+            let rule = reference(&mut view)??;
+            if view.take(4)? != [0; 4] {
+                return None;
+            }
+            (
+                leading_mask?,
+                DesignSheetMetalSettingsInputs::V2 { slots },
+                rule,
+            )
         }
         3 => {
-            let mut slots = [None; 9];
-            let mut first = None;
-            if leading {
-                first = Some(local(&mut view).ok()??);
-                if view.take(V3_LEADING_ZERO_RUN)? != [0; V3_LEADING_ZERO_RUN] {
-                    return None;
-                }
-            } else {
-                for slot in &mut slots {
-                    *slot = local(&mut view).ok()?;
-                }
-            }
-            let rule = local(&mut view).ok()??;
+            let slots = optional_slots(|| reference(&mut view))?;
+            let mask = match leading_mask {
+                Some(mask) => mask,
+                None => view.u32_le()?,
+            };
+            let rule = reference(&mut view)??;
             let rule_reference_tail = match view.u8()? {
                 0 if view.u8()? == 0 => V3RuleReferenceTail::ZeroPair,
                 1 if view.take(2)? == [0, 0] => V3RuleReferenceTail::OneZeroPair,
                 _ => return None,
             };
-            let inputs = match first {
-                Some(first) => DesignSheetMetalSettingsInputs::V3LeadingReference {
-                    first,
-                    rule_reference_tail,
-                },
-                None => DesignSheetMetalSettingsInputs::V3 {
-                    slots,
-                    rule_reference_tail,
-                },
+            let inputs = DesignSheetMetalSettingsInputs::V3 {
+                slots,
+                rule_reference_tail,
             };
-            (inputs, rule)
+            (mask, inputs, rule)
         }
         _ => return None,
     };
     if inputs
-        .leading_reference()
+        .slots()
         .iter()
-        .chain(inputs.slots().iter().flatten())
+        .flatten()
         .any(|id| !primary.contains(id))
     {
         return None;
@@ -348,7 +482,7 @@ fn parse_form(
     if !primary.contains(&rule) || !types.get(&rule)?.0.eq_ignore_ascii_case(RULE_GUID) {
         return None;
     }
-    let presentation = local(&mut view).ok()??;
+    let presentation = reference(&mut view)??;
     if !primary.contains(&presentation)
         || !types
             .get(&presentation)?
@@ -358,9 +492,15 @@ fn parse_form(
     {
         return None;
     }
-    let owner = local(&mut view).ok()??;
+    let owner = reference(&mut view)??;
     if !primary.contains(&owner) || frame.start.checked_add(view.position())? != frame.member_end {
         return None;
+    }
+    if let DesignSheetMetalSettingsInputs::V1 {
+        inline_types: held, ..
+    } = &mut inputs
+    {
+        *held = inline_types;
     }
     let paired_class = header(&mut view, frame.entity_id)?;
     let ordinal = paired_class.parse::<usize>().ok()?.checked_sub(256)?;
@@ -375,7 +515,11 @@ fn parse_form(
     if view.take(8)? != [0; 8] {
         return None;
     }
-    let context = local(&mut view).ok()??;
+    let context = if version == 1 {
+        typed_local(&mut view, types)?.0?
+    } else {
+        local(&mut view).ok()??
+    };
     if !primary.contains(&context) || view.remaining() != 0 {
         return None;
     }
@@ -386,6 +530,7 @@ fn parse_form(
         presentation,
         owner,
         context,
+        mask_order_assumed: false,
     })
 }
 

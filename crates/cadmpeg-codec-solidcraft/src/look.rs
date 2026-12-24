@@ -17,8 +17,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, IdentityKey};
-use cadmpeg_ir::topology::Body;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::{Body, Color};
 use serde_json::{Map, Value};
+
+use crate::loss::SolidcraftLossCode;
 
 /// A document density is in g/cm³; the neutral unit is kg/mm³.
 const KG_PER_MM3_PER_G_PER_CM3: f64 = 1.0e-6;
@@ -41,15 +44,34 @@ fn malformed(error: impl std::fmt::Display) -> CodecError {
     CodecError::malformed(format_args!("solidcraft look record: {error}"))
 }
 
-/// The wire record of the appearance of `look`, with the identity key that
-/// the same look always gets.
-fn appearance(look: &Value) -> Option<(String, Value)> {
+/// The colour of `look`: `color` as eight-bit red, green, and blue, and its
+/// opacity, which is 1 where the look states none that is in `[0, 1]`.
+pub(crate) fn color(look: &Value) -> Option<Color> {
     let channels = look.get("color")?.as_array()?;
     let [r, g, b] = channels.as_slice() else {
         return None;
     };
     let channel = |value: &Value| Some(f64::from(u8::try_from(value.as_u64()?).ok()?) / 255.0);
-    let opacity = look.get("opacity").and_then(Value::as_f64).unwrap_or(1.0);
+    let opaque = Color::new(channel(r)?, channel(g)?, channel(b)?, 1.0)?;
+    let stated = look.get("opacity").and_then(Value::as_f64);
+    Some(
+        stated
+            .and_then(|opacity| opaque.with_alpha(opacity))
+            .unwrap_or(opaque),
+    )
+}
+
+/// The opacity that `look` states outside `[0, 1]`.
+fn unread_opacity(look: &Value) -> Option<f64> {
+    look.get("opacity")
+        .and_then(Value::as_f64)
+        .filter(|opacity| !(0.0..=1.0).contains(opacity))
+}
+
+/// The wire record of the appearance of `look`, with the identity key that
+/// the same look always gets.
+fn appearance(look: &Value) -> Option<(String, Value)> {
+    let color = color(look)?;
     let name = look.get("name").and_then(Value::as_str);
     let mut properties = Map::new();
     if let Some(pbr) = look.get("pbr").and_then(Value::as_object) {
@@ -60,7 +82,7 @@ fn appearance(look: &Value) -> Option<(String, Value)> {
         }
     }
     let mut record = json!({
-        "base_color": {"r": channel(r)?, "g": channel(g)?, "b": channel(b)?, "a": opacity},
+        "base_color": {"r": color.r(), "g": color.g(), "b": color.b(), "a": color.a()},
         "properties": properties,
         "schema": "solidcraft look",
         "textures": [],
@@ -75,6 +97,8 @@ fn appearance(look: &Value) -> Option<(String, Value)> {
 pub(crate) struct Looks<'a> {
     /// The document's appearances: bodies by name, and faces.
     appearances: Option<&'a Value>,
+    /// The face looks of each body name, in document order.
+    faces: BTreeMap<Option<&'a str>, Vec<&'a Value>>,
     /// The document's material of each body name.
     materials: Option<&'a Map<String, Value>>,
     /// The document's user materials.
@@ -87,14 +111,30 @@ pub(crate) struct Looks<'a> {
     records: BTreeMap<String, Value>,
     /// The binding records.
     bindings: Vec<Value>,
+    /// The recorded looks whose opacity is not in `[0, 1]`, by name.
+    unread_opacities: BTreeSet<String>,
 }
 
 impl<'a> Looks<'a> {
     pub(crate) fn new(object: Option<&'a Map<String, Value>>) -> Self {
         let get = |key: &str| object.and_then(|object| object.get(key));
         let visibility = get("visibility");
+        let appearances = get("appearances");
+        let mut faces: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for look in appearances
+            .and_then(|appearances| appearances.get("faces"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            faces
+                .entry(look.get("body").and_then(Value::as_str))
+                .or_default()
+                .push(look);
+        }
         Self {
-            appearances: get("appearances"),
+            appearances,
+            faces,
             materials: get("materials").and_then(Value::as_object),
             user_materials: get("user_materials")
                 .and_then(Value::as_array)
@@ -107,12 +147,30 @@ impl<'a> Looks<'a> {
             visibility: visibility.is_some(),
             records: BTreeMap::new(),
             bindings: Vec::new(),
+            unread_opacities: BTreeSet::new(),
         }
+    }
+
+    /// The face looks that name the body `body`, in document order.
+    pub(crate) fn of_faces<'s>(&'s self, body: Option<&'s str>) -> &'s [&'a Value] {
+        self.faces.get(&body).map_or(&[], Vec::as_slice)
+    }
+
+    /// The wire record of the appearance of `look`, noting an opacity that is
+    /// not read.
+    fn appearance(&mut self, look: &Value) -> Option<(String, Value)> {
+        let appearance = appearance(look)?;
+        if let Some(opacity) = unread_opacity(look) {
+            let name = look.get("name").and_then(Value::as_str).unwrap_or("");
+            self.unread_opacities
+                .insert(format!("{name:?} ({opacity})"));
+        }
+        Some(appearance)
     }
 
     /// The identity of the appearance of `look`, recording it.
     fn record(&mut self, look: &Value) -> Option<String> {
-        let (key, record) = appearance(look)?;
+        let (key, record) = self.appearance(look)?;
         let appearance_id = id("appearance", &key);
         let mut record = record;
         record["id"] = json!(appearance_id);
@@ -130,7 +188,7 @@ impl<'a> Looks<'a> {
                 .find(|user| user.get("name").and_then(Value::as_str) == Some(name));
             let mut record = user
                 .and_then(|user| user.get("appearance"))
-                .and_then(appearance)
+                .and_then(|look| self.appearance(look))
                 .map_or_else(
                     || json!({"properties": {}, "textures": []}),
                     |(_, record)| record,
@@ -190,13 +248,10 @@ impl<'a> Looks<'a> {
                 &channels,
             );
         }
-        let Some(looks) = self
-            .appearances
-            .and_then(|appearances| appearances.get("faces"))
-            .and_then(Value::as_array)
-        else {
+        let looks = self.of_faces(Some(&name)).to_vec();
+        if looks.is_empty() {
             return;
-        };
+        }
         let indices: BTreeMap<_, _> = face_names
             .iter()
             .enumerate()
@@ -204,9 +259,6 @@ impl<'a> Looks<'a> {
             .map(|(i, n)| (n.as_str(), i))
             .collect();
         for face in looks {
-            if face.get("body").and_then(Value::as_str) != Some(name.as_str()) {
-                continue;
-            }
             let found = face
                 .get("name")
                 .and_then(Value::as_str)
@@ -223,12 +275,13 @@ impl<'a> Looks<'a> {
     }
 
     /// Adds the appearances, the bindings, and the physical materials of the
-    /// user materials to `ir`.
+    /// user materials to `ir`, and returns the loss of the opacities that are
+    /// not read.
     pub(crate) fn finish(
         mut self,
         ir: &mut CadIr,
         annotations: &mut AnnotationBuilder,
-    ) -> Result<(), CodecError> {
+    ) -> Result<Option<LossNote>, CodecError> {
         // The schema names are this decoder's own, not the document's.
         for appearance_id in self.records.keys() {
             annotations.field_exactness(
@@ -272,6 +325,13 @@ impl<'a> Looks<'a> {
                 .appearance_bindings
                 .push(cadmpeg_core::serde_erase::json::from_value(binding).map_err(malformed)?);
         }
-        Ok(())
+        if self.unread_opacities.is_empty() {
+            return Ok(None);
+        }
+        let looks: Vec<_> = self.unread_opacities.into_iter().collect();
+        Ok(Some(SolidcraftLossCode::LookOpacityUnread.note(format!(
+            "looks whose opacity is not in 0 to 1 are read as opaque: {}",
+            looks.join(", ")
+        ))))
     }
 }

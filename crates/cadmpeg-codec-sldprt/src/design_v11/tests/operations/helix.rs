@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_ir::design::construction::InputReference;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
-use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId};
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::surface::CurveDefinition;
+use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use super::super::dressup::unread;
 use super::super::{objects, part_with_history, timeline_feature};
+use super::bare;
 
 #[test]
 fn a_helix_names_the_circle_of_its_input_sketch() {
@@ -33,12 +37,7 @@ fn a_helix_names_the_circle_of_its_input_sketch() {
         ],
     );
     let (ir, read) = super::super::state_zero::read_fixture_for(ir);
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let hole = SketchEntityId::mint("sldprt:model:sketch-entity#test:hole").unwrap();
     let mut two_circles = read.clone();
     let second = two_circles
@@ -98,4 +97,49 @@ fn a_helix_names_the_circle_of_its_input_sketch() {
     let [PickTarget::Sketch(_)] = picked(&native, &two_circles).as_slice() else {
         panic!("sketch")
     };
+}
+
+/// The law of a helix of `dimensions`, and the names of its native options.
+fn law(
+    dimensions: &[(&str, &str)],
+    check: impl FnOnce(&HelixLaw, Vec<&str>, &dyn Fn(&str) -> ParameterId),
+) {
+    bare("moHelix_c", dimensions, |operation, id| {
+        let Operation::Curve(curve) = operation else {
+            panic!("curve")
+        };
+        let CurveDefinition::Helix(Helix {
+            shape: HelixShape::Helix { law: Some(law), .. },
+            ..
+        }) = &curve.definition
+        else {
+            panic!("helix")
+        };
+        let kept = curve.native_options.keys().map(CodecName::as_str).collect();
+        check(law, kept, id);
+    });
+}
+
+#[test]
+fn a_renamed_dimension_that_is_the_height_over_the_turns_is_the_pitch() {
+    let named = |pitch| [("D3", "20mm"), ("Lead", pitch), ("D5", "10"), ("D7", "90°")];
+    law(&named("2mm"), |law, kept, id| {
+        let expected = HelixLaw::PitchTurns {
+            pitch: Some(Dimension::Parameter(id("Lead"))),
+            turns: Some(Dimension::Parameter(id("D5"))),
+        };
+        assert_eq!(*law, expected);
+        assert_eq!(kept, ["sldprt:D3"]);
+    });
+    law(&named("3mm"), |law, kept, _| {
+        assert!(matches!(law, HelixLaw::HeightTurns { .. }));
+        assert!(kept.is_empty());
+    });
+}
+
+#[test]
+fn a_height_that_the_pitch_and_the_turns_state_is_kept_as_an_option() {
+    let sizes = |height| [("D3", height), ("D4", "2mm"), ("D5", "10")];
+    law(&sizes("20mm"), |_, kept, _| assert_eq!(kept, ["sldprt:D3"]));
+    law(&sizes("21mm"), |_, kept, _| assert!(kept.is_empty()));
 }

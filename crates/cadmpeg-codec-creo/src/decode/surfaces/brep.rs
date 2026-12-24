@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native B-rep transfer and FC05 cap-pair cylinders.
 
+use crate::vecmath::points_agree_within;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    pcurve::Pcurve, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-    SurfaceGeometry,
+    pcurve::{Pcurve, PcurveGeometry},
+    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity, LoopId, PcurveId, PointId, RegionId,
@@ -56,11 +57,16 @@ use super::{fc05_cap_pair_model_frame, fc05_model_frame, NativeSurfaceNamespaces
 
 mod cone_generator;
 mod cylinder_intersection;
+mod fillet_intersection;
 mod regions;
+mod sampled_curve;
 
 const EPS_PARAMETER_AGREE: f64 = 1.0e-9;
 const EPS_GEOMETRY_AGREE: f64 = 1.0e-9;
+const POLAR_NEGATIVE_RADIAL_LIMIT: f64 = 1.0e-9;
 const CHORD_ARC_SAMPLE_COUNT: u32 = 16;
+const GEOMETRY_CHART_SAMPLE_COUNT: u32 = 24;
+const EPS_GEOMETRY_CHART_AGREE: f64 = 1.0e-6;
 const FACE_REJECTION_SAMPLE_LIMIT: usize = 4;
 
 #[derive(Clone, Copy)]
@@ -797,6 +803,7 @@ fn merge_body_components(components: Vec<NeutralShellSpec>) -> Vec<NeutralShellS
 struct OwnedBodyComponents {
     bodies: Vec<NeutralShellSpec>,
     unowned_faces: Vec<u32>,
+    non_body_faces: Vec<u32>,
     owned_curves: BTreeSet<u32>,
 }
 
@@ -836,6 +843,84 @@ fn explicit_unowned_faces(scan: &ContainerScan, face_ids: &BTreeSet<u32>) -> BTr
         .collect()
 }
 
+/// Drop admitted faces that form a shell of only non-visible or active-datum
+/// carrier surfaces, with no visible material surface row.
+///
+/// Visible rows can name carrier faces beside a body face loop, so the source
+/// face component still connects them to the body. Their own loops lie outside
+/// every material face loop and would emit open shells. Such carrier-only
+/// shells remain native; the body's material shell stays closed.
+fn exclude_carrier_only_shells(
+    namespaces: &NativeSurfaceNamespaces<'_>,
+    eligible_faces: &mut BTreeMap<u32, Vec<&crate::topology::Loop>>,
+    face_regions: &mut BTreeMap<u32, Vec<Vec<&crate::topology::Loop>>>,
+    edge_vertices: &BTreeMap<u32, [u32; 2]>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> BTreeSet<u32> {
+    let mut adjacency = BTreeMap::<u32, BTreeSet<u32>>::new();
+    let mut by_curve = BTreeMap::<u32, BTreeSet<u32>>::new();
+    let mut by_vertex = BTreeMap::<u32, BTreeSet<u32>>::new();
+    for (face_id, loops) in eligible_faces.iter() {
+        adjacency.entry(*face_id).or_default();
+        for lp in loops {
+            for half_edge in lp.half_edges() {
+                by_curve
+                    .entry(half_edge.curve_id)
+                    .or_default()
+                    .insert(*face_id);
+                if let Some([start, end]) = edge_vertices.get(&half_edge.curve_id) {
+                    for vertex in [*start, *end] {
+                        by_vertex.entry(vertex).or_default().insert(*face_id);
+                    }
+                }
+            }
+        }
+    }
+    for incident in by_curve.values().chain(by_vertex.values()) {
+        for (index, first) in incident.iter().enumerate() {
+            for second in incident.iter().skip(index + 1) {
+                adjacency.entry(*first).or_default().insert(*second);
+                adjacency.entry(*second).or_default().insert(*first);
+            }
+        }
+    }
+    let mut remaining: BTreeSet<u32> = eligible_faces.keys().copied().collect();
+    let mut excluded = BTreeSet::new();
+    let mut removed_curves = BTreeSet::new();
+    while let Some(start) = remaining.pop_first() {
+        let mut group = BTreeSet::from([start]);
+        let mut pending = vec![start];
+        while let Some(face_id) = pending.pop() {
+            for neighbor in adjacency.get(&face_id).into_iter().flatten() {
+                if remaining.remove(neighbor) {
+                    group.insert(*neighbor);
+                    pending.push(*neighbor);
+                }
+            }
+        }
+        if group.iter().all(|face_id| !namespaces.is_visible(*face_id)) {
+            for face_id in &group {
+                if let Some(loops) = eligible_faces.get(face_id) {
+                    for lp in loops {
+                        for half_edge in lp.half_edges() {
+                            removed_curves.insert(half_edge.curve_id);
+                        }
+                    }
+                }
+            }
+            excluded.extend(group);
+        }
+    }
+    eligible_faces.retain(|face_id, _| !excluded.contains(face_id));
+    face_regions.retain(|face_id, _| !excluded.contains(face_id));
+    losses.extend(excluded.iter().map(|face_id| {
+        crate::loss::CreoLossCode::TopologyNonBodyComponent.note(format!(
+            "source face {face_id} belongs to a non-visible or active-datum carrier shell with no material body face; its topology remains native"
+        ))
+    }));
+    removed_curves
+}
+
 fn exclude_explicit_unowned_faces(
     scan: &ContainerScan,
     eligible_faces: &mut BTreeMap<u32, Vec<&crate::topology::Loop>>,
@@ -844,10 +929,17 @@ fn exclude_explicit_unowned_faces(
 ) -> (BTreeSet<u32>, BTreeSet<u32>, BTreeSet<u32>) {
     let face_ids: BTreeSet<_> = eligible_faces.keys().copied().collect();
     let unowned_faces = explicit_unowned_faces(scan, &face_ids);
+    let quilt_faces: BTreeSet<_> = scan
+        .surfaces
+        .quilt_geometry_ids
+        .intersection(&face_ids)
+        .copied()
+        .collect();
+    let excluded_faces: BTreeSet<_> = unowned_faces.union(&quilt_faces).copied().collect();
     let mut unowned_loop_curves = BTreeSet::new();
     let mut body_loop_curves = BTreeSet::new();
     for (face_id, loops) in eligible_faces.iter() {
-        let curve_ids = if unowned_faces.contains(face_id) {
+        let curve_ids = if excluded_faces.contains(face_id) {
             &mut unowned_loop_curves
         } else {
             &mut body_loop_curves
@@ -858,14 +950,19 @@ fn exclude_explicit_unowned_faces(
                 .flat_map(|lp| lp.half_edges().iter().map(|half_edge| half_edge.curve_id)),
         );
     }
-    eligible_faces.retain(|face_id, _| !unowned_faces.contains(face_id));
-    face_regions.retain(|face_id, _| !unowned_faces.contains(face_id));
+    eligible_faces.retain(|face_id, _| !excluded_faces.contains(face_id));
+    face_regions.retain(|face_id, _| !excluded_faces.contains(face_id));
     losses.extend(unowned_faces.iter().map(|face_id| {
         crate::loss::CreoLossCode::TopologyExplicitUnownedSurface.note(format!(
             "source face {face_id} has no body or quilt owner; its topology remains native"
         ))
     }));
-    (unowned_faces, unowned_loop_curves, body_loop_curves)
+    losses.extend(quilt_faces.iter().map(|face_id| {
+        crate::loss::CreoLossCode::TopologyNonBodyComponent.note(format!(
+            "source face {face_id} belongs to a quilt-owned surface component; its topology remains native"
+        ))
+    }));
+    (excluded_faces, unowned_loop_curves, body_loop_curves)
 }
 
 fn curve_belongs_to_material_body(
@@ -969,14 +1066,57 @@ fn surface_owned_body_components(
             .or_insert(Some(row.owner));
     }
     let namespaces = NativeSurfaceNamespaces::new(scan);
+    let nonvisible_faces: BTreeSet<u32> = scan
+        .surfaces
+        .nonvisible_rows
+        .iter()
+        .map(|row| row.id)
+        .collect();
     let unique_datum_cylinders =
         crate::decode::uniqueness::UniqueById::new(&scan.planes.datum_cylinders, |cylinder| {
             cylinder.id
         });
+    let face_is_non_body_row = |face: u32| match visible_row_counts.get(&face).copied() {
+        Some(1) => matches!(
+            owners.get(&face).copied(),
+            Some(Some(SurfaceOwner::Quilt(_)))
+        ),
+        Some(_) => false,
+        None => {
+            nonvisible_faces.contains(&face)
+                || unique_datum_cylinders.get(face).is_some()
+                || namespaces.active_plane(face).is_some()
+        }
+    };
     let mut groups = BTreeMap::<u32, NeutralShellSpec>::new();
     let mut unowned_faces = Vec::new();
+    let mut non_body_faces = Vec::new();
     let mut owned_curves = BTreeSet::new();
     let twin_partners = periodic_twin_partners(scan);
+    let half_edge_incidence: BTreeMap<_, _> = scan
+        .topology
+        .half_edge_vertex_incidence
+        .iter()
+        .map(|binding| (binding.half_edge, binding))
+        .collect();
+    let mut loop_curves_by_face = BTreeMap::<u32, BTreeSet<u32>>::new();
+    let mut loop_vertices_by_face = BTreeMap::<u32, BTreeSet<u32>>::new();
+    for lp in &scan.topology.loops {
+        let Some(face_id) = lp.face_id() else {
+            continue;
+        };
+        let curves = loop_curves_by_face.entry(face_id.get()).or_default();
+        let vertices = loop_vertices_by_face.entry(face_id.get()).or_default();
+        for half_edge in lp.half_edges() {
+            curves.insert(half_edge.curve_id);
+            if let Some(binding) = half_edge_incidence.get(half_edge) {
+                vertices.insert(binding.start_vertex_id.get());
+                if let Some(end) = binding.end_vertex_id {
+                    vertices.insert(end.get());
+                }
+            }
+        }
+    }
     for (component, spec) in admitted_components.iter().zip(body_components) {
         if spec.faces.is_empty() && spec.wire_curves.is_empty() {
             continue;
@@ -986,7 +1126,12 @@ fn surface_owned_body_components(
             .iter()
             .all(|face| !visible_row_counts.contains_key(face))
         {
-            unowned_faces.extend(spec.faces.iter().map(|face| face.source));
+            let retained = if faces.iter().all(|face| face_is_non_body_row(*face)) {
+                &mut non_body_faces
+            } else {
+                &mut unowned_faces
+            };
+            retained.extend(spec.faces.iter().map(|face| face.source));
             continue;
         }
         let mut body = None;
@@ -996,18 +1141,27 @@ fn surface_owned_body_components(
         let faces_to_own: Vec<u32> = if admitted_sources.is_empty() {
             faces.to_vec()
         } else {
-            admitted_sources.into_iter().collect()
+            admitted_sources.iter().copied().collect()
         };
+        let mut carrier_sources = BTreeSet::new();
+        let mut body_owned_sources = BTreeSet::new();
         for face in &faces_to_own {
             let row_face = if visible_row_counts.contains_key(face) {
                 Some(*face)
             } else {
                 twin_partners.get(face).copied()
             };
-            let active_datum_without_visible_row = row_face.is_none()
-                && (namespaces.active_plane(*face).is_some()
+            let carrier_without_visible_row = row_face.is_none()
+                && (nonvisible_faces.contains(face)
+                    || namespaces.active_plane(*face).is_some()
                     || unique_datum_cylinders.get(*face).is_some());
-            if unowned_face_ids.contains(face) || active_datum_without_visible_row {
+            if unowned_face_ids.contains(face) {
+                continue;
+            }
+            if carrier_without_visible_row {
+                if admitted_sources.contains(face) {
+                    carrier_sources.insert(*face);
+                }
                 continue;
             }
             let row_face = row_face?;
@@ -1020,6 +1174,9 @@ fn surface_owned_body_components(
             match owner {
                 Some(SurfaceOwner::Body(id)) => {
                     body_face = true;
+                    if admitted_sources.contains(face) {
+                        body_owned_sources.insert(*face);
+                    }
                     if *body.get_or_insert(id) != id {
                         return None;
                     }
@@ -1033,16 +1190,108 @@ fn surface_owned_body_components(
             return None;
         }
         if !body_face {
-            unowned_faces.extend(spec.faces.iter().map(|face| face.source));
+            let retained = if faces.iter().all(|face| face_is_non_body_row(*face)) {
+                &mut non_body_faces
+            } else {
+                &mut unowned_faces
+            };
+            retained.extend(spec.faces.iter().map(|face| face.source));
             continue;
         }
+        let excluded_sources = if carrier_sources.is_empty() {
+            BTreeSet::new()
+        } else {
+            let mut by_curve = BTreeMap::<u32, BTreeSet<u32>>::new();
+            let mut by_vertex = BTreeMap::<u32, BTreeSet<u32>>::new();
+            for face in &admitted_sources {
+                if let Some(curves) = loop_curves_by_face.get(face) {
+                    for curve in curves {
+                        by_curve.entry(*curve).or_default().insert(*face);
+                    }
+                }
+                if let Some(vertices) = loop_vertices_by_face.get(face) {
+                    for vertex in vertices {
+                        by_vertex.entry(*vertex).or_default().insert(*face);
+                    }
+                }
+            }
+            let mut adjacent = BTreeMap::<u32, BTreeSet<u32>>::new();
+            for faces in by_curve.values().chain(by_vertex.values()) {
+                for (index, first) in faces.iter().enumerate() {
+                    for second in faces.iter().skip(index + 1) {
+                        adjacent.entry(*first).or_default().insert(*second);
+                        adjacent.entry(*second).or_default().insert(*first);
+                    }
+                }
+            }
+            let mut connected = BTreeSet::new();
+            let mut remaining = admitted_sources.clone();
+            while let Some(start) = remaining.pop_first() {
+                let mut component_faces = BTreeSet::from([start]);
+                let mut pending = vec![start];
+                while let Some(face) = pending.pop() {
+                    for neighbour in adjacent.get(&face).into_iter().flatten().copied() {
+                        if remaining.remove(&neighbour) {
+                            component_faces.insert(neighbour);
+                            pending.push(neighbour);
+                        }
+                    }
+                }
+                if component_faces
+                    .iter()
+                    .any(|face| body_owned_sources.contains(face))
+                {
+                    connected.extend(component_faces);
+                }
+            }
+            admitted_sources
+                .difference(&connected)
+                .filter(|face| carrier_sources.contains(face))
+                .copied()
+                .collect()
+        };
+        let mut retained_loop_curves = BTreeSet::new();
+        for face in &spec.faces {
+            if !excluded_sources.contains(&face.source) {
+                if let Some(curves) = loop_curves_by_face.get(&face.source) {
+                    retained_loop_curves.extend(curves.iter().copied());
+                }
+            }
+        }
+        let mut excluded_loop_curves = BTreeSet::new();
+        for face in &excluded_sources {
+            if let Some(curves) = loop_curves_by_face.get(face) {
+                excluded_loop_curves.extend(curves.iter().copied());
+            }
+        }
+        let dropped_curves: BTreeSet<u32> = excluded_loop_curves
+            .difference(&retained_loop_curves)
+            .copied()
+            .collect();
+        non_body_faces.extend(excluded_sources.iter().copied());
         let group = groups.entry(body?).or_insert_with(|| NeutralShellSpec {
             faces: Vec::new(),
             wire_curves: BTreeSet::new(),
         });
-        group.faces.extend(spec.faces.iter().copied());
-        group.wire_curves.extend(spec.wire_curves.iter().copied());
-        owned_curves.extend(component.curve_ids().iter().copied());
+        group.faces.extend(
+            spec.faces
+                .iter()
+                .filter(|face| !excluded_sources.contains(&face.source))
+                .copied(),
+        );
+        group.wire_curves.extend(
+            spec.wire_curves
+                .iter()
+                .filter(|curve| !dropped_curves.contains(curve))
+                .copied(),
+        );
+        owned_curves.extend(
+            component
+                .curve_ids()
+                .iter()
+                .filter(|curve| !dropped_curves.contains(curve))
+                .copied(),
+        );
     }
     (!groups.is_empty()
         && selected_body_count.is_some_and(|count| groups.len() <= count)
@@ -1052,21 +1301,30 @@ fn surface_owned_body_components(
     .then_some(())?;
     unowned_faces.sort_unstable();
     unowned_faces.dedup();
+    non_body_faces.sort_unstable();
+    non_body_faces.dedup();
     Some(OwnedBodyComponents {
         bodies: groups.into_values().collect(),
         unowned_faces,
+        non_body_faces,
         owned_curves,
     })
 }
 
 impl OwnedBodyComponents {
-    /// One note for each admitted face of an unowned component.
-    fn unowned_face_losses(&self) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
-        self.unowned_faces.iter().map(|face_id| {
+    /// One note for each admitted face of an unowned or non-body component.
+    fn native_face_losses(&self) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
+        let unowned = self.unowned_faces.iter().map(|face_id| {
             crate::loss::CreoLossCode::TopologyUnownedComponent.note(format!(
                 "source face {face_id} retained as native: no face of its component has a visible surface row that names an owning body"
             ))
-        })
+        });
+        let non_body = self.non_body_faces.iter().map(|face_id| {
+            crate::loss::CreoLossCode::TopologyNonBodyComponent.note(format!(
+                "source face {face_id} retained as native: its component names a quilt owner or only non-visible/active-datum rows"
+            ))
+        });
+        unowned.chain(non_body)
     }
 }
 
@@ -1156,7 +1414,7 @@ fn component_is_closed(
 ) -> bool {
     let sources: BTreeSet<u32> = faces.iter().map(|face| face.source).collect();
     component_face_curves.iter().all(|curve_id| {
-        let mut face_uses = emitted_half_edges
+        let emitted = emitted_half_edges
             .range(
                 HalfEdgeId {
                     curve_id: *curve_id,
@@ -1166,14 +1424,17 @@ fn component_is_closed(
                     side: Side::One,
                 },
             )
-            .filter_map(|half_edge| half_edges.get(half_edge))
-            .filter_map(|half_edge| half_edge.face_id);
-        let (Some(first), Some(second), None) =
-            (face_uses.next(), face_uses.next(), face_uses.next())
-        else {
-            return false;
-        };
-        sources.contains(&first.get()) && sources.contains(&second.get())
+            .any(|half_edge| half_edges.contains_key(half_edge));
+        emitted
+            && [Side::Zero, Side::One].into_iter().all(|side| {
+                half_edges
+                    .get(&HalfEdgeId {
+                        curve_id: *curve_id,
+                        side,
+                    })
+                    .and_then(|half_edge| half_edge.face_id)
+                    .is_some_and(|face_id| sources.contains(&face_id.get()))
+            })
     })
 }
 
@@ -1303,15 +1564,7 @@ fn resolve_complementary_semicircle_ranges(
 }
 
 fn parameter_points_agree(first: [f64; 2], second: [f64; 2]) -> bool {
-    let scale = first
-        .into_iter()
-        .chain(second)
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    first
-        .into_iter()
-        .zip(second)
-        .all(|(first, second)| (first - second).abs() <= EPS_PARAMETER_AGREE * scale)
+    points_agree_within(first, second, EPS_PARAMETER_AGREE)
 }
 
 fn curve_geometry_is_typed_nonlinear(geometry: &SolvedCurveGeometry) -> bool {
@@ -1320,6 +1573,7 @@ fn curve_geometry_is_typed_nonlinear(geometry: &SolvedCurveGeometry) -> bool {
         SolvedCurveGeometry::Ellipse(_) => true,
         SolvedCurveGeometry::Parabola(_) => true,
         SolvedCurveGeometry::Hyperbola(_) => true,
+        SolvedCurveGeometry::Nurbs(_) => true,
         SolvedCurveGeometry::Transformed(placed) => {
             curve_geometry_is_typed_nonlinear(placed.basis())
         }
@@ -1598,6 +1852,350 @@ fn proved_circle_loop_parameters(
     } else {
         planar_circle_loop_parameters(lp, polygon, surface, evidence)
     }
+}
+
+fn sampled_chart_loop_polygon(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    lp: &crate::topology::Loop,
+    face: (u32, &SurfaceGeometry),
+    incidence: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
+    solved_vertices: &BTreeMap<u32, [f64; 3]>,
+    native_pcurves: &NativePcurveCandidates,
+) -> Result<Option<Vec<[f64; 2]>>, cadmpeg_core::CodecError> {
+    let sign = scan
+        .surfaces
+        .legacy_pcurve_v_signs
+        .canonicalize(face.0, [[0.0, 1.0], [0.0, 1.0]])[0][1];
+    let mut polygon = Vec::new();
+    for half_edge in lp.half_edges() {
+        let Some(binding) = incidence.get(half_edge) else {
+            return Ok(None);
+        };
+        let Some(end) = binding.end_vertex_id else {
+            return Ok(None);
+        };
+        let traversal = [
+            solved_vertices[&binding.start_vertex_id.get()],
+            solved_vertices[&end.get()],
+        ];
+        let Some(candidates) = native_pcurves.get(&(half_edge.curve_id, face.0)) else {
+            return Ok(None);
+        };
+        let Some(oriented) = unique_oriented_native_pcurve(ctx, face.1, candidates, traversal)?
+        else {
+            return Ok(None);
+        };
+        let mut path = None;
+        for pcurve in scan
+            .curves
+            .two_chart_pcurves
+            .iter()
+            .filter(|pcurve| pcurve.curve_id == half_edge.curve_id)
+        {
+            for (index, &pcurve_face) in pcurve.faces.iter().enumerate() {
+                if pcurve_face != face.0 {
+                    continue;
+                }
+                let points: Vec<[f64; 2]> = pcurve
+                    .samples
+                    .iter()
+                    .map(|sample| [sample[index][0], sample[index][1] * sign])
+                    .collect();
+                let (Some(first), Some(last)) = (points.first(), points.last()) else {
+                    continue;
+                };
+                if parameter_points_agree(*first, oriented.endpoints[0])
+                    && parameter_points_agree(*last, oriented.endpoints[1])
+                {
+                    path = Some(points);
+                } else if parameter_points_agree(*first, oriented.endpoints[1])
+                    && parameter_points_agree(*last, oriented.endpoints[0])
+                {
+                    path = Some(points.into_iter().rev().collect());
+                }
+                if path.is_some() {
+                    break;
+                }
+            }
+            if path.is_some() {
+                break;
+            }
+        }
+        match path {
+            Some(points) => {
+                if points.len() > 1 {
+                    let Some((_, rest)) = points.split_last() else {
+                        continue;
+                    };
+                    polygon.extend_from_slice(rest);
+                }
+            }
+            None => polygon.push(oriented.endpoints[0]),
+        }
+    }
+    Ok(valid_parameter_polygon(&polygon).then_some(polygon))
+}
+
+fn surface_has_periodic_u(surface: &SurfaceGeometry) -> bool {
+    matches!(
+        surface,
+        SurfaceGeometry::Solved(
+            SolvedSurfaceGeometry::Cylinder(_)
+                | SolvedSurfaceGeometry::Cone(_)
+                | SolvedSurfaceGeometry::Sphere(_)
+                | SolvedSurfaceGeometry::Torus(_)
+        )
+    )
+}
+
+fn geometry_chart_point(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    surface: &SurfaceGeometry,
+    point: [f64; 3],
+) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
+    let Some(parameters) =
+        cadmpeg_ir::eval::analytic_surface_parameters(surface, Point3::from(point))
+    else {
+        return Ok(None);
+    };
+    let parameters = parameters.get();
+    let (u, v) = (parameters.u, parameters.v);
+    if !u.is_finite() || !v.is_finite() {
+        return Ok(None);
+    }
+    let Some(projected) =
+        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::surface_point(ctx, surface, u, v),
+        )?)?
+    else {
+        return Ok(None);
+    };
+    let projected = projected.get();
+    let scale = point
+        .into_iter()
+        .chain([projected.x, projected.y, projected.z])
+        .map(f64::abs)
+        .fold(1.0_f64, f64::max);
+    let residual = [
+        point[0] - projected.x,
+        point[1] - projected.y,
+        point[2] - projected.z,
+    ];
+    if residual
+        .into_iter()
+        .map(|value| value * value)
+        .sum::<f64>()
+        .sqrt()
+        > EPS_GEOMETRY_CHART_AGREE * scale
+    {
+        return Ok(None);
+    }
+    Ok(Some([u, v]))
+}
+
+fn oriented_chart_curve(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    curve: &Curve,
+    geometry: &CurveGeometry,
+    points: [[f64; 3]; 2],
+) -> Result<Option<(CurveGeometry, [f64; 2])>, cadmpeg_core::CodecError> {
+    let mut oriented = geometry.clone();
+    let range = match geometry {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => {
+            orient_line_edge_carrier(&mut oriented, points)
+        }
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
+            if nurbs.periodic() {
+                None
+            } else {
+                orient_nonperiodic_nurbs_edge_carrier(ctx, &mut oriented, points)?
+            }
+        }
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
+            let Some(range) = curve.parameter_range else {
+                return Ok(None);
+            };
+            orient_periodic_conic_edge_carrier(ctx, &mut oriented, range.endpoints(), points)?
+        }
+        CurveGeometry::Solved(
+            SolvedCurveGeometry::Parabola(_) | SolvedCurveGeometry::Hyperbola(_),
+        ) => orient_nonperiodic_conic_edge_carrier(&mut oriented, points),
+        _ => None,
+    };
+    Ok(range.map(|range| (oriented, range)))
+}
+
+fn push_unwrapped_chart_point(
+    surface: &SurfaceGeometry,
+    polygon: &mut Vec<[f64; 2]>,
+    mut point: [f64; 2],
+) {
+    if surface_has_periodic_u(surface) {
+        if let Some(previous) = polygon.last() {
+            point[0] +=
+                ((previous[0] - point[0]) / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+        }
+    }
+    polygon.push(point);
+}
+
+/// Samples the solved boundary curve geometry into the analytic surface chart.
+///
+/// Periodic charts keep each consecutive sample on the branch nearest the
+/// previous one so loops crossing the stored parameter seam stay continuous.
+fn geometry_sampled_chart_loop_polygon(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    lp: &crate::topology::Loop,
+    face: (u32, &SurfaceGeometry),
+    incidence: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
+    solved_vertices: &BTreeMap<u32, [f64; 3]>,
+    evidence: NativeCurveEvidence<'_>,
+) -> Result<Option<Vec<[f64; 2]>>, cadmpeg_core::CodecError> {
+    let surface = face.1;
+    if !matches!(surface, SurfaceGeometry::Solved(_)) {
+        return Ok(None);
+    }
+    let mut polygon = Vec::new();
+    for half_edge in lp.half_edges() {
+        let Some(binding) = incidence.get(half_edge) else {
+            return Ok(None);
+        };
+        let Some(end_vertex) = binding.end_vertex_id else {
+            return Ok(None);
+        };
+        let (Some(start), Some(end)) = (
+            solved_vertices.get(&binding.start_vertex_id.get()).copied(),
+            solved_vertices.get(&end_vertex.get()).copied(),
+        ) else {
+            return Ok(None);
+        };
+        let Some(curve) = evidence.model_curve(half_edge.curve_id) else {
+            return Ok(None);
+        };
+        let geometry = evidence.source_carriers.curve_geometry(curve);
+        let Some((oriented, range)) = oriented_chart_curve(ctx, curve, geometry, [start, end])?
+        else {
+            return Ok(None);
+        };
+        if polygon.is_empty() {
+            let Some(start_chart) = geometry_chart_point(ctx, surface, start)? else {
+                return Ok(None);
+            };
+            polygon.push(start_chart);
+        }
+        let sample_count = if matches!(
+            oriented,
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+        ) {
+            1
+        } else {
+            GEOMETRY_CHART_SAMPLE_COUNT
+        };
+        for index in 1..=sample_count {
+            let point = if index == sample_count {
+                end
+            } else {
+                let fraction = f64::from(index) / f64::from(sample_count);
+                let parameter = range[0] + fraction * (range[1] - range[0]);
+                let Some(point) =
+                    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                        cadmpeg_ir::eval::decode::curve_point(ctx, &oriented, parameter),
+                    )?)?
+                else {
+                    return Ok(None);
+                };
+                let point = point.get();
+                [point.x, point.y, point.z]
+            };
+            let Some(chart) = geometry_chart_point(ctx, surface, point)? else {
+                return Ok(None);
+            };
+            push_unwrapped_chart_point(surface, &mut polygon, chart);
+        }
+    }
+    let periodic = surface_has_periodic_u(surface);
+    let tolerance = EPS_GEOMETRY_CHART_AGREE;
+    if polygon.len() > 1 {
+        if let (Some(&first), Some(&last)) = (polygon.first(), polygon.last()) {
+            let v_agree = (last[1] - first[1]).abs()
+                <= tolerance * first[1].abs().max(last[1].abs()).max(1.0);
+            let mut u_delta = (last[0] - first[0]).abs();
+            if periodic {
+                u_delta = u_delta.rem_euclid(std::f64::consts::TAU);
+                u_delta = u_delta.min(std::f64::consts::TAU - u_delta);
+            }
+            let u_agree = u_delta <= tolerance * first[0].abs().max(last[0].abs()).max(1.0);
+            if v_agree && u_agree && (last[0] - first[0]).abs() <= tolerance {
+                polygon.pop();
+            }
+        }
+    }
+    if periodic && !polygon.is_empty() {
+        let min_u = polygon
+            .iter()
+            .map(|point| point[0])
+            .fold(f64::INFINITY, f64::min);
+        let max_u = polygon
+            .iter()
+            .map(|point| point[0])
+            .fold(f64::NEG_INFINITY, f64::max);
+        if max_u - min_u > std::f64::consts::TAU + tolerance {
+            return Ok(None);
+        }
+        let shift = -(min_u / std::f64::consts::TAU).floor() * std::f64::consts::TAU;
+        if shift != 0.0 {
+            for point in &mut polygon {
+                point[0] += shift;
+            }
+        }
+    }
+    Ok(valid_parameter_polygon(&polygon).then_some(polygon))
+}
+
+struct SampledChartFace<'loops, 'input> {
+    loops: &'loops [&'loops crate::topology::Loop],
+    face: (u32, &'input SurfaceGeometry),
+    incidence: &'input BTreeMap<HalfEdgeId, &'input crate::topology::HalfEdgeVertexIncidence>,
+    solved_vertices: &'input BTreeMap<u32, [f64; 3]>,
+    native_pcurves: &'input NativePcurveCandidates,
+    curve_evidence: NativeCurveEvidence<'input>,
+}
+
+fn ordered_sampled_chart_face_loops<'loops>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    input: &SampledChartFace<'loops, '_>,
+) -> Result<Option<Vec<&'loops crate::topology::Loop>>, cadmpeg_core::CodecError> {
+    let mut polygons = Vec::with_capacity(input.loops.len());
+    for lp in input.loops {
+        let polygon = match sampled_chart_loop_polygon(
+            ctx,
+            scan,
+            lp,
+            input.face,
+            input.incidence,
+            input.solved_vertices,
+            input.native_pcurves,
+        )? {
+            Some(polygon) => polygon,
+            None => match geometry_sampled_chart_loop_polygon(
+                ctx,
+                lp,
+                input.face,
+                input.incidence,
+                input.solved_vertices,
+                input.curve_evidence,
+            )? {
+                Some(polygon) => polygon,
+                None => return Ok(None),
+            },
+        };
+        polygons.push(polygon);
+    }
+    let mut copied_loops = Vec::new();
+    copied_loops.extend_from_slice(input.loops);
+    Ok(ordered_parameter_face_loops(copied_loops, &polygons))
 }
 
 /// The plane-chart polygon of a loop's solved start vertices.
@@ -2237,7 +2835,7 @@ fn disjoint_native_parameter_regions<'a>(
     }
     let mut polygons = Vec::with_capacity(loops.len());
     for lp in loops {
-        let Some(polygon) = native_parameter_loop_polygons(
+        let polygon = if let Some(polygon) = native_parameter_loop_polygons(
             ctx,
             lp,
             face,
@@ -2245,18 +2843,27 @@ fn disjoint_native_parameter_regions<'a>(
             solved_vertices,
             native_pcurves,
             curve_evidence,
-        )?
-        .map(|polygon| polygon.polygon)
-        .or_else(|| {
-            projected_circle_loop_polygon(
-                lp,
-                face,
-                incidence,
-                solved_vertices,
-                native_pcurves,
-                curve_evidence,
-            )
-        }) else {
+        )? {
+            polygon.polygon
+        } else if let Some(polygon) = projected_circle_loop_polygon(
+            lp,
+            face,
+            incidence,
+            solved_vertices,
+            native_pcurves,
+            curve_evidence,
+        ) {
+            polygon
+        } else if let Some(polygon) = geometry_sampled_chart_loop_polygon(
+            ctx,
+            lp,
+            face,
+            incidence,
+            solved_vertices,
+            curve_evidence,
+        )? {
+            polygon
+        } else {
             return Ok(None);
         };
         if !valid_parameter_polygon(&polygon) || !regions::simple_polygon(&polygon) {
@@ -2272,6 +2879,7 @@ fn disjoint_native_parameter_regions<'a>(
                 .flatten()
                 .map(|value| value.abs())
                 .fold(1.0_f64, f64::max);
+            let periodic_u = surface_has_periodic_u(face.1);
             let separated = (0..2).any(|axis| {
                 let first_min = first.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min);
                 let first_max = first
@@ -2283,8 +2891,17 @@ fn disjoint_native_parameter_regions<'a>(
                     .iter()
                     .map(|p| p[axis])
                     .fold(f64::NEG_INFINITY, f64::max);
-                first_max + EPS_GEOMETRY_AGREE * scale < second_min
-                    || second_max + EPS_GEOMETRY_AGREE * scale < first_min
+                let margin = EPS_GEOMETRY_AGREE * scale;
+                if axis == 0 && periodic_u {
+                    [-(std::f64::consts::TAU), 0.0, std::f64::consts::TAU]
+                        .into_iter()
+                        .all(|shift| {
+                            first_max + margin < second_min + shift
+                                || second_max + shift + margin < first_min
+                        })
+                } else {
+                    first_max + margin < second_min || second_max + margin < first_min
+                }
             });
             if !separated {
                 return Ok(None);
@@ -2662,6 +3279,7 @@ struct GatedComponents<'a, 'b> {
     neutral_edge_curves: &'a BTreeSet<u32>,
     edge_vertices: &'a BTreeMap<u32, [u32; 2]>,
     native_pcurves: &'a NativePcurveCandidates,
+    scan: &'a ContainerScan<'b>,
 }
 
 impl GatedComponents<'_, '_> {
@@ -2679,8 +3297,8 @@ impl GatedComponents<'_, '_> {
                 return Ok(Vec::new());
             }
             let mut records = vec![
-                compose_checked(&crate::identity::VISIBGEOM_CURVE, curve_id)?,
-                compose_checked(&crate::identity::VISIBGEOM_EDGE, curve_id)?,
+                compose_checked(self.scan.curves.curve_namespace(curve_id).0, curve_id)?,
+                compose_checked(self.scan.curves.edge_namespace(curve_id), curve_id)?,
             ];
             for vertex in self.edge_vertices.get(&curve_id).into_iter().flatten() {
                 records.push(compose_checked(&crate::identity::VISIBGEOM_VERTEX, vertex)?);
@@ -2875,6 +3493,7 @@ impl BrepShellReferences {
         shell: &NeutralShellSpec,
         shell_id: &ShellId,
         face_shell_ids: &mut BTreeMap<FaceRegionKey, ShellId>,
+        scan: &ContainerScan,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         for face_id in &shell.faces {
             face_shell_ids.insert(
@@ -2885,7 +3504,7 @@ impl BrepShellReferences {
         let mut edge_ids = Vec::new();
         for curve_id in &shell.wire_curves {
             edge_ids.push(crate::identity::compose_checked::<EdgeId>(
-                &crate::identity::VISIBGEOM_EDGE,
+                scan.curves.edge_namespace(*curve_id),
                 *curve_id,
             )?);
         }
@@ -3181,16 +3800,17 @@ pub(in super::super) fn transfer_native_brep(
     }
     let native_edge_vertices =
         crate::topology::edge_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
-    let mut model_curves = NumberedIdentityPositions::new(
+    let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
+    let mut model_curves = NumberedIdentityPositions::new_with_prefixes(
         ir.geometry.curves.iter().map(|curve| curve.id.as_str()),
-        "creo:visibgeom:curve#",
+        &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
     );
     let BrepEdgeIndexes {
         edge_vertices,
         mut model_curve_counts,
         admitted_edge_curves,
     } = BrepEdgeIndexes::from_rows(
-        &scan.curves.topology_rows,
+        &joined_topology_rows,
         &native_edge_vertices,
         solved_vertices,
         &model_curves,
@@ -3201,7 +3821,8 @@ pub(in super::super) fn transfer_native_brep(
     let mut refused_revolution_ranges = BTreeSet::new();
     let mut proved_generators = BTreeSet::new();
     let mut proved_cylinder_intersections = BTreeSet::new();
-    for row in crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id) {
+    let mut sampled_pcurves = BTreeMap::<(u32, u32), PcurveGeometry>::new();
+    for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
         let (Some(vertices), [Some(first), Some(second)]) = (edge_vertices.get(&row.id), row.faces)
         else {
             continue;
@@ -3238,13 +3859,22 @@ pub(in super::super) fn transfer_native_brep(
                     None
                 } else if let Some(pcurve) = sample {
                     if pcurve.faces == faces {
-                        cylinder_intersection::carrier(
+                        if let Some(geometry) = cylinder_intersection::carrier(
                             ctx,
                             pcurve,
                             [first_surface, second_surface],
                             points,
-                        )?
-                        .map(|geometry| (geometry, "paired_cylinder_intersection"))
+                        )? {
+                            Some((geometry, "paired_cylinder_intersection"))
+                        } else {
+                            fillet_intersection::carrier(
+                                ctx,
+                                pcurve,
+                                [first_surface, second_surface],
+                                points,
+                            )?
+                            .map(|geometry| (geometry, "fillet_nurbs_intersection"))
+                        }
                     } else {
                         None
                     }
@@ -3278,11 +3908,80 @@ pub(in super::super) fn transfer_native_brep(
                         None
                     }
                 };
-                if let Some((geometry, witness)) = candidate {
-                    let id = crate::identity::compose_checked::<CurveId>(
-                        &crate::identity::VISIBGEOM_CURVE,
-                        row.id,
+                let sampled = if candidate.is_none() {
+                    let mut samples = scan
+                        .curves
+                        .two_chart_pcurves
+                        .iter()
+                        .filter(|pcurve| pcurve.curve_id == row.id);
+                    let sample = samples.next();
+                    if samples.next().is_some() {
+                        None
+                    } else if let Some(pcurve) = sample {
+                        if pcurve.faces == faces {
+                            sampled_curve::carrier(
+                                ctx,
+                                pcurve,
+                                [first_surface, second_surface],
+                                points,
+                            )?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(sampled) = sampled {
+                    let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
+                    let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
+                    let range = cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]);
+                    if let Some(position) = position {
+                        let candidate = &mut ir.geometry.curves[position];
+                        source_carriers.replace_curve_geometry(ctx, candidate, sampled.geometry)?;
+                        candidate.parameter_range = range;
+                    } else {
+                        ctx.charge_entities(1, "admit Creo model curves")?;
+                        model_curves.admit(id.as_str(), ir.geometry.curves.len());
+                        source_carriers.admit_curve(
+                            ctx,
+                            ir,
+                            Curve {
+                                id: id.clone(),
+                                geometry: sampled.geometry,
+                                parameter_range: range,
+                                source_object: Some(SourceObjectAssociation {
+                                    geometry_role: None,
+                                    format: cadmpeg_ir::codec_id!("creo"),
+                                    object_id: crate::identity::source_object_id_checked(
+                                        format_args!("{section_name}:{}", row.id),
+                                    )?,
+                                    instance_path: Vec::new(),
+                                }),
+                            },
+                        )?;
+                    }
+                    annotate(
+                        annotations,
+                        &id,
+                        section_name,
+                        cadmpeg_core::decode::u64_from_index(row.offset),
+                        "sampled_surface_intersection",
+                        Exactness::Derived,
                     )?;
+                    for (face_index, pcurve) in sampled.pcurves.into_iter().enumerate() {
+                        if let Some(pcurve) = pcurve {
+                            sampled_pcurves.insert((row.id, faces[face_index]), pcurve);
+                        }
+                    }
+                    model_curve_counts.insert(row.id, 1);
+                    continue;
+                }
+                if let Some((geometry, witness)) = candidate {
+                    let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
+                    let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
                     let range = cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]);
                     if let Some(position) = position {
                         let candidate = &mut ir.geometry.curves[position];
@@ -3302,7 +4001,7 @@ pub(in super::super) fn transfer_native_brep(
                                     geometry_role: None,
                                     format: cadmpeg_ir::codec_id!("creo"),
                                     object_id: crate::identity::source_object_id_checked(
-                                        format_args!("VisibGeom:{}", row.id),
+                                        format_args!("{section_name}:{}", row.id),
                                     )?,
                                     instance_path: Vec::new(),
                                 }),
@@ -3312,7 +4011,7 @@ pub(in super::super) fn transfer_native_brep(
                     annotate(
                         annotations,
                         &id,
-                        "VisibGeom",
+                        section_name,
                         cadmpeg_core::decode::u64_from_index(row.offset),
                         witness,
                         Exactness::Derived,
@@ -3326,7 +4025,12 @@ pub(in super::super) fn transfer_native_brep(
                         });
                     }
                     model_curve_counts.insert(row.id, 1);
-                    proved_cylinder_intersections.insert(row.id);
+                    if matches!(
+                        witness,
+                        "paired_cylinder_intersection" | "bounded_cylinder_intersection"
+                    ) {
+                        proved_cylinder_intersections.insert(row.id);
+                    }
                     continue;
                 }
             }
@@ -3373,10 +4077,8 @@ pub(in super::super) fn transfer_native_brep(
             });
             match generator {
                 Some(Ok(generator)) => {
-                    let id = crate::identity::compose_checked::<CurveId>(
-                        &crate::identity::VISIBGEOM_CURVE,
-                        row.id,
-                    )?;
+                    let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
+                    let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
                     if let Some(position) = position {
                         source_carriers.replace_curve_geometry(
                             ctx,
@@ -3397,7 +4099,7 @@ pub(in super::super) fn transfer_native_brep(
                                     geometry_role: None,
                                     format: cadmpeg_ir::codec_id!("creo"),
                                     object_id: crate::identity::source_object_id_checked(
-                                        format_args!("VisibGeom:{}", row.id),
+                                        format_args!("{section_name}:{}", row.id),
                                     )?,
                                     instance_path: Vec::new(),
                                 }),
@@ -3407,7 +4109,7 @@ pub(in super::super) fn transfer_native_brep(
                     annotate(
                         annotations,
                         &id,
-                        "VisibGeom",
+                        section_name,
                         cadmpeg_core::decode::u64_from_index(row.offset),
                         "stored_revolution_generator",
                         Exactness::Derived,
@@ -3618,6 +4320,22 @@ pub(in super::super) fn transfer_native_brep(
                 curve_evidence,
             )?
         };
+        let ordered = if ordered.is_some() {
+            ordered
+        } else {
+            ordered_sampled_chart_face_loops(
+                ctx,
+                scan,
+                &SampledChartFace {
+                    loops,
+                    face: (face_id, source_carriers.surface_geometry(surface)),
+                    incidence: &incidence,
+                    solved_vertices,
+                    native_pcurves: &native_pcurves,
+                    curve_evidence,
+                },
+            )?
+        };
         if let Some(ordered) = ordered {
             eligible_faces.insert(face_id, ordered);
         } else if let Some(regions) = regions::partition(
@@ -3647,6 +4365,15 @@ pub(in super::super) fn transfer_native_brep(
         )? {
             eligible_faces.insert(face_id, regions.iter().flatten().copied().collect());
             face_regions.insert(face_id, regions);
+        } else if let Some(regions) = regions::disjoint_planar_regions(
+            &scan.curves.two_chart_pcurves,
+            loops,
+            (face_id, source_carriers.surface_geometry(surface)),
+            &incidence,
+            solved_vertices,
+        ) {
+            eligible_faces.insert(face_id, regions.iter().flatten().copied().collect());
+            face_regions.insert(face_id, regions);
         } else {
             diagnostics.reject_face(FaceAdmissionRejection::LoopOrdering, face_id);
         }
@@ -3659,23 +4386,29 @@ pub(in super::super) fn transfer_native_brep(
         losses,
     );
     crate::decode::sweep::revolution_carriers::retain_proved_boundaries(
-        scan,
         &mut eligible_faces,
         &refused_revolution_ranges,
         losses,
     );
     report_incomplete_compact_frame_components(scan, &eligible_faces, losses);
+    let carrier_shell_curves = exclude_carrier_only_shells(
+        &namespaces,
+        &mut eligible_faces,
+        &mut face_regions,
+        &edge_vertices,
+        losses,
+    );
     let (unowned_face_ids, unowned_loop_curves, body_loop_curves) =
         exclude_explicit_unowned_faces(scan, &mut eligible_faces, &mut face_regions, losses);
     diagnostics.admitted_face_count = eligible_faces.len();
     let BrepEligibleFaceIndexes {
-        emitted_half_edges,
+        mut emitted_half_edges,
         face_curves,
         closed_single_edge_curves,
         row_offsets,
         curve_faces,
         eligible_face_ids,
-    } = BrepEligibleFaceIndexes::from_faces(&eligible_faces, &scan.curves.topology_rows);
+    } = BrepEligibleFaceIndexes::from_faces(&eligible_faces, &joined_topology_rows);
     let mut admitted_components = admitted_face_components(scan, &eligible_face_ids);
     let mut eligible_regions = BTreeMap::new();
     for (face_id, loops) in &eligible_faces {
@@ -3707,6 +4440,14 @@ pub(in super::super) fn transfer_native_brep(
         &eligible_face_ids,
         &curve_faces,
     );
+    neutral_edge_curves.retain(|curve_id| {
+        !carrier_shell_curves.contains(curve_id) || body_loop_curves.contains(curve_id)
+    });
+    for component in &mut body_components {
+        component
+            .wire_curves
+            .retain(|curve_id| neutral_edge_curves.contains(curve_id));
+    }
     retain_body_topology(
         &mut admitted_components,
         &mut body_components,
@@ -3745,7 +4486,7 @@ pub(in super::super) fn transfer_native_brep(
     .flatten();
     let owner_grouped = owned_grouping.is_some();
     let (body_components, empty_component_count) = if let Some(grouping) = owned_grouping {
-        losses.extend(grouping.unowned_face_losses());
+        losses.extend(grouping.native_face_losses());
         neutral_edge_curves.retain(|curve_id| grouping.owned_curves.contains(curve_id));
         (grouping.bodies, 0)
     } else if explicit_single_body && empty_component_count == 0 && !body_components.is_empty() {
@@ -3811,6 +4552,7 @@ pub(in super::super) fn transfer_native_brep(
             neutral_edge_curves: &neutral_edge_curves,
             edge_vertices: &edge_vertices,
             native_pcurves: &native_pcurves,
+            scan,
         }
         .face_records()?;
         return Ok(NativeBrepTransferSummary {
@@ -3829,9 +4571,9 @@ pub(in super::super) fn transfer_native_brep(
         ir.geometry.vertices.iter().map(|item| item.id.as_str()),
         "creo:visibgeom:vertex#",
     );
-    let mut numbered_curves = NumberedIdentityPositions::new(
+    let mut numbered_curves = NumberedIdentityPositions::new_with_prefixes(
         ir.geometry.curves.iter().map(|item| item.id.as_str()),
-        "creo:visibgeom:curve#",
+        &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
     );
     let mut exact_curves =
         ExactIdPositions::new(ir.geometry.curves.iter().map(|item| item.id.as_str()));
@@ -3877,10 +4619,8 @@ pub(in super::super) fn transfer_native_brep(
     let mut bounded_circle_curves: BTreeSet<_> = revolution_ranges.keys().copied().collect();
     for curve_id in &neutral_edge_curves {
         let [start, end] = edge_vertices[curve_id];
-        let curve = crate::identity::compose_checked::<CurveId>(
-            &crate::identity::VISIBGEOM_CURVE,
-            *curve_id,
-        )?;
+        let (curve_namespace, curve_section_name) = scan.curves.curve_namespace(*curve_id);
+        let curve = crate::identity::compose_checked::<CurveId>(curve_namespace, *curve_id)?;
         let points = [solved_vertices[&start], solved_vertices[&end]];
         let unbacked_closed_edge = start == end
             && closed_single_edge_curves.contains(curve_id)
@@ -3940,6 +4680,17 @@ pub(in super::super) fn transfer_native_brep(
                                 points,
                                 source_carriers,
                             )?;
+                            if range.is_none() {
+                                range = crate::decode::analytic::pcurves::sampled_pcurve_periodic_conic_parameter_range(
+                                    ctx,
+                                    scan,
+                                    &mut geometry,
+                                    (*curve_id, faces),
+                                    &ir.geometry.surfaces,
+                                    points,
+                                    source_carriers,
+                                )?;
+                            }
                             match crate::decode::sweep::surfaces::sampled_hole_circle_range(
                                 ctx,
                                 scan,
@@ -3990,13 +4741,13 @@ pub(in super::super) fn transfer_native_brep(
             None
         };
         let id = crate::identity::compose_checked::<EdgeId>(
-            &crate::identity::VISIBGEOM_EDGE,
+            scan.curves.edge_namespace(*curve_id),
             *curve_id,
         )?;
         annotate(
             annotations,
             &id,
-            "VisibGeom",
+            curve_section_name,
             cadmpeg_core::decode::u64_from_index(row_offsets.get(curve_id).copied().unwrap_or(0)),
             "curve_topology_edge",
             Exactness::Derived,
@@ -4026,9 +4777,13 @@ pub(in super::super) fn transfer_native_brep(
             annotate(
                 annotations,
                 &curve,
-                "VisibGeom",
+                curve_section_name,
                 cadmpeg_core::decode::u64_from_index(offset),
-                "opaque_native_curve_carrier",
+                if curve_section_name == "NovisGeom" {
+                    "opaque_native_nonvisible_curve_carrier"
+                } else {
+                    "opaque_native_curve_carrier"
+                },
                 Exactness::Unknown,
             )?;
             ctx.charge_entities(1, "admit Creo model curves")?;
@@ -4046,7 +4801,7 @@ pub(in super::super) fn transfer_native_brep(
                         geometry_role: None,
                         format: cadmpeg_ir::codec_id!("creo"),
                         object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                            "VisibGeom:{curve_id}"
+                            "{curve_section_name}:{curve_id}"
                         ))
                         .ok_or_else(|| {
                             cadmpeg_core::CodecError::malformed(
@@ -4063,6 +4818,15 @@ pub(in super::super) fn transfer_native_brep(
         }
     }
 
+    emitted_half_edges.clear();
+    emitted_half_edges.extend(
+        body_components
+            .iter()
+            .flat_map(|component| component.faces.iter())
+            .filter_map(|face_key| eligible_regions.get(face_key))
+            .flatten()
+            .flat_map(|lp| lp.half_edges().iter().copied()),
+    );
     for (component_index, component) in body_components.iter().enumerate() {
         let faces = &component.faces;
         let component_curves = &component.wire_curves;
@@ -4123,7 +4887,7 @@ pub(in super::super) fn transfer_native_brep(
                 continue;
             }
             let BrepShellReferences { edge_ids } =
-                BrepShellReferences::from_shell(shell, &shell_id, &mut face_shell_ids)?;
+                BrepShellReferences::from_shell(shell, &shell_id, &mut face_shell_ids, scan)?;
             ctx.charge_entities(1, "admit Creo model shells")?;
             let shell_entity = Shell::with_members(
                 crate::identity::copy_checked_id(shell_id.as_str())?,
@@ -4183,6 +4947,8 @@ pub(in super::super) fn transfer_native_brep(
             let face_source_namespace =
                 if visible_row.is_none() && (active_datum.is_some() || active_plane.is_some()) {
                     "ActDatums"
+                } else if namespaces.prefix(*face_id) == "creo:novisgeom:surface#" {
+                    "NovisGeom"
                 } else {
                     "VisibGeom"
                 };
@@ -4210,7 +4976,7 @@ pub(in super::super) fn transfer_native_brep(
                             geometry_role: None,
                             format: cadmpeg_ir::codec_id!("creo"),
                             object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                                "VisibGeom:{face_id}"
+                                "{face_source_namespace}:{face_id}"
                             ))
                             .ok_or_else(|| {
                                 cadmpeg_core::CodecError::malformed(
@@ -4363,25 +5129,12 @@ pub(in super::super) fn transfer_native_brep(
                         None
                     };
                     let bounded_circle = bounded_circle_curves.contains(&half_edge.curve_id);
-                    let native_witness = native_selection.is_some();
-                    let pcurve_geometry = native_selection
-                        .filter(|_| !bounded_circle)
-                        .and_then(
-                            |crate::decode::analytic::pcurves::OrientedNativePcurve {
-                                 endpoints,
-                                 offset,
-                             }| {
-                                Some((
-                                    line_pcurve(endpoints[0], endpoints[1])?,
-                                    Some([0.0, 1.0]),
-                                    offset,
-                                    "native_endpoint_pcurve",
-                                ))
-                            },
-                        )
-                        .or_else(|| {
-                            (native_candidates.is_none() || (bounded_circle && native_witness))
-                                .then_some(())?;
+                    let native_authoritative = native_candidates.is_some()
+                        && !(bounded_circle && native_selection.is_some());
+                    let derived_pcurve = if native_authoritative {
+                        None
+                    } else {
+                        (|| -> Option<_> {
                             let surface = &ir.geometry.surfaces[face_surface?];
                             let curve = numbered_curves
                                 .unique(half_edge.curve_id)
@@ -4426,11 +5179,65 @@ pub(in super::super) fn transfer_native_brep(
                                 row_offsets.get(&half_edge.curve_id).copied().unwrap_or(0),
                                 tag,
                             ))
+                        })()
+                    };
+                    let sampled_chart_pcurve = if native_authoritative {
+                        None
+                    } else {
+                        let mut records = scan.curves.two_chart_pcurves.iter().filter(|record| {
+                            record.curve_id == half_edge.curve_id && record.faces.contains(face_id)
                         });
+                        let record = records.next();
+                        if records.next().is_some() {
+                            None
+                        } else if let Some(record) = record {
+                            let index = usize::from(record.faces[0] != *face_id);
+                            let built =
+                                sampled_curve::chart_pcurve(ctx, scan, record, index, *face_id)?;
+                            built.map(|geometry| {
+                                (
+                                    geometry,
+                                    Some([0.0, 1.0]),
+                                    record.offset,
+                                    "sampled_chart_pcurve",
+                                )
+                            })
+                        } else {
+                            None
+                        }
+                    };
+                    let pcurve_geometry = derived_pcurve.or(sampled_chart_pcurve).or_else(|| {
+                        native_selection.filter(|_| !bounded_circle).and_then(
+                            |crate::decode::analytic::pcurves::OrientedNativePcurve {
+                                 endpoints,
+                                 offset,
+                             }| {
+                                Some((
+                                    line_pcurve(endpoints[0], endpoints[1])?,
+                                    Some([0.0, 1.0]),
+                                    offset,
+                                    "native_endpoint_pcurve",
+                                ))
+                            },
+                        )
+                    });
                     let intersection_pcurve =
                         proved_cylinder_intersections.contains(&half_edge.curve_id);
-                    let pcurve_geometry = if intersection_pcurve {
-                        (|| {
+                    let sampled_chart_is_available = matches!(
+                        pcurve_geometry.as_ref().map(|(_, _, _, tag)| *tag),
+                        Some("sampled_chart_pcurve")
+                    );
+                    let pcurve_geometry = if let Some(geometry) =
+                        sampled_pcurves.remove(&(half_edge.curve_id, *face_id))
+                    {
+                        Some((
+                            geometry,
+                            Some([0.0, 1.0]),
+                            row_offsets.get(&half_edge.curve_id).copied().unwrap_or(0),
+                            "sampled_surface_intersection_pcurve",
+                        ))
+                    } else if intersection_pcurve {
+                        let polar = (|| {
                             let surface = &ir.geometry.surfaces[face_surface?];
                             let curve =
                                 &ir.geometry.curves[numbered_curves.unique(half_edge.curve_id)?];
@@ -4444,7 +5251,27 @@ pub(in super::super) fn transfer_native_brep(
                                 row_offsets.get(&half_edge.curve_id).copied().unwrap_or(0),
                                 "paired_cylinder_intersection_pcurve",
                             ))
-                        })()
+                        })();
+                        if polar.is_none()
+                            || (sampled_chart_is_available
+                                && polar.as_ref().is_some_and(|(geometry, _, _, _)| {
+                                    matches!(
+                                        geometry,
+                                        PcurveGeometry::PolarNurbs { nurbs }
+                                            if nurbs.poles().into_iter().any(|pole| {
+                                                let radial = pole.radial.get();
+                                                let scale =
+                                                    radial.u.abs().max(radial.v.abs()).max(1.0);
+                                                radial.v
+                                                    < -POLAR_NEGATIVE_RADIAL_LIMIT * scale
+                                            })
+                                    )
+                                }))
+                        {
+                            pcurve_geometry
+                        } else {
+                            polar
+                        }
                     } else {
                         pcurve_geometry
                     };
@@ -4570,7 +5397,7 @@ pub(in super::super) fn transfer_native_brep(
                             id,
                             owner_loop: crate::identity::copy_checked_id(loop_id.as_str())?,
                             edge: crate::identity::compose_checked(
-                                &crate::identity::VISIBGEOM_EDGE,
+                                scan.curves.edge_namespace(half_edge.curve_id),
                                 half_edge.curve_id,
                             )?,
                             radial_next,

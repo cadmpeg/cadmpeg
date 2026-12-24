@@ -18,22 +18,20 @@ mod dressup;
 mod options;
 pub(in crate::validate) mod picks;
 mod sheet_metal;
-mod sketches;
+pub(super) mod sketches;
 mod surface;
 mod swept;
 #[cfg(test)]
 mod tests;
-mod wire_walk;
 
-use crate::report::check::Ruled;
+use super::{error, warning};
 use std::collections::BTreeSet;
 
 use serde_json::Value;
 
 use super::records::{DesignRecords, MemberKey};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use crate::report::check::{Check, Finding};
-use crate::report::Severity;
+use crate::report::check::Finding;
 
 /// Where an operation is stated.
 #[derive(Clone, Copy)]
@@ -56,14 +54,7 @@ pub(super) struct Site<'s, 'a> {
 /// Check the sketches and every stated operation of `index` against the
 /// rules of §6.1 to §6.7.
 pub(super) fn check_operations(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
-    let wire = wire_walk::walk_design(&index.ir.design);
-    sketches::check_sketches(
-        index,
-        &wire.sketch_regions,
-        &wire.sketch_loop_regions,
-        findings,
-    );
-    options::check_native_keys(&wire.native_keys, findings);
+    sketches::check_sketches(index, findings);
     for (site, definition) in definitions(index) {
         check_operation(index, site, &definition.operation, findings);
         if let Some(context) = &definition.assembly {
@@ -103,6 +94,22 @@ pub(super) fn check_unread(
                     ),
                 );
             }
+        }
+    }
+}
+
+/// No key is in both `native_options` and `source_settings` of one record.
+pub(super) fn check_native_keys(held: &[super::Held<'_>], findings: &mut Vec<Finding>) {
+    for record in held {
+        for key in &record.repeated_keys {
+            error(
+                findings,
+                record.holder.record(),
+                crate::rule!(
+                    "design.key-both-native-options-source-settings",
+                    "key {key:?} is in both native_options and source_settings of one record"
+                ),
+            );
         }
     }
 }
@@ -191,6 +198,9 @@ fn check_operation(
         }
         FeatureOperation::Combine(combine) => body::check_combine(site, combine, findings),
         FeatureOperation::Split(split) => body::check_split(site, split, findings),
+        FeatureOperation::ReverseBodies(reverse) => {
+            body::check_reverse_bodies(site, reverse, findings);
+        }
         FeatureOperation::TransformBodies(transform) => {
             body::check_transform_bodies(site, transform, findings);
         }
@@ -260,20 +270,6 @@ fn check_feature(index: &DesignRecords<'_>, feature: &Feature, findings: &mut Ve
     assembly::check_component(index, feature, findings);
     assembly::check_driven_by(index, feature, findings);
     assembly::check_driven_definition(index, feature, findings);
-}
-
-fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
-    super::error(findings, entity, message);
-}
-
-fn warning(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
-    super::super::record_finding(
-        findings,
-        Check::Design,
-        Severity::Warning,
-        Some(entity),
-        message,
-    );
 }
 
 /// Every object of `value` that is an adjacently tagged arm with tag `kind`.

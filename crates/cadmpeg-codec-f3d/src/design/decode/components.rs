@@ -10,8 +10,9 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 
 use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
+use crate::design::decode::property_block::{PropertyBlock, PropertyValue};
 use crate::design::decode::record::{GivenUpFrame, RecordFrame};
-use crate::metastream::next_indexed_record_offset;
+use crate::metastream::{next_indexed_record_offset, RecordIndex};
 use crate::records::scene::ROOT_INSTANCE_NAME;
 
 use crate::records::feature::assembly_features::{
@@ -88,13 +89,14 @@ pub(crate) fn decode_component_occurrences(
                 let meta_name = meta_stream_name(&entry.name);
                 let magic =
                     crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
+                let index = RecordIndex::new(bytes, &meta)?;
                 (
-                    crate::metastream::primary_record_frames(&meta, bytes.len())?,
-                    occurrence_frames(bytes, &meta)?,
-                    crate::xref::local_component_path_poses(bytes, &meta, Some(magic))?,
-                    crate::xref::component_path_carriers(bytes, &meta, Some(magic))?,
+                    index.frames().to_vec(),
+                    occurrence_frames(&index),
+                    crate::xref::local_component_path_poses(&index, Some(magic)),
+                    crate::xref::component_path_carriers(&index, Some(magic)),
                     occurrence_source_entities(&meta),
-                    crate::xref::unadmitted_local_component_paths(bytes, &meta, Some(magic))?,
+                    crate::xref::unadmitted_local_component_paths(&index, Some(magic)),
                 )
             } else {
                 (
@@ -467,6 +469,7 @@ pub(crate) fn bind_current_poses(
             carrier_record_index: pose.carrier_record_index,
             frame_bytes: pose.frame_bytes.clone().into(),
             transform,
+            superseded: false,
         });
     }
     ambiguous
@@ -481,39 +484,12 @@ pub(crate) fn ambiguous_current_poses_loss(
     )))
 }
 
-fn occurrence_frames(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<Vec<crate::metastream::PrimaryRecordFrame>, CodecError> {
-    let mut placement_entities = std::collections::BTreeMap::new();
-    for (ordinal, design_type) in meta.types.iter().enumerate().filter(|(_, row)| {
-        row.module == "Component"
-            && row
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID)
-    }) {
-        for &entity in design_type.entities.values() {
-            placement_entities.insert(entity, ordinal);
-        }
-    }
-    let mut frames = Vec::new();
-    for frame in crate::metastream::primary_record_frames(meta, bytes.len())? {
-        let Some(&ordinal) = placement_entities.get(&frame.entity_id) else {
-            continue;
-        };
-        if !crate::metastream::indexed_header_selects(
-            &bytes[frame.start..frame.member_end],
-            ordinal,
-            frame.entity_id,
-        ) {
-            return Err(CodecError::malformed(
-                "F3D local occurrence header disagrees with its registered primary index",
-            ));
-        }
-        frames.push(frame);
-    }
-    Ok(frames)
+fn occurrence_frames(index: &RecordIndex<'_>) -> Vec<crate::metastream::PrimaryRecordFrame> {
+    index
+        .typed("Component", OCCURRENCE_PLACEMENT_TYPE_GUID)
+        .iter()
+        .map(|record| record.frame)
+        .collect()
 }
 
 /// The primary-index key of an occurrence frame.
@@ -721,7 +697,7 @@ pub(crate) fn superseded_occurrences_loss(
 
 /// Most attributes an attributed occurrence frame can carry.
 // resource-cap: MAX_OCCURRENCE_ATTRIBUTES = 2
-const MAX_OCCURRENCE_ATTRIBUTES: u32 = 16;
+const MAX_OCCURRENCE_ATTRIBUTES: usize = 16;
 /// Read stored local occurrence attributes and its occurrence key.
 #[cfg(test)]
 fn attributed_component_occurrence(
@@ -774,19 +750,15 @@ fn parse_attributed_component_occurrence_frame(
     }
     let mut reference_end = attributed_prefix::COMPONENT_REFERENCE;
     let component = component_reference(frame, &mut reference_end)?;
-    let (discriminator_at, marker_at, count_at, run_at) = if component.1.is_some() {
+    let (discriminator_at, marker_at) = if component.1.is_some() {
         (
             typed_attributed_prefix::PATH_DISCRIMINATOR,
             typed_attributed_prefix::ATTRIBUTES_MARKER,
-            typed_attributed_prefix::ATTRIBUTE_COUNT,
-            typed_attributed_prefix::LEN,
         )
     } else {
         (
             attributed_prefix::PATH_DISCRIMINATOR,
             attributed_prefix::ATTRIBUTES_MARKER,
-            attributed_prefix::ATTRIBUTE_COUNT,
-            attributed_prefix::LEN,
         )
     };
     let marker_value = if component.1.is_some() {
@@ -806,19 +778,14 @@ fn parse_attributed_component_occurrence_frame(
         return None;
     }
     let component_record_index = component.0;
-    let (count, mut at) = if unmarked {
-        (0, unmarked_prefix::ORDINAL_PREFIX)
-    } else {
-        (View::u32_le_at(frame, count_at)?, run_at)
-    };
-    if count > MAX_OCCURRENCE_ATTRIBUTES {
+    let properties = PropertyBlock::read(frame, marker_at)?;
+    let mut at = properties.end();
+    if properties.count() > MAX_OCCURRENCE_ATTRIBUTES {
         return None;
     }
-    let count =
-        cadmpeg_core::decode::bounded_count(u64::from(count), 11, frame.len().checked_sub(at)?)?;
     let mut attributes = ctx
-        .alloc_filled_bounded(
-            count,
+        .alloc_filled(
+            properties.count(),
             DesignOccurrenceAttribute {
                 name: String::new(),
                 value: DesignOccurrenceAttributeValue::Bool(false),
@@ -826,41 +793,28 @@ fn parse_attributed_component_occurrence_frame(
             "F3D occurrence attributes",
         )
         .ok()?;
-    for attribute in &mut attributes {
-        let (name, after_name) =
-            lp_ascii_filtered_view(frame, at, 1..=64, u8::is_ascii_alphanumeric)?;
-        let (kind, after_kind) =
-            lp_ascii_filtered_view(frame, after_name, 1..=64, u8::is_ascii_alphanumeric)?;
-        let (value, after_value) = match kind {
-            "IntrinsicMetaTypebool" => match frame.get(after_kind)? {
-                0 => (DesignOccurrenceAttributeValue::Bool(false), after_kind + 1),
-                1 => (DesignOccurrenceAttributeValue::Bool(true), after_kind + 1),
-                _ => return None,
-            },
-            "IntrinsicMetaTypeHString" => {
-                let (text, after_text) =
-                    lp_ascii_filtered_view(frame, after_kind, 0..=frame.len(), |byte| {
-                        byte.is_ascii_graphic() || *byte == b' '
-                    })?;
-                (
-                    DesignOccurrenceAttributeValue::Text(text.to_owned()),
-                    after_text,
-                )
-            }
-            "IntrinsicMetaTypeIString" => {
-                let (text, after_text) = lp_utf16_bounded(frame, after_kind, 0..=frame.len() / 2)?;
-                (
-                    DesignOccurrenceAttributeValue::InternedText(text),
-                    after_text,
-                )
-            }
-            _ => return None,
-        };
+    for (attribute, property) in attributes.iter_mut().zip(properties.iter()) {
         *attribute = DesignOccurrenceAttribute {
-            name: name.to_owned(),
-            value,
+            name: property.key.to_owned(),
+            value: match property.value {
+                PropertyValue::Bool(value) => DesignOccurrenceAttributeValue::Bool(value),
+                PropertyValue::Text(text) => DesignOccurrenceAttributeValue::Text(
+                    std::str::from_utf8(text)
+                        .ok()
+                        .filter(|text| {
+                            text.bytes()
+                                .all(|byte| byte.is_ascii_graphic() || byte == b' ')
+                        })?
+                        .to_owned(),
+                ),
+                PropertyValue::WideText(text) => {
+                    DesignOccurrenceAttributeValue::InternedText(text.to_owned_string())
+                }
+                PropertyValue::Unsigned(_) | PropertyValue::Real(_) | PropertyValue::Reference => {
+                    return None;
+                }
+            },
         };
-        at = after_value;
     }
     let (property_names, property_map_record_index, persistent_key) = if let Some(prelude) =
         (!unmarked)
@@ -1662,6 +1616,13 @@ pub(crate) struct StreamComponents {
     pub(crate) unadmitted_paths: usize,
     /// Component-path records of the stream, whatever their form.
     pub(crate) stored_paths: usize,
+    /// Component definition record to the properties it stores, where it
+    /// stores any.
+    pub(crate) properties:
+        std::collections::BTreeMap<u64, super::component_properties::ComponentProperties>,
+    /// Component definition records that do not have the specified form up to
+    /// the end of their property groups.
+    pub(crate) unread_properties: usize,
 }
 
 impl StreamComponents {
@@ -1704,6 +1665,24 @@ impl StreamComponents {
             .filter(|(_, component)| Some(*component) == self.root_component)
             .map(|(record, _)| record)
             .collect();
+    }
+
+    /// Bind each component definition record to the properties that its
+    /// primary member stores.
+    fn bind_properties<'a>(
+        &mut self,
+        members: impl IntoIterator<Item = (u64, u32, Option<&'a [u8]>)>,
+    ) {
+        for (record, version, member) in members {
+            match member.and_then(|member| {
+                super::component_properties::component_properties(member, version)
+            }) {
+                Some(read) => {
+                    self.properties.insert(record, read);
+                }
+                None => self.unread_properties += 1,
+            }
+        }
     }
 
     /// Bind each definition frame to the naming space of its earliest
@@ -1825,6 +1804,24 @@ pub(crate) fn decode_local_components(
             definitions.push((frame.entity_id, space));
         }
         components.bind_definitions(definitions);
+        components.bind_properties(
+            frames
+                .iter()
+                .filter(|frame| {
+                    frame
+                        .design_type
+                        .type_guid
+                        .as_str()
+                        .eq_ignore_ascii_case(crate::records::body_ownership::COMPONENT_GUID)
+                })
+                .map(|frame| {
+                    (
+                        frame.entity_id,
+                        frame.design_type.version,
+                        bytes.get(frame.start..frame.member_end),
+                    )
+                }),
+        );
         let root_frames = frames.iter().filter(|frame| {
             frame.design_type.module == "Component"
                 && frame
@@ -1836,9 +1833,9 @@ pub(crate) fn decode_local_components(
         components.bind_roots(bytes, root_frames.map(|frame| (frame.start, frame.end)));
         let meta_name = meta_stream_name(&entry.name);
         let magic = crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
-        components.unadmitted_paths =
-            crate::xref::unread_component_paths(bytes, &meta, Some(magic))?;
-        components.stored_paths = crate::xref::stored_component_paths(bytes, &meta)?;
+        let index = RecordIndex::new(bytes, &meta)?;
+        components.unadmitted_paths = crate::xref::unread_component_paths(&index, Some(magic));
+        components.stored_paths = crate::xref::stored_component_paths(&index);
         out.insert(scope, components);
     }
     Ok(out)
@@ -1857,6 +1854,11 @@ fn root_instance_path_count(bytes: &[u8], start: usize, end: usize) -> Option<u3
         return None;
     }
     View::u32_le_at(frame, root_instance::PATH_COUNT)
+}
+
+/// Whether `record` is the instance record of the root component.
+pub(crate) fn is_root_instance(record: &[u8]) -> bool {
+    root_instance_path_count(record, 0, record.len()).is_some()
 }
 
 /// The component definition named by a root-instance placement record.
@@ -1931,7 +1933,7 @@ mod tests {
     mod unmarked;
 
     use super::{attributed_component_occurrence, root_instance_component};
-    use crate::test_support::indexed_header;
+    use crate::test_support::{indexed_header, lp_utf16};
     use cadmpeg_core::serde_erase::json;
 
     const COMPONENT: &str = "a989beb9-467b-4afa-9e90-a9329a2ca258";
@@ -2222,17 +2224,6 @@ mod tests {
         bytes.extend_from_slice(value.as_bytes());
     }
 
-    fn push_utf16(bytes: &mut Vec<u8>, value: &str) {
-        bytes.extend_from_slice(
-            &u32::try_from(value.encode_utf16().count())
-                .unwrap()
-                .to_le_bytes(),
-        );
-        for unit in value.encode_utf16() {
-            bytes.extend_from_slice(&unit.to_le_bytes());
-        }
-    }
-
     /// An attributed occurrence frame with a decimal occurrence key, its
     /// second occurrence (index 1), and a matrix.
     fn attributed(key: &str, index: u32, ordinal: u32) -> Vec<u8> {
@@ -2252,11 +2243,11 @@ mod tests {
         bytes.push(0);
         push_ascii(&mut bytes, "ResolutionTime");
         push_ascii(&mut bytes, "IntrinsicMetaTypeHString");
-        push_utf16(&mut bytes, "");
+        lp_utf16(&mut bytes, "");
         bytes.extend_from_slice(&[0; 2]);
         bytes.extend_from_slice(&ordinal.to_le_bytes());
-        push_utf16(&mut bytes, COMPONENT);
-        push_utf16(&mut bytes, key);
+        lp_utf16(&mut bytes, COMPONENT);
+        lp_utf16(&mut bytes, key);
         bytes.push(1);
         bytes.extend_from_slice(&139_u64.to_le_bytes());
         bytes.extend_from_slice(&[0, 1, 1, 0, 0, 0, 0]);
@@ -2541,6 +2532,7 @@ mod tests {
                 context_uuid_offset: byte_offset + 12,
                 name: Some("Feet".to_owned()),
                 name_offset: Some(byte_offset + 88),
+                body_context: None,
             }
         };
         let later = space(400, OCCURRENCE);
@@ -2561,6 +2553,56 @@ mod tests {
             super::StreamComponents::default(),
         )]);
         assert!(super::revised_definitions_loss(&unrevised).is_none());
+    }
+
+    /// A component definition record that stores `part_number`, or no property
+    /// group.
+    fn aggregate(part_number: Option<&str>) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        indexed_header(&mut bytes, *b"259", 22);
+        bytes.extend_from_slice(&[0; 9]);
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0, 1]);
+        bytes.extend_from_slice(&1.0_f32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(&u32::from(part_number.is_some()).to_le_bytes());
+        if let Some(part_number) = part_number {
+            bytes.extend_from_slice(&0_u32.to_le_bytes());
+            bytes.extend_from_slice(&1_u32.to_le_bytes());
+            for text in ["Part Number", part_number] {
+                bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
+                bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+            }
+        }
+        bytes.extend_from_slice(&301_u64.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn each_definition_record_states_its_own_properties() {
+        let (first, other, plain) = (
+            aggregate(Some("W-1")),
+            aggregate(Some("W-2")),
+            aggregate(None),
+        );
+        let mut components = super::StreamComponents::default();
+        components.bind_properties([
+            (22, 23, Some(first.as_slice())),
+            (23, 23, Some(other.as_slice())),
+            (24, 23, Some(plain.as_slice())),
+            (25, 23, Some(&first[..40])),
+            (26, 23, None),
+        ]);
+        let part_numbers = components
+            .properties
+            .iter()
+            .map(|(record, properties)| (*record, properties.part_number.as_deref()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            part_numbers,
+            [(22, Some("W-1")), (23, Some("W-2")), (24, None)]
+        );
+        assert_eq!(components.unread_properties, 2);
     }
 
     fn typed_reference(bytes: &mut Vec<u8>, target: u64, kind: &str) {
@@ -2584,8 +2626,8 @@ mod tests {
         typed_reference(&mut bytes, 10, kind);
         bytes.extend_from_slice(&[0; 5]);
         bytes.extend_from_slice(&1_u32.to_le_bytes());
-        push_utf16(&mut bytes, COMPONENT);
-        push_utf16(&mut bytes, OCCURRENCE);
+        lp_utf16(&mut bytes, COMPONENT);
+        lp_utf16(&mut bytes, OCCURRENCE);
         if separated {
             bytes.push(0);
         }
@@ -2599,7 +2641,7 @@ mod tests {
             }
         }
         bytes.extend_from_slice(&[0; 4]);
-        push_utf16(&mut bytes, role);
+        lp_utf16(&mut bytes, role);
         bytes.push(0);
         typed_reference(&mut bytes, 277, super::OWNER_TYPE_GUID);
         indexed_header(&mut bytes, *b"333", 21);
@@ -2820,8 +2862,8 @@ mod tests {
         bytes.extend_from_slice(&0_u32.to_le_bytes());
         bytes.push(0);
         bytes.extend_from_slice(&2_u32.to_le_bytes());
-        push_utf16(&mut bytes, COMPONENT);
-        push_utf16(&mut bytes, OCCURRENCE);
+        lp_utf16(&mut bytes, COMPONENT);
+        lp_utf16(&mut bytes, OCCURRENCE);
         typed_reference(
             &mut bytes,
             10,
@@ -3026,6 +3068,9 @@ mod tests {
         use crate::metastream::{MetaStream, RecordIndexEntry};
         use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
         use crate::records::identity::ReferenceRun;
+        let occurrence_frames = |bytes: &[u8], meta: &MetaStream| {
+            super::occurrence_frames(&crate::metastream::RecordIndex::new(bytes, meta).unwrap())
+        };
         let mut bytes = typed_fixed(false, false);
         bytes[4..7].copy_from_slice(b"256");
         let occurrence =
@@ -3054,21 +3099,21 @@ mod tests {
                 bulk_offset: 348,
             }],
         };
-        let frames = super::occurrence_frames(&bytes, &meta).unwrap();
+        let frames = occurrence_frames(&bytes, &meta);
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].member_end, 348);
         meta.types[0].module = "Geometry".to_owned();
-        assert!(super::occurrence_frames(&bytes, &meta).unwrap().is_empty());
+        assert!(occurrence_frames(&bytes, &meta).is_empty());
         meta.types[0].module = "Component".to_owned();
         meta.types[0].entities = ReferenceRun::unlocated(vec![21]);
-        assert!(super::occurrence_frames(&bytes, &meta).unwrap().is_empty());
+        assert!(occurrence_frames(&bytes, &meta).is_empty());
         meta.types[0].entities = ReferenceRun::unlocated(vec![20]);
         meta.records[0].bulk_offset = 17;
-        assert!(super::occurrence_frames(&bytes, &meta).is_err());
+        assert!(occurrence_frames(&bytes, &meta).is_empty());
         bytes[352..355].copy_from_slice(b"256");
         meta.records[0].bulk_offset = 348;
         meta.secondary_records.clear();
-        let frames = super::occurrence_frames(&bytes, &meta).unwrap();
+        let frames = occurrence_frames(&bytes, &meta);
         assert_eq!(frames[0].start, 348);
         let primary = frames
             .iter()

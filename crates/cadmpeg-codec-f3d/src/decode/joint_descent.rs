@@ -326,7 +326,7 @@ pub(crate) fn rebind_joints(
     let mut refused = std::collections::BTreeSet::new();
     for joint in model.joints.iter_mut() {
         let joint_id = joint.id.clone();
-        if complete_scopes.contains(&joint.scope) {
+        if complete_scopes.contains(&joint.scope) && !joint.has_native_connector() {
             if !retain_complete_joint(joint, complete_children, &instances, mode, losses) {
                 refused.insert(joint_id.clone());
             }
@@ -392,7 +392,7 @@ pub(crate) fn omit_unbound_motion_links(
     joints.retain(|joint| {
         if matches!(
             &joint.form,
-            JointForm::Gears { joints, .. }
+            JointForm::Gears { joints, .. } | JointForm::RackPinion { joints, .. }
                 if joints.iter().any(|target| omitted.contains(target))
         ) {
             omitted.insert(joint.id.clone());
@@ -466,6 +466,46 @@ fn has_qualified_external_operands(
         && external
 }
 
+/// Move each occurrence operand to the occurrence that `descend` selects from
+/// its keyed subelements. `descend` also returns the count of the keys that it
+/// consumed; the remaining keys become the nested occurrence path.
+fn descend_occurrence_operands(
+    joint: &mut ScopeJoint,
+    instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
+    descend: impl Fn(
+        &cadmpeg_ir::ids::OccurrenceId,
+        &[String],
+    ) -> Option<(cadmpeg_ir::ids::OccurrenceId, usize)>,
+) -> bool {
+    for connector in &mut joint.connectors {
+        let operand = &mut connector.operand;
+        let OperandContainer::Occurrence {
+            occurrence,
+            occurrence_path,
+        } = &operand.container
+        else {
+            if !matches!(operand.container, OperandContainer::Root)
+                || !operand.subelements.is_empty()
+            {
+                return false;
+            }
+            continue;
+        };
+        if !instances.contains(occurrence) || !occurrence_path.is_empty() {
+            return false;
+        }
+        let Some((selected, consumed)) = descend(occurrence, &operand.subelements) else {
+            return false;
+        };
+        operand.container = OperandContainer::Occurrence {
+            occurrence: selected,
+            occurrence_path: operand.subelements.split_off(consumed),
+        };
+        operand.subelements.clear();
+    }
+    true
+}
+
 /// Descend each occurrence operand through keyed children to an occurrence
 /// that has none, and keep its remaining keys as the nested occurrence path
 /// inside that occurrence's document.
@@ -474,45 +514,24 @@ fn nest_residual_descent(
     children: &JointChildren<'_>,
     instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
 ) -> bool {
-    for connector in &mut joint.connectors {
-        let operand = &mut connector.operand;
-        let OperandContainer::Occurrence {
-            occurrence,
-            occurrence_path,
-        } = &operand.container
-        else {
-            if !matches!(operand.container, OperandContainer::Root)
-                || !operand.subelements.is_empty()
-            {
-                return false;
-            }
-            continue;
-        };
-        if !instances.contains(occurrence) || !occurrence_path.is_empty() {
-            return false;
-        }
+    descend_occurrence_operands(joint, instances, |occurrence, keys| {
         let mut selected = occurrence;
         let mut consumed = 0;
-        for key in &operand.subelements {
+        for key in keys {
             match children.get(&(selected.clone(), key.to_ascii_lowercase())) {
                 Some(Some(child)) => {
                     selected = child;
                     consumed += 1;
                 }
-                Some(None) => return false,
+                Some(None) => return None,
                 None => break,
             }
         }
         if children.keys().any(|(parent, _)| parent == selected) {
-            return false;
+            return None;
         }
-        operand.container = OperandContainer::Occurrence {
-            occurrence: selected.clone(),
-            occurrence_path: operand.subelements.split_off(consumed),
-        };
-        operand.subelements.clear();
-    }
-    true
+        Some((selected.clone(), consumed))
+    })
 }
 
 fn complete_joint_descent(
@@ -520,36 +539,13 @@ fn complete_joint_descent(
     children: &JointChildren<'_>,
     instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
 ) -> bool {
-    for connector in &mut joint.connectors {
-        let operand = &mut connector.operand;
-        let OperandContainer::Occurrence {
-            occurrence,
-            occurrence_path,
-        } = &operand.container
-        else {
-            if !matches!(operand.container, OperandContainer::Root)
-                || !operand.subelements.is_empty()
-            {
-                return false;
-            }
-            continue;
-        };
-        if !instances.contains(occurrence) || !occurrence_path.is_empty() {
-            return false;
-        }
-        let mut selected = occurrence;
-        for key in &operand.subelements {
-            let Some(Some(child)) = children.get(&(selected.clone(), key.to_ascii_lowercase()))
-            else {
-                return false;
-            };
-            selected = child;
-        }
-        operand.container = OperandContainer::Occurrence {
-            occurrence: selected.clone(),
-            occurrence_path: Vec::new(),
-        };
-        operand.subelements.clear();
-    }
-    true
+    descend_occurrence_operands(joint, instances, |occurrence, keys| {
+        let selected = keys.iter().try_fold(occurrence, |selected, key| {
+            children
+                .get(&(selected.clone(), key.to_ascii_lowercase()))
+                .copied()
+                .flatten()
+        })?;
+        Some((selected.clone(), keys.len()))
+    })
 }

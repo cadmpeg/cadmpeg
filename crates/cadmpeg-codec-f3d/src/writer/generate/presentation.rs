@@ -18,6 +18,12 @@ use crate::records::presentation::{
 
 use super::attributes::{source_less_body_key, AttributeIndex};
 
+/// Base type of every sketch-curve class (`f3d.md` §3.1).
+const SKETCH_CURVE_BASE_TYPE_GUID: &str = "9FF71F46-205F-484B-A2B5-A245D0D8FE33";
+const SKETCH_CURVE_BASE_PARENT_TYPE_GUID: &str = "8E9D588C-28EF-43C4-B9A6-AA5430A68D4B";
+const SKETCH_CURVE_BASE_TYPE_VERSION: u32 = 9;
+const DESIGN_MODULE_GEOMETRY: &str = "Geometry";
+
 /// A type GUID as a type-table row stores it: hexadecimal digits and
 /// hyphens, 36 to 38 characters (f3d.md §3.1 type tables store the base GUID
 /// `A7AEA631-985B-4DD1-8CE2-DE2C-14B54081` in 37).
@@ -66,6 +72,24 @@ pub(in crate::writer::generate) struct GeneratedDesignType {
     pub(super) version: u32,
     pub(super) module: String,
     pub(super) entity_ids: Vec<u64>,
+}
+
+impl GeneratedDesignType {
+    /// The row with only the records that `written` holds.
+    pub(super) fn listing(&self, written: &BTreeSet<u64>) -> Self {
+        Self {
+            type_guid: self.type_guid.clone(),
+            base_type_guid: self.base_type_guid.clone(),
+            version: self.version,
+            module: self.module.clone(),
+            entity_ids: self
+                .entity_ids
+                .iter()
+                .copied()
+                .filter(|id| written.contains(id))
+                .collect(),
+        }
+    }
 }
 
 impl TryFrom<&SegmentType> for GeneratedDesignType {
@@ -314,6 +338,34 @@ impl GeneratedDesignRegistry {
             })
             .transpose()?;
 
+        if native.sketch_curve_identities.iter().any(|curve| {
+            curve.construction.is_some()
+                && matches!(
+                    curve.geometry,
+                    Some(
+                        crate::records::sketch_geometry::SketchCurveGeometry::Line { .. }
+                            | crate::records::sketch_geometry::SketchCurveGeometry::Arc { .. }
+                    )
+                )
+        }) && !types.iter().any(|row| {
+            row.module == DESIGN_MODULE_GEOMETRY
+                && row
+                    .type_guid
+                    .as_str()
+                    .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE_GUID)
+        }) {
+            register_generated_type(
+                &mut types,
+                TypeRow {
+                    guid: SKETCH_CURVE_BASE_TYPE_GUID,
+                    base: Some(SKETCH_CURVE_BASE_PARENT_TYPE_GUID),
+                    version: SKETCH_CURVE_BASE_TYPE_VERSION,
+                    module: DESIGN_MODULE_GEOMETRY,
+                },
+                Vec::new(),
+            )?;
+        }
+
         Ok(Self {
             types,
             body_map,
@@ -340,6 +392,19 @@ impl GeneratedDesignRegistry {
             used_record_indices,
             next_record_index,
         }
+    }
+
+    /// The version of the segment's sketch-curve base type, when registered uniquely.
+    pub(super) fn sketch_curve_base_version(&self) -> Option<u32> {
+        let mut rows = self.types.iter().filter(|row| {
+            row.module == DESIGN_MODULE_GEOMETRY
+                && row
+                    .type_guid
+                    .as_str()
+                    .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE_GUID)
+        });
+        let version = rows.next()?.version;
+        rows.next().is_none().then_some(version)
     }
 
     /// A record index no record of the stream uses. Index `0` is never
@@ -559,26 +624,26 @@ mod tests {
         assert!(super::GeneratedDesignType::try_from(&source).is_err());
     }
 
-    fn body_map_type(entity_ids: Vec<u64>) -> crate::records::entity_header::SegmentType {
+    fn generated_type(
+        type_guid: &str,
+        base_type_guid: &str,
+        version: u32,
+        module: &str,
+        entity_ids: Vec<u64>,
+    ) -> crate::records::entity_header::SegmentType {
         crate::records::entity_header::SegmentType::try_new(
             "f3d:generated/MetaStream.dat:design-type#0".into(),
             crate::records::entity_header::SegmentTypeData {
                 byte_offset: 0,
-                type_guid: crate::design::body::BODY_MAP_CARRIER_TYPE_GUID
-                    .to_owned()
-                    .try_into()
-                    .expect("type GUID"),
+                type_guid: type_guid.to_owned().try_into().expect("type GUID"),
                 type_guid_offset: 0,
                 base_type_guid: crate::records::entity_header::BaseTypeGuid::Guid {
-                    value: crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID
-                        .to_owned()
-                        .try_into()
-                        .expect("base GUID"),
+                    value: base_type_guid.to_owned().try_into().expect("base GUID"),
                     offset: 0,
                 },
-                version: crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION,
+                version,
                 version_offset: 0,
-                module: crate::records::entity_header::DESIGN_MODULE_BODY.into(),
+                module: module.into(),
                 entities: crate::records::identity::ReferenceRun::located(
                     entity_ids
                         .into_iter()
@@ -590,35 +655,24 @@ mod tests {
         .unwrap()
     }
 
-    fn browser_node_type(entity_ids: Vec<u64>) -> crate::records::entity_header::SegmentType {
-        crate::records::entity_header::SegmentType::try_new(
-            "f3d:generated/MetaStream.dat:design-type#0".into(),
-            crate::records::entity_header::SegmentTypeData {
-                byte_offset: 0,
-                type_guid: crate::records::presentation::BROWSER_NODE_TYPE_GUID
-                    .to_owned()
-                    .try_into()
-                    .expect("type GUID"),
-                type_guid_offset: 0,
-                base_type_guid: crate::records::entity_header::BaseTypeGuid::Guid {
-                    value: crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID
-                        .to_owned()
-                        .try_into()
-                        .expect("base GUID"),
-                    offset: 0,
-                },
-                version: crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
-                version_offset: 0,
-                module: crate::records::entity_header::DESIGN_MODULE_FUSION.into(),
-                entities: crate::records::identity::ReferenceRun::located(
-                    entity_ids
-                        .into_iter()
-                        .map(|value| crate::records::identity::Located { value, offset: 0 })
-                        .collect(),
-                ),
-            },
+    fn body_map_type(entity_ids: Vec<u64>) -> crate::records::entity_header::SegmentType {
+        generated_type(
+            crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
+            crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID,
+            crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION,
+            crate::records::entity_header::DESIGN_MODULE_BODY,
+            entity_ids,
         )
-        .unwrap()
+    }
+
+    fn browser_node_type(entity_ids: Vec<u64>) -> crate::records::entity_header::SegmentType {
+        generated_type(
+            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+            crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+            crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
+            crate::records::entity_header::DESIGN_MODULE_FUSION,
+            entity_ids,
+        )
     }
 
     fn node_guids_for_order(reverse: bool) -> std::collections::BTreeMap<u64, String> {
@@ -674,6 +728,7 @@ mod tests {
                         entity_suffix: 101,
                         browser_node_entity: 102,
                         visible: false,
+                        display: None,
                     },
                 )
                 .unwrap(),
@@ -688,6 +743,7 @@ mod tests {
                         entity_suffix: 202,
                         browser_node_entity: 203,
                         visible: true,
+                        display: None,
                     },
                 )
                 .unwrap(),
@@ -723,19 +779,19 @@ mod tests {
         assert_eq!(node_guids_for_order(false), node_guids_for_order(true));
     }
 
-    #[test]
-    fn generated_presentation_records_do_not_alias_their_body_entity() {
+    /// The registry generated for a unit cube with a visible body, beside
+    /// `native`.
+    fn visible_cube_registry(native: &crate::native::F3dNative) -> GeneratedDesignRegistry {
         let mut target = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
         target.geometry.bodies[0].visible = Some(true);
-        let native = crate::native::F3dNative::default();
-        let attributes = super::AttributeIndex::new(&target, &native);
-        let registry = GeneratedDesignRegistry::new(
-            &target,
-            &native,
-            &attributes,
-            super::BodySelection::Stated,
-        )
-        .expect("generated Design registry");
+        let attributes = super::AttributeIndex::new(&target, native);
+        GeneratedDesignRegistry::new(&target, native, &attributes, super::BodySelection::Stated)
+            .expect("generated Design registry")
+    }
+
+    #[test]
+    fn generated_presentation_records_do_not_alias_their_body_entity() {
+        let registry = visible_cube_registry(&crate::native::F3dNative::default());
         let Some(super::GeneratedBrowserNodes { nodes, .. }) = &registry.browser_nodes else {
             panic!("generated browser nodes")
         };
@@ -753,20 +809,10 @@ mod tests {
 
     #[test]
     fn generated_body_map_replaces_stale_type_membership() {
-        let mut target = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-        target.geometry.bodies[0].visible = Some(true);
-        let native = crate::native::F3dNative {
+        let registry = visible_cube_registry(&crate::native::F3dNative {
             design_types: vec![body_map_type(vec![17])],
             ..Default::default()
-        };
-        let attributes = super::AttributeIndex::new(&target, &native);
-        let registry = GeneratedDesignRegistry::new(
-            &target,
-            &native,
-            &attributes,
-            super::BodySelection::Stated,
-        )
-        .expect("generated Design registry");
+        });
         let Some(body_map) = &registry.body_map else {
             panic!("generated body map")
         };
@@ -787,20 +833,10 @@ mod tests {
 
     #[test]
     fn generated_browser_nodes_replace_stale_type_membership() {
-        let mut target = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-        target.geometry.bodies[0].visible = Some(true);
-        let native = crate::native::F3dNative {
+        let registry = visible_cube_registry(&crate::native::F3dNative {
             design_types: vec![browser_node_type(vec![17])],
             ..Default::default()
-        };
-        let attributes = super::AttributeIndex::new(&target, &native);
-        let registry = GeneratedDesignRegistry::new(
-            &target,
-            &native,
-            &attributes,
-            super::BodySelection::Stated,
-        )
-        .expect("generated Design registry");
+        });
         let Some(super::GeneratedBrowserNodes { nodes, .. }) = &registry.browser_nodes else {
             panic!("generated browser nodes")
         };

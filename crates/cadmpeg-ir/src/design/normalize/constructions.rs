@@ -13,17 +13,16 @@
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
-use crate::design::construction::AnyConstruction;
 use crate::design::construction::{
-    Construction, ConstructionInput, ConstructionKind, FrameAxis, InputReference, InputRole,
-    PostStep, Relation, ScalarDimension, Subject,
+    AnyConstruction, Construction, ConstructionInput, ConstructionKind, FrameAxis, InputReference,
+    InputRole, Kind, PostStep, Relation, ScalarDimension, Subject,
 };
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::Evaluation;
 use crate::design::feature::{Feature, FeatureOperation};
 use crate::design::ops::datum::DatumElement;
 use crate::design::ops::sketch::{
-    BoundedCurve, EntityDefinition, Planar, PlanarCurve, SketchEntity, Spatial, SpatialCurve,
+    BoundedCurve, Planar, PlanarCurve, SketchEntity, Spatial, SpatialCurve,
 };
 use crate::design::refs::EntityRef;
 use crate::design::selection::{DatumPart, PickTarget, Picked, Picks, PrincipalEntity};
@@ -31,17 +30,6 @@ use crate::document::Topology;
 use crate::geometry::{CurveGeometry, InlineCurve, SolvedCurveGeometry};
 use crate::process::state::ProcessState;
 use crate::topology::EdgeCarrier;
-
-/// The kind of element a construction builds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
-    Point,
-    Direction,
-    Axis,
-    Plane,
-    Frame,
-    Curve,
-}
 
 /// Construction lookup facts queried during the normalizing walk.
 pub(super) trait ConstructionFacts {
@@ -136,13 +124,19 @@ impl<'a> Facts<'a> {
         let planar = sketch_entities
             .iter()
             .filter(|entity| {
-                stated_curve(&entity.definition).is_some_and(planar_straight_or_circular)
+                entity
+                    .definition
+                    .solved_curve()
+                    .is_some_and(planar_straight_or_circular)
             })
             .map(|entity| entity.id.as_str().to_owned());
         let spatial = spatial_sketch_entities
             .iter()
             .filter(|entity| {
-                stated_curve(&entity.definition).is_some_and(spatial_straight_or_circular)
+                entity
+                    .definition
+                    .solved_curve()
+                    .is_some_and(spatial_straight_or_circular)
             })
             .map(|entity| entity.id.as_str().to_owned());
         Self {
@@ -247,17 +241,6 @@ const fn inline_straight_or_circular(curve: &InlineCurve) -> bool {
     matches!(curve, InlineCurve::Line(_) | InlineCurve::Circle(_))
 }
 
-/// The curve an entity's definition states: a free curve, or a defining
-/// form's solved curve.
-fn stated_curve<S: crate::design::ops::sketch::SketchSpace>(
-    definition: &EntityDefinition<S>,
-) -> Option<&S::Curve> {
-    match definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }
-}
-
 const fn planar_straight_or_circular(curve: &PlanarCurve) -> bool {
     matches!(
         curve,
@@ -278,13 +261,12 @@ const fn spatial_straight_or_circular(curve: &SpatialCurve) -> bool {
 /// Puts one construction's inputs and steps into their one spelling.
 pub(super) fn normalize<K: ConstructionKind>(
     construction: &mut Construction<K>,
-    kind: Kind,
     facts: &dyn ConstructionFacts,
 ) {
     for input in &mut construction.inputs {
         arc_length_ratio(input, facts);
     }
-    if matches!(kind, Kind::Plane | Kind::Frame) {
+    if matches!(K::KIND, Kind::Plane | Kind::Frame) {
         leading_offset(construction, facts);
     }
 }

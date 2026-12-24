@@ -6,18 +6,21 @@
 use crate::report::check::Ruled;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::graph::keyed_cycles;
+
 use super::body::{self, RunKind};
 use super::{error, Site};
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureOperation};
-use crate::design::ops::sketch::TextAlign;
+use crate::design::ids::SketchId;
 use crate::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DerivationMode, DistanceAxis,
     EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
     SketchConstraint, SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout,
     SketchPlane, SketchRelation, SketchSpace, Spatial, SpatialCurve, TextLayout, TextVerticalBox,
 };
-use crate::design::selection::{BoundaryUse, PickTarget, PrincipalEntity};
+use crate::design::ops::sketch::{SketchPolygon, SketchSlot, TextAlign};
+use crate::design::selection::{BoundaryUse, PickTarget, PrincipalEntity, SketchRegion};
 use crate::geometry::InlineCurve;
 use crate::math::Vector3;
 use crate::report::check::Finding;
@@ -220,7 +223,7 @@ impl<'a, S: Space> Entities<'a, S> {
 
     /// The shape of an entity's curve: its free curve or its solved one.
     fn shape(&self, id: &str) -> Option<Shape> {
-        curve(self.by_id.get(id)?).map(S::shape)
+        self.by_id.get(id)?.definition.solved_curve().map(S::shape)
     }
 
     fn form(&self, id: &str) -> Option<&'a EntityForm<S>> {
@@ -274,15 +277,10 @@ fn role_key(role: &DefiningRole) -> String {
     format!("{role:?}")
 }
 
-fn curve<S: SketchSpace>(entity: &SketchEntity<S>) -> Option<&S::Curve> {
-    match &entity.definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }
-}
-
 fn shape_in<'a, S: Space + 'a>(index: &DesignRecords<'a>, id: &str) -> Option<Shape> {
-    S::entity_by_id(index, id).and_then(curve).map(S::shape)
+    S::entity_by_id(index, id)
+        .and_then(|entity| entity.definition.solved_curve())
+        .map(S::shape)
 }
 
 /// The stated shape of the sketch entity a pick targets. `None` where the
@@ -358,15 +356,7 @@ impl<'a> Sketches<'a> {
     }
 }
 
-pub(super) fn check_sketches(
-    index: &DesignRecords<'_>,
-    sketch_regions: &[(
-        &crate::design::ids::SketchId,
-        &crate::design::selection::SketchRegion,
-    )],
-    loop_regions: &[(&crate::design::ids::SketchId, u32, &[u32])],
-    findings: &mut Vec<Finding>,
-) {
+pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let sketches = Sketches::new(index);
     check_ownership(index, findings);
     for sketch in &index.ir.design.sketches {
@@ -395,8 +385,6 @@ pub(super) fn check_sketches(
     for sketch in &index.ir.design.sketches {
         check_loops(index, sketch, findings);
     }
-    check_regions(index, sketch_regions, findings);
-    check_loop_regions(index, loop_regions, findings);
 }
 
 /// Each sketch's owner exists and owns it by its operation, its overrides,
@@ -846,7 +834,7 @@ fn check_role<S: Space>(
         );
         return;
     }
-    let holder_shape = curve(holder).map(S::shape);
+    let holder_shape = holder.definition.solved_curve().map(S::shape);
     let derived_unsolved = matches!(
         &holder.definition,
         EntityDefinition::Defined { form, solved: None } if matches!(**form, EntityForm::Derived(_))
@@ -1147,7 +1135,53 @@ fn check_constraint<S: Space>(
             crate::rule!("design.dimension-constraint-binds-parameter-states-name", "a dimension constraint that binds a parameter states a name; the parameter's name is its name"),
         );
     }
-    check_bound_scope(index, sketches, id, sketch, &constraint.relation, findings);
+    if may_bind(&constraint.relation) {
+        check_bound_scope(index, sketches, id, sketch, &constraint.relation, findings);
+    }
+}
+
+/// Whether a relation has a place that can bind a parameter: a dimension of
+/// its own, or one of a model selection it names.
+fn may_bind<S: Space>(relation: &SketchRelation<S>) -> bool {
+    let model = |operand: &Operand<S>| matches!(operand, Operand::Model(_));
+    match relation {
+        SketchRelation::Coincident { a, b }
+        | SketchRelation::Concentric { a, b }
+        | SketchRelation::Collinear { a, b }
+        | SketchRelation::Parallel { a, b }
+        | SketchRelation::Perpendicular { a, b }
+        | SketchRelation::Tangent { a, b, contact: _ }
+        | SketchRelation::Curvature { a, b, contact: _ } => model(a) || model(b),
+        SketchRelation::Horizontal { a, b } | SketchRelation::Vertical { a, b } => {
+            model(a) || b.as_ref().is_some_and(model)
+        }
+        SketchRelation::Midpoint { point: _, of } | SketchRelation::Fixed { of } => model(of),
+        SketchRelation::Symmetric { a, b, about } => model(a) || model(b) || model(about),
+        SketchRelation::Equal { members } => members.iter().any(model),
+        SketchRelation::EqualDistance { first, second } => first.iter().chain(second).any(model),
+        SketchRelation::Pierce { point: _, curve } => model(curve),
+        SketchRelation::Polygon(SketchPolygon {
+            center: _,
+            edges: _,
+            circle: _,
+            inscribed: _,
+        })
+        | SketchRelation::Slot(SketchSlot {
+            kind: _,
+            centers: _,
+            edges: _,
+        })
+        | SketchRelation::FixedLength { of: _ }
+        | SketchRelation::FixedAngle { of: _ } => false,
+        SketchRelation::Distance { .. }
+        | SketchRelation::Angle { .. }
+        | SketchRelation::Radial { .. }
+        | SketchRelation::Length { .. }
+        | SketchRelation::Offset(_)
+        | SketchRelation::Pattern(_)
+        | SketchRelation::Weight { .. }
+        | SketchRelation::Native { .. } => true,
+    }
 }
 
 /// A sketch dimension binds only design parameters of the sketch owner's
@@ -1729,78 +1763,122 @@ fn check_block_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
             }
         }
     }
-    for &start in places.keys() {
-        let mut seen = BTreeSet::new();
-        let mut pending: Vec<&str> = places[start].iter().copied().collect();
-        while let Some(sketch) = pending.pop() {
-            if sketch == start {
-                error(
-                    findings,
-                    start,
-                    crate::rule!(
-                        "design.block-instancing-places-sketch-inside-itself",
-                        "block instancing places the sketch inside itself"
-                    ),
-                );
-                break;
-            }
-            if seen.insert(sketch) {
-                pending.extend(places.get(sketch).into_iter().flatten().copied());
-            }
+    for sketch in keyed_cycles(places).members() {
+        error(
+            findings,
+            sketch,
+            crate::rule!(
+                "design.block-instancing-places-sketch-inside-itself",
+                "block instancing places the sketch inside itself"
+            ),
+        );
+    }
+}
+
+/// A pick of a region of a sketch: a `SketchRegion` has nonempty boundaries
+/// of non-construction curves of its sketch, and fragments below their
+/// counts; each index of a `SketchLoopRegion` names a loop of the sketch's
+/// loop inventory, and no index occurs twice.
+pub(in crate::validate::design) fn check_region_pick(
+    index: &DesignRecords<'_>,
+    target: &PickTarget,
+    findings: &mut Vec<Finding>,
+) {
+    match target {
+        PickTarget::SketchRegion { sketch, region } => {
+            check_region(index, sketch, region, findings);
+        }
+        PickTarget::SketchLoopRegion {
+            sketch,
+            outer,
+            holes,
+        } => check_loop_region(index, sketch, *outer, holes, findings),
+        _ => {}
+    }
+}
+
+fn check_region(
+    index: &DesignRecords<'_>,
+    sketch: &SketchId,
+    region: &SketchRegion,
+    findings: &mut Vec<Finding>,
+) {
+    let at = sketch.as_str();
+    if region.outer.is_empty() {
+        error(
+            findings,
+            at,
+            crate::rule!(
+                "design.sketchregion-outer-boundary-empty",
+                "a SketchRegion's outer boundary is empty"
+            ),
+        );
+    }
+    if region.holes.iter().any(Vec::is_empty) {
+        error(
+            findings,
+            at,
+            crate::rule!(
+                "design.sketchregion-hole-boundary-empty",
+                "a SketchRegion's hole boundary is empty"
+            ),
+        );
+    }
+    for boundary in region.outer.iter().chain(region.holes.iter().flatten()) {
+        if !names_region_curve(index, sketch, boundary) {
+            error(
+                findings,
+                at,
+                crate::rule!("design.sketchregion-boundary-use-names-no-non", "a SketchRegion boundary use names {}, which is no non-construction curve of the sketch", boundary.entity.as_str()),
+            );
+        }
+        if !fragment_below_count(boundary) {
+            error(
+                findings,
+                at,
+                crate::rule!(
+                    "design.sketchregion-boundary-fragment-index-not-below",
+                    "a SketchRegion boundary fragment's index is not below its count"
+                ),
+            );
         }
     }
 }
 
-/// Every `SketchRegion` pick: nonempty boundaries of non-construction curves
-/// of its sketch, and fragments below their counts.
-pub(super) fn check_regions(
+fn check_loop_region(
     index: &DesignRecords<'_>,
-    sketch_regions: &[(
-        &crate::design::ids::SketchId,
-        &crate::design::selection::SketchRegion,
-    )],
+    sketch: &SketchId,
+    outer: u32,
+    holes: &[u32],
     findings: &mut Vec<Finding>,
 ) {
-    for &(sketch, region) in sketch_regions {
-        let at = sketch.as_str();
-        if region.outer.is_empty() {
+    let Some(record) = index.sketches.get(sketch.as_str()) else {
+        return;
+    };
+    let at = sketch.as_str();
+    let mut named = BTreeSet::new();
+    for &loop_index in std::iter::once(&outer).chain(holes) {
+        if usize::try_from(loop_index).map_or(true, |i| i >= record.loops.len()) {
             error(
                 findings,
                 at,
                 crate::rule!(
-                    "design.sketchregion-outer-boundary-empty",
-                    "a SketchRegion's outer boundary is empty"
+                    "design.sketchloopregion-names-no-loop",
+                    "a SketchLoopRegion names loop {}, which the sketch's loop inventory does not hold",
+                    loop_index
                 ),
             );
         }
-        if region.holes.iter().any(Vec::is_empty) {
+        if !named.insert(loop_index) {
             error(
                 findings,
                 at,
                 crate::rule!(
-                    "design.sketchregion-hole-boundary-empty",
-                    "a SketchRegion's hole boundary is empty"
+                    "design.sketchloopregion-names-loop-twice",
+                    "a SketchLoopRegion names loop {} twice",
+                    loop_index
                 ),
             );
-        }
-        for boundary in region.outer.iter().chain(region.holes.iter().flatten()) {
-            if !names_region_curve(index, sketch, boundary) {
-                error(
-                    findings,
-                    at,
-                    crate::rule!("design.sketchregion-boundary-use-names-no-non", "a SketchRegion boundary use names {}, which is no non-construction curve of the sketch", boundary.entity.as_str()),
-                );
-            }
-            if !fragment_below_count(boundary) {
-                error(
-                    findings,
-                    at,
-                    crate::rule!(
-                        "design.sketchregion-boundary-fragment-index-not-below",
-                        "a SketchRegion boundary fragment's index is not below its count"
-                    ),
-                );
-            }
         }
     }
 }
@@ -1848,50 +1926,10 @@ fn check_loops(index: &DesignRecords<'_>, sketch: &Sketch, findings: &mut Vec<Fi
     }
 }
 
-/// Every `SketchLoopRegion` pick of an existing sketch: each index names a
-/// loop of the sketch's loop inventory, and no loop is named twice.
-fn check_loop_regions(
-    index: &DesignRecords<'_>,
-    loop_regions: &[(&crate::design::ids::SketchId, u32, &[u32])],
-    findings: &mut Vec<Finding>,
-) {
-    for &(sketch, outer, holes) in loop_regions {
-        let Some(record) = index.sketches.get(sketch.as_str()) else {
-            continue;
-        };
-        let at = sketch.as_str();
-        let mut named = BTreeSet::new();
-        for &loop_index in std::iter::once(&outer).chain(holes) {
-            if usize::try_from(loop_index).map_or(true, |i| i >= record.loops.len()) {
-                error(
-                    findings,
-                    at,
-                    crate::rule!(
-                        "design.sketchloopregion-names-no-loop",
-                        "a SketchLoopRegion names loop {}, which the sketch's loop inventory does not hold",
-                        loop_index
-                    ),
-                );
-            }
-            if !named.insert(loop_index) {
-                error(
-                    findings,
-                    at,
-                    crate::rule!(
-                        "design.sketchloopregion-names-loop-twice",
-                        "a SketchLoopRegion names loop {} twice",
-                        loop_index
-                    ),
-                );
-            }
-        }
-    }
-}
-
 /// Whether a boundary use names a non-construction curve of `sketch`.
 fn names_region_curve(
     index: &DesignRecords<'_>,
-    sketch: &crate::design::ids::SketchId,
+    sketch: &SketchId,
     boundary: &BoundaryUse,
 ) -> bool {
     index
@@ -1900,7 +1938,10 @@ fn names_region_curve(
         .is_some_and(|entity| {
             &entity.sketch == sketch
                 && entity.construction != Some(true)
-                && curve(entity).is_none_or(|c| Planar::shape(c) != Shape::Point)
+                && entity
+                    .definition
+                    .solved_curve()
+                    .is_none_or(|c| Planar::shape(c) != Shape::Point)
         })
 }
 

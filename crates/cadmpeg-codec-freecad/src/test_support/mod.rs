@@ -6,12 +6,67 @@ use cadmpeg_core::serde_erase::json;
 pub(crate) mod brep_text;
 pub(crate) mod test_archive;
 
+/// The `.FCStd` fixtures of the `FreeCAD` corpus, in path order.
+pub(crate) fn corpus_fixtures() -> Vec<std::path::PathBuf> {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/freecad_fcstd/fixtures");
+    let mut paths: Vec<_> = std::fs::read_dir(&fixtures)
+        .expect("FreeCAD corpus fixtures")
+        .map(|entry| entry.expect("fixture entry").path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "FCStd")
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
 /// Whether `feature` is the design feature of the object named `name`.
 pub(crate) fn of_object(feature: &cadmpeg_ir::design::feature::Feature, name: &str) -> bool {
     feature
         .native_ref
         .as_ref()
         .is_some_and(|object| object.as_str() == crate::native::native_id("object", name))
+}
+
+/// The records of the native `FreeCAD` arena `arena`.
+#[track_caller]
+pub(crate) fn native_arena<T: serde::de::DeserializeOwned>(
+    ir: &cadmpeg_ir::CadIr,
+    arena: &str,
+) -> Vec<T> {
+    ir.native
+        .namespace_any("fcstd")
+        .expect("namespace")
+        .arena_as::<T>(arena)
+        .expect("typed arena")
+}
+
+/// An `App::PropertyLinkList` property `name` that links `objects` in order.
+pub(crate) fn link_list_property(name: &str, objects: &[&str]) -> String {
+    let links = objects
+        .iter()
+        .map(|object| format!(r#"<Link value="{object}"/>"#))
+        .collect::<Vec<_>>()
+        .concat();
+    format!(
+        r#"<Property name="{name}" type="App::PropertyLinkList"><LinkList count="{}">{links}</LinkList></Property>"#,
+        objects.len()
+    )
+}
+
+/// The design feature of the object named `name`.
+#[track_caller]
+pub(crate) fn feature_of<'ir>(
+    ir: &'ir cadmpeg_ir::CadIr,
+    name: &str,
+) -> &'ir cadmpeg_ir::design::feature::Feature {
+    ir.design
+        .features
+        .iter()
+        .find(|feature| of_object(feature, name))
+        .unwrap_or_else(|| panic!("no feature of object {name}"))
 }
 
 /// Decodes `bytes` once per process and shares the immutable result across
@@ -53,17 +108,14 @@ pub(crate) fn assert_retained_refusal_at<T>(
     operation: &str,
     decode: impl Fn(&cadmpeg_core::decode::DecodeContext<'_>) -> Result<T, cadmpeg_core::CodecError>,
 ) {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+    use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
     cadmpeg_test_support::refusal::resource_limit_at(
         ResourceDimension::RetainedBytes,
         operation,
         |cap| {
-            let arena = DecodeArena::new();
             let mut policy = DecodePolicy::default();
             policy.limits.max_retained_bytes = cap;
-            let (ctx, _) = DecodeContext::from_root_bytes(input, &arena, &policy)
-                .expect("test input is within the root limit");
-            decode(&ctx)
+            cadmpeg_core::decode::test_support::with_decode_context(input, &policy, &decode)
         },
     );
 }
@@ -82,18 +134,43 @@ pub(crate) fn validate_native(
     })
 }
 
+/// Decodes the whole model of `bytes` for a caller that reads no native
+/// namespace.
+pub(crate) fn decode_without_native(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+    use cadmpeg_core::decode::{DecodeDemand, NativeDemand};
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    crate::FcstdCodec
+        .decode(
+            &mut std::io::Cursor::new(bytes),
+            &DecodeOptions {
+                demand: DecodeDemand::everything().with_native(NativeDemand::None),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("decode without the native namespaces")
+}
+
+/// The identities of the stored property records of `ir`.
+pub(crate) fn stored_properties(
+    ir: &cadmpeg_ir::document::CadIr,
+) -> std::collections::BTreeSet<String> {
+    ir.native
+        .namespace_any("fcstd")
+        .expect("fcstd namespace")
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .expect("property records")
+        .into_iter()
+        .map(|property| property.id)
+        .collect()
+}
+
 /// The exact-shape payloads of a decoded document, parsed from its retained
 /// properties and entries as the decoder parses them.
 pub(crate) fn shape_payloads(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> Vec<crate::brep::ShapePayloadRecord> {
-    let native = ir.native.namespace_any("fcstd").expect("fcstd namespace");
-    let properties = native
-        .arena_as::<crate::native::PropertyRecord>("properties")
-        .expect("property records");
-    let entries = native
-        .arena_as::<crate::native::EntryRecord>("entries")
-        .expect("entry records");
+    let properties = native_arena::<crate::native::PropertyRecord>(ir, "properties");
+    let entries = native_arena::<crate::native::EntryRecord>(ir, "entries");
     with_service_context(&[], |ctx| {
         crate::brep::parse_payloads(ctx, &properties, &entries).expect("parse shape payloads")
     })
@@ -103,13 +180,8 @@ pub(crate) fn shape_payloads(
 pub(crate) fn carrier_census(
     ir: &cadmpeg_ir::document::CadIr,
 ) -> Vec<crate::brep::CarrierCensusRecord> {
-    let native = ir.native.namespace_any("fcstd").expect("fcstd namespace");
-    let properties = native
-        .arena_as::<crate::native::PropertyRecord>("properties")
-        .expect("property records");
-    let entries = native
-        .arena_as::<crate::native::EntryRecord>("entries")
-        .expect("entry records");
+    let properties = native_arena::<crate::native::PropertyRecord>(ir, "properties");
+    let entries = native_arena::<crate::native::EntryRecord>(ir, "entries");
     with_service_context(&[], |ctx| {
         crate::brep::parsed_carrier_census(ctx, &properties, &entries)
             .expect("parse shape payloads")
@@ -117,15 +189,26 @@ pub(crate) fn carrier_census(
     })
 }
 
+/// Run `run` in a decode session over an empty root under the default policy.
+pub(crate) fn with_default_context<T>(
+    run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
+) -> T {
+    cadmpeg_core::decode::test_support::with_decode_context(
+        &[],
+        &cadmpeg_core::decode::DecodePolicy::default(),
+        run,
+    )
+}
+
 pub(crate) fn with_service_context<T>(
     input: &[u8],
     use_context: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(input, &arena, &policy)
-        .expect("test input is within service limits");
-    use_context(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        input,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        use_context,
+    )
 }
 
 /// Builds a checked entry with its content digest for synthetic fixtures.
@@ -161,13 +244,9 @@ pub(crate) fn non_component_losses(
 pub(crate) fn non_placement_losses(
     report: &cadmpeg_ir::report::decode::DecodeReport,
 ) -> Vec<&cadmpeg_ir::report::loss::LossNote> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| {
-            loss.code.local_code() != "feature.primitive-placement-unresolved"
-                && loss.code.local_code() != "design.component-unstated"
-        })
+    non_component_losses(report)
+        .into_iter()
+        .filter(|loss| loss.code.local_code() != "feature.primitive-placement-unresolved")
         .collect()
 }
 
@@ -349,4 +428,14 @@ fn pmi<'a>(ir: &'a cadmpeg_ir::CadIr, suffix: &str) -> &'a cadmpeg_ir::pmi::PmiA
         .iter()
         .find(|annotation| annotation.id.as_str().ends_with(suffix))
         .unwrap_or_else(|| panic!("{suffix}"))
+}
+
+/// Decodes `bytes` under the default options and checks the document.
+pub(crate) fn decode_valid(bytes: &[u8]) -> cadmpeg_ir::CadIr {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    let decoded = crate::FcstdCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    test_archive::assert_valid_document(decoded.ir());
+    decoded.ir().clone()
 }

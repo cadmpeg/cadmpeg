@@ -4,12 +4,14 @@
 //! Every lookup keeps the first record of an identity; a repeated identity is
 //! reported by the scope-and-linkage rules and does not stop the others.
 
+use crate::ids::{BodyId, ProductDefinitionId};
+use crate::validate::by_id;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::design::configuration::{Arrangement, DesignConfiguration, FeatureStateOverride};
-use crate::design::container::{Container, Rollback};
+use crate::design::container::Container;
 use crate::design::evaluation::Evaluation;
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use crate::design::ids::{ConfigurationId, FeatureId};
@@ -71,6 +73,12 @@ impl<'a> PositionKey<'a> {
             Position::Start(id) => Self::Start(id.as_str()),
             Position::After(member) => Self::After(MemberKey::of(member)),
         }
+    }
+}
+
+impl<'a> From<&'a Position> for PositionKey<'a> {
+    fn from(position: &'a Position) -> Self {
+        Self::of(position)
     }
 }
 
@@ -163,39 +171,14 @@ pub(in crate::validate) struct DesignRecords<'a> {
     entities_by_sketch: OnceLock<HashMap<&'a str, Vec<&'a SketchEntity<Planar>>>>,
 }
 
-/// A container's members: in order for an ordered container.
-pub(in crate::validate) fn members(container: &Container) -> Vec<&Member> {
-    match container {
-        Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
-            members.iter().collect()
-        }
-    }
-}
-
 /// The one spelling of the state entering the member of ordered container
 /// `container` that `before` precedes (§5.3): `After` the nearest feature of
 /// `before`, else `Start(container)`. A container member has no result in
 /// its parent.
 pub(super) fn entering_at<'a>(container: &'a str, before: &'a [Member]) -> PositionKey<'a> {
-    before
-        .iter()
-        .rev()
-        .find(|member| matches!(member, Member::Feature(_)))
-        .map_or(PositionKey::Start(container), |member| {
-            PositionKey::After(MemberKey::of(member))
-        })
-}
-
-pub(super) fn by_id<'a, T>(
-    records: &'a [T],
-    id: impl Fn(&'a T) -> &'a str,
-) -> BTreeMap<&'a str, &'a T> {
-    let mut index = BTreeMap::new();
-    for record in records {
-        index.entry(id(record)).or_insert(record);
-    }
-    index
+    Member::last_feature(before).map_or(PositionKey::Start(container), |member| {
+        PositionKey::After(MemberKey::of(member))
+    })
 }
 
 impl<'a> DesignRecords<'a> {
@@ -206,7 +189,7 @@ impl<'a> DesignRecords<'a> {
         let mut container_parents = HashMap::new();
         for container in &design.containers {
             let parent_id = container.id().as_str();
-            for member in members(container) {
+            for member in container.members() {
                 let key = MemberKey::of(member);
                 parents.entry(key).or_insert(parent_id);
                 match key {
@@ -440,12 +423,10 @@ impl<'a> DesignRecords<'a> {
         else {
             return None;
         };
-        let at = match rollback {
-            None => return Some(PositionKey::After(MemberKey::Container(id.as_str()))),
-            Some(Rollback::End) => members.len(),
-            Some(Rollback::Before(member)) => members.iter().position(|listed| listed == member)?,
-        };
-        Some(entering_at(id.as_str(), &members[..at]))
+        match rollback {
+            None => Some(PositionKey::After(MemberKey::Container(id.as_str()))),
+            Some(rollback) => Some(entering_at(id.as_str(), rollback.built(members)?)),
+        }
     }
 
     /// The configuration and its ancestors through `parent`, nearest first,
@@ -540,44 +521,6 @@ impl<'a> DesignRecords<'a> {
                 .find_map(|stated| stated.definition.as_ref())
                 .unwrap_or(&feature.definition),
         )
-    }
-
-    /// Every feature definition the design states, with the record that
-    /// states it and the feature it defines: each feature's own, and each
-    /// definition override of a configuration or an arrangement.
-    pub(in crate::validate) fn feature_definitions(
-        &self,
-    ) -> Vec<(&'a str, &'a str, &'a FeatureDefinition)> {
-        let design = &self.ir.design;
-        let overrides = design
-            .configurations
-            .iter()
-            .map(|configuration| (configuration.id.as_str(), &configuration.overrides))
-            .chain(
-                design
-                    .arrangements
-                    .iter()
-                    .map(|arrangement| (arrangement.id.as_str(), &arrangement.overrides)),
-            );
-        design
-            .features
-            .iter()
-            .map(|feature| {
-                (
-                    feature.id.as_str(),
-                    feature.id.as_str(),
-                    &feature.definition,
-                )
-            })
-            .chain(overrides.flat_map(|(holder, overrides)| {
-                overrides
-                    .features
-                    .iter()
-                    .filter_map(move |(feature, state)| {
-                        Some((holder, feature.as_str(), state.definition.as_ref()?))
-                    })
-            }))
-            .collect()
     }
 
     fn holds_several_definitions(&self, scope: &str) -> bool {
@@ -809,16 +752,12 @@ impl<'a> DesignRecords<'a> {
 
     /// Planar sketches owned by `owner`, in arena order.
     pub(in crate::validate) fn owned_sketches(&self, owner: &str) -> &[&'a Sketch] {
-        self.sketches_by_owner
-            .get_or_init(|| {
-                let mut map: HashMap<&'a str, Vec<&'a Sketch>> = HashMap::new();
-                for sketch in &self.ir.design.sketches {
-                    map.entry(sketch.owner.as_str()).or_default().push(sketch);
-                }
-                map
-            })
-            .get(owner)
-            .map_or(&[][..], Vec::as_slice)
+        grouped(
+            &self.sketches_by_owner,
+            &self.ir.design.sketches,
+            |sketch| sketch.owner.as_str(),
+            owner,
+        )
     }
 
     /// Planar sketch constraints of `sketch`, in arena order.
@@ -826,18 +765,12 @@ impl<'a> DesignRecords<'a> {
         &self,
         sketch: &str,
     ) -> &[&'a SketchConstraint<Planar>] {
-        self.constraints_by_sketch
-            .get_or_init(|| {
-                let mut map: HashMap<&'a str, Vec<&'a SketchConstraint<Planar>>> = HashMap::new();
-                for constraint in &self.ir.design.sketch_constraints {
-                    map.entry(constraint.sketch.as_str())
-                        .or_default()
-                        .push(constraint);
-                }
-                map
-            })
-            .get(sketch)
-            .map_or(&[][..], Vec::as_slice)
+        grouped(
+            &self.constraints_by_sketch,
+            &self.ir.design.sketch_constraints,
+            |constraint| constraint.sketch.as_str(),
+            sketch,
+        )
     }
 
     /// Planar sketch entities of `sketch`, in arena order.
@@ -845,17 +778,32 @@ impl<'a> DesignRecords<'a> {
         &self,
         sketch: &str,
     ) -> &[&'a SketchEntity<Planar>] {
-        self.entities_by_sketch
-            .get_or_init(|| {
-                let mut map: HashMap<&'a str, Vec<&'a SketchEntity<Planar>>> = HashMap::new();
-                for entity in &self.ir.design.sketch_entities {
-                    map.entry(entity.sketch.as_str()).or_default().push(entity);
-                }
-                map
-            })
-            .get(sketch)
-            .map_or(&[][..], Vec::as_slice)
+        grouped(
+            &self.entities_by_sketch,
+            &self.ir.design.sketch_entities,
+            |entity| entity.sketch.as_str(),
+            sketch,
+        )
     }
+}
+
+/// The records of `records` whose `key` is `wanted`, in arena order, from a
+/// grouping of every record that `cell` keeps.
+fn grouped<'c, 'a, T>(
+    cell: &'c OnceLock<HashMap<&'a str, Vec<&'a T>>>,
+    records: &'a [T],
+    key: fn(&'a T) -> &'a str,
+    wanted: &str,
+) -> &'c [&'a T] {
+    cell.get_or_init(|| {
+        let mut map: HashMap<&'a str, Vec<&'a T>> = HashMap::new();
+        for record in records {
+            map.entry(key(record)).or_default().push(record);
+        }
+        map
+    })
+    .get(wanted)
+    .map_or(&[][..], Vec::as_slice)
 }
 
 impl CadIr {
@@ -867,6 +815,42 @@ impl CadIr {
     pub fn spanned_definitions(&self, scope: &crate::ids::ProductDefinitionId) -> BTreeSet<&str> {
         let spanned = DesignRecords::new(self).spanned_definitions(scope.as_str());
         Arc::try_unwrap(spanned).unwrap_or_else(|arc| (*arc).clone())
+    }
+
+    /// The bodies of the definitions that `spans` admits that the model holds
+    /// and no current state of `scope` lists (§5.5).
+    #[must_use]
+    pub fn unproduced_bodies(
+        &self,
+        scope: &DesignScope,
+        spans: impl Fn(&ProductDefinitionId) -> bool,
+    ) -> BTreeSet<BodyId> {
+        let current = scope
+            .current
+            .iter()
+            .flat_map(|state| &state.bodies)
+            .collect::<BTreeSet<_>>();
+        let held = self
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| &body.id)
+            .collect::<BTreeSet<_>>();
+        self.model
+            .product_definitions
+            .iter()
+            .filter(|definition| spans(&definition.id))
+            .flat_map(|definition| {
+                definition.bodies.iter().chain(
+                    definition
+                        .instance_bodies
+                        .iter()
+                        .flat_map(|instance| &instance.bodies),
+                )
+            })
+            .filter(|body| held.contains(body) && !current.contains(body))
+            .cloned()
+            .collect()
     }
 
     /// The span of every design scope, keyed by the scope's definition, from

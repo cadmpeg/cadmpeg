@@ -3,10 +3,11 @@
 
 use super::curve_conversion::angularly_equal;
 use super::geometry::{
-    curve_geometry_coplanar, linear_nurbs_parameters, planar_polyline_has_self_intersection,
-    plane_coordinates, resolve_transform, PlanarPairBudget, ProjectionOutcome, TransformFailure,
-    TransformResolutionError,
+    curve_geometry_coplanar, entry_transform, linear_nurbs_points,
+    planar_polyline_has_self_intersection, plane_coordinates, resolve_transform, PlanarPairBudget,
+    ProjectionOutcome, TransformFailure, TransformResolutionError,
 };
+use super::{existing_pointer, point_position};
 use crate::directory::{DirectoryEntry, Hierarchy, Subordinate, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
 use crate::parameter::{
@@ -14,16 +15,19 @@ use crate::parameter::{
     TrailingPointerAnalysis,
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
-use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::geometry::{nurbs::NurbsCurve, SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::ids::{CurveId, FaceId, VertexId};
+use cadmpeg_ir::geometry::{
+    nurbs::NurbsCurve, parallel, SolvedCurveGeometry, SolvedSurfaceGeometry,
+};
+use cadmpeg_ir::ids::{CurveId, FaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, Face, Loop, Region, Sense, Shell};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
@@ -239,13 +243,12 @@ fn subfigure_definition_transform_valid(
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    match resolve_transform(
-        entry.transform,
+    match entry_transform(
+        entry,
         entries,
         records,
         global.length_factor_mm(),
         global.real_precision(),
-        &mut BTreeSet::new(),
         ctx,
     ) {
         Ok(_) => Ok(true),
@@ -261,44 +264,6 @@ struct FlowAssociativity {
     form: i64,
     associated: Vec<u32>,
     continuations: Vec<Option<u32>>,
-}
-
-fn single_target_cycle(
-    sequence: u32,
-    targets: &BTreeMap<u32, u32>,
-    visited: &mut BTreeSet<u32>,
-) -> bool {
-    if visited.contains(&sequence) {
-        return false;
-    }
-
-    let mut path = Vec::new();
-    let mut visiting = BTreeSet::new();
-    let mut current = sequence;
-    loop {
-        if visited.contains(&current) {
-            for node in path {
-                visited.insert(node);
-            }
-            return false;
-        }
-        if !visiting.insert(current) {
-            return true;
-        }
-
-        path.push(current);
-        let Some(target) = targets
-            .get(&current)
-            .copied()
-            .filter(|target| targets.contains_key(target))
-        else {
-            for node in path {
-                visited.insert(node);
-            }
-            return false;
-        };
-        current = target;
-    }
 }
 
 pub(crate) fn array_base_type(entity_type: i64, form: i64) -> bool {
@@ -1197,17 +1162,6 @@ fn property_fields_valid(
     }
 }
 
-fn existing_pointer(
-    record: &ParameterRecord,
-    index: usize,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-) -> Option<u32> {
-    record
-        .integer(index)
-        .and_then(|value| u32::try_from(value).ok())
-        .filter(|sequence| sequence % 2 == 1 && entries.contains_key(sequence))
-}
-
 fn type402_structure_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
     matches!(global_table, GlobalTable::V4_0) || entry.structure == 0
 }
@@ -1428,40 +1382,26 @@ fn predefined_associativity_valid(
     }
 }
 
-fn vertex_position(index: &ModelIndex<'_>, vertex: &VertexId) -> Option<Point3> {
-    let vertex = index.vertices(vertex.as_str(), cadmpeg_ir::index::StandardIndex)?;
-    index
-        .points(vertex.point.as_str(), cadmpeg_ir::index::StandardIndex)
-        .map(|point| point.position().get())
-}
-
-fn plane_carrier(index: &ModelIndex<'_>, sequence: u32) -> Option<(Point3, Vector3)> {
+fn plane_carrier(index: &ModelIndex<'_>, sequence: u32) -> Option<(Point3, UnitVector3)> {
     let mut key_storage = [0_u8; 64];
     let key = crate::ids::directory_lookup_key("iges:model:surface#D", sequence, &mut key_storage)?;
     let surface = index.surfaces(key, cadmpeg_ir::index::StandardIndex)?;
     match surface.geometry.solved() {
         Some(SolvedSurfaceGeometry::Plane(plane_surface)) => {
             let origin = plane_surface.origin().get();
-            let normal = plane_surface.frame().axis().as_raw();
-            Some((origin, *normal))
+            Some((origin, *plane_surface.frame().axis()))
         }
         _ => None,
     }
 }
 
 fn planes_are_coplanar(
-    parent: (Point3, Vector3),
-    child: (Point3, Vector3),
+    parent: (Point3, UnitVector3),
+    child: (Point3, UnitVector3),
     resolution: f64,
 ) -> bool {
-    let (parent_origin, parent_normal) = parent;
-    let (child_origin, child_normal) = child;
-    parent_normal.cross(child_normal).norm() <= LEGACY_PLANE_NORMAL_EPSILON
-        && child_origin
-            .vector_from(parent_origin)
-            .dot(parent_normal)
-            .abs()
-            <= resolution
+    parallel::planes(parent, child, LEGACY_PLANE_NORMAL_EPSILON)
+        .is_some_and(|(_, distance)| distance.abs() <= resolution)
 }
 
 fn points_coincident(left: Point3, right: Point3, resolution: f64) -> bool {
@@ -1469,47 +1409,14 @@ fn points_coincident(left: Point3, right: Point3, resolution: f64) -> bool {
     distance == 0.0 || (resolution > 0.0 && distance < resolution)
 }
 
-fn linear_nurbs_boundary_points(
-    nurbs: &NurbsCurve,
-    parameter_range: [f64; 2],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<Point3>>, CodecError> {
-    if (0..nurbs.pole_count()).any(|index| {
-        nurbs
-            .pole_rows()
-            .weight_at(index)
-            .is_some_and(|weight| weight <= 0.0)
-    }) {
-        return Ok(None);
-    }
-    let Some(parameters) = linear_nurbs_parameters(
-        nurbs.degree(),
-        nurbs.knots(),
-        nurbs.pole_count(),
-        nurbs.periodic(),
-        parameter_range,
-    ) else {
-        return Ok(None);
-    };
-    let mut points = Vec::new();
-    for parameter in parameters {
-        let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, parameter),
-        )?)?
-        else {
-            return Ok(None);
-        };
-        points.push(point.get());
-    }
-    Ok(Some(points))
-}
-
 fn linear_nurbs_is_simple_closed(
     nurbs: &NurbsCurve,
     parameter_range: [f64; 2],
     context: PlaneBoundarySimplicity<'_, '_, '_>,
 ) -> Result<bool, PlaneBoundaryError> {
-    let Some(points) = linear_nurbs_boundary_points(nurbs, parameter_range, context.ctx)? else {
+    let Some(points) =
+        linear_nurbs_points(nurbs, parameter_range, |weight| weight <= 0.0, context.ctx)?
+    else {
         return Ok(false);
     };
     let Some(points) = points
@@ -1749,12 +1656,13 @@ impl From<CodecError> for PlaneBoundaryError {
 
 fn plane_boundary_edge(
     index: &ModelIndex<'_>,
-    plane: (Point3, Vector3),
+    (origin, normal): (Point3, UnitVector3),
     boundary_sequence: u32,
     entries: &BTreeMap<u32, &DirectoryEntry>,
     rules: PlaneBoundaryRules<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Edge, PlaneBoundaryError> {
+    let plane = (origin, *normal.as_raw());
     let resolution = rules.resolution;
     let mut key_storage = [0_u8; 64];
     let key =
@@ -1810,11 +1718,11 @@ fn plane_boundary_edge(
     }
     let start = source_edge
         .start()
-        .and_then(|vertex| vertex_position(index, vertex))
+        .and_then(|vertex| point_position(index, vertex).map(FinitePoint3::get))
         .ok_or(PlaneBoundaryError::MissingStart)?;
     let end = source_edge
         .end()
-        .and_then(|vertex| vertex_position(index, vertex))
+        .and_then(|vertex| point_position(index, vertex).map(FinitePoint3::get))
         .ok_or(PlaneBoundaryError::MissingEnd)?;
     if start.distance(end) > resolution {
         return Err(PlaneBoundaryError::NotClosed);
@@ -2028,7 +1936,7 @@ fn legacy_single_parent_face(
         crate::ids::Stem::word_directory(crate::ids::Word::LegacySingleParent, entry.sequence);
     let boundary_edge = |boundary_index: usize,
                          plane_sequence: u32,
-                         plane: (Point3, Vector3)|
+                         plane: (Point3, UnitVector3)|
      -> Result<(usize, Edge), LegacyPlaneError> {
         let boundary_sequence = records
             .get(&plane_sequence)
@@ -2181,16 +2089,14 @@ fn read_flow_required_pointers(
     cursor: &mut usize,
     count: usize,
 ) -> Option<Vec<u32>> {
-    let mut pointers = Vec::new();
-    for _ in 0..count {
-        let Some(FlowPointer::Sequence(sequence)) =
-            read_flow_pointer(record, entries, cursor, false)
-        else {
-            return None;
-        };
-        pointers.push(sequence);
-    }
-    Some(pointers)
+    (0..count)
+        .map(
+            |_| match read_flow_pointer(record, entries, cursor, false)? {
+                FlowPointer::Null => None,
+                FlowPointer::Sequence(sequence) => Some(sequence),
+            },
+        )
+        .collect()
 }
 
 fn read_flow_optional_pointers(
@@ -2199,15 +2105,14 @@ fn read_flow_optional_pointers(
     cursor: &mut usize,
     count: usize,
 ) -> Option<Vec<Option<u32>>> {
-    let mut pointers = Vec::new();
-    for _ in 0..count {
-        let pointer = read_flow_pointer(record, entries, cursor, true)?;
-        pointers.push(match pointer {
-            FlowPointer::Null => None,
-            FlowPointer::Sequence(sequence) => Some(sequence),
-        });
-    }
-    Some(pointers)
+    (0..count)
+        .map(|_| {
+            Some(match read_flow_pointer(record, entries, cursor, true)? {
+                FlowPointer::Null => None,
+                FlowPointer::Sequence(sequence) => Some(sequence),
+            })
+        })
+        .collect()
 }
 
 /// The `count` member pointers of a Type 308 or Type 320 definition, each a
@@ -3388,7 +3293,10 @@ pub(super) fn project(
         );
     }
 
-    let mut visited_flows = BTreeSet::new();
+    let continued = flows
+        .iter()
+        .map(|(&sequence, flow)| (sequence, flow.continuations.iter().flatten().copied()));
+    let cyclic_flows: BTreeSet<u32> = keyed_cycles(continued).unordered().collect();
     for entry in directory
         .iter()
         .filter(|entry| entry.entity_type == 402 && matches!(entry.form, 18 | 20))
@@ -3410,14 +3318,7 @@ pub(super) fn project(
                     })
                 })
         });
-        let cyclic = super::directed_cycle(entry.sequence, &mut visited_flows, |sequence| {
-            flows
-                .get(&sequence)
-                .into_iter()
-                .flat_map(|flow| flow.continuations.iter().flatten().copied())
-                .filter(|target| flows.contains_key(target))
-        });
-        if flow_targets_valid && !cyclic {
+        if flow_targets_valid && !cyclic_flows.contains(&entry.sequence) {
             decoded.insert(entry.sequence);
         } else {
             super::push_entity_finding(
@@ -3475,7 +3376,8 @@ pub(super) fn project(
             array_targets.insert(entry.sequence, target);
         }
     }
-    let mut visited_arrays = BTreeSet::new();
+    let bases = array_targets.iter().map(|(&array, &base)| (array, [base]));
+    let cyclic_arrays: BTreeSet<u32> = keyed_cycles(bases).unordered().collect();
     for entry in directory
         .iter()
         .filter(|entry| matches!(entry.entity_type, 412 | 414) && entry.form == 0)
@@ -3494,7 +3396,7 @@ pub(super) fn project(
                     .get(target)
                     .is_some_and(|base| array_base_type(base.entity_type, base.form))
         });
-        let cyclic = single_target_cycle(entry.sequence, &array_targets, &mut visited_arrays);
+        let cyclic = cyclic_arrays.contains(&entry.sequence);
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
         let fields_valid = if entry.entity_type == 412 {
@@ -3655,7 +3557,10 @@ pub(super) fn project(
         }
     }
 
-    let mut visited_instances = BTreeSet::new();
+    let instanced = solid_instances
+        .iter()
+        .map(|(&instance, &solid)| (instance, [solid]));
+    let cyclic_instances: BTreeSet<u32> = keyed_cycles(instanced).unordered().collect();
     for (sequence, target) in &solid_instances {
         let entry = entries[sequence];
         let target_valid = entries.get(target).is_some_and(|target_entry| {
@@ -3670,8 +3575,7 @@ pub(super) fn project(
         });
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
-        let cyclic = single_target_cycle(*sequence, &solid_instances, &mut visited_instances);
-        if target_valid && transform_valid && !cyclic {
+        if target_valid && transform_valid && !cyclic_instances.contains(sequence) {
             decoded.insert(*sequence);
         } else {
             super::push_entity_finding(
@@ -3737,7 +3641,11 @@ pub(super) fn project(
         );
     }
 
-    let mut visited = BTreeSet::new();
+    let assembled = assemblies.iter().map(|(&sequence, assembly)| {
+        let items = assembly.items.iter();
+        (sequence, items.map(|(item, _)| *item))
+    });
+    let cyclic_assemblies: BTreeSet<u32> = keyed_cycles(assembled).unordered().collect();
     for (sequence, assembly) in &assemblies {
         let entry = entries[sequence];
         let has_brep = assembly.items.iter().any(|(item, _)| {
@@ -3782,19 +3690,12 @@ pub(super) fn project(
                 break;
             }
         }
-        let cyclic = super::directed_cycle(*sequence, &mut visited, |sequence| {
-            assemblies
-                .get(&sequence)
-                .into_iter()
-                .flat_map(|definition| definition.items.iter().map(|(item, _)| *item))
-                .filter(|item| assemblies.contains_key(item))
-        });
         let own_transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
         if entry.status.use_flag(global.global_table()) != Some(UseFlag::Definition)
             || (assembly.form == 1) != has_brep
             || !items_valid
-            || cyclic
+            || cyclic_assemblies.contains(sequence)
             || !own_transform_valid
         {
             super::push_entity_finding(

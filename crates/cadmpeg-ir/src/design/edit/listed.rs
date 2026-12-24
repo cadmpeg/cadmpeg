@@ -2,11 +2,11 @@
 //! The bodies that the representations of a definition list (§8.1), and the
 //! definition a stored state gives each of them to (§5.4).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::states::record_ref_id;
-use crate::design::evaluation::{Evaluation, StateBase, StateContent};
+use crate::design::evaluation::{StateBase, StateContent};
 use crate::design::ids::EvaluationId;
+use crate::design::refs::{Position, RecordRef};
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::products::{ListedContent, ProductDefinition, RepresentationContent};
 use crate::CadIr;
@@ -31,10 +31,89 @@ pub(crate) fn listed_contents(
 /// What a stored state's delta states of the listed bodies.
 struct Layer<'a> {
     content: &'a StateContent,
+    /// The layer of the state it is based on.
+    base: Option<usize>,
     /// The listed bodies whose records it holds.
-    records: BTreeSet<&'a str>,
+    records: HashSet<&'a str>,
     /// The listed bodies it takes out of its base.
-    removed: BTreeSet<&'a str>,
+    removed: HashSet<&'a str>,
+}
+
+/// How a stored state holds one body.
+#[derive(Clone, Copy)]
+enum Held<'a> {
+    No,
+    Yes,
+    /// As the current state at the position in the scope of the evaluation
+    /// whose chain starts from it.
+    Current(&'a Position),
+}
+
+/// What a stored state states of one body: how it holds it, and the nearest
+/// owner entry of its chain.
+#[derive(Clone, Copy)]
+struct Holding<'a> {
+    held: Held<'a>,
+    entry: Option<&'a Option<ProductDefinitionId>>,
+}
+
+const UNHELD: Holding<'static> = Holding {
+    held: Held::No,
+    entry: None,
+};
+
+/// The stored states with content, each once, with the order in which a pass
+/// reaches each of them after its base.
+struct Layers<'a> {
+    layers: Vec<Layer<'a>>,
+    /// A chain that is a cycle comes twice, so that each state of it reads the
+    /// entries of all the others.
+    order: Vec<usize>,
+}
+
+impl<'a> Layers<'a> {
+    fn new(layers: Vec<Layer<'a>>) -> Self {
+        let mut ordered = vec![false; layers.len()];
+        let mut order = Vec::with_capacity(layers.len());
+        for start in 0..layers.len() {
+            let mut chain = Vec::new();
+            let mut next = Some(start);
+            while let Some(at) = next.filter(|at| !ordered[*at]) {
+                ordered[at] = true;
+                chain.push(at);
+                next = layers[at].base;
+            }
+            if let Some(first) = next.and_then(|at| chain.iter().position(|seen| *seen == at)) {
+                order.extend(chain[first..].iter().rev());
+            }
+            order.extend(chain.into_iter().rev());
+        }
+        Self { layers, order }
+    }
+
+    /// What each layer states of `body`: the record and the owner entry are
+    /// those of the nearest layer of its chain that states one.
+    fn holdings(&self, body: &BodyId) -> Vec<Holding<'a>> {
+        let mut holdings = vec![UNHELD; self.layers.len()];
+        for &at in &self.order {
+            let layer = &self.layers[at];
+            let base = layer.base.map_or(UNHELD, |base| holdings[base]);
+            let held = if layer.records.contains(body.as_str()) {
+                Held::Yes
+            } else if layer.removed.contains(body.as_str()) {
+                Held::No
+            } else if let StateBase::Current(position) = &layer.content.base {
+                Held::Current(position)
+            } else {
+                base.held
+            };
+            holdings[at] = Holding {
+                held,
+                entry: layer.content.delta.owners.get(body).or(base.entry),
+            };
+        }
+        holdings
+    }
 }
 
 impl CadIr {
@@ -85,82 +164,83 @@ impl CadIr {
             .rev()
             .flat_map(|definition| definition.bodies.iter().map(|body| (body, &definition.id)))
             .collect();
-        let layers: HashMap<&EvaluationId, Layer<'_>> = self
+        let at: HashMap<&EvaluationId, usize> = self
             .design
             .evaluations
             .iter()
-            .filter_map(|evaluation| {
-                let content = evaluation.content.as_ref()?;
-                let records = content.delta.records.bodies.iter();
-                let removed = content.delta.removed.iter();
-                let layer = Layer {
-                    content,
-                    records: records
-                        .map(|body| body.id.as_str())
-                        .filter(|body| bodies.contains(body))
-                        .collect(),
-                    removed: removed
-                        .map(record_ref_id)
-                        .filter(|body| bodies.contains(body))
-                        .collect(),
-                };
-                Some((&evaluation.id, layer))
-            })
+            .filter(|evaluation| evaluation.content.is_some())
+            .enumerate()
+            .map(|(at, evaluation)| (&evaluation.id, at))
             .collect();
+        let layers = Layers::new(
+            self.design
+                .evaluations
+                .iter()
+                .filter_map(|evaluation| {
+                    let content = evaluation.content.as_ref()?;
+                    let records = content.delta.records.bodies.iter();
+                    let removed = content.delta.removed.iter();
+                    Some(Layer {
+                        content,
+                        base: match &content.base {
+                            StateBase::Evaluation(base) => at.get(base).copied(),
+                            StateBase::Empty | StateBase::Current(_) => None,
+                        },
+                        records: records
+                            .map(|body| body.id.as_str())
+                            .filter(|body| bodies.contains(body))
+                            .collect(),
+                        removed: removed
+                            .map(RecordRef::id)
+                            .filter(|body| bodies.contains(body))
+                            .collect(),
+                    })
+                })
+                .collect(),
+        );
+        let mut listing_definitions: BTreeMap<&BodyId, Vec<&ProductDefinitionId>> = BTreeMap::new();
+        for (definition, body) in listed {
+            listing_definitions
+                .entry(body)
+                .or_default()
+                .push(definition);
+        }
+        let mut current_bodies: HashMap<(&ProductDefinitionId, &Position), HashSet<&BodyId>> =
+            HashMap::new();
         let mut found = ListedBodies::new();
-        for evaluation in &self.design.evaluations {
-            for (definition, body) in &listed {
-                let listing = current.get(body).copied();
-                let owner = self.stored_owner(&layers, evaluation, body, listing);
-                if owner == Some(*definition) {
-                    found.insert(((*definition).clone(), (*body).clone()));
+        for (body, definitions) in listing_definitions {
+            let listing = current.get(body).copied();
+            let holdings = layers.holdings(body);
+            for evaluation in &self.design.evaluations {
+                let Some(&at) = at.get(&evaluation.id) else {
+                    continue;
+                };
+                let Holding { held, entry } = holdings[at];
+                let owner = entry
+                    .and_then(Option::as_ref)
+                    .or(listing)
+                    .unwrap_or(&evaluation.scope);
+                if !definitions.contains(&owner) {
+                    continue;
+                }
+                let held = match held {
+                    Held::No => false,
+                    Held::Yes => true,
+                    Held::Current(position) => current_bodies
+                        .entry((&evaluation.scope, position))
+                        .or_insert_with(|| {
+                            self.current_state(&evaluation.scope, position)
+                                .into_iter()
+                                .flat_map(|current| &current.bodies)
+                                .collect()
+                        })
+                        .contains(body),
+                };
+                if held {
+                    found.insert((owner.clone(), body.clone()));
                 }
             }
         }
         found
-    }
-
-    /// The owner of `body` in the stored state `evaluation`, where `listing` is
-    /// the definition that lists the body, or `None` where the state does not
-    /// hold the body. The owner entry and the record are those of the nearest
-    /// layer of the state's chain that states one.
-    fn stored_owner<'a>(
-        &'a self,
-        layers: &HashMap<&'a EvaluationId, Layer<'a>>,
-        evaluation: &'a Evaluation,
-        body: &BodyId,
-        listing: Option<&'a ProductDefinitionId>,
-    ) -> Option<&'a ProductDefinitionId> {
-        let mut held = None;
-        let mut entry = None;
-        let mut at = layers.get(&evaluation.id)?;
-        for _ in 0..=layers.len() {
-            entry = entry.or_else(|| at.content.delta.owners.get(body));
-            if held.is_none() {
-                if at.records.contains(body.as_str()) {
-                    held = Some(true);
-                } else if at.removed.contains(body.as_str()) {
-                    return None;
-                }
-            }
-            match &at.content.base {
-                StateBase::Evaluation(base) if held.is_none() || entry.is_none() => {
-                    let Some(base) = layers.get(base) else { break };
-                    at = base;
-                }
-                StateBase::Current(position) if held.is_none() => {
-                    let current = self.current_state(&evaluation.scope, position)?;
-                    held = Some(current.bodies.contains(body));
-                    break;
-                }
-                _ => break,
-            }
-        }
-        (held == Some(true)).then(|| {
-            entry
-                .and_then(Option::as_ref)
-                .or(listing)
-                .unwrap_or(&evaluation.scope)
-        })
     }
 }

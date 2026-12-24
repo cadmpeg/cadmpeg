@@ -4,7 +4,9 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::decode::curve_point;
-use crate::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use crate::geometry::analytic::{
+    CircleCurve, EllipseCurve, HyperbolaCurve, LineCurve, ParabolaCurve,
+};
 use crate::geometry::curve_payloads::SubsetCurveConstruction;
 use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use crate::geometry::{CurveGeometry, PlacedCurve, SolvedCurveGeometry};
@@ -101,6 +103,49 @@ fn an_ellipse_subset_cache_turns_or_places_its_ellipse() {
     ));
     assert_local(&ellipse, [-FRAC_PI_2, 0.0]);
     assert_local(&ellipse, [0.7, 4.1]);
+}
+
+#[test]
+fn a_parabola_subset_cache_starts_at_its_trim() {
+    let parabola = SolvedCurveGeometry::Parabola(
+        ParabolaCurve::try_new(
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.6, 0.8),
+            Vector3::new(1.0, 0.0, 0.0),
+            0.5,
+        )
+        .expect("parabola"),
+    );
+    assert_local(&parabola, [-2.45, -2.24]);
+    assert_local(&parabola, [-1.0, 3.0]);
+    assert_local(&parabola, [0.0, 1.5]);
+    assert_local(&parabola, [-1.5, 0.0]);
+    assert!(matches!(
+        subset([0.0, 1.5], true).local_cache(&parabola),
+        Some(SolvedCurveGeometry::Parabola(_))
+    ));
+}
+
+#[test]
+fn a_hyperbola_subset_cache_starts_at_its_trim() {
+    let hyperbola = SolvedCurveGeometry::Hyperbola(
+        HyperbolaCurve::try_new(
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.6, 0.8),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            3.0,
+        )
+        .expect("hyperbola"),
+    );
+    assert_local(&hyperbola, [-1.2, -0.4]);
+    assert_local(&hyperbola, [-0.5, 1.5]);
+    assert_local(&hyperbola, [0.0, 1.5]);
+    assert_local(&hyperbola, [-1.5, 0.0]);
+    assert!(matches!(
+        subset([-1.5, 0.0], false).local_cache(&hyperbola),
+        Some(SolvedCurveGeometry::Hyperbola(_))
+    ));
 }
 
 #[test]

@@ -32,7 +32,7 @@ the big-endian lane say so per field.
 
 Spec §3.1 · layout: byte offsets · size: 64 B
 
-`directory_offset + directory_length == file_size`. The parser reads only the magic and the two directory words; the fill and flag regions are never read.
+`directory_offset + directory_length <= file_size`. The parser reads the magic, the directory words, and the fill. Matching fill selects an outer body that starts at byte 64. `hdr_flags` are not read.
 
 Parsed by:
 - `crates/cadmpeg-codec-catia/src/container.rs`
@@ -46,17 +46,60 @@ Parsed by:
 | 24 | 32 | `fill_00` | `bytes[32]` | little | spec | 0x18..0x37 fill_00 = 00 * 32 |
 | 56 | 8 | `hdr_flags` | `bytes[8]` | little | spec | 0x38..0x3F hdr_flags = 8 raw bytes (not constant) |
 
+## `container_declaration_header`
+
+Spec §3.1 · layout: byte offsets · size: 40 B
+
+The two names, the terminal `03 00 f7 00 03 00 00 00`, and the 16-byte identifier follow this header. The three first blocks end at `64 + 8*ceil((n1+n2+2)/8)`; `length_units` includes the later blocks.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/container.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `stored_word_0` | `u32` | little | spec | a `u32le` at `r+0` |
+| 4 | 4 | `length_units` | `u32` | little | spec | The word at `r+4` is the length of the complete declaration |
+| 8 | 4 | `table_id` | `u32` | little | spec | The table identifier is a `u32le` at `r+8` |
+| 12 | 4 | `ordinal` | `u32` | little | spec | The ordinal is a `u32le` at `r+12` |
+| 16 | 8 | `declaration_prefix` | `bytes[8]` | little | spec | Bytes `r+16..r+24` are `01 00 6c 00 02 00 00 00` · value `[1, 0, 108, 0, 2, 0, 0, 0]` |
+| 24 | 4 | `stored_word_2` | `u32` | little | spec | a `u32le` at `r+24` |
+| 28 | 4 | `zero_word` | `u32` | little | spec | The `u32le` at `r+28` is zero · value `0` |
+| 32 | 4 | `class_anchor` | `bytes[4]` | little | spec | Bytes `r+32..r+36` are `02 00 81 20` · value `[2, 0, 129, 32]` |
+| 36 | 4 | `name_units` | `u32` | little | spec | The `u32le` at `r+36` equals `ceil((n1+n2+2)/8)+1` |
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-catia/src/container.rs` — The parser admits the three table identifiers named in §3.1.
+- `crates/cadmpeg-codec-catia/src/container.rs` — The parser checks the name-unit word against the two stored names.
+
 ## `inner_header`
 
 Spec §3.2 · layout: byte offsets · size: 16 B
 
-`inner` is the first `V5_CFV2\0` after outer byte 8. `diroff = inner + A`.
+Sixteen-byte nested header. Eight `ff` bytes and eight zero bytes follow it in a store that the outer directory lists (§3.2). `diroff = inner + A`.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `magic` | `bytes[8]` | little | spec | inner = first "V5_CFV2\0" after outer byte 8 |
 | 8 | 4 | `directory_offset_delta` | `u32` | big | spec | A = u32be(inner + 8) # directory offset-delta |
 | 12 | 4 | `directory_length` | `u32` | big | spec | B = u32be(inner + 12) # directory length |
+
+## `catalog_entry0_discriminator`
+
+Spec §3.2 · layout: byte offsets · size: 174 B
+
+Prefix of a stream-directory catalog. The entry-0 discriminator separates an embedded document from the nested stream store.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/container/nested_store.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 165 | 9 | `entry0` | `bytes[9]` | little | spec | the byte `01`, a big-endian u32, and a big-endian zero |
+
+Unstated regions:
+
+- `0..165` (165 B): Catalog bytes before the entry-0 discriminator are not fixed fields of this prefix.
 
 ## `stream_descriptor_header`
 
@@ -81,7 +124,7 @@ Unstated regions:
 
 Spec §3.4 · layout: byte offsets · size: 20 B
 
-`inner + phys_off + phys_len <= filesize`, `phys_len != 0`, `log_off` cumulative from 0, `log_len == phys_len`, and `sum(log_len) == logical_stream_length`.
+`inner + phys_off + phys_len <= filesize`, `phys_len != 0`, `log_len == phys_len`, `sum(log_len) == logical_stream_length`, and the extents tile the stream in `log_off` order.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -95,11 +138,11 @@ Cross-checked against code:
 
 - `crates/cadmpeg-codec-catia/src/container.rs` — The parser's directory magic matches the stated `file[diroff : diroff+16]` value.
 
-## `visible_body_roster_prefix`
+## `visible_body_list_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 4 B
 
-The count is followed by count positive u32le allocation ends and four zero u32le words.
+Each of the five lists starts with this count, and count u32le values follow it.
 
 Parsed by:
 - `crates/cadmpeg-codec-catia/src/container/body_selection.rs`
@@ -107,17 +150,6 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `count` | `u32` | little | spec | <count:u32le> |
-
-## `visible_body_roster_suffix`
-
-Spec §3.1 · layout: byte offsets · size: 16 B
-
-Parsed by:
-- `crates/cadmpeg-codec-catia/src/container/body_selection.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 16 | `zero` | `bytes[16]` | little | spec | <zero:u32le[4]> |
 
 ## `vertex_roster_row`
 
@@ -135,14 +167,26 @@ The tags are unique and strictly increasing across the run.
 
 Spec §3.5 · layout: byte offsets · size: 47 B
 
-`f[0:3]` is the trimmed face's AABB centre, `f[3:6]` its AABB half-extents, `f[6:9]` its bounding-sphere centre, and `f[9]` the bounding-sphere radius. The containment invariant `|f[i]−f[6+i]| + f[3+i] ≤ f[9]` holds.
+`mid` is `00 00` or `ff ff`. `f[0:3]` is the trimmed face's AABB centre, `f[3:6]` its AABB half-extents, `f[6:9]` its bounding-sphere centre, and `f[9]` the bounding-sphere radius. The containment invariant `|f[i]−f[6+i]| + f[3+i] ≤ f[9]` holds.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `tag` | `u32` | little | spec | `<tag_u32le> 00 00 <10×f32le> <sign_i8>` (47 bytes) |
-| 4 | 2 | `zero_run` | `bytes[2]` | little | spec | `<tag_u32le> 00 00 <10×f32le> <sign_i8>` (47 bytes) |
-| 6 | 40 | `bounds` | `f32[10]` | little | spec | `<tag_u32le> 00 00 <10×f32le> <sign_i8>` (47 bytes) |
+| 0 | 4 | `tag` | `u32` | little | spec | `<tag_u32le> <mid> <10×f32le> <sign_i8>` (47 bytes) |
+| 4 | 2 | `zero_run` | `bytes[2]` | little | spec | `<tag_u32le> <mid> <10×f32le> <sign_i8>` (47 bytes) |
+| 6 | 40 | `bounds` | `f32[10]` | little | spec | `<tag_u32le> <mid> <10×f32le> <sign_i8>` (47 bytes) |
 | 46 | 1 | `sign` | `i8` | little | spec | `sign ∈ {+1=0x01, −1=0xff}` |
+
+## `surfacic_reps_header`
+
+Spec §5.8 · layout: byte offsets · size: 14 B
+
+Nine-byte prefix, header at byte 9, and one further byte. When that byte is `00`, the SURFACE section begins at byte 14.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 9 | `prefix` | `bytes[9]` | little | spec | opens with a nine-byte prefix |
+| 9 | 4 | `magic` | `bytes[4]` | little | spec | the header `a5 d4 68 53` at byte 9 |
+| 13 | 1 | `form` | `u8` | little | spec | When that byte is `00`, the SURFACE section begins at byte 14 |
 
 ## `analytic_surface_plane`
 
@@ -237,7 +281,7 @@ Both face references use the one-byte production. Widened face references change
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 1 | `marker` | `u8` | little | spec | marker `60` at `+0` |
 | 1 | 4 | `allocation_tag` | `u32` | little | spec | allocation tag at `+1` through `+4` |
-| 5 | 2 | `discriminator` | `bytes[2]` | little | spec | discriminator `00 00` at `+5` through `+6` |
+| 5 | 2 | `discriminator` | `bytes[2]` | little | spec | discriminator `00 00` or `ff ff` at `+5` through `+6` |
 | 7 | 1 | `face_ref_0` | `u8` | little | spec | the references occupy `+7` and `+8` |
 | 8 | 1 | `face_ref_1` | `u8` | little | spec | the references occupy `+7` and `+8` |
 
@@ -271,11 +315,24 @@ Header only; the width-`W` header token occupies +4..+4+W and the payload starts
 | 2 | 1 | `class` | `u8` | little | spec | +2 class +3 payload_len:u8 +4 header_token (W bytes) |
 | 3 | 1 | `payload_len` | `u8` | little | spec | +3 payload_len:u8 +4 header_token (W bytes) payload @ +4+W |
 
+## `allocation_journal_preface_frame`
+
+Spec §6 · layout: byte offsets · size: 11 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/wire/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 3 | `lead` | `bytes[3]` | little | spec | \| `+0` \| `u8[3]` \| journal lead `a8 06 7a` \| · value `[168, 6, 122]` |
+| 3 | 4 | `preface_word` | `u32` | little | spec | \| `+3` \| `u32le` \| retained preface word \| |
+| 7 | 4 | `journal_length` | `u32` | little | spec | \| `+7` \| `u32le` \| journal length in bytes \| |
+
 ## `a8_object_stream_frame`
 
 Spec §6.6 · layout: byte offsets · size: 11 B
 
-`frame_flag` is `03`, `13`, or `83`. References inside the payload are compact tokens selecting an id width (`18` selects u16, `38` selects u24).
+`frame_flag` is `03`, `13`, `83`, or `93`. References inside the payload are compact tokens selecting an id width (`18` selects u16, `38` selects u24).
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -419,6 +476,99 @@ Parsed by:
 | 7 | 2 | `zero_run` | `bytes[2]` | little | spec | <payload_size_u16le> 00 00 <record_id_u32le> <payload> |
 | 9 | 4 | `record_id` | `u32` | little | spec | <record_id_u32le> <payload>`, stride `payload_size + 13` |
 
+## `early_geometry_header`
+
+Spec §9.1 · layout: byte offsets · size: 9 B
+
+`order` gives the byte order of the stream: `01` is little-endian and `00` is big-endian. The header text follows.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/early_form.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `order` | `u8` | unstated | spec | `order:u8 length:u32 text_length:u32 text:bytes[text_length]` |
+| 1 | 4 | `byte_length` | `u32` | unstated | spec | The specification omits a fixed endianness; `order` of the stream selects it. |
+| 5 | 4 | `text_length` | `u32` | unstated | spec | The specification omits a fixed endianness; `order` of the stream selects it. |
+
+## `early_geometry_record`
+
+Spec §9.1 · layout: byte offsets · size: 21 B
+
+Frame of a wide record. Its integers have the byte order of the stream header. The counted payload follows.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/early_form.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `identity` | `u32` | unstated | spec | The specification omits a fixed endianness; `order` of the stream selects it. |
+| 4 | 2 | `class` | `u16` | unstated | spec | The specification omits a fixed endianness; `order` of the stream selects it. |
+| 6 | 2 | `mark` | `u16` | unstated | spec | The specification omits a fixed endianness; `order` of the stream selects it. |
+| 8 | 4 | `zero` | `u32` | unstated | spec | The specification omits a fixed endianness; `order` of the stream selects it. |
+| 12 | 4 | `payload_size` | `u32` | unstated | spec | The specification omits a fixed endianness; `order` of the stream selects it. |
+| 16 | 4 | `second_zero` | `u32` | unstated | spec | The specification omits a fixed endianness; `order` of the stream selects it. |
+| 20 | 1 | `kind` | `u8` | unstated | spec | The wide kinds `00`, `80`, and `81` are the kinds `03`, `13`, and `53` |
+
+## `e5_c8_plane_masked_prefix`
+
+Spec §9 · layout: byte offsets · size: 26 B
+
+Payload-relative prefix of a masked class-`0xc8` plane. The variable axis lane and the final 48-byte marker/bound tail follow this prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `prefix` | `u8` | little | spec | prefix `0x80` at payload `+0` · value `128` |
+| 1 | 24 | `origin` | `f64[3]` | little | spec | its origin at record `+14` (payload `+1`) |
+| 25 | 1 | `zero_mask` | `u8` | little | spec | a zero-mask at payload `+25` |
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs` — The plane payload opens with the zero-reference prefix.
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs` — The zero-mask is the byte after the origin.
+
+## `e5_c8_plane_axis_tail`
+
+Spec §9 · layout: byte offsets · size: 48 B
+
+Terminal lane of a masked class-`0xc8` payload. Offset 0 is the first marker, 48 bytes before the payload end.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `markers` | `f64[2]` | little | spec | followed by markers `(1.0, 1.0)` |
+| 16 | 32 | `bounds` | `f64[4]` | little | spec | and four natural UV bounds |
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs` — The marker pair starts 48 bytes before the payload end.
+
+## `e5_c8_plane_unmasked_payload`
+
+Spec §9 · layout: byte offsets · size: 121 B
+
+Complete unmasked class-`0xc8` payload. There is no zero-mask byte; the six axis components begin at the masked form's mask offset.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `prefix` | `u8` | little | spec | prefix `0x80` at payload `+0` · value `128` |
+| 1 | 24 | `origin` | `f64[3]` | little | spec | its origin at record `+14` (payload `+1`) |
+| 25 | 48 | `axes` | `f64[6]` | little | spec | six axis components, two markers, and four bounds |
+| 73 | 16 | `markers` | `f64[2]` | little | spec | six axis components, two markers, and four bounds |
+| 89 | 32 | `bounds` | `f64[4]` | little | spec | six axis components, two markers, and four bounds |
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs` — The unmasked plane payload is exactly 121 bytes.
+
 ## `numeric_pair_prefix`
 
 Spec §7.3 · layout: byte offsets · size: 8 B
@@ -448,16 +598,6 @@ Both slots are binary64. Nullable slots use the variable-width production instea
 | 17 | 1 | `slot1_marker` | `u8` | little | spec | `E6` at eight and seventeen · value `230` |
 | 18 | 8 | `slot1_bits` | `u64` | little | spec | the two `u64le` bit fields at nine and eighteen |
 | 26 | 2 | `terminators` | `bytes[2]` | little | spec | `FE FE` at twenty-six |
-
-## `sketch_owner_list_prefix`
-
-Spec §7.3 · layout: byte offsets · size: 1 B
-
-The count atom starts at payload offset one. It is one greater than the number of tagged member references; a terminal 0x81 closes the list.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `list_marker` | `u8` | little | spec | Its first byte is `3B`; the count atom follows at payload offset one. · value `59` |
 
 ## `sketch_placement_controls`
 
@@ -525,32 +665,24 @@ Parsed by:
 | 6 | 1 | `green` | `u8` | little | spec | `marker[4] A B G R` |
 | 7 | 1 | `red` | `u8` | little | spec | `marker[4] A B G R` |
 
-## `gsmproject_range_frame_program`
+## `standard_edge_table_delimiter`
 
-Spec §7.3 · layout: byte offsets · size: 19 B
+Spec §5.2 · layout: byte offsets · size: 8 B
 
-Complete R-selected frame program; the two compact context atoms do not assign coordinates.
+The high digit F of the second byte is the delimiter family: 2 in a standard spine. The three color bytes select nothing.
 
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `initial_terminator` | `u8` | little | spec | 19 bytes, with canonical one-byte atoms at offsets one and ten. · value `254` |
-| 1 | 1 | `first_context_atom` | `u8` | little | spec | 19 bytes, with canonical one-byte atoms at offsets one and ten. |
-| 2 | 8 | `first_program` | `bytes[8]` | little | spec | DC 72 E8 D4 08 37 82 FE |
-| 10 | 1 | `second_context_atom` | `u8` | little | spec | 19 bytes, with canonical one-byte atoms at offsets one and ten. |
-| 11 | 8 | `second_program` | `bytes[8]` | little | spec | E2 E5 E8 C0 1C 37 82 FE |
-
-## `gsmproject_range_frame_references`
-
-Spec §7.3 · layout: byte offsets · size: 86 B
-
-14 ordered fixed-width reference fields, followed by the exact terminal pair.
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/standard/fbb.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 18 | `origin_references` | `bytes[18]` | little | spec | The first three identities supply the frame origin in millimetres |
-| 18 | 54 | `matrix_references` | `bytes[54]` | little | spec | the next nine supply a row-major orthonormal matrix |
-| 72 | 12 | `support_references` | `bytes[12]` | little | spec | The final two identities retain support incidences. |
-| 84 | 2 | `terminal_pair` | `bytes[2]` | little | spec | 86 bytes, with 14 distinct source-ordered identities. |
+| 0 | 1 | `opcode` | `u8` | little | spec | delimiter := 10 <F4> 04 ff ff <B> <G> <R> |
+| 1 | 1 | `family` | `u8` | little | spec | delimiter := 10 <F4> 04 ff ff <B> <G> <R> |
+| 2 | 2 | `suffix` | `bytes[2]` | little | spec | delimiter := 10 <F4> 04 ff ff <B> <G> <R> |
+| 4 | 1 | `alpha` | `u8` | little | spec | delimiter := 10 <F4> 04 ff ff <B> <G> <R> |
+| 5 | 1 | `blue` | `u8` | little | spec | delimiter := 10 <F4> 04 ff ff <B> <G> <R> |
+| 6 | 1 | `green` | `u8` | little | spec | delimiter := 10 <F4> 04 ff ff <B> <G> <R> |
+| 7 | 1 | `red` | `u8` | little | spec | delimiter := 10 <F4> 04 ff ff <B> <G> <R> |
 
 ## `storage_member_core`
 
@@ -658,7 +790,7 @@ Parsed by:
 | 64 | 8 | `v_shift` | `f64` | little | spec | \| `+64` \| `f64le` \| V original-to-active shift \| |
 | 72 | 6 | `extrapolation_flags` | `u16[3]` | little | spec | \| `+72` \| `3×u16le` \| extrapolation flags \| |
 | 78 | 64 | `extrapolation_continuation` | `f64[8]` | little | spec | \| `+78` \| `8×f64le` \| extrapolation continuation scalars \| |
-| 142 | 6 | `extrapolation_suffix` | `u8[6]` | little | spec | \| `+142` \| `6×u8` \| extrapolation suffix controls \| |
+| 142 | 6 | `extrapolation_suffix` | `u8[6]` | little | spec | \| `+142` \| `6×u8` \| extrapolation suffix controls, when neither descriptor has a second count \| |
 
 ## `e5_affine_support_tail`
 
@@ -810,7 +942,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 6 | `branch` | `bytes[6]` | little | spec | \| `+0` \| `bytes[6]` \| absent scalar jet: `05 00 00 00 00 00` \| · value `[5, 0, 0, 0, 0, 0]` |
+| 0 | 6 | `branch` | `bytes[6]` | little | spec | \| `+0` \| `bytes[6]` \| absent scalar jet: `05 00 a b 00 00` \| |
 | 6 | 16 | `maximal_u` | `f64[2]` | little | spec | \| `+6` \| `f64le[2]` \| maximal U limits \| |
 
 ## `consolidated_parameter_point_inline_prefix`
@@ -1050,7 +1182,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `result_kind` | `u8` | little | spec | \| `+0` \| `u8` \| result kind: `05` cone, `09` plane \| |
+| 0 | 1 | `result_kind` | `u8` | little | spec | \| `+0` \| `u8` \| result kind: `01` ruled surface, `05` cone, `09` plane \| |
 | 1 | 1 | `contact_order` | `u8` | little | spec | \| `+1` \| `u8` \| support contact order: `01` lower/upper, `05` upper/lower \| |
 | 2 | 1 | `fixed_literal` | `u8` | little | spec | \| `+2` \| `u8` \| fixed literal `01` \| · value `1` |
 | 3 | 1 | `support0_side` | `u8` | little | spec | \| `+3` \| `u8` \| support-0 inward halfspace: `03` negative, `05` positive \| |
@@ -1310,30 +1442,14 @@ Parsed by:
 | 161 | 16 | `minor_domain` | `f64[2]` | little | spec | For `b5 03 2b`, the 201-byte payload |
 | 177 | 8 | `major_scale` | `f64` | little | spec | For `b5 03 2b`, the 201-byte payload |
 | 185 | 8 | `minor_scale` | `f64` | little | spec | For `b5 03 2b`, the 201-byte payload |
-| 193 | 8 | `reserved` | `bytes[8]` | little | spec | For `b5 03 2b`, the 201-byte payload |
-
-## `indexed_visualization_point_header`
-
-Spec §5.4.2 · layout: byte offsets · size: 19 B
-
-Parsed by:
-- `crates/cadmpeg-codec-catia/src/solve/missing_edge.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 6 | `marker` | `bytes[6]` | little | spec | ff ff 02 00 01 ff |
-| 6 | 4 | `entry_count` | `u32` | little | spec | entry_count:u32le |
-| 10 | 1 | `secondary_sentinel` | `u8` | little | spec | ff secondary_count:u32le · value `255` |
-| 11 | 4 | `secondary_count` | `u32` | little | spec | ff secondary_count:u32le |
-| 15 | 3 | `reserved` | `bytes[3]` | little | spec | 00 00 00 mode:u8 |
-| 18 | 1 | `mode` | `u8` | little | spec | 00 00 00 mode:u8 |
+| 193 | 8 | `major_shift` | `f64` | little | spec | For `b5 03 2b`, the 201-byte payload |
 
 ## `indexed_visualization_point_row`
 
 Spec §5.4.2 · layout: byte offsets · size: 12 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/solve/missing_edge.rs`
+- `crates/cadmpeg-codec-catia/src/visualization_table.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -1341,17 +1457,73 @@ Parsed by:
 | 4 | 4 | `y` | `f32` | little | spec | world-space XYZ coordinate of trim handle |
 | 8 | 4 | `z` | `f32` | little | spec | world-space XYZ coordinate of trim handle |
 
-## `indexed_visualization_scalar_prefix`
+## `compact_face_count_first_header`
 
-Spec §5.4.2 · layout: byte offsets · size: 5 B
+Spec §5.4.3 · layout: byte offsets · size: 8 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/solve/missing_edge.rs`
+- `crates/cadmpeg-codec-catia/src/compact_mesh.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `delimiter` | `u8` | little | spec | scalar_count:u32le · value `255` |
-| 1 | 4 | `scalar_count` | `u32` | little | spec | scalar_count:u32le |
+| 0 | 4 | `marker` | `bytes[4]` | little | spec | or `ff ff 00 ff` and `scalar_count:u32le` |
+| 4 | 4 | `scalar_count` | `u32` | little | spec | scalar_count:u32le |
+
+## `compact_face_count_u8_header`
+
+Spec §5.4.3 · layout: byte offsets · size: 4 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/compact_mesh.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 3 | `marker` | `bytes[3]` | little | spec | or `ff ff 00` and a one-byte `scalar_count` other than `ff` |
+| 3 | 1 | `scalar_count` | `u8` | little | spec | one-byte `scalar_count` other than `ff` |
+
+## `compact_face_mesh_prefix`
+
+Spec §5.4.3 · layout: byte offsets · size: 13 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/compact_mesh.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `sag` | `f32` | little | spec | sag:f32le |
+| 4 | 4 | `angle` | `f32` | little | spec | angle:f32le |
+| 8 | 4 | `magic` | `bytes[4]` | little | spec | a5 d4 68 53 |
+| 12 | 1 | `kind` | `u8` | little | spec | The byte after the header is the coordinate kind |
+
+## `compact_face_record_header`
+
+Spec §5.4.3 · layout: byte offsets · size: 9 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/compact_mesh.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `color` | `u8` | little | spec | color `20`, `30`, or `b0` |
+| 1 | 3 | `mark` | `bytes[3]` | little | spec | The mark prefix is `04 04 ff` · value `[4, 4, 255]` |
+| 8 | 1 | `flag` | `u8` | little | spec | The flag at `+8` is `50` or `51` |
+
+Unstated regions:
+
+- `4..8` (4 B): Color `20` or `30` stores `ff` then three header bytes. Color `b0` stores four header bytes.
+
+## `surfacic_face_mesh_marker`
+
+Spec §5.4.4 · layout: byte offsets · size: 4 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/visualization_table.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `zero` | `u8` | little | spec | marker `00 <form:u8> 02 0a` |
+| 1 | 1 | `form` | `u8` | little | spec | `00 <form:u8> 02 0a` |
+| 2 | 2 | `marker` | `bytes[2]` | little | spec | marker `00 <form:u8> 02 0a` |
 
 ## `b_four_reference_edge_payload`
 
@@ -1381,10 +1553,228 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 40 | `parameters` | `f64[5]` | little | spec | parameter_min:f64le parameter_max:f64le 0:f64le radius:f64le radius:f64le |
+| 0 | 40 | `parameters` | `f64[5]` | little | spec | parameter_min:f64le parameter_max:f64le section_min:f64le section_max:f64le radius:f64le |
 | 40 | 4 | `sense` | `i32` | little | spec | sense:i32le |
-| 44 | 16 | `maximal_v` | `f64[2]` | little | spec | sense:i32le 0:f64le radius:f64le |
-| 60 | 3 | `terminal` | `bytes[3]` | little | spec | sense:i32le 0:f64le radius:f64le 01 00 00 · value `[1, 0, 0]` |
+| 44 | 16 | `maximal_v` | `f64[2]` | little | spec | sense:i32le widest_min:f64le widest_max:f64le |
+| 60 | 3 | `terminal` | `bytes[3]` | little | spec | sense:i32le widest_min:f64le widest_max:f64le 01 00 00 · value `[1, 0, 0]` |
+
+## `e5_fillet_wrapper_tail`
+
+Spec §9 · layout: byte offsets · size: 28 B
+
+The tail follows the five references. Its start is not a fixed payload offset.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/graph.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `kind` | `u16` | little | spec | kind:u16le |
+| 2 | 2 | `flag` | `u16` | little | spec | flag:u16le |
+| 4 | 8 | `scalar` | `f64` | little | spec | scalar:f64le |
+| 12 | 2 | `sense0` | `i16` | little | spec | sense0:i16le |
+| 14 | 2 | `sense1` | `i16` | little | spec | sense1:i16le |
+| 16 | 8 | `extra` | `f64` | little | spec | extra:f64le |
+| 24 | 2 | `mark0` | `i16` | little | spec | mark0:i16le |
+| 26 | 2 | `mark1` | `i16` | little | spec | mark1:i16le |
+
+## `e5_sphere`
+
+Spec §9 · layout: byte offsets · size: 153 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `lead` | `u8` | little | spec | Its payload is `80 center:f64le[3] · value `128` |
+| 1 | 24 | `center` | `f64[3]` | little | spec | center:f64le[3] |
+| 25 | 24 | `axis_u` | `f64[3]` | little | spec | axis_u:f64le[3] |
+| 49 | 24 | `axis_v` | `f64[3]` | little | spec | axis_v:f64le[3] |
+| 73 | 24 | `axis_w` | `f64[3]` | little | spec | axis_w:f64le[3] |
+| 97 | 8 | `radius` | `f64` | little | spec | radius:f64le azimuth:f64le[2] |
+| 105 | 16 | `azimuth` | `f64[2]` | little | spec | azimuth:f64le[2] |
+| 121 | 16 | `latitude` | `f64[2]` | little | spec | latitude:f64le[2] |
+| 137 | 8 | `construction_radius` | `f64` | little | spec | construction_radius:f64le |
+| 145 | 8 | `chart_origin` | `f64` | little | spec | chart_origin:f64le |
+
+## `e5_cylinder_payload`
+
+Spec §9 · layout: byte offsets · size: 129 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `lead` | `u8` | little | spec | Both lengths store `80 origin:f64le[3] · value `128` |
+| 1 | 24 | `origin` | `f64[3]` | little | spec | origin:f64le[3] |
+| 25 | 24 | `frame_u` | `f64[3]` | little | spec | frame_u:f64le[3] |
+| 49 | 24 | `frame_v` | `f64[3]` | little | spec | frame_v:f64le[3] |
+| 73 | 8 | `radius` | `f64` | little | spec | radius:f64le u_range:f64le[2] |
+| 81 | 16 | `u_range` | `f64[2]` | little | spec | u_range:f64le[2] |
+| 97 | 16 | `v_range` | `f64[2]` | little | spec | v_range:f64le[2] |
+| 113 | 8 | `mark_u` | `f64` | little | spec | mark_u:f64le |
+| 121 | 8 | `mark_v` | `f64` | little | spec | mark_v:f64le |
+
+## `e5_cone_payload`
+
+Spec §9 · layout: byte offsets · size: 185 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `lead` | `u8` | little | spec | A class-`0xca` payload is 185 bytes: `80 origin:f64le[3] · value `128` |
+| 1 | 24 | `origin` | `f64[3]` | little | spec | origin:f64le[3] frame_u:f64le[3] frame_v:f64le[3] axis:f64le[3] |
+| 25 | 24 | `frame_u` | `f64[3]` | little | spec | frame_u:f64le[3] frame_v:f64le[3] axis:f64le[3] |
+| 49 | 24 | `frame_v` | `f64[3]` | little | spec | frame_v:f64le[3] axis:f64le[3] |
+| 73 | 24 | `axis` | `f64[3]` | little | spec | axis:f64le[3] angle:f64le |
+| 97 | 8 | `angle` | `f64` | little | spec | angle:f64le reference_radius:f64le |
+| 105 | 8 | `reference_radius` | `f64` | little | spec | reference_radius:f64le u_range:f64le[2] |
+| 113 | 16 | `u_range` | `f64[2]` | little | spec | u_range:f64le[2] v_range:f64le[2] |
+| 129 | 16 | `v_range` | `f64[2]` | little | spec | v_range:f64le[2] u_scale:f64le |
+| 145 | 8 | `u_scale` | `f64` | little | spec | u_scale:f64le v_scale:f64le |
+| 153 | 8 | `v_scale` | `f64` | little | spec | v_scale:f64le zero:f64le |
+| 161 | 8 | `zero` | `f64` | little | spec | The stored zero is exactly 0 · value `0.0` |
+
+Unstated regions:
+
+- `169..185` (16 B): The final 16 bytes are unread.
+
+## `e5_torus_payload`
+
+Spec §9 · layout: byte offsets · size: 201 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `lead` | `u8` | little | spec | A class-`0xcc` payload is 201 bytes: `80 origin:f64le[3] · value `128` |
+| 1 | 24 | `origin` | `f64[3]` | little | spec | 80 origin:f64le[3] frame_u:f64le[3] frame_v:f64le[3] axis:f64le[3] major_radius:f64le |
+| 25 | 24 | `frame_u` | `f64[3]` | little | spec | frame_u:f64le[3] frame_v:f64le[3] axis:f64le[3] major_radius:f64le |
+| 49 | 24 | `frame_v` | `f64[3]` | little | spec | frame_v:f64le[3] axis:f64le[3] major_radius:f64le |
+| 73 | 24 | `axis` | `f64[3]` | little | spec | axis:f64le[3] major_radius:f64le |
+| 97 | 8 | `major_radius` | `f64` | little | spec | major_radius:f64le minor_radius:f64le |
+| 105 | 8 | `minor_radius` | `f64` | little | spec | minor_radius:f64le u_angles:f64le[2] |
+| 113 | 16 | `u_angles` | `f64[2]` | little | spec | u_angles:f64le[2] v_angles:f64le[2] |
+| 129 | 16 | `v_angles` | `f64[2]` | little | spec | v_angles:f64le[2] limits:f64le[4] |
+| 145 | 32 | `limits` | `f64[4]` | little | spec | limits:f64le[4] chart_major_radius:f64le |
+| 177 | 8 | `chart_major_radius` | `f64` | little | spec | chart_major_radius:f64le chart_minor_radius:f64le |
+| 185 | 8 | `chart_minor_radius` | `f64` | little | spec | chart_minor_radius:f64le last:f64le |
+| 193 | 8 | `last` | `f64` | little | spec | chart_minor_radius:f64le last:f64le |
+
+## `e5_extrusion_surface_tail`
+
+Spec §9 · layout: byte offsets · size: 80 B
+
+The tail follows the restricted references. Its start is not a fixed payload offset.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/sweeps.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 24 | `direction` | `f64[3]` | little | spec | direction:f64le[3] length_range:f64le[2] |
+| 24 | 16 | `length_range` | `f64[2]` | little | spec | length_range:f64le[2] one:f64le |
+| 40 | 8 | `one` | `f64` | little | spec | one:f64le zero:f64le slot:f64le · value `1.0` |
+| 48 | 8 | `zero` | `f64` | little | spec | zero:f64le slot:f64le · value `0.0` |
+| 56 | 8 | `slot` | `f64` | little | spec | slot:f64le profile_limit:f64le |
+| 64 | 8 | `profile_limit` | `f64` | little | spec | profile_limit:f64le words:u32le[2] |
+| 72 | 4 | `word0` | `u32` | little | spec | profile_limit:f64le words:u32le[2] |
+| 76 | 4 | `word1` | `u32` | little | spec | profile_limit:f64le words:u32le[2] |
+
+## `e5_ruled_surface_tail`
+
+Spec §9 · layout: byte offsets · size: 48 B
+
+The tail follows the channel lanes. Its start is not a fixed payload offset.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/ruled.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `parameter_range` | `f64[2]` | little | spec | parameter_range:f64le[2] section_range:f64le[2] |
+| 16 | 16 | `section_range` | `f64[2]` | little | spec | section_range:f64le[2] widest_section:f64le[2] |
+| 32 | 16 | `widest_section` | `f64[2]` | little | spec | widest_section:f64le[2] |
+
+## `e5_revolution_surface_tail`
+
+Spec §9 · layout: byte offsets · size: 180 B
+
+The tail follows the restricted references. Its start is not a fixed payload offset.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/sweeps.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 24 | `origin` | `f64[3]` | little | spec | origin:f64le[3] frame_u:f64le[3] frame_v:f64le[3] axis:f64le[3] angles:f64le[2] |
+| 24 | 24 | `frame_u` | `f64[3]` | little | spec | frame_u:f64le[3] frame_v:f64le[3] axis:f64le[3] angles:f64le[2] |
+| 48 | 24 | `frame_v` | `f64[3]` | little | spec | frame_v:f64le[3] axis:f64le[3] angles:f64le[2] |
+| 72 | 24 | `axis` | `f64[3]` | little | spec | axis:f64le[3] angles:f64le[2] |
+| 96 | 16 | `angles` | `f64[2]` | little | spec | angles:f64le[2] profile_range:f64le[2] |
+| 112 | 16 | `profile_range` | `f64[2]` | little | spec | profile_range:f64le[2] words:u32le[2] |
+| 128 | 4 | `word0` | `u32` | little | spec | words:u32le[2] angle_scale:f64le |
+| 132 | 4 | `word1` | `u32` | little | spec | words:u32le[2] angle_scale:f64le |
+| 136 | 8 | `angle_scale` | `f64` | little | spec | angle_scale:f64le ones:f64le[2] |
+| 144 | 16 | `ones` | `f64[2]` | little | spec | ones:f64le[2] zero:f64le |
+| 160 | 8 | `zero` | `f64` | little | spec | zero:f64le word:u32le · value `0.0` |
+| 168 | 4 | `word2` | `u32` | little | spec | word:u32le last:f64le |
+| 172 | 8 | `last` | `f64` | little | spec | word:u32le last:f64le |
+
+## `e5_offset_result_tail`
+
+Spec §9 · layout: byte offsets · size: 42 B
+
+The tail follows the restricted references. Its start is not a fixed payload offset.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/graph.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `distance` | `f64` | little | spec | distance:f64le kind:u16le |
+| 8 | 2 | `kind` | `u16` | little | spec | kind:u16le first_range:f64le[2] |
+| 10 | 16 | `first_range` | `f64[2]` | little | spec | first_range:f64le[2] second_range:f64le[2] |
+| 26 | 16 | `second_range` | `f64[2]` | little | spec | second_range:f64le[2]` |
+
+## `e5_offset_surface_tail`
+
+Spec §9 · layout: byte offsets · size: 40 B
+
+The tail follows the restricted reference. Its start is not a fixed payload offset.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/sweeps.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `distance` | `f64` | little | spec | distance:f64le u_lo:f64le |
+| 8 | 8 | `u_lo` | `f64` | little | spec | u_lo:f64le v_lo:f64le |
+| 16 | 8 | `v_lo` | `f64` | little | spec | v_lo:f64le u_hi:f64le |
+| 24 | 8 | `u_hi` | `f64` | little | spec | u_hi:f64le v_hi:f64le |
+| 32 | 8 | `v_hi` | `f64` | little | spec | v_hi:f64le` |
+
+## `e5_parallel_curve_tail`
+
+Spec §9 · layout: byte offsets · size: 68 B
+
+The tail follows the restricted reference. Its start is not a fixed payload offset.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/sweeps.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `source_range` | `f64[2]` | little | spec | source_range:f64le[2] word:u32le |
+| 16 | 4 | `word` | `u32` | little | spec | word:u32le offset:f64le · value `1` |
+| 20 | 8 | `offset` | `f64` | little | spec | offset:f64le normal:f64le[3] |
+| 28 | 24 | `normal` | `f64[3]` | little | spec | normal:f64le[3] parameter_range:f64le[2] |
+| 52 | 16 | `parameter_range` | `f64[2]` | little | spec | parameter_range:f64le[2]` |
 
 ## `b5_line_profile`
 
@@ -1419,6 +1809,107 @@ Parsed by:
 | 97 | 8 | `one` | `f64` | little | spec | For `b5 03 0f`, the 113-byte payload is |
 | 105 | 8 | `chart_origin` | `f64` | little | spec | For `b5 03 0f`, the 113-byte payload is |
 
+## `a5_guide_jet_tail`
+
+Spec §6.4 · layout: byte offsets · size: 48 B
+
+The tail ends the payload of the `a5 03 39` and `a8 03 39` guide jets.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `u_limits` | `f64[2]` | little | spec | `<u_limits:2f64le> <v_limits:2f64le> <guide_v:2f64le>` |
+| 16 | 16 | `v_limits` | `f64[2]` | little | spec | `<u_limits:2f64le> <v_limits:2f64le> <guide_v:2f64le>` |
+| 32 | 16 | `guide_v` | `f64[2]` | little | spec | `<u_limits:2f64le> <v_limits:2f64le> <guide_v:2f64le>` |
+
+## `b5_surface_copy_tail`
+
+Spec §6.7 · layout: byte offsets · size: 132 B
+
+The tail starts after the variable-width base reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/b5/graph/surface_copy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 32 | `bounds` | `f64[4]` | little | spec | `<u0:f64le> <v0:f64le> <u1:f64le> <v1:f64le>` at `+0` |
+| 32 | 4 | `ordinals` | `u8[4]` | little | spec | one compact knot ordinal for each bound at `+32` |
+| 36 | 24 | `image_x` | `f64[3]` | little | spec | `<image_x:3f64le> <image_y:3f64le> <image_z:3f64le> <translation:3f64le>` at `+36` |
+| 60 | 24 | `image_y` | `f64[3]` | little | spec | `<image_x:3f64le> <image_y:3f64le> <image_z:3f64le> <translation:3f64le>` at `+36` |
+| 84 | 24 | `image_z` | `f64[3]` | little | spec | `<image_x:3f64le> <image_y:3f64le> <image_z:3f64le> <translation:3f64le>` at `+36` |
+| 108 | 24 | `translation` | `f64[3]` | little | spec | `<image_x:3f64le> <image_y:3f64le> <image_z:3f64le> <translation:3f64le>` at `+36` |
+
+## `b5_ellipse_pcurve_tail`
+
+Spec §6.7 · layout: byte offsets · size: 74 B
+
+The tail starts after the variable-width support reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/b5/graph.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `center` | `f64[2]` | little | spec | then has exactly 74 bytes: `center:2f64le 05 05 semi_axes:2f64le rotation:f64le stations:2f64le orientation:f64le period_origin:f64le` |
+| 16 | 2 | `controls` | `bytes[2]` | little | spec | then has exactly 74 bytes: `center:2f64le 05 05 semi_axes:2f64le rotation:f64le stations:2f64le orientation:f64le period_origin:f64le` |
+| 18 | 16 | `semi_axes` | `f64[2]` | little | spec | then has exactly 74 bytes: `center:2f64le 05 05 semi_axes:2f64le rotation:f64le stations:2f64le orientation:f64le period_origin:f64le` |
+| 34 | 8 | `rotation` | `f64` | little | spec | then has exactly 74 bytes: `center:2f64le 05 05 semi_axes:2f64le rotation:f64le stations:2f64le orientation:f64le period_origin:f64le` |
+| 42 | 16 | `stations` | `f64[2]` | little | spec | then has exactly 74 bytes: `center:2f64le 05 05 semi_axes:2f64le rotation:f64le stations:2f64le orientation:f64le period_origin:f64le` |
+| 58 | 8 | `orientation` | `f64` | little | spec | then has exactly 74 bytes: `center:2f64le 05 05 semi_axes:2f64le rotation:f64le stations:2f64le orientation:f64le period_origin:f64le` |
+| 66 | 8 | `period_origin` | `f64` | little | spec | then has exactly 74 bytes: `center:2f64le 05 05 semi_axes:2f64le rotation:f64le stations:2f64le orientation:f64le period_origin:f64le` |
+
+## `b5_wide_fillet_tail`
+
+Spec §6.7 · layout: byte offsets · size: 28 B
+
+The tail starts after the five variable-width references.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/b5/graph.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `result` | `u16` | little | spec | `<result:u16le> <one:u16le> <radius:f64le> <side0:u16le> <side1:u16le> <zero:f64le> <order:u16le> <closure:u16le>` |
+| 2 | 2 | `literal` | `u16` | little | spec | `<result:u16le> <one:u16le> <radius:f64le> <side0:u16le> <side1:u16le> <zero:f64le> <order:u16le> <closure:u16le>` |
+| 4 | 8 | `radius` | `f64` | little | spec | `<result:u16le> <one:u16le> <radius:f64le> <side0:u16le> <side1:u16le> <zero:f64le> <order:u16le> <closure:u16le>` |
+| 12 | 2 | `support0_side` | `u16` | little | spec | `<result:u16le> <one:u16le> <radius:f64le> <side0:u16le> <side1:u16le> <zero:f64le> <order:u16le> <closure:u16le>` |
+| 14 | 2 | `support1_side` | `u16` | little | spec | `<result:u16le> <one:u16le> <radius:f64le> <side0:u16le> <side1:u16le> <zero:f64le> <order:u16le> <closure:u16le>` |
+| 16 | 8 | `zero` | `f64` | little | spec | `<result:u16le> <one:u16le> <radius:f64le> <side0:u16le> <side1:u16le> <zero:f64le> <order:u16le> <closure:u16le>` |
+| 24 | 2 | `contact_order` | `u16` | little | spec | `<result:u16le> <one:u16le> <radius:f64le> <side0:u16le> <side1:u16le> <zero:f64le> <order:u16le> <closure:u16le>` |
+| 26 | 2 | `closure` | `u16` | little | spec | `<result:u16le> <one:u16le> <radius:f64le> <side0:u16le> <side1:u16le> <zero:f64le> <order:u16le> <closure:u16le>` |
+
+## `b5_great_circle_pcurve_tail`
+
+Spec §6.7 · layout: byte offsets · size: 99 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/b5/graph.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 32 | `bounds` | `f64[4]` | little | spec | In a `b5 03 1d` record, the principal form has 99 bytes after the support reference |
+| 32 | 2 | `affine_tag` | `bytes[2]` | little | spec | In a `b5 03 1d` record, the principal form has 99 bytes after the support reference · value `[5, 129]` |
+| 34 | 24 | `affine` | `f64[3]` | little | spec | In a `b5 03 1d` record, the principal form has 99 bytes after the support reference |
+| 58 | 1 | `circle_tag` | `bytes[1]` | little | spec | In a `b5 03 1d` record, the principal form has 99 bytes after the support reference · value `[29]` |
+| 59 | 40 | `circle` | `f64[5]` | little | spec | In a `b5 03 1d` record, the principal form has 99 bytes after the support reference |
+
+## `b5_reflected_great_circle_pcurve_tail`
+
+Spec §6.7 · layout: byte offsets · size: 218 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/b5/graph.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 32 | `bounds` | `f64[4]` | little | spec | The equator-reflected form has 218 bytes after it |
+| 32 | 2 | `u_selector_tag` | `bytes[2]` | little | spec | the U selector is `11 82 (1,0,0)` · value `[17, 130]` |
+| 34 | 24 | `u_selector` | `f64[3]` | little | spec | the U selector is `11 82 (1,0,0)` |
+| 58 | 67 | `u_expression` | `bytes[67]` | little | spec | each inner expression is the 67-byte string |
+| 125 | 2 | `v_selector_tag` | `bytes[2]` | little | spec | the V selector is `11 82 (0,-1,0)` · value `[17, 130]` |
+| 127 | 24 | `v_selector` | `f64[3]` | little | spec | the V selector is `11 82 (0,-1,0)` |
+| 151 | 67 | `v_expression` | `bytes[67]` | little | spec | each inner expression is the 67-byte string |
+
 ## `b5_revolution_carrier_tail`
 
 Spec §6.7 · layout: byte offsets · size: 171 B
@@ -1440,7 +1931,7 @@ Parsed by:
 | 146 | 8 | `one1` | `f64` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
 | 154 | 8 | `zero` | `f64` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
 | 162 | 1 | `terminal` | `u8` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
-| 163 | 8 | `half_turn` | `f64` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
+| 163 | 8 | `angular_middle` | `f64` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
 
 ## `container_property_header`
 
@@ -1634,15 +2125,15 @@ Parsed by:
 
 Spec §3.6 · layout: byte offsets · size: 42 B
 
-`BagRep` (`0x62`) header starting at the `04 FD FF` marker.
+`BagRep` (`0x62`) header starting at the `04 FD FF` or `04 FF FF` marker. The generated marker value is the primary `04 FD FF` form.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/container/body_metadata.rs`
+- `crates/cadmpeg-codec-catia/src/container/scene_tree.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 3 | `marker` | `bytes[3]` | little | spec | `marker` at `+0`: `04 FD FF` (3 bytes) · value `[4, 253, 255]` |
-| 3 | 4 | `has_sphere` | `u32` | big | spec | `has_sphere` (`u32be`) at `+3`: `0` or `1` |
+| 3 | 4 | `has_sphere` | `u32` | big | spec | `has_sphere` (`u32be`) at `+3`: `0` or `1` when the marker is `04 FD FF` |
 | 28 | 4 | `entity_id` | `u32` | little | spec | `entity_id` (`u32le`) at `+28`: `CATPrtCont` entity identity |
 | 32 | 2 | `kind` | `bytes[2]` | little | spec | `kind` (`bytes[2]`) at `+32`: `FF 03` or `FF FF` |
 | 34 | 1 | `vis_byte` | `u8` | little | spec | `vis_byte` (`u8`) at `+34`: `0` hides the node and `1` shows the node |
@@ -1653,6 +2144,10 @@ Unstated regions:
 - `7..28` (21 B): `reserved_a` (`bytes[21]`) at `+7`. Open item CN-03 tracks its fields.
 - `35..38` (3 B): `reserved_b` (`bytes[3]`) at `+35`. Open item CN-03 tracks its fields.
 
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-catia/src/container/scene_tree.rs` — The parser admits the alternate BagRep marker `04 FF FF`.
+
 ## `mds_rep_allocation_header`
 
 Spec §3.6 · layout: byte offsets · size: 32 B
@@ -1660,7 +2155,7 @@ Spec §3.6 · layout: byte offsets · size: 32 B
 `3DRep` (`0x95`) and auxiliary (`0x64`/`0x78`) allocation-end header starting at `04 FD FF`.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/container/body_metadata.rs`
+- `crates/cadmpeg-codec-catia/src/container/scene_tree.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -1671,6 +2166,68 @@ Parsed by:
 Unstated regions:
 
 - `7..28` (21 B): `reserved` (`bytes[21]`) at `+7`. Open item CN-03 tracks its fields.
+
+## `mds_point_symbol`
+
+Spec §3.6 · layout: byte offsets · size: 58 B
+
+Symbol of a point, from the marker of its allocation-end header.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/container/scene_tree.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 32 | 6 | `kind` | `bytes[6]` | little | spec | `kind` (`bytes[6]`) at `+32`: `FF FF 02 00 01 54` · value `[255, 255, 2, 0, 1, 84]` |
+| 46 | 12 | `position` | `f32[3]` | little | spec | `position` (`f32le[3]`) at `+46` |
+
+Unstated regions:
+
+- `0..32` (32 B): The allocation-end header (`mds_rep_allocation_header`).
+- `38..46` (8 B): The bytes before the position. Not read.
+
+## `mds_plane_symbol`
+
+Spec §3.6 · layout: byte offsets · size: 84 B
+
+Symbol of a plane, from the marker of its allocation-end header.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/container/scene_tree.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 32 | 6 | `kind` | `bytes[6]` | little | spec | `kind` (`bytes[6]`) at `+32`: `FF FF 02 00 01 56` · value `[255, 255, 2, 0, 1, 86]` |
+| 44 | 12 | `center` | `f32[3]` | little | spec | `center` (`f32le[3]`) at `+44` |
+| 56 | 12 | `first_diagonal` | `f32[3]` | little | spec | `first_diagonal` (`f32le[3]`) at `+56` |
+| 68 | 12 | `second_diagonal` | `f32[3]` | little | spec | `second_diagonal` (`f32le[3]`) at `+68` |
+| 80 | 4 | `side` | `f32` | little | spec | `side` (`f32le`) at `+80` |
+
+Unstated regions:
+
+- `0..32` (32 B): The allocation-end header (`mds_rep_allocation_header`).
+- `38..44` (6 B): The bytes before the center. Not read.
+
+## `mds_line_symbol`
+
+Spec §3.6 · layout: byte offsets · size: 83 B
+
+Drawing of a line, from the marker of its allocation-end header.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/container/scene_tree.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 32 | 4 | `mark` | `bytes[4]` | little | spec | `mark` (`bytes[4]`) at `+32`: `FF FF 02 00` · value `[255, 255, 2, 0]` |
+| 55 | 4 | `ends_mark` | `bytes[4]` | little | spec | `ends_mark` (`bytes[4]`) at `+55`: `33 36 02 01` · value `[51, 54, 2, 1]` |
+| 59 | 12 | `start` | `f32[3]` | little | spec | `start` (`f32le[3]`) at `+59` |
+| 71 | 12 | `end` | `f32[3]` | little | spec | `end` (`f32le[3]`) at `+71` |
+
+Unstated regions:
+
+- `0..32` (32 B): The allocation-end header (`mds_rep_allocation_header`).
+- `36..55` (19 B): The line style. Not read.
 
 ## `entity_record_7c05_header`
 
@@ -1805,9 +2362,9 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `patch_limits` | `u16[4]` | little | spec | `<u_lo,u_hi,v_lo,v_hi:u16le[4]>` at `+0` |
-| 8 | 64 | `domain_and_chart` | `f64[8]` | little | spec | `<u_min,u_max,v_min,v_max,1.0,0.0,1.0,0.0:f64le[8]>` at `+8` |
+| 8 | 64 | `domain_and_chart` | `f64[8]` | little | spec | `<u_min,u_max,v_min,v_max,u_scale,u_shift,v_scale,v_shift:f64le[8]>` at `+8` |
 | 72 | 76 | `reserved` | `bytes[76]` | little | spec | 76 reserved bytes at `+72` |
-| 148 | 4 | `terminal` | `bytes[4]` | little | spec | `fe ff fe ff` at `+148` · value `[254, 255, 254, 255]` |
+| 148 | 4 | `terminal` | `u16[2]` | little | spec | one `u16le` terminal per axis at `+148` |
 
 ## `b2_axis_mask_cylinder_header`
 
@@ -1866,60 +2423,43 @@ Parsed by:
 
 Spec §6.3 · layout: ordered slots (no stated byte offsets) · size: not stated
 
-Variable-length compact `A_21`/`B_21` 2D B-spline pcurve payload (`0x1a`/`0x3a` store `span_count`; single-span `0x1e`/`0x3e` omit `span_count`).
+Compact `A_21`/`B_21` pcurve payload. The bits of `form` select the optional slots.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/families/spline_record.rs`
 
 | # | Slot | Type | Endian | Src | Meaning |
 | -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `support_ref` | `token_stream` | little | spec | `<support_ref> <form:0x1a\|0x3a\|0x1e\|0x3e> |
-| 1 | `form` | `u8` | little | spec | Forms `0x1e` and `0x3e` are single-span encodings |
-| 2 | `span_count` | `token_stream` | little | spec | forms `0x1a` and `0x3a` store `<span_count:compact>` |
-| 3 | `chord_len` | `f64` | little | spec | <chord_len:f64le> |
-| 4 | `degree_and_nknots` | `token_stream` | little | spec | <degree:compact(1..=5)> <nknots:compact(2..=4096)> |
-| 5 | `marker` | `token_stream` | little | spec | accept marker `0x0c` (implicit multiplicities) or `0x04` (explicit `compact` multiplicities) |
-| 6 | `knots` | `array` | little | spec | <knots:f64le[nknots]> |
-| 7 | `multiplicities` | `token_stream` | little | spec | [mults:compact[nknots]] |
-| 8 | `poles` | `array` | little | spec | <poles:f64le[2*pole_count]> |
-| 9 | `trailing` | `token_stream` | little | spec | and one trailing `4n+1` byte |
+| 0 | `support_ref` | `token_stream` | little | spec | `<support_ref> <form:u8> [span_count:compact] |
+| 1 | `form` | `u8` | little | spec | The bits of the form select the optional fields |
+| 2 | `span_count` | `token_stream` | little | spec | have one active span and store no span count |
+| 3 | `scalar` | `f64` | little | spec | Form `16` stores one positive scalar before the span length |
+| 4 | `last_span` | `f64` | little | spec | `last_span` is the length of the last active span |
+| 5 | `axis` | `subrecord` | little | spec | store a spline axis in one form: `<degree> <K> <marker> <knots:f64le[K]> [multiplicities]` |
+| 6 | `poles` | `array` | little | spec | <poles:f64le[2*pole_count]> [trailing:compact] [terminal:compact]` |
+| 7 | `trailing` | `token_stream` | little | spec | store the count of trailing spans after the poles |
+| 8 | `terminal` | `token_stream` | little | spec | store a terminal control after that count |
 
 ## `compact_nurbs_curve_payload`
 
 Spec §6.4 · layout: ordered slots (no stated byte offsets) · size: not stated
 
-Variable-length compact `A_16`/`B_16` polynomial 3D NURBS curve payload preceding the fixed 34-byte `compact_nurbs_curve_domain_tail`.
+Compact `A_16`/`B_16` curve payload.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/families/spline_record.rs`
 
 | # | Slot | Type | Endian | Src | Meaning |
 | -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `degree_and_knot_count` | `token_stream` | little | spec | `<degree:compact(1..=64)> <K:compact> |
-| 1 | `marker` | `u8` | little | spec | <marker:0x0c\|0x04> |
-| 2 | `knots` | `array` | little | spec | <knots:f64le[K]> |
-| 3 | `multiplicities` | `token_stream` | little | spec | [mults:compact[K]] |
-| 4 | `mode` | `u8` | little | spec | Consolidated polynomial (`0x01`) · value `1` |
-| 5 | `control_points` | `array` | little | spec | <control_points:[f64le;3]^control_count> |
-| 6 | `span_bounds` | `token_stream` | little | spec | <start_span=1:compact> <end_span=K-1:compact> |
-| 7 | `domain_tail` | `subrecord` | little | spec | followed by a fixed 34-byte domain tail |
-
-## `compact_nurbs_curve_domain_tail`
-
-Spec §6.4 · layout: byte offsets · size: 34 B
-
-Fixed 34-byte domain and affine-map tail of a compact `A_16`/`B_16` polynomial NURBS curve.
-
-Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `dom0` | `f64` | little | spec | `dom0:f64le` at `+0` |
-| 8 | 8 | `dom1` | `f64` | little | spec | `dom1:f64le` at `+8` |
-| 16 | 8 | `scale` | `f64` | little | spec | `scale:f64le=1.0` at `+16` |
-| 24 | 8 | `offset` | `f64` | little | spec | `offset:f64le=0.0` at `+24` |
-| 32 | 2 | `terminal` | `bytes[2]` | little | spec | terminal `00 07` at `+32` · value `[0, 7]` |
+| 0 | `axis` | `subrecord` | little | spec | with the spline axis of §6.3 |
+| 1 | `rational` | `token_stream` | little | spec | `rational` is `1` when positive weights follow the control points |
+| 2 | `control_points` | `array` | little | spec | <control_points:[f64le;3]^pole_count> |
+| 3 | `weights` | `array` | little | spec | [weights:f64le[pole_count]] |
+| 4 | `ordinals` | `token_stream` | little | spec | `first` and `last` are knot ordinals |
+| 5 | `limits` | `f64[2]` | little | spec | <lower:f64le> <upper:f64le> <scale:f64le=1> |
+| 6 | `scale` | `f64` | little | spec | <scale:f64le=1> <offset:f64le=0> |
+| 7 | `offset` | `f64` | little | spec | <offset:f64le=0> <terminal>` |
+| 8 | `terminal` | `bytes[2]` | little | spec | In a compact record, `rational`, `first`, and `last` are compact integers and the terminal is `00 07` · value `[0, 7]` |
 
 ## `sheet_plane_a4_00_payload`
 
@@ -2138,6 +2678,132 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 3 | `header` | `bytes[3]` | little | spec | Selector `08 e8 1d` stores origin XYZ · value `[8, 232, 29]` |
 | 3 | 24 | `origin` | `f64[3]` | little | derived | Offset 3 is the 3-byte selector plus 0 bytes of preceding binary64 fields; this field occupies 24 bytes. |
+
+## `constraint_type_name`
+
+Spec §3.7.7 · layout: byte offsets · size: 18 B
+
+The record is the name of a stored identity (section 7.3.4).
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/product/constraints.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `prefix` | `bytes[16]` | little | spec | \| `+0` \| `02 10 80 94 19 D2 00 00 42 8A 37 80 BB 56 00 04` \| type prefix \| · value `[2, 16, 128, 148, 25, 210, 0, 0, 66, 138, 55, 128, 187, 86, 0, 4]` |
+| 16 | 2 | `type` | `bytes[2]` | little | spec | \| `+16` \| 2 bytes \| constraint type \| |
+
+## `connector_proxy_point`
+
+Spec §3.7.8 · layout: byte offsets · size: 38 B
+
+The record is the last part of the inline body of a proxy. Other bytes can follow the terminator. The opening `A5 01 00 00 00` uses the same layout with big-endian coordinates.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/product/connectors.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 5 | `opening` | `bytes[5]` | little | spec | \| `+0` \| `A5 0D 00 00 00` \| opening, little-endian coordinates, with entity identity \| · value `[165, 13, 0, 0, 0]` |
+| 5 | 4 | `side` | `i32` | little | spec | \| `+5` \| `i32le` \| side: 1, −1, or 0 \| |
+| 9 | 24 | `point` | `f64[3]` | little | spec | \| `+9` \| 3 × `f64le` \| a point on the element, in component coordinates \| |
+| 33 | 4 | `entity_id` | `u32` | little | spec | \| `+33` \| `u32le` \| entity identity \| |
+| 37 | 1 | `terminator` | `u8` | little | spec | \| `+37` \| `FE` \| terminator \| |
+
+## `connector_proxy_point_short`
+
+Spec §3.7.8 · layout: byte offsets · size: 34 B
+
+The opening `A1 01 00 00 00` uses the same layout with big-endian coordinates.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/product/connectors.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 5 | `opening` | `bytes[5]` | little | spec | \| `+0` \| `A1 0B 00 00 00` \| opening, little-endian coordinates \| · value `[161, 11, 0, 0, 0]` |
+| 5 | 4 | `side` | `i32` | little | spec | \| `+5` \| `i32le` \| side: 1, −1, or 0 \| |
+| 9 | 24 | `point` | `f64[3]` | little | spec | \| `+9` \| 3 × `f64le` \| a point on the element, in component coordinates \| |
+| 33 | 1 | `terminator` | `u8` | little | spec | \| `+33` \| `FE` \| terminator \| |
+
+## `connector_geometry_row_header`
+
+Spec §3.7.8 · layout: byte offsets · size: 26 B
+
+The cell count, the cells, and the carrier name follow the header.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/product/connectors.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `opening` | `bytes[2]` | little | spec | \| `+0` \| `02 00` \| row opening \| · value `[2, 0]` |
+| 2 | 4 | `cell` | `u32` | little | spec | \| `+2` \| `u32le` \| cell \| |
+| 6 | 4 | `body_length` | `u32` | little | spec | \| `+6` \| `u32le` \| number of bytes after this field \| |
+| 10 | 1 | `body` | `bytes[1]` | little | spec | \| `+10` \| `00` \| opening of the row body \| · value `[0]` |
+| 11 | 8 | `time` | `bytes[8]` | little | spec | \| `+11` \| 8 bytes \| time as `u32le`, and four bytes |
+| 19 | 2 | `proxy_marker` | `bytes[2]` | little | spec | \| `+19` \| `04 00` \| proxy marker \| · value `[4, 0]` |
+| 21 | 4 | `proxy` | `u32` | little | spec | \| `+21` \| `u32le` \| entity identity of the proxy \| |
+| 25 | 1 | `cell_list` | `bytes[1]` | little | spec | \| `+25` \| `01` \| opening of the cell list \| · value `[1]` |
+
+## `stored_identity_header`
+
+Spec §7.3.4 · layout: byte offsets · size: 24 B
+
+The `E5 <length:u32le>` prefix is not part of this record. The bytes of the first name follow it.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/wire/stored_identity.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `opening` | `bytes[2]` | little | spec | \| `+0` \| `11 03` \| opening \| · value `[17, 3]` |
+| 2 | 16 | `document` | `bytes[16]` | little | spec | \| `+2` \| 16 bytes \| identity of the document \| |
+| 18 | 4 | `names_length` | `u32` | little | spec | \| `+18` \| `u32le` \| length of the names with their length words \| |
+| 22 | 2 | `name_length` | `u16` | little | spec | \| `+22` \| `u16le` \| length of the first name \| |
+
+## `stored_identity_time`
+
+Spec §7.3.4 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/wire/stored_identity.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `opening` | `bytes[12]` | little | spec | \| `+0` \| `0C`, ten zero bytes, and `04` \| opening \| · value `[12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4]` |
+| 12 | 4 | `time` | `u32` | little | spec | \| `+12` \| `u32le` \| time of the document, in seconds since 1970-01-01 \| |
+
+## `naming_report_row`
+
+Spec §7.7 · layout: byte offsets · size: 10 B
+
+The body follows the row opening and has the stored length.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/naming_report.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `kind` | `u16` | little | spec | \| `+0` \| `u16le` \| row kind: 2 for a result, 3 for a member \| |
+| 2 | 4 | `id` | `u32` | little | spec | \| `+2` \| `u32le` \| row identity \| |
+| 6 | 4 | `body_length` | `u32` | little | spec | \| `+6` \| `u32le` \| length of the row body \| |
+
+## `naming_report_result_body`
+
+Spec §7.7 · layout: byte offsets · size: 15 B
+
+The flag, the member count, and the members follow. Sections 3.7.8 and 7.7 describe the same row for different results.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/naming_report.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `state` | `u8` | little | spec | \| `+0` \| `u8` \| 0 or 1, without a known meaning \| |
+| 1 | 8 | `time` | `bytes[8]` | little | spec | \| `+1` \| 8 bytes \| time as `u32le`, and four bytes |
+| 9 | 2 | `entity_kind` | `u16` | little | spec | \| `+9` \| `u16le` \| 4 \| |
+| 11 | 4 | `entity` | `u32` | little | spec | \| `+11` \| `u32le` \| entity identity of the record that has the result \| |
 
 ## Not tabulated
 

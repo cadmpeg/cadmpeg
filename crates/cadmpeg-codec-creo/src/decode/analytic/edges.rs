@@ -150,6 +150,24 @@ pub(in crate::decode) fn nurbs_intrinsic_parameter_range(
     (range[0] < range[1]).then_some(range)
 }
 
+/// Evaluate a curve at two parameters; a point outside the finite range is
+/// absent.
+fn curve_end_points(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    geometry: &CurveGeometry,
+    parameters: [f64; 2],
+) -> Result<[Option<FinitePoint3>; 2], cadmpeg_core::CodecError> {
+    let [first, second] = parameters.map(|parameter| {
+        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
+            ctx, geometry, parameter,
+        ))
+    });
+    Ok([
+        cadmpeg_ir::eval::finite_or_refusal(first?)?,
+        cadmpeg_ir::eval::finite_or_refusal(second?)?,
+    ])
+}
+
 pub(super) fn nonperiodic_nurbs_endpoint_points(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &CurveGeometry,
@@ -160,19 +178,8 @@ pub(super) fn nonperiodic_nurbs_endpoint_points(
     require_some!((!nurbs.periodic()).then_some(()));
     require_some!(valid_positive_nurbs_curve(nurbs));
     let range = require_some!(nurbs_intrinsic_parameter_range(nurbs));
-    let [first, second] =
-        range.map(|parameter| {
-            cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
-                ctx,
-                geometry,
-                parameter.get(),
-            ))
-            .and_then(|value| {
-                Ok(cadmpeg_ir::eval::finite_or_refusal(value)?
-                    .map(|point| [point.x, point.y, point.z]))
-            })
-        });
-    let points = [first?, second?];
+    let points = curve_end_points(ctx, geometry, range.map(FiniteReal::get))?
+        .map(|point| point.map(|point| [point.x, point.y, point.z]));
     let [Some(first), Some(second)] = points else {
         return Ok(None);
     };
@@ -220,15 +227,7 @@ fn nonperiodic_nurbs_edge_parameter_range(
         );
     }
 
-    let [first, second] = range.map(|parameter| {
-        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
-            ctx, geometry, parameter,
-        ))
-    });
-    let mapped = [
-        cadmpeg_ir::eval::finite_or_refusal(first?)?,
-        cadmpeg_ir::eval::finite_or_refusal(second?)?,
-    ];
+    let mapped = curve_end_points(ctx, geometry, range)?;
     // An edge endpoint outside the finite range aligns with no carrier end.
     let ([Some(first), Some(second)], [Some(start), Some(end)]) =
         (mapped, points.map(finite_model_point))
@@ -302,17 +301,7 @@ pub(in crate::decode) fn orient_nonperiodic_nurbs_edge_carrier(
         ]));
     }
 
-    let [first, second] = intrinsic_range.map(|parameter| {
-        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
-            ctx,
-            &*geometry,
-            parameter.get(),
-        ))
-    });
-    let mapped = [
-        cadmpeg_ir::eval::finite_or_refusal(first?)?,
-        cadmpeg_ir::eval::finite_or_refusal(second?)?,
-    ];
+    let mapped = curve_end_points(ctx, &*geometry, intrinsic_range.map(FiniteReal::get))?;
     // An edge endpoint outside the finite range aligns with no carrier end.
     let ([Some(first), Some(second)], [Some(start), Some(end)]) =
         (mapped, points.map(finite_model_point))
@@ -345,17 +334,8 @@ pub(in crate::decode) fn full_periodic_nurbs_edge_parameter_range(
     require_some!(nurbs.periodic().then_some(()));
     require_some!(nurbs_weights_positive(nurbs).then_some(()));
     let range = FiniteReal::raw_array(require_some!(nurbs_intrinsic_parameter_range(nurbs)));
-    let [first, second] =
-        range.map(|parameter| {
-            cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
-                ctx, geometry, parameter,
-            ))
-            .and_then(|value| {
-                Ok(cadmpeg_ir::eval::finite_or_refusal(value)?
-                    .map(|point| [point.x, point.y, point.z]))
-            })
-        });
-    let mapped = [first?, second?];
+    let mapped = curve_end_points(ctx, geometry, range)?
+        .map(|point| point.map(|point| [point.x, point.y, point.z]));
     let [Some(first), Some(second)] = mapped else {
         return Ok(None);
     };
@@ -546,6 +526,14 @@ pub(super) fn planar_conic_equation(geometry: &CurveGeometry) -> Option<PlanarCo
     })
 }
 
+/// The minor-axis direction of a conic whose stored reference lies in its plane.
+fn conic_y_axis(normal: [f64; 3], x_axis: [f64; 3]) -> Option<[f64; 3]> {
+    (dot(normal, x_axis).abs() <= EPS_AGREE).then_some(())?;
+    normalize(<[f64; 3]>::from(
+        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(x_axis)),
+    ))
+}
+
 fn nonperiodic_conic_frame(geometry: &CurveGeometry) -> Option<NonperiodicConicFrame> {
     let (origin, normal, x_axis, x_scale, y_scale, family) = match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Parabola(parabola_curve)) => {
@@ -575,10 +563,7 @@ fn nonperiodic_conic_frame(geometry: &CurveGeometry) -> Option<NonperiodicConicF
         }
         _ => return None,
     };
-    (dot(normal, x_axis).abs() <= EPS_AGREE).then_some(())?;
-    let y_axis = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(x_axis)),
-    ))?;
+    let y_axis = conic_y_axis(normal, x_axis)?;
     (y_scale > 0.0 && y_scale.is_finite()).then_some(())?;
     Some(NonperiodicConicFrame {
         origin,
@@ -618,10 +603,7 @@ pub(in crate::decode) fn periodic_conic_frame(
         }
         _ => return None,
     };
-    (dot(axis, x_axis).abs() <= EPS_AGREE).then_some(())?;
-    let y_axis = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(x_axis)),
-    ))?;
+    let y_axis = conic_y_axis(axis, x_axis)?;
     Some(PeriodicConicFrame {
         center,
         normal: axis,
@@ -680,42 +662,11 @@ pub(in crate::decode) fn orient_nonperiodic_conic_edge_carrier(
         return Some([first, second]);
     }
     (first - second > EPS_NEAR_ZERO).then_some(())?;
-    reverse_conic_parameterization(geometry)?;
+    let CurveGeometry::Solved(curve) = geometry else {
+        return None;
+    };
+    curve.reverse_parameterization()?;
     Some([-first, -second])
-}
-
-/// Reverse a conic carrier's parameter direction: its frame axis turns, so
-/// parameter `t` maps to the point that `-t` mapped to.
-fn reverse_conic_parameterization(geometry: &mut CurveGeometry) -> Option<()> {
-    match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
-            circle.reverse_parameterization();
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)) => {
-            ellipse.reverse_parameterization();
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Parabola(parabola)) => {
-            let mut frame = *parabola.frame();
-            frame.reverse_axis();
-            *parabola = cadmpeg_ir::geometry::analytic::ParabolaCurve::new(
-                parabola.vertex(),
-                frame,
-                parabola.focal_distance(),
-            );
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola)) => {
-            let mut frame = *hyperbola.frame();
-            frame.reverse_axis();
-            *hyperbola = cadmpeg_ir::geometry::analytic::HyperbolaCurve::new(
-                hyperbola.center(),
-                frame,
-                hyperbola.major_radius(),
-                hyperbola.minor_radius(),
-            );
-        }
-        _ => return None,
-    }
-    Some(())
 }
 
 /// `angle` wrapped into the canonical turn `[0, tau)`.
@@ -820,12 +771,75 @@ pub(in crate::decode) fn orient_periodic_conic_edge_carrier(
     ] {
         [true, _] => Ok(Some(range)),
         [false, true] => {
-            require_some!(reverse_conic_parameterization(geometry));
+            let CurveGeometry::Solved(curve) = geometry else {
+                return Ok(None);
+            };
+            require_some!(curve.reverse_parameterization());
             let tau = std::f64::consts::TAU;
             let turn = if tau - range[1] < 0.0 { tau } else { 0.0 };
             Ok(Some([tau - range[1] + turn, tau - range[0] + turn]))
         }
         _ => Ok(None),
+    }
+}
+
+/// Select the directed arc from `points[0]` to `points[1]`, or its reverse,
+/// that contains `interior`, a point stored on the arc. The returned interval
+/// increases from one endpoint toward the other; [`orient_periodic_conic_edge_carrier`]
+/// orients it from `points[0]`.
+pub(in crate::decode) fn periodic_conic_edge_parameter_range_containing(
+    geometry: &CurveGeometry,
+    points: [[f64; 3]; 2],
+    interior: [f64; 3],
+    tolerance: f64,
+) -> Option<[f64; 2]> {
+    let PeriodicConicFrame {
+        center,
+        normal,
+        x_axis,
+        y_axis,
+        radii,
+    } = periodic_conic_frame(geometry)?;
+    let scale = radii.into_iter().fold(1.0, f64::max);
+    let parameter = |point: [f64; 3]| -> Option<f64> {
+        let relative = std::array::from_fn(|index| point[index] - center[index]);
+        let plane_distance = dot(relative, normal).abs();
+        let x = dot(relative, x_axis) / radii[0];
+        let y = dot(relative, y_axis) / radii[1];
+        let residual = (x.mul_add(x, y * y) - 1.0).abs();
+        (plane_distance <= tolerance * scale && residual <= tolerance)
+            .then(|| canonical_angle(y.atan2(x)))
+    };
+    let [Some(first), Some(second), Some(interior)] =
+        [points[0], points[1], interior].map(parameter)
+    else {
+        return None;
+    };
+    let increasing = |start: f64, end: f64| {
+        [
+            start,
+            if end < start {
+                end + std::f64::consts::TAU
+            } else {
+                end
+            },
+        ]
+    };
+    let first_arc = increasing(first, second);
+    let second_arc = if (first - second).abs() <= EPS_NEAR_ZERO {
+        [first, first + std::f64::consts::TAU]
+    } else {
+        increasing(second, first)
+    };
+    let contains = |arc: [f64; 2]| {
+        let lifted =
+            interior + ((arc[0] - interior) / std::f64::consts::TAU).ceil() * std::f64::consts::TAU;
+        lifted > arc[0] + EPS_NEAR_ZERO && lifted < arc[1] - EPS_NEAR_ZERO
+    };
+    match (contains(first_arc), contains(second_arc)) {
+        (true, false) => Some(first_arc),
+        (false, true) => Some(second_arc),
+        _ => None,
     }
 }
 

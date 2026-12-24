@@ -188,12 +188,13 @@ pub(super) fn referenced_revolve_reference_loss(
             )));
     }
     let length = parameter_scope_payload_length(scope)?;
+    let one_body_length = one_body_revolve_length(bytes, scope)?;
     construction.solid?;
     let operation = construction
         .operation_offset
         .checked_sub(scope.byte_offset())?;
     if matches!(
-        (length, scope.reference_members().len()),
+        (one_body_length, scope.reference_members().len()),
         (350, 6) | (372, 8)
     ) && construction.second_side.is_none()
         && construction.opposite_angle.is_none()
@@ -208,7 +209,7 @@ pub(super) fn referenced_revolve_reference_loss(
             scope.id
         )));
     }
-    let base_length = match (length, usize::try_from(operation).ok()?) {
+    let base_length = match (one_body_length, usize::try_from(operation).ok()?) {
         (361, referenced_revolve::OPERATION) => 351,
         (383, referenced_revolve::OPERATION) => 373,
         (379, unmarked_revolve::OPERATION) => 369,
@@ -219,6 +220,78 @@ pub(super) fn referenced_revolve_reference_loss(
         "Revolve scope {} stores a second tail reference with target {target} in its {length}-byte referenced-angle frame; the decoder reads the other fields at the {base_length}-byte offsets (DR-657).",
         scope.id
     )))
+}
+
+/// The number of UTF-16 code units of the null GUID in a scope frame.
+const NULL_GUID_UNITS: u32 = 36;
+
+/// The result-body node count of a new-body `Revolve` scope that has the
+/// referenced-angle prologue and six ordered references.
+fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Option<u32> {
+    if scope.reference_members().len() != 6 {
+        return None;
+    }
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    let end = usize::try_from(scope.reference_count_offset()).ok()?;
+    if View::u32_le_at(bytes, start.checked_add(referenced_revolve::OPERATION)?) != Some(4) {
+        return None;
+    }
+    let ordered = |at: usize| {
+        let target = marked_record_reference(bytes, at)?;
+        scope
+            .reference_members()
+            .values()
+            .any(|&member| member == target)
+            .then_some(())
+    };
+    let word = |at: usize, value: u32| (View::u32_le_at(bytes, at)? == value).then_some(());
+    let null_slot = |at: usize| (bytes.get(at)? == &0).then_some(());
+
+    let axis_group = start
+        .checked_add(referenced_revolve::ANGLE_REFERENCE_MARKER)?
+        .checked_add(MARKED_REFERENCE_LEN)?;
+    ordered(axis_group)?;
+    null_slot(axis_group + MARKED_REFERENCE_LEN)?;
+    let start_record = axis_group + MARKED_REFERENCE_LEN + 1;
+    ordered(start_record)?;
+    null_slot(start_record + MARKED_REFERENCE_LEN)?;
+    let profile_count = start_record + MARKED_REFERENCE_LEN + 1;
+    word(profile_count, 1)?;
+    ordered(profile_count + 4)?;
+    let zero_word = profile_count + 4 + MARKED_REFERENCE_LEN;
+    word(zero_word, 0)?;
+
+    let count = View::u32_le_at(bytes, zero_word + 4)?;
+    let nodes = zero_word + 8;
+    let nodes_end = usize::try_from(count)
+        .ok()?
+        .checked_mul(MARKED_REFERENCE_LEN)?
+        .checked_add(nodes)?;
+    // A zero u32, the body-operand group count, the null GUID, and three zero
+    // bytes stand between the node list and the ordered-reference count.
+    let guid_text = nodes_end.checked_add(12)?;
+    let guid_end = guid_text.checked_add(usize::try_from(NULL_GUID_UNITS).ok()? * 2)?;
+    if guid_end.checked_add(3)? != end {
+        return None;
+    }
+    word(nodes_end, 0)?;
+    word(nodes_end + 4, 0)?;
+    word(nodes_end + 8, NULL_GUID_UNITS)?;
+    (nodes..nodes_end)
+        .step_by(MARKED_REFERENCE_LEN)
+        .all(|at| marked_record_reference(bytes, at).is_some())
+        .then_some(count)
+}
+
+/// The token-independent frame length that a `Revolve` scope has when its
+/// result-body node list names one body. Each further node adds one marked
+/// reference to the frame.
+fn one_body_revolve_length(bytes: &[u8], scope: &DesignParameterScope) -> Option<u64> {
+    let length = parameter_scope_payload_length(scope)?;
+    let further = revolve_result_body_nodes(bytes, scope)
+        .and_then(|count| count.checked_sub(1))
+        .map_or(0, u64::from);
+    length.checked_sub(further.checked_mul(u64::try_from(MARKED_REFERENCE_LEN).ok()?)?)
 }
 
 /// Whether a referenced-angle `Revolve` frame of `length` token-independent
@@ -240,7 +313,7 @@ fn referenced_angle_revolve_construction(
         return None;
     }
     let (operation, project_axis, solid, zero_flags, angle_reference) = match (
-        parameter_scope_payload_length(scope)?,
+        one_body_revolve_length(bytes, scope)?,
         scope.reference_members().len(),
     ) {
         (length, count)
@@ -543,7 +616,8 @@ pub(super) fn marker_one_revolve_assumed_length(
         design_feature_family(&scope.kind()),
         Some(DesignFeatureFamily::Revolve)
     ) && marker_one_revolve_prologue(bytes, scope, start)
-        && !matches!(length, 345 | 355 | 367 | 351)
+        && !matches!(length, 345 | 355 | 367)
+        && one_body_revolve_length(bytes, scope) != Some(351)
         && !referenced_boolean_revolve_frame(length, scope.reference_members().len())
     {
         Some(length)
@@ -585,13 +659,120 @@ pub(super) fn loft_lists_loss(
     })
 }
 
-/// The section list and the rail list of a Loft scope body that starts at
-/// `body`, with the offset of the six bytes after the rail list.
-fn loft_scope_lists(
-    bytes: &[u8],
+/// The `Loft` scope type version that settles the place of the tangent-edge
+/// merge flag in the four-flag prefix forms and of the end conditions.
+const SETTLED_LOFT_VERSION: u32 = 9;
+
+/// The name of `type_version`, the version that the scope class row states,
+/// where it is not `SETTLED_LOFT_VERSION`.
+fn unsettled_loft_version(type_version: Option<u32>) -> Option<String> {
+    match type_version {
+        Some(SETTLED_LOFT_VERSION) => None,
+        Some(version) => Some(format!("version {version}")),
+        None => Some("no stated version".to_owned()),
+    }
+}
+
+/// The loss of a Loft that states the merge flag of an unsettled scope type
+/// version.
+pub(super) fn loft_merge_flag_loss(
     scope: &DesignParameterScope,
-    body: usize,
-) -> Option<(Vec<u32>, Vec<u32>, usize)> {
+    construction: &path_features::DesignLoftConstruction,
+    type_version: Option<u32>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    if construction.section_records.is_empty() {
+        return None;
+    }
+    let version = unsettled_loft_version(type_version)?;
+    construction.merge_flag?.set()?;
+    Some(crate::loss::F3dLossCode::FeatureLoftMergeFlagAssumed.note(format!(
+        "Loft scope {} has a scope type of {version}; the flag byte before its result operation is read as the tangent-edge merge flag, as in version {SETTLED_LOFT_VERSION} (DR-331).",
+        scope.id
+    )))
+}
+
+/// The loss of a Loft that states an end condition of an unsettled scope type
+/// version.
+pub(super) fn loft_end_condition_loss(
+    scope: &DesignParameterScope,
+    construction: &path_features::DesignLoftConstruction,
+    type_version: Option<u32>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    construction
+        .first_condition
+        .or(construction.last_condition)?;
+    let version = unsettled_loft_version(type_version)?;
+    Some(crate::loss::F3dLossCode::FeatureLoftEndConditionAssumed.note(format!(
+        "Loft scope {} has a scope type of {version}; its end conditions are read as in version {SETTLED_LOFT_VERSION} (DR-331).",
+        scope.id
+    )))
+}
+
+/// The lists and the end conditions of a Loft scope body.
+struct LoftBody {
+    sections: Vec<u32>,
+    rails: Vec<u32>,
+    /// Offset of the six bytes after the rail list.
+    trailer: usize,
+    first_condition: Option<path_features::DesignLoftEndCondition>,
+    last_condition: Option<path_features::DesignLoftEndCondition>,
+}
+
+/// The end-condition block of a Loft scope body.
+struct LoftEnd {
+    /// The condition, in a body form that has the condition word.
+    condition: Option<path_features::DesignLoftEndCondition>,
+}
+
+/// The end-condition block at `at`: the head, the angle reference, the
+/// condition word of a body form that has one, and the weight reference. A
+/// block with a reference that `members` does not list has no condition.
+fn loft_end_condition(
+    bytes: &[u8],
+    members: &[&u32],
+    at: &mut usize,
+    stated: bool,
+) -> Option<LoftEnd> {
+    let mut listed = true;
+    let mut owner = |at: &mut usize| -> Option<Option<u32>> {
+        if bytes.get(*at)? == &0 {
+            *at += 1;
+            return Some(None);
+        }
+        let target = crate::bytes::take_reference(bytes, at)?
+            .local()
+            .and_then(|(target, _)| u32::try_from(target).ok())
+            .filter(|target| members.contains(&target));
+        listed &= target.is_some();
+        Some(target)
+    };
+    let alignment = View::u32_le_at(bytes, at.checked_add(loft_body::THIRD_WORD)?)?;
+    *at = at.checked_add(loft_body::LEN)?;
+    let angle_owner = owner(at)?;
+    let word = if stated {
+        let value = View::u32_le_at(bytes, *at)?;
+        let offset = u64::try_from(*at).ok()?;
+        *at += 4;
+        Some((value, offset))
+    } else {
+        None
+    };
+    let weight_owner = owner(at)?;
+    Some(LoftEnd {
+        condition: word.filter(|_| listed).map(|(value, offset)| {
+            path_features::DesignLoftEndCondition {
+                alignment,
+                value,
+                offset,
+                angle_owner,
+                weight_owner,
+            }
+        }),
+    })
+}
+
+/// The reading of the Loft scope body that starts at `body`.
+fn loft_scope_body(bytes: &[u8], scope: &DesignParameterScope, body: usize) -> Option<LoftBody> {
     let members = scope.reference_members().values().collect::<Vec<_>>();
     let counted = |at: &mut usize| -> Option<Vec<u32>> {
         let count = usize::try_from(View::u32_le_at(bytes, *at)?).ok()?;
@@ -606,14 +787,9 @@ fn loft_scope_lists(
         }
         Some(targets)
     };
-    let reading = |selector: bool| -> Option<(Vec<u32>, Vec<u32>, usize)> {
-        let mut at = body.checked_add(loft_body::LEN)?;
-        crate::bytes::take_reference(bytes, &mut at)?;
-        if selector {
-            View::u32_le_at(bytes, at)?;
-            at += 4;
-        }
-        crate::bytes::take_reference(bytes, &mut at)?;
+    let reading = |stated: bool| -> Option<LoftBody> {
+        let mut at = body;
+        let last_condition = loft_end_condition(bytes, &members, &mut at, stated)?.condition;
         let rails = counted(&mut at)?;
         let trailer = at;
         at = at.checked_add(loft_trailer::LEN)?;
@@ -626,7 +802,14 @@ fn loft_scope_lists(
             && sections
                 .iter()
                 .all(|section| in_table(section.checked_add(1))))
-        .then_some((sections, rails, trailer))
+        .then(|| LoftBody {
+            sections,
+            rails,
+            trailer,
+            first_condition: loft_end_condition(bytes, &members, &mut at, stated)
+                .and_then(|end| end.condition),
+            last_condition,
+        })
     };
     match (reading(true), reading(false)) {
         (Some(lists), None) | (None, Some(lists)) => Some(lists),
@@ -670,7 +853,7 @@ pub(super) fn exact_path_feature_construction(
     match design_feature_family(&scope.kind())? {
         DesignFeatureFamily::Revolve
             if marker_one_revolve_prologue(bytes, scope, start)
-                && !matches!(parameter_scope_payload_length(scope), Some(351))
+                && one_body_revolve_length(bytes, scope) != Some(351)
                 && !parameter_scope_payload_length(scope).is_some_and(|length| {
                     referenced_boolean_revolve_frame(length, scope.reference_members().len())
                 }) =>
@@ -823,11 +1006,10 @@ pub(super) fn exact_path_feature_construction(
                 .map(DesignPathFeatureConstruction::Revolve)
         }
         DesignFeatureFamily::Loft => {
-            let compact = bytes
-                .get(start + compact_loft::ZERO_RUN_10..start + compact_loft::ONE_RUN_4)
+            let compact = bytes.get(start + compact_loft::ZERO_RUN_10..start + compact_loft::FLAGS)
                 == Some(&[0; 10])
                 && bytes
-                    .get(start + compact_loft::ONE_RUN_4..start + compact_loft::OPERATION)
+                    .get(start + compact_loft::FLAGS..start + compact_loft::OPERATION)
                     .is_some_and(|flags| flags.iter().all(|&flag| flag <= 1))
                 && bytes.get(start + compact_loft::ZERO_FLAG) == Some(&0)
                 && View::u32_le_at(bytes, start + compact_loft::ALL_ONES) == Some(u32::MAX);
@@ -904,11 +1086,11 @@ pub(super) fn exact_path_feature_construction(
             .into_iter()
             .flatten()
             .find_map(|(offset, reference_target, body, states_flags)| {
-                let (section_records, rail_groups, trailer) =
-                    match loft_scope_lists(bytes, scope, start + body) {
-                        Some((sections, rails, trailer)) => (sections, rails, Some(trailer)),
-                        None => (Vec::new(), Vec::new(), None),
-                    };
+                let read = loft_scope_body(bytes, scope, start + body);
+                let trailer = read.as_ref().map(|read| read.trailer);
+                let (section_records, rail_groups) = read
+                    .map(|read| (read.sections, read.rails))
+                    .unwrap_or_default();
                 let flag = |trailer: usize, field: usize| {
                     let at = trailer.checked_add(field)?;
                     Some(path_features::DesignStoredFlag {
@@ -916,8 +1098,9 @@ pub(super) fn exact_path_feature_construction(
                         offset: u64::try_from(at).ok()?,
                     })
                 };
-                let body_trailer =
-                    loft_scope_lists(scope_body, scope, start + body).map(|(_, _, at)| at);
+                let bounded = loft_scope_body(scope_body, scope, start + body)
+                    .filter(|bounded| Some(bounded.trailer) == trailer);
+                let body_trailer = bounded.as_ref().map(|bounded| bounded.trailer);
                 let flags = trailer
                     .filter(|trailer| states_flags && body_trailer == Some(*trailer))
                     .and_then(|trailer| {
@@ -935,6 +1118,19 @@ pub(super) fn exact_path_feature_construction(
                         rail_groups,
                         closed_flag: flags.map(|(closed, _)| closed),
                         solid_flag: flags.map(|(_, solid)| solid),
+                        merge_flag: match offset {
+                            compact_loft::OPERATION => {
+                                flag(start, compact_loft::MERGE_TANGENT_EDGES)
+                            }
+                            standard_loft::OPERATION => {
+                                flag(start, standard_loft::MERGE_TANGENT_EDGES)
+                            }
+                            _ => None,
+                        },
+                        first_condition: bounded
+                            .as_ref()
+                            .and_then(|bounded| bounded.first_condition),
+                        last_condition: bounded.as_ref().and_then(|bounded| bounded.last_condition),
                     },
                 ))
             })

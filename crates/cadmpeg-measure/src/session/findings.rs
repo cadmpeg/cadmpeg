@@ -31,6 +31,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::declared_measures::DeclaredQuantity;
 use cadmpeg_ir::report::check::{Check, Finding, RuleName};
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::topology::loop_order::LoopOrderError;
 use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
 
 use super::{
@@ -45,7 +46,7 @@ use crate::face::{FaceInput, FaceNeeds, FaceResult, Verdict};
 use crate::failure::Outcome;
 use crate::reason::CaveatCode;
 use crate::report::{BodyMeasures, ListedOrder, NormalReading, RegionRule, WitnessKind};
-use crate::traversal::{traverse_counted, TraversalError};
+use crate::traversal::traverse_counted;
 use crate::witness::WitnessInput;
 
 /// The serialized name of a normal reading.
@@ -349,20 +350,6 @@ impl<'ir> CombinedPass<'_, 'ir> {
         (flux_bodies, flux_origins)
     }
 
-    fn face_uses_starved(
-        &self,
-        face: &cadmpeg_ir::topology::Face,
-        starved: &BTreeSet<&'ir str>,
-    ) -> bool {
-        let owners = &self.measurer.owners;
-        face.loops
-            .stated()
-            .filter_map(|loop_id| owners.loop_(loop_id.as_str()))
-            .flat_map(cadmpeg_ir::topology::Loop::coedges)
-            .filter_map(|coedge| owners.coedge(coedge.as_str()))
-            .any(|coedge| starved.contains(coedge.edge.as_str()))
-    }
-
     /// The faces of the document: those of declared bodies under the
     /// declared pass, then under the orientation pass the declared faces
     /// whose declared slice ran out and the other faces. Each pass is
@@ -445,7 +432,7 @@ impl<'ir> CombinedPass<'_, 'ir> {
         for (&face, (result, exhausted)) in declared.iter().zip(rows) {
             if exhausted {
                 oriented.push(face);
-            } else if self.face_uses_starved(face, starved) {
+            } else if self.measurer.uses_starved_edge(face, starved) {
                 starved.insert(face.id.as_str());
             }
             faces.insert(face.id.as_str(), result);
@@ -470,7 +457,7 @@ impl<'ir> CombinedPass<'_, 'ir> {
             oriented.iter().zip(orientations).enumerate()
         {
             let face_id = face.id.as_str();
-            if exhausted || self.face_uses_starved(face, starved) {
+            if exhausted || self.measurer.uses_starved_edge(face, starved) {
                 starved.insert(face_id);
             }
             if position < overridden {
@@ -958,14 +945,14 @@ impl<'ir> Measurer<'ir> {
                         }
                         ListedOrder::Other => "the ring lists its coedges out of traversal order",
                     },
-                    Err(TraversalError::Failed) => {
+                    Err(LoopOrderError::Failed) => {
                         "the ring's coedges form no closed traversal by vertex identity"
                     }
-                    Err(TraversalError::Ambiguous) => {
+                    Err(LoopOrderError::Ambiguous) => {
                         "the ring's coedges are not listed in traversal order and form several \
                          closed traversals"
                     }
-                    Err(TraversalError::Exhausted) => {
+                    Err(LoopOrderError::Exhausted) => {
                         unchecked.insert(face.id.as_str());
                         continue;
                     }

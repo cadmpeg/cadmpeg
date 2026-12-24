@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence-aware transfer of exact-shape topology into neutral CADIR.
 
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::index::FastBuildHasher;
 type HashMap<K, V> = std::collections::HashMap<K, V, FastBuildHasher>;
 type HashSet<T> = std::collections::HashSet<T, FastBuildHasher>;
 
 mod locations;
-mod ring_order;
 use crate::brep::location_identity::LocationIdentityError;
 use locations::{Located, Locations};
 
@@ -16,6 +16,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::NurbsError;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::pcurve::{PcurveMetadata, PcurveNurbsPoles, WeightedPole2};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::sampled::{
     PolygonalSurface, PolylineCurve, PolylineSamples, PolylineVertex,
@@ -33,8 +34,11 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
+use cadmpeg_ir::topology::edge_balance::EdgeBalance;
+use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, ShellMember, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell,
+    ShellMember, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::NonzeroPoint2;
@@ -105,6 +109,11 @@ impl IndexedPolygon {
 }
 type FacePcurve = (PcurveId, Option<[FiniteReal; 2]>);
 
+/// One parameter curve of an edge representation: the 1-based index of the
+/// edge `TShape`, the representation index, and whether it is the second curve
+/// of a pair.
+type PcurveRepresentation = (usize, usize, bool);
+
 pub(crate) struct TopologyOccurrence {
     pub(crate) property: String,
     pub(crate) indexed_name: &'static str,
@@ -154,7 +163,7 @@ pub(crate) fn transfer(
         losses,
     );
     let coedges = &mut ir.geometry.coedges[starts.coedges..];
-    close_radial_rings(coedges);
+    radial_rings::link(coedges);
     let referenced_pcurves = referenced_pcurve_ids(coedges);
     retain_suffix(&mut ir.geometry.pcurves, starts.pcurves, |pcurve| {
         referenced_pcurves.contains(&pcurve.id)
@@ -423,6 +432,8 @@ struct Builder<'a, 'c, 'r, 'p> {
     emitted_curves: HashSet<CurveId>,
     emitted_surfaces: HashSet<SurfaceId>,
     emitted_triangulations: HashSet<usize>,
+    /// The parameter range of each parameter curve that reached the model.
+    pcurve_ranges: HashMap<PcurveRepresentation, Option<[FiniteReal; 2]>>,
     body_scope: Located,
     locations: Locations,
     root_discriminator: Option<usize>,
@@ -456,6 +467,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             emitted_curves: HashSet::default(),
             emitted_surfaces: HashSet::default(),
             emitted_triangulations: HashSet::default(),
+            pcurve_ranges: HashMap::default(),
             body_scope: Located::identity(),
             root_discriminator: None,
             face_uses: HashMap::default(),
@@ -477,15 +489,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
     }
 
     fn source_association(&self) -> Result<SourceObjectAssociation, CodecError> {
-        Ok(SourceObjectAssociation {
-            geometry_role: None,
-            format: cadmpeg_ir::codec_id!("fcstd"),
-            object_id: cadmpeg_core::text::NonBlankString::new(
-                self.source_object.as_str().to_owned(),
-            )
-            .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-            instance_path: Vec::new(),
-        })
+        crate::application_geometry::association(self.source_object.as_str())
     }
 
     fn bind_topology(
@@ -517,19 +521,19 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 continue;
             };
             for (representation_index, representation) in representations.iter().enumerate() {
-                let (primary, secondary, surface, parameter_range) = match representation {
+                let (curves, surface, parameter_range) = match representation {
                     TextEdgeRepresentation::Pcurve {
                         curve,
                         surface,
                         parameter_range,
                         ..
-                    } => (*curve, None, *surface, *parameter_range),
+                    } => (std::slice::from_ref(curve), *surface, *parameter_range),
                     TextEdgeRepresentation::PcurvePair {
                         curves,
                         surface,
                         parameter_range,
                         ..
-                    } => (curves[0], Some(curves[1]), *surface, *parameter_range),
+                    } => (curves.as_slice(), *surface, *parameter_range),
                     _ => continue,
                 };
                 let parameter_affine = self
@@ -537,68 +541,51 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     .surfaces
                     .get(surface - 1)
                     .map(|surface| surface_parameter_affine(face_support_surface(surface)));
-                let primary_read =
-                    match pcurve_geometry(self.ctx, &self.tables.curve2ds[primary - 1]) {
-                        Ok(geometry) => geometry,
-                        Err(PcurveGeometryError::Resource(error)) => return Err(error),
-                        Err(error) => {
-                            self.losses
-                                .push(pcurve_loss(&self.payload.id, primary, Some(&error)));
-                            continue;
-                        }
-                    };
-                let Some(primary_geometry) = primary_read
-                    .and_then(|geometry| transformed_pcurve_geometry(geometry, parameter_affine))
-                else {
-                    self.losses
-                        .push(pcurve_loss(&self.payload.id, primary, None));
-                    continue;
-                };
-                let primary_range =
-                    normalize_pcurve_parameter_range(&primary_geometry, Some(parameter_range));
-                ir.geometry.pcurves.push(Pcurve {
-                    id: self.pcurve_id(position + 1, representation_index, false)?,
-                    geometry: primary_geometry,
-                    metadata: PcurveMetadata::general(None, primary_range.map(Into::into), None),
-                });
-                if let Some(secondary) = secondary {
-                    let secondary_read =
-                        match pcurve_geometry(self.ctx, &self.tables.curve2ds[secondary - 1]) {
-                            Ok(geometry) => geometry,
-                            Err(PcurveGeometryError::Resource(error)) => return Err(error),
-                            Err(error) => {
-                                self.losses.push(pcurve_loss(
-                                    &self.payload.id,
-                                    secondary,
-                                    Some(&error),
-                                ));
-                                continue;
-                            }
-                        };
-                    let Some(secondary_geometry) = secondary_read.and_then(|geometry| {
-                        transformed_pcurve_geometry(geometry, parameter_affine)
-                    }) else {
-                        self.losses
-                            .push(pcurve_loss(&self.payload.id, secondary, None));
-                        continue;
-                    };
-                    let secondary_range = normalize_pcurve_parameter_range(
-                        &secondary_geometry,
-                        Some(parameter_range),
-                    );
-                    ir.geometry.pcurves.push(Pcurve {
-                        id: self.pcurve_id(position + 1, representation_index, true)?,
-                        geometry: secondary_geometry,
-                        metadata: PcurveMetadata::general(
-                            None,
-                            secondary_range.map(Into::into),
-                            None,
-                        ),
-                    });
+                for (curve, secondary) in curves.iter().zip([false, true]) {
+                    self.emit_pcurve(
+                        ir,
+                        (position + 1, representation_index, secondary),
+                        *curve,
+                        parameter_affine,
+                        parameter_range,
+                    )?;
                 }
             }
         }
 
+        Ok(())
+    }
+
+    fn emit_pcurve(
+        &mut self,
+        ir: &mut CadIr,
+        representation: PcurveRepresentation,
+        curve: usize,
+        parameter_affine: Option<SurfaceParameterAffine>,
+        parameter_range: [FiniteReal; 2],
+    ) -> Result<(), CodecError> {
+        let geometry = match pcurve_geometry(self.ctx, &self.tables.curve2ds[curve - 1]) {
+            Ok(geometry) => geometry
+                .and_then(|geometry| transformed_pcurve_geometry(geometry, parameter_affine)),
+            Err(PcurveGeometryError::Resource(error)) => return Err(error),
+            Err(error) => {
+                self.losses
+                    .push(pcurve_loss(&self.payload.id, curve, Some(&error)));
+                return Ok(());
+            }
+        };
+        let Some(geometry) = geometry else {
+            self.losses.push(pcurve_loss(&self.payload.id, curve, None));
+            return Ok(());
+        };
+        let range = normalize_pcurve_parameter_range(&geometry, Some(parameter_range));
+        let (edge, index, secondary) = representation;
+        ir.geometry.pcurves.push(Pcurve {
+            id: self.pcurve_id(edge, index, secondary)?,
+            geometry,
+            metadata: PcurveMetadata::general(None, range.map(Into::into), None),
+        });
+        self.pcurve_ranges.insert(representation, range);
         Ok(())
     }
 
@@ -790,12 +777,12 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 .iter()
                 .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Shell)
             {
-                let added = self.append_shell(ctx, ir, &region_id, child, transform, reversed)?;
+                let added = self.append_shell(ir, &region_id, child, transform, reversed)?;
                 shells.extend(added);
             }
         } else {
             let added =
-                self.append_shell_shape(ctx, ir, &region_id, shape_index, transform, reversed)?;
+                self.append_shell_shape(ir, &region_id, shape_index, transform, reversed)?;
             shells.extend(added);
         }
         if !shells.is_empty() {
@@ -817,7 +804,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
 
     fn append_shell(
         &mut self,
-        ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         region: &RegionId,
         shell_use: &TextShapeUse,
@@ -826,7 +812,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
     ) -> Result<Vec<ShellId>, CodecError> {
         let transform = self.compose(parent, self.location(shell_use.location)?)?;
         self.append_shell_shape(
-            ctx,
             ir,
             region,
             shell_use.shape,
@@ -837,7 +822,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
 
     fn append_shell_shape(
         &mut self,
-        ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         region: &RegionId,
         shape_index: usize,
@@ -858,7 +842,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 self.note_zero_area_face(child, transform)?;
                 face_uses.push(child);
             }
-            let components = self.face_components(ctx, &face_uses, transform)?;
+            let components = self.face_components(&face_uses, transform)?;
             let mut shell_ids = Vec::new();
             for (component_index, component) in components.iter().enumerate() {
                 let component_id = if component_index == 0 {
@@ -977,20 +961,20 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         Ok(vec![shell_id])
     }
 
+    /// The positions of `face_uses` in the groups that share placed edges or
+    /// vertices. No face is one empty group.
     fn face_components(
         &self,
-        ctx: &DecodeContext<'_>,
         face_uses: &[&TextShapeUse],
         parent: Located,
     ) -> Result<Vec<Vec<usize>>, CodecError> {
         if face_uses.is_empty() {
             return Ok(vec![Vec::new()]);
         }
-        let mut connectivity = Vec::new();
-        for face_use in face_uses {
+        let mut shared = Vec::new();
+        for (position, face_use) in face_uses.iter().enumerate() {
             let face_transform = self.compose(parent, self.location(face_use.location)?)?;
             let face = self.shape(face_use.shape)?;
-            let mut keys = HashSet::default();
             for wire_use in face
                 .children
                 .iter()
@@ -1008,8 +992,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                         edge_use.shape,
                         self.compose(self.body_scope, edge_transform)?,
                     );
-                    let key = format!("edge:{}", edge_key.0);
-                    keys.insert(key);
+                    shared.push((position, edge_key));
                     let edge = self.shape(edge_use.shape)?;
                     for vertex_use in edge.children.iter().filter(|child| {
                         self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Vertex
@@ -1020,15 +1003,13 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                             vertex_use.shape,
                             self.compose(self.body_scope, vertex_transform)?,
                         );
-                        let key = format!("vertex:{}", vertex_key.0);
-                        keys.insert(key);
+                        shared.push((position, vertex_key));
                     }
                 }
             }
-            connectivity.push(keys);
         }
-
-        connected_components(ctx, &connectivity)
+        let labels = disjoint_set::labels(face_uses.len(), shared);
+        Ok(disjoint_set::groups(&labels))
     }
 
     fn append_face(
@@ -1267,7 +1248,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 .iter()
                 .map(|(edge, use_sense)| edge.oriented_ends(*use_sense))
                 .collect::<Vec<_>>();
-            let ring = ring_order::traversal_order(&ends)
+            let ring = loop_order(&ends)
+                .unwrap_or_else(|_| (0..ends.len()).collect())
                 .into_iter()
                 .map(|position| coedge_ids[position].clone())
                 .collect();
@@ -1694,14 +1676,46 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             let base = self.positions.curve(ir, &base_id).ok_or_else(|| {
                 CodecError::malformed(format_args!("missing curve table entry {source}"))
             })?;
-            let geometry = transform_curve(&base.geometry, transform)?;
             let source_object = base.source_object.clone();
+            let construction = ProceduralCurveId::compose(
+                &cadmpeg_ir::identity_namespace!("fcstd", "model", "curve"),
+                id.key().colon(cadmpeg_ir::identity_key!("construction")),
+            );
+            // A base with no solved geometry is placed as a replica of it.
+            let placed = transform_curve(&base.geometry, transform)?;
+            let unsolved = placed.is_none();
+            let geometry = placed.unwrap_or_else(|| CurveGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            });
             ir.geometry.curves.push(Curve {
                 parameter_range: None,
                 id: id.clone(),
                 geometry,
                 source_object,
             });
+            if unsolved {
+                let admission = match self.procedural_admission.take() {
+                    Some(admission) => admission,
+                    None => {
+                        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry)
+                    }
+                };
+                self.procedural_admission
+                    .insert(admission)
+                    .add_curve(
+                        &mut ir.geometry,
+                        &id,
+                        ProceduralCurve::new(
+                            construction,
+                            ProceduralCurveDefinition::Replica {
+                                source: base_id,
+                                transform,
+                            },
+                        ),
+                    )?
+                    .map_err(|error| CodecError::malformed(error.to_string()))?;
+            }
         }
         Ok(id)
     }
@@ -1918,41 +1932,16 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             }
         };
         let reversed = is_reversed(edge_use.orientation);
-        let (curve_index, parameter_range, secondary) = match representation {
-            TextEdgeRepresentation::Pcurve {
-                curve,
-                parameter_range,
-                ..
-            } => (*curve, *parameter_range, false),
-            TextEdgeRepresentation::PcurvePair {
-                curves,
-                parameter_range,
-                ..
-            } => {
-                let secondary = reversed;
-                (
-                    if secondary { curves[1] } else { curves[0] },
-                    *parameter_range,
-                    secondary,
-                )
-            }
+        let secondary = match representation {
+            TextEdgeRepresentation::Pcurve { .. } => false,
+            TextEdgeRepresentation::PcurvePair { .. } => reversed,
             _ => return Ok(None),
         };
-        let read = match pcurve_geometry(self.ctx, &self.tables.curve2ds[curve_index - 1]) {
-            Ok(geometry) => geometry,
-            Err(PcurveGeometryError::Resource(error)) => return Err(error),
-            Err(error) => {
-                self.losses
-                    .push(pcurve_loss(&self.payload.id, curve_index, Some(&error)));
-                return Ok(None);
-            }
-        };
-        let Some(geometry) = read else {
-            self.losses
-                .push(pcurve_loss(&self.payload.id, curve_index, None));
+        // A curve that did not reach the model has its loss from the emission.
+        let Some(&parameter_range) = self.pcurve_ranges.get(&(edge_use.shape, index, secondary))
+        else {
             return Ok(None);
         };
-        let parameter_range = normalize_pcurve_parameter_range(&geometry, Some(parameter_range));
         Ok(Some((
             self.pcurve_id(edge_use.shape, index, secondary)?,
             bounded_pcurve_range(*degenerated, parameter_range),
@@ -1991,9 +1980,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     }
                     kind.unwrap_or(BodyKind::General)
                 }
-                TextShapeKind::Wire | TextShapeKind::Edge => BodyKind::Wire,
+                TextShapeKind::Wire | TextShapeKind::Edge | TextShapeKind::Vertex => BodyKind::Wire,
                 TextShapeKind::Shell | TextShapeKind::Face => BodyKind::Sheet,
-                TextShapeKind::Vertex => BodyKind::General,
                 TextShapeKind::Compound | TextShapeKind::CompSolid => {
                     for child in &shape.children {
                         pending.push((
@@ -2013,14 +2001,12 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         Ok(shared)
     }
 
-    /// Whether the shell under `index` is closed: every non-degenerate edge
-    /// occurrence of its faces' wires is used as often forward as reversed,
-    /// in the orientation its face and wire give it. An edge where two parts
-    /// of the boundary touch bounds four faces, two each way.
-    /// An occurrence is an edge shape at its composed face, wire, and edge
+    /// Whether the faces of the shell under `index` close at every
+    /// non-degenerate edge occurrence of their wires, each used in the
+    /// orientation its face and wire give it. An occurrence is an edge shape at its composed face, wire, and edge
     /// location, so one shape placed at two locations is two edges.
     fn shell_closed(&self, index: usize, shell: Located) -> Result<bool, CodecError> {
-        let mut uses = HashMap::<OccurrenceKey, [u32; 2]>::default();
+        let mut uses = EdgeBalance::default();
         for face_use in &self.shape(index)?.children {
             let face_transform = self.compose(shell, self.location(face_use.location)?)?;
             let face_reversed = is_reversed(face_use.orientation);
@@ -2043,21 +2029,20 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     {
                         let edge_transform =
                             self.compose(wire_transform, self.location(edge_use.location)?)?;
-                        let sense = usize::from(is_reversed(edge_use.orientation) ^ wire_reversed);
-                        let count = &mut uses
-                            .entry(OccurrenceKey::new(edge_use.shape, edge_transform))
-                            .or_default()[sense];
-                        *count = count.checked_add(1).ok_or_else(|| {
-                            CodecError::malformed("shell edge use count overflows u32")
-                        })?;
+                        let reversed = is_reversed(edge_use.orientation) ^ wire_reversed;
+                        uses.add(
+                            OccurrenceKey::new(edge_use.shape, edge_transform),
+                            if reversed {
+                                Sense::Reversed
+                            } else {
+                                Sense::Forward
+                            },
+                        );
                     }
                 }
             }
         }
-        Ok(!uses.is_empty()
-            && uses
-                .values()
-                .all(|&[forward, reversed]| forward > 0 && forward == reversed))
+        Ok(uses.closes() == Some(true))
     }
 
     fn shape(&self, index: usize) -> Result<&TextTShape, CodecError> {
@@ -2140,67 +2125,6 @@ fn normalize_pcurve_parameter_range(
         }
     }
     Some(range)
-}
-
-/// Partition faces into the classes of the transitive "shares a key" relation.
-///
-/// Components are ordered by their lowest face index, and each lists its faces
-/// in ascending order.
-fn connected_components(
-    ctx: &DecodeContext<'_>,
-    connectivity: &[HashSet<String>],
-) -> Result<Vec<Vec<usize>>, CodecError> {
-    let mut parent = ctx.alloc_filled(
-        connectivity.len(),
-        0_usize,
-        "freecad connected-component parent",
-    )?;
-    for (face, slot) in parent.iter_mut().enumerate() {
-        *slot = face;
-    }
-    let mut first_face_by_key = HashMap::<&str, usize>::default();
-    for (face, keys) in connectivity.iter().enumerate() {
-        for key in keys {
-            match first_face_by_key.entry(key.as_str()) {
-                std::collections::hash_map::Entry::Occupied(first) => {
-                    let left = component_root(&mut parent, *first.get());
-                    let right = component_root(&mut parent, face);
-                    parent[left.max(right)] = left.min(right);
-                }
-                std::collections::hash_map::Entry::Vacant(first) => {
-                    first.insert(face);
-                }
-            }
-        }
-    }
-    let mut component_by_root = ctx.alloc_filled(
-        connectivity.len(),
-        None::<usize>,
-        "freecad connected-component index",
-    )?;
-    let mut components = Vec::<Vec<usize>>::new();
-    for face in 0..connectivity.len() {
-        let root = component_root(&mut parent, face);
-        let component = if let Some(component) = component_by_root[root] {
-            component
-        } else {
-            let component = components.len();
-            components.push(Vec::new());
-            component_by_root[root] = Some(component);
-            component
-        };
-        components[component].push(face);
-    }
-    Ok(components)
-}
-
-/// Root of `face` in a union-find forest, halving the path on the way.
-fn component_root(parent: &mut [usize], mut face: usize) -> usize {
-    while parent[face] != face {
-        parent[face] = parent[parent[face]];
-        face = parent[face];
-    }
-    face
 }
 
 /// The pcurve placed onto its support's parameter frame.
@@ -2472,18 +2396,20 @@ fn uniform_scale(transform: Transform) -> Result<cadmpeg_ir::scalar::PositiveRea
     Ok(scale)
 }
 
+/// `geometry` placed by `transform`. `None` when it has no solved geometry.
 fn transform_curve(
     geometry: &CurveGeometry,
     transform: Transform,
-) -> Result<CurveGeometry, CodecError> {
+) -> Result<Option<CurveGeometry>, CodecError> {
     ensure_similarity(transform)?;
-    let solved = geometry.solved().ok_or_else(|| {
-        cadmpeg_core::CodecError::NotImplemented("carrier has no solved geometry".into())
-    })?;
-    let basis = solved.clone();
-    Ok(CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
-        cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(basis), transform)
-            .map_err(cadmpeg_core::CodecError::malformed)?,
+    let Some(basis) = geometry.solved().cloned() else {
+        return Ok(None);
+    };
+    Ok(Some(CurveGeometry::Solved(
+        SolvedCurveGeometry::Transformed(
+            cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(basis), transform)
+                .map_err(cadmpeg_core::CodecError::malformed)?,
+        ),
     )))
 }
 
@@ -2799,25 +2725,6 @@ fn sense(reversed: bool) -> Sense {
     }
 }
 
-fn close_radial_rings(coedges: &mut [Coedge]) {
-    let mut by_edge: HashMap<EdgeId, Vec<usize>> = HashMap::default();
-    for (index, coedge) in coedges.iter().enumerate() {
-        if !by_edge.contains_key(&coedge.edge) {
-            let key = coedge.edge.clone();
-            by_edge.insert(key, Vec::new());
-        }
-        if let Some(indices) = by_edge.get_mut(&coedge.edge) {
-            indices.push(index);
-        }
-    }
-    for indices in by_edge.values() {
-        if let [first, second] = indices.as_slice() {
-            coedges[*first].radial_next = coedges[*second].id.clone();
-            coedges[*second].radial_next = coedges[*first].id.clone();
-        }
-    }
-}
-
 fn edge_endpoint_uses(
     edge: usize,
     children: &[TextShapeUse],
@@ -2994,17 +2901,21 @@ fn occt_subset_local_range(
         .geometry
         .procedural_construction()?;
     let procedural = positions.procedural_curve(ir, construction)?;
-    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(subset) =
-        procedural.definition()
-    else {
+    let ProceduralCurveDefinition::Subset(subset) = procedural.definition() else {
         return None;
     };
     let [first, last] = subset.parameter_range().endpoints();
     let span = last - first;
-    let period = positions
+    let source = positions
         .curve(ir, subset.source())
-        .and_then(|source| source.geometry.solved())
-        .and_then(occt_curve_period);
+        .and_then(|source| source.geometry.solved());
+    let period = source.and_then(occt_curve_period);
+    // The subset's range is on the source's own parameter, which is not the
+    // file's for a parabola.
+    let range = match source {
+        Some(source) if is_parabola(source) => normalize_occt_curve_range(source, Some(range))?,
+        _ => range,
+    };
     let local = |parameter: f64| {
         let local = if *subset.sense() {
             parameter - first
@@ -3044,6 +2955,14 @@ fn occt_subset_local_range(
         _ => end,
     };
     Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
+}
+
+fn is_parabola(geometry: &SolvedCurveGeometry) -> bool {
+    match geometry {
+        SolvedCurveGeometry::Parabola(_) => true,
+        SolvedCurveGeometry::Transformed(placed) => is_parabola(placed.basis()),
+        _ => false,
+    }
 }
 
 fn occt_curve_period(geometry: &SolvedCurveGeometry) -> Option<f64> {
@@ -3131,16 +3050,19 @@ pub(crate) mod tests;
 mod admission_tests;
 
 #[cfg(test)]
-mod face_connectivity_tests;
+mod numerical_range_tests;
 
 #[cfg(test)]
-mod numerical_range_tests;
+mod given_up_shape_tests;
 
 #[cfg(test)]
 mod located_geometry_tests;
 
 #[cfg(test)]
 mod pcurve_selection_tests;
+
+#[cfg(test)]
+mod trimmed_curve_tests;
 
 #[cfg(test)]
 mod trimmed_support_tests;

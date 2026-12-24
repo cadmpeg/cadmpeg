@@ -23,6 +23,7 @@ use crate::design_v11::body::tests::{
     Document, Stated, STREAM,
 };
 use crate::records::feature::input_state::DesignInputEntity;
+use crate::records::feature::path_features::pipe::BODY_GUID;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSweptSelection};
 use crate::records::sketch_placement::{
@@ -32,11 +33,13 @@ use crate::records::topology::construction::{
     DesignConstructionOperandRole, DesignGroupEntity, DesignGroupSelection,
 };
 use crate::records::topology::extrude_selection::{
-    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
+    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
 };
 use crate::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
 };
+use crate::test_support::design_type_row;
+use crate::test_support::extrusion::prologue;
 
 const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
 const ANGLE: ValueKind = ValueKind::Quantity(Quantity::ANGLE);
@@ -61,26 +64,19 @@ fn to(extent: DesignExtrudeExtent) -> Form {
 }
 
 fn stored(form: Form) -> DesignExtrudeScope {
+    let mut stored = prologue(form.extent, form.start);
+    let DesignExtrudePrologue::ReferenceAware {
+        operation,
+        direction_reversed,
+        ..
+    } = &mut stored
+    else {
+        panic!("the prologue of a new body is reference aware");
+    };
+    *operation = form.operation;
+    *direction_reversed = form.reversed;
     DesignExtrudeScope {
-        extrude_prologue: Some(DesignExtrudePrologue::ReferenceAware {
-            reference: None,
-            operation: form.operation,
-            operation_offset: 0,
-            direction_face_extend_values: [1, 2],
-            side_extent_discriminators: [0, 0],
-            side_extent_discriminator_offsets: [0, 0],
-            first_side_target_ordinal: None,
-            distance_tail: None,
-            opaque_distance_word: None,
-            extent: form.extent,
-            direction_face_extend_offsets: [0, 0],
-            direction_reversed: form.reversed,
-            direction_reversed_offset: 0,
-            solid_operation: true,
-            solid_operation_offset: 0,
-            start: form.start,
-            start_offset: 0,
-        }),
+        extrude_prologue: Some(stored),
         ..DesignExtrudeScope::default()
     }
 }
@@ -167,6 +163,11 @@ fn end(ordinal: u32, record: u32, member: u32) -> DesignConstructionOperandGroup
 /// An extrusion of the sketch on the xy plane, with a plane face of slot 7 at
 /// the operand record 121. `normal` is the normal of the face's plane.
 fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
+    over_face_at(8.0, form, normal, reversed)
+}
+
+/// [`over_face`] with the face at `z` mm.
+fn over_face_at(z: f64, form: Form, normal: Vector3, reversed: bool) -> Document {
     let mut extrusion = extrusion(stored(form));
     let profile = DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
         sketch_absent: false,
@@ -213,7 +214,7 @@ fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
         .design_face_operands
         .push(face_operand(121, 7));
     let across = Vector3::new(0.0, 1.0, 0.0);
-    let plane = PlaneSurface::try_new(Point3::new(0.0, 0.0, 8.0), normal, across).unwrap();
+    let plane = PlaneSurface::try_new(Point3::new(0.0, 0.0, z), normal, across).unwrap();
     let face = DesignInputEntity {
         entity: DesignGroupEntity::Face,
         slot: 7,
@@ -222,6 +223,7 @@ fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
             ..Witness::default()
         },
         reversed,
+        plain_edge: false,
     };
     document.records.design_parameter_scopes[0].input_states = vec![state(4, vec![face])];
     document
@@ -689,7 +691,8 @@ fn the_offset_of_a_target_is_positive_the_way_its_limit_is_measured() {
             reversed: back,
             ..to(DesignExtrudeExtent::OneSidedToFace)
         };
-        let document = over_face(form, UP, normal_reversed).groups([end(1, 120, 121)]);
+        let z = if back { -8.0 } else { 8.0 };
+        let document = over_face_at(z, form, UP, normal_reversed).groups([end(1, 120, 121)]);
         let stated = length(document, "Side1Offset", 2.0).stated();
         assert!(stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed));
         let offset = target(limits(&stated).1).1;
@@ -791,27 +794,6 @@ fn the_taper_of_added_material_is_its_negated_angle() {
             ..draft
         })
     );
-}
-
-#[test]
-fn the_taper_of_a_cut_is_an_option_and_a_zero_taper_is_none() {
-    let cut = Form {
-        operation: DesignExtrudeOperation::Cut,
-        ..DISTANCE
-    };
-    let key = cadmpeg_ir::codec_name!("f3d:TaperAngle");
-    let stated = |value| {
-        let document = length(document(cut), "AlongDistance", 8.0);
-        angle(document, "TaperAngle", value).stated()
-    };
-    let tapered = stated(0.1);
-    assert!(!tapered.marked);
-    assert_eq!(extrude(&tapered).draft, None);
-    assert_eq!(
-        extrude(&tapered).native_options[&key],
-        NativeOption::Angle(parameter(1))
-    );
-    assert!(!extrude(&stated(0.0)).native_options.contains_key(&key));
 }
 
 /// A wall-thickness parameter whose owner record is `owner`.
@@ -1509,7 +1491,7 @@ fn a_through_all_cut_keeps_a_group_of_another_type_native() {
         ..DISTANCE
     };
     let mut document = document(cut).groups([group(1, 140, &[141], DesignOperandRole::ROLE_0X5)]);
-    let mut types = whole_body_types(&[141]);
+    let mut types = design_type_row(BODY_GUID, 1, "Geometry", &[141]);
     types.set_version(2);
     document.records.design_types = vec![types];
     let stated = document.stated();
@@ -1534,7 +1516,7 @@ fn participant_cut(members: &[u32], expected: &[i64], registered: bool) {
         group(2, 150, members, DesignOperandRole::ROLE_0X5),
     ]);
     if registered {
-        document.records.design_types = vec![whole_body_types(members)];
+        document.records.design_types = vec![design_type_row(BODY_GUID, 1, "Geometry", members)];
     }
     let stated = document.stated();
     assert_eq!(
@@ -1559,36 +1541,6 @@ fn participant_cut(members: &[u32], expected: &[i64], registered: bool) {
     ));
     assert_eq!(*limits(&stated).0, Limit::ThroughAll);
     assert_eq!(*limits(&stated).1, Limit::ThroughAll);
-}
-
-fn whole_body_types(members: &[u32]) -> crate::records::entity_header::SegmentType {
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::identity::{Located, ReferenceRun};
-    SegmentType::try_new(
-        "f3d:Design/MetaStream.dat:design-type#0".into(),
-        SegmentTypeData {
-            byte_offset: 0,
-            type_guid: crate::records::feature::path_features::pipe::BODY_GUID
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            type_guid_offset: 0,
-            base_type_guid: BaseTypeGuid::Absent,
-            version: 1,
-            version_offset: 0,
-            module: "Geometry".into(),
-            entities: ReferenceRun::located(
-                members
-                    .iter()
-                    .map(|value| Located {
-                        value: u64::from(*value),
-                        offset: 0,
-                    })
-                    .collect(),
-            ),
-        },
-    )
-    .unwrap()
 }
 
 #[test]
@@ -1734,7 +1686,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
             "member.f3d@",
             owners.clone(),
             &[],
-            &HashMap::default(),
+            (&HashMap::default(), &HashMap::default()),
             &mut projected,
             &mut Vec::new(),
         )
@@ -1846,5 +1798,10 @@ fn tapered_through_all_keeps_both_angles_and_reports_the_control_assumption() {
     );
 }
 
+mod cut_taper;
+mod direction_to_target;
+mod opaque_walls;
+mod plane_targets;
 mod side_controls;
 mod symmetric_measure;
+mod target_words;

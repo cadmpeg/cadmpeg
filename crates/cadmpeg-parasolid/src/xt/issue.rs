@@ -6,6 +6,7 @@
 //! completion-budget facts a host reports; it constructs no loss note and
 //! carries no host vocabulary.
 
+use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::ids::{BodyId, FaceId, LoopId};
@@ -13,7 +14,7 @@ use cadmpeg_ir::ids::{BodyId, FaceId, LoopId};
 use super::carrier::intersection::RejectionCounts;
 use super::carrier::support_uv::{LaneAttemptLog, LaneAttemptStop};
 use super::node_kind::NodeKind;
-use super::topology::FaceLoopFailure;
+use super::topology::{FaceLoopFailure, ShellRefusal};
 use super::XtKind;
 
 /// One record or carrier the shared decode left untyped.
@@ -132,6 +133,14 @@ pub enum XtLoss {
     /// unique EDGE endpoint pair witnesses keeps the chart endpoint as the
     /// exact end, by the host reading [`crate::xt::carrier::intersection::AbsentLimit::ChartEnd`].
     IntersectionLimitAbsent {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Byte offset of the type-38 record in the inflated stream.
+        offset: usize,
+    },
+    /// The stored FIN and curve senses run an edge through the seam of its
+    /// closed intersection chart; the chart starts at another of its points.
+    IntersectionSeamArcAssumed {
         /// Ordinal of the stream in the caller's stream list.
         stream: usize,
         /// Byte offset of the type-38 record in the inflated stream.
@@ -425,6 +434,16 @@ pub enum XtProjectIssue {
         /// The child BODY identities, in list order.
         parts: Vec<u32>,
     },
+    /// A stream holds FACE records, and projection emits no face of it.
+    FacesNotEmitted {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// The number of FACE records.
+        faces: usize,
+        /// Why the stream has no SHELL to project, or `None` when it has one
+        /// and no FACE of it is admitted.
+        refusal: Option<ShellRefusal>,
+    },
 }
 
 impl XtProjectIssue {
@@ -439,7 +458,8 @@ impl XtProjectIssue {
             | Self::FaceSenseUnstated { .. }
             | Self::BodyWithheld { .. }
             | Self::BodyFieldsUnprojected { .. }
-            | Self::BodyChildPartsAssumed { .. } => None,
+            | Self::BodyChildPartsAssumed { .. }
+            | Self::FacesNotEmitted { .. } => None,
         }
     }
 }
@@ -743,18 +763,14 @@ pub struct UnresolvedLaneCauses<'a>(&'a [(LaneSupportClass, LaneGeometryFailure,
 
 impl std::fmt::Display for UnresolvedLaneCauses<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (position, (class, failure, count)) in self.0.iter().enumerate() {
-            if position > 0 {
-                f.write_str("; ")?;
-            }
+        write_separated(f, self.0, "; ", |f, (class, failure, count)| {
             write!(
                 f,
                 "{count} on {} supports ({})",
                 class.label(),
                 failure.label()
-            )?;
-        }
-        Ok(())
+            )
+        })
     }
 }
 
@@ -1017,6 +1033,12 @@ impl std::fmt::Display for XtLoss {
                  does not hold; the chart endpoint, which lies on both supports, stands for \
                  the exact curve end within the chart's chordal_error"
             ),
+            Self::IntersectionSeamArcAssumed { offset, .. } => write!(
+                f,
+                "intersection at stream byte {offset} is a closed chart whose edge runs through \
+                 its seam in the direction the stored senses give; the edge takes that arc and \
+                 not the other arc between its vertices"
+            ),
             Self::IntersectionTerminatorChordAssumed { offset, .. } => write!(
                 f,
                 "intersection at stream byte {offset} extends its chart from the terminator \
@@ -1229,6 +1251,13 @@ impl std::fmt::Display for XtProjectIssue {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            Self::FacesNotEmitted { faces, refusal, .. } => {
+                write!(f, "no face is emitted for {faces} FACE record(s): ")?;
+                match refusal {
+                    Some(refusal) => write!(f, "{refusal}"),
+                    None => f.write_str("no FACE of a projected SHELL is admitted"),
+                }
+            }
         }
     }
 }

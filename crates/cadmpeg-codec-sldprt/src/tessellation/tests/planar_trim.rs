@@ -10,35 +10,18 @@ fn sole_surface_owner_keeps_a_cache_outside_its_boundary() {
     let mut ir = super::model_with_body();
     let face = super::add_square_face(&mut ir, "bounded", 0.);
     super::set_shell_faces(&mut ir, std::slice::from_ref(&face));
-    ir.model.tessellations.push(
-        cadmpeg_ir::tessellation::Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#outside")
-                .unwrap(),
-            cadmpeg_ir::tessellation::TessellationMesh::List {
-                vertices: vec![
-                    Point3::new(10., 10., 0.),
-                    Point3::new(11., 10., 0.),
-                    Point3::new(10., 11., 0.),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
-        )
-        .unwrap(),
-    );
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert_eq!(
-        super::super::assign_unique_surface_owners(
-            &ctx,
-            &mut ir,
-            &std::collections::HashSet::default(),
-            &mut Vec::new()
-        )
-        .unwrap(),
+    ir.model.tessellations.push(super::mesh_from(
+        "synthetic:test:tessellation#outside",
         vec![
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#outside")
-                .unwrap()
-        ]
+            Point3::new(10., 10., 0.),
+            Point3::new(11., 10., 0.),
+            Point3::new(10., 11., 0.),
+        ],
+        vec![[0, 1, 2]],
+    ));
+    assert_eq!(
+        assign_unique_surface_owners!(&mut ir).unwrap(),
+        vec!["synthetic:test:tessellation#outside"]
     );
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![face]);
     assert!(ir.model.tessellations[0].of.body().is_some());
@@ -50,30 +33,16 @@ fn boundary_relation_excludes_every_coincident_candidate() {
     let first = super::add_square_face(&mut ir, "first", -4.);
     let second = super::add_square_face(&mut ir, "second", 2.);
     super::set_shell_faces(&mut ir, &[first, second]);
-    ir.model.tessellations.push(
-        cadmpeg_ir::tessellation::Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#between")
-                .unwrap(),
-            cadmpeg_ir::tessellation::TessellationMesh::List {
-                vertices: vec![
-                    Point3::new(6., -0.5, 0.),
-                    Point3::new(7., -0.5, 0.),
-                    Point3::new(6., 0.5, 0.),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
-        )
-        .unwrap(),
-    );
-    assert!(super::super::assign_unique_surface_owners(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &mut ir,
-        &std::collections::HashSet::default(),
-        &mut Vec::new()
-    )
-    .unwrap()
-    .is_empty());
+    ir.model.tessellations.push(super::mesh_from(
+        "synthetic:test:tessellation#between",
+        vec![
+            Point3::new(6., -0.5, 0.),
+            Point3::new(7., -0.5, 0.),
+            Point3::new(6., 0.5, 0.),
+        ],
+        vec![[0, 1, 2]],
+    ));
+    assert!(assign_unique_surface_owners!(&mut ir).unwrap().is_empty());
     assert!(ir.model.tessellations[0].of.faces().is_empty());
     assert!(ir.model.tessellations[0].of.body().is_none());
 }
@@ -91,49 +60,31 @@ fn a_stored_face_tolerance_extends_no_boundary() {
         .expect("the second test face exists")
         .tolerance =
         Some(cadmpeg_ir::scalar::PositiveLength::new(4.0).expect("a positive stated tolerance"));
-    ir.model.tessellations.push(
-        cadmpeg_ir::tessellation::Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#coarse")
-                .unwrap(),
-            cadmpeg_ir::tessellation::TessellationMesh::List {
-                vertices: vec![
-                    Point3::new(6., -0.5, 0.),
-                    Point3::new(7., -0.5, 0.),
-                    Point3::new(6., 0.5, 0.),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
-        )
-        .unwrap(),
-    );
-    assert!(super::super::assign_unique_surface_owners(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &mut ir,
-        &std::collections::HashSet::default(),
-        &mut Vec::new()
-    )
-    .unwrap()
-    .is_empty());
+    ir.model.tessellations.push(super::mesh_from(
+        "synthetic:test:tessellation#coarse",
+        vec![
+            Point3::new(6., -0.5, 0.),
+            Point3::new(7., -0.5, 0.),
+            Point3::new(6., 0.5, 0.),
+        ],
+        vec![[0, 1, 2]],
+    ));
+    assert!(assign_unique_surface_owners!(&mut ir).unwrap().is_empty());
     assert!(ir.model.tessellations[0].of.faces().is_empty());
 }
 
 #[test]
 fn owner_work_cap_leaves_tables_unassigned_and_names_the_bound() {
     let mesh = |name: &str| {
-        cadmpeg_ir::tessellation::Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint(name).unwrap(),
-            cadmpeg_ir::tessellation::TessellationMesh::List {
-                vertices: vec![
-                    Point3::new(0.1, 0.1, 0.),
-                    Point3::new(0.4, 0.1, 0.),
-                    Point3::new(0.1, 0.4, 0.),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
+        super::mesh_from(
+            name,
+            vec![
+                Point3::new(0.1, 0.1, 0.),
+                Point3::new(0.4, 0.1, 0.),
+                Point3::new(0.1, 0.4, 0.),
+            ],
+            vec![[0, 1, 2]],
         )
-        .unwrap()
     };
     let ir = || {
         let mut ir = super::model_with_body();
@@ -214,20 +165,15 @@ fn planar_trim_rejects_a_triangle_spanning_a_concave_outer() {
         holes: Vec::new(),
         boundary_tolerance: 0.,
     };
-    let mesh = cadmpeg_ir::tessellation::Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#concave")
-            .unwrap(),
-        cadmpeg_ir::tessellation::TessellationMesh::List {
-            vertices: vec![
-                Point3::new(0.5, 2.5, 0.),
-                Point3::new(2.5, 2.5, 0.),
-                Point3::new(1.5, 0.5, 0.),
-            ],
-            triangles: vec![[0, 1, 2]],
-        },
-        Vec::new(),
-    )
-    .unwrap();
+    let mesh = super::mesh_from(
+        "synthetic:test:tessellation#concave",
+        vec![
+            Point3::new(0.5, 2.5, 0.),
+            Point3::new(2.5, 2.5, 0.),
+            Point3::new(1.5, 0.5, 0.),
+        ],
+        vec![[0, 1, 2]],
+    );
     assert!(!trim.contains_mesh(
         &crate::tessellation::MeshSamples::of(&mesh),
         cadmpeg_ir::transform::Transform::identity(),
@@ -330,8 +276,9 @@ fn convex_polygon_ear_search_preserves_area() {
             Point2::new(angle.cos(), angle.sin())
         })
         .collect::<Vec<_>>();
+    let boundary = TrimPolygon::new(polygon.clone());
     let triangles = super::super::triangulate_polygon(
-        &polygon,
+        &boundary,
         super::EPS_DISPLAY_QUANTIZATION,
         &WorkBudget::new(usize::MAX),
     )
@@ -341,10 +288,9 @@ fn convex_polygon_ear_search_preserves_area() {
         .iter()
         .map(|triangle| super::super::signed_area_twice(triangle[0], triangle[1], triangle[2]))
         .sum::<f64>();
-    let expected =
-        super::super::simple_polygon_area_twice(&polygon, super::EPS_DISPLAY_QUANTIZATION)
-            .unwrap()
-            .get();
+    let expected = cadmpeg_ir::math::planar::polygon_area_twice(&polygon)
+        .unwrap()
+        .get();
     assert!((area - expected).abs() <= EPS_AREA_SUM);
 }
 
@@ -383,16 +329,25 @@ fn planar_boundary_pairs_detect_outside_and_shared_edge() {
         Point2::new(0.0, 2.0),
     ];
     let shared_edge = [polygon[0], polygon[1], Point2::new(10.0, 10.0)];
-    assert!(!super::super::polygon_inside_polygon(
-        &polygon,
-        &outside,
-        super::EPS_DISPLAY_QUANTIZATION,
-    ));
-    assert!(super::super::polygons_overlap(
-        &polygon,
-        &shared_edge,
-        super::EPS_DISPLAY_QUANTIZATION,
-    ));
+    let work = WorkBudget::new(usize::MAX);
+    assert_eq!(
+        super::super::polygon_inside_polygon(
+            &TrimPolygon::new(polygon.clone()),
+            &TrimPolygon::new(outside.to_vec()),
+            super::EPS_DISPLAY_QUANTIZATION,
+            &work,
+        ),
+        Some(false)
+    );
+    assert_eq!(
+        super::super::polygons_overlap(
+            &TrimPolygon::new(polygon),
+            &TrimPolygon::new(shared_edge.to_vec()),
+            super::EPS_DISPLAY_QUANTIZATION,
+            &work,
+        ),
+        Some(true)
+    );
 }
 
 #[test]
@@ -405,13 +360,15 @@ fn disjoint_planar_boundaries_do_not_overlap() {
             })
             .collect::<Vec<_>>()
     };
-    let first = polygon(0.0);
-    let second = polygon(4.0);
-    assert!(!super::super::polygons_overlap(
-        &first,
-        &second,
-        super::EPS_DISPLAY_QUANTIZATION
-    ));
+    assert_eq!(
+        super::super::polygons_overlap(
+            &TrimPolygon::new(polygon(0.0)),
+            &TrimPolygon::new(polygon(4.0)),
+            super::EPS_DISPLAY_QUANTIZATION,
+            &WorkBudget::new(1),
+        ),
+        Some(false)
+    );
 }
 
 #[test]
@@ -424,11 +381,14 @@ fn convex_outer_box_proves_inner_boundary_containment() {
             })
             .collect::<Vec<_>>()
     };
-    let inner = polygon(1.0);
-    let outer = polygon(4.0);
-    assert!(super::super::polygon_inside_polygon(
-        &inner,
-        &outer,
-        super::EPS_DISPLAY_QUANTIZATION
-    ));
+    let inside = |limit: usize| {
+        super::super::polygon_inside_polygon(
+            &TrimPolygon::new(polygon(1.0)),
+            &TrimPolygon::new(polygon(4.0)),
+            super::EPS_DISPLAY_QUANTIZATION,
+            &WorkBudget::new(limit),
+        )
+    };
+    assert_eq!(inside(4096), Some(true));
+    assert_eq!(inside(1), None);
 }

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! e5-family synthetic stream and CATPart builders.
 
-use crate::container::{DIR_MAGIC, OUTER_MAGIC};
-use crate::test_support::test_bytes::{be32, le_f32, le_f64};
-use crate::test_support::test_container::descriptor;
+use crate::test_support::test_bytes::le_f32;
+use crate::test_support::test_bytes::le_f64;
+use crate::test_support::test_bytes::surface_line_payload;
+use crate::test_support::test_container::standard_catpart_from_streams;
 
 pub(crate) fn e5_circle_stream() -> Vec<u8> {
     let mut record = vec![0u8; 113];
@@ -66,6 +67,7 @@ pub(crate) fn e5_plane_stream() -> Vec<u8> {
 
 pub(crate) fn e5_plane_stream_with_transform_scalars(scalar_count: usize) -> Vec<u8> {
     let mut payload = vec![0u8; 58 + 8 * scalar_count];
+    payload[0] = 0x80;
     for (index, value) in [1.0f64, 2.0, 3.0].into_iter().enumerate() {
         payload[1 + 8 * index..9 + 8 * index].copy_from_slice(&le_f64(value));
     }
@@ -86,6 +88,15 @@ pub(crate) fn e5_catpart() -> Vec<u8> {
     e5_catpart_appending(&[])
 }
 
+/// `file` with a coherent E5 walk in its outer preamble.
+pub(crate) fn with_e5_preamble(file: Vec<u8>) -> Vec<u8> {
+    let mut e5 = e5_circle_stream();
+    for id in 2..=10 {
+        append_e5_record(&mut e5, 0xfe, id, &[]);
+    }
+    crate::test_support::test_container::with_outer_preamble(file, &e5)
+}
+
 /// [`e5_catpart`] with `records` after its vertex records.
 pub(crate) fn e5_catpart_appending(records: &[u8]) -> Vec<u8> {
     let mut main = e5_circle_stream();
@@ -93,40 +104,7 @@ pub(crate) fn e5_catpart_appending(records: &[u8]) -> Vec<u8> {
         append_e5_record(&mut main, 0xfe, id, &[]);
     }
     main.extend_from_slice(records);
-    let surf = vec![0u8];
-    let main_off = 16u32;
-    let surf_off = main_off + u32::try_from(main.len()).expect("fixture value fits u32");
-    let dir_rel = surf_off + u32::try_from(surf.len()).expect("fixture value fits u32");
-    let mut dir = Vec::new();
-    dir.extend_from_slice(DIR_MAGIC);
-    dir.extend_from_slice(&descriptor(
-        "MainDataStream",
-        main_off,
-        u32::try_from(main.len()).expect("fixture value fits u32"),
-    ));
-    dir.extend_from_slice(&descriptor(
-        "SurfacicReps",
-        surf_off,
-        u32::try_from(surf.len()).expect("fixture value fits u32"),
-    ));
-    dir.extend_from_slice(b"CB__END");
-    let mut inner = Vec::new();
-    inner.extend_from_slice(OUTER_MAGIC);
-    inner.extend_from_slice(&be32(dir_rel));
-    inner.extend_from_slice(&be32(
-        u32::try_from(dir.len()).expect("fixture value fits u32"),
-    ));
-    inner.extend_from_slice(&main);
-    inner.extend_from_slice(&surf);
-    inner.extend_from_slice(&dir);
-    let mut file = Vec::new();
-    file.extend_from_slice(OUTER_MAGIC);
-    file.extend_from_slice(&be32(
-        16 + u32::try_from(inner.len()).expect("fixture value fits u32"),
-    ));
-    file.extend_from_slice(&be32(0));
-    file.extend_from_slice(&inner);
-    file
+    standard_catpart_from_streams(&main, &[0])
 }
 
 pub(crate) fn append_e5_record(bytes: &mut Vec<u8>, class: u8, id: u32, payload: &[u8]) {
@@ -137,6 +115,27 @@ pub(crate) fn append_e5_record(bytes: &mut Vec<u8>, class: u8, id: u32, payload:
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend_from_slice(&id.to_le_bytes());
     bytes.extend_from_slice(payload);
+}
+
+/// A stream with one point group for each of `points`: the identity of the
+/// group, which is below 100, and the position. Two groups make a coherent
+/// stream.
+pub(crate) fn e5_point_groups(points: &[(u8, [f64; 3])]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for &(group, at) in points {
+        let next = |step: u8| [0x81, 0x80 + group + step];
+        let point = at.iter().flat_map(|value| value.to_le_bytes());
+        for (step, class, payload) in [
+            (4, 0x0a, std::iter::once(0x80).chain(point).collect()),
+            (0, 0xf4, next(1).to_vec()),
+            (1, 0x0c, [&next(2)[..], &[3, 0]].concat()),
+            (2, 0xfe, [&next(3)[..], &[0]].concat()),
+            (3, 0x0d, next(4).to_vec()),
+        ] {
+            append_e5_record(&mut bytes, class, u32::from(group + step), &payload);
+        }
+    }
+    bytes
 }
 
 pub(crate) fn e5_d8_rolling_ball_stream() -> Vec<u8> {
@@ -207,12 +206,7 @@ pub(crate) fn e5_d8_rolling_ball_stream() -> Vec<u8> {
 }
 
 pub(crate) fn e5_uv_line_payload(surface: u16, offset: f64) -> Vec<u8> {
-    let mut payload = vec![0x81, 0x18];
-    payload.extend_from_slice(&surface.to_le_bytes());
-    for value in [offset, 0.0, 1.0, 0.0, -1.0, 1.0] {
-        payload.extend_from_slice(&le_f64(value));
-    }
-    payload
+    surface_line_payload(surface, &[], &[offset, 0.0, 1.0, 0.0, -1.0, 1.0])
 }
 
 pub(crate) fn e5_torus_topology_stream() -> Vec<u8> {
@@ -285,12 +279,16 @@ pub(crate) fn e5_torus_topology_stream() -> Vec<u8> {
         );
     }
 
-    let mut bound_payload = vec![0x84, 0xbc, 0xbd, 0xbe, 0xbf, 0x84];
-    for parameter in [0.0_f64, 1.0, 0.0, 1.0] {
-        bound_payload.extend_from_slice(&le_f64(parameter));
-        bound_payload.extend_from_slice(&1_u32.to_le_bytes());
-    }
-    append_e5_record(&mut bytes, 0x0e, 0, &bound_payload);
+    let bound_payload = |parameter: f64| {
+        let mut payload = vec![0x84, 0xbc, 0xbd, 0xbe, 0xbf, 0x84];
+        for _ in 0..4 {
+            payload.extend_from_slice(&le_f64(parameter));
+            payload.extend_from_slice(&1_u32.to_le_bytes());
+        }
+        payload
+    };
+    append_e5_record(&mut bytes, 0x0e, 0, &bound_payload(0.0));
+    append_e5_record(&mut bytes, 0x0e, 1, &bound_payload(1.0));
 
     for (index, (start, end)) in [(10u8, 20u8), (20, 30), (30, 40), (40, 10)]
         .into_iter()
@@ -306,7 +304,7 @@ pub(crate) fn e5_torus_topology_stream() -> Vec<u8> {
                 0x80 + start,
                 0x80 + end,
                 0x80,
-                0x80,
+                0x81,
                 0x21,
             ],
         );
@@ -348,6 +346,193 @@ pub(crate) fn e5_torus_topology_stream() -> Vec<u8> {
     bytes
 }
 
+fn e5_unmasked_plane_payload(origin: [f64; 3]) -> Vec<u8> {
+    let mut payload = vec![0u8; 121];
+    payload[0] = 0x80;
+    for (index, value) in origin.into_iter().enumerate() {
+        payload[1 + 8 * index..9 + 8 * index].copy_from_slice(&le_f64(value));
+    }
+    for (index, value) in [1.0f64, 0.0, 0.0, 0.0, 1.0, 0.0].into_iter().enumerate() {
+        payload[25 + 8 * index..33 + 8 * index].copy_from_slice(&le_f64(value));
+    }
+    payload[73..81].copy_from_slice(&le_f64(1.0));
+    payload[81..89].copy_from_slice(&le_f64(1.0));
+    for (index, value) in [-1.0f64, 2.0, -1.0, 2.0].into_iter().enumerate() {
+        payload[89 + 8 * index..97 + 8 * index].copy_from_slice(&le_f64(value));
+    }
+    payload
+}
+
+#[derive(Clone, Copy)]
+struct PlaneQuadIds {
+    plane: u8,
+    vertices: [u8; 4],
+    pcurves: [u8; 4],
+    supports: [u8; 4],
+    edges: [u8; 4],
+    loop_id: u8,
+    face: u8,
+    root: u8,
+    body: u8,
+    bound0: u8,
+    bound1: u8,
+}
+
+fn append_plane_quad_body(bytes: &mut Vec<u8>, ids: PlaneQuadIds, origin_z: f32) {
+    let PlaneQuadIds {
+        plane,
+        vertices,
+        pcurves,
+        supports,
+        edges,
+        loop_id,
+        face,
+        root,
+        body,
+        bound0,
+        bound1,
+    } = ids;
+    append_e5_record(
+        bytes,
+        0xc8,
+        u32::from(plane),
+        &e5_unmasked_plane_payload([0.0, 0.0, f64::from(origin_z)]),
+    );
+    for id in vertices {
+        append_e5_record(bytes, 0xfe, u32::from(id), &[]);
+    }
+    let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    for index in 0..4 {
+        let start = corners[index];
+        let end = corners[(index + 1) % 4];
+        let mut payload = vec![0x81, 0x80 + plane];
+        for value in [
+            start[0],
+            start[1],
+            end[0] - start[0],
+            end[1] - start[1],
+            0.0,
+            1.0,
+        ] {
+            payload.extend_from_slice(&le_f64(value));
+        }
+        append_e5_record(bytes, 0x96, u32::from(pcurves[index]), &payload);
+
+        let mut support = vec![0x81, 0x80 + pcurves[index], 0x81, 0, 0];
+        support.extend_from_slice(&le_f64(0.0));
+        support.extend_from_slice(&le_f64(1.0));
+        support.extend_from_slice(&[0; 12]);
+        append_e5_record(bytes, 0xc0, u32::from(supports[index]), &support);
+    }
+    let bound_payload = |parameter: f64| {
+        let mut payload = vec![0x84];
+        for pcurve in pcurves {
+            payload.push(0x80 + pcurve);
+        }
+        payload.push(0x84);
+        for _ in 0..4 {
+            payload.extend_from_slice(&le_f64(parameter));
+            payload.extend_from_slice(&1_u32.to_le_bytes());
+        }
+        payload
+    };
+    append_e5_record(bytes, 0x0e, u32::from(bound0), &bound_payload(0.0));
+    append_e5_record(bytes, 0x0e, u32::from(bound1), &bound_payload(1.0));
+    for index in 0..4 {
+        append_e5_record(
+            bytes,
+            0xff,
+            u32::from(edges[index]),
+            &[
+                0x85,
+                0x80 + supports[index],
+                0x80 + vertices[index],
+                0x80 + vertices[(index + 1) % 4],
+                0x80 + bound0,
+                0x80 + bound1,
+                0x21,
+            ],
+        );
+    }
+    let mut loop_payload = vec![0x89];
+    for index in 0..4 {
+        loop_payload.extend_from_slice(&[0x80 + pcurves[index], 0x80 + edges[index]]);
+    }
+    loop_payload.extend_from_slice(&[0x80 + plane, 0x84]);
+    for sign in [1_i16, 1, -1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0] {
+        loop_payload.extend_from_slice(&sign.to_le_bytes());
+    }
+    append_e5_record(bytes, 0x09, u32::from(loop_id), &loop_payload);
+    append_e5_record(
+        bytes,
+        0x00,
+        u32::from(face),
+        &[0x82, 0x80 + plane, 0x80 + loop_id, 1, 0],
+    );
+    append_e5_record(
+        bytes,
+        0x08,
+        u32::from(root),
+        &[0x81, 0x80 + face, 0x81, 1, 0, 255, 255, 255, 255],
+    );
+    append_e5_record(bytes, 0x01, u32::from(body), &[0x81, 0x80 + root]);
+}
+
+/// Two class-`0x01` bodies of one unit-square face at `z = 0` and `z = 10`.
+pub(crate) fn e5_two_plane_bodies_stream() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    append_plane_quad_body(
+        &mut bytes,
+        PlaneQuadIds {
+            plane: 50,
+            vertices: [10, 20, 30, 40],
+            pcurves: [60, 61, 62, 63],
+            supports: [70, 71, 72, 73],
+            edges: [80, 81, 82, 83],
+            loop_id: 90,
+            face: 91,
+            root: 92,
+            body: 93,
+            bound0: 0,
+            bound1: 1,
+        },
+        0.0,
+    );
+    append_plane_quad_body(
+        &mut bytes,
+        PlaneQuadIds {
+            plane: 51,
+            vertices: [11, 21, 31, 41],
+            pcurves: [64, 65, 66, 67],
+            supports: [74, 75, 76, 77],
+            edges: [84, 85, 86, 87],
+            loop_id: 94,
+            face: 95,
+            root: 96,
+            body: 97,
+            bound0: 2,
+            bound1: 3,
+        },
+        10.0,
+    );
+    bytes
+}
+
+/// The counted vertex table of a unit square at each height.
+pub(crate) fn unit_square_vertex_table(heights: &[f32]) -> Vec<u8> {
+    let count = u8::try_from(4 * heights.len()).expect("fixture table fits one count byte");
+    let mut bytes = vec![0x01, 0x06, count];
+    for &z in heights {
+        for [x, y] in [[0.0f32, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]] {
+            bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
+            for value in [x, y, z] {
+                bytes.extend_from_slice(&le_f32(value));
+            }
+        }
+    }
+    bytes
+}
+
 /// A complete identity affine map for topology fixtures.
 pub(crate) fn affine_support(
     curves: [u32; 2],
@@ -373,4 +558,52 @@ pub(crate) fn affine_support(
         },
         range,
     }
+}
+
+/// An unnamed root of the three planes of an axis system. The last plane takes
+/// `last_origin` as the third coordinate of its origin; the others have 3.
+pub(crate) fn e5_axis_system_stream(last_origin: f64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for (index, axes) in [
+        [1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0, 1.0, 0.0, 0.0],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let index = u8::try_from(index).expect("three planes");
+        let mut plane = vec![0x80];
+        for value in [1.0, 2.0, if index == 2 { last_origin } else { 3.0 }]
+            .into_iter()
+            .chain(axes)
+            .chain([1.0, 1.0, -1.0e6, 1.0e6, -1.0e6, 1.0e6])
+        {
+            plane.extend_from_slice(&value.to_le_bytes());
+        }
+        append_e5_record(&mut bytes, 0xc8, u32::from(1 + index), &plane);
+        append_e5_record(
+            &mut bytes,
+            0x00,
+            u32::from(61 + index),
+            &[0x82, 0x81 + index, 0x84 + index, 0x01, 0x00],
+        );
+    }
+    let mut root = vec![0x83, 0xbd, 0xbe, 0xbf, 0x83];
+    for sign in [3_i16, 1, 1, 1, -1] {
+        root.extend_from_slice(&sign.to_le_bytes());
+    }
+    append_e5_record(&mut bytes, 0x08, 71, &root);
+    bytes
+}
+
+/// Appends one E5 NURBS axis of `degree` with two knots over `[0, 1]`.
+pub(crate) fn append_nurbs_axis(payload: &mut Vec<u8>, degree: u32) {
+    payload.extend_from_slice(&degree.to_le_bytes());
+    payload.extend_from_slice(&[0; 8]);
+    payload.extend_from_slice(&2_u32.to_le_bytes());
+    payload.extend_from_slice(&[0; 4]);
+    payload.extend_from_slice(&[0.0_f64.to_le_bytes(), 1.0_f64.to_le_bytes()].concat());
+    payload.extend_from_slice(&2_u32.to_le_bytes());
+    payload.extend_from_slice(&2_u32.to_le_bytes());
 }

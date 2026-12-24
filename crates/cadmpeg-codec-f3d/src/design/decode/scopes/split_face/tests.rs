@@ -1,34 +1,35 @@
 use super::split_face_operation;
 use crate::design::decode::meta::unambiguous_design_primary_frames;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::split_face::{
     DesignSplitFaceDirectionReference, DesignSplitFaceMethod, DesignSplitFaceMethodControl,
 };
 use crate::records::identity::{Located, ReferenceRun};
 use crate::test_support::split_face::metadata;
+use crate::test_support::split_face::split_face_scope;
 use cadmpeg_core::serde_erase::json;
 
-fn split_face_scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#1",
-        DesignFeatureKind::SplitFace,
-        1,
-    );
+/// Stores `operation` in `scope` and returns the scope read back from JSON,
+/// which keeps the operation.
+#[track_caller]
+fn store_and_reload(
+    scope: &mut DesignParameterScope,
+    operation: Option<crate::records::feature::split_face::DesignSplitFaceOperation>,
+) -> DesignParameterScope {
     scope
         .try_edit(|draft| {
-            draft.byte_offset = 0;
-            draft.frame_length = 408;
-            draft.reference_count_offset = 120;
-            draft.reference_members = ReferenceRun::located(vec![Located {
-                value: 9,
-                offset: 125,
-            }]);
-            draft.kind_offset = 143;
-            draft.feature_ordinal_offset = 330;
-            draft.paired_byte_offset = 408;
+            let crate::records::feature::scope::DesignScopePayload::SplitFace(slot) =
+                &mut draft.payload
+            else {
+                panic!("SplitFace")
+            };
+            *slot = operation;
         })
         .unwrap();
-    scope
+    let wire = json::to_vec(&scope).unwrap();
+    let decoded: DesignParameterScope = json::from_slice(&wire).unwrap();
+    assert_eq!(decoded.split_face_operation(), scope.split_face_operation());
+    decoded
 }
 
 fn method_bytes(
@@ -218,19 +219,7 @@ fn split_face_generic_prefix_boundaries_retain_admitted_scope_and_serde() {
             operation.as_ref().map(|value| value.method_offset),
             expected
         );
-        scope
-            .try_edit(|draft| {
-                let crate::records::feature::scope::DesignScopePayload::SplitFace(slot) =
-                    &mut draft.payload
-                else {
-                    panic!("SplitFace")
-                };
-                *slot = operation;
-            })
-            .unwrap();
-        let wire = json::to_vec(&scope).unwrap();
-        let decoded: DesignParameterScope = json::from_slice(&wire).unwrap();
-        assert_eq!(decoded.split_face_operation(), scope.split_face_operation());
+        let decoded = store_and_reload(&mut scope, operation);
         crate::test_support::split_face::assert_native_scope(&decoded);
     }
 }
@@ -392,6 +381,15 @@ fn along_vector_survives_malformed_or_truncated_input_references() {
         assert_eq!(direction.offset, 169);
         assert!(!operation.inputs_complete);
     }
+}
+
+#[test]
+fn a_carrier_without_inputs_is_not_complete() {
+    let (mut bytes, meta) = with_carrier_input(&[]);
+    bytes[213..217].copy_from_slice(&0_u32.to_le_bytes());
+    let operation = decode_registered_carrier(&bytes, &meta);
+    assert!(operation.direction.is_some());
+    assert!(!operation.inputs_complete);
 }
 
 fn with_carrier_input(reference: &[u8]) -> (Vec<u8>, Vec<u8>) {
@@ -727,19 +725,7 @@ fn reference_ending_at_scope_boundary_survives_serde() {
             ..
         }
     ));
-    scope
-        .try_edit(|draft| {
-            let crate::records::feature::scope::DesignScopePayload::SplitFace(payload) =
-                &mut draft.payload
-            else {
-                panic!("SplitFace")
-            };
-            *payload = Some(operation);
-        })
-        .unwrap();
-    let encoded = json::to_vec(&scope).unwrap();
-    let decoded: DesignParameterScope = json::from_slice(&encoded).unwrap();
-    assert_eq!(decoded.split_face_operation(), scope.split_face_operation());
+    store_and_reload(&mut scope, Some(operation));
 }
 
 #[test]
@@ -763,19 +749,7 @@ fn unavailable_reference_at_scope_boundary_survives_serde() {
         DesignSplitFaceDirectionReference::Unavailable
     );
     assert_eq!(operation.method(), DesignSplitFaceMethod::Unresolved);
-    scope
-        .try_edit(|draft| {
-            let crate::records::feature::scope::DesignScopePayload::SplitFace(payload) =
-                &mut draft.payload
-            else {
-                panic!("SplitFace")
-            };
-            *payload = Some(operation);
-        })
-        .unwrap();
-    let encoded = json::to_vec(&scope).unwrap();
-    let decoded: DesignParameterScope = json::from_slice(&encoded).unwrap();
-    assert_eq!(decoded.split_face_operation(), scope.split_face_operation());
+    store_and_reload(&mut scope, Some(operation));
 }
 
 #[test]
@@ -969,18 +943,7 @@ fn nonfinite_direction_retains_registered_input_slots_and_location() {
         assert_eq!(operation.inputs[0].value.local_record_index(), Some(88));
         assert!(operation.inputs_complete);
         let mut scope = split_face_scope();
-        scope
-            .try_edit(|draft| {
-                let crate::records::feature::scope::DesignScopePayload::SplitFace(slot) =
-                    &mut draft.payload
-                else {
-                    panic!("SplitFace")
-                };
-                *slot = Some(operation.clone());
-            })
-            .unwrap();
-        let wire = json::to_vec(&scope).unwrap();
-        let decoded: DesignParameterScope = json::from_slice(&wire).unwrap();
+        let decoded = store_and_reload(&mut scope, Some(operation.clone()));
         assert_eq!(decoded.split_face_operation(), Some(&operation));
         crate::test_support::split_face::assert_native_scope(&decoded);
     }

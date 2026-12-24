@@ -152,33 +152,28 @@ fn generic_compound_prefix_is_a_weak_container_signal() {
     assert!(!looks_like_sldprt(&ctx, &prefix).expect("probe"));
 }
 
+fn are_sldprt(paths: &[&str]) -> bool {
+    compound_paths_are_sldprt(|test| paths.iter().any(|path| test(path)))
+}
+
 #[test]
 fn compound_paths_identify_a_part_by_information_stream_or_header_and_features() {
-    assert!(compound_paths_are_sldprt([
-        "Contents",
-        "ISolidWorksInformation"
-    ]));
-    assert!(compound_paths_are_sldprt([
+    assert!(are_sldprt(&["Contents", "ISolidWorksInformation"]));
+    assert!(are_sldprt(&[
         "Header2",
         "Contents",
         "Contents/Config-3-ResolvedFeatures",
     ]));
-    assert!(compound_paths_are_sldprt([
-        "header2",
-        "contents/x-resolvedfeatures",
-    ]));
-    assert!(!compound_paths_are_sldprt(["Header2", "Contents/Config-0"]));
-    assert!(!compound_paths_are_sldprt([
-        "Contents/Config-0-ResolvedFeatures"
-    ]));
-    assert!(!compound_paths_are_sldprt([
+    assert!(are_sldprt(&["header2", "contents/x-resolvedfeatures",]));
+    assert!(!are_sldprt(&["Header2", "Contents/Config-0"]));
+    assert!(!are_sldprt(&["Contents/Config-0-ResolvedFeatures"]));
+    assert!(!are_sldprt(&[
         "Other/Header2",
         "Contents/-ResolvedFeatures",
     ]));
-    assert!(!compound_paths_are_sldprt([
-        "Header2",
-        "Other/Config-0-ResolvedFeatures",
-    ]));
+    assert!(!are_sldprt(
+        &["Header2", "Other/Config-0-ResolvedFeatures",]
+    ));
 }
 
 /// The block marker alone does not identify a native file: the outer header
@@ -284,27 +279,15 @@ fn compound_detection_distinguishes_solidworks_and_generic_signals() {
         Confidence::High
     );
 
-    let paths = |names: &[&str]| {
-        names
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect::<Vec<_>>()
-    };
-    assert!(super::compound_paths_identify_solidworks(&paths(&[
+    assert!(are_sldprt(&[
         "Contents",
         "Contents/Config-0",
         "Header2",
         "_MO_VERSION_7000",
         "_MO_VERSION_7000/History",
-    ])));
-    assert!(!super::compound_paths_identify_solidworks(&paths(&[
-        "Header2",
-        "_MO_VERSION_",
-    ])));
-    assert!(!super::compound_paths_identify_solidworks(&paths(&[
-        "Contents/Header2",
-        "_MO_VERSION_7000",
-    ])));
+    ]));
+    assert!(!are_sldprt(&["Header2", "_MO_VERSION_",]));
+    assert!(!are_sldprt(&["Contents/Header2", "_MO_VERSION_7000",]));
 
     let generic_compound_document = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
     assert_eq!(
@@ -492,6 +475,16 @@ fn explicit_source_index_conflict_with_manifest_partition_is_unresolved() {
     assert!(container::select_active_parasolid_site(&scan).is_none());
 }
 
+/// Asserts that no manifest in `source` names an active configuration and no Parasolid site is
+/// selected.
+#[track_caller]
+fn assert_no_manifest_activity(source: &[u8]) {
+    let scan = crate::test_support::container::scan(source);
+    assert_eq!(container::manifest_active_configuration(&scan), None);
+    assert_eq!(container::active_configuration_index(&scan), None);
+    assert!(container::select_active_parasolid_site(&scan).is_none());
+}
+
 #[test]
 fn non_unique_manifest_activity_does_not_select_one_of_multiple_partitions() {
     for manifest in [
@@ -500,10 +493,7 @@ fn non_unique_manifest_activity_does_not_select_one_of_multiple_partitions() {
     ] {
         let mut source = sldprt_with_colliding_sites();
         source.extend(make_block(0x43, "Contents/Features", manifest));
-        let scan = crate::test_support::container::scan(&source);
-        assert_eq!(container::manifest_active_configuration(&scan), None);
-        assert_eq!(container::active_configuration_index(&scan), None);
-        assert!(container::select_active_parasolid_site(&scan).is_none());
+        assert_no_manifest_activity(&source);
     }
 }
 
@@ -515,11 +505,7 @@ fn manifest_activity_is_read_only_from_the_features_stream() {
         "Contents/SolidWorks",
         br#"<swSolidWorks><swConfigurationList><swConfiguration swID="1" swMostRecentConfiguration="YES"/></swConfigurationList></swSolidWorks>"#,
     ));
-    let scan = crate::test_support::container::scan(&source);
-
-    assert_eq!(container::manifest_active_configuration(&scan), None);
-    assert_eq!(container::active_configuration_index(&scan), None);
-    assert!(container::select_active_parasolid_site(&scan).is_none());
+    assert_no_manifest_activity(&source);
 }
 
 const COMPLETE_CONFIGURATION_MANIFEST: &[u8] = br#"<swSolidWorks><swModel id="model" swConfigurationName="Second" swConfigurationId="1"/><swConfiguration swName="Second" swID="1" swModelRef="model" swMostRecentConfiguration="YES" swConfigurationNeedsUpdate="NO"/></swSolidWorks>"#;

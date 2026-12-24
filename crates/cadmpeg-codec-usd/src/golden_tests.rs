@@ -6,20 +6,19 @@
 //! example documents for the writer. Shared harness:
 //! [`cadmpeg_test_support::golden`]. `UPDATE_GOLDEN=1` rewrites goldens only.
 
-use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 
-use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_test_support::golden::{snapshot_text, Branch, Harness};
-use cadmpeg_test_support::EditableDecodeResult;
+use cadmpeg_test_support::golden::{
+    decode_snapshot, inspect_snapshot, snapshot_text, Branch, Harness,
+};
 
 use cadmpeg_ir::codec::write::target::TargetRequest;
 
 use crate::test_support::{encode, try_encode, usdc_header};
 use crate::UsdCodec;
 
-const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test-fast golden";
+const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-usd golden";
 
 fn harness() -> Harness {
     Harness::new(env!("CARGO_MANIFEST_DIR"), "usda", REGENERATE)
@@ -27,8 +26,8 @@ fn harness() -> Harness {
 
 fn layer_branches() -> [Branch; 3] {
     [
-        Branch::named("inspect", inspect_snapshot),
-        Branch::named("decode", decode_snapshot),
+        Branch::named("inspect", |bytes| inspect_snapshot(&UsdCodec, bytes)),
+        Branch::named("decode", |bytes| decode_snapshot(&UsdCodec, bytes)),
         Branch::exact("encode", encode_snapshot),
     ]
 }
@@ -44,29 +43,6 @@ fn layer_inputs() -> Vec<(String, Vec<u8>)> {
     inputs.push(("usdc_0_8_0".to_owned(), usdc_header([0, 8, 0])));
     inputs.push(("usdc_0_3_0".to_owned(), usdc_header([0, 3, 0])));
     inputs
-}
-
-fn inspect_snapshot(bytes: &[u8]) -> String {
-    let value = match UsdCodec.inspect(&mut Cursor::new(bytes), &InspectOptions::default()) {
-        Ok(summary) => json::to_value(summary).expect("serialize inspect summary"),
-        Err(error) => cadmpeg_core::json!({ "inspect_error": error.to_string() }),
-    };
-    snapshot_text(&value)
-}
-
-fn decode_snapshot(bytes: &[u8]) -> String {
-    let value = match UsdCodec.decode(&mut Cursor::new(bytes), &DecodeOptions::default()) {
-        Ok(result) => {
-            let result = EditableDecodeResult::from(result);
-            cadmpeg_core::json!({
-                "ir": result.ir(),
-                "report": result.report(),
-                "source_fidelity": cadmpeg_test_support::golden::fidelity_snapshot(result.ir(), result.source_fidelity()),
-            })
-        }
-        Err(error) => cadmpeg_core::json!({ "decode_error": error.to_string() }),
-    };
-    snapshot_text(&value)
 }
 
 /// The layer the writer produces from the decoded layer, with the inherited

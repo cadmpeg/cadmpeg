@@ -102,6 +102,8 @@ const VISIBGEOM: &str = "VisibGeom";
 /// systems, so this selector, rather than another unit-name string, is
 /// authoritative.
 const PRINCIPAL_UNIT_ID: &[u8] = b"_principal_sys_units_id\0";
+const EPS_UNIT_SCALE_AGREEMENT: f64 = 1.0e-12;
+const EPS_UNIT_HEAP_NAME_SCALE: f64 = 1.0e-9;
 
 /// The persistence layout families ([spec §1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). Dispatched structurally, not per-file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -414,6 +416,9 @@ pub(crate) struct FramingScan<'a> {
     /// Active Creo principal coordinate unit system, when its selector is
     /// present and unambiguous.
     pub(crate) principal_unit: Option<legacy::PrincipalUnitSystem>,
+    /// Conflicting length name and heap scale in an expanded `UnitSystemDef_L03`
+    /// section, when both are present and disagree beyond tolerance.
+    pub(crate) unit_heap_conflict: Option<UnitHeapConflict>,
     /// Configuration driver-table pointer from `FamilyInf`.
     pub(crate) family_table: Option<FamilyTableRecord>,
     /// Complete legacy ASCII family-table root and ordered rows, when joined.
@@ -425,6 +430,29 @@ pub(crate) struct FramingScan<'a> {
     /// `Geomlists.first_quilt_ptr`: zero denotes the single-quilt form;
     /// nonzero is a multi-quilt discriminator rather than a body count.
     pub(crate) first_quilt_ptr: Option<u32>,
+}
+
+/// Conflicting length unit readings inside one expanded `UnitSystemDef_L03`
+/// section: the `string_xar` name after `Offset` maps to `name_mm`
+/// millimetres per unit while the first heap scalar states `scale_metres`
+/// metres per unit.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UnitHeapConflict {
+    pub(crate) name: String,
+    pub(crate) name_mm: f64,
+    pub(crate) scale_metres: f64,
+}
+
+impl UnitHeapConflict {
+    pub(crate) fn disagreement(&self) -> String {
+        format!(
+            "the UnitSystemDef_L03 length name `{}` states {} mm per unit while its stored scale is {} m ({} mm per unit)",
+            self.name,
+            self.name_mm,
+            self.scale_metres,
+            self.scale_metres * 1000.0
+        )
+    }
 }
 
 /// Named products from expanded primitive-data sections.
@@ -469,6 +497,8 @@ pub(crate) struct SurfaceScan {
     /// Owners named by the rows of complete counted frames in the selected
     /// material model geometry namespace.
     pub(crate) row_owners: Vec<crate::surface::owners::SurfaceRowOwner>,
+    /// Visible surface rows reachable from the `qlt_array` quilt roots.
+    pub(crate) quilt_geometry_ids: BTreeSet<u32>,
     /// Typed fixed-prefix surface rows from the DEPDB cross-section geometry
     /// namespace. These are kept separate from model-face surface rows.
     pub(crate) cross_section_rows: Vec<SurfaceRow>,
@@ -590,11 +620,57 @@ pub(crate) struct CurveScan {
     /// Curve rows from the separate invisible and construction geometry
     /// namespace. These rows do not participate in model topology.
     pub(crate) nonvisible_topology_rows: Vec<CurveTopologyRow>,
+    /// Non-visible curve rows joined as same-face successor targets of the
+    /// visible topology graph.
+    pub(crate) scoped_nonvisible_topology_rows: Vec<CurveTopologyRow>,
     /// Complete one-sided curve rows from the DEPDB cross-section namespace.
     pub(crate) cross_section_rows: Vec<DepdbCurveRow>,
 }
 
 impl CurveScan {
+    /// Model topology rows, including the scoped non-visible successor rows.
+    pub(crate) fn joined_topology_rows(&self) -> impl Iterator<Item = &CurveTopologyRow> {
+        self.topology_rows
+            .iter()
+            .chain(&self.scoped_nonvisible_topology_rows)
+    }
+
+    /// Whether `curve_id` names only a scoped non-visible topology row.
+    pub(crate) fn is_nonvisible_curve(&self, curve_id: u32) -> bool {
+        self.scoped_nonvisible_topology_rows
+            .iter()
+            .any(|row| row.id == curve_id)
+            && !self.topology_rows.iter().any(|row| row.id == curve_id)
+    }
+
+    /// The curve identity namespace and section name of `curve_id`.
+    pub(crate) fn curve_namespace(
+        &self,
+        curve_id: u32,
+    ) -> (&'static cadmpeg_ir::ids::IdentityNamespace, &'static str) {
+        const VISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::VISIBGEOM_CURVE;
+        const NONVISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::NOVISGEOM_CURVE;
+        if self.is_nonvisible_curve(curve_id) {
+            (NONVISIBLE, "NovisGeom")
+        } else {
+            (VISIBLE, "VisibGeom")
+        }
+    }
+
+    /// The edge identity namespace of `curve_id`.
+    pub(crate) fn edge_namespace(
+        &self,
+        curve_id: u32,
+    ) -> &'static cadmpeg_ir::ids::IdentityNamespace {
+        const VISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::VISIBGEOM_EDGE;
+        const NONVISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::NOVISGEOM_EDGE;
+        if self.is_nonvisible_curve(curve_id) {
+            NONVISIBLE
+        } else {
+            VISIBLE
+        }
+    }
+
     pub(crate) fn legacy_two_chart_paths(&self) -> impl Iterator<Item = &TwoChartPcurveSamples> {
         self.two_chart_pcurves
             .iter()
@@ -1444,6 +1520,33 @@ enum BinaryUnitSelection {
     Conflicting,
 }
 
+fn unit_length_name_mm(name: &str) -> Option<f64> {
+    Some(match name.to_ascii_lowercase().as_str() {
+        "mm" => 1.0,
+        "cm" => 10.0,
+        "m" => 1000.0,
+        "in" | "inch" => 25.4,
+        "ft" | "foot" => 304.8,
+        "um" | "micron" => 0.001,
+        _ => return None,
+    })
+}
+
+fn unit_system_from_length_scale_mm(
+    scale: cadmpeg_ir::scalar::PositiveReal,
+) -> legacy::PrincipalUnitSystem {
+    let millimetres = scale.get();
+    if (millimetres - 1.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+        legacy::PrincipalUnitSystem::MillimeterNewtonSecond
+    } else if (millimetres - 10.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+        legacy::PrincipalUnitSystem::CentimeterGramSecond
+    } else if (millimetres - 25.4).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+        legacy::PrincipalUnitSystem::InchPoundMassSecond
+    } else {
+        legacy::PrincipalUnitSystem::LegacyLengthScale(scale)
+    }
+}
+
 fn binary_principal_unit(data: &[u8]) -> BinaryUnitSelection {
     let mut selector = None;
     let mut conflicting = false;
@@ -1947,14 +2050,29 @@ fn curve_expressions(
     )
 }
 
+/// The framed curve rows of each section with the section's file offset.
+fn curve_sections<'a>(
+    sections: &'a [ScannedSection<'_>],
+    face_ids: &BTreeSet<u32>,
+) -> Vec<(usize, curve::CurveSection<'a>)> {
+    sections
+        .iter()
+        .map(|section| {
+            (
+                section.section.offset(),
+                curve::CurveSection::new(section.region, section.scalars(), Some(face_ids)),
+            )
+        })
+        .collect()
+}
+
 fn curve_parameters(
     ctx: &DecodeContext<'_>,
-    sections: &[ScannedSection<'_>],
-    face_ids: &BTreeSet<u32>,
+    sections: &[(usize, curve::CurveSection<'_>)],
 ) -> Result<Vec<CurveParameterRecord>, CodecError> {
-    collect_section_records_result(
-        sections.iter(),
-        |bytes| curve::parameter_records_with_face_ids(ctx, bytes, Some(face_ids)),
+    collect_relocated_records(
+        sections.iter().map(|(offset, section)| (*offset, section)),
+        |section| curve::parameter_records_from_section(ctx, section),
         |record, base| {
             record.offset += base;
             record.body_offset += base;
@@ -1971,7 +2089,8 @@ fn two_chart_pcurves(
     face_ids: &BTreeSet<u32>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<TwoChartPcurveSamples>, CodecError> {
-    two_chart_pcurves_with_modes(ctx, sections, face_ids, losses).map(|scan| scan.samples)
+    two_chart_pcurves_with_modes(ctx, &curve_sections(sections, face_ids), losses)
+        .map(|scan| scan.samples)
 }
 
 struct TwoChartPcurveScan {
@@ -1983,22 +2102,16 @@ struct TwoChartPcurveScan {
 
 fn two_chart_pcurves_with_modes(
     ctx: &DecodeContext<'_>,
-    sections: &[ScannedSection<'_>],
-    face_ids: &BTreeSet<u32>,
+    sections: &[(usize, curve::CurveSection<'_>)],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<TwoChartPcurveScan, CodecError> {
     let mut angular_ids = BTreeSet::new();
     let mut legacy_compatible_ids = BTreeSet::new();
-    let mut records = collect_section_records_result(
-        sections.iter(),
-        |bytes| {
+    let mut records = collect_relocated_records(
+        sections.iter().map(|(offset, section)| (*offset, section)),
+        |section| {
             let (records, angular, legacy_compatible) =
-                curve::two_chart_pcurve_samples_with_modes_and_legacy(
-                    ctx,
-                    bytes,
-                    Some(face_ids),
-                    losses,
-                )?;
+                curve::two_chart_pcurve_samples_from_section(ctx, section, losses)?;
             angular_ids.extend(angular);
             legacy_compatible_ids.extend(legacy_compatible);
             Ok(records)
@@ -2053,12 +2166,11 @@ fn curve_prototype_topology(
 }
 
 fn curve_topology_rows(
-    sections: &[ScannedSection<'_>],
-    face_ids: &BTreeSet<u32>,
+    sections: &[(usize, curve::CurveSection<'_>)],
 ) -> Result<Vec<CurveTopologyRow>, CodecError> {
-    collect_section_records_result(
-        sections.iter(),
-        |bytes| Ok(curve::topology_rows_with_face_ids(bytes, Some(face_ids))),
+    collect_relocated_records(
+        sections.iter().map(|(offset, section)| (*offset, section)),
+        |section| Ok(curve::topology_rows_from_section(section)),
         |row, base| row.offset += base,
         |row| row.offset,
     )
@@ -2951,12 +3063,56 @@ pub(crate) fn scan_bytes<'a>(
     let mut unowned_physical_geometry = BTreeSet::new();
     let model_geometry_sections = model_geometry_sections(sections, &mut unowned_physical_geometry);
     let census = geom_census(sections)?;
+    let unit_heap_name = expanded_sections
+        .iter()
+        .find(|section| section.name.contains("UnitSystemDef_L03"))
+        .and_then(|section| crate::double_xar::unit_length_name(&section.data));
+    let unit_heap_name_mm = unit_heap_name.as_deref().and_then(unit_length_name_mm);
+    let unit_heap_scale_metres = primitives
+        .double_xar_tables
+        .iter()
+        .find(|table| table.section_name.contains("UnitSystemDef_L03"))
+        .and_then(|table| table.entries.first())
+        .and_then(crate::double_xar::DoubleXarSlot::value)
+        .filter(|metres| metres.is_finite() && *metres > 0.0);
+    let unit_heap_scale_mm = unit_heap_scale_metres
+        .map(|metres| metres * 1000.0)
+        .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0);
+    let mut heap_conflict = None;
+    let unit_heap_scale = match (unit_heap_name_mm, unit_heap_scale_mm) {
+        (Some(name_mm), Some(scale_mm)) => {
+            let largest = name_mm.abs().max(scale_mm.abs()).max(1.0);
+            if (name_mm - scale_mm).abs() > EPS_UNIT_HEAP_NAME_SCALE * largest {
+                heap_conflict = Some(UnitHeapConflict {
+                    name: unit_heap_name.unwrap_or_default(),
+                    name_mm,
+                    scale_metres: unit_heap_scale_metres.unwrap_or(scale_mm / 1000.0),
+                });
+            }
+            Some(scale_mm)
+        }
+        (Some(name_mm), None) => Some(name_mm),
+        (None, Some(scale_mm)) => Some(scale_mm),
+        (None, None) => None,
+    }
+    .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0)
+    .and_then(cadmpeg_ir::scalar::PositiveReal::new);
+    let mut unit_heap_conflict = None;
     let principal_unit = match binary_principal_unit(&data) {
         BinaryUnitSelection::Selected(unit) => Some(unit),
-        BinaryUnitSelection::Absent => {
-            legacy_ascii.and_then(|framing| framing.persistence.principal_unit_system())
+        BinaryUnitSelection::Absent | BinaryUnitSelection::Unsupported => {
+            if let Some(unit) =
+                legacy_ascii.and_then(|framing| framing.persistence.principal_unit_system())
+            {
+                Some(unit)
+            } else if let Some(scale) = unit_heap_scale {
+                unit_heap_conflict = heap_conflict;
+                Some(unit_system_from_length_scale_mm(scale))
+            } else {
+                None
+            }
         }
-        BinaryUnitSelection::Unsupported | BinaryUnitSelection::Conflicting => None,
+        BinaryUnitSelection::Conflicting => None,
     };
     let family_table = family_table(&data, sections);
     let legacy_family_table =
@@ -2993,6 +3149,12 @@ pub(crate) fn scan_bytes<'a>(
         |record| record.offset,
     )?;
     surface_rows.as_mut_slice().sort_by_key(|left| left.offset);
+    let quilt_roots: Vec<u32> = model_geometry_sections
+        .iter()
+        .flat_map(|section| crate::surface::owners::quilt_geometry_roots(section.region))
+        .collect();
+    let quilt_geometry_ids =
+        crate::surface::owners::quilt_geometry_ids(&quilt_roots, &surface_rows);
     let (cross_rows_per_section, cross_section_surface_rows) =
         cross_section_surface_rows_per_section(sections, &mut local_work_cap_losses);
     let (_, nonvisible_surface_parameters) = surface_parameters_for_section_rows(
@@ -3124,13 +3286,13 @@ pub(crate) fn scan_bytes<'a>(
                     ),
             ),
     );
-    let nonvisible_curve_parameters =
-        curve_parameters(ctx, &nonvisible_geometry_sections, &topology_face_ids)?;
-    let curve_parameters = curve_parameters(ctx, &model_geometry_sections, &topology_face_ids)?;
-    let nonvisible_curve_topology_rows =
-        curve_topology_rows(&nonvisible_geometry_sections, &topology_face_ids)?;
-    let mut curve_topology_rows =
-        curve_topology_rows(&model_geometry_sections, &topology_face_ids)?;
+    let nonvisible_curve_sections =
+        curve_sections(&nonvisible_geometry_sections, &topology_face_ids);
+    let model_curve_sections = curve_sections(&model_geometry_sections, &topology_face_ids);
+    let nonvisible_curve_parameters = curve_parameters(ctx, &nonvisible_curve_sections)?;
+    let curve_parameters = curve_parameters(ctx, &model_curve_sections)?;
+    let nonvisible_curve_topology_rows = curve_topology_rows(&nonvisible_curve_sections)?;
+    let mut curve_topology_rows = curve_topology_rows(&model_curve_sections)?;
     let curve_prototype_topology = curve_prototype_topology(&model_geometry_sections)?;
     let prototype_topology_rows = curve::prototype_topology_rows(
         &curve_prototypes,
@@ -3148,12 +3310,8 @@ pub(crate) fn scan_bytes<'a>(
         &curve_topology_rows,
         &mut local_work_cap_losses,
     );
-    let two_chart_scan = two_chart_pcurves_with_modes(
-        ctx,
-        &model_geometry_sections,
-        &topology_face_ids,
-        &mut local_work_cap_losses,
-    )?;
+    let two_chart_scan =
+        two_chart_pcurves_with_modes(ctx, &model_curve_sections, &mut local_work_cap_losses)?;
     if matches!(layout, Layout::LegacyAscii(_)) {
         append_legacy_curve_witnesses(
             &mut curve_topology_rows,
@@ -3170,9 +3328,21 @@ pub(crate) fn scan_bytes<'a>(
         prototype_pcurves(&model_geometry_sections, &mut local_work_cap_losses)?;
     let bound_prototype_pcurves =
         curve::bind_prototype_pcurves(&prototype_pcurves, &curve_prototype_topology);
-    let (half_edges, loops) = topology::build(&curve_topology_rows)?;
+    let scoped_nonvisible_topology_rows = topology::scoped_nonvisible_successors(
+        &curve_topology_rows,
+        &nonvisible_curve_topology_rows,
+        &curve_parameters,
+        &nonvisible_curve_parameters,
+    );
+    let joined_topology_rows: Vec<_> = curve_topology_rows
+        .iter()
+        .chain(&scoped_nonvisible_topology_rows)
+        .cloned()
+        .collect();
+    let (half_edges, loops) = topology::build(&joined_topology_rows)?;
     let vertex_orbits = topology::vertex_orbits(&half_edges)?;
-    let face_components = topology::face_components(&curve_topology_rows)?;
+    let mut face_components = topology::face_components(&curve_topology_rows)?;
+    topology::extend_component_curves(&mut face_components, &joined_topology_rows);
     let datum_planes = datum_planes(sections, &mut local_work_cap_losses)?;
     let feature_operation_states = feature_operation_states(sections)?;
     let model_dimensions = model_dimensions(sections)?;
@@ -3336,6 +3506,7 @@ pub(crate) fn scan_bytes<'a>(
             layout,
             census,
             principal_unit,
+            unit_heap_conflict,
             family_table,
             legacy_family_table,
             general_tolerance,
@@ -3353,6 +3524,7 @@ pub(crate) fn scan_bytes<'a>(
             rows: surface_rows,
             nonvisible_rows: nonvisible_surface_rows,
             row_owners: surface_row_owners,
+            quilt_geometry_ids,
             cross_section_rows: cross_section_surface_rows,
             parameters: surface_parameters,
             nonvisible_parameters: nonvisible_surface_parameters,
@@ -3404,6 +3576,7 @@ pub(crate) fn scan_bytes<'a>(
             bound_prototype_pcurves,
             topology_rows: curve_topology_rows,
             nonvisible_topology_rows: nonvisible_curve_topology_rows,
+            scoped_nonvisible_topology_rows,
             cross_section_rows: cross_section_curve_rows,
         },
         topology: TopologyScan {
@@ -3499,15 +3672,30 @@ fn cross_sections<'a, 'data>(
 
 fn collect_section_records_result<'a, 'data: 'a, T>(
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
-    mut decode: impl FnMut(&[u8]) -> Result<Vec<T>, CodecError>,
+    decode: impl FnMut(&'a [u8]) -> Result<Vec<T>, CodecError>,
+    relocate: impl Fn(&mut T, usize),
+    offset: impl Fn(&T) -> usize,
+) -> Result<Vec<T>, CodecError> {
+    collect_relocated_records(
+        sections.map(|section| (section.section.offset(), section.region)),
+        decode,
+        relocate,
+        offset,
+    )
+}
+
+/// Decode each section and move its records from section to file offsets.
+fn collect_relocated_records<S, T>(
+    sections: impl Iterator<Item = (usize, S)>,
+    mut decode: impl FnMut(S) -> Result<Vec<T>, CodecError>,
     relocate: impl Fn(&mut T, usize),
     offset: impl Fn(&T) -> usize,
 ) -> Result<Vec<T>, CodecError> {
     let mut records = Vec::new();
-    for section in sections {
-        let decoded = decode(section.region)?;
+    for (base, section) in sections {
+        let decoded = decode(section)?;
         records.extend(decoded.into_iter().map(|mut record| {
-            relocate(&mut record, section.section.offset());
+            relocate(&mut record, base);
             record
         }));
     }
@@ -3742,7 +3930,7 @@ mod feature_row_definition_tests {
     use crate::feature;
     use crate::feature::operations::{FeatureOperation, FeatureRecipe, FeatureReferenceName};
     use crate::feature::rows::FeatureRow;
-    use crate::surface::SurfaceRow;
+    use crate::test_support::surface_row;
 
     fn feature_row_definitions(rows: &[FeatureRow]) -> Vec<super::FeatureDefinition> {
         super::feature_row_definitions(rows).expect("feature row definitions admitted")
@@ -3757,15 +3945,7 @@ mod feature_row_definition_tests {
 
     #[test]
     fn surface_and_curve_generators_are_structural_feature_identities() {
-        let surface = SurfaceRow {
-            id: 12,
-            kind: crate::surface::SurfaceKind::Plane,
-            feature_id: 40,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        };
+        let surface = surface_row(12, crate::surface::SurfaceKind::Plane, 40, 0);
         let curve = CurveTopologyRow {
             id: 45,
             type_byte: 8,

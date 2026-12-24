@@ -11,10 +11,10 @@
 //! <!-- /generated: capability solidedge -->
 
 mod assembly;
+mod body_records;
 mod body_targets;
 mod brep;
 mod chart;
-mod construction;
 mod construction_features;
 mod container;
 mod decode;
@@ -22,6 +22,7 @@ mod dialect;
 mod dimension;
 mod drawing;
 mod dressup;
+mod embedded;
 mod extents;
 mod family;
 mod features;
@@ -32,6 +33,7 @@ mod isocurve;
 mod layout;
 mod lofts;
 mod loss;
+mod material;
 mod partition;
 mod parts_lite;
 mod patterns;

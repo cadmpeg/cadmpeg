@@ -72,14 +72,14 @@ fn read(bytes: &[u8], form: &Form) -> Option<f64> {
 pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
     FORMS.iter().find_map(|form| read(bytes, form)).or_else(|| {
         let form = match bytes.len() {
-            325 => Form {
+            325 | 332 => Form {
                 marker: dimension_legacy_325::MARKER,
                 marker_value: dimension_legacy_325::MARKER_VALUE,
                 target: dimension_legacy_325::TARGET,
                 target_repeat: dimension_legacy_325::TARGET_REPEAT,
                 value: dimension_legacy_325::VALUE,
             },
-            289 => Form {
+            289 | 296 => Form {
                 marker: dimension_legacy_289::MARKER,
                 marker_value: dimension_legacy_289::MARKER_VALUE,
                 target: dimension_legacy_289::TARGET,
@@ -155,6 +155,12 @@ mod tests {
         bytes[repeat..repeat + 4].copy_from_slice(&42_u32.to_le_bytes());
         bytes[target - 4..target].fill(0);
         assert_eq!(value(&bytes), None);
+    }
+
+    #[test]
+    fn longer_legacy_dimensions_hold_the_value_at_the_shorter_form_offsets() {
+        assert_legacy_form(332, 96, 138);
+        assert_legacy_form(296, 92, 126);
     }
 
     #[test]

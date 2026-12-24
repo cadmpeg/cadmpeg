@@ -31,6 +31,7 @@ fn topology(edges: &[(i64, &[i64], i64, i64)]) -> AsmHistoricalTopology {
                 selector: 1,
                 token: token.into(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![23, 50],
                 ordinal: 0,
             })
@@ -85,10 +86,36 @@ fn bind(
     values: [i32; 2],
     before: AsmHistoricalTopology,
 ) -> (Option<i64>, Vec<String>) {
-    let stream = "f3d:Design/BulkStream.dat";
     let program = [
         -1, -1, 2, 0, -1, 1, -1, 1, -1, 2, values[0], -1, values[1], -1, 0, 0, -1,
     ];
+    let after = topology(&[(30, &[10], 6, 6), (32, &[20], 7, 7)]);
+    let (operand, notes) = bind_recipe(
+        kind,
+        &program,
+        &[&[("first", &[50])], &[("second", &[50])]],
+        before,
+        after,
+    );
+    assert_eq!(operand.recipe_structure.as_ref().unwrap().sides.len(), 1);
+    assert!(operand.transition_deleted_edge_slots.contains(&TREATED));
+    (operand.resolved_edge_slot, notes)
+}
+
+/// The names of one prefix reference, each a token and its Design references.
+pub(super) type Names<'a> = &'a [(&'a str, &'a [i64])];
+
+/// The operand of a recipe `program` over the prefix references
+/// `references`, read across the transition from `before` to `after`, and the
+/// notes of the reading.
+pub(super) fn bind_recipe(
+    kind: DesignFeatureKind,
+    program: &[i32],
+    references: &[Names<'_>],
+    before: AsmHistoricalTopology,
+    after: AsmHistoricalTopology,
+) -> (DesignEdgeOperand, Vec<String>) {
+    let stream = "f3d:Design/BulkStream.dat";
     let mut scope =
         DesignParameterScope::empty(&format!("{stream}:design-parameter-scope#10"), kind, 10);
     scope
@@ -98,12 +125,24 @@ fn bind(
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let reference = |token: &str| {
-        cadmpeg_core::json!({
-            "selector": 1, "selector_offset": 0, "token": token, "token_offset": 0,
-            "design_reference": 50, "design_reference_offset": 0
+    let references = references
+        .iter()
+        .enumerate()
+        .flat_map(|(operand, names)| {
+            names
+                .iter()
+                .enumerate()
+                .flat_map(move |(name, (token, design_references))| {
+                    design_references.iter().map(move |design_reference| {
+                        cadmpeg_core::json!({
+                            "selector": 1, "selector_offset": name, "token": token,
+                            "token_offset": name, "design_reference": design_reference,
+                            "design_reference_offset": 0, "operand_offset": operand + 1
+                        })
+                    })
+                })
         })
-    };
+        .collect::<Vec<_>>();
     let mut operand: DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
         "id": format!("{stream}:design-edge-operand#20"),
         "scope_record_index": 10, "scope_reference_ordinal": 0,
@@ -112,7 +151,7 @@ fn bind(
         "recipe_record_index": 23, "recipe_record_byte_offset": 32,
         "recipe_id": format!("{stream}:construction-recipe#23"),
         "recipe_prefix_offset": 43, "recipe_prefix_bytes": "",
-        "recipe_references": [reference("first"), reference("second")],
+        "recipe_references": references,
         "recipe_program_offset": 0, "recipe_program": program,
         "next_record_index": 24, "next_byte_offset": 160
     }))
@@ -120,10 +159,9 @@ fn bind(
     operand.recipe_structure =
         crate::design::decode::operands::recipe_structure::edge_recipe_structure(
             &cadmpeg_core::decode::test_support::service_decode_context(),
-            &program,
+            program,
         )
         .unwrap();
-    assert_eq!(operand.recipe_structure.as_ref().unwrap().sides.len(), 1);
     let state = |state_id, next_ref, topology| {
         (
             AsmDeltaState {
@@ -146,7 +184,6 @@ fn bind(
             Vec::new(),
         )
     };
-    let after = topology(&[(30, &[10], 6, 6), (32, &[20], 7, 7)]);
     let history = crate::test_support::history::history(
         "f3d:test:history".into(),
         0,
@@ -174,14 +211,11 @@ fn bind(
         &owners,
     )
     .unwrap();
-    assert!(operand.transition_deleted_edge_slots.contains(&TREATED));
-    (
-        operand.resolved_edge_slot,
-        notes
-            .iter()
-            .map(|note| note.code.local_code().to_owned())
-            .collect(),
-    )
+    let notes = notes
+        .iter()
+        .map(|note| note.code.local_code().to_owned())
+        .collect();
+    (operand, notes)
 }
 
 const ASSUMED: &str = "feature.edge-recipe-one-side-zero-based-assumed";

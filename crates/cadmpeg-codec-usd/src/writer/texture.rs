@@ -100,7 +100,7 @@ fn address(repeat: bool) -> &'static str {
     }
 }
 
-impl<'ir> Writer<'ir> {
+impl<'ir> Writer<'ir, '_> {
     /// The textures of `appearance` to write, each slot once, in slot
     /// order.
     pub(super) fn planned_textures(&mut self, appearance: &'ir Appearance) -> Vec<Planned<'ir>> {
@@ -147,6 +147,12 @@ impl<'ir> Writer<'ir> {
             .name
             .as_ref()
             .map(cadmpeg_core::text::NonBlankString::as_str);
+        let stated = texture
+            .paths
+            .first()
+            .map(String::as_str)
+            .or(named)
+            .unwrap_or("texture");
         match &asset.content {
             AssetContent::External { uri } => {
                 if self.package.is_none() {
@@ -163,13 +169,13 @@ impl<'ir> Writer<'ir> {
                     Ok(_) => {
                         self.unwritten
                             .external_textures
-                            .insert(format!("{uri} (empty)"));
+                            .insert(format!("{stated} (empty)"));
                         Some(uri.to_string())
                     }
                     Err(reason) => {
                         self.unwritten
                             .external_textures
-                            .insert(format!("{uri} ({reason})"));
+                            .insert(format!("{stated} ({reason})"));
                         Some(uri.to_string())
                     }
                 }

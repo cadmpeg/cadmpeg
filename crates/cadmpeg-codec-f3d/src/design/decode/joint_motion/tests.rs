@@ -14,7 +14,7 @@ fn decode_stream(
     scopes: &HashMap<u32, bool>,
 ) -> Vec<super::DesignJointMotion> {
     let records = crate::metastream::IndexedRecordOffsets::build(bytes);
-    super::decode_stream(bytes, stream, &records, scopes, &AsBuiltJoints::default()).0
+    super::decode_stream(bytes, stream, &records, scopes, &AsBuiltJoints::default()).motions
 }
 
 fn header(out: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) {
@@ -91,6 +91,47 @@ fn codes(bytes: &[u8], scopes: &HashMap<u32, bool>) -> Vec<(u32, u32, Vec<u32>)>
 }
 
 #[test]
+fn the_version_of_a_joint_record_is_that_of_its_own_stream() {
+    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use crate::records::identity::{Located, ReferenceRun};
+    let row = |stream: &str, guid: &str, version: u32| {
+        SegmentType::try_new(
+            format!("f3d:{stream}/MetaStream.dat:design-type#200"),
+            SegmentTypeData {
+                byte_offset: 200,
+                type_guid: guid.to_owned().try_into().unwrap(),
+                type_guid_offset: 0,
+                base_type_guid: BaseTypeGuid::Absent,
+                version,
+                version_offset: 0,
+                module: "Component".to_owned(),
+                entities: ReferenceRun::located(vec![Located {
+                    value: 99,
+                    offset: 0,
+                }]),
+            },
+        )
+        .unwrap()
+    };
+    let joint = JOINT_TYPE_GUID;
+    let scope = |record| {
+        crate::records::feature::scope::DesignParameterScope::empty(
+            "f3d:Design1/BulkStream.dat:design-parameter-scope#100",
+            crate::records::feature::scope::DesignFeatureKind::AsBuilt,
+            record,
+        )
+    };
+    let types = [
+        row("Design2", joint, 4),
+        row("Design1", "0F1E2D3C-4B5A-4978-8695-A4B3C2D1E0F0", 5),
+        row("Design1", &joint.to_lowercase(), 3),
+    ];
+    assert_eq!(super::joint_record_version(&scope(100), &types), Some(3));
+    assert_eq!(super::joint_record_version(&scope(101), &types), None);
+    assert_eq!(super::joint_record_version(&scope(100), &types[..2]), None);
+}
+
+#[test]
 fn as_built_motion_binds_the_registered_joint_after_occurrence_parents() {
     let mut bytes = Vec::new();
     joint(&mut bytes, 10, Some((2.0, -1.0)));
@@ -118,7 +159,7 @@ fn as_built_motion_binds_the_registered_joint_after_occurrence_parents() {
     let scopes = HashMap::from([(11, true)]);
     let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let read = |as_built: &AsBuiltJoints<'_>| {
-        super::decode_stream(&bytes, "Design/BulkStream.dat", &records, &scopes, as_built).0
+        super::decode_stream(&bytes, "Design/BulkStream.dat", &records, &scopes, as_built).motions
     };
     let [motion]: [_; 1] = read(&as_built).try_into().unwrap();
     assert_eq!(motion.joint_record_index, 10);
@@ -202,6 +243,7 @@ fn a_word_one_freedom_entry_keeps_its_word_and_value() {
                 word: 1,
                 maximum: None,
                 value: Some(std::f64::consts::TAU),
+                expression: None,
             }
         ]
     );
@@ -606,7 +648,7 @@ fn a_record_of_freedom_entries_that_binds_no_joint_or_scope_is_unbound() {
             scopes,
             &AsBuiltJoints::default(),
         )
-        .1
+        .unbound
     };
     assert_eq!(unbound(&HashMap::new()), [21]);
     assert!(unbound(&HashMap::from([(11, true)])).is_empty());
@@ -639,7 +681,9 @@ fn a_partner_of_a_bound_motion_record_is_not_unbound_wherever_it_stands() {
             partner(&mut bytes, 30, 11, 21, names_motion);
         }
         let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
-        let (motions, unbound) = super::decode_stream(
+        let super::StreamMotions {
+            motions, unbound, ..
+        } = super::decode_stream(
             &bytes,
             "Design/BulkStream.dat",
             &records,
@@ -653,6 +697,43 @@ fn a_partner_of_a_bound_motion_record_is_not_unbound_wherever_it_stands() {
         assert!(unbound(true, partner_first).is_empty());
         assert_eq!(unbound(false, partner_first), [30]);
     }
+}
+
+#[test]
+fn a_registered_motion_record_outside_the_grammar_is_named_by_a_loss() {
+    let mut bytes = Vec::new();
+    joint(&mut bytes, 10, None);
+    scope(&mut bytes, 11, 10);
+    motion(&mut bytes, *b"395", 21, 10, &[2]);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
+    let read = |types| {
+        super::decode_stream(
+            &bytes,
+            "Design/BulkStream.dat",
+            &records,
+            &HashMap::from([(11, true)]),
+            &AsBuiltJoints {
+                types,
+                ..AsBuiltJoints::default()
+            },
+        )
+    };
+    let decoded = read(HashMap::from([(21, (MOTION_TYPE_GUID, 3))]));
+    assert_eq!(decoded.motions.len(), 1);
+    assert_eq!(decoded.ungrammatical, [21]);
+    assert!(read(HashMap::new()).ungrammatical.is_empty());
+
+    let skipped = [super::SkippedMotion {
+        stream: "f3d:Design/BulkStream.dat".to_owned(),
+        record_index: 21,
+    }];
+    let loss = super::motion_record_loss(&skipped).expect("the record is named");
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::AssemblyJointMotionRecordAssumed.kind()
+    );
+    assert!(loss.message.ends_with(": f3d:Design/BulkStream.dat#21"));
+    assert!(super::motion_record_loss(&[]).is_none());
 }
 
 #[test]
@@ -671,7 +752,9 @@ fn a_bare_reference_to_a_bound_motion_record_is_not_a_partner() {
         freedom(&mut bytes, 2);
         bytes.extend_from_slice(&[0; 8]);
         let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
-        let (motions, unbound) = super::decode_stream(
+        let super::StreamMotions {
+            motions, unbound, ..
+        } = super::decode_stream(
             &bytes,
             "Design/BulkStream.dat",
             &records,
@@ -718,7 +801,7 @@ fn the_assumed_motion_loss_names_the_scopes_that_project_a_joint() {
             ["origin", "pin"].map(|object| Operand::root(object.to_owned(), Vec::new())),
         )
     };
-    let unbound = [super::UnboundMotion {
+    let unbound = [super::SkippedMotion {
         stream: stream.to_owned(),
         record_index: 21,
     }];
@@ -768,7 +851,7 @@ fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
             &scopes,
             &as_built,
         )
-        .0
+        .motions
         .try_into()
         .unwrap();
         motion

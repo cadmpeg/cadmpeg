@@ -17,6 +17,25 @@ fn line_entity(id: &SketchEntityId, end: [f64; 2]) -> SectionEntity {
     )
 }
 
+/// A degree-1 NURBS section curve through `points`, with one unit span per side.
+pub(super) fn polyline_geometry(points: &[[f64; 2]]) -> SectionGeometry {
+    let mut knots = vec![0.0, 0.0];
+    for index in 1..points.len() - 1 {
+        knots.push(cadmpeg_core::convert::f64_from_index(index).expect("index"));
+    }
+    let last = cadmpeg_core::convert::f64_from_index(points.len() - 1).expect("index");
+    knots.extend([last, last]);
+    let curve = PcurveNurbs::from_lanes(
+        1,
+        knots,
+        points.iter().map(|p| Point2::new(p[0], p[1])).collect(),
+        None,
+        false,
+    )
+    .expect("curve");
+    SectionGeometry::Nurbs { curve }
+}
+
 fn linear_profile_curve() -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
         1,
@@ -39,6 +58,63 @@ fn linear_profile_polyline_with_policy(
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
         .expect("empty root admitted");
     super::nurbs_profile_polyline(&ctx, &curve, 0.01)
+}
+
+/// Resolves the profiles of sketch `n`, whose only entity holds `geometry`.
+#[track_caller]
+fn single_entity_profiles(n: u32, geometry: SectionGeometry) -> Vec<super::ExtrusionProfile> {
+    let sketch_id = SketchId::mint(format!("creo:model:sketch#{n}")).expect("identity grammar");
+    let entity_id = SketchEntityId::mint(format!("creo:featdefs:sketch_entity#{n}:1"))
+        .expect("identity grammar");
+    let carriers = carriers(section(
+        &sketch_id,
+        vec![entity(&entity_id, geometry)],
+        vec![vec![forward(&entity_id)]],
+    ));
+    crate::decode::with_service_context(|ctx| {
+        super::resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
+    })
+    .expect("resolve the sketch profiles")
+    .expect("closed source profile")
+}
+
+/// A closed quadratic section curve that returns to the origin.
+fn closed_quadratic(weights: Option<Vec<f64>>) -> PcurveNurbs {
+    PcurveNurbs::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 1.0),
+            Point2::new(0.0, 0.0),
+        ],
+        weights,
+        false,
+    )
+    .expect("closed source NURBS")
+}
+
+/// Neither profile join accepts `sketch_id`.
+#[track_caller]
+fn assert_profile_joins_reject(
+    carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    sketch_id: &SketchId,
+) {
+    assert!(
+        crate::decode::with_service_context(|ctx| super::connected_sketch_profile_vertices(
+            ctx, carriers, sketch_id
+        )
+        .map(std::iter::Iterator::collect::<Vec<_>>))
+        .expect("find the connected sketch profile vertices")
+        .is_empty()
+    );
+    assert!(
+        crate::decode::with_service_context(|ctx| super::resolved_sketch_profiles(
+            ctx, carriers, sketch_id, 1
+        ))
+        .expect("resolve the sketch profiles")
+        .is_none()
+    );
 }
 
 #[test]
@@ -91,6 +167,31 @@ fn hole_profiles_inside_outer_profile_are_ordered() {
         .expect("order the extrusion profiles")
         .is_some()
     );
+}
+
+#[test]
+fn a_circle_in_a_circle_is_its_hole_whatever_their_stored_winding() {
+    for reversed in [false, true] {
+        let ordered = crate::decode::with_service_context(|ctx| {
+            super::ordered_extrusion_profiles(
+                ctx,
+                vec![
+                    vec![profile_circle([0.0, 0.0], 2.0, reversed)],
+                    vec![profile_circle([0.0, 0.0], 5.0, reversed)],
+                ],
+                &mut crate::lane_refusal::LaneRefusals::new(),
+            )
+        })
+        .expect("order the extrusion profiles")
+        .expect("a ring");
+        let turns = ordered
+            .iter()
+            .map(|profile| profile.entities()[0].reversed())
+            .collect::<Vec<_>>();
+        assert_eq!(turns, [reversed, !reversed]);
+        assert!(ordered[0].area().abs() > ordered[1].area().abs());
+        assert!(ordered[0].area() * ordered[1].area() < 0.0);
+    }
 }
 
 #[test]
@@ -159,31 +260,8 @@ fn stored_section_geometry_drives_profile_analysis() {
 
 #[test]
 fn resolved_nurbs_profile_keeps_closed_source_geometry() {
-    let sketch_id = SketchId::mint("creo:model:sketch#74").expect("identity grammar");
-    let entity_id =
-        SketchEntityId::mint("creo:featdefs:sketch_entity#74:1").expect("identity grammar");
-    let nurbs = PcurveNurbs::from_lanes(
-        2,
-        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        vec![
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 1.0),
-            Point2::new(0.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .expect("closed source NURBS");
-    let carriers = carriers(section(
-        &sketch_id,
-        vec![entity(&entity_id, SectionGeometry::Nurbs { curve: nurbs })],
-        vec![vec![forward(&entity_id)]],
-    ));
-    let profiles = crate::decode::with_service_context(|ctx| {
-        super::resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
-    })
-    .expect("resolve the sketch profiles")
-    .expect("closed source profile");
+    let curve = closed_quadratic(None);
+    let profiles = single_entity_profiles(74, SectionGeometry::Nurbs { curve });
     assert_eq!(profiles.len(), 1);
     assert_eq!(profiles[0].len(), 1);
     assert_eq!(profiles[0][0].start(), profiles[0][0].end());
@@ -191,24 +269,12 @@ fn resolved_nurbs_profile_keeps_closed_source_geometry() {
 
 #[test]
 fn resolved_profile_reads_closed_circle() {
-    let sketch_id = SketchId::mint("creo:model:sketch#73").expect("identity grammar");
-    let entity_id =
-        SketchEntityId::mint("creo:featdefs:sketch_entity#73:1").expect("identity grammar");
     let geometry = SectionGeometry::circle(
         Point2::new(1.0, 0.0),
         cadmpeg_ir::scalar::Length::new(2.0).expect("finite radius"),
     )
     .expect("source circle");
-    let carriers = carriers(section(
-        &sketch_id,
-        vec![entity(&entity_id, geometry)],
-        vec![vec![forward(&entity_id)]],
-    ));
-    let profiles = crate::decode::with_service_context(|ctx| {
-        super::resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
-    })
-    .expect("resolve the sketch profiles")
-    .expect("closed circle profile");
+    let profiles = single_entity_profiles(73, geometry);
     assert_eq!(profiles.len(), 1);
     assert_eq!(profiles[0].len(), 1);
     assert_eq!(profiles[0][0].start(), profiles[0][0].end());
@@ -257,21 +323,7 @@ fn profile_joins_reject_duplicate_sketch_ids() {
     let mut carriers = carriers(row());
     carriers.admit_section(row());
 
-    assert!(
-        crate::decode::with_service_context(|ctx| super::connected_sketch_profile_vertices(
-            ctx, &carriers, &sketch_id
-        )
-        .map(std::iter::Iterator::collect::<Vec<_>>))
-        .expect("find the connected sketch profile vertices")
-        .is_empty()
-    );
-    assert!(
-        crate::decode::with_service_context(|ctx| super::resolved_sketch_profiles(
-            ctx, &carriers, &sketch_id, 1
-        ))
-        .expect("resolve the sketch profiles")
-        .is_none()
-    );
+    assert_profile_joins_reject(&carriers, &sketch_id);
 }
 
 #[test]
@@ -288,21 +340,7 @@ fn profile_joins_reject_duplicate_sketch_entity_ids() {
         vec![vec![forward(&entity_id)]],
     ));
 
-    assert!(
-        crate::decode::with_service_context(|ctx| super::connected_sketch_profile_vertices(
-            ctx, &carriers, &sketch_id
-        )
-        .map(std::iter::Iterator::collect::<Vec<_>>))
-        .expect("find the connected sketch profile vertices")
-        .is_empty()
-    );
-    assert!(
-        crate::decode::with_service_context(|ctx| super::resolved_sketch_profiles(
-            ctx, &carriers, &sketch_id, 1
-        ))
-        .expect("resolve the sketch profiles")
-        .is_none()
-    );
+    assert_profile_joins_reject(&carriers, &sketch_id);
 }
 
 #[test]
@@ -597,35 +635,13 @@ fn audit_regression_line_arc_endpoint_tolerance_has_length_units() {
 #[test]
 fn resolved_profile_nurbs_copy_keeps_knots_and_poles() {
     for rational in [false, true] {
-        let sketch_id = SketchId::mint("creo:model:sketch#74").expect("ID");
-        let entity_id = SketchEntityId::mint("creo:featdefs:sketch_entity#74:1").expect("ID");
-        let curve = PcurveNurbs::from_lanes(
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            vec![
-                Point2::new(0.0, 0.0),
-                Point2::new(1.0, 1.0),
-                Point2::new(0.0, 0.0),
-            ],
-            rational.then(|| vec![1.0, 2.0, 1.0]),
-            false,
-        )
-        .expect("curve");
-        let carriers = carriers(section(
-            &sketch_id,
-            vec![entity(
-                &entity_id,
-                SectionGeometry::Nurbs {
-                    curve: curve.clone(),
-                },
-            )],
-            vec![vec![forward(&entity_id)]],
-        ));
-        let profiles = crate::decode::with_service_context(|ctx| {
-            super::resolved_sketch_profiles(ctx, &carriers, &sketch_id, 1)
-        })
-        .expect("service")
-        .expect("profile");
+        let curve = closed_quadratic(rational.then(|| vec![1.0, 2.0, 1.0]));
+        let profiles = single_entity_profiles(
+            74,
+            SectionGeometry::Nurbs {
+                curve: curve.clone(),
+            },
+        );
         assert!(
             matches!(profiles[0][0].geometry(), super::ProfileGeometry::Nurbs { curve: copied, .. } if copied == &curve)
         );

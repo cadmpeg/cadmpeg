@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::feature_row;
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::resolved_surface_parameters;
+use crate::test_support::visible_surface;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::equations::{CarrierEquation, PlaneEquation};
@@ -42,13 +46,8 @@ fn cylinder_surface(id: u32, radius: f64) -> Surface {
 
 fn carrier_row(id: u32, kind: crate::surface::SurfaceKind) -> crate::surface::SurfaceRow {
     crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id: 1,
-        reversed: false,
         boundary_type: crate::surface::BoundaryType::Code01,
-        next_surface: 0,
-        offset: 0,
+        ..crate::test_support::surface_row(id, kind, 1, 0)
     }
 }
 
@@ -107,14 +106,13 @@ fn native_surface_lookups_match_the_identity_matcher_scan() {
                 id,
                 feature_id: 1,
                 reversed: false,
-                frame: crate::surface::PositionalCylinderFrame::new(
+                frame: positional_cylinder_frame(
                     [0.0, 0.0, 0.0],
                     [0.0, 0.0, 1.0],
                     [1.0, 0.0, 0.0],
                     1.0,
                     None,
-                )
-                .expect("valid positional cylinder frame"),
+                ),
                 offset_in_payload: 0,
             });
     }
@@ -205,13 +203,10 @@ fn topology_plane() -> PlaneEquation {
 
 #[test]
 fn existing_plane_carrier_accepts_reversed_normal() {
-    let existing = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 4.0),
-            Vector3::new(0.0, 0.0, -1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let existing = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 4.0],
+        [0.0, 0.0, -1.0],
+        [1.0, 0.0, 0.0],
     ));
 
     assert_eq!(
@@ -222,13 +217,10 @@ fn existing_plane_carrier_accepts_reversed_normal() {
 
 #[test]
 fn existing_plane_carrier_rejects_offset_conflict() {
-    let existing = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 5.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let existing = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 5.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
 
     assert_eq!(
@@ -292,32 +284,20 @@ fn placed_carriers_prefers_unique_positional_cylinder_frame() {
     scan.surfaces
         .rows
         .push(carrier_row(7, crate::surface::SurfaceKind::Cylinder));
-    scan.surfaces
-        .parameters
-        .push(crate::surface::SurfaceParameterRecord {
-            surface_id: 7,
-            body: Vec::new(),
-            scalar_tokens: Vec::new(),
-            opaque_spans: Vec::new(),
-            scalar_frames: Vec::new(),
-            carrier: crate::surface::SurfaceParameterCarrier::Resolved(
-                crate::surface::InlineSurfaceCarrier::Cylinder {
-                    frame: crate::surface::PositionalCylinderFrame::new(
-                        [-12.5, 4.0, 0.0],
-                        [0.0, 1.0, 0.0],
-                        [1.0, 0.0, 0.0],
-                        0.75,
-                        Some(34.0),
-                    )
-                    .expect("valid positional cylinder frame"),
-                    split_bounds: None,
-                },
+    scan.surfaces.parameters.push(resolved_surface_parameters(
+        7,
+        0,
+        crate::surface::InlineSurfaceCarrier::Cylinder {
+            frame: positional_cylinder_frame(
+                [-12.5, 4.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                0.75,
+                Some(34.0),
             ),
-            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
-            offset: 0,
-            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-            body_offset: 0,
-        });
+            split_bounds: None,
+        },
+    ));
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(cylinder_surface(7, 0.75));
     ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
@@ -352,47 +332,31 @@ fn placed_carriers_prefers_unique_positional_cylinder_frame() {
 #[test]
 fn placed_carriers_keeps_non_inline_class913_model_carrier() {
     let mut scan = crate::test_support::empty_container_scan();
-    scan.features.rows.push(crate::feature::rows::FeatureRow {
-        feature_id: 913,
-        root_schema_class: Some(crate::feature::schema::SchemaClass::Round),
-        stream_offset: 0,
-        body: vec![0; 2].try_into().expect("row body"),
-        body_offset: 0,
-        offset: 0,
-    });
+    scan.features.rows.push(feature_row(
+        913,
+        Some(crate::feature::schema::SchemaClass::Round),
+    ));
     let mut row = carrier_row(7, crate::surface::SurfaceKind::Cylinder);
     row.feature_id = 913;
     scan.surfaces.rows.push(row);
-    scan.surfaces
-        .parameters
-        .push(crate::surface::SurfaceParameterRecord {
-            surface_id: 7,
-            body: Vec::new(),
-            scalar_tokens: Vec::new(),
-            opaque_spans: Vec::new(),
-            scalar_frames: Vec::new(),
-            carrier: crate::surface::SurfaceParameterCarrier::Resolved(
-                crate::surface::InlineSurfaceCarrier::Cylinder {
-                    frame: crate::surface::PositionalCylinderFrame::new(
-                        [-30.0, 6.5, -14.0],
-                        [
-                            std::f64::consts::FRAC_1_SQRT_2,
-                            0.0,
-                            std::f64::consts::FRAC_1_SQRT_2,
-                        ],
-                        [0.0, -1.0, 0.0],
-                        0.8,
-                        Some(0.282_842_712_474_619),
-                    )
-                    .expect("valid positional cylinder frame"),
-                    split_bounds: None,
-                },
+    scan.surfaces.parameters.push(resolved_surface_parameters(
+        7,
+        0,
+        crate::surface::InlineSurfaceCarrier::Cylinder {
+            frame: positional_cylinder_frame(
+                [-30.0, 6.5, -14.0],
+                [
+                    std::f64::consts::FRAC_1_SQRT_2,
+                    0.0,
+                    std::f64::consts::FRAC_1_SQRT_2,
+                ],
+                [0.0, -1.0, 0.0],
+                0.8,
+                Some(0.282_842_712_474_619),
             ),
-            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
-            offset: 0,
-            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-            body_offset: 0,
-        });
+            split_bounds: None,
+        },
+    ));
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(cylinder_surface(7, 0.2));
 
@@ -432,24 +396,18 @@ fn duplicate_model_surface_ids_remove_native_carrier() {
     ir.geometry.surfaces.extend([
         carrier_surface(
             7,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
+            SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
             )),
         ),
         carrier_surface(
             7,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 1.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
+            SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
             )),
         ),
     ]);
@@ -974,13 +932,10 @@ fn topology_bound_cylinder_transfer_fixture(
         .extend([circle(1, 0.0), circle(2, 3.0), line]);
     ir.geometry.surfaces.push(carrier_surface(
         10,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(2.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                Vector3::new(0.0, 1.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
+        SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            [2.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
         )),
     ));
     ir.geometry.surfaces.push(carrier_surface(
@@ -1006,12 +961,7 @@ fn topology_bound_cylinder_replaces_an_unknown_visible_carrier() {
     })
     .expect("valid source object identity");
     assert_eq!(transferred, 1);
-    let surface = ir
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#9")
-        .expect("replaced surface");
+    let surface = visible_surface(&ir.geometry.surfaces, 9);
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) = &surface.geometry
     else {
         panic!("{:?}", surface.geometry);
@@ -1087,13 +1037,10 @@ fn a_non_visible_namespace_carrier_charges_its_visibility() {
 #[test]
 fn topology_bound_cylinder_winding_sums_each_loop_with_its_holes() {
     let face = 7u32;
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, -1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let plane = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0],
+        [1.0, 0.0, 0.0],
     ));
     let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(

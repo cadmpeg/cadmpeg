@@ -9,7 +9,6 @@ use std::io::{Cursor, Read};
 
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::zip_fixture::{self, RawEntry};
 use zip::CompressionMethod;
 
@@ -72,12 +71,7 @@ fn a_retained_f3d_with_zstandard_members_patches() {
         .expect("generate a timestamp carrier");
     let retained = every_member_as_zstandard(&generated);
 
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(retained.clone()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode the all-Zstandard archive");
+    let decoded = crate::test_support::native_fixture::decode_full(&retained);
     let (mut target, _, fidelity) = decoded.into_parts();
     let expected = {
         let mut native = f3d_native_mut(&mut target);
@@ -130,8 +124,6 @@ fn a_retained_f3d_with_zstandard_members_patches() {
         );
     }
 
-    let result = F3dCodec
-        .decode(&mut Cursor::new(patched), &DecodeOptions::default())
-        .expect("decode the patched archive");
+    let result = crate::test_support::native_fixture::decode_full(&patched);
     assert_eq!(f3d_native(result.ir()).creation_timestamps, expected);
 }

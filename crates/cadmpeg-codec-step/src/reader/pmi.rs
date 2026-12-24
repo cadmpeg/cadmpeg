@@ -580,13 +580,22 @@ pub(super) fn decode(
                 } else {
                     (lower, upper)
                 };
-                if set_dimension_tolerance(
-                    &mut ir.model.pmi[index.get()].definition,
-                    StepTolerance::Deviations { lower, upper },
-                )
-                .map_err(|error| {
-                    CodecError::malformed(format_args!("PLUS_MINUS_TOLERANCE #{id}: {error}"))
-                })? {
+                let definition = &mut ir.model.pmi[index.get()].definition;
+                if let Some(why) = deviation_quantity_mismatch(definition, &lower, &upper) {
+                    exchange.lost().give_up_for(
+                        id,
+                        Cause::Unreadable,
+                        &StepLossCode::DecodeWarning.note(format!(
+                            "PLUS_MINUS_TOLERANCE #{id}: {why}; the dimension has no tolerance from it"
+                        )),
+                    );
+                } else if set_dimension_tolerance(
+                    definition,
+                    Tolerance::Deviations(Deviations {
+                        lower: lower.value,
+                        upper: upper.value,
+                    }),
+                ) {
                     typed.insert(id);
                     typed.extend(refs);
                     toleranced.extend(dimension_id);
@@ -616,11 +625,12 @@ pub(super) fn decode(
         } else if let (Some(index), Some((fit_id, Some(fit), zone_variance))) = (dimension, fit) {
             if set_dimension_tolerance(
                 &mut ir.model.pmi[index.get()].definition,
-                StepTolerance::Fit(fit),
-            )
-            .map_err(|error| {
-                CodecError::malformed(format_args!("PLUS_MINUS_TOLERANCE #{id}: {error}"))
-            })? {
+                Tolerance::Fit {
+                    fit,
+                    mate: None,
+                    deviations: None,
+                },
+            ) {
                 let annotation = &mut ir.model.pmi[index.get()];
                 annotation
                     .source_settings
@@ -881,45 +891,12 @@ pub(super) fn decode(
     })
 }
 
-/// A tolerance that one `PLUS_MINUS_TOLERANCE` states for a dimension.
-enum StepTolerance {
-    Deviations { lower: PmiValue, upper: PmiValue },
-    Fit(LimitsAndFits),
-}
-
 /// Add a tolerance to a dimension, or join a designation and deviations
 /// that two records state for it; `false` where the dimension already holds
 /// a tolerance this one cannot join.
-fn set_dimension_tolerance(
-    definition: &mut PmiDefinition,
-    value: StepTolerance,
-) -> Result<bool, String> {
+fn set_dimension_tolerance(definition: &mut PmiDefinition, value: Tolerance) -> bool {
     let PmiDefinition::Dimension(dimension) = definition else {
-        return Ok(false);
-    };
-    let value = match value {
-        StepTolerance::Deviations { lower, upper } => {
-            if lower.quantity != upper.quantity {
-                return Err("dimension tolerance quantities disagree".into());
-            }
-            if dimension
-                .quantity()
-                .is_some_and(|quantity| quantity != lower.quantity)
-            {
-                return Err(
-                    "dimension tolerance quantity disagrees with its kind or nominal".into(),
-                );
-            }
-            Tolerance::Deviations(Deviations {
-                lower: lower.value,
-                upper: upper.value,
-            })
-        }
-        StepTolerance::Fit(fit) => Tolerance::Fit {
-            fit,
-            mate: None,
-            deviations: None,
-        },
+        return false;
     };
     let merged = match (dimension.tolerance.take(), value) {
         (None, value) => value,
@@ -938,11 +915,30 @@ fn set_dimension_tolerance(
         },
         (previous, _) => {
             dimension.tolerance = previous;
-            return Ok(false);
+            return false;
         }
     };
     dimension.tolerance = Some(merged);
-    Ok(true)
+    true
+}
+
+/// Why the deviations `lower` and `upper` cannot tolerance the dimension
+/// `definition`, where their quantities disagree.
+fn deviation_quantity_mismatch(
+    definition: &PmiDefinition,
+    lower: &PmiValue,
+    upper: &PmiValue,
+) -> Option<&'static str> {
+    if lower.quantity != upper.quantity {
+        return Some("dimension tolerance quantities disagree");
+    }
+    let PmiDefinition::Dimension(dimension) = definition else {
+        return None;
+    };
+    dimension
+        .quantity()
+        .is_some_and(|quantity| quantity != lower.quantity)
+        .then_some("dimension tolerance quantity disagrees with its kind or nominal")
 }
 
 /// The deviations stored beside a designation: STEP names no table the
@@ -1067,7 +1063,7 @@ fn admit_dimension(
                 (cadmpeg_ir::codec_name!("step:lower_limit"), lower),
                 (cadmpeg_ir::codec_name!("step:upper_limit"), upper),
             ] {
-                native_options.insert(name, measure_option(limit));
+                native_options.insert(name, NativeOption::measured(limit));
             }
         }
     }
@@ -1105,20 +1101,6 @@ fn state_theoretical(annotation: &mut PmiAnnotation, text: &str, stated: bool) {
             .modifiers
             .extend(pmi_words::native(text).map(DimensionModifier::Native)),
         None => dimension.tolerance = Some(Tolerance::Basic),
-    }
-}
-
-fn measure_option(value: PmiValue) -> NativeOption {
-    match value.quantity {
-        PmiQuantity::Length => NativeOption::Length(Dimension::Literal(
-            cadmpeg_ir::scalar::Length::from_assigned_real(value.value),
-        )),
-        PmiQuantity::Angle => NativeOption::Angle(Dimension::Literal(
-            cadmpeg_ir::scalar::Angle::from_assigned_real(value.value),
-        )),
-        PmiQuantity::Ratio | PmiQuantity::Area => {
-            NativeOption::Real(Dimension::Literal(value.value))
-        }
     }
 }
 
@@ -1497,18 +1479,14 @@ fn datum_references_for_compartment(
 
 fn datum_base(record: &RawRecord) -> Option<&Value> {
     record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "GENERAL_DATUM_REFERENCE")
+        .partial("GENERAL_DATUM_REFERENCE")
         .and_then(|partial| partial.parameters.first())
         .or_else(|| record.parameter(4))
 }
 
 fn datum_modifiers(record: &RawRecord) -> Option<&Value> {
     record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "GENERAL_DATUM_REFERENCE")
+        .partial("GENERAL_DATUM_REFERENCE")
         .and_then(|partial| partial.parameters.get(1))
         .or_else(|| record.parameter(5))
 }
@@ -1681,9 +1659,7 @@ fn is_datum_referenced_tolerance_name(name: &str) -> bool {
 
 fn datum_target_identification_parameter(record: &RawRecord) -> Option<&Value> {
     record
-        .partials
-        .iter()
-        .find(|partial| partial.name == "DATUM_TARGET")
+        .partial("DATUM_TARGET")
         .and_then(|partial| partial.parameters.last())
         .or_else(|| record.parameter(4))
 }

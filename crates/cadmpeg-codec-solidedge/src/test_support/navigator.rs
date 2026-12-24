@@ -42,6 +42,48 @@ pub(crate) fn navigator_body_last(planes: [u32; 3], features: &[u32], last: u32)
     body
 }
 
+/// A counted navigator section: its kind word, its last feature and its pairs
+/// of a link word and an object identifier.
+#[derive(Clone, Copy)]
+pub(crate) struct NavigatorSection<'a> {
+    pub(crate) kind: u32,
+    pub(crate) last: u32,
+    pub(crate) entries: &'a [(u32, u32)],
+}
+
+/// The bytes after the frame of a navigator with a solver record and
+/// `sections`. Each section names object 7 as its owner.
+pub(crate) fn navigator_body_sections(sections: &[NavigatorSection<'_>]) -> Vec<u8> {
+    let word = |body: &mut Vec<u8>, value: u32| body.extend_from_slice(&value.to_le_bytes());
+    let count = |length: usize| u32::try_from(length).unwrap();
+    let mut body = 0_u32.to_le_bytes().to_vec();
+    body.extend_from_slice(&NAVIGATOR_GUID);
+    for value in [1, 100, 0] {
+        word(&mut body, value);
+    }
+    body.extend_from_slice(&[0; 147]);
+    word(&mut body, 31);
+    body.extend_from_slice(b"JMFeatureNavigatorPartModified\0");
+    body.extend_from_slice(&[0; 115]);
+    word(&mut body, 20);
+    body.extend_from_slice(b"SEPartSolveFunction\0");
+    body.extend_from_slice(&[0; 68]);
+    for value in [0, 0, count(sections.len())] {
+        word(&mut body, value);
+    }
+    for section in sections {
+        for value in [section.kind, 7, section.last, count(section.entries.len())] {
+            word(&mut body, value);
+        }
+        for (link, id) in section.entries {
+            word(&mut body, *link);
+            word(&mut body, *id);
+        }
+    }
+    word(&mut body, 0);
+    body
+}
+
 /// The bytes after the frame of a `CLSID_JMPart` object with function name
 /// `function`.
 pub(crate) fn part_body(function: &str) -> Vec<u8> {

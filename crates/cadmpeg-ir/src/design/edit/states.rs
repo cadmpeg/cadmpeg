@@ -26,6 +26,7 @@ use crate::CadIr;
 mod strings;
 
 /// Calls `$apply!` with every arena of `Topology` and its `RecordRef` arm.
+#[macro_export]
 macro_rules! topology_arenas {
     ($apply:ident) => {
         $apply! {
@@ -35,18 +36,6 @@ macro_rules! topology_arenas {
             procedural_surfaces ProceduralSurface, procedural_curves ProceduralCurve
         }
     };
-}
-
-pub(super) use topology_arenas;
-
-/// The id a record reference names.
-pub(crate) fn record_ref_id(record: &RecordRef) -> &str {
-    macro_rules! arms {
-        ($($field:ident $arm:ident),*) => {
-            match record { $(RecordRef::$arm(id) => id.as_str(),)* }
-        };
-    }
-    topology_arenas!(arms)
 }
 
 /// A reference to each record of a topology.
@@ -309,6 +298,80 @@ reaching!(
     crate::geometry::ProceduralCurve,
 );
 
+/// One record of the reach graph.
+struct Indexed<'t> {
+    record: &'t (dyn Reaching + Sync),
+    parent: Option<&'t str>,
+}
+
+/// The identities of one topology and the children of each record: what every
+/// reach walk of that topology reads, whichever bodies it starts from.
+struct ReachGraph<'t> {
+    slots: HashMap<&'t str, u32, FastBuildHasher>,
+    indexed: Vec<Indexed<'t>>,
+    ids: Vec<&'t str>,
+    record_slots: Vec<u32>,
+    /// The (record, named record) pairs that a replaced parent pointer names.
+    replaced: HashSet<(u32, u32), FastBuildHasher>,
+    head: Vec<u32>,
+    next: Vec<u32>,
+    child_slots: Vec<u32>,
+    /// Number of identity hashes performed while indexing.
+    hashed: usize,
+}
+
+/// An index of one topology that selects the records each of many body lists
+/// reaches, hashing the topology's identities once rather than once per list.
+pub struct ExtentIndex<'t> {
+    topology: &'t Topology,
+    graph: ReachGraph<'t>,
+}
+
+impl<'t> ExtentIndex<'t> {
+    /// Indexes `topology`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError`] where the topology holds more records than the
+    /// index addresses.
+    pub fn new(topology: &'t Topology) -> Result<Self, EditError> {
+        Ok(Self {
+            topology,
+            graph: ReachGraph::new(topology)?,
+        })
+    }
+
+    /// The records that `bodies` reach, in arena order: the records of a
+    /// current state of those bodies.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError`] where the references of a reached record cannot
+    /// be read.
+    pub fn records(&self, bodies: &[BodyId]) -> Result<Topology, EditError> {
+        if bodies.is_empty() || self.graph.slots.is_empty() {
+            return Ok(Topology::default());
+        }
+        let walked = self.graph.walk(bodies)?;
+        if walked.reached_count == self.graph.indexed.len() {
+            return Ok(self.topology.clone());
+        }
+        Ok(select_records(
+            self.topology,
+            &self.graph.record_slots,
+            &walked.visited,
+        ))
+    }
+}
+
+/// The records one walk of a [`ReachGraph`] reached.
+struct Walked {
+    visited: Vec<u64>,
+    reached_count: usize,
+    /// Number of identity hashes the walk performed.
+    hashed: usize,
+}
+
 /// [`reached`], borrowing the ids from `topology`. A record names each id
 /// its typed reference fields hold other than its own; of several records
 /// of one id, the last in arena order names for it.
@@ -329,134 +392,142 @@ pub(super) fn reach_counted<'t>(
     Ok((reached.into_held(), hashed))
 }
 
-/// [`reach`], reading the names of `block` records in each task.
-fn reach_in_blocks<'t>(
-    topology: &'t Topology,
-    bodies: &[BodyId],
-    block: usize,
-) -> Result<Reach<'t>, EditError> {
-    struct Indexed<'t> {
-        record: &'t (dyn Reaching + Sync),
-        parent: Option<&'t str>,
-    }
-    let mut count = 0usize;
-    macro_rules! count {
-        ($($field:ident $arm:ident),*) => {
-            $(count += topology.$field.len();)*
-        };
-    }
-    topology_arenas!(count);
-    if bodies.is_empty() {
-        return Ok(Reach::empty(count == 0));
-    }
-    if !matches!(u32::try_from(count), Ok(n) if n < u32::MAX) {
-        return Err(malformed("topology exceeds dense index capacity"));
-    }
-    let mut hashed = 0_usize;
-    let mut slots: HashMap<&'t str, u32, FastBuildHasher> =
-        HashMap::with_capacity_and_hasher(count, FastBuildHasher::default());
-    let mut indexed: Vec<Indexed<'t>> = Vec::with_capacity(count);
-    let mut ids: Vec<&'t str> = Vec::with_capacity(count);
-    let mut record_slots: Vec<u32> = Vec::with_capacity(count);
-    // The parent pointers of records that a later record of the same id
-    // replaced in `slots`.
-    let mut replaced_raw: Vec<(u32, &'t str)> = Vec::new();
-    let mut index = |id: &'t str, record: &'t (dyn Reaching + Sync)| -> Result<(), EditError> {
-        hashed += 1;
-        let entry = Indexed {
-            record,
-            parent: record.parent(),
-        };
-        let slot = match slots.entry(id) {
-            std::collections::hash_map::Entry::Occupied(existing) => {
-                let slot = *existing.get();
-                let idx =
-                    usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
-                let old = std::mem::replace(&mut indexed[idx], entry);
-                if let Some(old_parent) = old.parent {
-                    replaced_raw.push((slot, old_parent));
-                }
-                slot
-            }
-            std::collections::hash_map::Entry::Vacant(vacant) => {
-                let slot = u32::try_from(indexed.len())
-                    .map_err(|_| malformed("topology exceeds dense index capacity"))?;
-                vacant.insert(slot);
-                ids.push(id);
-                indexed.push(entry);
-                slot
-            }
-        };
-        record_slots.push(slot);
-        Ok(())
-    };
-    macro_rules! index {
-        ($($field:ident $arm:ident),*) => {
-            $(for record in &topology.$field {
-                index(record.record_identity(), record)?;
-            })*
-        };
-    }
-    topology_arenas!(index);
-    let num_slots = indexed.len();
-    let mut replaced: HashSet<(u32, u32), FastBuildHasher> = HashSet::default();
-    if !replaced_raw.is_empty() {
-        replaced.reserve(replaced_raw.len());
-        for (slot, old_parent) in replaced_raw {
-            if let Some(&parent_slot) = slots.get(old_parent) {
-                replaced.insert((slot, parent_slot));
-            }
+impl<'t> ReachGraph<'t> {
+    fn new(topology: &'t Topology) -> Result<Self, EditError> {
+        let mut count = 0usize;
+        macro_rules! count {
+            ($($field:ident $arm:ident),*) => {
+                $(count += topology.$field.len();)*
+            };
         }
-    }
-
-    let child_total = topology.regions.len()
-        + topology.shells.len()
-        + topology.faces.len()
-        + topology.loops.len()
-        + topology.coedges.len();
-    let mut head: Vec<u32> = std::iter::repeat_n(u32::MAX, num_slots).collect();
-    let mut next = Vec::with_capacity(child_total);
-    let mut child_slots = Vec::with_capacity(child_total);
-    let mut record_cursor = topology.bodies.len();
-    macro_rules! adopt {
-        ($arena:ident, $parent:ident) => {
-            for record in &topology.$arena {
-                let c_slot = record_slots[record_cursor];
-                record_cursor += 1;
-                hashed += 1;
-                if let Some(&p_slot) = slots.get(record.$parent.as_str()) {
-                    let p_idx = usize::try_from(p_slot)
-                        .map_err(|_| malformed("dense index out of range"))?;
-                    let edge_idx = u32::try_from(child_slots.len())
+        topology_arenas!(count);
+        if !matches!(u32::try_from(count), Ok(n) if n < u32::MAX) {
+            return Err(malformed("topology exceeds dense index capacity"));
+        }
+        let mut hashed = 0_usize;
+        let mut slots: HashMap<&'t str, u32, FastBuildHasher> =
+            HashMap::with_capacity_and_hasher(count, FastBuildHasher::default());
+        let mut indexed: Vec<Indexed<'t>> = Vec::with_capacity(count);
+        let mut ids: Vec<&'t str> = Vec::with_capacity(count);
+        let mut record_slots: Vec<u32> = Vec::with_capacity(count);
+        // The parent pointers of records that a later record of the same id
+        // replaced in `slots`.
+        let mut replaced_raw: Vec<(u32, &'t str)> = Vec::new();
+        let mut index = |id: &'t str, record: &'t (dyn Reaching + Sync)| -> Result<(), EditError> {
+            hashed += 1;
+            let entry = Indexed {
+                record,
+                parent: record.parent(),
+            };
+            let slot = match slots.entry(id) {
+                std::collections::hash_map::Entry::Occupied(existing) => {
+                    let slot = *existing.get();
+                    let idx =
+                        usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
+                    let old = std::mem::replace(&mut indexed[idx], entry);
+                    if let Some(old_parent) = old.parent {
+                        replaced_raw.push((slot, old_parent));
+                    }
+                    slot
+                }
+                std::collections::hash_map::Entry::Vacant(vacant) => {
+                    let slot = u32::try_from(indexed.len())
                         .map_err(|_| malformed("topology exceeds dense index capacity"))?;
-                    child_slots.push(c_slot);
-                    next.push(head[p_idx]);
-                    head[p_idx] = edge_idx;
+                    vacant.insert(slot);
+                    ids.push(id);
+                    indexed.push(entry);
+                    slot
+                }
+            };
+            record_slots.push(slot);
+            Ok(())
+        };
+        macro_rules! index {
+            ($($field:ident $arm:ident),*) => {
+                $(for record in &topology.$field {
+                    index(record.record_identity(), record)?;
+                })*
+            };
+        }
+        topology_arenas!(index);
+        let num_slots = indexed.len();
+        let mut replaced: HashSet<(u32, u32), FastBuildHasher> = HashSet::default();
+        if !replaced_raw.is_empty() {
+            replaced.reserve(replaced_raw.len());
+            for (slot, old_parent) in replaced_raw {
+                if let Some(&parent_slot) = slots.get(old_parent) {
+                    replaced.insert((slot, parent_slot));
                 }
             }
-        };
-    }
-    adopt!(regions, body);
-    adopt!(shells, region);
-    adopt!(faces, shell);
-    adopt!(loops, face);
-    adopt!(coedges, owner_loop);
-
-    let word_count = num_slots.div_ceil(64);
-    let mut visited: Vec<u64> = std::iter::repeat_n(0_u64, word_count).collect();
-    let mut stack: Vec<u32> = Vec::with_capacity(bodies.len());
-    for body in bodies {
-        hashed += 1;
-        if let Some(&slot) = slots.get(body.as_str()) {
-            stack.push(slot);
         }
+
+        let child_total = topology.regions.len()
+            + topology.shells.len()
+            + topology.faces.len()
+            + topology.loops.len()
+            + topology.coedges.len();
+        let mut head: Vec<u32> = std::iter::repeat_n(u32::MAX, num_slots).collect();
+        let mut next = Vec::with_capacity(child_total);
+        let mut child_slots = Vec::with_capacity(child_total);
+        let mut record_cursor = topology.bodies.len();
+        macro_rules! adopt {
+            ($arena:ident, $parent:ident) => {
+                for record in &topology.$arena {
+                    let c_slot = record_slots[record_cursor];
+                    record_cursor += 1;
+                    hashed += 1;
+                    if let Some(&p_slot) = slots.get(record.$parent.as_str()) {
+                        let p_idx = usize::try_from(p_slot)
+                            .map_err(|_| malformed("dense index out of range"))?;
+                        let edge_idx = u32::try_from(child_slots.len())
+                            .map_err(|_| malformed("topology exceeds dense index capacity"))?;
+                        child_slots.push(c_slot);
+                        next.push(head[p_idx]);
+                        head[p_idx] = edge_idx;
+                    }
+                }
+            };
+        }
+        adopt!(regions, body);
+        adopt!(shells, region);
+        adopt!(faces, shell);
+        adopt!(loops, face);
+        adopt!(coedges, owner_loop);
+        Ok(Self {
+            slots,
+            indexed,
+            ids,
+            record_slots,
+            replaced,
+            head,
+            next,
+            child_slots,
+            hashed,
+        })
     }
-    let mut reached_count = 0_usize;
-    if bodies
-        .len()
-        .checked_mul(4)
-        .is_some_and(|q| q < topology.bodies.len())
-    {
+
+    /// Walks from `bodies`, reading the names of reached records only.
+    fn walk(&self, bodies: &[BodyId]) -> Result<Walked, EditError> {
+        let Self {
+            slots,
+            indexed,
+            replaced,
+            head,
+            next,
+            child_slots,
+            ..
+        } = self;
+        let mut hashed = 0_usize;
+        let mut visited: Vec<u64> =
+            std::iter::repeat_n(0_u64, indexed.len().div_ceil(64)).collect();
+        let mut stack: Vec<u32> = Vec::with_capacity(bodies.len());
+        for body in bodies {
+            hashed += 1;
+            if let Some(&slot) = slots.get(body.as_str()) {
+                stack.push(slot);
+            }
+        }
+        let mut reached_count = 0_usize;
         // Demand-driven BFS: read `record.names()` only for visited slots
         // instead of pre-scanning unvisited records across the full document.
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -493,15 +564,71 @@ fn reach_in_blocks<'t>(
                 })
                 .map_err(malformed)?;
         }
-        return Ok(Reach {
-            slots,
-            ids,
-            record_slots,
+        Ok(Walked {
             visited,
-            whole: reached_count == num_slots,
+            reached_count,
             hashed,
+        })
+    }
+}
+
+/// [`reach`], reading the names of `block` records in each task.
+fn reach_in_blocks<'t>(
+    topology: &'t Topology,
+    bodies: &[BodyId],
+    block: usize,
+) -> Result<Reach<'t>, EditError> {
+    if bodies.is_empty() {
+        let mut count = 0usize;
+        macro_rules! count {
+            ($($field:ident $arm:ident),*) => {
+                $(count += topology.$field.len();)*
+            };
+        }
+        topology_arenas!(count);
+        return Ok(Reach::empty(count == 0));
+    }
+    let graph = ReachGraph::new(topology)?;
+    let num_slots = graph.indexed.len();
+    if bodies
+        .len()
+        .checked_mul(4)
+        .is_some_and(|q| q < topology.bodies.len())
+    {
+        // Demand-driven BFS: read `record.names()` only for visited slots
+        // instead of pre-scanning unvisited records across the full document.
+        let walked = graph.walk(bodies)?;
+        return Ok(Reach {
+            whole: walked.reached_count == num_slots,
+            visited: walked.visited,
+            hashed: graph.hashed + walked.hashed,
+            slots: graph.slots,
+            ids: graph.ids,
+            record_slots: graph.record_slots,
         });
     }
+
+    let ReachGraph {
+        slots,
+        indexed,
+        ids,
+        record_slots,
+        replaced,
+        head,
+        next,
+        child_slots,
+        mut hashed,
+    } = graph;
+    let count = record_slots.len();
+    let mut visited: Vec<u64> = std::iter::repeat_n(0_u64, num_slots.div_ceil(64)).collect();
+    let mut stack: Vec<u32> = Vec::with_capacity(bodies.len());
+    for body in bodies {
+        hashed += 1;
+        if let Some(&slot) = slots.get(body.as_str()) {
+            stack.push(slot);
+        }
+    }
+    let mut reached_count = 0_usize;
 
     let blocks = indexed
         .chunks(block)
@@ -613,6 +740,43 @@ struct NamedBlock {
 
 type Named = Result<NamedBlock, CodecError>;
 
+/// The records of `topology` whose slots `visited` holds, `record_slots`
+/// naming the slot of each record in arena order.
+fn select_records(topology: &Topology, record_slots: &[u32], visited: &[u64]) -> Topology {
+    let mut selected = Topology::default();
+    let mut offset = 0usize;
+    macro_rules! copy {
+        ($($field:ident $arm:ident),*) => {
+            $(
+                let len = topology.$field.len();
+                let Some(arena_slots) = record_slots.get(offset..offset + len) else {
+                    return selected;
+                };
+                offset += len;
+                selected.$field = topology.$field
+                    .iter()
+                    .zip(arena_slots)
+                    .filter_map(|(record, &slot)| slot_visited(visited, slot).then(|| record.clone()))
+                    .collect();
+            )*
+        };
+    }
+    topology_arenas!(copy);
+    if offset != record_slots.len() {
+        return selected;
+    }
+    selected
+}
+
+fn slot_visited(visited: &[u64], slot: u32) -> bool {
+    let Ok(idx) = usize::try_from(slot) else {
+        return false;
+    };
+    visited
+        .get(idx >> 6)
+        .is_some_and(|bits| ((bits >> (idx & 63)) & 1) != 0)
+}
+
 /// The ids some bodies reach.
 struct Reach<'t> {
     slots: HashMap<&'t str, u32, FastBuildHasher>,
@@ -638,13 +802,7 @@ impl<'t> Reach<'t> {
     }
 
     fn is_slot_reached(&self, slot: u32) -> bool {
-        let Ok(idx) = usize::try_from(slot) else {
-            return false;
-        };
-        let word = idx >> 6;
-        self.visited
-            .get(word)
-            .is_some_and(|bits| ((bits >> (idx & 63)) & 1) != 0)
+        slot_visited(&self.visited, slot)
     }
 
     fn contains(&self, id: &str) -> bool {
@@ -666,29 +824,7 @@ impl<'t> Reach<'t> {
         if self.whole {
             return topology.clone();
         }
-        let mut selected = Topology::default();
-        let mut offset = 0usize;
-        macro_rules! copy {
-            ($($field:ident $arm:ident),*) => {
-                $(
-                    let len = topology.$field.len();
-                    let Some(arena_slots) = self.record_slots.get(offset..offset + len) else {
-                        return selected;
-                    };
-                    offset += len;
-                    selected.$field = topology.$field
-                        .iter()
-                        .zip(arena_slots)
-                        .filter_map(|(record, &slot)| self.is_slot_reached(slot).then(|| record.clone()))
-                        .collect();
-                )*
-            };
-        }
-        topology_arenas!(copy);
-        if offset != self.record_slots.len() {
-            return selected;
-        }
-        selected
+        select_records(topology, &self.record_slots, &self.visited)
     }
 
     fn held_ids(&self) -> Vec<&'t str> {
@@ -699,17 +835,7 @@ impl<'t> Reach<'t> {
             return self.ids.clone();
         }
         let mut out = Vec::new();
-        for (word_idx, &word) in self.visited.iter().enumerate() {
-            let mut bits = word;
-            while bits != 0 {
-                let tz = usize::try_from(bits.trailing_zeros()).unwrap_or(0);
-                let idx = (word_idx << 6) + tz;
-                if let Some(&id) = self.ids.get(idx) {
-                    out.push(id);
-                }
-                bits &= bits - 1;
-            }
-        }
+        self.each_visited_id(|id| out.push(id));
         out
     }
 
@@ -725,18 +851,25 @@ impl<'t> Reach<'t> {
             }
             return held;
         }
+        self.each_visited_id(|id| {
+            held.insert(id);
+        });
+        held
+    }
+
+    /// Visits the id of each visited slot, in slot order.
+    fn each_visited_id(&self, mut visit: impl FnMut(&'t str)) {
         for (word_idx, &word) in self.visited.iter().enumerate() {
             let mut bits = word;
             while bits != 0 {
                 let tz = usize::try_from(bits.trailing_zeros()).unwrap_or(0);
                 let idx = (word_idx << 6) + tz;
                 if let Some(&id) = self.ids.get(idx) {
-                    held.insert(id);
+                    visit(id);
                 }
                 bits &= bits - 1;
             }
         }
-        held
     }
 }
 
@@ -787,19 +920,12 @@ impl State {
         }
     }
 
-    fn apply(&mut self, delta: &StateDelta) {
-        let removed: BTreeSet<String> = delta
-            .removed
-            .iter()
-            .map(|record| record_ref_id(record).to_owned())
-            .collect();
-        remove(&mut self.records, &removed);
-        upsert(&mut self.records, delta.records.clone());
-        apply_map(&mut self.names, &delta.names);
-        apply_map(&mut self.owners, &delta.owners);
-        apply_map(&mut self.members, &delta.members);
-        apply_map(&mut self.instance_bodies, &delta.instance_bodies);
-        apply_map(&mut self.poses, &delta.poses);
+    /// Applies `deltas` in order.
+    fn apply_all<'d>(&mut self, deltas: impl Iterator<Item = &'d StateDelta>) {
+        let mut deltas = deltas.peekable();
+        if deltas.peek().is_some() {
+            *self = super::state_view::apply_chain(std::mem::take(self), deltas);
+        }
     }
 }
 
@@ -814,7 +940,7 @@ pub(super) fn compose(
     let second_removed: BTreeSet<String> = second
         .removed
         .iter()
-        .map(|record| record_ref_id(record).to_owned())
+        .map(|record| record.id().to_owned())
         .collect();
     remove(&mut records, &second_removed);
     upsert(&mut records, second.records.clone());
@@ -822,7 +948,7 @@ pub(super) fn compose(
     let mut removed = Vec::new();
     let mut seen = BTreeSet::new();
     for record in first.removed.iter().chain(&second.removed) {
-        let id = record_ref_id(record);
+        let id = record.id();
         if base_ids.contains(id) && !inserted.contains(id) && seen.insert(id.to_owned()) {
             removed.push(record.clone());
         }
@@ -1046,13 +1172,13 @@ impl CadIr {
     /// hold its position.
     pub(crate) fn process_base_records(&self, id: &str) -> Option<Topology> {
         use crate::process::state::ProcessBase;
-        let content = |id: &str| {
-            self.process
-                .states
-                .iter()
-                .find(|state| state.id.as_str() == id)
-                .and_then(|state| state.content.as_ref())
-        };
+        let mut states = HashMap::with_capacity(self.process.states.len());
+        for state in &self.process.states {
+            states
+                .entry(state.id.as_str())
+                .or_insert(state.content.as_ref());
+        }
+        let content = |id: &str| states.get(id).copied().flatten();
         let mut deltas = Vec::new();
         let mut base = &content(id)?.base;
         let mut state = loop {
@@ -1082,19 +1208,19 @@ impl CadIr {
                 }
             }
         };
-        for delta in deltas.into_iter().rev() {
-            state.apply(delta);
-        }
+        state.apply_all(deltas.into_iter().rev());
         Some(state.records)
     }
 
     /// An evaluation's state: its chain of bases with each delta applied.
     pub(super) fn resolved(&self, id: &EvaluationId) -> Result<State, EditError> {
         let mut chain: Vec<&Evaluation> = Vec::new();
+        let mut seen = HashSet::new();
+        let mut by_id: Option<HashMap<&EvaluationId, &Evaluation>> = None;
         let mut next = self.evaluation(id);
         let mut root = State::default();
         while let Some(evaluation) = next {
-            if chain.iter().any(|seen| seen.id == evaluation.id) {
+            if !seen.insert(&evaluation.id) {
                 return Err(malformed(format!(
                     "evaluation {} is its own ancestor",
                     evaluation.id
@@ -1106,7 +1232,16 @@ impl CadIr {
                     base: StateBase::Evaluation(base),
                     ..
                 }) => {
-                    let found = self.evaluation(base);
+                    let found = by_id
+                        .get_or_insert_with(|| {
+                            let mut by_id = HashMap::new();
+                            for evaluation in &self.design.evaluations {
+                                by_id.entry(&evaluation.id).or_insert(evaluation);
+                            }
+                            by_id
+                        })
+                        .get(base)
+                        .copied();
                     if found.is_none() {
                         root = State::default();
                     }
@@ -1119,11 +1254,12 @@ impl CadIr {
                 None => None,
             };
         }
-        for evaluation in chain.into_iter().rev() {
-            if let Some(content) = &evaluation.content {
-                root.apply(&content.delta);
-            }
-        }
+        root.apply_all(
+            chain
+                .into_iter()
+                .rev()
+                .filter_map(|evaluation| Some(&evaluation.content.as_ref()?.delta)),
+        );
         Ok(root)
     }
 }

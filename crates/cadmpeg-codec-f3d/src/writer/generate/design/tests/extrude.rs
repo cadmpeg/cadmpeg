@@ -4,6 +4,7 @@
 //! "Side-face walk"), decoded back and read from the archive's Design
 //! segment.
 
+use cadmpeg_test_support::design::{self, resolved_length};
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::construction::Construction;
@@ -25,9 +26,7 @@ use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::regions::Arrangement;
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, Ordered, PickTarget, Picked, Picks, PrincipalEntity, Selection,
-};
+use cadmpeg_ir::design::selection::{Ordered, PickTarget, Picks, PrincipalEntity, Selection};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -43,8 +42,8 @@ use super::sketch::{
     sketch_id, unread, Source,
 };
 use super::{
-    loss, neutral, number, parameter, parameter_id, scoped_cube, write, write_bytes, EXTRUDE,
-    SKETCH,
+    loss, neutral, number, parameter, parameter_id, residual_note, scoped_cube, utf16_at, write,
+    write_bytes, EXTRUDE, SKETCH,
 };
 
 mod arcs;
@@ -56,6 +55,7 @@ mod holes;
 mod owned;
 mod regions;
 mod reversed;
+mod stored_sketch_shape;
 
 const TOLERANCE: f64 = 1e-9;
 /// The distance within which the arrangement lets two curves touch, in cm.
@@ -240,6 +240,7 @@ fn decoded_extrude(decoded: &CadIr) -> &cadmpeg_ir::design::feature::Feature {
 }
 
 /// Resolve the end of the decoded one-sided span through its design parameter.
+#[track_caller]
 fn decoded_depth(decoded: &CadIr) -> f64 {
     let FeatureOperation::Extrude(extrude) = &decoded_extrude(decoded).definition.operation else {
         panic!("unexpected branch")
@@ -251,25 +252,7 @@ fn decoded_depth(decoded: &CadIr) -> f64 {
     let Limit::Amount(amount) = &**end else {
         panic!("blind end: {end:?}")
     };
-    match amount {
-        Dimension::Literal(value) => value.get(),
-        Dimension::Parameter(id) | Dimension::Negated(id) => {
-            let parameter = decoded
-                .design
-                .parameters
-                .iter()
-                .find(|p| &p.id == id)
-                .expect("span parameter");
-            let Some(ParameterValue::Number(value)) = &parameter.value else {
-                panic!("numeric span parameter: {parameter:?}")
-            };
-            if matches!(amount, Dimension::Negated(_)) {
-                -value.get()
-            } else {
-                value.get()
-            }
-        }
-    }
+    resolved_length(decoded, amount)
 }
 
 #[test]
@@ -591,17 +574,6 @@ fn the_distance_is_an_owned_parameter_of_the_extrude() {
         && parameter.owner.is_none()));
 }
 
-/// The LP-UTF16 string at `at` and the offset after it.
-fn utf16_at(bytes: &[u8], at: usize) -> (String, usize) {
-    let units = usize::try_from(u32_at(bytes, at)).expect("length");
-    let end = at + 4 + 2 * units;
-    let units = bytes[at + 4..end]
-        .chunks(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect::<Vec<_>>();
-    (String::from_utf16(&units).expect("UTF-16"), end)
-}
-
 /// The kind and comment of each parameter record of the archive `bytes`,
 /// asserting that each is framed by the version of the type the
 /// `MetaStream` registers for it (f3d.md §3.1): the eleven-byte header,
@@ -687,13 +659,7 @@ fn the_parameter_records_of_an_extrude_design_store_one_discriminator() {
         .as_ref()
         .is_some_and(|name| name.as_str() == "Width")
         && parameter.owner.is_none()));
-    let notes = loss(&report, "export/record.residual-unavailable")
-        .into_iter()
-        .filter(|message| message.contains("user parameter"))
-        .collect::<Vec<_>>();
-    let [note] = notes.as_slice() else {
-        panic!("one user-parameter note: {:#?}", report.losses);
-    };
+    let note = residual_note(&report, "user parameter", "one user-parameter note");
     assert!(
         note.contains("family discriminator 6") && note.contains("DR-911"),
         "{note}"
@@ -1050,22 +1016,7 @@ pub(super) const NESTED_MEET: &str =
 
 /// A profile that picks the whole of `sketch`.
 fn whole(sketch: &SketchId) -> Selection<Ordered> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(vec![Picked {
-                target: PickTarget::Sketch(sketch.clone()),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
-            .expect("one pick"),
-        ),
-        native: None,
-    }
+    design::picked(PickTarget::Sketch(sketch.clone()))
 }
 
 /// The loops of the whole of `sketch`, whose curves are also its source's.

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino appearance, grouping, and lighting presentation records.
 
+use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
@@ -18,16 +20,15 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, direct_checksum_ranges, verify_checksum_ranges, ArchiveVersion,
-    BoundedReader, ChecksumStatus, FramingError,
+    checked_count_bytes, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader,
+    FramingError,
 };
 use crate::container::{give_up_table_record, NativeInstall, OpaqueRecord, Record, Scan};
-use crate::instances::hex;
 use crate::loss::RhinoLossCode;
 use crate::objects::{
     apply_attribute_userdata, parse_attribute_userdata, parse_attributes, parse_class_wrapper,
     parse_class_wrapper_with_userdata, parse_user_string_list, AttributeUserdataDescriptor,
-    ClassUserdata, ObjectAttributes, UserdataDescriptor, USER_STRING_LIST,
+    ClassDescriptor, ClassUserdata, ObjectAttributes, UserdataDescriptor, USER_STRING_LIST,
 };
 use crate::settings::{self, MillimeterScale, StandardUnit, UnitBinding};
 use crate::wire::{read_finite, scaled_coordinate, uuid, Uuid};
@@ -1727,18 +1728,27 @@ fn classify_rdk_material_payload(
     ))
 }
 
+/// The class userdata that holds an RDK material instance.
+fn rdk_material_records(
+    userdata: &[UserdataDescriptor],
+) -> impl DoubleEndedIterator<Item = &ClassUserdata> {
+    userdata
+        .iter()
+        .filter_map(UserdataDescriptor::known)
+        .filter(|value| {
+            value.class_uuid == RDK_CLASS
+                && value.item_uuid == RDK_USERDATA
+                && (value.application_uuid.is_none()
+                    || value.application_uuid == Some(RDK_APPLICATION))
+        })
+}
+
 fn legacy_rdk_material_instance_id(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     userdata: &[UserdataDescriptor],
 ) -> Result<Option<Uuid>, CodecError> {
-    for value in userdata.iter().filter_map(UserdataDescriptor::known).rev() {
-        if value.class_uuid != RDK_CLASS
-            || value.item_uuid != RDK_USERDATA
-            || (value.application_uuid.is_some() && value.application_uuid != Some(RDK_APPLICATION))
-        {
-            continue;
-        }
+    for value in rdk_material_records(userdata).rev() {
         match parse_legacy_rdk_material_instance_id(ctx, data, value.payload_range.clone()) {
             Ok(Some(instance)) => return Ok(Some(instance)),
             Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
@@ -1753,13 +1763,7 @@ fn rdk_material_userdata_requires_opaque(
     data: &[u8],
     userdata: &[UserdataDescriptor],
 ) -> Result<bool, CodecError> {
-    for value in userdata.iter().filter_map(UserdataDescriptor::known) {
-        if value.class_uuid != RDK_CLASS
-            || value.item_uuid != RDK_USERDATA
-            || (value.application_uuid.is_some() && value.application_uuid != Some(RDK_APPLICATION))
-        {
-            continue;
-        }
+    for value in rdk_material_records(userdata) {
         match classify_rdk_material_payload(ctx, data, value.payload_range.clone()) {
             Ok(RdkMaterialPayload::Compatibility(_)) => {}
             Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
@@ -1810,13 +1814,7 @@ fn class_data(
     expected: Uuid,
 ) -> Result<Range<usize>, FramingError> {
     let class = parse_class_wrapper(data, record.body(), archive, &mut Diagnostics::new())?;
-    if class.class_uuid != expected {
-        return Err(FramingError::structural(
-            record.range.start,
-            "table record has the wrong class",
-        ));
-    }
-    Ok(class.class_data_range)
+    expect_class(class, record, expected)
 }
 
 fn class_data_prefix(
@@ -1832,6 +1830,15 @@ fn class_data_prefix(
         archive,
         &mut Diagnostics::new(),
     )?;
+    expect_class(class, record, expected)
+}
+
+/// The class data range of `class`, which must be of the `expected` class.
+fn expect_class(
+    class: ClassDescriptor,
+    record: &Record,
+    expected: Uuid,
+) -> Result<Range<usize>, FramingError> {
     if class.class_uuid != expected {
         return Err(FramingError::structural(
             record.range.start,
@@ -1961,14 +1968,8 @@ fn parse_light_record_attributes(
         let child = attributes
             .as_ref()
             .and_then(|value| value.rendering_range.clone());
-        let direct = direct_checksum_ranges(&item.body(), child.as_slice())?;
-        if let ChecksumStatus::Mismatch { expected, actual } =
-            verify_checksum_ranges(data, item, &direct)?
-        {
-            warnings.push_coded(RhinoLossCode::IntegrityFailure, format_args!(
-                "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
-                item.header_start, item.typecode
-            ));
+        if let Some(note) = direct_checksum_note(data, item, child.as_slice())? {
+            warnings.push_coded(RhinoLossCode::IntegrityFailure, note);
         }
     }
     let Some(attributes) = attributes.as_mut() else {
@@ -2027,13 +2028,7 @@ fn class_data_with_userdata(
 ) -> Result<(Range<usize>, Vec<UserdataDescriptor>), FramingError> {
     let (class, userdata) =
         parse_class_wrapper_with_userdata(data, record.body(), archive, &mut Diagnostics::new())?;
-    if class.class_uuid != expected {
-        return Err(FramingError::structural(
-            record.range.start,
-            "table record has the wrong class",
-        ));
-    }
-    Ok((class.class_data_range, userdata))
+    Ok((expect_class(class, record, expected)?, userdata))
 }
 
 /// The value of `value`, or `None` with the cause and the text of its
@@ -2149,8 +2144,8 @@ fn parse_texture(
             referenced_byte_count: value.content_hash.byte_count,
             hash_time: value.content_hash.hash_time,
             content_time: value.content_hash.content_time,
-            name_sha1: hex(&value.content_hash.name_sha1),
-            content_sha1: hex(&value.content_hash.content_sha1),
+            name_sha1: lower_hex(&value.content_hash.name_sha1),
+            content_sha1: lower_hex(&value.content_hash.content_sha1),
             path_status: value.path_status,
             embedded_file_uuid: value.embedded_file_id.map(|id| format!("{id}")),
         })
@@ -2649,35 +2644,41 @@ fn parse_group(
     })
 }
 
-/// Makes source identities unique when the archive repeats a group UUID or
-/// archive index. The serialized identity remains in `source_uuid` and
-/// `archive_index`; the suffix identifies the particular source record.
-fn disambiguate_group_ids(groups: &mut [GroupRecord]) -> usize {
-    let mut counts = HashMap::<&str, usize>::new();
-
-    for group in groups.iter() {
-        if let Some(count) = counts.get_mut(group.id.as_str()) {
-            *count += 1;
-        } else {
-            counts.insert(group.id.as_str(), 1);
-        }
+/// Makes the record identities of one table unique where the archive repeats a
+/// UUID or archive index. Every record that shares its identity gets the
+/// offset and position of its own record as a suffix, because no one of them
+/// owns the shared key; its `source_uuid` and `archive_index` keep that key.
+/// `rows` holds the identity and source offset of each record in table order.
+fn separate_repeated_ids(
+    losses: &mut Vec<LossNote>,
+    kind: &str,
+    mut rows: Vec<(&mut String, u64)>,
+) {
+    let ids = unique_index(rows.iter().map(|(id, _)| (id.as_str(), ())));
+    let repeated = rows
+        .iter()
+        .map(|(id, _)| ids.get(id.as_str()) == Some(&None))
+        .collect::<Vec<_>>();
+    drop(ids);
+    let mut separated = 0_usize;
+    for (order, ((id, source_offset), _)) in rows
+        .iter_mut()
+        .zip(repeated)
+        .enumerate()
+        .filter(|(_, (_, repeated))| *repeated)
+    {
+        **id = format!("{id}-source-offset-{source_offset:016x}-record-{order:06}");
+        separated += 1;
     }
-    let mut duplicate_indices = Vec::new();
-    for (order, group) in groups.iter().enumerate() {
-        if counts.get(group.id.as_str()).copied() != Some(1) {
-            duplicate_indices.push(order);
-        }
-    }
-    drop(counts);
-    let changed = duplicate_indices.len();
-    for order in duplicate_indices {
-        let group = &mut groups[order];
-        group.id = format!(
-            "{}-source-offset-{:016x}-record-{order:06}",
-            group.id, group.source_offset
+    if separated != 0 {
+        push_presentation_loss(
+            losses,
+            RhinoLossCode::DuplicateRecordResolved,
+            format_args!(
+                "{separated} {kind} source identities were disambiguated by source offset"
+            ),
         );
     }
-    changed
 }
 
 fn parse_light(
@@ -2773,25 +2774,6 @@ fn parse_light(
         attributes: None,
         links,
     })
-}
-
-fn push_light(
-    lights: &mut Vec<LightRecord>,
-    indexes: &mut HashMap<Uuid, usize>,
-    mut light: LightRecord,
-) -> Result<(), CodecError> {
-    let source_id = parse_uuid_text(&light.source_uuid)
-        .ok_or_else(|| CodecError::malformed("light source UUID is invalid"))?;
-    if !source_id.is_nil() {
-        if let std::collections::hash_map::Entry::Vacant(e) = indexes.entry(source_id) {
-            e.insert(lights.len());
-        } else {
-            light.id = format!("{}-offset-{}", light.id, light.source_offset);
-        }
-    }
-
-    lights.push(light);
-    Ok(())
 }
 
 fn segments(reader: &mut BoundedReader<'_>) -> Result<Vec<SourceLinetypeSegment>, FramingError> {
@@ -3205,7 +3187,7 @@ fn named_child(
     Ok(cadmpeg_core::json!({
         "offset": offset,
         "byte_len": chunk.next_offset() - offset,
-        "sha256": hex(&cadmpeg_ir::hash::sha256(&data[offset..chunk.next_offset()])),
+        "sha256": lower_hex(&cadmpeg_ir::hash::sha256(&data[offset..chunk.next_offset()])),
     }))
 }
 
@@ -3858,7 +3840,7 @@ fn parse_embedded_image(
         uncompressed_byte_len,
         buffer_offset: cadmpeg_core::decode::u64_from_index(buffer_offset),
         buffer_byte_len: cadmpeg_core::decode::u64_from_index(buffer_end - buffer_offset),
-        buffer_sha256: hex(&cadmpeg_ir::hash::sha256(&data[buffer_offset..buffer_end])),
+        buffer_sha256: lower_hex(&cadmpeg_ir::hash::sha256(&data[buffer_offset..buffer_end])),
     })
 }
 
@@ -4006,7 +3988,7 @@ fn parse_windows_bitmap(
         important_colors,
         pixel_buffer_offset: cadmpeg_core::decode::u64_from_index(pixel_buffer_offset),
         pixel_buffer_byte_len: cadmpeg_core::decode::u64_from_index(buffer.len()),
-        pixel_buffer_sha256: hex(&cadmpeg_ir::hash::sha256(buffer)),
+        pixel_buffer_sha256: lower_hex(&cadmpeg_ir::hash::sha256(buffer)),
     })
 }
 
@@ -4573,8 +4555,6 @@ pub(crate) fn install(
     let mut groups = Vec::new();
     let mut materials = Vec::new();
     let mut lights = Vec::new();
-    let mut light_indexes = HashMap::new();
-
     let mut linetypes = Vec::new();
     let mut hatch_patterns = Vec::new();
     let mut dimension_styles = Vec::new();
@@ -4755,7 +4735,7 @@ pub(crate) fn install(
                                 push_opaque_record(&mut opaque_records, table.typecode, record);
                             }
                         }
-                        push_light(&mut lights, &mut light_indexes, light)?;
+                        lights.push(light);
                         parsed = true;
                     }
                 }
@@ -5078,7 +5058,7 @@ pub(crate) fn install(
                     object.range.start,
                     Some(source_order),
                 ) {
-                    Ok(light) => push_light(&mut lights, &mut light_indexes, light)?,
+                    Ok(light) => lights.push(light),
                     Err(FramingError::Resource(limit)) => {
                         return Err(CodecError::ResourceLimit(limit));
                     }
@@ -5231,12 +5211,29 @@ pub(crate) fn install(
             );
         }
     }
-    let disambiguated_group_count = disambiguate_group_ids(&mut groups);
-    if disambiguated_group_count != 0 {
-        push_presentation_loss( &mut losses, RhinoLossCode::DuplicateRecordResolved, format_args!(
-            "{disambiguated_group_count} group source identities were disambiguated by source offset"
-        ));
+    macro_rules! separate_repeated_ids {
+        ($($kind:literal: $records:ident),* $(,)?) => {$(
+            separate_repeated_ids(
+                &mut losses,
+                $kind,
+                $records
+                    .iter_mut()
+                    .map(|record| (&mut record.id, record.source_offset))
+                    .collect(),
+            );
+        )*};
     }
+    separate_repeated_ids!(
+        "group": groups,
+        "material": materials,
+        "light": lights,
+        "linetype": linetypes,
+        "hatch pattern": hatch_patterns,
+        "dimension style": dimension_styles,
+        "embedded image": images,
+        "texture mapping": texture_mappings,
+        "text style": text_styles,
+    );
     for group in &mut groups {
         group.links = if group_index_counts.get(&group.archive_index) == Some(&1) {
             group_members

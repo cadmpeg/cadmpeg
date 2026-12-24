@@ -2,7 +2,7 @@
 //! Session-backed entry points for offset-surface tests.
 
 use super::{
-    certified_offset_cache_fit_with_budget,
+    certified_offset_cache_fit_with_budget, offset_parameterization,
     offset_surface_parameters_with_tolerance_with_index_and_budget, OffsetSamples,
 };
 use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK};
@@ -21,6 +21,11 @@ pub fn certified_offset_cache_fit(
     distance: f64,
     tolerance: NonNegativeLength,
 ) -> Result<Option<f64>, ResourceLimit> {
+    if offset_parameterization(support)
+        .is_none_or(|shared| offset_parameterization(candidate) != Some(shared))
+    {
+        return Ok(None);
+    }
     let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
     let (Ok(support_id), Ok(candidate_id)) = (
         SurfaceId::mint("test:model:entity#synthetic:offset-support"),

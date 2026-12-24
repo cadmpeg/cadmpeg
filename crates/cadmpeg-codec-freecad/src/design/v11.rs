@@ -7,10 +7,11 @@
 //! `MultiTransform` lists, which are its layout (§6.5). Each design object
 //! outside every Body is one feature, a member of the scope's root unordered
 //! `Group` (§5.2), whose own result is its current state (§5.3), and each
-//! `App::Link` is a `Place` feature in that `Group` (§6.7). Each
-//! `Spreadsheet::Sheet` is a `Spreadsheet` feature whose cells are its
-//! parameters (§5.12). A document with
-//! no design object, no link, and no parameter has no scope (§5.1).
+//! `App::Link` and each `Draft` array is a `Place` or `PlaceSet` feature in
+//! that `Group`, or a `ComponentPattern` where the numbers of the array give
+//! its copies (§6.7). Each `Spreadsheet::Sheet` is a `Spreadsheet` feature
+//! whose cells are its parameters (§5.12). A document with no design object,
+//! no link, and no parameter has no scope (§5.1).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -51,6 +52,10 @@ use crate::native::joint::JointRecord;
 use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord};
 use crate::product::{ProductNodes, UnresolvedLink};
 
+mod bindings;
+mod build_order;
+mod component_mirror;
+mod component_pattern;
 mod joints;
 mod native_values;
 pub(crate) mod omissions;
@@ -59,6 +64,7 @@ mod ownership;
 pub(crate) mod parameters;
 pub(crate) mod sketches;
 pub(crate) mod states;
+mod text_outlines;
 
 /// The link records of a document, its joint records, and the decoded
 /// topology the joints' element names select.
@@ -76,11 +82,25 @@ pub(crate) struct Document<'a> {
     pub(crate) features: &'a [ReadFeature],
 }
 
+/// What the projection found that decides which losses the caller charges.
+pub(crate) struct Projection {
+    /// The features that the design states and that were read as native ones:
+    /// the texts whose outline is a sketch.
+    pub(crate) texts: BTreeSet<FeatureId>,
+    /// The loss of each object with a binding that no design parameter holds, by
+    /// the object. The caller charges it where the process records do not read
+    /// the object's bindings either.
+    pub(crate) unheld: Vec<(String, LossNote)>,
+}
+
 /// Project the decoded design of `ir` into its v11 design layer, a scope of
 /// the root definition `definition`. A record the projection cannot state in
 /// full is stated as far as it is read, with a loss in `losses` (§3.3). The
 /// scope's `unproduced` bodies are stated once the root owns its bodies
 /// ([`state_unproduced`]).
+///
+/// Returns what the caller needs to charge the losses of native objects and
+/// of bindings.
 ///
 /// # Errors
 ///
@@ -93,7 +113,7 @@ pub(crate) fn project(
     assembly: &Assembly<'_>,
     stored_sketches: &sketches::StoredSketches,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Projection, CodecError> {
     let objects = &document.graph.objects;
     let properties = &document.graph.properties;
     let source = Source::of(objects, properties);
@@ -133,6 +153,7 @@ pub(crate) fn project(
     );
     grouped.extend(joints.loose);
     features.extend(joints.features);
+    let mirrors = component_mirror::project(ir, &definition, assembly.nodes);
     let mut containers = Vec::new();
     let mut body_containers = BTreeMap::new();
     let mut body_objects = HashMap::new();
@@ -209,8 +230,15 @@ pub(crate) fn project(
     }
     containers.sort_by(|a, b| a.id().cmp(b.id()));
     features.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut minted = joints.parameters;
+    minted.extend(component_pattern::parameters(
+        &assembly.nodes.patterns,
+        objects,
+        &source,
+        losses,
+    )?);
     let parameters = parameters::project(
-        [&document.read.parameters, &joints.parameters],
+        [&document.read.parameters, &minted],
         &definition,
         &body_containers,
         &features,
@@ -218,6 +246,14 @@ pub(crate) fn project(
         properties,
         losses,
     );
+    component_pattern::project(
+        ir,
+        &assembly.nodes.patterns,
+        &mut features,
+        &operations::index(&parameters),
+        losses,
+    );
+    let unheld = bindings::unheld([&document.read.parameters, &minted], objects, properties);
     let design_scope = |current| DesignScope {
         definition,
         roots,
@@ -230,13 +266,19 @@ pub(crate) fn project(
     };
     if !ctx.wants(Product::ModelingHistory) {
         if features.is_empty() && parameters.is_empty() {
-            return Ok(());
+            return Ok(Projection {
+                texts: BTreeSet::new(),
+                unheld,
+            });
         }
         ir.design.containers = containers;
         ir.design.features = features;
         ir.design.parameters = parameters;
         ir.design.scopes.push(design_scope(current));
-        return Ok(());
+        return Ok(Projection {
+            texts: BTreeSet::new(),
+            unheld,
+        });
     }
     let bodies = objects
         .iter()
@@ -281,7 +323,10 @@ pub(crate) fn project(
         );
     }
     if features.is_empty() && parameters.is_empty() {
-        return Ok(());
+        return Ok(Projection {
+            texts: BTreeSet::new(),
+            unheld,
+        });
     }
     let scope = sketches::Scope {
         ctx,
@@ -300,7 +345,8 @@ pub(crate) fn project(
         grouped: &grouped,
         containers: &containers,
     };
-    let sketches = sketches::project(&scope, &mut features, losses)?;
+    let mut texts = text_outlines::read(ctx, ir, &source, &history, losses)?;
+    let mut sketches = sketches::project(&scope, &mut texts, &mut features, losses)?;
     let stated_features = features
         .iter()
         .map(|feature| feature.id.clone())
@@ -348,11 +394,18 @@ pub(crate) fn project(
         bodies: &body_containers,
         scope: &scope,
         targets: &sketches.targets,
+        texts: &texts,
+        geometry: &ir.geometry,
     };
     for feature in &mut features {
         let Some(read) = history.features.get(&feature.id) else {
             continue;
         };
+        if let Some(operation) = mirrors.get(read.object.as_str()) {
+            feature.definition.operation = operation.clone();
+            feature.placement = None;
+            continue;
+        }
         if let Some((operation, unstated)) = operations::project(
             read,
             history.contained.contains(&feature.id),
@@ -367,6 +420,7 @@ pub(crate) fn project(
     }
     native_values::project(
         &mut features,
+        &mut sketches.sketches,
         &history.features,
         &parameters,
         &document.read.parameters,
@@ -401,7 +455,10 @@ pub(crate) fn project(
         });
     }
     ir.design.scopes.push(design_scope(current));
-    Ok(())
+    Ok(Projection {
+        texts: texts.outlines.into_keys().collect(),
+        unheld,
+    })
 }
 
 /// List as unproduced each body that a definition the scope spans owns and
@@ -417,33 +474,7 @@ pub(crate) fn state_unproduced(ir: &mut CadIr) {
         &ir.model.occurrences,
         &scope.definition,
     );
-    let current = scope
-        .current
-        .iter()
-        .flat_map(|state| &state.bodies)
-        .collect::<BTreeSet<_>>();
-    let bodies = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| &body.id)
-        .collect::<BTreeSet<_>>();
-    let unproduced = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| spanned.contains(&definition.id))
-        .flat_map(|definition| {
-            definition.bodies.iter().chain(
-                definition
-                    .instance_bodies
-                    .iter()
-                    .flat_map(|instance| &instance.bodies),
-            )
-        })
-        .filter(|body| bodies.contains(body) && !current.contains(body))
-        .cloned()
-        .collect::<BTreeSet<_>>();
+    let unproduced = ir.unproduced_bodies(scope, |definition| spanned.contains(definition));
     ir.design.scopes[0].unproduced = unproduced;
 }
 
@@ -498,9 +529,10 @@ fn spanned_definitions<'a>(
     spanned
 }
 
-/// The `Place` or `PlaceSet` feature of each `App::Link` of `nodes` (§6.7):
-/// the feature places the occurrences of the link that a definition of the
-/// scope of `definition` owns.
+/// The `Place` or `PlaceSet` feature of each `App::Link` and each array of
+/// `nodes` (§6.7): the feature places the occurrences of the link, or the
+/// copies of the array, that a definition of the scope of `definition` owns. A
+/// mirrored product has its own feature.
 fn places(
     ir: &CadIr,
     definition: &ProductDefinitionId,
@@ -538,11 +570,14 @@ fn places(
         .filter_map(|definition| Some((&definition.id, definition.native_ref.as_ref()?.as_str())))
         .collect::<HashMap<_, _>>();
     let mut features = Vec::new();
-    for link in nodes
-        .records
-        .iter()
-        .filter(|link| matches!(link.node, ProductNode::Occurrence(_)))
-    {
+    for link in nodes.records.iter().filter(|link| match link.node {
+        ProductNode::Occurrence(_) => true,
+        ProductNode::Array(_) => !nodes
+            .mirrors
+            .iter()
+            .any(|mirror| mirror.object == link.object),
+        ProductNode::Group(_) | ProductNode::Part(_) | ProductNode::LinkGroup { .. } => false,
+    }) {
         let container = crate::native::model_id("occurrence", &link.object, "container");
         // The occurrences of the link in its other containers repeat these.
         let placed = by_object
@@ -843,7 +878,7 @@ pub(super) struct History<'a> {
     contained: BTreeSet<FeatureId>,
 }
 
-/// A `PartDesign::Body`: its members in `Group` order and its `Tip`.
+/// A `PartDesign::Body`: its members in the order it builds them and its `Tip`.
 pub(super) struct BodyHistory<'a> {
     pub(super) read: &'a ReadFeature,
     pub(super) members: Vec<FeatureId>,
@@ -852,6 +887,7 @@ pub(super) struct BodyHistory<'a> {
 
 impl<'a> History<'a> {
     pub(super) fn of(read: &'a [ReadFeature], source: &Source<'_>) -> Self {
+        let build_order = build_order::BuildOrder::of(read);
         let mut ordered = read.iter().collect::<Vec<_>>();
         ordered.sort_by_key(|feature| (feature.ordinal, &feature.id));
         let mut features = BTreeMap::new();
@@ -875,7 +911,7 @@ impl<'a> History<'a> {
             let tip = tree.tip.clone().filter(|tip| members.contains(tip));
             bodies.push(BodyHistory {
                 read: feature,
-                members,
+                members: build_order.members(&feature.id, &members, tip.as_ref()),
                 tip,
             });
         }
@@ -962,13 +998,10 @@ fn feature(
 }
 
 fn native(kind: &str) -> FeatureOperation {
-    FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), kind)
+    FeatureOperation::native(
+        CodecName::new(&cadmpeg_ir::codec_id!("fcstd"), kind)
             .unwrap_or_else(|| cadmpeg_ir::codec_name!("fcstd:feature")),
-        marker: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    }
+    )
 }
 
 /// The feature's operation before its operands are stated: its family where
@@ -984,7 +1017,11 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
                 source_settings: BTreeMap::new(),
             };
         }
-        ReadOperation::Native(_) | ReadOperation::Spreadsheet | ReadOperation::Body(_) => {
+        ReadOperation::Native(_)
+        | ReadOperation::Spreadsheet
+        | ReadOperation::Body(_)
+        | ReadOperation::BaseWall(_)
+        | ReadOperation::Fold(_) => {
             return native(&read.kind);
         }
         ReadOperation::FeatureBase(_) | ReadOperation::Refine(_) | ReadOperation::Reverse(_) => {
@@ -1012,6 +1049,8 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
         | ReadOperation::Helix(_)
         | ReadOperation::Section(_)
         | ReadOperation::Projection(_) => OperationFamily::Curve,
+        ReadOperation::BendWall(wall) if wall.wall.is_err() => return native(&read.kind),
+        ReadOperation::BendWall(_) => OperationFamily::SheetMetal,
     };
     FeatureOperation::unresolved(family)
 }

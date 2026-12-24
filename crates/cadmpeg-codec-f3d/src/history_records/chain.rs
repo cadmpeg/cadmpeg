@@ -12,7 +12,8 @@ use super::{
     AsmTransitionError,
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use cadmpeg_asm::history::StateChain;
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 mod membership;
@@ -22,7 +23,7 @@ use membership::Memberships;
 /// are searched in place; any other family is hashed.
 pub(crate) enum FamilySlots<'a> {
     Sorted(&'a [i64]),
-    Hashed(HashSet<i64>),
+    Hashed(HashSet<i64, cadmpeg_ir::index::FastBuildHasher>),
 }
 
 impl<'a> FamilySlots<'a> {
@@ -568,6 +569,7 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
         Some(result)
     }
 
+    #[cfg(test)]
     fn apply(&self, family: &mut Vec<R>) -> Result<(), AsmTransitionError> {
         self.apply_inner(family, false)
     }
@@ -608,7 +610,7 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
     }
 }
 
-fn gallop_partition_point<T>(slice: &[T], mut pred: impl FnMut(&T) -> bool) -> usize {
+pub(crate) fn gallop_partition_point<T>(slice: &[T], mut pred: impl FnMut(&T) -> bool) -> usize {
     if slice.is_empty() || !pred(&slice[0]) {
         return 0;
     }
@@ -794,32 +796,249 @@ fn apply_slot_repeats_inner(
     if rows.is_empty() && !family.windows(2).any(|pair| pair[0] == pair[1]) {
         return apply_membership_inner(membership, family, updated_records, trusted_sorted);
     }
-    let mut repeats = slot_repeats(family).ok_or(AsmTransitionError::UnsortedFamily)?;
-    let mut slots = distinct_slots(family);
-    apply_membership_inner(membership, &mut slots, updated_records, true)?;
-    rows.apply_inner(&mut repeats, true)?;
-    if repeats
-        .iter()
-        .any(|repeat| repeat.count < 2 || slots.binary_search(&repeat.slot).is_err())
-    {
-        return Err(AsmTransitionError::MembershipCoverage);
+    if !trusted_sorted && family.windows(2).any(|pair| pair[0] > pair[1]) {
+        return Err(AsmTransitionError::UnsortedFamily);
     }
-    let mut repeats = repeats.iter().peekable();
-    family.clear();
-    for slot in slots {
-        let count = if repeats.peek().is_some_and(|repeat| repeat.slot == slot) {
-            repeats.next().map_or(1, |repeat| repeat.count)
+    check_delta_order(membership)?;
+    let updates_match = if updated_records.is_empty() {
+        membership.updated.is_empty()
+    } else if updated_records.len() < family.len() / 4
+        && strictly_sorted(updated_records.iter().copied())
+    {
+        let mut deleted = membership.deleted.iter().peekable();
+        let mut cursor = 0usize;
+        let expected_updates = updated_records.iter().copied().filter(|slot| {
+            while deleted.peek().is_some_and(|&&key| key < *slot) {
+                deleted.next();
+            }
+            if deleted.peek().is_some_and(|&&key| key == *slot) {
+                return false;
+            }
+            cursor += gallop_partition_point(&family[cursor..], |&key| key < *slot);
+            family.get(cursor) == Some(slot)
+        });
+        expected_updates.eq(membership.updated.iter().copied())
+    } else {
+        let mut revisions = updated_records.iter().peekable();
+        let mut deleted = membership.deleted.iter().peekable();
+        let mut previous = None;
+        let expected_updates = family.iter().copied().filter(|&slot| {
+            if previous == Some(slot) {
+                return false;
+            }
+            previous = Some(slot);
+            while revisions.peek().is_some_and(|&&key| key < slot) {
+                revisions.next();
+            }
+            while deleted.peek().is_some_and(|&&key| key < slot) {
+                deleted.next();
+            }
+            revisions.peek().is_some_and(|&&key| key == slot)
+                && deleted.peek().is_none_or(|&&key| key != slot)
+        });
+        expected_updates.eq(membership.updated.iter().copied())
+    };
+    if !updates_match {
+        return Err(AsmTransitionError::InvalidUpdate);
+    }
+    if !membership.inserted.is_empty() || !membership.deleted.is_empty() {
+        if intersects(&membership.inserted, &membership.deleted) {
+            return Err(AsmTransitionError::InsertedPresent);
+        }
+        let mut ins_cursor = 0usize;
+        let mut first_inserted_present = None;
+        for &slot in &membership.inserted {
+            ins_cursor += gallop_partition_point(&family[ins_cursor..], |&key| key < slot);
+            if family.get(ins_cursor) == Some(&slot) {
+                first_inserted_present = Some(slot);
+                break;
+            }
+        }
+        let mut del_cursor = 0usize;
+        let mut first_deleted_absent = None;
+        for &slot in &membership.deleted {
+            del_cursor += gallop_partition_point(&family[del_cursor..], |&key| key < slot);
+            if family.get(del_cursor) != Some(&slot) {
+                first_deleted_absent = Some(slot);
+                break;
+            }
+        }
+        let follows = |keys: &[i64], low: i64, high: i64| {
+            keys.get(keys.partition_point(|&key| key <= low))
+                .is_some_and(|&key| key < high)
+        };
+        match (first_inserted_present, first_deleted_absent) {
+            (Some(inserted), Some(absent))
+                if absent < inserted
+                    && (follows(family, absent, inserted)
+                        || follows(&membership.inserted, absent, inserted)) =>
+            {
+                return Err(AsmTransitionError::DeletedAbsent);
+            }
+            (Some(_), _) => return Err(AsmTransitionError::InsertedPresent),
+            (None, Some(_)) => return Err(AsmTransitionError::DeletedAbsent),
+            (None, None) => {}
+        }
+    }
+    if !rows.is_empty()
+        && (!ordered_keys(&rows.set) || !strictly_sorted(rows.removed.iter().copied()))
+    {
+        return Err(AsmTransitionError::UnsortedFamily);
+    }
+    let mut cursor = 0usize;
+    let mut ins = membership.inserted.iter().copied().peekable();
+    let mut del = membership.deleted.iter().copied().peekable();
+    let mut set = rows.set.iter().peekable();
+    let mut rem = rows.removed.iter().copied().peekable();
+    let mut resized: Vec<(std::ops::Range<usize>, i64, usize)> = Vec::new();
+    let mut deferred_coverage_err = false;
+    loop {
+        let mut next: Option<i64> = None;
+        for candidate in [
+            ins.peek().copied(),
+            del.peek().copied(),
+            set.peek().map(|row| row.slot),
+            rem.peek().copied(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            next = Some(match next {
+                Some(current) => current.min(candidate),
+                None => candidate,
+            });
+        }
+        let Some(target) = next else { break };
+        let is_ins = ins.next_if_eq(&target).is_some();
+        let is_del = del.next_if_eq(&target).is_some();
+        let set_count = set.next_if(|row| row.slot == target).map(|row| row.count);
+        let is_rem = rem.next_if_eq(&target).is_some();
+
+        let start = cursor + gallop_partition_point(&family[cursor..], |&key| key < target);
+        cursor = start;
+        while cursor < family.len() && family[cursor] == target {
+            cursor += 1;
+        }
+        let old_count = cursor - start;
+        if u32::try_from(old_count).is_err() {
+            return Err(AsmTransitionError::UnsortedFamily);
+        }
+        if is_rem && old_count < 2 {
+            return Err(AsmTransitionError::RemovedRowAbsent);
+        }
+        let present_after = if is_ins {
+            true
+        } else if is_del {
+            false
+        } else {
+            old_count > 0
+        };
+        let post_repeat = if let Some(count) = set_count {
+            Some(count)
+        } else if is_rem {
+            None
+        } else if old_count >= 2 {
+            u32::try_from(old_count).ok()
+        } else {
+            None
+        };
+        if let Some(count) = post_repeat {
+            if count < 2 || !present_after {
+                deferred_coverage_err = true;
+            }
+        }
+        let new_count = if !present_after {
+            0
+        } else if let Some(count) = post_repeat {
+            usize::try_from(count).map_err(|_| AsmTransitionError::MembershipCoverage)?
         } else {
             1
         };
-        let count = usize::try_from(count).map_err(|_| AsmTransitionError::MembershipCoverage)?;
+        if old_count != new_count {
+            resized.push((start..cursor, target, new_count));
+        }
+    }
+    if deferred_coverage_err {
+        return Err(AsmTransitionError::MembershipCoverage);
+    }
+    let Some(first) = resized.first().map(|(run, _, _)| run.start) else {
+        return Ok(());
+    };
+    let (total_old, total_new) = resized
+        .iter()
+        .try_fold((0usize, 0usize), |(old, new), (run, _, count)| {
+            Some((old.checked_add(run.len())?, new.checked_add(*count)?))
+        })
+        .ok_or(AsmTransitionError::MembershipCoverage)?;
+    if let Some(growth) = total_new.checked_sub(total_old).filter(|&g| g > 0) {
         family
-            .try_reserve(count)
+            .try_reserve_exact(growth)
             .map_err(|_| AsmTransitionError::MembershipCoverage)?;
+    }
+    if let [(run, slot, count)] = resized.as_slice() {
+        family.splice(run.clone(), (0..*count).map(|_| *slot));
+        return Ok(());
+    }
+    if resized.iter().all(|(run, _, count)| *count <= run.len()) {
+        let mut write = first;
+        let mut read = first;
+        for (run, slot, count) in resized {
+            let keep = run.start - read;
+            if write != read && keep > 0 {
+                family.copy_within(read..run.start, write);
+            }
+            write += keep;
+            if count > 0 {
+                family[write..write + count].fill(slot);
+                write += count;
+            }
+            read = run.end;
+        }
+        if write != read && read < family.len() {
+            let old_len = family.len();
+            let tail = old_len - read;
+            family.copy_within(read..old_len, write);
+            write += tail;
+        } else if write == read {
+            write = family.len();
+        }
+        family.truncate(write);
+        return Ok(());
+    }
+    if resized.iter().all(|(run, _, count)| *count >= run.len()) {
+        let old_len = family.len();
+        let growth = total_new - total_old;
+        let mut write = old_len + growth;
+        for _ in 0..growth {
+            family.push(0);
+        }
+        let mut read = old_len;
+        for (run, slot, count) in resized.into_iter().rev() {
+            let keep = read - run.end;
+            if keep > 0 {
+                write -= keep;
+                family.copy_within(run.end..read, write);
+            }
+            if count > 0 {
+                write -= count;
+                family[write..write + count].fill(slot);
+            }
+            read = run.start;
+        }
+        return Ok(());
+    }
+    let tail = family.split_off(first);
+    let mut position = 0usize;
+    for (run, slot, count) in resized {
+        let rel_start = run.start - first;
+        let rel_end = run.end - first;
+        family.extend_from_slice(&tail[position..rel_start]);
         for _ in 0..count {
             family.push(slot);
         }
+        position = rel_end;
     }
+    family.extend_from_slice(&tail[position..]);
     Ok(())
 }
 
@@ -1340,7 +1559,7 @@ impl AsmHistoricalTransition {
 
     fn apply_version_map(
         &self,
-        versions: &mut HashMap<i64, i64>,
+        versions: &mut FastMap<i64, i64>,
     ) -> Result<(), AsmTransitionError> {
         self.check_revision_coverage()?;
         for revision in &self.record_revisions {
@@ -1371,51 +1590,6 @@ impl AsmHistoricalTransition {
                 .map(|row| (row.entity_ref, row.record_ref)),
         );
         Ok(())
-    }
-
-    fn apply_versions(
-        &self,
-        versions: &mut Vec<AsmEntityVersion>,
-    ) -> Result<(), AsmTransitionError> {
-        self.check_revision_coverage()?;
-        let mut old = versions.iter().peekable();
-        let mut inserted = self.records.inserted.iter().peekable();
-        for revision in &self.record_revisions {
-            while old
-                .peek()
-                .is_some_and(|row| row.entity_ref < revision.entity_ref)
-            {
-                old.next();
-            }
-            let previous = old
-                .peek()
-                .filter(|row| row.entity_ref == revision.entity_ref);
-            if inserted
-                .peek()
-                .is_some_and(|&&key| key == revision.entity_ref)
-            {
-                if previous.is_some() {
-                    return Err(AsmTransitionError::InsertedPresent);
-                }
-                inserted.next();
-            } else if previous.is_none_or(|row| row.record_ref == revision.record_ref) {
-                return Err(AsmTransitionError::InvalidUpdate);
-            }
-        }
-        let delta = AsmHistoricalRowDelta {
-            set: self.record_revisions.clone(),
-            removed: self.records.deleted.clone(),
-        };
-        delta.apply(versions).map_err(|error| match error {
-            AsmTransitionError::RemovedRowAbsent => AsmTransitionError::DeletedAbsent,
-            error => error,
-        })
-    }
-}
-
-impl AsmHistoricalRow for AsmEntityVersion {
-    fn key(&self) -> i64 {
-        self.entity_ref
     }
 }
 
@@ -1586,8 +1760,8 @@ impl AsmHistoricalTopology {
             || !self.coedge_pcurves.is_empty()
             || !self.curve_axes.is_empty()
     }
-    /// Whether a family of this topology holds `slot`.
-    pub(crate) fn has_slot(&self, slot: i64) -> bool {
+    /// The slot families, each sorted.
+    pub(crate) fn families(&self) -> [&Vec<i64>; 12] {
         [
             &self.bodies,
             &self.regions,
@@ -1602,29 +1776,17 @@ impl AsmHistoricalTopology {
             &self.curves,
             &self.pcurves,
         ]
-        .into_iter()
-        .any(|family| family.binary_search(&slot).is_ok())
+    }
+
+    /// Whether a family of this topology holds `slot`.
+    pub(crate) fn has_slot(&self, slot: i64) -> bool {
+        self.families()
+            .into_iter()
+            .any(|family| family.binary_search(&slot).is_ok())
     }
 
     pub(crate) fn slots(&self) -> BTreeSet<i64> {
-        [
-            &self.bodies,
-            &self.regions,
-            &self.shells,
-            &self.faces,
-            &self.loops,
-            &self.coedges,
-            &self.edges,
-            &self.vertices,
-            &self.points,
-            &self.surfaces,
-            &self.curves,
-            &self.pcurves,
-        ]
-        .into_iter()
-        .flatten()
-        .copied()
-        .collect()
+        self.families().into_iter().flatten().copied().collect()
     }
 }
 
@@ -1937,6 +2099,13 @@ fn reserve_topology_prefix(
             }
         };
     }
+    macro_rules! finish_reserve_shared {
+        ($field:ident, $idx:expr) => {
+            if peak[$idx] > start[$idx] {
+                topology.$field.reserve_total(peak[$idx]);
+            }
+        };
+    }
     finish_reserve!(bodies, 0);
     finish_reserve!(regions, 1);
     finish_reserve!(shells, 2);
@@ -1949,74 +2118,34 @@ fn reserve_topology_prefix(
     finish_reserve!(surfaces, 9);
     finish_reserve!(curves, 10);
     finish_reserve!(pcurves, 11);
-    finish_reserve!(surface_radii, 12);
-    finish_reserve!(surface_cylinders, 13);
-    finish_reserve!(surface_planes, 14);
-    finish_reserve!(surface_axes, 15);
-    finish_reserve!(surface_cones, 16);
-    finish_reserve!(curve_axes, 17);
-    finish_reserve!(body_regions, 18);
-    finish_reserve!(region_shells, 19);
-    finish_reserve!(shell_faces, 20);
-    finish_reserve!(shell_wire_edges, 21);
-    finish_reserve!(shell_free_vertices, 22);
-    finish_reserve!(body_design_links, 23);
-    finish_reserve!(face_loops, 24);
-    finish_reserve!(loop_coedges, 25);
-    finish_reserve!(coedge_topology, 26);
-    finish_reserve!(edge_vertices, 27);
-    finish_reserve!(face_surfaces, 28);
-    finish_reserve!(face_senses, 29);
-    finish_reserve!(vertex_points, 30);
-    finish_reserve!(edge_curves, 31);
-    finish_reserve!(coedge_pcurves, 32);
-    finish_reserve!(point_positions, 33);
-    finish_reserve!(edge_samples, 34);
-    finish_reserve!(face_samples, 35);
-    finish_reserve!(persistent_subentity_tags, 36);
+    finish_reserve_shared!(surface_radii, 12);
+    finish_reserve_shared!(surface_cylinders, 13);
+    finish_reserve_shared!(surface_planes, 14);
+    finish_reserve_shared!(surface_axes, 15);
+    finish_reserve_shared!(surface_cones, 16);
+    finish_reserve_shared!(curve_axes, 17);
+    finish_reserve_shared!(body_regions, 18);
+    finish_reserve_shared!(region_shells, 19);
+    finish_reserve_shared!(shell_faces, 20);
+    finish_reserve_shared!(shell_wire_edges, 21);
+    finish_reserve_shared!(shell_free_vertices, 22);
+    finish_reserve_shared!(body_design_links, 23);
+    finish_reserve_shared!(face_loops, 24);
+    finish_reserve_shared!(loop_coedges, 25);
+    finish_reserve_shared!(coedge_topology, 26);
+    finish_reserve_shared!(edge_vertices, 27);
+    finish_reserve_shared!(face_surfaces, 28);
+    finish_reserve_shared!(face_senses, 29);
+    finish_reserve_shared!(vertex_points, 30);
+    finish_reserve_shared!(edge_curves, 31);
+    finish_reserve_shared!(coedge_pcurves, 32);
+    finish_reserve_shared!(point_positions, 33);
+    finish_reserve_shared!(edge_samples, 34);
+    finish_reserve_shared!(face_samples, 35);
+    finish_reserve_shared!(persistent_subentity_tags, 36);
 }
 
 impl AsmHistory {
-    fn chain_order(&self) -> Result<Vec<usize>, AsmTransitionError> {
-        let by_node: BTreeMap<_, _> = self
-            .states
-            .iter()
-            .enumerate()
-            .map(|(i, state)| (state.node_index, i))
-            .collect();
-        if by_node.len() != self.states.len() {
-            return Err(AsmTransitionError::Chain);
-        }
-        let mut heads = self
-            .states
-            .iter()
-            .enumerate()
-            .filter(|(_, state)| state.previous_ref.is_none());
-        let Some((head, _)) = heads.next() else {
-            return Err(AsmTransitionError::Chain);
-        };
-        if heads.next().is_some() {
-            return Err(AsmTransitionError::Chain);
-        }
-        let mut order = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut next = Some(head);
-        while let Some(index) = next {
-            if !seen.insert(index) {
-                return Err(AsmTransitionError::Chain);
-            }
-            order.push(index);
-            next = match self.states[index].next_ref {
-                Some(node) => Some(*by_node.get(&node).ok_or(AsmTransitionError::Chain)?),
-                None => None,
-            };
-        }
-        if order.len() != self.states.len() {
-            return Err(AsmTransitionError::Chain);
-        }
-        Ok(order)
-    }
-
     fn bound_chain(&self) -> Result<Option<Vec<usize>>, AsmTransitionError> {
         let count = self
             .states
@@ -2029,7 +2158,11 @@ impl AsmHistory {
         if count != self.states.len() {
             return Err(AsmTransitionError::MissingTransition);
         }
-        let order = self.chain_order()?;
+        let chain = StateChain::new(&self.states, AsmDeltaState::links);
+        if !chain.complete {
+            return Err(AsmTransitionError::Chain);
+        }
+        let order = chain.ordinals;
         for (position, &index) in order.iter().enumerate() {
             let expected = order
                 .get(position + 1)
@@ -2052,13 +2185,13 @@ impl AsmHistory {
         };
         let mut topology = AsmHistoricalTopology::default();
         reserve_topology_prefix(&self.states, &order, &mut topology);
-        let mut versions = Vec::new();
+        let mut versions = FastMap::default();
         for index in order.into_iter().rev() {
             let transition = self.states[index]
                 .transition
                 .as_ref()
                 .ok_or(AsmTransitionError::MissingTransition)?;
-            transition.apply_versions(&mut versions)?;
+            transition.apply_version_map(&mut versions)?;
             transition.apply_topology_sorted(&mut topology)?;
         }
         Ok(())
@@ -2067,7 +2200,7 @@ impl AsmHistory {
     fn walk_memberships(&self, order: &[usize]) -> (Vec<bool>, Vec<bool>) {
         let mut validity: Vec<_> = self.states.iter().map(|_| false).collect();
         let mut retained: Vec<_> = self.states.iter().map(|_| false).collect();
-        let mut versions = HashMap::new();
+        let mut versions = FastMap::default();
         let mut membership = Memberships::default();
         for &index in order.iter().rev() {
             let Some(transition) = self.states[index].transition.as_ref() else {
@@ -2108,7 +2241,10 @@ impl AsmHistory {
     pub(crate) fn validated_state_chain(&self) -> Option<&[usize]> {
         let order = self.bound_chain_newest_first()?;
         let unique = *self.materialized.unique_state_ids.get_or_init(|| {
-            let mut seen = HashSet::with_capacity(self.states.len());
+            let mut seen = HashSet::with_capacity_and_hasher(
+                self.states.len(),
+                cadmpeg_ir::index::FastBuildHasher::default(),
+            );
             self.states.iter().all(|state| seen.insert(state.state_id))
         });
         unique.then_some(order)
@@ -2297,6 +2433,11 @@ impl AsmHistory {
                         order.len() - 1 - at,
                         Arc::new(materialized.clone()),
                     ));
+                    reserve_topology_prefix(
+                        &self.states,
+                        &slice[offset - offset.min(spacing)..offset],
+                        &mut materialized,
+                    );
                 }
             }
             Some(Arc::new(materialized))
@@ -2467,6 +2608,12 @@ impl AsmHistory {
                 cache.checkpoint(ordinal, rank, &arc);
                 drop(cache_guard);
                 (guard.notify)(rank / spacing);
+                let next = order.len()
+                    - 1
+                    - rank
+                        .checked_add(spacing)
+                        .map_or(target_rank, |next| next.min(target_rank));
+                reserve_topology_prefix(&self.states, &order[next..pos], &mut materialized);
             }
         }
         drop(guard);
@@ -2983,18 +3130,26 @@ impl AsmHistory {
         let Ok(Some(order)) = self.bound_chain() else {
             return Vec::new();
         };
-        let mut versions = Vec::new();
+        let mut versions = FastMap::default();
         for index in order.into_iter().rev() {
             let Some(transition) = self.states[index].transition.as_ref() else {
                 return Vec::new();
             };
-            if transition.apply_versions(&mut versions).is_err() {
+            if transition.apply_version_map(&mut versions).is_err() {
                 return Vec::new();
             }
             if std::ptr::eq(std::ptr::from_ref(&self.states[index]), state) {
-                let slots = topology.slots();
-                versions.retain(|version| slots.contains(&version.entity_ref));
-                return versions;
+                return topology
+                    .slots()
+                    .into_iter()
+                    .filter_map(|entity_ref| {
+                        let record_ref = *versions.get(&entity_ref)?;
+                        Some(AsmEntityVersion {
+                            entity_ref,
+                            record_ref,
+                        })
+                    })
+                    .collect();
             }
         }
         Vec::new()
@@ -3054,7 +3209,7 @@ impl AsmHistory {
             return Vec::new();
         };
         let (validity, _) = self.validity_and_retained(order);
-        let mut bodies = HashSet::<i64>::new();
+        let mut bodies = HashSet::<i64, cadmpeg_ir::index::FastBuildHasher>::default();
         let mut held = Vec::new();
         for &index in order.iter().rev() {
             let state = &self.states[index];
@@ -3327,5 +3482,7 @@ impl FaceCarrierIndex {
         }
     }
 }
+#[cfg(test)]
+mod slot_repeat_tests;
 #[cfg(test)]
 mod tests;

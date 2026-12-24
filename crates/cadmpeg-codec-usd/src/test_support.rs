@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic layers and helpers for crate tests.
 
+use cadmpeg_test_support::decode::with_companions;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::physics::solver::SolverValue;
+use cadmpeg_ir::CadIr;
+use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
 use crate::layout::usdc_bootstrap as bootstrap;
 use crate::UsdCodec;
@@ -46,7 +52,7 @@ impl cadmpeg_core::decode::Companions for Files {
                 id: (*candidate).to_owned(),
                 bytes: bytes.to_vec(),
             })
-            .ok_or_else(|| format!("{name}: not found"))
+            .ok_or_else(|| "not found".to_owned())
     }
 
     fn locate(&self, _anchor: Option<&str>, path: &str) -> Result<String, String> {
@@ -55,7 +61,7 @@ impl cadmpeg_core::decode::Companions for Files {
             .iter()
             .find(|(candidate, _)| *candidate == name)
             .map(|(candidate, _)| (*candidate).to_owned())
-            .ok_or_else(|| format!("{name}: not found"))
+            .ok_or_else(|| "not found".to_owned())
     }
 }
 
@@ -64,21 +70,8 @@ pub(crate) fn decode_with(
     text: &str,
     files: &dyn cadmpeg_core::decode::Companions,
 ) -> DecodeResult {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(text.as_bytes(), &arena, &policy).expect("context");
-    let ctx = ctx.with_companions(files);
-    let result = UsdCodec
-        .decode_with_context(
-            &ctx,
-            root,
-            &cadmpeg_ir::report::strictness::Strictness::default(),
-            cadmpeg_ir::codec::ContentDigest::Record,
-        )
-        .unwrap_or_else(|failure| panic!("decode failed: {failure:?}\n{text}"));
-    ctx.finish_session().expect("session");
-    result
+    with_companions(&UsdCodec, text.as_bytes(), files)
+        .unwrap_or_else(|failure| panic!("decode failed: {failure:?}\n{text}"))
 }
 
 /// A written layer and its report.
@@ -220,4 +213,126 @@ pub(crate) fn usdc_compressed_ints(values: &[i32]) -> Vec<u8> {
         .to_vec();
     out.extend_from_slice(&buffer);
     out
+}
+
+/// The export loss codes and messages of the USD write of `ir`.
+pub(crate) fn losses(ir: &CadIr) -> Vec<(String, String)> {
+    UsdCodec
+        .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
+        .unwrap()
+        .report()
+        .losses
+        .iter()
+        .map(|loss| (loss.code.to_string(), loss.message.clone()))
+        .collect()
+}
+
+pub(crate) fn has(losses: &[(String, String)], code: &str) -> bool {
+    losses.iter().any(|(found, _)| found.ends_with(code))
+}
+
+/// `ir` written to USD under `target` and read back.
+pub(crate) fn round_trip(ir: &CadIr, target: &str) -> CadIr {
+    decode_bytes(&encode_bytes(ir, TargetRequest::Explicit(target)))
+        .ir()
+        .clone()
+}
+
+/// The area of the body of `ir`.
+pub(crate) fn area(ir: &CadIr) -> f64 {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+    let report = Measurer::new(
+        MeasureInput {
+            ir,
+            fidelity: None,
+            geometry_transferred: true,
+        },
+        MeasureOptions::default(),
+    )
+    .measure(&ctx, &Selection::default())
+    .unwrap();
+    let [body] = report.bodies().as_slice() else {
+        panic!("one body")
+    };
+    let area = body.area().as_ref().unwrap();
+    area.measured()
+        .unwrap_or_else(|| panic!("{area:?}"))
+        .value()
+        .value
+        .get()
+}
+
+/// Relative agreement of a source area with its closed form.
+const RATIO: f64 = 1e-6;
+/// Agreement of a written angle knot with the end it covers, over the slack
+/// the writer adds to a parameter box.
+const KNOT_SLACK: f64 = 1e-5;
+
+/// The domain of parameter `axis` (`0` for `u`, `1` for `v`) of the one
+/// NURBS surface of `ir`. The knots of an angle are angles (spec §17.3), so
+/// this is the interval of that angle the face was written on.
+fn angle_domain(ir: &CadIr, axis: usize) -> [f64; 2] {
+    let [surface] = ir.geometry.surfaces.as_slice() else {
+        panic!("one surface")
+    };
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = &surface.geometry else {
+        panic!("a NURBS surface")
+    };
+    let (knots, degree) = if axis == 0 {
+        (nurbs.u_knots().as_slice(), nurbs.u_degree())
+    } else {
+        (nurbs.v_knots().as_slice(), nurbs.v_degree())
+    };
+    let degree = usize::try_from(degree).unwrap();
+    [knots[degree], knots[knots.len() - 1 - degree]]
+}
+
+/// The face is written, the source face has area `expected_area`, and read
+/// back the written surface spans `range` of parameter `axis`, with each
+/// trim curve inside it.
+#[track_caller]
+pub(crate) fn assert_written_on(ir: &CadIr, expected_area: f64, axis: usize, range: [f64; 2]) {
+    let losses = losses(ir);
+    assert!(!has(&losses, "export.brep-not-written"), "{losses:?}");
+    assert!(!has(&losses, "export.face-not-written"), "{losses:?}");
+    let area = area(ir);
+    assert!(
+        (area - expected_area).abs() <= RATIO * area,
+        "{area} {expected_area}"
+    );
+    let read = round_trip(ir, "usda-1.0");
+    let domain = angle_domain(&read, axis);
+    for (got, want) in domain.into_iter().zip(range) {
+        assert!((got - want).abs() <= KNOT_SLACK, "{domain:?} {range:?}");
+    }
+    let mut trims = 0;
+    for pcurve in &read.geometry.pcurves {
+        let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
+            continue;
+        };
+        trims += 1;
+        for point in nurbs.control_points() {
+            let at = if axis == 0 {
+                point.get().u
+            } else {
+                point.get().v
+            };
+            assert!(
+                at >= domain[0] - KNOT_SLACK && at <= domain[1] + KNOT_SLACK,
+                "{at} {domain:?}"
+            );
+        }
+    }
+    assert!(trims > 0);
+}
+
+/// The value of `name` in the solver settings of `schema`.
+pub(crate) fn solver_value(ir: &CadIr, schema: &str, name: &str) -> Option<SolverValue> {
+    ir.model
+        .solver_settings
+        .iter()
+        .filter(|settings| settings.schema == schema)
+        .find_map(|settings| settings.values.get(name).cloned())
 }

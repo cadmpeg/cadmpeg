@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::bytes::push_lp_utf16;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
@@ -28,6 +29,7 @@ use super::{
     fit, losses, project_segment, tolerance, Label, Malformed, NeedsParameter, Outcome, Selections,
 };
 use crate::loss::InventorLossCode;
+use crate::test_support::reference_list::push_reference_list;
 
 mod thread_notes;
 
@@ -79,14 +81,6 @@ fn push_i32(bytes: &mut Vec<u8>, value: i32) {
     bytes.extend(value.to_le_bytes());
 }
 
-fn push_text(bytes: &mut Vec<u8>, text: &str) {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    push_u32(bytes, u32::try_from(units.len()).expect("text length"));
-    for unit in units {
-        push_u16(bytes, unit);
-    }
-}
-
 /// A state content header of segment major version 25.
 fn state_header(source: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -112,19 +106,6 @@ fn annotation_header(source: u32) -> Vec<u8> {
     let mut bytes = state_header(source);
     push_i32(&mut bytes, -1);
     bytes
-}
-
-fn type_2_list(bytes: &mut Vec<u8>, references: &[u32]) {
-    push_u16(bytes, 2);
-    push_u16(bytes, 0x3000);
-    push_u32(bytes, u32::try_from(references.len()).expect("list length"));
-    if !references.is_empty() {
-        push_u32(bytes, u32::try_from(references.len()).expect("list length"));
-        push_u32(bytes, 0);
-    }
-    for reference in references {
-        push_u32(bytes, *reference);
-    }
 }
 
 fn diameter_owner(references: [u32; 5]) -> Vec<u8> {
@@ -162,8 +143,8 @@ fn value_record(measure: u32, tolerance: u32, display: u32, upper: f64, lower: f
     bytes.extend(lower.to_le_bytes());
     push_u32(&mut bytes, 0);
     push_u32(&mut bytes, 0);
-    push_text(&mut bytes, "");
-    push_text(&mut bytes, "");
+    push_lp_utf16(&mut bytes, "");
+    push_lp_utf16(&mut bytes, "");
     bytes.extend([0; 76]);
     push_u32(&mut bytes, qref(NOMINAL_AT));
     push_u32(&mut bytes, qref(REFERENCE_AT));
@@ -263,9 +244,11 @@ fn hole_name(pairs: &[(u32, i32)], first: u32, role: u16) -> Vec<u8> {
     bytes
 }
 
-fn edge_name_record(makers: &[(u32, i32)], near: &[(u32, u32, u8)], faces: &[u32]) -> Vec<u8> {
+/// The leading fields of an edge name record: the two table entries `keys`,
+/// then the maker pairs.
+fn edge_name_head(keys: [u32; 2], makers: &[(u32, i32)]) -> Vec<u8> {
     let mut bytes = name_prefix(1);
-    for value in [qref(TABLE_AT), 1894, qref(TABLE_AT), 1894] {
+    for value in [qref(TABLE_AT), keys[0], qref(TABLE_AT), keys[1]] {
         push_u32(&mut bytes, value);
     }
     bytes.push(1);
@@ -280,6 +263,11 @@ fn edge_name_record(makers: &[(u32, i32)], near: &[(u32, u32, u8)], faces: &[u32
         push_u32(&mut bytes, *source);
         push_i32(&mut bytes, *value);
     }
+    bytes
+}
+
+fn edge_name_record(makers: &[(u32, i32)], near: &[(u32, u32, u8)], faces: &[u32]) -> Vec<u8> {
+    let mut bytes = edge_name_head([1894, 1894], makers);
     push_u32(&mut bytes, u32::try_from(near.len()).expect("near count"));
     for (context, key, role) in near {
         push_u32(&mut bytes, *context);
@@ -712,22 +700,7 @@ fn edge_name_reads_the_makers_near_entries_and_the_two_faces() {
 }
 
 fn edge_sketch_name_record(makers: &[(u32, i32)], entity: u32, kind: u32) -> Vec<u8> {
-    let mut bytes = name_prefix(1);
-    for value in [qref(TABLE_AT), 46, qref(TABLE_AT), 48] {
-        push_u32(&mut bytes, value);
-    }
-    bytes.push(1);
-    push_u16(&mut bytes, 2);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, u32::try_from(makers.len()).expect("pair count"));
-    if !makers.is_empty() {
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0x1000_0000);
-    }
-    for (source, value) in makers {
-        push_u32(&mut bytes, *source);
-        push_i32(&mut bytes, *value);
-    }
+    let mut bytes = edge_name_head([46, 48], makers);
     push_u32(&mut bytes, 0);
     push_u16(&mut bytes, 2);
     push_u16(&mut bytes, 0x3000);
@@ -889,11 +862,11 @@ fn frame_row_record(characteristic: u32, datums: [u32; 3], zone: u32) -> Vec<u8>
 
 fn datum_feature_record(owner: u32, label: &str) -> Vec<u8> {
     let mut bytes = content_header(905);
-    type_2_list(&mut bytes, &[qref(owner)]);
-    type_2_list(&mut bytes, &[]);
+    push_reference_list(&mut bytes, &[qref(owner)]);
+    push_reference_list(&mut bytes, &[]);
     push_u32(&mut bytes, 0);
     push_u32(&mut bytes, 0);
-    push_text(&mut bytes, label);
+    push_lp_utf16(&mut bytes, label);
     bytes
 }
 
@@ -1204,7 +1177,7 @@ fn hole_value_after(between: &[u8], flags: [u32; 4], text: &str) -> Vec<u8> {
     for flag in flags {
         push_u32(&mut bytes, flag);
     }
-    push_text(&mut bytes, text);
+    push_lp_utf16(&mut bytes, text);
     push_u32(&mut bytes, 4);
     bytes.extend([0; 12]);
     bytes.extend(0.0_f64.to_le_bytes());
@@ -1493,10 +1466,10 @@ impl FeatureRecord {
         push_u32(&mut bytes, self.context);
         push_u32(&mut bytes, 905);
         push_i32(&mut bytes, -1);
-        type_2_list(&mut bytes, &self.members);
+        push_reference_list(&mut bytes, &self.members);
         push_u32(&mut bytes, 0);
         push_u32(&mut bytes, 0);
-        push_text(&mut bytes, "Feature");
+        push_lp_utf16(&mut bytes, "Feature");
         push_u32(&mut bytes, self.collection);
         push_u32(&mut bytes, self.definition);
         push_u32(&mut bytes, 0);
@@ -1549,6 +1522,18 @@ fn feature_fixture(top: &FeatureRecord) -> Fixture {
         )
         .put(BODY_AT, BODY, state_header(77))
         .put(NAME_AT, HOLE_NAME, hole_name(&[(945, -1)], 1, 7));
+    fixture
+}
+
+/// A top tolerance feature that lists a member with the attachments
+/// `attachments`.
+fn member_tolerance_fixture(attachments: &[u32]) -> Fixture {
+    let mut fixture = feature_fixture(&FeatureRecord::new(&[ATTACHMENT_AT, MEMBER_AT], None));
+    fixture.put(
+        MEMBER_AT,
+        TOLERANCE_FEATURE,
+        FeatureRecord::new(attachments, Some(COLLECTION_AT)).bytes(),
+    );
     fixture
 }
 
@@ -1620,12 +1605,7 @@ fn tolerance_feature_faces_target_an_owner_without_intent_targets() {
 
 #[test]
 fn member_tolerance_feature_faces_target_the_owner() {
-    let mut fixture = feature_fixture(&FeatureRecord::new(&[ATTACHMENT_AT, MEMBER_AT], None));
-    fixture.put(
-        MEMBER_AT,
-        TOLERANCE_FEATURE,
-        FeatureRecord::new(&[], Some(COLLECTION_AT)).bytes(),
-    );
+    let fixture = member_tolerance_fixture(&[]);
     let (targets, outcome) = run_features(&fixture, &[FEATURE_AT]);
     assert_eq!(targets, [face_target()]);
     assert!(outcome.malformed.is_empty());
@@ -1633,12 +1613,7 @@ fn member_tolerance_feature_faces_target_the_owner() {
 
 #[test]
 fn member_tolerance_feature_reached_from_its_own_label_targets_its_faces() {
-    let mut fixture = feature_fixture(&FeatureRecord::new(&[ATTACHMENT_AT, MEMBER_AT], None));
-    fixture.put(
-        MEMBER_AT,
-        TOLERANCE_FEATURE,
-        FeatureRecord::new(&[], Some(COLLECTION_AT)).bytes(),
-    );
+    let fixture = member_tolerance_fixture(&[]);
     let (targets, outcome) = run_features(&fixture, &[MEMBER_AT]);
     assert_eq!(targets, [face_target()]);
     assert!(outcome.malformed.is_empty());
@@ -1667,12 +1642,7 @@ fn top_tolerance_feature_with_two_attachments_targets_its_faces() {
 
 #[test]
 fn member_tolerance_feature_with_an_attachment_gives_no_target() {
-    let mut fixture = feature_fixture(&FeatureRecord::new(&[ATTACHMENT_AT, MEMBER_AT], None));
-    fixture.put(
-        MEMBER_AT,
-        TOLERANCE_FEATURE,
-        FeatureRecord::new(&[ATTACHMENT_AT], Some(COLLECTION_AT)).bytes(),
-    );
+    let fixture = member_tolerance_fixture(&[ATTACHMENT_AT]);
     let (targets, outcome) = run_features(&fixture, &[FEATURE_AT]);
     assert!(targets.is_empty());
     assert!(has_note(&outcome, InventorLossCode::PmiRecordMalformed));

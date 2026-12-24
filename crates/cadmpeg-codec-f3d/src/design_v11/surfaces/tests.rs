@@ -2,19 +2,24 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    face_operand, group, names, picks, reference, referring, scope, Document, Stated, SCOPE, STREAM,
+    assert_splits_by_the_origin_xz_plane, entity, face_operand, group, names, picks, reference,
+    referring, scope, work_plane, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
-    DesignFeatureKind, DesignScopePayload, DesignScopePayloadMut,
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
 use crate::records::feature::silhouette_split::DesignSilhouetteDirection;
 use crate::records::feature::surface_ops::{
-    DesignSurfaceTrimCellEntry, DesignSurfaceTrimChainRecord, DesignSurfaceTrimOperation,
-    DesignSurfaceTrimOperationWire,
+    DesignRuledSurfaceDirection, DesignSurfaceTrimCellEntry, DesignSurfaceTrimChainRecord,
+    DesignSurfaceTrimOperation, DesignSurfaceTrimOperationWire, DesignSurfaceTrimPartition,
+    DesignSurfaceTrimPiece,
 };
 use crate::records::identity::{Located, ReferenceRun};
+use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::real;
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 use cadmpeg_ir::scalar::PositiveReal;
 
@@ -23,6 +28,7 @@ const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 const SHEETS: DesignOperandRole = DesignOperandRole::ROLE_0X5;
 const FACE: DesignOperandRole = DesignOperandRole::ROLE_0X9;
 const EDGES: DesignOperandRole = DesignOperandRole::ROLE_0X21;
+const RULED_EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
 
 fn seeds<O: MemberOrder>(selection: &Selection<O>, rule: &SelectionRule) -> Vec<i64> {
     let Picks::Rule { terms, .. } = &selection.picks else {
@@ -465,6 +471,8 @@ fn an_untrim_with_an_unread_frame_does_not_state_its_loops() {
 
 fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfaceOperation {
     DesignRuledSurfaceOperation {
+        property_flag: 1,
+        property_block: true,
         method,
         method_offset: 0,
         corner: DesignRuledSurfaceCorner::Mitered,
@@ -475,18 +483,64 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
         distance_owner_record_index: 121,
         edge_group_record_indices: vec![100],
         auxiliary_record_indices: Vec::new(),
-        direction_entity_id: direction.then(|| {
-            "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-                .to_owned()
-                .try_into()
-                .unwrap()
+        input_record_indices: if method == DesignRuledSurfaceMethod::Direction {
+            vec![110, 130]
+        } else {
+            vec![110]
+        },
+        entity_guid: None,
+        direction: direction.then(|| DesignRuledSurfaceDirection {
+            carrier_record_index: 130,
+            selector_record_index: 131,
+            vector: [0.0, 2.0, 0.0].map(crate::test_support::real),
         }),
     }
 }
 
+/// An edge operand whose recipe has `program`.
+fn edge(record: u32, program: &[i32]) -> DesignEdgeOperand {
+    json::from_value(cadmpeg_core::json!({
+        "id": format!("{STREAM}:design-edge-operand#{record}"),
+        "scope_record_index": SCOPE,
+        "scope_reference_ordinal": 0,
+        "record_index": record,
+        "byte_offset": 0,
+        "class_tag": "350",
+        "paired_byte_offset": 16,
+        "paired_class_tag": "260",
+        "recipe_record_index": record + 3,
+        "recipe_record_byte_offset": 32,
+        "recipe_id": format!("{STREAM}:construction-recipe#{record}"),
+        "recipe_prefix_offset": 43,
+        "recipe_prefix_bytes": "",
+        "recipe_references": [],
+        "recipe_program_offset": 0,
+        "recipe_program": program,
+        "changed_boundary_edge_slots": [],
+        "deleted_boundary_edge_slots": [],
+        "next_record_index": record + 4,
+        "next_byte_offset": 160
+    }))
+    .unwrap()
+}
+
 fn ruled_surface(stored: DesignRuledSurfaceOperation, owners: bool) -> Stated {
-    let mut document = Document::new([scope(DesignScopePayload::SurfaceRuled(stored))])
-        .groups([group(2, 100, &[101], EDGES)]);
+    let groups = [
+        group(2, 100, &[101], RULED_EDGES),
+        group(4, 110, &[111], RULED_EDGES),
+    ];
+    ruled_surface_with(stored, owners, groups, [edge(101, &[7]), edge(111, &[7])])
+}
+
+fn ruled_surface_with(
+    stored: DesignRuledSurfaceOperation,
+    owners: bool,
+    groups: impl IntoIterator<Item = DesignConstructionOperandGroup>,
+    edges: impl IntoIterator<Item = DesignEdgeOperand>,
+) -> Stated {
+    let mut document =
+        Document::new([scope(DesignScopePayload::SurfaceRuled(stored))]).groups(groups);
+    document.records.design_edge_operands.extend(edges);
     if owners {
         document = document.owners([(120, 0.5), (121, 0.3)]);
     }
@@ -571,10 +625,82 @@ fn a_ruled_surface_along_a_direction_names_the_entity_that_gives_it() {
     };
     assert_eq!(
         pick.native.as_ref().unwrap().value,
-        NativeNameValue::Text(NonBlankString::new("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d").unwrap())
+        NativeNameValue::Integers(vec![131])
+    );
+    assert_eq!(
+        direction.resolved,
+        UnitVector3::normalized(Vector3::new(0.0, 1.0, 0.0))
     );
     let stored = ruling(DesignRuledSurfaceMethod::Direction, false);
     assert!(ruled_surface(stored, true).lost("the direction"));
+}
+
+#[test]
+fn selection_inputs_that_do_not_start_with_the_first_ruled_edge_charge_their_assumed_reading() {
+    use DesignRuledSurfaceMethod::{Direction, Normal};
+    let read = |method, inputs: &[u32], members: &[u32], edges: Vec<DesignEdgeOperand>| {
+        let stored = DesignRuledSurfaceOperation {
+            input_record_indices: inputs.to_vec(),
+            ..ruling(method, method == Direction)
+        };
+        let groups = [
+            group(2, 100, &[101], RULED_EDGES),
+            group(4, 110, members, RULED_EDGES),
+        ];
+        let stated = ruled_surface_with(stored, true, groups, edges);
+        let guide = match line(&stated).0 {
+            LineMode::Surface { guide, .. } | LineMode::Direction { guide, .. } => names(guide),
+            _ => panic!("expected a surface or a direction reference"),
+        };
+        assert_eq!(guide, [101]);
+        stated.noted(F3dLossCode::SurfaceRuledInputAssumed)
+    };
+    let edges = |input: &[i32]| vec![edge(101, &[7]), edge(111, input), edge(112, &[7])];
+
+    assert!(!read(Normal, &[110], &[111], edges(&[7])));
+    assert!(!read(Direction, &[110, 130], &[111], edges(&[7])));
+
+    assert!(read(Normal, &[], &[111], edges(&[7])));
+    assert!(read(Direction, &[], &[111], edges(&[7])));
+    assert!(read(Direction, &[130], &[111], edges(&[7])));
+    assert!(read(Normal, &[110], &[111], edges(&[8])));
+    assert!(read(Normal, &[110], &[111, 112], edges(&[7])));
+    assert!(read(Normal, &[110], &[111], vec![edge(101, &[7])]));
+    assert!(read(Normal, &[110], &[111], vec![edge(111, &[7])]));
+    assert!(read(Normal, &[110], &[111], Vec::new()));
+    assert!(read(Normal, &[140], &[111], edges(&[7])));
+    assert!(read(Normal, &[110, 130], &[111], edges(&[7])));
+    assert!(read(Direction, &[110, 130], &[111], edges(&[8])));
+
+    assert!(read(Direction, &[110, 130, 130], &[111], edges(&[7])));
+    let mut doubled = edges(&[7]);
+    doubled.push(edge(111, &[7]));
+    assert!(read(Normal, &[110], &[111], doubled));
+}
+
+#[test]
+fn a_group_of_a_ruled_surface_that_is_no_edge_group_charges_its_assumed_reading() {
+    let read = |boundary, members: &[u32], input| {
+        let groups = [
+            group(2, 100, members, boundary),
+            group(4, 110, &[111], input),
+        ];
+        let edges = [edge(101, &[7]), edge(111, &[7])];
+        let stored = ruling(DesignRuledSurfaceMethod::Normal, false);
+        let stated = ruled_surface_with(stored, true, groups, edges);
+        let LineMode::Surface { guide, .. } = line(&stated).0 else {
+            panic!("expected a surface reference")
+        };
+        assert_eq!(
+            names(guide),
+            members.iter().copied().map(i64::from).collect::<Vec<_>>()
+        );
+        stated.noted(F3dLossCode::SurfaceRuledInputAssumed)
+    };
+    assert!(!read(RULED_EDGES, &[101], RULED_EDGES));
+    assert!(read(FACES, &[101], RULED_EDGES));
+    assert!(read(RULED_EDGES, &[101, 102], RULED_EDGES));
+    assert!(read(RULED_EDGES, &[101], FACES));
 }
 
 #[test]
@@ -583,7 +709,9 @@ fn a_ruled_surface_marks_an_angle_and_a_distance_that_are_not_read() {
     assert!(stated.lost("the angle, the distance") && stated.marked);
 }
 
-fn cells(ordinals: &[u64], trailing_value: u32) -> DesignSurfaceTrimOperation {
+/// A trim that removes `pieces`, each by its number and the piece count of its
+/// face.
+fn cells(pieces: &[(u32, Option<u32>)]) -> DesignSurfaceTrimOperation {
     let chain = |record_index, byte_offset| DesignSurfaceTrimChainRecord {
         record_index,
         byte_offset,
@@ -601,19 +729,32 @@ fn cells(ordinals: &[u64], trailing_value: u32) -> DesignSurfaceTrimOperation {
         cell_table_paired_class_tag: "266".to_owned().try_into().unwrap(),
         cell_table_paired_byte_offset: 0,
         cell_count_offset: 0,
-        cell_entries: ordinals
-            .iter()
-            .zip(4..)
-            .map(|(ordinal, record_index)| DesignSurfaceTrimCellEntry {
-                record_index,
-                record_reference_offset: 0,
-                ordinal: *ordinal,
-                ordinal_offset: 0,
-            })
-            .collect(),
-        trailing_value,
+        cell_entries: vec![DesignSurfaceTrimCellEntry {
+            record_index: 4,
+            record_reference_offset: 0,
+            ordinal: 1,
+            ordinal_offset: 0,
+        }],
+        trailing_value: 3,
         trailing_value_offset: 0,
         trailing_zero_offset: 0,
+        removed_pieces: pieces
+            .iter()
+            .zip(200..)
+            .map(
+                |(&(number, piece_count), record_index)| DesignSurfaceTrimPiece {
+                    region_ordinal: 0,
+                    record_index,
+                    token: "6".into(),
+                    number: number.try_into().unwrap(),
+                    design_references: vec![304],
+                    partition: piece_count.map(|piece_count| DesignSurfaceTrimPartition {
+                        face_slot: 75,
+                        piece_count,
+                    }),
+                },
+            )
+            .collect(),
     })
     .unwrap()
 }
@@ -631,42 +772,29 @@ fn trimmed(table: Option<DesignSurfaceTrimOperation>) -> Stated {
 #[test]
 fn a_trim_by_an_origin_plane_alone_is_a_split_by_that_plane() {
     use crate::design_v11::body::tests::entity;
-    use crate::test_support::origin_types::{component_row, origin_design_types};
-    use cadmpeg_ir::design::selection::PrincipalEntity;
-    let mut document = Document::new([scope(DesignFeatureKind::SurfaceTrim)])
+    let document = Document::new([scope(DesignFeatureKind::SurfaceTrim)])
         .groups([
             group(0, 100, &[101], BODIES),
             group(2, 110, &[111], DesignOperandRole::ROLE_0X21),
         ])
         .entities([entity(111, 44, None)]);
-    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
-    document
-        .records
-        .design_types
-        .push(component_row("f3d:Design/MetaStream.dat", [1]));
-    let stated = document.stated();
-    let FeatureOperation::Split(split) = &stated.operation else {
-        panic!("expected a split")
-    };
-    let SplitMode::ByTools {
-        tools: SplitTool::Plane(tool),
-        ..
-    } = &split.mode
-    else {
-        panic!("expected a split by a plane")
-    };
-    assert_eq!(
-        picks(reference(&tool.inputs[0]))[0].target,
-        PickTarget::Principal {
-            entity: PrincipalEntity::XzPlane,
-            container: None,
-        }
-    );
+    assert_splits_by_the_origin_xz_plane(document);
+}
+
+/// The index and the count of each fragment that `removed` picks.
+fn fragments(removed: &SetSelection) -> Vec<(u32, u32)> {
+    picks(removed)
+        .iter()
+        .map(|pick| match &pick.domain {
+            Some(PickDomain::Fragment(fragment)) => (fragment.index, fragment.count),
+            _ => panic!("expected a fragment"),
+        })
+        .collect()
 }
 
 #[test]
 fn a_trim_removes_the_numbered_pieces_of_its_target() {
-    let stated = trimmed(Some(cells(&[1, 3], 4)));
+    let stated = trimmed(Some(cells(&[(1, Some(4)), (3, Some(4))])));
     assert!(stated.noted(F3dLossCode::FeatureTrimMemberTypeAssumed));
     assert!(stated.complete());
     let FeatureOperation::Split(split) = &stated.operation else {
@@ -687,23 +815,42 @@ fn a_trim_removes_the_numbered_pieces_of_its_target() {
     };
     assert_eq!(names(targets), [101]);
     assert_eq!(names(tools), [111]);
-    let removed = picks(remove)
-        .iter()
-        .map(|pick| match &pick.domain {
-            Some(PickDomain::Fragment(fragment)) => (fragment.index, fragment.count),
-            _ => panic!("expected a fragment"),
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(removed, [(0, 4), (2, 4)]);
+    assert_eq!(fragments(remove), [(0, 4), (2, 4)]);
+}
+
+/// A trim of two faces, of two pieces and of three pieces.
+#[test]
+fn a_trim_states_each_removed_piece_with_the_piece_count_of_its_face() {
+    let mut table = cells(&[(2, Some(2)), (1, Some(3)), (3, Some(3))]);
+    for piece in &mut table.removed_pieces[1..] {
+        piece.token = "7".into();
+        piece.partition.as_mut().unwrap().face_slot = 76;
+    }
+    let stated = trimmed(Some(table));
+    assert!(stated.complete());
+    let FeatureOperation::Split(split) = &stated.operation else {
+        panic!("expected a split")
+    };
+    let SplitMode::ByTools {
+        kept: Some(Kept::Pieces {
+            remove: Some(remove),
+            ..
+        }),
+        ..
+    } = &split.mode
+    else {
+        panic!("expected removed pieces")
+    };
+    assert_eq!(fragments(remove), [(1, 2), (0, 3), (2, 3)]);
 }
 
 #[test]
-fn a_trim_marks_pieces_that_its_cell_table_does_not_number() {
+fn a_trim_marks_pieces_without_a_partition_of_their_face() {
     for table in [
         None,
-        Some(cells(&[1, 2], 2)),
-        Some(cells(&[1, 1], 4)),
-        Some(cells(&[5], 4)),
+        Some(cells(&[])),
+        Some(cells(&[(1, None)])),
+        Some(cells(&[(1, Some(2)), (1, None)])),
     ] {
         let stated = trimmed(table);
         assert!(stated.lost("the removed pieces") && stated.marked);
@@ -791,35 +938,149 @@ fn a_silhouette_split_does_not_state_another_mode_or_another_body_group() {
 }
 
 #[test]
-fn a_reversed_body_keeps_its_native_kind() {
-    let stored = DesignReverseNormalOperation {
-        body_group: Located {
-            value: 100,
-            offset: 0,
-        },
-        link: None,
-    };
-    for stored in [Some(stored), None] {
+fn a_read_reverse_normal_reverses_its_bodies_and_an_unread_one_stays_native() {
+    let stated = |stored| {
         let stated = Document::new([scope(DesignScopePayload::ReverseNormal(stored))])
             .groups([group(0, 100, &[101], BODIES)])
             .stated();
         assert!(stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
         assert!(stated.complete());
-        let FeatureOperation::Native {
-            kind,
-            native_options,
-            ..
-        } = &stated.operation
-        else {
-            panic!("expected a native operation")
+        stated
+    };
+    let read = stated(Some(stored_reverse_normal()));
+    let FeatureOperation::ReverseBodies(reverse) = &read.operation else {
+        panic!("expected a reversal of bodies")
+    };
+    assert_eq!(names(&reverse.bodies), [101]);
+    let unread = stated(None);
+    assert!(matches!(
+        &unread.operation,
+        FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:reverse_shape"
+    ));
+    assert_eq!(names(native_reversal(&unread)), [101]);
+}
+
+fn stored_reverse_normal() -> DesignReverseNormalOperation {
+    DesignReverseNormalOperation {
+        body_group: Located {
+            value: 100,
+            offset: 0,
+        },
+        link: None,
+    }
+}
+
+/// The members of the native form of a Reverse Normal.
+fn native_reversal(stated: &Stated) -> &SetSelection {
+    let FeatureOperation::Native { native_options, .. } = &stated.operation else {
+        panic!("expected a native operation")
+    };
+    let Some(NativeOption::Selection(bodies)) =
+        native_options.get(&cadmpeg_ir::codec_name!("f3d:bodies"))
+    else {
+        panic!("expected the members")
+    };
+    bodies
+}
+
+fn read_reversal() -> DesignParameterScope {
+    scope(DesignScopePayload::ReverseNormal(Some(
+        stored_reverse_normal(),
+    )))
+}
+
+const META: &str = "f3d:Design/MetaStream.dat";
+
+/// A member that names a work plane or an origin plane is no body, and the
+/// other member of its group keeps its note.
+#[test]
+fn a_reverse_normal_of_a_member_that_names_a_datum_stays_native() {
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    for (names, types) in [
+        (600, Vec::new()),
+        (44, {
+            let mut types = origin_design_types(META, 40);
+            types.push(component_row(META, [1]));
+            types
+        }),
+    ] {
+        let mut document = Document::new([read_reversal(), work_plane(601)])
+            .groups([group(0, 100, &[101, 102], BODIES)])
+            .entities([entity(101, names, None)]);
+        document.records.design_types = types;
+        let stated = document.stated();
+        let Picks::Named(picks) = &native_reversal(&stated).picks else {
+            panic!("expected named members")
         };
-        assert_eq!(kind.as_str(), "f3d:reverse_shape");
-        let Some(NativeOption::Selection(bodies)) =
-            native_options.get(&cadmpeg_ir::codec_name!("f3d:bodies"))
-        else {
-            panic!("expected the bodies")
+        let datums = picks.as_slice().iter().filter(|pick| {
+            matches!(
+                pick.target,
+                PickTarget::Datum { .. } | PickTarget::Principal { .. }
+            )
+        });
+        assert_eq!(datums.count(), 1);
+        assert_eq!(picks.as_slice().len(), 2);
+        assert!(stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
+    }
+}
+
+#[test]
+fn a_member_of_a_sketch_is_no_body() {
+    let pick = |within| super::super::read::named(PickTarget::Native { within }, 101);
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one").unwrap();
+    assert!(!can_be_body(&pick(Some(NativeOwner::Sketch(sketch)))));
+    let spatial =
+        cadmpeg_ir::design::ids::SpatialSketchId::mint("synthetic:test:sketch#two").unwrap();
+    assert!(!can_be_body(&pick(Some(NativeOwner::SpatialSketch(
+        spatial
+    )))));
+    assert!(can_be_body(&pick(None)));
+}
+
+/// The type table registers the member under a type other than the whole-body
+/// record.
+#[test]
+fn a_reverse_normal_of_a_member_of_another_type_stays_native() {
+    let referring = referring(read_reversal(), &[100, 101]);
+    for mut document in [
+        Document::new([read_reversal()]).groups([group(0, 100, &[101], BODIES)]),
+        Document::new([referring]),
+    ] {
+        document.records.design_types =
+            vec![crate::test_support::origin_types::other_type_row(META, 101)];
+        let stated = document.stated();
+        assert_eq!(names(native_reversal(&stated)), [101]);
+        assert!(stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
+    }
+}
+
+#[test]
+fn a_body_group_without_a_member_takes_its_members_from_the_scope_references() {
+    for groups in [vec![], vec![group(0, 100, &[], BODIES)]] {
+        let stated = Document::new([referring(read_reversal(), &[100, 101, 102])])
+            .groups(groups)
+            .stated();
+        let FeatureOperation::ReverseBodies(reverse) = &stated.operation else {
+            panic!("expected a reversal of bodies")
         };
-        assert_eq!(names(bodies), [101]);
+        assert_eq!(names(&reverse.bodies), [101, 102]);
+        assert!(stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
+    }
+}
+
+#[test]
+fn a_reverse_normal_without_a_member_names_no_body() {
+    for groups in [vec![], vec![group(0, 100, &[], BODIES)]] {
+        let stated = Document::new([read_reversal()]).groups(groups).stated();
+        let FeatureOperation::ReverseBodies(reverse) = &stated.operation else {
+            panic!("expected a reversal of bodies")
+        };
+        assert!(matches!(
+            reverse.bodies.picks,
+            cadmpeg_ir::design::selection::Picks::Unread
+        ));
+        assert!(stated.lost("the reversed bodies"));
+        assert!(!stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
     }
 }
 

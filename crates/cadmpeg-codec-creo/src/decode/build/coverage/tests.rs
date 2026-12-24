@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::surface_row;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::ids::FeatureId;
@@ -162,6 +163,7 @@ fn a_hole_counts_the_operands_its_rows_do_not_give() {
         Operation::Hole(Hole {
             entry,
             placements,
+            direction_from_axis: false,
             form,
             diameter: read.then(length),
             depth: read.then(|| NonZeroLength::new(2.0).expect("depth")),
@@ -239,15 +241,9 @@ fn an_edge_treatment_counts_the_operands_its_rows_do_not_give() {
     assert_eq!(counted(unread.clone()), keys);
 
     let mut scan = crate::test_support::empty_container_scan();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 7,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 40,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    });
+    scan.surfaces
+        .rows
+        .push(surface_row(7, crate::surface::SurfaceKind::Plane, 40, 0));
     let coverage = coverage(&scan, unread);
     assert_eq!(
         coverage.get("transferred_unresolved_fillet_radius_with_generated_surface_feature_count"),

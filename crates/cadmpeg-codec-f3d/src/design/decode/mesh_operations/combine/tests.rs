@@ -1,11 +1,6 @@
+use super::super::MeshReference as CombineReference;
 use super::*;
-
-fn reference(target: u32) -> [u8; 11] {
-    let mut bytes = [0; 11];
-    bytes[0] = 1;
-    bytes[1..5].copy_from_slice(&target.to_le_bytes());
-    bytes
-}
+use crate::test_support::mesh_feature::reference;
 
 fn scope(version: u32, flagged: bool) -> Vec<u8> {
     let mut bytes = vec![0; 21];
@@ -158,7 +153,7 @@ fn combine_registered_versions_select_their_own_grammar() {
             }],
             secondary_records: Vec::new(),
         });
-        let records = MeshOperationRecords::index(View::over_retained(&bytes), meta);
+        let records = crate::design::decode::mesh_operations::tests::index_records(&bytes, meta);
         let parsed =
             crate::test_support::with_decode_context(|ctx| records.combine_scope(ctx, 7)).unwrap();
         if version == 3 {

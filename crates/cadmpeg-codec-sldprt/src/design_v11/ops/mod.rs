@@ -12,7 +12,9 @@ pub(super) mod revolve;
 mod sizes;
 pub(super) mod source;
 mod surface;
+mod sweep_witness;
 mod swept;
+mod thread;
 
 use std::collections::BTreeMap;
 
@@ -24,11 +26,13 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::break_corner;
 use super::profile_check::Difference;
 use super::swept::{changes_body, Context};
 use super::typed::listed;
 use crate::loss::SldprtLossCode;
 use crate::records;
+pub(super) use swept::{BOOLEAN_FIELD, UNREAD_BOOLEAN};
 
 /// What the operations pick in other documents.
 #[derive(Default)]
@@ -52,10 +56,17 @@ pub(super) struct Out {
     /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
+    /// The body splits taken to keep every piece.
+    split_pieces: Vec<FeatureId>,
+    body_deletions: Vec<FeatureId>,
     /// The addressed Drafts whose operand roles come from the wrapper order.
     draft_roles: Vec<FeatureId>,
     /// The chamfers whose two distances come from the record order.
     chamfer_orders: Vec<FeatureId>,
+    /// The chamfers of several edges whose reference faces follow that of one.
+    chamfer_references: Vec<FeatureId>,
+    /// The chamfers whose reference face rests on the flag byte of their edge.
+    chamfer_flags: Vec<FeatureId>,
     /// The chamfers whose edges are the edge references of their mark
     /// records.
     chamfer_record_edges: Vec<FeatureId>,
@@ -93,6 +104,9 @@ pub(super) struct Out {
     /// The linear and mirror patterns whose seeds no copy face names, so the
     /// copy identities name them.
     copied_seeds: Vec<FeatureId>,
+    /// The features whose object names their bodies beside the stored
+    /// identifiers or paths of bodies.
+    named_bodies: Vec<FeatureId>,
     /// The patterns whose copy faces name a producer that no single earlier
     /// history record carries, so the roster omits that entry.
     partly_named_seeds: Vec<FeatureId>,
@@ -199,6 +213,13 @@ impl Out {
                  the roster can lack seeds and can name features that are not seeds (DI-41)"
             )));
         }
+        for feature in &self.named_bodies {
+            notes.push(SldprtLossCode::DesignBodySelectionAssumed.note(format!(
+                "{feature}: the object names the bodies by faces of them, and these are stated; the \
+                 feature-local body identifiers or paths that it also stores are taken to name the \
+                 same bodies, and are kept as the native text of the selection"
+            )));
+        }
         for feature in &self.partly_named_seeds {
             notes.push(SldprtLossCode::DesignPatternSeedsPartlyNamed.note(format!(
                 "{feature}: a copy face names a producer that no single earlier history record \
@@ -254,10 +275,29 @@ impl Out {
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
+        if !self.split_pieces.is_empty() {
+            let features = self.split_pieces.iter();
+            notes.push(SldprtLossCode::DesignSplitPiecesAssumed.note(format!(
+                "no field that states whether a body split consumes a piece is known; {} body \
+                 splits are taken to keep every piece: {}",
+                self.split_pieces.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
                 "Sweep guide curves, orientation, twist, thin-wall and cap settings remain in native records: {}",
                 listed(self.sweep_options.iter().map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.body_deletions.is_empty() {
+            let features = self.body_deletions.iter();
+            notes.push(SldprtLossCode::DesignBodyRetentionAssumed.note(format!(
+                "{} body deletions store no compact mode field, and no other field that states \
+                 whether they delete or keep their selected bodies is known; they are taken to \
+                 delete them: {}",
+                self.body_deletions.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
             )));
         }
         if !self.sweep_merges.is_empty() {
@@ -291,6 +331,25 @@ impl Out {
                     listed(features.map(|feature| feature.as_str().to_owned()))
                 )),
             );
+        }
+        if !self.chamfer_flags.is_empty() {
+            let features = self.chamfer_flags.iter();
+            notes.push(SldprtLossCode::FeatureChamferReferenceAssumed.note(format!(
+                "{} chamfers take their reference face by the flag byte before their edge, \
+                 which no stored point of their dimension confirms: {}",
+                self.chamfer_flags.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
+        }
+        if !self.chamfer_references.is_empty() {
+            let features = self.chamfer_references.iter();
+            notes.push(SldprtLossCode::FeatureChamferReferenceAssumed.note(format!(
+                "{} chamfers of several edges state the reference face of one edge; every other \
+                 edge is taken to have its reference face on the same side of the selected or \
+                 shared face: {}",
+                self.chamfer_references.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )));
         }
         if !self.chamfer_record_edges.is_empty() {
             let features = self.chamfer_record_edges.iter();
@@ -369,21 +428,46 @@ impl Out {
                 listed(features.iter().map(|feature| feature.as_str().to_owned()))
             )));
         }
-        if !operands.is_empty() {
-            let operands = operands
-                .iter()
-                .map(|(operand, features)| {
-                    let features = features.iter().map(|feature| feature.as_str().to_owned());
-                    format!("{operand}: {}", listed(features))
-                })
-                .collect::<Vec<_>>();
-            notes.push(SldprtLossCode::DesignOperandUnread.note(format!(
-                "operands of features that the decoder does not read: {}",
-                operands.join("; ")
-            )));
-        }
+        notes.extend(operand_note(&self.unread));
         notes
     }
+
+    /// The operands that no record states, by feature.
+    pub(super) fn unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
+        self.unread.clone()
+    }
+}
+
+/// Whether the class of `record` adds the material that its solid sweeps.
+pub(super) fn adds_material(record: &records::Feature) -> bool {
+    matches!(
+        record.input_class.as_deref(),
+        Some("moRevolution_c" | "moRevolutionThin_c" | "moSweep_c" | "moBlend_c" | "moNetBlend_c")
+    )
+}
+
+/// The note of the operands `unread` that the operations do not state, by operand.
+pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossNote> {
+    let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
+    for (feature, operand) in unread {
+        match operands.iter_mut().find(|(known, _)| known == operand) {
+            Some((_, features)) => features.push(feature),
+            None => operands.push((operand, vec![feature])),
+        }
+    }
+    let operands = operands
+        .iter()
+        .map(|(operand, features)| {
+            let features = features.iter().map(|feature| feature.as_str().to_owned());
+            format!("{operand}: {}", listed(features))
+        })
+        .collect::<Vec<_>>();
+    (!operands.is_empty()).then(|| {
+        SldprtLossCode::DesignOperandUnread.note(format!(
+            "operands of features that the decoder does not read: {}",
+            operands.join("; ")
+        ))
+    })
 }
 
 /// A feature, its record, and what its operands are read from.
@@ -515,6 +599,42 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
     out
 }
 
+/// What the records of the break corners of `features` state.
+pub(super) fn break_corners(
+    features: &[Feature],
+    context: &Context<'_>,
+    out: &mut Out,
+) -> break_corner::Stated {
+    let mut stated = break_corner::Stated::default();
+    let geometry_hole_profiles = std::collections::HashMap::new();
+    for feature in features {
+        let Some(record) = context
+            .read
+            .record(feature)
+            .filter(|record| record.input_class.as_deref() == Some(break_corner::CLASS))
+        else {
+            continue;
+        };
+        let reader = Reader {
+            feature,
+            record,
+            context,
+            geometry_hole_profiles: &geometry_hole_profiles,
+            body: true,
+            out,
+        };
+        match dressup::break_corner(reader) {
+            Ok(operation) => {
+                stated.operations.insert(feature.id.clone(), operation);
+            }
+            Err(reason) => {
+                stated.missing.insert(feature.id.clone(), reason);
+            }
+        }
+    }
+    stated
+}
+
 /// Preserve the ordering of features named in an untyped operation's native paths.
 fn native_parents(context: &Context<'_>, feature: &Feature, record: &records::Feature) {
     for face in context.read.faces(record) {
@@ -557,7 +677,7 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Thread
             if reader.record.input_class.as_deref() == Some("moSweepThread_c") =>
         {
-            Some(hole::modeled_thread(reader))
+            Some(thread::modeled_thread(reader))
         }
         OperationFamily::Thread => Some(hole::thread(reader)),
         OperationFamily::Pattern => Some(pattern::read(reader)),

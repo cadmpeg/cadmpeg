@@ -262,7 +262,7 @@ fn operand_tail_nodes(
 }
 
 /// Disambiguate a state pair shared by several histories using scope history
-/// bindings and the solved body-binding blob when available.
+/// bindings and the blob of a solved or history-only body binding.
 fn disambiguated_history_state_pair<'a>(
     body_slots: &'a BodySlotIndex,
     scope_histories: &HashMap<String, String>,
@@ -272,14 +272,12 @@ fn disambiguated_history_state_pair<'a>(
     state: i64,
     previous: i64,
 ) -> Option<(&'a IndexedHistoryBodySlots, usize, usize)> {
-    if let Some(unique) = body_slots.unique_history_state_pair(state, previous) {
-        return Some(unique);
+    if let Some((index, state, previous)) = body_slots.unique_history_state_pair(state, previous) {
+        return Some((&body_slots.histories[index], state, previous));
     }
     let consumer_bound = scope_histories.get(&scope.id);
     let pair_blob = pair.and_then(|binding| {
-        binding
-            .body
-            .is_some()
+        (binding.body.is_some() || binding.history_only)
             .then(|| binding.blob_name().strip_prefix("BREP."))
             .flatten()
     });
@@ -297,8 +295,8 @@ fn disambiguated_history_state_pair<'a>(
             return None;
         }
         history
-            .state_pair(state, previous, true)
-            .or_else(|| history.state_pair(state, previous, false))
+            .links
+            .pair(state, previous)
             .map(|(state_idx, prev_idx)| (history, state_idx, prev_idx))
     });
     matches.next().filter(|_| matches.next().is_none())
@@ -349,7 +347,7 @@ fn node_slot(
         .history_state_id()
         .filter(|_| !new_component)
         .and_then(|state| {
-            let previous = body_slots.effective_scope_previous_history_state_id(scope)?;
+            let previous = body_slots.previous_state(scope, scope_histories.get(&scope.id))?;
             let (history, _, prev_idx) = disambiguated_history_state_pair(
                 body_slots,
                 scope_histories,
@@ -404,7 +402,7 @@ fn node_slot(
             Some(crate::record_ids::neutral_feature_id(creator)),
         )
     };
-    let state_idx = history.unique_state(creator_state)?;
+    let state_idx = history.links.state(creator_state)?;
     let inserted = history.states[state_idx].inserted.as_slice();
     let source = historical_brep_source(&history.id);
     let pair_body = pair.and_then(|pair| {

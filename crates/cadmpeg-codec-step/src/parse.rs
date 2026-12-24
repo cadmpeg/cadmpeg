@@ -6,6 +6,8 @@
 //! A statement that cannot be read is given up as one part, and the records
 //! that need it are named as dropped by that part.
 
+use cadmpeg_core::text::is_guid_hyphenated;
+use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -1033,13 +1035,9 @@ struct PartialNameList<'a>(&'a partials::RecordPartials);
 
 impl fmt::Display for PartialNameList<'_> {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, part) in self.0.iter().enumerate() {
-            if index != 0 {
-                output.write_str(", ")?;
-            }
-            output.write_str(&part.name)?;
-        }
-        Ok(())
+        write_separated(output, self.0.iter(), ", ", |output, part| {
+            output.write_str(&part.name)
+        })
     }
 }
 
@@ -1047,13 +1045,7 @@ struct SortedPartialNameList<'a>(&'a [&'a str]);
 
 impl fmt::Display for SortedPartialNameList<'_> {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, name) in self.0.iter().enumerate() {
-            if index != 0 {
-                output.write_str(", ")?;
-            }
-            output.write_str(name)?;
-        }
-        Ok(())
+        write_separated(output, self.0, ", ", |output, name| output.write_str(name))
     }
 }
 
@@ -1507,6 +1499,7 @@ impl Parser<'_, '_, '_> {
         };
         let mut omissions = ExpansionOmissions::default();
         if !anchors.is_empty() {
+            null_circular_anchor_references(&mut anchors);
             let mut anchor_bindings = BTreeMap::new();
             for anchor in &anchors {
                 let value = try_clone_value(&anchor.value, self.budget)?;
@@ -2530,22 +2523,17 @@ fn is_decodable_string(value: &Value, implementation_level: ImplementationLevel)
     decoded_string(value, implementation_level).is_some()
 }
 
+fn is_nonempty_list_of(value: Option<&Value>, accepts: impl Fn(&Value) -> bool) -> bool {
+    matches!(value, Some(Value::List(values)) if !values.is_empty() && values.iter().all(accepts))
+}
+
 fn is_decodable_string_list(
     value: Option<&Value>,
     implementation_level: ImplementationLevel,
 ) -> bool {
-    let Some(Value::List(values)) = value else {
-        return false;
-    };
-    if values.is_empty() {
-        return false;
-    }
-    for value in values {
-        if !is_decodable_string(value, implementation_level) {
-            return false;
-        }
-    }
-    true
+    is_nonempty_list_of(value, |value| {
+        is_decodable_string(value, implementation_level)
+    })
 }
 
 fn is_decodable_string_or_omitted(
@@ -2571,18 +2559,9 @@ fn string_list_within_limit(
     implementation_level: ImplementationLevel,
     limit: usize,
 ) -> bool {
-    let Some(Value::List(values)) = value else {
-        return false;
-    };
-    if values.is_empty() {
-        return false;
-    }
-    for value in values {
-        if !string_within_limit(value, implementation_level, limit) {
-            return false;
-        }
-    }
-    true
+    is_nonempty_list_of(value, |value| {
+        string_within_limit(value, implementation_level, limit)
+    })
 }
 
 fn string_or_omitted_within_limit(
@@ -2911,6 +2890,8 @@ impl From<CodecError> for ResolveError {
 
 /// What an item's expansion is known to do before it copies anything.
 enum KnownOutcome {
+    /// The item names nothing to expand, so its values stay as they are.
+    Unchanged,
     /// Every expansion in the item fits the remaining nodes.
     Fits,
     /// The item stops at this bound.
@@ -2951,6 +2932,114 @@ impl ExpansionBounds {
             .filter(|(at, _)| *at <= budget)
             .map(|(_, bound)| bound.clone())
     }
+}
+
+/// The anchor that the resource `uri` names in this exchange.
+fn local_anchor(uri: &str, anchors: &BTreeMap<&str, usize>) -> Option<usize> {
+    anchors.get(uri.strip_prefix('#')?).copied()
+}
+
+/// Sets each circular reference between anchor values to `$`, as ISO
+/// 10303-21:2016 clause 10.2 requires. A reference is circular when the
+/// anchor that it names leads back to the anchor that holds it.
+fn null_circular_anchor_references(anchors: &mut [AnchorEntry]) {
+    fn targets(value: &Value, anchors: &BTreeMap<&str, usize>, found: &mut Vec<usize>) {
+        match value {
+            Value::Resource(uri) => found.extend(local_anchor(uri, anchors)),
+            Value::List(values) => {
+                for value in values {
+                    targets(value, anchors, found);
+                }
+            }
+            Value::Typed(_, value) => targets(value, anchors, found),
+            _ => {}
+        }
+    }
+    fn null(value: &mut Value, circular: &impl Fn(&str) -> bool) {
+        match value {
+            Value::Resource(uri) if circular(uri) => *value = Value::Omitted,
+            Value::List(values) => {
+                for value in values {
+                    null(value, circular);
+                }
+            }
+            Value::Typed(_, value) => null(value, circular),
+            _ => {}
+        }
+    }
+    let names = anchors
+        .iter()
+        .map(|anchor| anchor.name.clone())
+        .collect::<Vec<_>>();
+    let indices = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.as_str(), index))
+        .collect::<BTreeMap<_, _>>();
+    let edges = anchors
+        .iter()
+        .map(|anchor| {
+            let mut found = Vec::new();
+            targets(&anchor.value, &indices, &mut found);
+            found
+        })
+        .collect::<Vec<_>>();
+    let components = strong_components(&edges);
+    for (index, anchor) in anchors.iter_mut().enumerate() {
+        null(&mut anchor.value, &|uri| {
+            local_anchor(uri, &indices)
+                .is_some_and(|target| components[target] == components[index])
+        });
+    }
+}
+
+/// The strongly connected component of each node of the graph whose node `i`
+/// leads to the nodes `edges[i]`. Two nodes have the same component when each
+/// leads to the other.
+fn strong_components(edges: &[Vec<usize>]) -> Vec<Option<usize>> {
+    let mut entered = edges.iter().map(|_| None).collect::<Vec<Option<usize>>>();
+    let mut lowest = edges.iter().map(|_| 0).collect::<Vec<usize>>();
+    let mut components = edges.iter().map(|_| None).collect::<Vec<Option<usize>>>();
+    let mut open = Vec::new();
+    let mut walk = Vec::new();
+    let mut count = 0;
+    for root in 0..edges.len() {
+        if entered[root].is_some() {
+            continue;
+        }
+        walk.push((root, 0));
+        while let Some((node, edge)) = walk.pop() {
+            if edge == 0 {
+                entered[node] = Some(count);
+                lowest[node] = count;
+                count += 1;
+                open.push(node);
+            }
+            if let Some(target) = edges[node].get(edge).copied() {
+                walk.push((node, edge + 1));
+                match entered[target] {
+                    None => walk.push((target, 0)),
+                    Some(at) if components[target].is_none() => {
+                        lowest[node] = lowest[node].min(at);
+                    }
+                    Some(_) => {}
+                }
+                continue;
+            }
+            if let Some((parent, _)) = walk.last() {
+                lowest[*parent] = lowest[*parent].min(lowest[node]);
+            }
+            if entered[node] == Some(lowest[node]) {
+                while let Some(member) = open.pop() {
+                    components[member] = Some(node);
+                    if member == node {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    components
 }
 
 struct AnchorResolver<'a, 'ctx, 'arena> {
@@ -3002,6 +3091,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
     ) -> Result<Option<String>, ResolveError> {
         let values = values.collect::<Vec<_>>();
         match self.known_outcome(&values) {
+            KnownOutcome::Unchanged => return Ok(None),
             KnownOutcome::Bounded(bound) => return Ok(Some(bound)),
             KnownOutcome::Unknown if self.discard_allowance.is_none() => {
                 return Ok(Some(Self::discard_limit_bound()));
@@ -3032,6 +3122,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         let node_limit = Self::node_limit_bound();
         let mut budget = self.remaining_nodes;
         let mut payload = self.payload.remaining;
+        let mut changes = false;
         let mut pending = values
             .iter()
             .rev()
@@ -3046,6 +3137,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                     else {
                         continue;
                     };
+                    changes = true;
                     if let Some((_, nodes, octets)) = self.memo.get(name) {
                         let Some(rest) = budget.checked_sub(*nodes) else {
                             return KnownOutcome::Bounded(node_limit);
@@ -3065,17 +3157,22 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                         return KnownOutcome::Unknown;
                     }
                 }
-                Value::List(values) => pending.extend(values.iter().rev()),
+                Value::List(values) => {
+                    pending.extend(values.iter().rev());
+                }
                 Value::Typed(_, value) => pending.push(value),
                 _ => {}
             }
         }
-        KnownOutcome::Fits
+        if changes {
+            KnownOutcome::Fits
+        } else {
+            KnownOutcome::Unchanged
+        }
     }
 
     fn resolve_root(&mut self, value: &Value) -> Result<Value, ResolveError> {
-        let mut stack = Vec::new();
-        let (value, _, expanded_nodes) = self.resolve(value, &mut stack, self.remaining_nodes)?;
+        let (value, _, expanded_nodes) = self.resolve(value, false, self.remaining_nodes)?;
         self.remaining_nodes = self
             .remaining_nodes
             .checked_sub(expanded_nodes)
@@ -3117,10 +3214,12 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         }
     }
 
+    /// Resolves `value`, which is the value of an anchor or a part of one
+    /// when `in_anchor`.
     fn resolve(
         &mut self,
         value: &Value,
-        stack: &mut Vec<&'a str>,
+        in_anchor: bool,
         budget: usize,
     ) -> Result<(Value, usize, usize), ResolveError> {
         let _nested = self.budget.enter_nested("step_anchor_reference")?;
@@ -3142,13 +3241,8 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                     self.count_item_nodes(nodes)?;
                     return Ok((value, nodes, nodes));
                 }
-                if stack.contains(&name) {
-                    let message = format!("cyclic anchor binding <{name}>");
-                    return Err(message.into());
-                }
-                let top_level = stack.is_empty();
-                let expanded = self.expand(name, source, stack, budget);
-                if top_level {
+                let expanded = self.expand(name, source, budget);
+                if !in_anchor {
                     if let Err(ResolveError::Bounded(bound)) = &expanded {
                         self.bounds.entry(name).or_default().record(
                             budget,
@@ -3170,7 +3264,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                         .checked_sub(expanded_nodes)
                         .ok_or_else(Self::node_limit_error)?;
                     let (value, child_nodes, child_expanded_nodes) =
-                        self.resolve(value, stack, remaining)?;
+                        self.resolve(value, in_anchor, remaining)?;
                     nodes = nodes
                         .checked_add(child_nodes)
                         .ok_or_else(Self::node_limit_error)?;
@@ -3182,10 +3276,10 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                 Ok((Value::List(resolved.into()), nodes, expanded_nodes))
             }
             Value::Typed(name, nested) => {
-                if !stack.is_empty() {
+                if in_anchor {
                     self.charge_payload(node_payload(value))?;
                 }
-                let (value, nodes, expanded_nodes) = self.resolve(nested, stack, budget)?;
+                let (value, nodes, expanded_nodes) = self.resolve(nested, in_anchor, budget)?;
                 let value = Value::Typed(name.to_owned(), Box::new(value));
                 Ok((
                     value,
@@ -3194,7 +3288,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                 ))
             }
             value => {
-                if !stack.is_empty() {
+                if in_anchor {
                     self.charge_payload(node_payload(value))?;
                 }
                 Ok((try_clone_value(value, self.budget)?, 1, 0))
@@ -3202,12 +3296,11 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         }
     }
 
-    /// Expands anchor `name`, which is not memoized and not on `stack`.
+    /// Expands anchor `name`, which is not memoized.
     fn expand(
         &mut self,
         name: &'a str,
         source: &Value,
-        stack: &mut Vec<&'a str>,
         budget: usize,
     ) -> Result<(Value, usize, usize), ResolveError> {
         let counted = value_node_count(source, Self::MAX_EXPANDED_NODES, self.budget);
@@ -3218,10 +3311,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         )?;
         counted?;
         let payload_before = self.payload.remaining;
-        stack.push(name);
-        let resolved = self.resolve(source, stack, budget);
-        stack.pop();
-        let (value, nodes, _) = resolved?;
+        let (value, nodes, _) = self.resolve(source, true, budget)?;
         if nodes > budget {
             return Err(Self::node_limit_error());
         }
@@ -3329,6 +3419,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
     ) -> Result<Option<String>, ResolveError> {
         let values = values.collect::<Vec<_>>();
         match self.known_outcome(&values) {
+            KnownOutcome::Unchanged => return Ok(None),
             KnownOutcome::Bounded(bound) => return Ok(Some(bound)),
             KnownOutcome::Unknown if self.discard_allowance.is_none() => {
                 return Ok(Some(Self::discard_limit_bound()));
@@ -3359,6 +3450,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
         let node_limit = Self::node_limit_bound();
         let mut budget = self.remaining_nodes;
         let mut payload = self.payload.remaining;
+        let mut changes = false;
         let mut pending = values
             .iter()
             .rev()
@@ -3378,6 +3470,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
                 }
                 _ => continue,
             };
+            changes |= self.bindings.contains_key(&key);
             let Some(fragment) = self
                 .bindings
                 .get(&key)
@@ -3411,7 +3504,11 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
                 return KnownOutcome::Unknown;
             }
         }
-        KnownOutcome::Fits
+        if changes {
+            KnownOutcome::Fits
+        } else {
+            KnownOutcome::Unchanged
+        }
     }
 
     fn clone_leaf(&mut self, value: &Value) -> Result<Value, ResolveError> {
@@ -3473,7 +3570,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
             )));
         }
         let Some(anchor) = self.anchors.get(fragment) else {
-            return if is_uuid_fragment(fragment) {
+            return if is_guid_hyphenated(fragment) {
                 self.clone_leaf(original)
             } else {
                 self.clone_leaf(&Value::Omitted)
@@ -3590,15 +3687,6 @@ fn reference_target_matches(name: ReferenceName, value: &Value) -> bool {
             Value::Reference(_) | Value::ConstantEntity(_) | Value::Resource(_)
         ),
     }
-}
-
-fn is_uuid_fragment(fragment: &str) -> bool {
-    fragment.len() == 36
-        && fragment.as_bytes().iter().enumerate().all(|(index, byte)| {
-            matches!(index, 8 | 13 | 18 | 23)
-                .then_some(*byte == b'-')
-                .unwrap_or_else(|| byte.is_ascii_hexdigit())
-        })
 }
 
 /// Count the value nodes of `value` before anchor expansion copies it. A

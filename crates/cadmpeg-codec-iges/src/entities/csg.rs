@@ -2,7 +2,7 @@
 //! Constructive-solid primitive validation and native semantic ownership.
 
 use super::geometry::{
-    declared_orthogonal_vectors, declared_unit_vector, resolve_transform, ProjectionOutcome,
+    declared_orthogonal_vectors, declared_unit_vector, entry_transform, ProjectionOutcome,
 };
 use super::pointer;
 
@@ -10,6 +10,7 @@ use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::ProjectedGlobal;
 use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::CadIr;
@@ -159,13 +160,12 @@ pub(super) fn project(
             continue;
         };
         let factor = global.length_factor_mm();
-        if let Err(error) = resolve_transform(
-            entry.transform,
+        if let Err(error) = entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             error.non_resource()?;
@@ -407,13 +407,12 @@ pub(super) fn project(
             );
             continue;
         }
-        if let Err(error) = resolve_transform(
-            entry.transform,
+        if let Err(error) = entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             error.non_resource()?;
@@ -499,7 +498,14 @@ pub(super) fn project(
         }
         boolean_definitions.insert(entry.sequence, terms);
     }
-    let mut visited = BTreeSet::new();
+    let operands = boolean_definitions.iter().map(|(&sequence, terms)| {
+        let named = terms.iter().filter_map(|term| match term {
+            BooleanTerm::Operand(target) => Some(*target),
+            BooleanTerm::Operation => None,
+        });
+        (sequence, named)
+    });
+    let cyclic: BTreeSet<u32> = keyed_cycles(operands).unordered().collect();
     let mut boolean_validity = BTreeMap::new();
     for sequence in boolean_definitions.keys() {
         let entry = entries[sequence];
@@ -511,19 +517,7 @@ pub(super) fn project(
             &mut boolean_validity,
             ctx,
         )?;
-        let cyclic = super::directed_cycle(*sequence, &mut visited, |sequence| {
-            boolean_definitions
-                .get(&sequence)
-                .into_iter()
-                .flatten()
-                .filter_map(|term| match term {
-                    BooleanTerm::Operand(target) if boolean_definitions.contains_key(target) => {
-                        Some(*target)
-                    }
-                    BooleanTerm::Operand(_) | BooleanTerm::Operation => None,
-                })
-        });
-        if !operands_valid || cyclic {
+        if !operands_valid || cyclic.contains(sequence) {
             super::push_retained_geometry_loss(
                 &mut losses,
                 entry,
@@ -532,13 +526,12 @@ pub(super) fn project(
             continue;
         }
         let factor = global.length_factor_mm();
-        if let Err(error) = resolve_transform(
-            entry.transform,
+        if let Err(error) = entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             error.non_resource()?;
@@ -587,13 +580,12 @@ pub(super) fn project(
             continue;
         }
         let factor = global.length_factor_mm();
-        if let Err(error) = resolve_transform(
-            entry.transform,
+        if let Err(error) = entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             error.non_resource()?;

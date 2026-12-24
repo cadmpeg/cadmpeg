@@ -35,7 +35,7 @@ pub(crate) fn fitted(
         parse_angle_rad, parse_dimension_length_mm, parse_length_mm, parse_point3_mm,
         parse_positive_length_mm, parse_vector3, valid_direction,
     };
-    use crate::resolved_features::scalars::{FeatureObjectNames, FeatureObjectStarts};
+    use crate::resolved_features::scalars::FeatureObjects;
 
     if !histories
         .iter()
@@ -46,11 +46,7 @@ pub(crate) fn fitted(
     }
     let lane_objects = lanes
         .iter()
-        .map(|lane| {
-            let names = FeatureObjectNames::new(&lane.names);
-            let starts = FeatureObjectStarts::new(histories, &names);
-            (lane, names, starts)
-        })
+        .map(|lane| (lane, FeatureObjects::new(histories, lane)))
         .collect::<Vec<_>>();
     let mut fitted = HashMap::new();
     for record in histories
@@ -96,17 +92,11 @@ pub(crate) fn fitted(
             .and_then(|value| parse_angle_rad(value))
             .filter(|angle| angle.get() > 0.0);
         let mut meshes = Vec::new();
-        for (lane, names, starts) in &lane_objects {
-            let Some(name) = names.of(record) else {
+        for (lane, objects) in &lane_objects {
+            let Some(span) = objects.span(record) else {
                 continue;
             };
-            let end = starts.end(name.offset, lane.native_payload.len());
-            let Some(object) = usize::try_from(name.offset)
-                .ok()
-                .and_then(|start| lane.native_payload.get(start..end))
-            else {
-                continue;
-            };
+            let object = &lane.native_payload[span];
             for stream in crate::parasolid::extract_streams_with_offsets(object, ctx)?.streams {
                 if let Some(curve) = crate::parasolid::control_vertices::construction_curve(
                     ctx,
@@ -711,13 +701,7 @@ mod tests {
     fn helix_fit_preserves_small_model_units() {
         const RELATIVE_ERROR: f64 = 1e-10;
 
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .unwrap();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         for scale in [1e-8, 1.0, 1e8] {
             let points = (0..=16)
                 .map(|index| {
@@ -744,13 +728,7 @@ mod tests {
 
     #[test]
     fn helix_polyline_fit_recovers_axis_radius_and_rise() {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .unwrap();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let points = (0..=64)
             .map(|index| {
                 let t = f64::from(index) / 64.0;
@@ -778,13 +756,7 @@ mod tests {
 
     #[test]
     fn helix_fit_does_not_snap_axis_to_mesh_residual() {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .unwrap();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let axis_x: f64 = 4.0e-5;
         let axis_y = -(1.0 - axis_x * axis_x).sqrt();
         let points = (0..=64)

@@ -76,11 +76,7 @@ pub(crate) struct SegmentRows {
 #[cfg(test)]
 impl FromIterator<SegmentRow> for SegmentRows {
     fn from_iter<T: IntoIterator<Item = SegmentRow>>(rows: T) -> Self {
-        let mut result = Self::default();
-        for row in rows {
-            result.insert(row);
-        }
-        result
+        Self::from_parsed_rows(rows.into_iter().collect(), 0)
     }
 }
 
@@ -88,15 +84,10 @@ impl SegmentRows {
     pub(crate) fn from_parsed_rows(rows: Vec<SegmentRow>, rows_end: usize) -> Self {
         let mut identities = BTreeMap::new();
         for (ordinal, row) in rows.iter().enumerate() {
-            let external_id = row.external_id();
-            match identities.entry(external_id) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(ordinal));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
+            identities
+                .entry(row.external_id())
+                .and_modify(|held| *held = None)
+                .or_insert(Some(ordinal));
         }
         Self {
             rows,
@@ -118,17 +109,9 @@ impl SegmentRows {
 
     #[cfg(test)]
     pub(crate) fn insert(&mut self, row: SegmentRow) {
-        let id = row.external_id();
-        let ordinal = self.rows.len();
-        match self.identities.entry(id) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Some(ordinal));
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
-        self.rows.push(row);
+        let mut rows = std::mem::take(&mut self.rows);
+        rows.push(row);
+        *self = Self::from_parsed_rows(rows, self.rows_end);
     }
 
     pub(crate) fn len(&self) -> usize {

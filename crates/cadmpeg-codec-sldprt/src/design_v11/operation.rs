@@ -2,8 +2,6 @@
 //! The v11 operation of one feature-tree node: the operation family its
 //! native class establishes, or the native operation where none does.
 
-use std::collections::HashMap;
-
 use crate::classification::PrincipalPlane;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference, InputRole, Relation, Subject,
@@ -17,9 +15,9 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 
-use crate::classification::{classify, principal_plane_with_siblings, FeatureClass};
-use crate::history::classify::principal_plane_in_history;
-use crate::records::{Feature, FeatureSource};
+use crate::classification::{classify, FeatureClass};
+use crate::history::classify::PrincipalPlanes;
+use crate::records::Feature;
 
 use super::ops::source::SourceForm;
 
@@ -42,7 +40,7 @@ pub(super) const BODY_SPLIT_CLASS: &str = "moSplit_c";
 pub(super) fn operation(
     feature: &Feature,
     history: &[Feature],
-    by_source: &HashMap<FeatureSource, &Feature>,
+    principal_planes: &PrincipalPlanes<'_>,
 ) -> FeatureOperation {
     if super::sheet_native::is_flat_record(feature, history) {
         return FeatureOperation::SheetMetal(Box::new(SheetMetal {
@@ -60,9 +58,7 @@ pub(super) fn operation(
     if let Some(family) = source_family(feature) {
         return unresolved(family);
     }
-    if let Some(plane) = principal_plane_with_siblings(feature, history)
-        .or_else(|| principal_plane_in_history(feature, by_source, history))
-    {
+    if let Some(plane) = principal_planes.of(feature) {
         return principal_plane(plane);
     }
     match classify(feature) {
@@ -232,7 +228,7 @@ fn family(feature: &Feature, class: FeatureClass) -> Option<OperationFamily> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::test_support::history::bare_feature;
 
     use super::native;
     use crate::records::Feature;
@@ -240,21 +236,11 @@ mod tests {
 
     fn record(class: &str) -> Feature {
         Feature {
-            id: "sldprt:history:feature#7".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: None,
             ordinal: 7,
             name: "Node".into(),
             kind: "Localized".into(),
             input_class: Some(class.into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
+            ..bare_feature("sldprt:history:feature#7")
         }
     }
 

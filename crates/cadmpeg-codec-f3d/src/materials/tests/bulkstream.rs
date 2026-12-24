@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{raw_body_map_pair, resolved_body_binding};
+use super::raw_body_map_pair;
+use crate::test_support::body_map_fixture::resolved_body_binding;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::{f3d_with_smbh_and_protein, with_scan};
 
@@ -38,7 +39,7 @@ fn single_pass_bulkstream_matches_legacy_binding() {
     ];
     let index = crate::materials::index_body_bindings(&bindings);
     assert_eq!(
-        crate::materials::resolved_body_for_map_pair_indexed(
+        crate::materials::binding_for_map_pair(
             &index,
             "f3d:Design/BulkStream.dat:body-binding#100",
             7,
@@ -47,12 +48,12 @@ fn single_pass_bulkstream_matches_legacy_binding() {
             108,
         )
         .unwrap()
-        .as_ref()
+        .and_then(|binding| binding.body.as_ref())
         .map(cadmpeg_ir::ids::BodyId::as_str),
         Some("f3d:model:body#1")
     );
     assert_eq!(
-        crate::materials::resolved_body_for_map_pair_indexed(
+        crate::materials::binding_for_map_pair(
             &index,
             "f3d:Design/Other/BulkStream.dat:body-binding#200",
             7,
@@ -61,11 +62,11 @@ fn single_pass_bulkstream_matches_legacy_binding() {
             208,
         )
         .unwrap()
-        .as_ref()
+        .and_then(|binding| binding.body.as_ref())
         .map(cadmpeg_ir::ids::BodyId::as_str),
         Some("f3d:model:body#2")
     );
-    assert!(crate::materials::resolved_body_for_map_pair_indexed(
+    assert!(crate::materials::binding_for_map_pair(
         &index,
         "f3d:Design/BulkStream.dat:body-binding#999",
         7,
@@ -75,7 +76,7 @@ fn single_pass_bulkstream_matches_legacy_binding() {
     )
     .unwrap()
     .is_none());
-    assert!(crate::materials::resolved_body_for_map_pair_indexed(
+    assert!(crate::materials::binding_for_map_pair(
         &index,
         "f3d:Design/Other/BulkStream.dat:body-binding#300",
         7,
@@ -92,17 +93,13 @@ fn single_pass_bulkstream_matches_legacy_binding() {
     ];
     let pair_index = crate::materials::index_body_map(&pairs);
     assert_eq!(
-        crate::materials::unique_body_map_pair_indexed(&pair_index, 11, "body")
-            .unwrap()
+        crate::materials::unique_body_map_pair_indexed(&pair_index, 11)
             .map(|pair| pair.asm_key_offset),
         Some(100)
     );
-    assert!(
-        crate::materials::unique_body_map_pair_indexed(&pair_index, 99, "body")
-            .unwrap()
-            .is_none()
-    );
-    assert!(crate::materials::unique_body_map_pair_indexed(&pair_index, 22, "body").is_err());
+    for entity in [99, 22] {
+        assert!(crate::materials::unique_body_map_pair_indexed(&pair_index, entity).is_none());
+    }
 
     let archive = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
     with_scan(&archive, |scan| {

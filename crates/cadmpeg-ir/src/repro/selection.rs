@@ -254,19 +254,17 @@ pub fn select(
         }
     }
     drop(graph);
-    if let Err(error) = super::projection_size(&selected, options) {
-        match &error {
-            CodecError::Malformed(message) | CodecError::InvalidInput(message)
-                if message.contains("fragment byte limit exceeded")
-                    || message.contains("fragment row limit exceeded") =>
-            {
-                return Ok(None);
-            }
-            _ => return Err(error),
+    let projection = match super::project(&selected, options) {
+        Ok(projection) => String::from_utf8(projection).map_err(CodecError::malformed)?,
+        Err(CodecError::Malformed(message) | CodecError::InvalidInput(message))
+            if message.contains("fragment byte limit exceeded")
+                || message.contains("fragment row limit exceeded") =>
+        {
+            return Ok(None);
         }
-    }
-    let mut value =
-        crate::hash::finite_json::to_json_value(&selected).map_err(CodecError::malformed)?;
+        Err(error) => return Err(error),
+    };
+    let mut value = crate::native::replay::value(&projection).map_err(CodecError::malformed)?;
     for home in crate::document::ArenaHome::ALL {
         let Some(arenas) = value[home.as_str()].as_object_mut() else {
             continue;

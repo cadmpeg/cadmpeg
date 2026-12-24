@@ -8,6 +8,7 @@
 //! (see [`super::exact`]). A face whose carriers have no such form is left
 //! out with the reason; its records go with it.
 
+use cadmpeg_ir::eval::nurbs_domain_knots;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
@@ -76,11 +77,7 @@ fn solved_surface(geometry: &SurfaceGeometry) -> Option<&SolvedSurfaceGeometry> 
 }
 
 fn knot_domain(curve: &NurbsCurve) -> Option<[f64; 2]> {
-    let degree = usize::try_from(curve.degree()).ok()?;
-    Some([
-        *curve.knots().get(degree)?,
-        *curve.knots().get(curve.pole_count())?,
-    ])
+    nurbs_domain_knots(curve.degree(), curve.knots(), curve.pole_count())
 }
 
 /// The NURBS curve that equals `curve` over `range`.
@@ -720,11 +717,7 @@ fn pcurve_knot_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
     };
-    let degree = usize::try_from(nurbs.degree()).ok()?;
-    Some([
-        *nurbs.knots().get(degree)?,
-        *nurbs.knots().get(nurbs.pole_rows().count())?,
-    ])
+    nurbs_domain_knots(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
 }
 
 /// `interval` with its ends in increasing order.
@@ -962,30 +955,10 @@ fn coedge_pcurve(
     if rule == PcurveRule::Plane {
         return Ok(None);
     }
-    let mut intervals = Vec::with_capacity(uses.len());
-    for (use_, pcurve) in &uses {
-        let interval = use_interval(use_, pcurve, edge_range)
-            .map_err(|reason| format!("pcurve {}: {reason}", pcurve.id.as_str()))?;
-        intervals.push((interval, *pcurve));
-    }
-    let against = intervals
-        .first()
-        .is_some_and(|([start, end], _)| start > end);
-    if intervals
-        .iter()
-        .any(|([start, end], _)| (start > end) != against)
-    {
-        return Err(format!(
-            "the pcurves of coedge {} run in different directions",
-            coedge.id.as_str()
-        ));
-    }
-    if against {
-        intervals.reverse();
-    }
     let mut joined: Option<Spline> = None;
-    for (interval, pcurve) in intervals {
-        let spline = exact::pcurve_spline(ctx, &pcurve.geometry, interval)
+    for (use_, pcurve) in &uses {
+        let spline = use_interval(use_, pcurve, edge_range)
+            .and_then(|interval| exact::pcurve_spline(ctx, &pcurve.geometry, interval))
             .map_err(|reason| format!("pcurve {}: {reason}", pcurve.id.as_str()))?;
         joined = Some(match joined {
             None => spline,
@@ -1534,6 +1507,11 @@ fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
     let geometry = &mut ir.geometry;
     let key = |id: &str| id.split_once('#').map(|(_, key)| key.to_owned());
     let mut origins = HashMap::new();
+    let sources = geometry
+        .surfaces
+        .iter()
+        .map(|surface| (surface.id.as_str(), surface))
+        .collect::<HashMap<_, _>>();
     let mut seen = BTreeSet::new();
     let mut surfaces = Vec::new();
     for face in &mut geometry.faces {
@@ -1542,12 +1520,7 @@ fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
         }
         let copy = key(face.id.as_str())
             .and_then(|key| SurfaceId::mint(format!("{}.on-{key}", face.surface.as_str())).ok())
-            .zip(
-                geometry
-                    .surfaces
-                    .iter()
-                    .find(|surface| surface.id == face.surface),
-            );
+            .zip(sources.get(face.surface.as_str()).copied());
         if let Some((id, source)) = copy {
             let mut copy = source.clone();
             copy.id = id.clone();
@@ -1558,6 +1531,11 @@ fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
     }
     geometry.surfaces.extend(surfaces);
     seen.clear();
+    let sources = geometry
+        .curves
+        .iter()
+        .map(|curve| (curve.id.as_str(), curve))
+        .collect::<HashMap<_, _>>();
     let mut curves = Vec::new();
     for edge in &mut geometry.edges {
         let Some(curve) = edge.curve().cloned() else {
@@ -1568,7 +1546,7 @@ fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
         }
         let copy = key(edge.id.as_str())
             .and_then(|key| CurveId::mint(format!("{}.on-{key}", curve.as_str())).ok())
-            .zip(geometry.curves.iter().find(|source| source.id == curve));
+            .zip(sources.get(curve.as_str()).copied());
         if let Some((id, source)) = copy {
             let mut copy = source.clone();
             copy.id = id.clone();
@@ -1644,12 +1622,26 @@ fn split_gapped_edges(
     compounds: &CompoundIndex<'_>,
     ir: &mut CadIr,
 ) -> Result<Vec<EdgeSplit>, ResourceLimit> {
-    let edges = ir
-        .geometry
-        .edges
-        .iter()
-        .map(|edge| edge.id.as_str().to_owned())
-        .collect::<Vec<_>>();
+    // Only an edge on a joined curve has pieces, and a split changes the curve
+    // of no other edge.
+    let edges = {
+        let curves = ir
+            .geometry
+            .curves
+            .iter()
+            .map(|curve| (curve.id.as_str(), curve))
+            .collect::<HashMap<_, _>>();
+        ir.geometry
+            .edges
+            .iter()
+            .filter(|edge| {
+                edge.curve()
+                    .and_then(|curve| curves.get(curve.as_str()))
+                    .is_some_and(|curve| compounds.joint(curve).is_some())
+            })
+            .map(|edge| edge.id.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
     let mut splits = Vec::new();
     for edge in edges {
         let Some(cuts) = edge_cuts(ctx, compounds, ir, &edge) else {

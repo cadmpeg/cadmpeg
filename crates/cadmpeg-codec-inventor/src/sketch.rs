@@ -9,6 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
 use serde::ser::SerializeMap;
@@ -4275,7 +4276,8 @@ fn placed_endpoint_refs(
         PmDcSketchEntityKind::Line { points, .. } => {
             points.references().get(..2).unwrap_or(&[]).to_vec()
         }
-        PmDcSketchEntityKind::Circle { points, .. } => match curve_ends(points) {
+        PmDcSketchEntityKind::Circle { points, .. }
+        | PmDcSketchEntityKind::Ellipse { points, .. } => match curve_ends(points) {
             Some(CurveEnds::Bounded(..)) => points.references()[..2].to_vec(),
             _ => return Vec::new(),
         },
@@ -4291,7 +4293,11 @@ fn placed_endpoint_refs(
             endpoint_refs.push(value.id());
         }
     }
-    if placement.mirrored() && matches!(entity.kind, PmDcSketchEntityKind::Circle { .. }) {
+    let round = matches!(
+        entity.kind,
+        PmDcSketchEntityKind::Circle { .. } | PmDcSketchEntityKind::Ellipse { .. }
+    );
+    if placement.mirrored() && round {
         endpoint_refs.reverse();
     }
     endpoint_refs
@@ -4365,153 +4371,51 @@ pub(crate) fn project_placement(
     read::SketchAxes::new(axes.origin, axes.normal, axes.u_axis)
 }
 
+/// The closed profiles of the curves of one sketch, by their first curve: each
+/// closed curve, and each loop of curves that share end records. A curve with a
+/// free end does not take the loop that it hangs on.
 fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
-    let source_positions = entities
-        .iter()
-        .enumerate()
-        .map(|(index, entity)| (entity.id.as_str(), index))
-        .collect::<HashMap<_, _>>();
     let mut profiles = Vec::new();
-    for entity in entities
-        .iter()
-        .filter(|entity| !entity.construction)
-        .filter(|entity| {
-            matches!(
-                entity.curve.planar,
-                Some(PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. })
-            ) || spline::is_closed(&entity.curve)
-        })
-    {
-        profiles.push(vec![read::CurveUse {
-            entity: entity.id.clone(),
-            reversed: false,
-        }]);
-    }
-    let lines = entities
-        .iter()
-        .copied()
-        .filter(|entity| !entity.construction)
-        .filter(|entity| {
-            matches!(
-                entity.curve.planar,
-                Some(
-                    PlanarCurve::Line { .. }
-                        | PlanarCurve::Arc { .. }
-                        | PlanarCurve::Ellipse { range: Some(_), .. },
-                )
-            )
-        })
-        .filter(|entity| entity.endpoint_refs.len() == 2)
-        .collect::<Vec<_>>();
-    let mut adjacency = HashMap::<&str, Vec<usize>>::new();
-    for (index, line) in lines.iter().enumerate() {
-        for endpoint in &line.endpoint_refs {
-            adjacency.entry(endpoint.as_str()).or_default().push(index);
-        }
-    }
-    let mut visited = HashSet::new();
-    for start_index in 0..lines.len() {
-        if visited.contains(&start_index) {
+    let mut curves = Vec::new();
+    let mut ends = Vec::new();
+    for (position, entity) in entities.iter().enumerate() {
+        if entity.construction || entity.is_point() {
             continue;
         }
-        let component = line_component(start_index, &lines, &adjacency);
-        if component.iter().any(|index| {
-            lines[*index]
-                .endpoint_refs
-                .iter()
-                .any(|point| adjacency.get(point.as_str()).map_or(0, Vec::len) != 2)
-        }) {
-            for index in component {
-                visited.insert(index);
-            }
-            continue;
+        let closed = matches!(
+            entity.curve.planar,
+            Some(PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. })
+        ) || spline::is_closed(&entity.curve);
+        if closed {
+            let whole = read::CurveUse {
+                entity: entity.id.clone(),
+                reversed: false,
+            };
+            profiles.push((position, vec![whole]));
+        } else if let (Some(_), [start, end]) =
+            (&entity.curve.planar, entity.endpoint_refs.as_slice())
+        {
+            curves.push(position);
+            ends.push([start.as_str(), end.as_str()]);
         }
-        let first = lines[start_index];
-        let start_point = first.endpoint_refs[0].as_str();
-        let mut point = first.endpoint_refs[1].as_str();
-        let mut current = start_index;
-        let mut loop_uses = vec![read::CurveUse {
-            entity: first.id.clone(),
-            reversed: false,
-        }];
-        visited.insert(current);
-        while point != start_point {
-            let Some(next) = adjacency
-                .get(point)
-                .and_then(|indices| indices.iter().copied().find(|index| *index != current))
-            else {
-                loop_uses.clear();
-                break;
-            };
-            if visited.contains(&next) {
-                loop_uses.clear();
-                break;
-            }
-            let line = lines[next];
-            let reversed = line.endpoint_refs[1] == point;
-            point = if reversed {
-                line.endpoint_refs[0].as_str()
-            } else {
-                line.endpoint_refs[1].as_str()
-            };
-            current = next;
-            visited.insert(next);
-            loop_uses.push(read::CurveUse {
-                entity: line.id.clone(),
-                reversed,
+    }
+    let is_line = |curve: usize| {
+        matches!(
+            entities[curves[curve]].curve.planar,
+            Some(PlanarCurve::Line { .. })
+        )
+    };
+    for links in loops(&ends).closed {
+        if links.len() > 1 && bounds_area(&links, is_line) {
+            let uses = links.iter().map(|link| read::CurveUse {
+                entity: entities[curves[link.curve]].id.clone(),
+                reversed: link.reversed,
             });
-        }
-        // Two lines between the same two points bound no area; an arc with
-        // one other curve does.
-        let encloses = loop_uses.len() >= 3
-            || (loop_uses.len() == 2
-                && component.iter().any(|index| {
-                    matches!(lines[*index].curve.planar, Some(PlanarCurve::Arc { .. }))
-                }));
-        for index in component {
-            visited.insert(index);
-        }
-        if encloses && point == start_point {
-            profiles.push(loop_uses);
+            profiles.push((curves[links[0].curve], uses.collect()));
         }
     }
-    profiles.sort_unstable_by(|left, right| {
-        let key = |profile: &Vec<read::CurveUse>| {
-            let first = profile
-                .iter()
-                .filter_map(|entity| source_positions.get(entity.entity.as_str()))
-                .copied()
-                .min();
-            // A profile whose entities state no source position sorts after every
-            // profile that states one.
-            (first.is_none(), first)
-        };
-        key(left).cmp(&key(right))
-    });
-    profiles
-}
-
-fn line_component(
-    start: usize,
-    lines: &[&read::ReadEntity],
-    adjacency: &HashMap<&str, Vec<usize>>,
-) -> HashSet<usize> {
-    let mut component = HashSet::from([start]);
-    let mut expanded = HashSet::new();
-    let mut pending = vec![start];
-    while let Some(index) = pending.pop() {
-        for point in &lines[index].endpoint_refs {
-            if !expanded.insert(point.as_str()) {
-                continue;
-            }
-            for &neighbour in adjacency.get(point.as_str()).into_iter().flatten() {
-                if component.insert(neighbour) {
-                    pending.push(neighbour);
-                }
-            }
-        }
-    }
-    component
+    profiles.sort_by_key(|(first, _)| *first);
+    profiles.into_iter().map(|(_, uses)| uses).collect()
 }
 
 /// A rigid placement of block-definition geometry in its consuming sketch,
@@ -4803,6 +4707,7 @@ use cadmpeg_core::serde_erase::json as json_wire;
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod profile_loops;
     pub(crate) mod repeated_blocks;
     use super::{
         block_curve_offsets, block_definition_curves, distinct_operand_keys, entity_endpoint_refs,
@@ -4814,22 +4719,34 @@ pub(crate) mod tests {
         COINCIDENT_TYPE, DIRECTION_TYPE, HORIZONTAL_TYPE, LINE_TYPE, MIDPOINT_TYPE, POINT_TYPE,
         SKETCH_TYPE, TRANSFORM_TYPE,
     };
-    use crate::container::InventorContainer;
+    use super::{FacePlacementPayload, PmDcContentHeader, FACE_PLACEMENT_TYPE};
     use crate::pmdc::{PmDcReference, PmDcReferenceList};
     use crate::record_identity::Located;
-    use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
+    use crate::rse::SegmentKind;
     use crate::sketch::project;
+    use crate::test_support::located;
+    use crate::test_support::test_fixtures::assert_issue_refused_before_push;
+    use crate::test_support::test_fixtures::with_first_record;
     use crate::test_support::test_fixtures::{
         content, content_at, parse, primary_envelope_fixture,
     };
     use cadmpeg_core::decode::unique_index;
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, View};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::FiniteReal;
 
     fn real(value: f64) -> FiniteReal {
         FiniteReal::new(value).expect("finite test scalar")
+    }
+
+    /// The projection of `inventory` under the service policy, with no placed
+    /// faces.
+    fn projection(inventory: &SketchInventory) -> super::SketchProjection {
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        project(&ctx, inventory, &[]).expect("sketch projection")
     }
 
     #[test]
@@ -4840,47 +4757,6 @@ pub(crate) mod tests {
 
     fn circle_profile_entity() -> super::read::ReadEntity {
         test_entity(1, test_circle())
-    }
-
-    #[test]
-    fn line_component_collects_a_single_line() {
-        let mut entity = test_entity(2, test_line());
-        entity.endpoint_refs = vec!["point-a".into(), "point-b".into()];
-        let adjacency = std::collections::HashMap::from([
-            ("point-a", vec![0_usize]),
-            ("point-b", vec![0_usize]),
-        ]);
-        assert_eq!(super::line_component(0, &[&entity], &adjacency).len(), 1);
-    }
-
-    #[test]
-    fn lines_sharing_one_endpoint_form_one_component_and_no_profile() {
-        const LINES: u32 = 1 << 14;
-        let lines = (0..LINES)
-            .map(|ordinal| {
-                let mut line = test_entity(
-                    ordinal,
-                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
-                        start: finite_point(0.0, 0.0),
-                        end: finite_point(1.0, f64::from(ordinal)),
-                    },
-                );
-                line.endpoint_refs = vec!["hub".to_owned(), format!("tip-{ordinal}")];
-                line
-            })
-            .collect::<Vec<_>>();
-        let entities = lines.iter().collect::<Vec<_>>();
-        let mut adjacency = std::collections::HashMap::<&str, Vec<usize>>::new();
-        for (index, line) in lines.iter().enumerate() {
-            for endpoint in &line.endpoint_refs {
-                adjacency.entry(endpoint.as_str()).or_default().push(index);
-            }
-        }
-
-        let component = super::line_component(0, &entities, &adjacency);
-
-        assert_eq!(component, (0..entities.len()).collect());
-        assert!(super::build_profiles(&entities).is_empty());
     }
 
     #[test]
@@ -4916,12 +4792,13 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn sketch_projection_refuses_entity_limit_before_entity_creation() {
+    /// An inventory of one sketch that names the member record `member` and
+    /// one point record at `point_ordinal`.
+    fn sketch_with_point(member: u32, point_ordinal: u32) -> SketchInventory {
         let mut sketch_bytes = content(0);
         sketch_bytes.extend_from_slice(&0_i32.to_le_bytes());
         sketch_bytes.extend_from_slice(&1_u32.to_le_bytes());
-        sketch_bytes.extend(list(8, &[2]));
+        sketch_bytes.extend(list(8, &[member]));
         sketch_bytes.extend_from_slice(&0_u32.to_le_bytes());
         sketch_bytes.extend_from_slice(&0_u32.to_le_bytes());
         sketch_bytes.extend_from_slice(&[0; 8]);
@@ -4932,7 +4809,7 @@ pub(crate) mod tests {
         let point = parse(&point_bytes(1, 1, [0.0, 0.0]), |_, source| {
             parse_entity(SketchEntityTag::Point, source, 22).expect("point record")
         });
-        let inventory = SketchInventory {
+        SketchInventory {
             projection_links: Vec::new(),
             edge_items: Vec::new(),
             selector_sources: Vec::new(),
@@ -4946,14 +4823,19 @@ pub(crate) mod tests {
                 point,
                 crate::record_identity::RecordTypeId::from_bytes(POINT_TYPE),
                 cadmpeg_ir::identity_key!("segment"),
-                1,
+                point_ordinal,
             )],
             transforms: Vec::new(),
             directions: Vec::new(),
             constraints: Vec::new(),
             text_members: Vec::new(),
             issues: Vec::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn sketch_projection_refuses_entity_limit_before_entity_creation() {
+        let inventory = sketch_with_point(2, 1);
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
         policy.limits.max_entities = 0;
@@ -4972,42 +4854,7 @@ pub(crate) mod tests {
 
     #[test]
     fn sketch_reference_cannot_name_the_maximum_record_ordinal() {
-        let mut sketch_bytes = content(0);
-        sketch_bytes.extend_from_slice(&0_i32.to_le_bytes());
-        sketch_bytes.extend_from_slice(&1_u32.to_le_bytes());
-        sketch_bytes.extend(list(8, &[u32::MAX]));
-        sketch_bytes.extend_from_slice(&0_u32.to_le_bytes());
-        sketch_bytes.extend_from_slice(&0_u32.to_le_bytes());
-        sketch_bytes.extend_from_slice(&[0; 8]);
-        sketch_bytes.extend(list(2, &[]));
-        let sketch = parse(&sketch_bytes, |_, source| {
-            parse_sketch(source, 22).expect("sketch record")
-        });
-        let point = parse(&point_bytes(1, 1, [0.0, 0.0]), |_, source| {
-            parse_entity(SketchEntityTag::Point, source, 22).expect("point record")
-        });
-        let inventory = SketchInventory {
-            projection_links: Vec::new(),
-            edge_items: Vec::new(),
-            selector_sources: Vec::new(),
-            sketches: vec![Located::new(
-                sketch,
-                crate::record_identity::RecordTypeId::from_bytes(SKETCH_TYPE),
-                cadmpeg_ir::identity_key!("segment"),
-                0,
-            )],
-            entities: vec![Located::new(
-                point,
-                crate::record_identity::RecordTypeId::from_bytes(POINT_TYPE),
-                cadmpeg_ir::identity_key!("segment"),
-                u32::MAX,
-            )],
-            transforms: Vec::new(),
-            directions: Vec::new(),
-            constraints: Vec::new(),
-            text_members: Vec::new(),
-            issues: Vec::new(),
-        };
+        let inventory = sketch_with_point(u32::MAX, u32::MAX);
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("projection context");
@@ -5151,25 +4998,14 @@ pub(crate) mod tests {
         payload: &[u8],
         policy: DecodePolicy,
     ) -> Result<SketchInventory, CodecError> {
-        let bytes = primary_envelope_fixture();
-        let payload = payload.to_vec();
-        let arena = DecodeArena::new();
-        let (setup_ctx, source) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("envelope view");
-        let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
-        let segment = &mut container.rse.segments[0];
-        segment.kind = SegmentKind::PmDc;
-        let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
-            panic!("framed bulk fixture");
-        };
-        let RecordFrameState::Framed(table) = &mut bulk.records else {
-            panic!("framed record fixture");
-        };
-        table.records[0].type_id = type_id;
-        table.records[0].payload = View::over_retained(&payload);
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("input view");
-        inventory(&ctx, &container.rse)
+        with_first_record(
+            &primary_envelope_fixture(),
+            type_id,
+            payload,
+            policy,
+            |segment| segment.kind = SegmentKind::PmDc,
+            inventory,
+        )
     }
 
     #[test]
@@ -5188,21 +5024,9 @@ pub(crate) mod tests {
 
     #[test]
     fn sketch_parse_issue_refuses_entity_limit_before_push() {
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_entities = 0;
-        assert!(matches!(
-            inventory_with_record(TRANSFORM_TYPE, &[], policy),
-            Err(CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::Entities
-                    && limit.operation == "admit Inventor PmDc sketch issue"
-        ));
-        assert_eq!(
-            inventory_with_record(TRANSFORM_TYPE, &[], DecodePolicy::service())
-                .expect("build the record inventory")
-                .issues
-                .len(),
-            1
-        );
+        assert_issue_refused_before_push("admit Inventor PmDc sketch issue", |policy| {
+            inventory_with_record(TRANSFORM_TYPE, &[], policy).map(|found| found.issues.len())
+        });
     }
 
     #[test]
@@ -6126,19 +5950,6 @@ pub(crate) mod tests {
         assert_eq!(projected.reads.sketches[0].profiles[0].len(), 2);
     }
 
-    fn located(
-        value: PmDcSketchEntityPayload,
-        type_id: [u8; 16],
-        ordinal: u32,
-    ) -> PmDcSketchEntity {
-        Located::new(
-            value,
-            crate::record_identity::RecordTypeId::from_bytes(type_id),
-            cadmpeg_ir::identity_key!("segment"),
-            ordinal,
-        )
-    }
-
     /// A block instance in sketch record 2 at `ordinal`, placing definition
     /// record 40 with the explicit cells of `placement`.
     fn block_instance(ordinal: u32, masks: [u16; 2], placement: &[f64]) -> PmDcSketchEntity {
@@ -6371,13 +6182,13 @@ pub(crate) mod tests {
 
     /// The same record read as a tangent relation.
     fn as_tangent(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
-        let mut wire = json_wire::to_value(relation).expect("relation wire");
-        wire["kind"] = cadmpeg_core::json!({
-            "form": "tangent",
-            "first": wire["kind"]["first"].clone(),
-            "second": wire["kind"]["second"].clone(),
-        });
-        json_wire::from_value(wire).expect("tangent wire")
+        crate::test_support::sketch_relations::rewired(relation, "tangent wire", |wire| {
+            wire["kind"] = cadmpeg_core::json!({
+                "form": "tangent",
+                "first": wire["kind"]["first"].clone(),
+                "second": wire["kind"]["second"].clone(),
+            });
+        })
     }
 
     #[test]
@@ -6398,18 +6209,11 @@ pub(crate) mod tests {
         ordinal: u32,
         curve: cadmpeg_ir::design::ops::sketch::PlanarCurve,
     ) -> super::read::ReadEntity {
-        super::read::ReadEntity {
-            id: cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
-                "inventor:test:entity#{ordinal}"
-            ))
-            .expect("entity id"),
-            sketch: cadmpeg_ir::design::ids::SketchId::mint("inventor:test:sketch#1")
-                .expect("sketch id"),
-            curve: super::read::ReadCurve::geometric(curve),
-            construction: false,
-            native_ref: None,
-            endpoint_refs: Vec::new(),
-        }
+        crate::test_support::read_entity(
+            format!("inventor:test:entity#{ordinal}"),
+            cadmpeg_ir::design::ids::SketchId::mint("inventor:test:sketch#1").expect("sketch id"),
+            super::read::ReadCurve::geometric(curve),
+        )
     }
 
     fn test_line() -> cadmpeg_ir::design::ops::sketch::PlanarCurve {
@@ -6771,6 +6575,70 @@ pub(crate) mod tests {
             [1e12, 12e12 + 1.],
             [1e12 + 1., 12e12 + 13.]
         ));
+    }
+
+    /// The member losses of records of the types `ids`, of which the first
+    /// `unresolved` are unresolved and the first `admitted` are admitted.
+    fn generated_member_losses(
+        unresolved: u32,
+        admitted: u32,
+        ids: &[[u8; 16]],
+    ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        let first = |count| (0..count).map(|ordinal| ("generated", ordinal)).collect();
+        super::curve::member_loss_counts(
+            &first(unresolved),
+            &first(admitted),
+            ids.iter()
+                .zip(0..)
+                .map(|(id, ordinal)| ("generated", ordinal, *id)),
+        )
+    }
+
+    /// Asserts that `losses` are the loss `code` for `retained` members without
+    /// a curve and the generic loss for one member, and returns the former.
+    #[track_caller]
+    fn assert_family_and_one_other_loss<'a>(
+        losses: &'a [cadmpeg_ir::report::loss::LossNote],
+        code: &str,
+        retained: &str,
+    ) -> &'a cadmpeg_ir::report::loss::LossNote {
+        let family = losses
+            .iter()
+            .find(|loss| loss.code.local_code() == code)
+            .expect("family loss");
+        assert!(family.message.contains(retained));
+        assert!(family.message.contains("stores no curve"));
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "sketch.member-native"
+                && loss.message.contains("Retained 1")));
+        assert_eq!(losses.len(), 2);
+        family
+    }
+
+    /// Adds the hinted relation and lists it as member 12 of the sketch.
+    fn add_relation(inventory: &mut SketchInventory) {
+        inventory.constraints.push(hinted_relation(0));
+        text_member::list_member(inventory, 11);
+    }
+
+    /// The face placement record `ordinal` that names transform `transform_index`.
+    fn face_placement(
+        header: &PmDcContentHeader,
+        transform_index: u32,
+        ordinal: u32,
+    ) -> Located<FacePlacementPayload> {
+        Located::new(
+            FacePlacementPayload {
+                save_version_major: 22,
+                header: header.clone(),
+                transform: PmDcReference::new(transform_index, false)
+                    .expect("test reference index fits 31 bits"),
+            },
+            crate::record_identity::RecordTypeId::from_bytes(FACE_PLACEMENT_TYPE),
+            cadmpeg_ir::identity_key!("segment"),
+            ordinal,
+        )
     }
 
     mod amdc;

@@ -6,11 +6,15 @@ use super::{split_rows, Rows};
 use crate::archive::source_record;
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
+use crate::reader::{expression, parameter};
 use crate::reader::{id, optional_rows, rows, text, Mapping};
 use cadmpeg_ir::design::construction::FrameAxis;
-use cadmpeg_ir::design::ops::shared::{Alignment, JointMotion};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ops::shared::{Alignment, AxisLimits, Bounds, JointMotion};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::products::JointId;
+use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::dropped_with;
 use cadmpeg_ir::unknown::part::Cause;
@@ -22,6 +26,8 @@ use std::collections::BTreeMap;
 pub(in crate::reader) struct Mate {
     pub(in crate::reader) id: JointId,
     pub(in crate::reader) motion: JointMotion,
+    pub(in crate::reader) limits: Vec<AxisLimits>,
+    pub(in crate::reader) parameters: Vec<parameter::Parameter>,
     pub(in crate::reader) alignment: Option<Alignment>,
     pub(in crate::reader) frames: [Transform; 2],
     pub(in crate::reader) native_paths: [Vec<String>; 2],
@@ -134,7 +140,7 @@ pub(super) fn project(
                         "solved connector world frames leave the axis sense unstated",
                     )?;
                 }
-                let unread = quantities(structure, assembly, feature, &mut notes)?;
+                let unread = quantities(structure, assembly, feature, &mut notes, &mut mate)?;
                 mate.unread = unread.partial || !unread.ids.is_empty();
                 structure.mates.push(mate);
                 if !unread.ids.is_empty() {
@@ -149,12 +155,13 @@ pub(super) fn project(
 }
 
 /// The mate types that map to a paired joint.
-const PAIRED_MATE_TYPES: [&str; 6] = [
+const PAIRED_MATE_TYPES: [&str; 7] = [
     "FASTENED",
     "REVOLUTE",
     "SLIDER",
     "CYLINDRICAL",
     "PLANAR",
+    "PIN_SLOT",
     "BALL",
 ];
 
@@ -239,6 +246,10 @@ fn mate(
             }
             JointMotion::Planar { axis: FrameAxis::Z }
         }
+        "PIN_SLOT" => JointMotion::PinSlot {
+            axis: FrameAxis::Z,
+            slide: FrameAxis::X,
+        },
         "BALL" => JointMotion::Ball,
         other => {
             return Err(unsupported(format!(
@@ -259,6 +270,8 @@ fn mate(
     Ok(Mate {
         id: joint,
         motion,
+        limits: Vec::new(),
+        parameters: Vec::new(),
         alignment,
         frames: [first.frame, second.frame],
         native_paths: [first.steps, second.steps],
@@ -375,6 +388,7 @@ fn quantities(
     assembly: &Value,
     feature: &Value,
     notes: &mut usize,
+    mate: &mut Mate,
 ) -> Result<Unread, Error> {
     let mut partial = false;
     let eid = assembly
@@ -388,6 +402,7 @@ fn quantities(
         .get(&(eid.into(), native.into()))
         .copied();
     let mut parameters = Vec::new();
+    let mut stored = BTreeMap::new();
     for owner in [Some(feature), feature.get("featureData"), response]
         .into_iter()
         .flatten()
@@ -413,6 +428,7 @@ fn quantities(
                 .get("parameterId")
                 .and_then(Value::as_str)
                 .unwrap_or("unnamed parameter");
+            stored.insert(native.to_owned(), parameter);
             parameters.push((
                 native.to_owned(),
                 parameter
@@ -442,12 +458,20 @@ fn quantities(
         .filter_map(|(name, _)| Switch::new(name))
         .collect();
     let mut ids = std::collections::BTreeSet::new();
+    let enabled = stored
+        .get("limitsEnabled")
+        .and_then(|row| row.get("value"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    let mut rotations = BTreeMap::<u8, Bounds<Angle>>::new();
+    let mut translations = BTreeMap::<u8, Bounds<Length>>::new();
     for (name, value) in parameters {
         if matches!(
             name.as_str(),
             "mateType"
                 | "mateConnectorQueryList"
                 | "mateConnectors"
+                | "mateConnectorsQuery"
                 | "entities"
                 | "name"
                 | "suppressed"
@@ -456,6 +480,50 @@ fn quantities(
                 | "flipPrimaryAxis"
                 | "flipSecondaryAxis"
         ) {
+            continue;
+        }
+        if name == "mateLimits" && value.as_object().is_some_and(serde_json::Map::is_empty) {
+            continue;
+        }
+        if let Some((angle, axis, minimum)) = limit_axis(&name) {
+            if !enabled || !visible_limit(&mate.motion, angle, axis) {
+                continue;
+            }
+            if let Some(row) = stored.get(&name) {
+                if row.get("isNull").and_then(Value::as_bool) == Some(true) {
+                    continue;
+                }
+                let dimension = if angle {
+                    expression::Dimension::Angle
+                } else {
+                    expression::Dimension::Length
+                };
+                if let Some(parameter) = limit_parameter(row, dimension, mate) {
+                    if angle {
+                        bind(rotations.entry(axis), minimum, &parameter.id);
+                    } else {
+                        bind(translations.entry(axis), minimum, &parameter.id);
+                    }
+                    mate.parameters.push(parameter);
+                    continue;
+                }
+            }
+            ids.insert(name);
+            continue;
+        }
+        if name == "limitEulerConeAngleMax"
+            && (!enabled || !matches!(mate.motion, JointMotion::Ball))
+        {
+            continue;
+        }
+        if name == "limitEulerConeAngleMax"
+            && stored
+                .get(&name)
+                .is_some_and(|row| row.get("isNull").and_then(Value::as_bool) == Some(true))
+        {
+            continue;
+        }
+        if name == "limitsEnabled" {
             continue;
         }
         let lower = name.to_ascii_lowercase();
@@ -489,10 +557,62 @@ fn quantities(
         }
         ids.insert(name);
     }
+    mate.limits.extend(
+        translations
+            .into_iter()
+            .map(|(axis, bounds)| AxisLimits::Translation {
+                axis: frame_axis(axis),
+                limits: Some(bounds),
+                rest: None,
+            }),
+    );
+    mate.limits.extend(
+        rotations
+            .into_iter()
+            .map(|(axis, bounds)| AxisLimits::Rotation {
+                axis: frame_axis(axis),
+                limits: Some(bounds),
+                rest: None,
+            }),
+    );
+    if !mate.limits.is_empty() {
+        structure.mate_loss(
+            notes,
+            native,
+            OnshapeLossCode::MateLimitsAssumed,
+            "bounds are interpreted from the first connector toward the second; ONSHAPE-011",
+        )?;
+    }
     Ok(Unread {
         ids: ids.into_iter().collect(),
         partial,
     })
+}
+
+fn frame_axis(axis: u8) -> FrameAxis {
+    match axis {
+        0 => FrameAxis::X,
+        1 => FrameAxis::Y,
+        _ => FrameAxis::Z,
+    }
+}
+
+/// Binds the lower or upper bound of one axis to `parameter`.
+fn bind<Q>(
+    entry: std::collections::btree_map::Entry<'_, u8, Bounds<Q>>,
+    minimum: bool,
+    parameter: &ParameterId,
+) {
+    let bound = entry.or_insert(Bounds {
+        min: None,
+        max: None,
+    });
+    let binding = Some(Dimension::Parameter(parameter.clone()));
+    if minimum {
+        bound.min = binding;
+    } else {
+        bound.max = binding;
+    }
 }
 
 /// Lowercase words of a parameter name, split at separators and camel-case
@@ -566,4 +686,65 @@ impl Switch {
 
 fn is_family(token: &str) -> bool {
     matches!(token, "limit" | "offset")
+}
+
+fn limit_parameter(
+    row: &Value,
+    dimension: expression::Dimension,
+    mate: &Mate,
+) -> Option<parameter::Parameter> {
+    let name = row.get("parameterId")?.as_str()?;
+    let stored = parameter::Row::new(row, dimension, 0, 0);
+    let text = stored.expression.clone().or_else(|| {
+        Some(format!(
+            "{} {}",
+            row.get("value")?.as_f64()?,
+            row.get("units")?.as_str()?
+        ))
+    })?;
+    if !crate::reader::design::parameters::readable_limit(&text, dimension) {
+        return None;
+    }
+    Some(parameter::Parameter {
+        id: parameter::mint(&format!("{}:{name}", mate.id)).ok()?,
+        owner: Some(cadmpeg_ir::design::ids::FeatureId::mint(mate.id.as_str()).ok()?),
+        name: name.to_owned(),
+        dimension,
+        value: stored.value,
+        definition: expression::Definition {
+            expression: text,
+            dependencies: Vec::new(),
+        },
+        kind: parameter::Kind::Quantity("mate-limit"),
+        row: stored,
+    })
+}
+
+fn limit_axis(name: &str) -> Option<(bool, u8, bool)> {
+    Some(match name {
+        "limitXMin" => (false, 0, true),
+        "limitXMax" => (false, 0, false),
+        "limitYMin" => (false, 1, true),
+        "limitYMax" => (false, 1, false),
+        "limitZMin" => (false, 2, true),
+        "limitZMax" => (false, 2, false),
+        "limitAxialXMin" => (true, 0, true),
+        "limitAxialXMax" => (true, 0, false),
+        "limitAxialYMin" => (true, 1, true),
+        "limitAxialYMax" => (true, 1, false),
+        "limitAxialZMin" => (true, 2, true),
+        "limitAxialZMax" => (true, 2, false),
+        _ => return None,
+    })
+}
+
+fn visible_limit(motion: &JointMotion, angle: bool, axis: u8) -> bool {
+    match motion {
+        JointMotion::Revolute { .. } => angle && axis == 2,
+        JointMotion::Slider { .. } => !angle && axis == 2,
+        JointMotion::Cylindrical { .. } => axis == 2,
+        JointMotion::Planar { .. } => (angle && axis == 2) || (!angle && axis < 2),
+        JointMotion::PinSlot { .. } => (angle && axis == 2) || (!angle && axis == 0),
+        _ => false,
+    }
 }

@@ -122,6 +122,7 @@ fn join<'a>(
     Some(Joined {
         edges: edges_out,
         face: InputFace {
+            sample: None,
             id: face_selection::face_id(token, face_source).ok()?,
             selector: face_source,
         },

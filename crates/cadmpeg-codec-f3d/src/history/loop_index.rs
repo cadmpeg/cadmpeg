@@ -3,31 +3,28 @@
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 use std::collections::HashMap;
 
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+
 pub(super) struct LoopIndex<'a> {
-    pub(super) face_loops: HashMap<i64, Option<&'a [i64]>>,
-    pub(super) loop_coedges: HashMap<i64, Option<&'a [i64]>>,
-    pub(super) coedge_edges: HashMap<i64, Option<i64>>,
-    pub(super) vertex_points: HashMap<i64, Option<i64>>,
-    pub(super) positions: HashMap<i64, Option<cadmpeg_ir::math::Point3>>,
+    pub(super) face_loops: FastMap<i64, Option<&'a [i64]>>,
+    pub(super) loop_coedges: FastMap<i64, Option<&'a [i64]>>,
+    pub(super) coedge_edges: FastMap<i64, Option<i64>>,
+    pub(super) vertex_points: FastMap<i64, Option<i64>>,
+    pub(super) positions: FastMap<i64, Option<cadmpeg_ir::math::Point3>>,
 }
 
-fn unique_values<K: Eq + std::hash::Hash, V>(
+fn unique_rows<K: Eq + std::hash::Hash, V>(
     rows: impl IntoIterator<Item = (K, V)>,
-) -> HashMap<K, Option<V>> {
-    let mut values = HashMap::new();
-    for (key, value) in rows {
-        values
-            .entry(key)
-            .and_modify(|value| *value = None)
-            .or_insert(Some(value));
-    }
-    values
+) -> FastMap<K, Option<V>> {
+    let mut table = FastMap::default();
+    cadmpeg_core::decode::extend_unique(&mut table, rows);
+    table
 }
 
 impl<'a> LoopIndex<'a> {
     pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         let relations = |rows: &'a [AsmHistoricalRelation]| {
-            unique_values(
+            unique_rows(
                 rows.iter()
                     .map(|row| (row.owner_ref, row.member_refs.as_slice())),
             )
@@ -35,19 +32,19 @@ impl<'a> LoopIndex<'a> {
         Self {
             face_loops: relations(&topology.face_loops),
             loop_coedges: relations(&topology.loop_coedges),
-            coedge_edges: unique_values(
+            coedge_edges: unique_rows(
                 topology
                     .coedge_topology
                     .iter()
                     .map(|row| (row.coedge, row.edge)),
             ),
-            vertex_points: unique_values(
+            vertex_points: unique_rows(
                 topology
                     .vertex_points
                     .iter()
                     .map(|row| (row.entity, row.carrier)),
             ),
-            positions: unique_values(
+            positions: unique_rows(
                 topology
                     .point_positions
                     .iter()

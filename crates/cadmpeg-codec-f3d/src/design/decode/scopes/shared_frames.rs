@@ -2,13 +2,17 @@
 //! Small record-reference, transform, fixed-scalar and operation-code readers shared by several
 //! scope families.
 
-use crate::bytes::f64s_at;
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::matrix_rows_at;
 use crate::bytes::take_reference;
+use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::typed_fixed_extrude_scalar_frame as typed_extrude_scalar;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::records::identity::Located;
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
 pub(in crate::design::decode) fn exact_indexed_header_at(
@@ -31,12 +35,7 @@ pub(in crate::design::decode) fn rigid_transform_at(
     bytes: &[u8],
     at: usize,
 ) -> Option<crate::records::sketch_placement::SketchPlacementMatrix> {
-    let values = f64s_at::<16>(bytes, at)?;
-    let mut transform = [[0.0; 4]; 4];
-    for (ordinal, value) in values.into_iter().enumerate() {
-        transform[ordinal / 4][ordinal % 4] = value;
-    }
-    transform.try_into().ok()
+    matrix_rows_at(bytes, at)?.try_into().ok()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -180,6 +179,92 @@ pub(in crate::design) fn extrude_operation_at(
         4 => Some(DesignExtrudeOperation::NewBody),
         _ => None,
     }
+}
+
+/// The boolean that the byte at `at` stores as 0 or 1.
+pub(super) fn located_flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
+    Some(Located {
+        value: super::prologue_fields::flag_byte_at(bytes, at)?,
+        offset: u64_from_index(at),
+    })
+}
+
+/// Take `count` bytes that are all zero.
+pub(in crate::design::decode) fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
+    view.take(count)?
+        .iter()
+        .all(|byte| *byte == 0)
+        .then_some(())
+}
+
+/// Byte length of a marked record reference.
+pub(in crate::design::decode) const MARKED_REFERENCE_LEN: usize = 11;
+
+/// Read `count` distinct marked record references and advance `cursor` past
+/// them.
+pub(super) fn distinct_marked_references(
+    frame: &[u8],
+    cursor: &mut usize,
+    count: u32,
+) -> Option<Vec<u32>> {
+    let count = usize::try_from(count).ok()?;
+    if count > frame.len() / MARKED_REFERENCE_LEN {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..count {
+        let value = marked_record_reference(frame, *cursor)?;
+        if !seen.insert(value) {
+            return None;
+        }
+        out.push(value);
+        *cursor += MARKED_REFERENCE_LEN;
+    }
+    Some(out)
+}
+
+/// Read the occurrence and identity GUID texts of an identity record. The
+/// occurrence text ends where the identity text starts.
+pub(super) fn identity_guid_pair(
+    bytes: &[u8],
+    start: usize,
+    occurrence: usize,
+    identity: usize,
+) -> Result<
+    Option<(
+        crate::records::mesh::DesignRelaxedGuidText,
+        crate::records::mesh::DesignRelaxedGuidText,
+        u64,
+        u64,
+    )>,
+    CodecError,
+> {
+    (|| {
+        let occurrence_at = start.checked_add(occurrence)?;
+        let identity_at = start.checked_add(identity)?;
+        let (occurrence_guid, occurrence_end) = match fixed_relaxed_guid_text(bytes, occurrence_at)
+        {
+            Ok(Some(value)) => value,
+            Ok(None) => return None,
+            Err(error) => return Some(Err(error)),
+        };
+        let (identity_guid, identity_end) = match fixed_relaxed_guid_text(bytes, identity_at) {
+            Ok(Some(value)) => value,
+            Ok(None) => return None,
+            Err(error) => return Some(Err(error)),
+        };
+        if occurrence_end != identity_at || identity_end != identity_at.checked_add(76)? {
+            return None;
+        }
+        Some(Ok((
+            occurrence_guid,
+            identity_guid,
+            u64::try_from(occurrence_at.checked_add(4)?).ok()?,
+            u64::try_from(identity_at.checked_add(4)?).ok()?,
+        )))
+    })()
+    .transpose()
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ use crate::native::operation::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::document::{CadIr, ProceduralOwners};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -169,10 +169,10 @@ impl<'a> FeatureProjectionIndex<'a> {
                 sphere_surfaces.insert(&surface.id);
             }
         }
-        let owners = crate::decode::procedural_owners::index_surface_owners(arenas.surfaces);
+        let owners = ProceduralOwners::of_surfaces(arenas.surfaces);
         let mut owned_procedurals = BTreeMap::<_, Vec<_>>::new();
         for (position, procedural) in arenas.procedural_surfaces.iter().enumerate() {
-            if let Some(owner) = owners.owner(&procedural.id) {
+            if let Some(owner) = owners.get(procedural.id.as_str()) {
                 owned_procedurals
                     .entry(owner)
                     .or_default()
@@ -1194,19 +1194,18 @@ pub(super) fn simple_hole_operations(
             .cmp(&operation_positions.get(second.operation_label.as_str()))
             .then_with(|| first.operation_label.cmp(&second.operation_label))
     });
+    let template_operations = ordered_templates
+        .iter()
+        .map(|template| template.operation_label.as_str())
+        .collect::<BTreeSet<_>>();
     let mut selected_group = None;
     for group in groups {
-        let same_operations = group.members.iter().all(|member| {
-            ordered_templates
-                .iter()
-                .any(|template| template.operation_label == member.operation_label)
-        }) && ordered_templates.iter().all(|template| {
-            group
-                .members
-                .iter()
-                .any(|member| member.operation_label == template.operation_label)
-        });
-        if same_operations && selected_group.replace(group).is_some() {
+        let group_operations = group
+            .members
+            .iter()
+            .map(|member| member.operation_label.as_str())
+            .collect::<BTreeSet<_>>();
+        if group_operations == template_operations && selected_group.replace(group).is_some() {
             return None;
         }
     }
@@ -1593,35 +1592,28 @@ pub(super) fn counterbore_body_projection(
     operations: &[String],
     outputs: &BTreeMap<String, Vec<BodyId>>,
 ) -> Result<Option<HoleBodyProjection>, CodecError> {
-    let ir = geometry.ir;
-    if operations.is_empty() || !hole_operations_are_unique(operations) {
-        return Ok(None);
-    }
-    let Some(operations_by_body) = hole_operations_by_body(geometry, operations, outputs) else {
-        return Ok(None);
-    };
     let mut projected_outputs = BTreeMap::new();
     let mut diameters = BTreeMap::new();
     let mut counterbores = BTreeMap::new();
-    let solid_bodies = geometry.solid_bodies();
-    let carriers = geometry.carriers();
-    for (body, operations) in operations_by_body {
-        let [operation] = operations.as_slice() else {
-            // A counterbore pair has no serialized operation-to-pair relation
-            // once multiple operations share one result body. Do not assign
-            // geometry to history order.
+    // A counterbore pair has no serialized operation-to-pair relation once
+    // multiple operations share one result body, so geometry is never assigned
+    // to history order.
+    let Some(bodies) = single_operation_bodies(geometry, operations, outputs) else {
+        return Ok(None);
+    };
+    for entry in bodies {
+        let Some((operation, body, body_faces)) = entry else {
             return Ok(None);
         };
-        let Some(body_faces) = solid_bodies.connected_solid_body_faces(&body) else {
-            return Ok(None);
-        };
-        let Some(witnesses) = counterbore_cylinders(ctx, ir, carriers, &body_faces)? else {
+        let Some(witnesses) =
+            counterbore_cylinders(ctx, geometry.ir, geometry.carriers(), &body_faces)?
+        else {
             return Ok(None);
         };
         let [witness] = witnesses.as_slice() else {
             return Ok(None);
         };
-        insert_hole_output_body(&mut projected_outputs, operation, &body);
+        insert_hole_output_body(&mut projected_outputs, &operation, &body);
         let Some(diameter) = Length::new(witness.bore_radius * 2.0) else {
             return Ok(None);
         };
@@ -1632,7 +1624,7 @@ pub(super) fn counterbore_body_projection(
         ) else {
             return Ok(None);
         };
-        counterbores.insert(operation.clone(), Counterbore { diameter, depth });
+        counterbores.insert(operation, Counterbore { diameter, depth });
     }
     Ok(Some(HoleBodyProjection {
         outputs: projected_outputs,
@@ -1647,30 +1639,20 @@ pub(super) fn blind_hole_body_projection(
     operations: &[String],
     outputs: &BTreeMap<String, Vec<BodyId>>,
 ) -> Option<HoleBodyProjection> {
-    let ir = geometry.ir;
-    if operations.is_empty() || !hole_operations_are_unique(operations) {
-        return None;
-    }
-    let operations_by_body = hole_operations_by_body(geometry, operations, outputs)?;
     let mut projected_outputs = BTreeMap::new();
     let mut diameters = BTreeMap::new();
     let mut blind_depths = BTreeMap::new();
-    let solid_bodies = geometry.solid_bodies();
-    let carriers = geometry.carriers();
-    for (body, operations) in operations_by_body {
-        let [operation] = operations.as_slice() else {
-            return None;
-        };
-        let body_faces = solid_bodies.connected_solid_body_faces(&body)?;
-        let witnesses = blind_bore_cylinders(ir, carriers, &body_faces)?;
+    for entry in single_operation_bodies(geometry, operations, outputs)? {
+        let (operation, body, body_faces) = entry?;
+        let witnesses = blind_bore_cylinders(geometry.ir, geometry.carriers(), &body_faces)?;
         let [witness] = witnesses.as_slice() else {
             return None;
         };
-        insert_hole_output_body(&mut projected_outputs, operation, &body);
+        insert_hole_output_body(&mut projected_outputs, &operation, &body);
         let diameter = Length::new(witness.bore_radius * 2.0)?;
         diameters.insert(operation.clone(), diameter);
         let depth = NonZeroLength::new(witness.depth)?;
-        blind_depths.insert(operation.clone(), depth);
+        blind_depths.insert(operation, depth);
     }
     Some(HoleBodyProjection {
         outputs: projected_outputs,
@@ -1713,48 +1695,55 @@ pub(super) fn hole_axis_placements_for_operations(
     placements
 }
 
+/// The operation, body and connected solid faces of every body that hole
+/// operations own. An entry is `None` for a body without solid faces or with
+/// more than one operation. The faces of a body are read when its entry is.
+fn single_operation_bodies<'g, 'a>(
+    geometry: &'g HoleGeometry<'a>,
+    operations: &[String],
+    outputs: &BTreeMap<String, Vec<BodyId>>,
+) -> Option<impl Iterator<Item = Option<(String, BodyId, Vec<&'a Face>)>> + 'g> {
+    if operations.is_empty() || !hole_operations_are_unique(operations) {
+        return None;
+    }
+    let operations_by_body = hole_operations_by_body(geometry, operations, outputs)?;
+    let solid_bodies = geometry.solid_bodies();
+    Some(operations_by_body.into_iter().map(|(body, operations)| {
+        let [operation] = <[String; 1]>::try_from(operations).ok()?;
+        let faces = solid_bodies.connected_solid_body_faces(&body)?;
+        Some((operation, body, faces))
+    }))
+}
+
 pub(super) fn counterbore_axis_placements_for_operations(
     ctx: &DecodeContext<'_>,
     geometry: &HoleGeometry<'_>,
     operations: &[String],
     outputs: &BTreeMap<String, Vec<BodyId>>,
 ) -> Result<BTreeMap<String, HolePosition>, CodecError> {
-    let ir = geometry.ir;
-    if operations.is_empty() || !hole_operations_are_unique(operations) {
-        return Ok(BTreeMap::new());
-    }
-    let Some(operations_by_body) = hole_operations_by_body(geometry, operations, outputs) else {
-        return Ok(BTreeMap::new());
-    };
-    let solid_bodies = geometry.solid_bodies();
-    let carriers = geometry.carriers();
     let mut placements = BTreeMap::new();
-    for (body, operations) in operations_by_body {
-        let [operation] = operations.as_slice() else {
+    for entry in single_operation_bodies(geometry, operations, outputs)
+        .into_iter()
+        .flatten()
+    {
+        let Some((operation, _, body_faces)) = entry else {
             return Ok(BTreeMap::new());
         };
-        let Some(body_faces) = solid_bodies.connected_solid_body_faces(&body) else {
-            return Ok(BTreeMap::new());
-        };
-        let Some(witnesses) = counterbore_cylinders(ctx, ir, carriers, &body_faces)? else {
+        let Some(witnesses) =
+            counterbore_cylinders(ctx, geometry.ir, geometry.carriers(), &body_faces)?
+        else {
             return Ok(BTreeMap::new());
         };
         let [witness] = witnesses.as_slice() else {
             return Ok(BTreeMap::new());
         };
-        let (Some(point), Some(direction)) = (
+        let (Some(origin), Some(axis)) = (
             FinitePoint3::new(witness.line_origin),
             NonzeroVector3::new(witness.axis),
         ) else {
             return Ok(BTreeMap::new());
         };
-        placements.insert(
-            operation.clone(),
-            HolePosition::Axis {
-                origin: point,
-                axis: direction,
-            },
-        );
+        placements.insert(operation, HolePosition::Axis { origin, axis });
     }
     Ok(placements)
 }
@@ -1764,44 +1753,24 @@ pub(super) fn blind_hole_axis_placements_for_operations(
     operations: &[String],
     outputs: &BTreeMap<String, Vec<BodyId>>,
 ) -> BTreeMap<String, HolePosition> {
-    let ir = geometry.ir;
-    if operations.is_empty() || !hole_operations_are_unique(operations) {
-        return BTreeMap::new();
-    }
-    let Some(operations_by_body) = hole_operations_by_body(geometry, operations, outputs) else {
+    let Some(bodies) = single_operation_bodies(geometry, operations, outputs) else {
         return BTreeMap::new();
     };
-    let solid_bodies = geometry.solid_bodies();
-    let carriers = geometry.carriers();
-    let mut placements = BTreeMap::new();
-    for (body, operations) in operations_by_body {
-        let [operation] = operations.as_slice() else {
-            return BTreeMap::new();
-        };
-        let Some(body_faces) = solid_bodies.connected_solid_body_faces(&body) else {
-            return BTreeMap::new();
-        };
-        let Some(witnesses) = blind_bore_cylinders(ir, carriers, &body_faces) else {
-            return BTreeMap::new();
-        };
-        let [witness] = witnesses.as_slice() else {
-            return BTreeMap::new();
-        };
-        let (Some(point), Some(direction)) = (
-            FinitePoint3::new(witness.position),
-            NonzeroVector3::new(witness.direction),
-        ) else {
-            return BTreeMap::new();
-        };
-        placements.insert(
-            operation.clone(),
-            HolePosition::Directed {
-                position: point,
-                direction,
-            },
-        );
-    }
-    placements
+    let placed: Option<BTreeMap<_, _>> = bodies
+        .map(|entry| {
+            let (operation, _, body_faces) = entry?;
+            let witnesses = blind_bore_cylinders(geometry.ir, geometry.carriers(), &body_faces)?;
+            let [witness] = witnesses.as_slice() else {
+                return None;
+            };
+            let placement = HolePosition::Directed {
+                position: FinitePoint3::new(witness.position)?,
+                direction: NonzeroVector3::new(witness.direction)?,
+            };
+            Some((operation, placement))
+        })
+        .collect();
+    placed.unwrap_or_default()
 }
 
 pub(super) fn hole_axis_placements_for_body(

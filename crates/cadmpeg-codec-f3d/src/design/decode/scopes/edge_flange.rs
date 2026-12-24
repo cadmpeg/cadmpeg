@@ -1,3 +1,4 @@
+use super::shared_frames::zeros;
 use crate::bytes::{take_reference, Reference};
 use crate::layout::edge_flange_reference_groups_short as short_groups;
 use crate::layout::edge_flange_reference_groups_wide as wide_groups;
@@ -29,13 +30,6 @@ fn word(view: &mut View<'_>) -> Option<Located<u32>> {
         offset: u64_from_index(view.position()),
         value: view.u32_le()?,
     })
-}
-
-fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
-    view.take(count)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some(())
 }
 
 enum LocalReference {
@@ -138,15 +132,40 @@ fn candidate<'a>(
     if view.u32_le()? != short_side::REFERENCE_SIDE_VALUE {
         return None;
     }
-    zeros(&mut view, side_padding)?;
+    let flipped = if version_seven {
+        let offset = u64_from_index(view.position());
+        let value = match view.u8()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        zeros(&mut view, v7_side::RADIUS_CONTROL - v7_side::SIDE_ZERO)?;
+        Some(Located { value, offset })
+    } else {
+        zeros(&mut view, side_padding)?;
+        None
+    };
     let radius_control = Located {
         offset: u64_from_index(view.position()),
         value: PositiveReal::new(view.f64_le()?)?,
     };
-    if version_seven && view.u32_le()? != v7_side::RADIUS_CONTROL_CODE_VALUE {
-        return None;
-    }
-    zeros(&mut view, radius_padding)?;
+    let (height_offset_owner, height_target_group) = if version_seven {
+        if view.u32_le()? != v7_side::RADIUS_CONTROL_CODE_VALUE {
+            return None;
+        }
+        zeros(&mut view, v7_side::LEN - v7_side::RADIUS_ZERO)?;
+        let offset_owner = local(&mut view, types)?.into_target();
+        let target_group = local(&mut view, types)?.into_target();
+        if offset_owner.is_some() != target_group.is_some() {
+            return None;
+        }
+        member(scope, offset_owner.as_ref())?;
+        member(scope, target_group.as_ref())?;
+        (offset_owner, target_group)
+    } else {
+        zeros(&mut view, radius_padding)?;
+        (None, None)
+    };
     let result_count = word(&mut view)?;
     let results_count = view.counted(u64::from(result_count.value), 5)?.get();
     let results = view;
@@ -184,7 +203,10 @@ fn candidate<'a>(
             height_datum: Some(height_datum),
             angle_owner,
             height_owner,
+            flipped,
             radius_control: Some(radius_control),
+            height_offset_owner,
+            height_target_group,
             result_count: Some(result_count),
             aggregate_group,
             ..Default::default()

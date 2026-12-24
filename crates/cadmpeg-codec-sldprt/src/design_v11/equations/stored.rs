@@ -10,15 +10,17 @@
 //! A dimension reference opens its operand and holds the value; its handle
 //! objects follow, then its name token, a counted string with four words of
 //! which the first is 1. Operators and numbers are class-tagged tokens whose
-//! first word is not 1.
+//! first word is not 1. The operand of a global variable ends with a counted
+//! string that holds its evaluated number, then its name token.
 
 use cadmpeg_core::decode::View;
 
 use super::line::{self, Line, Segment};
-use super::{counted, find, REPEAT, STRING};
+use super::{counted, REPEAT, STRING};
 use crate::layout::equation_dimension_reference_token as reference;
 use crate::layout::equation_expression_separator as separator;
 use crate::layout::equation_token_words as words;
+use cadmpeg_core::bytes::find_from;
 
 /// The declaration of the relation-dimension class and of its wrapper, which
 /// holds the dimension's value.
@@ -37,8 +39,8 @@ const NAME_LEAD: u32 = 1;
 pub(super) struct Stored {
     /// The value on the assigned side, where it is a dimension reference.
     pub(super) assigned: Option<f64>,
-    /// The value beside each quoted name of the expression, in order, where
-    /// it is a dimension reference.
+    /// The value beside each quoted name of the expression, in order: that of a
+    /// dimension reference, or the evaluated number of a global variable.
     pub(super) reads: Vec<Option<f64>>,
 }
 
@@ -92,14 +94,32 @@ pub(super) fn read(payload: &[u8], side: usize, form: u8, line: &Line) -> Option
     next.is_none().then_some(Stored { assigned, reads })
 }
 
-/// The operand at `at` that names `name`: the value of a dimension reference
-/// that opens there, and the offset after its name token.
+/// The operand at `at` that names `name`: its value, of a dimension reference
+/// that opens there or of a global variable, and the offset after its name
+/// token.
 fn operand(payload: &[u8], at: usize, name: &str) -> Option<(Option<f64>, usize)> {
-    let (value, from) = match dimension(payload, at) {
-        Some((value, after)) => (Some(value).filter(|value| value.is_finite()), after),
-        None => (None, at),
+    let dimension = dimension(payload, at);
+    let (from, end) = name_token(payload, dimension.map_or(at, |(_, after)| after), name)?;
+    let value = match dimension {
+        Some((value, _)) => Some(value).filter(|value| value.is_finite()),
+        None => evaluated(payload, at, from),
     };
-    Some((value, name_token(payload, from, name)?))
+    Some((value, end))
+}
+
+/// The evaluated number of the global variable whose operand opens at `at`
+/// and whose name token starts at `name`: the decimal text of the counted
+/// string that ends there. The string is empty on the assigned side.
+fn evaluated(payload: &[u8], at: usize, name: usize) -> Option<f64> {
+    let mut start = find_from(payload, STRING, at)?;
+    while start < name {
+        if let Some((text, _)) = counted(payload, start).filter(|(_, end)| *end == name) {
+            let value = text.trim().parse::<f64>().ok()?;
+            return value.is_finite().then_some(value);
+        }
+        start = find_from(payload, STRING, start + 1)?;
+    }
+    None
 }
 
 /// The value of the dimension reference at `at`, and the offset after it: the
@@ -167,17 +187,18 @@ fn token(payload: &[u8], at: usize) -> Option<(String, u32, usize)> {
     (after <= payload.len()).then_some((text, lead, after))
 }
 
-/// The offset after the first name token from `from` whose text is `name`
-/// quoted, in any letter case.
-fn name_token(payload: &[u8], from: usize, name: &str) -> Option<usize> {
-    let mut at = find(payload, STRING, from)?;
+/// The offsets of the start and of the end of the first name token from `from`
+/// whose text is `name` quoted, in any letter case. The start is that of its
+/// counted string.
+fn name_token(payload: &[u8], from: usize, name: &str) -> Option<(usize, usize)> {
+    let mut at = find_from(payload, STRING, from)?;
     loop {
         if let Some((text, lead, end)) = token(payload, at) {
             if lead == NAME_LEAD && same_name(&text, name) {
-                return Some(end);
+                return Some((at, end));
             }
         }
-        at = find(payload, STRING, at + 1)?;
+        at = find_from(payload, STRING, at + 1)?;
     }
 }
 

@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assemble field grammar for registered scope versions.
 
+pub(super) mod separate_joint;
+
 use super::assembly_operand_paths::{exact_assembly_operand_paths, StreamTypes};
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::bytes::{local_reference_target, lp_ascii_filtered_view};
+use crate::design::assembly::{
+    path_has_wrapper_gap, variable_reference_assembly_generation, AssemblyScopeGeneration,
+};
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::ids::native_stream;
 use crate::layout::assembly_version_five_scope as five;
@@ -14,7 +19,8 @@ use crate::layout::assembly_version_three_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
-    DesignAssemblyOperandQualifier, DesignAssemblyOwnerRun, DesignJointFrameSense,
+    DesignAssemblyOperandPath, DesignAssemblyOperandQualifier, DesignAssemblyOwnerRun,
+    DesignJointFrameSense,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::scope_layout::{
@@ -29,7 +35,7 @@ use cadmpeg_core::CodecError;
 pub(crate) const TYPE_GUID: &str = "8DFDD543-F823-43AA-BDAF-C638E023F0A0";
 /// UTF-16 code units of the English family name that the span formula counts.
 const ASSEMBLE_NAME_UNITS: usize = 8;
-const ADDITIONAL_TAIL_TYPE_GUID: &str = "074F9459-89C2-4B7D-8AB4-DCE67AE944FE";
+const ADDITIONAL_TAIL_TYPE_GUID: &str = crate::records::body_ownership::roster::OWNER_GUID;
 
 pub(crate) fn registered(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
     scope.kind() == DesignFeatureKind::Assemble
@@ -72,6 +78,148 @@ pub(crate) fn unverified_slot_reference(
     })
 }
 
+/// The losses for the readings of the tail state of a joint scope that its
+/// version is not known to store.
+pub(crate) fn assumed_tail_state(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    use crate::loss::F3dLossCode;
+    let Some(grammar) = parse(bytes, scope, types) else {
+        return Vec::new();
+    };
+    let version = types
+        .get(&u64::from(scope.record_index))
+        .map(|(_, version)| *version);
+    let subject = format!(
+        "Design Assemble scope {} at {}",
+        scope.record_index,
+        scope.byte_offset()
+    );
+    let settled = grammar.tail_state == [1, 0]
+        && matches!(
+            (version, grammar.state),
+            (Some(3 | 5), [1, 1, 0]) | (Some(3), [0, 1, 0])
+        );
+    let suppression = (grammar.suppressed() && !settled).then(|| {
+        F3dLossCode::AssemblyJointSuppressionAssumed.note(format!(
+            "{subject} stores the state bytes {:?} and the no-result and rolled-back flags {:?}; its joint is assumed suppressed, as a feature of another kind with a set state byte 0 or 1 is.",
+            grammar.state,
+            grammar.tail_state
+        ))
+    });
+    let marker = (grammar.tail_marker == Some(0)).then(|| {
+        F3dLossCode::AssemblyTailMarkerAssumed.note(format!(
+            "{subject} stores 0 in place of the marker 1 before its no-result and rolled-back flags {:?}; the flags are assumed at the places that follow the marker.",
+            grammar.tail_state
+        ))
+    });
+    let paths = (version == Some(5) && grammar.tail_state == [1, 0] && !grammar.suppressed())
+        .then(|| {
+            F3dLossCode::AssemblyNoResultPathsAssumed.note(format!(
+                "{subject} stores the no-result flag and no suppression; its occurrence paths are assumed to name the operands of its connectors."
+            ))
+        });
+    suppression.into_iter().chain(marker).chain(paths).collect()
+}
+
+/// The losses of a version-3 `scope` that a fixed scope layout also reads:
+/// `alignment` states no facing where that layout alone gives it. Otherwise its
+/// operand paths can stand beside a joint record or flags that do not confirm
+/// them.
+pub(super) fn fixed_layout_losses(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    alignment: &DesignAssemblyAlignment,
+    types: &StreamTypes<'_>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    use crate::loss::F3dLossCode;
+    if !registered(scope, types) || version(scope, types) != Some(3) {
+        return Vec::new();
+    }
+    let subject = format!(
+        "Design Assemble scope {} at {}",
+        scope.record_index,
+        scope.byte_offset()
+    );
+    if alignment.frame_sense.is_none() {
+        return vec![F3dLossCode::AssemblyScopeGrammarUnread.note(format!(
+            "{subject} has type version 3 and is read with a fixed layout; its facing, its joint reference and its tail flags are not read for its joint."
+        ))];
+    }
+    let Some(grammar) = parse(bytes, scope, types).filter(|_| alignment.paths_place_occurrences)
+    else {
+        return Vec::new();
+    };
+    let motion = (!grammar.names_adjacent_joint(scope) && alignment.joint_reference.is_none())
+        .then(|| {
+            F3dLossCode::AssemblyMotionBindingAssumed.note(format!(
+                "{subject} names joint record {}, which is not the record before it; its joint uses adjacent decoded motion when available and otherwise a fixed relation; the scope-to-motion binding is assumed.",
+                grammar.joint
+            ))
+        });
+    let paths = (!grammar.paths_name_operands(3)).then(|| {
+        F3dLossCode::AssemblyNoResultPathsAssumed.note(format!(
+            "{subject} stores the no-result and rolled-back flags {:?}; its occurrence paths are assumed to name the operands of its connectors.",
+            grammar.tail_state
+        ))
+    });
+    motion.into_iter().chain(paths).collect()
+}
+
+/// Whether the fixed layout of a 627-, 633-, 637-, 692- or 732-byte version-3
+/// `scope` also reads it, with the same `alignment_owners` and the operand
+/// `paths` at `locators`. A path whose wrapper skips an index has no fixed
+/// layout.
+fn fixed_layout_reads(
+    scope: &DesignParameterScope,
+    paths: [&DesignAssemblyOperandPath; 2],
+    locators: [usize; 2],
+    alignment_owners: &[Located<u32>],
+    types: &StreamTypes<'_>,
+    owners: &[DesignParameterOwner],
+) -> bool {
+    let layout = AssemblyScopeGeneration::for_scope(scope);
+    let mut lanes = owners
+        .iter()
+        .filter(|owner| {
+            native_stream(owner.id()) == native_stream(&scope.id)
+                && owner.scope_record_index() == scope.record_index
+        })
+        .map(|owner| (owner.local_ordinal(), owner.record_index()))
+        .collect::<Vec<_>>();
+    lanes.sort_unstable();
+    version(scope, types) == Some(3)
+        && matches!(scope.frame_length(), 627 | 633 | 637 | 692 | 732)
+        && !variable_reference_assembly_generation(
+            scope.class_tag.as_str(),
+            scope.paired_class_tag.as_str(),
+        )
+        && layout.operand_path_locator_offsets() == Some(locators)
+        && (0_u32..)
+            .zip(&lanes)
+            .all(|(ordinal, lane)| lane.0 == ordinal)
+        && layout
+            .alignment_lane_bounds(lanes.len())
+            .and_then(|(start, end)| lanes.get(start..end))
+            .is_some_and(|lanes| {
+                lanes
+                    .iter()
+                    .map(|lane| lane.1)
+                    .eq(alignment_owners.iter().map(|owner| owner.value))
+            })
+        && scope
+            .reference_members()
+            .values()
+            .rev()
+            .take(alignment_owners.len())
+            .eq(alignment_owners.iter().rev().map(|owner| &owner.value))
+        && !paths
+            .into_iter()
+            .any(|path| path_has_wrapper_gap(scope, path, types))
+}
+
 pub(crate) fn relation_only(
     scope: &DesignParameterScope,
     alignment: &DesignAssemblyAlignment,
@@ -94,6 +242,7 @@ pub(crate) fn relation_only(
                 })
         });
     registered(scope, types)
+        && !alignment.paths_place_occurrences
         && (types
             .get(&u64::from(scope.record_index))
             .is_some_and(|(_, version)| *version == 3)
@@ -110,7 +259,6 @@ struct VersionLayout {
     angle_zeros: usize,
     tail_reference: bool,
     tail_marker: bool,
-    tail_zeros: usize,
 }
 
 impl VersionLayout {
@@ -128,7 +276,6 @@ impl VersionLayout {
                 angle_zeros: 0,
                 tail_reference: false,
                 tail_marker: false,
-                tail_zeros: 0,
             },
             4 => Self {
                 joint_versions: &[5],
@@ -141,7 +288,6 @@ impl VersionLayout {
                 angle_zeros: 0,
                 tail_reference: true,
                 tail_marker: true,
-                tail_zeros: 0,
             },
             5 => Self {
                 joint_versions: &[6],
@@ -151,8 +297,7 @@ impl VersionLayout {
                 frame_guid: true,
                 angle_zeros: five::ANGLE_ZEROS_VALUE.len(),
                 tail_reference: true,
-                tail_marker: false,
-                tail_zeros: five::TAIL_SEPARATOR_VALUE.len(),
+                tail_marker: true,
             },
             _ => return None,
         })
@@ -180,14 +325,17 @@ impl VersionLayout {
             + self.angle_zeros
             + usize::from(self.tail_reference) * stride
             + usize::from(self.tail_marker)
-            + self.tail_zeros
     }
 }
 
-fn version_five(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
+pub(super) fn version(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> Option<u32> {
     types
         .get(&u64::from(scope.record_index))
-        .is_some_and(|(_, version)| *version == 5)
+        .map(|(_, version)| *version)
+}
+
+fn version_five(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
+    version(scope, types) == Some(5)
 }
 
 /// Whether a scope's joint binds its feature only after archive merge, which
@@ -217,7 +365,44 @@ pub(crate) struct ScopeGrammar {
     pub(crate) stride: usize,
     pub(crate) facing: DesignJointFrameSense,
     pub(crate) joint: u32,
+    /// The no-result flag and the rolled-back flag of the feature.
     pub(crate) tail_state: [u8; 2],
+    /// The three state bytes of the feature.
+    pub(crate) state: [u8; 3],
+    /// The byte before the two flags, where the version stores one.
+    tail_marker: Option<u8>,
+}
+
+impl ScopeGrammar {
+    /// Whether state byte 0 or 1 marks the feature suppressed.
+    fn suppressed(&self) -> bool {
+        self.state[..2].contains(&1)
+    }
+
+    /// Whether the joint record of the scope is the record before it.
+    fn names_adjacent_joint(&self, scope: &DesignParameterScope) -> bool {
+        self.joint.checked_add(1) == Some(scope.record_index)
+    }
+
+    /// Whether the occurrence paths of a scope of `version` name the operands
+    /// of its connectors. A suppressed feature has no current result.
+    fn paths_name_operands(&self, version: u32) -> bool {
+        self.tail_state == [0, 0]
+            || self.tail_state == [1, 0] && (self.suppressed() || version == 5)
+    }
+
+    /// Whether the state bytes and the no-result flag are a stored form of
+    /// `version`: a set state byte needs the no-result flag, state byte 2 is
+    /// not set in a suppressed feature, and version 4 has no suppressed form.
+    /// The marker is 1, or 0 in a version-5 scope without a set state byte.
+    fn state_holds(&self, version: u32) -> bool {
+        (self.state == [0; 3] || self.tail_state[0] == 1)
+            && !(self.suppressed() && (self.state[2] == 1 || version == 4))
+            && match self.tail_marker {
+                None | Some(1) => true,
+                Some(marker) => marker == 0 && version == 5 && self.state == [0; 3],
+            }
+    }
 }
 
 struct Fields<'a, 't> {
@@ -443,7 +628,7 @@ fn parse_with_layout(
         return None;
     }
     // Eight zero bytes, a counted run of references (empty in most scopes) and
-    // three zero bytes precede the tail reference.
+    // the three state bytes of the feature precede the tail reference.
     fields.zero(8)?;
     let tail_link_count = Located {
         offset: u64_from_index(fields.view.position()),
@@ -473,7 +658,10 @@ fn parse_with_layout(
         count: tail_link_count,
         references: tail_link_references,
     });
-    fields.zero(3)?;
+    let state = [fields.view.u8()?, fields.view.u8()?, fields.view.u8()?];
+    if state.iter().any(|byte| *byte > 1) {
+        return None;
+    }
     fields.reference()?;
     if layout.tail_reference {
         fields.reference()?;
@@ -481,6 +669,7 @@ fn parse_with_layout(
     let tail = fields.view;
     let mut candidates = 0;
     let mut tail_state = [0; 2];
+    let mut tail_marker = None;
     let mut additional_tail_reference = None;
     for extra in 0..=usize::from(!layout.tail_reference) {
         for separator in 0..=usize::from(!layout.tail_reference && extra == 0) {
@@ -509,14 +698,15 @@ fn parse_with_layout(
                 }
                 fields.view.u32_le()?;
                 fields.reference()?;
-                if layout.tail_marker && fields.view.u8()? != 1 {
-                    return None;
-                }
+                let marker = if layout.tail_marker {
+                    Some(fields.view.u8()?)
+                } else {
+                    None
+                };
                 let state = [fields.view.u8()?, fields.view.u8()?];
                 if state.iter().any(|value| *value > 1) {
                     return None;
                 }
-                fields.zero(layout.tail_zeros)?;
                 fields.reference()?;
                 // Two zero bytes, or a closing reference to the scope itself and
                 // one zero byte.
@@ -555,16 +745,18 @@ fn parse_with_layout(
                     .checked_add(closing)?
                     .checked_sub(2 * ASSEMBLE_NAME_UNITS)?;
                 (fields.view.position() == end && span == end.checked_sub(start)?)
-                    .then_some((state, reference))
+                    .then_some((state, reference, marker))
             })();
-            if let Some((state, reference)) = candidate {
+            if let Some((state, reference, marker)) = candidate {
                 candidates += 1;
                 tail_state = state;
                 additional_tail_reference = reference;
+                tail_marker = marker;
             }
         }
     }
-    (candidates == 1).then_some(ScopeGrammar {
+    let version = types.get(&u64::from(scope.record_index))?.1;
+    let grammar = ScopeGrammar {
         frames,
         owners,
         additional_owner_count,
@@ -576,7 +768,10 @@ fn parse_with_layout(
         facing,
         joint,
         tail_state,
-    })
+        state,
+        tail_marker,
+    };
+    (candidates == 1 && grammar.state_holds(version)).then_some(grammar)
 }
 
 pub(super) fn alignment(
@@ -629,11 +824,29 @@ pub(super) fn alignment(
         }
         lanes.push(owner);
     }
+    let alignment_owners = lanes
+        .iter()
+        .map(|owner| Located {
+            value: owner.record_index(),
+            offset: owner.evaluated_value_offset(),
+        })
+        .collect::<Vec<_>>();
     let paths = exact_assembly_operand_paths(bytes, records, scope, types)?;
+    let paths_place_occurrences = paths.as_ref().is_some_and(|paths| {
+        fixed_layout_reads(
+            scope,
+            paths.each_ref(),
+            grammar.locator_offsets,
+            &alignment_owners,
+            types,
+            owners,
+        )
+    });
+    let plain_state =
+        version(scope, types).is_some_and(|version| grammar.paths_name_operands(version));
     let form = match paths {
         Some(paths)
-            if grammar.joint.checked_add(1) == Some(scope.record_index)
-                && (grammar.tail_state == [0, 0] || version_five(scope, types)) =>
+            if paths_place_occurrences || grammar.names_adjacent_joint(scope) && plain_state =>
         {
             DesignAssemblyAlignmentForm::qualified(
                 grammar.frames,
@@ -681,13 +894,7 @@ pub(super) fn alignment(
             lanes[2].evaluated_value().get(),
             lanes[3].evaluated_value().get(),
         ],
-        lanes
-            .iter()
-            .map(|owner| Located {
-                value: owner.record_index(),
-                offset: owner.evaluated_value_offset(),
-            })
-            .collect(),
+        alignment_owners,
         Some(form),
     )
     .map(|alignment| {
@@ -695,6 +902,7 @@ pub(super) fn alignment(
         alignment.additional_owner_run = additional_owner_run;
         alignment.additional_tail_reference = grammar.additional_tail_reference;
         alignment.tail_links.clone_from(&grammar.tail_links);
+        alignment.paths_place_occurrences = paths_place_occurrences;
         alignment
     })
     .ok()
@@ -954,9 +1162,32 @@ pub(crate) fn valid_alignment(
     }) {
         return false;
     }
-    let Some((locators, _)) = alignment_layout(scope, alignment, types) else {
+    let Some((locators, stride)) = alignment_layout(scope, alignment, types) else {
         return false;
     };
+    let paths_place_occurrences = alignment.operand_path_refs().is_some_and(|paths| {
+        fixed_layout_reads(scope, paths, locators, &alignment.owners, types, owners)
+    });
+    if alignment.paths_place_occurrences != paths_place_occurrences {
+        return false;
+    }
+    if alignment.joint_reference.as_ref().is_some_and(|joint| {
+        version(scope, types) != Some(3)
+            || alignment.operand_path_refs().is_none()
+            || joint.value.checked_add(1) == Some(scope.record_index)
+            || Some(joint.offset)
+                != scope
+                    .byte_offset()
+                    .checked_add(u64_from_index(locators[1] + stride))
+            || !types
+                .get(&u64::from(joint.value))
+                .is_some_and(|(guid, version)| {
+                    guid.eq_ignore_ascii_case(JOINT_TYPE_GUID)
+                        && *version == separate_joint::JOINT_VERSION
+                })
+    }) {
+        return false;
+    }
     let scalars = [
         alignment.angle(),
         alignment.offset()[0],

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The files beside a decoded input that it names by path.
 
+use cadmpeg_core::text::percent_decoded;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -53,27 +54,8 @@ impl Directory {
                         }
                     })
             })
-            .map_err(|error| format!("{}: {error}", joined.display()))
+            .map_err(|error| error.to_string())
     }
-}
-
-/// `path` with each `%XX` escape replaced by its byte, or `None` when an
-/// escape is malformed or the bytes are not UTF-8.
-fn percent_decoded(path: &str) -> Option<String> {
-    let bytes = path.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while let Some(byte) = bytes.get(at) {
-        if *byte == b'%' {
-            let hex = std::str::from_utf8(bytes.get(at + 1..at + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            at += 3;
-        } else {
-            out.push(*byte);
-            at += 1;
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 impl Companions for Directory {
@@ -83,16 +65,14 @@ impl Companions for Directory {
 
     fn open(&self, anchor: Option<&str>, path: &str, max_bytes: u64) -> Result<Companion, String> {
         let resolved = self.resolve(anchor, path)?;
-        let file =
-            File::open(&resolved).map_err(|error| format!("{}: {error}", resolved.display()))?;
+        let file = File::open(&resolved).map_err(|error| error.to_string())?;
         let mut bytes = Vec::new();
         file.take(max_bytes.checked_add(1).unwrap_or(max_bytes))
             .read_to_end(&mut bytes)
-            .map_err(|error| format!("{}: {error}", resolved.display()))?;
+            .map_err(|error| error.to_string())?;
         if cadmpeg_core::decode::u64_from_index(bytes.len()) > max_bytes {
             return Err(format!(
-                "{} exceeds the remaining input budget of {max_bytes} bytes",
-                resolved.display()
+                "exceeds the remaining input budget of {max_bytes} bytes"
             ));
         }
         Ok(Companion {

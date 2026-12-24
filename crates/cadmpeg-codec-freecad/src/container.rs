@@ -189,9 +189,13 @@ pub(crate) fn scan<'a>(
     let mut unreadable = Vec::new();
     let mut unreadable_names = BTreeSet::new();
     let mut shapes = BTreeMap::new();
+    let keeps_ledger = crate::native::keeps_native(ctx);
     let mut accept = |file: &cadmpeg_container::EntryRecord,
                       expanded: Option<Vec<u8>>|
      -> Result<(), CodecError> {
+        if is_folder(file) {
+            return Ok(());
+        }
         let name = file.name.clone();
         if !crate::native::is_safe_entry_name(&name) {
             return Err(CodecError::malformed(format_args!(
@@ -241,10 +245,12 @@ pub(crate) fn scan<'a>(
         let stored = stored_bytes(root, file)?;
         // The ledger span of the stored payload names the entry; an empty
         // payload has no span and belongs to the document, or with no
-        // document, to the span of its name.
+        // document, to the span of its name. A decode that does not store
+        // the ledger has only the document.
         let span_of = |payload: bool| {
             ledger
                 .iter()
+                .filter(|_| keeps_ledger)
                 .find(|span| match &span.role {
                     crate::native::ArchiveSpanRole::CompressedPayload(entry) => {
                         payload && *entry == name
@@ -287,6 +293,16 @@ pub(crate) fn scan<'a>(
         deflated,
         shapes,
     })
+}
+
+/// Whether an archive member is a folder: a safe path with one trailing `/`,
+/// and no content. The scan refuses every other name that ends in `/`.
+fn is_folder(file: &cadmpeg_container::EntryRecord) -> bool {
+    file.uncompressed_size == 0
+        && file
+            .name
+            .strip_suffix('/')
+            .is_some_and(crate::native::is_safe_entry_name)
 }
 
 /// Admit the aggregate extent before any worker can allocate. A session
@@ -459,6 +475,9 @@ pub(crate) fn entry_records<'a>(
     let mut readable = Vec::new();
     let mut stop = None;
     for entry in &scan.entries {
+        if entry.role == ContainerRole::Directory {
+            continue;
+        }
         let Some(bytes) = shapes
             .get(&entry.name)
             .map(Vec::as_slice)
@@ -661,7 +680,7 @@ pub(crate) fn canonical_attribute(
     }
 }
 
-fn unique_section<'a, 'input>(
+pub(crate) fn unique_section<'a, 'input>(
     root: roxmltree::Node<'a, 'input>,
     tag: &str,
 ) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {

@@ -10,11 +10,13 @@ use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::body_closures::BodyClosures;
-use crate::history_records::chain::SlidingTopologies;
+use crate::history_records::chain::{gallop_partition_point, SlidingTopologies};
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::states::PlacedState;
 use crate::history_records::tail::TailRecord;
-use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use crate::history_records::{
+    AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
+};
 use crate::loss::F3dLossCode;
 
 /// Reserve work for state chains and cached body lookups.
@@ -34,22 +36,10 @@ fn tail_work_limit(slots: usize, ceiling: usize) -> usize {
 }
 
 fn topology_slots(topology: &AsmHistoricalTopology) -> Option<usize> {
-    [
-        &topology.bodies,
-        &topology.regions,
-        &topology.shells,
-        &topology.faces,
-        &topology.loops,
-        &topology.coedges,
-        &topology.edges,
-        &topology.vertices,
-        &topology.points,
-        &topology.surfaces,
-        &topology.curves,
-        &topology.pcurves,
-    ]
-    .iter()
-    .try_fold(0usize, |count, family| count.checked_add(family.len()))
+    topology
+        .families()
+        .iter()
+        .try_fold(0usize, |count, family| count.checked_add(family.len()))
 }
 
 /// Size the allowance from deltas without materializing state topologies.
@@ -475,6 +465,9 @@ fn precompute_touch_cache<'h>(
                 };
                 let revs = revisions.get_or_insert_with(|| Revisions::new(history));
                 if attribute_only(before, state, &local, revs) {
+                    for deleted in [false, true] {
+                        entries.push((state_index, deleted, CachedStateTouch::NoChange));
+                    }
                     continue;
                 }
                 let left_opt = match prev_topo.take() {
@@ -870,9 +863,6 @@ fn changed_after_with_store<'h>(
     work: &WorkBudget,
     (touch_store, revisions): (&mut TouchStore<'_, 'h>, &mut Option<Revisions<'h>>),
 ) -> bool {
-    if !work.charge_by(work_units(history.states().len())) {
-        return true;
-    }
     if current == previous
         || histories
             .iter()
@@ -889,6 +879,9 @@ fn changed_after_with_store<'h>(
     let mut chain = Vec::new();
     let mut cursor = current;
     while cursor != previous {
+        if !work.charge_by(1) {
+            return true;
+        }
         let Some(Some(state)) = states.get(&cursor) else {
             return true;
         };
@@ -923,10 +916,13 @@ fn changed_after_with_store<'h>(
         else {
             return true;
         };
-        let revs = revisions.get_or_insert_with(|| Revisions::new(history));
-        // Each body pays for the transition and advances the revision replay.
-        if attribute_only(before, state, work, revs) {
-            continue;
+        if touch_store.get_cached(state, false).is_none() {
+            let revs = revisions.get_or_insert_with(|| Revisions::new(history));
+            if attribute_only(before, state, work, revs) {
+                for deleted in [false, true] {
+                    touch_store.insert_cached(state, deleted, CachedStateTouch::NoChange);
+                }
+            }
         }
         for (target_state, deleted) in [(state, false), (before, true)] {
             if !work.charge_by(1) {
@@ -1035,17 +1031,23 @@ fn changed_bodies_with_topos(
     let Some(archive) = history.tail_records() else {
         return bodies;
     };
+    let Some(slots) = topology_slots(left)
+        .and_then(|left| topology_slots(right).and_then(|right| left.checked_add(right)))
+    else {
+        work.exhaust();
+        return bodies;
+    };
+    if !work.charge_by(work_units(slots)) {
+        return bodies;
+    }
     let mut pair = StatePair {
         before,
         after,
         archive,
-        cost: topology_slots(left)
-            .and_then(|left| topology_slots(right).and_then(|right| left.checked_add(right))),
         left,
         right,
         left_closures: BodyClosures::new(left),
         right_closures: BodyClosures::new(right),
-        max_row_charges: total_row_charges(left, right),
         field_sorted: [None; 22],
     };
     bodies
@@ -1078,110 +1080,8 @@ fn changed_bodies(
     )
 }
 
-fn total_row_charges(left: &AsmHistoricalTopology, right: &AsmHistoricalTopology) -> Option<usize> {
-    let lens = [
-        left.body_regions
-            .len()
-            .checked_add(right.body_regions.len())?,
-        left.region_shells
-            .len()
-            .checked_add(right.region_shells.len())?,
-        left.shell_faces
-            .len()
-            .checked_add(right.shell_faces.len())?,
-        left.shell_wire_edges
-            .len()
-            .checked_add(right.shell_wire_edges.len())?,
-        left.shell_free_vertices
-            .len()
-            .checked_add(right.shell_free_vertices.len())?,
-        left.face_loops.len().checked_add(right.face_loops.len())?,
-        left.loop_coedges
-            .len()
-            .checked_add(right.loop_coedges.len())?,
-        left.coedge_topology
-            .len()
-            .checked_add(right.coedge_topology.len())?,
-        left.edge_vertices
-            .len()
-            .checked_add(right.edge_vertices.len())?,
-        left.face_surfaces
-            .len()
-            .checked_add(right.face_surfaces.len())?,
-        left.face_senses
-            .len()
-            .checked_add(right.face_senses.len())?,
-        left.edge_curves
-            .len()
-            .checked_add(right.edge_curves.len())?,
-        left.coedge_pcurves
-            .len()
-            .checked_add(right.coedge_pcurves.len())?,
-        left.vertex_points
-            .len()
-            .checked_add(right.vertex_points.len())?,
-        left.point_positions
-            .len()
-            .checked_add(right.point_positions.len())?,
-        left.surface_radii
-            .len()
-            .checked_add(right.surface_radii.len())?,
-        left.surface_cylinders
-            .len()
-            .checked_add(right.surface_cylinders.len())?,
-        left.surface_planes
-            .len()
-            .checked_add(right.surface_planes.len())?,
-        left.surface_axes
-            .len()
-            .checked_add(right.surface_axes.len())?,
-        left.curve_axes.len().checked_add(right.curve_axes.len())?,
-        left.edge_samples
-            .len()
-            .checked_add(right.edge_samples.len())?,
-        left.face_samples
-            .len()
-            .checked_add(right.face_samples.len())?,
-    ];
-    lens.into_iter().try_fold(0usize, usize::checked_add)
-}
-
-fn gallop_partition_point<T>(slice: &[T], mut pred: impl FnMut(&T) -> bool) -> usize {
-    if slice.is_empty() || !pred(&slice[0]) {
-        return 0;
-    }
-    let mut lo = 0usize;
-    let mut step = 1usize;
-    while let Some(hi) = lo.checked_add(step).filter(|&hi| hi < slice.len()) {
-        if !pred(&slice[hi]) {
-            return lo + 1 + slice[lo + 1..hi].partition_point(pred);
-        }
-        lo = hi;
-        step = step.checked_mul(2).unwrap_or(slice.len());
-    }
-    lo + 1 + slice[lo + 1..].partition_point(pred)
-}
-
-fn next_match_pos<T>(
-    rows: &[T],
-    start: usize,
-    remaining_slots: &[i64],
-    key: impl Fn(&T) -> i64,
-) -> Option<usize> {
-    let mut cursor = start;
-    for &slot in remaining_slots {
-        if cursor >= rows.len() {
-            return None;
-        }
-        let pos = cursor + gallop_partition_point(&rows[cursor..], |row| key(row) < slot);
-        if pos < rows.len() && key(&rows[pos]) == slot {
-            return Some(pos + 1);
-        }
-        cursor = pos;
-    }
-    None
-}
-
+/// Whether two tables sorted by `key` hold equal rows for each of `slots`,
+/// which are sorted. False where `work` runs out.
 fn sorted_rows_equal<T: PartialEq>(
     left: &[T],
     right: &[T],
@@ -1191,37 +1091,18 @@ fn sorted_rows_equal<T: PartialEq>(
 ) -> bool {
     let mut l_cursor = 0usize;
     let mut r_cursor = 0usize;
-    for (slot_idx, &slot) in slots.iter().enumerate() {
+    for &slot in slots {
         let ls = l_cursor + gallop_partition_point(&left[l_cursor..], |row| key(row) < slot);
         let le = ls + gallop_partition_point(&left[ls..], |row| key(row) == slot);
         let rs = r_cursor + gallop_partition_point(&right[r_cursor..], |row| key(row) < slot);
         let re = rs + gallop_partition_point(&right[rs..], |row| key(row) == slot);
-        let l_slice = &left[ls..le];
-        let r_slice = &right[rs..re];
-        if l_slice.len() != r_slice.len() || l_slice != r_slice {
-            let common = l_slice
-                .iter()
-                .zip(r_slice)
-                .position(|(a, b)| a != b)
-                .unwrap_or_else(|| l_slice.len().min(r_slice.len()));
-            let l_used = if common < l_slice.len() {
-                ls + common + 1
-            } else {
-                next_match_pos(left, le, &slots[slot_idx + 1..], &key).unwrap_or(left.len())
-            };
-            let r_used = if common < r_slice.len() {
-                rs + common + 1
-            } else {
-                next_match_pos(right, re, &slots[slot_idx + 1..], &key).unwrap_or(right.len())
-            };
-            // discarded-value: caller checked work.remaining() > max_row_charges, and false ends same_body.
-            let _ = work.charge_by(l_used + r_used);
+        if le - ls != re - rs || !work.charge_by(le - ls) || left[ls..le] != right[rs..re] {
             return false;
         }
         l_cursor = le;
         r_cursor = re;
     }
-    work.charge_by(left.len() + right.len())
+    true
 }
 
 /// Two states of a history, with the closure indexes of their topologies.
@@ -1229,13 +1110,10 @@ struct StatePair<'s> {
     before: &'s AsmDeltaState,
     after: &'s AsmDeltaState,
     archive: &'s FastMap<i64, TailRecord>,
-    /// The slots of both topologies.
-    cost: Option<usize>,
     left: &'s AsmHistoricalTopology,
     right: &'s AsmHistoricalTopology,
     left_closures: BodyClosures<'s>,
     right_closures: BodyClosures<'s>,
-    max_row_charges: Option<usize>,
     field_sorted: [Option<bool>; 22],
 }
 
@@ -1249,19 +1127,10 @@ fn same_body(
         before,
         after,
         archive,
-        cost,
         left,
         right,
-        max_row_charges,
         ..
     } = *pair;
-    let Some(cost) = cost else {
-        work.exhaust();
-        return false;
-    };
-    if !work.charge_by(work_units(cost)) {
-        return false;
-    }
     let closure = |topology: &AsmHistoricalTopology, closures: &mut BodyClosures<'_>| {
         let mut slots = Vec::new();
         let bodies = if topology.bodies.contains(&body) {
@@ -1269,7 +1138,11 @@ fn same_body(
         } else {
             &[]
         };
-        closures.walk(bodies, |_, slot| slots.push(slot))?;
+        let walked = closures.walk(bodies, |_, slot| slots.push(slot));
+        if !work.charge_by(work_units(slots.len())) {
+            return None;
+        }
+        walked?;
         slots.sort_unstable();
         slots.dedup();
         Some(slots)
@@ -1283,33 +1156,20 @@ fn same_body(
     if left_slots != right_slots {
         return false;
     }
-    let can_probe = max_row_charges.is_some_and(|total| work.remaining() > total);
     macro_rules! rows {
         ($idx:expr, $field:ident, $key:ident) => {{
-            let equal = if can_probe {
-                let sorted = *pair.field_sorted[$idx].get_or_insert_with(|| {
-                    left.$field.is_sorted_by_key(|row| row.$key)
-                        && right.$field.is_sorted_by_key(|row| row.$key)
-                });
-                if sorted {
-                    sorted_rows_equal(
-                        &left.$field,
-                        &right.$field,
-                        &left_slots,
-                        |row| row.$key,
-                        work,
-                    )
-                } else {
-                    !left
-                        .$field
-                        .iter()
-                        .filter(|row| {
-                            work.charge_by(1) && left_slots.binary_search(&row.$key).is_ok()
-                        })
-                        .ne(right.$field.iter().filter(|row| {
-                            work.charge_by(1) && right_slots.binary_search(&row.$key).is_ok()
-                        }))
-                }
+            let sorted = *pair.field_sorted[$idx].get_or_insert_with(|| {
+                left.$field.is_sorted_by_key(|row| row.$key)
+                    && right.$field.is_sorted_by_key(|row| row.$key)
+            });
+            let equal = if sorted {
+                sorted_rows_equal(
+                    &left.$field,
+                    &right.$field,
+                    &left_slots,
+                    |row| row.$key,
+                    work,
+                )
             } else {
                 !left
                     .$field
@@ -1346,19 +1206,23 @@ fn same_body(
     rows!(19, curve_axes, curve);
     rows!(20, edge_samples, edge);
     rows!(21, face_samples, face);
-    let lookup = |versions: Option<&FastMap<i64, i64>>, topology: &AsmHistoricalTopology| {
+    let Some([older, newer]) = revisions.pair(before, after, work) else {
+        return false;
+    };
+    let lookup = |versions: StateRevisions<'_>, topology: &AsmHistoricalTopology| {
         left_slots
             .iter()
             .map(|slot| {
                 work.charge_by(1);
-                versions
-                    .filter(|_| topology.has_slot(*slot))
-                    .and_then(|versions| versions.get(slot).copied())
+                topology
+                    .has_slot(*slot)
+                    .then(|| versions.get(*slot))
+                    .flatten()
             })
             .collect::<Vec<_>>()
     };
-    let older = lookup(revisions.at(before, work), left);
-    let newer = lookup(revisions.at(after, work), right);
+    let older = lookup(older, left);
+    let newer = lookup(newer, right);
     older.into_iter().zip(newer).all(|(older, newer)| {
         older
             .and_then(|revision| archive.get(&revision))
@@ -1417,26 +1281,23 @@ fn attribute_only(
     )) {
         return false;
     }
-    let lookup = |versions: &FastMap<i64, i64>, slots: &[i64]| {
+    let Some([old, new]) = revisions.pair(before, after, work) else {
+        return false;
+    };
+    let lookup = |versions: StateRevisions<'_>, slots: &[i64]| {
         slots
             .iter()
-            .map(|slot| versions.get(slot).and_then(|revision| cached.get(revision)))
+            .map(|slot| {
+                versions
+                    .get(*slot)
+                    .and_then(|revision| cached.get(&revision))
+            })
             .collect::<Vec<_>>()
     };
-    let Some((old_updated, old_deleted)) = revisions
-        .at(before, work)
-        .map(|old| (lookup(old, &records.updated), lookup(old, &records.deleted)))
-    else {
-        return false;
-    };
-    let Some((new_updated, new_inserted)) = revisions.at(after, work).map(|new| {
-        (
-            lookup(new, &records.updated),
-            lookup(new, &records.inserted),
-        )
-    }) else {
-        return false;
-    };
+    let old_updated = lookup(old, &records.updated);
+    let old_deleted = lookup(old, &records.deleted);
+    let new_updated = lookup(new, &records.updated);
+    let new_inserted = lookup(new, &records.inserted);
     let updated = (bodies.updated.len() > 8).then(|| {
         bodies
             .updated
@@ -1475,6 +1336,29 @@ struct Revisions<'h> {
     order: Vec<usize>,
     applied: usize,
     versions: FastMap<i64, i64>,
+}
+
+/// The record revision of each slot after one state: the revisions after an
+/// earlier state, and the transition from that state to this one.
+#[derive(Clone, Copy)]
+struct StateRevisions<'r> {
+    versions: &'r FastMap<i64, i64>,
+    step: Option<&'r AsmHistoricalTransition>,
+}
+
+impl StateRevisions<'_> {
+    fn get(self, slot: i64) -> Option<i64> {
+        if let Some(step) = self.step {
+            let revisions = &step.record_revisions;
+            if let Ok(at) = revisions.binary_search_by_key(&slot, |row| row.entity_ref) {
+                return Some(revisions[at].record_ref);
+            }
+            if step.records.deleted.binary_search(&slot).is_ok() {
+                return None;
+            }
+        }
+        self.versions.get(&slot).copied()
+    }
 }
 
 impl<'h> Revisions<'h> {
@@ -1532,6 +1416,22 @@ impl<'h> Revisions<'h> {
             self.applied += 1;
         }
         Some(&self.versions)
+    }
+
+    /// The revisions after `before` and after `after`, the next state. `None`
+    /// when `after` does not follow `before`, and where [`Self::at`] gives none.
+    fn pair<'r>(
+        &'r mut self,
+        before: &AsmDeltaState,
+        after: &'r AsmDeltaState,
+        work: &WorkBudget,
+    ) -> Option<[StateRevisions<'r>; 2]> {
+        let step = after
+            .transition
+            .as_ref()
+            .filter(|step| step.previous_state_id == Some(before.state_id))?;
+        let versions = self.at(before, work)?;
+        Some([None, Some(step)].map(|step| StateRevisions { versions, step }))
     }
 }
 

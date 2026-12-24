@@ -6,7 +6,7 @@
 //! parameter records decode scalar bodies. Relation evaluation resolves
 //! assignments and recognizes exact cylindrical helix programs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
 use cadmpeg_core::bytes::{find_from as find, find_in};
@@ -2389,13 +2389,7 @@ struct RelationUnitParser<'a> {
 
 impl RelationUnitParser<'_> {
     fn admit<T>(&mut self, result: Result<T, cadmpeg_core::CodecError>) -> Option<T> {
-        match result {
-            Ok(value) => Some(value),
-            Err(error) => {
-                self.resource_error = Some(error);
-                None
-            }
-        }
+        crate::capture_refusal(&mut self.resource_error, result)
     }
 
     fn expression(&mut self) -> Option<RelationUnit> {
@@ -2936,6 +2930,27 @@ impl SimultaneousAffineValue {
         (self.dimension == RelationDimension::default() && self.coefficients.is_empty())
             .then_some(self.constant != 0.0)
     }
+
+    /// A logical operator that one constant `absorbing` operand decides.
+    fn logical(
+        &self,
+        right: &Self,
+        absorbing: bool,
+        operator: impl Fn(bool, bool) -> bool,
+    ) -> Option<Self> {
+        if self.constant_truth() == Some(absorbing) || right.constant_truth() == Some(absorbing) {
+            return Self::number(f64::from(absorbing));
+        }
+        let CurveExpressionValue::Number(value) = numeric_binary(
+            self.as_curve_value()?,
+            right.as_curve_value()?,
+            |left, right| f64::from(operator(left != 0.0, right != 0.0)),
+        )?
+        else {
+            return None;
+        };
+        Self::number(value.get())
+    }
 }
 
 impl ExpressionValue for SimultaneousAffineValue {
@@ -3167,41 +3182,11 @@ impl ExpressionValue for SimultaneousAffineValue {
     }
 
     fn logical_and_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            if self.constant_truth() == Some(false) || right.constant_truth() == Some(false) {
-                return Self::number(0.0);
-            }
-            let left = self.as_curve_value()?;
-            let right = right.as_curve_value()?;
-            let CurveExpressionValue::Number(value) =
-                numeric_binary(left, right, |left, right| {
-                    f64::from(left != 0.0 && right != 0.0)
-                })?
-            else {
-                return None;
-            };
-            Self::number(value.get())
-        };
-        Ok(arithmetic())
+        Ok(self.logical(&right, false, |left, right| left && right))
     }
 
     fn logical_or_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            if self.constant_truth() == Some(true) || right.constant_truth() == Some(true) {
-                return Self::number(1.0);
-            }
-            let left = self.as_curve_value()?;
-            let right = right.as_curve_value()?;
-            let CurveExpressionValue::Number(value) =
-                numeric_binary(left, right, |left, right| {
-                    f64::from(left != 0.0 || right != 0.0)
-                })?
-            else {
-                return None;
-            };
-            Self::number(value.get())
-        };
-        Ok(arithmetic())
+        Ok(self.logical(&right, true, |left, right| left || right))
     }
 
     fn logical_not_checked(self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
@@ -3356,20 +3341,21 @@ impl DimensionForm {
         }
     }
 
-    fn scale(mut self, factor: i8) -> Option<Self> {
-        self.constant = self.constant.scale(factor)?;
-        for coefficient in self.variables.values_mut() {
-            *coefficient = (*coefficient).scale(factor)?;
-        }
-        self.variables
-            .retain(|_, coefficient| !coefficient.is_zero());
-        Some(self)
+    fn scale(self, factor: i8) -> Option<Self> {
+        self.map_terms(|term| term.scale(factor))
     }
 
-    fn divide_exact(mut self, divisor: i16) -> Option<Self> {
-        self.constant = self.constant.divide(divisor)?;
+    fn divide_exact(self, divisor: i16) -> Option<Self> {
+        self.map_terms(|term| term.divide(divisor))
+    }
+
+    fn map_terms(
+        mut self,
+        map: impl Fn(DimensionRational) -> Option<DimensionRational>,
+    ) -> Option<Self> {
+        self.constant = map(self.constant)?;
         for coefficient in self.variables.values_mut() {
-            *coefficient = (*coefficient).divide(divisor)?;
+            *coefficient = map(*coefficient)?;
         }
         self.variables
             .retain(|_, coefficient| !coefficient.is_zero());
@@ -3642,6 +3628,63 @@ impl DimensionProbeValue {
 }
 
 impl DimensionProbeValue {
+    fn numeric_operands(&self, right: &Self) -> Option<(Option<f64>, Option<f64>)> {
+        match (&self.kind, &right.kind) {
+            (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right)) => {
+                Some((*left, *right))
+            }
+            _ => None,
+        }
+    }
+
+    /// An operator whose operands and result share one dimension.
+    fn additive_checked(self, right: &Self, operator: impl Fn(f64, f64) -> f64) -> Option<Self> {
+        let (left, right_value) = self.numeric_operands(right)?;
+        let mut constraints = Self::merge_constraints(&self, right);
+        Self::push_constraint(&mut constraints, &self.dimension, &right.dimension);
+        Some(Self::numeric_result(
+            self.dimension.clone(),
+            left.zip(right_value)
+                .map(|(left, right)| operator(left, right)),
+            constraints,
+        ))
+    }
+
+    /// A product, or a quotient when `inverse` subtracts the right dimension.
+    fn product_checked(
+        self,
+        right: Self,
+        inverse: bool,
+        operator: impl Fn(f64, f64) -> f64,
+    ) -> Option<Self> {
+        let (left, right_value) = self.numeric_operands(&right)?;
+        let constraints = Self::merge_constraints(&self, &right);
+        let value = left
+            .zip(right_value)
+            .map(|(left, right)| operator(left, right));
+        let dimension = self.dimension.combine(right.dimension, inverse)?;
+        Some(Self::numeric_result(dimension, value, constraints))
+    }
+
+    /// A logical operator over two dimensionless truth values.
+    fn truth_checked(self, right: &Self, operator: impl Fn(bool, bool) -> bool) -> Option<Self> {
+        let (left, right_value) = self.numeric_operands(right)?;
+        let mut constraints = Self::merge_constraints(&self, right);
+        for dimension in [&self.dimension, &right.dimension] {
+            Self::push_constraint(
+                &mut constraints,
+                dimension,
+                &SymbolicRelationDimension::default(),
+            );
+        }
+        Some(Self::numeric_result(
+            SymbolicRelationDimension::default(),
+            left.zip(right_value)
+                .map(|(left, right)| f64::from(operator(left != 0.0, right != 0.0))),
+            constraints,
+        ))
+    }
+
     fn numeric_function_checked(
         name: CreoMathFunction,
         arguments: &[Self],
@@ -3977,63 +4020,23 @@ impl ExpressionValue for DimensionProbeValue {
                 };
                 Ok(Some(Self::text_result(value, constraints)))
             }
-            (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right_value)) => {
-                let mut constraints = Self::merge_constraints(&self, &right);
-                Self::push_constraint(&mut constraints, &self.dimension, &right.dimension);
-                Ok(Some(Self::numeric_result(
-                    self.dimension.clone(),
-                    (*left).zip(*right_value).map(|(left, right)| left + right),
-                    constraints,
-                )))
-            }
-            _ => Ok(None),
+            _ => Ok(self.additive_checked(&right, |left, right| left + right)),
         }
     }
 
     fn subtract_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right_value)) =
-            (&self.kind, &right.kind)
-        else {
-            return Ok(None);
-        };
-        let mut constraints = Self::merge_constraints(&self, &right);
-        Self::push_constraint(&mut constraints, &self.dimension, &right.dimension);
-        Ok(Some(Self::numeric_result(
-            self.dimension.clone(),
-            (*left).zip(*right_value).map(|(left, right)| left - right),
-            constraints,
-        )))
+        Ok(self.additive_checked(&right, |left, right| left - right))
     }
 
     fn multiply_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right_value)) =
-            (&self.kind, &right.kind)
-        else {
-            return Ok(None);
-        };
-        let constraints = Self::merge_constraints(&self, &right);
-        let value = (*left).zip(*right_value).map(|(left, right)| left * right);
-        let Some(dimension) = self.dimension.combine(right.dimension, false) else {
-            return Ok(None);
-        };
-        Ok(Some(Self::numeric_result(dimension, value, constraints)))
+        Ok(self.product_checked(right, false, |left, right| left * right))
     }
 
     fn divide_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right_value)) =
-            (&self.kind, &right.kind)
-        else {
-            return Ok(None);
-        };
-        if right_value.is_some_and(|value| value == 0.0) {
+        if matches!(right.kind, DimensionProbeKind::Numeric(Some(value)) if value == 0.0) {
             return Ok(None);
         }
-        let constraints = Self::merge_constraints(&self, &right);
-        let value = (*left).zip(*right_value).map(|(left, right)| left / right);
-        let Some(dimension) = self.dimension.combine(right.dimension, true) else {
-            return Ok(None);
-        };
-        Ok(Some(Self::numeric_result(dimension, value, constraints)))
+        Ok(self.product_checked(right, true, |left, right| left / right))
     }
 
     fn power_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
@@ -4122,55 +4125,11 @@ impl ExpressionValue for DimensionProbeValue {
     }
 
     fn logical_and_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right_value)) =
-            (&self.kind, &right.kind)
-        else {
-            return Ok(None);
-        };
-        let mut constraints = Self::merge_constraints(&self, &right);
-        Self::push_constraint(
-            &mut constraints,
-            &self.dimension,
-            &SymbolicRelationDimension::default(),
-        );
-        Self::push_constraint(
-            &mut constraints,
-            &right.dimension,
-            &SymbolicRelationDimension::default(),
-        );
-        Ok(Some(Self::numeric_result(
-            SymbolicRelationDimension::default(),
-            (*left)
-                .zip(*right_value)
-                .map(|(left, right)| f64::from(left != 0.0 && right != 0.0)),
-            constraints,
-        )))
+        Ok(self.truth_checked(&right, |left, right| left && right))
     }
 
     fn logical_or_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right_value)) =
-            (&self.kind, &right.kind)
-        else {
-            return Ok(None);
-        };
-        let mut constraints = Self::merge_constraints(&self, &right);
-        Self::push_constraint(
-            &mut constraints,
-            &self.dimension,
-            &SymbolicRelationDimension::default(),
-        );
-        Self::push_constraint(
-            &mut constraints,
-            &right.dimension,
-            &SymbolicRelationDimension::default(),
-        );
-        Ok(Some(Self::numeric_result(
-            SymbolicRelationDimension::default(),
-            (*left)
-                .zip(*right_value)
-                .map(|(left, right)| f64::from(left != 0.0 || right != 0.0)),
-            constraints,
-        )))
+        Ok(self.truth_checked(&right, |left, right| left || right))
     }
 
     fn logical_not_checked(self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
@@ -4854,13 +4813,7 @@ impl ComparisonOperator {
 
 impl<V: ExpressionValue> ExpressionParser<'_, V> {
     fn admit<T>(&mut self, result: Result<T, cadmpeg_core::CodecError>) -> Option<T> {
-        match result {
-            Ok(value) => Some(value),
-            Err(error) => {
-                self.resource_error = Some(error);
-                None
-            }
-        }
+        crate::capture_refusal(&mut self.resource_error, result)
     }
 
     fn finite_value(value: V) -> Option<V> {
@@ -6757,23 +6710,29 @@ pub(crate) fn expression_helix(
     })())
 }
 
-/// Decode positional `crv_array` rows whose terminal suffix has one
-/// syntactically valid boundary. Callers that have decoded the enclosing
-/// `srf_array` should use [`topology_rows_with_face_ids`] so an ambiguous
-/// reference boundary can be resolved by its face roles.
+/// [`topology_rows_from_section`] of a payload whose `srf_array` identifiers
+/// are not known.
 #[cfg(test)]
 fn topology_rows(payload: &[u8]) -> Vec<CurveTopologyRow> {
     topology_rows_with_face_ids(payload, None)
 }
 
-/// Decode standard topology rows using the enclosing `srf_array` identifier
-/// set to resolve variable-width reference boundaries.
-pub(crate) fn topology_rows_with_face_ids(
+/// [`topology_rows_from_section`] of a payload, with the identifiers of the
+/// enclosing `srf_array`.
+#[cfg(test)]
+fn topology_rows_with_face_ids(
     payload: &[u8],
     face_ids: Option<&BTreeSet<u32>>,
 ) -> Vec<CurveTopologyRow> {
+    let scalars = scalar::ScalarCache::from_section_checked(payload);
+    topology_rows_from_section(&CurveSection::new(payload, &scalars, face_ids))
+}
+
+/// Decode the standard topology rows of one framed section.
+pub(crate) fn topology_rows_from_section(section: &CurveSection<'_>) -> Vec<CurveTopologyRow> {
+    let payload = section.payload;
     let mut rows = Vec::new();
-    for row in framed_rows_with_face_ids(payload, face_ids) {
+    for row in &section.framed {
         if let Some(parsed) = parse_topology_row(
             &payload[row.start..row.end],
             row.start,
@@ -7023,11 +6982,13 @@ fn known_curve_face_ids(
 }
 
 fn row_terminator(payload: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
-    const TERMINATORS: [(&[u8], usize); 4] = [
+    const TERMINATORS: [(&[u8], usize); 5] = [
         (b"\xe1\xe3", 2),
         (b"\xe1\xf2\xe3", 3),
         (b"\xe1\xf5\x05\xf6\xe3", 5),
         (b"\xe1\xf5\x05\xf6\xf2\xe3", 6),
+        // The final row before a named field closes without its final `e3`.
+        (b"\xe1\xf5\x05\xf6\xe0\x00", 4),
     ];
     TERMINATORS
         .into_iter()
@@ -7220,7 +7181,7 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
                 result.push(row);
             }
         }
-        let mut neighbors = BTreeMap::<u32, Option<CurveTopologyRow>>::new();
+        let mut neighbors = HashMap::<u32, Option<CurveTopologyRow>>::new();
         let mut incoming = BTreeMap::<(NonZeroU32, u32), usize>::new();
         let mut starts = std::collections::BTreeSet::new();
         let mut first_new = 0;
@@ -7243,14 +7204,7 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
                             .or_default() += 1;
                     }
                 }
-                match neighbors.entry(topology.id) {
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        entry.insert(None);
-                    }
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(Some(topology));
-                    }
-                }
+                cadmpeg_core::decode::extend_unique(&mut neighbors, [(topology.id, topology)]);
             }
             for &(start, end, anchored) in &segments {
                 if !anchored || starts.contains(&start) {
@@ -7455,7 +7409,7 @@ fn framed_segment_with_topology(
     payload: &[u8],
     namespace_start: usize,
     (start, end): (usize, usize),
-    neighbors: &BTreeMap<u32, Option<CurveTopologyRow>>,
+    neighbors: &HashMap<u32, Option<CurveTopologyRow>>,
     incoming: &BTreeMap<(NonZeroU32, u32), usize>,
 ) -> Option<FramedRow> {
     let segment = payload.get(start..end)?;
@@ -7763,25 +7717,34 @@ fn curve_opaque_spans(body: &[u8], claimed: &[bool]) -> Vec<CurveParameterOpaque
     opaque_spans
 }
 
-/// Decode analytic bodies from positional curve rows with one valid terminal
-/// topology suffix. Use [`parameter_records_with_face_ids`] when the enclosing
-/// `srf_array` identifiers are available.
+/// [`parameter_records_from_section`] of a payload whose `srf_array`
+/// identifiers are not known.
 #[cfg(test)]
 fn parameter_records(payload: &[u8]) -> Vec<CurveParameterRecord> {
     crate::decode::with_service_context(|ctx| parameter_records_with_face_ids(ctx, payload, None))
         .expect("test curve parameter records")
 }
 
-/// Decode analytic bodies using the enclosing `srf_array` identifier set to
-/// resolve variable-width reference boundaries.
-pub(crate) fn parameter_records_with_face_ids(
+/// [`parameter_records_from_section`] of a payload, with the identifiers of
+/// the enclosing `srf_array`.
+#[cfg(test)]
+fn parameter_records_with_face_ids(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     payload: &[u8],
     face_ids: Option<&BTreeSet<u32>>,
 ) -> Result<Vec<CurveParameterRecord>, cadmpeg_core::CodecError> {
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let scalars = scalar::ScalarCache::from_section_checked(payload);
+    parameter_records_from_section(ctx, &CurveSection::new(payload, &scalars, face_ids))
+}
+
+/// Decode the analytic bodies of one framed section.
+pub(crate) fn parameter_records_from_section(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    section: &CurveSection<'_>,
+) -> Result<Vec<CurveParameterRecord>, cadmpeg_core::CodecError> {
+    let (payload, cache) = (section.payload, section.scalars);
     let mut records = Vec::new();
-    for framed in framed_rows_with_face_ids(payload, face_ids) {
+    for framed in &section.framed {
         let row = &payload[framed.start..framed.end];
         let (curve_id, after_id) = compact_int(row, 0);
         let Some(&type_byte) = row.get(after_id) else {
@@ -7814,7 +7777,7 @@ pub(crate) fn parameter_records_with_face_ids(
                 }],
             }
         } else {
-            curve_scalar_lane(ctx, &body, type_byte, &cache)?
+            curve_scalar_lane(ctx, &body, type_byte, cache)?
         };
         records.push(CurveParameterRecord {
             curve_id,
@@ -7830,12 +7793,14 @@ pub(crate) fn parameter_records_with_face_ids(
             count_framed: framed.counted_body,
         });
     }
-    for frame in two_chart_scalar_frames(payload, face_ids, &cache, &mut Vec::new()) {
-        if let Some(record) = records
-            .iter_mut()
-            .find(|record| record.offset == frame.offset)
-        {
-            if let Some(lane) = two_chart_scalar_lane(ctx, &frame, &cache)? {
+    let mut record_by_offset = BTreeMap::new();
+    for (index, record) in records.iter().enumerate() {
+        record_by_offset.entry(record.offset).or_insert(index);
+    }
+    for frame in &section.two_chart_frames {
+        if let Some(&index) = record_by_offset.get(&frame.offset) {
+            let record = &mut records[index];
+            if let Some(lane) = two_chart_scalar_lane(ctx, frame, cache)? {
                 record.scalar_tokens = lane.scalar_tokens;
                 record.references = lane.references;
                 record.opaque_spans = lane.opaque_spans;
@@ -8091,6 +8056,37 @@ fn two_chart_frame_body(body: &[u8]) -> Option<&[u8]> {
     (suffix[0] == 0xc0 && suffix[3] == 0xc0 && suffix[6] == 0xc0).then_some(&body[..body.len() - 7])
 }
 
+/// The positional curve rows of one section, framed once for the topology,
+/// parameter and sampled-pcurve decoders.
+pub(crate) struct CurveSection<'a> {
+    payload: &'a [u8],
+    scalars: &'a scalar::ScalarCache,
+    framed: Vec<FramedRow>,
+    two_chart_frames: Vec<TwoChartScalarFrame<'a>>,
+    /// Losses of the sampled frames, charged by the sampled-pcurve decoder.
+    two_chart_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+}
+
+impl<'a> CurveSection<'a> {
+    pub(crate) fn new(
+        payload: &'a [u8],
+        scalars: &'a scalar::ScalarCache,
+        face_ids: Option<&BTreeSet<u32>>,
+    ) -> Self {
+        let framed = framed_rows_with_face_ids(payload, face_ids);
+        let mut two_chart_losses = Vec::new();
+        let two_chart_frames =
+            two_chart_scalar_frames(payload, &framed, scalars, &mut two_chart_losses);
+        Self {
+            payload,
+            scalars,
+            framed,
+            two_chart_frames,
+            two_chart_losses,
+        }
+    }
+}
+
 struct TwoChartScalarFrame<'a> {
     curve_id: u32,
     faces: [u32; 2],
@@ -8111,57 +8107,48 @@ fn is_fc05_cap_circle_body(body: &[u8]) -> bool {
 
 fn two_chart_scalar_frames<'a>(
     payload: &'a [u8],
-    face_ids: Option<&BTreeSet<u32>>,
+    framed: &[FramedRow],
     cache: &scalar::ScalarCache,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<TwoChartScalarFrame<'a>> {
-    let framed = framed_rows_with_face_ids(payload, face_ids);
     let mut canonical_counts = BTreeMap::<(usize, u32, u8), BTreeSet<u32>>::new();
-    for row in &framed {
-        let bytes = &payload[row.start..row.end];
-        let Some(prefix) = topology_prefix(bytes, 0, row.suffix_start) else {
-            continue;
-        };
-        let body = &bytes[prefix.end..row.suffix_start];
-        if body.first() != Some(&0xfc) || is_fc05_cap_circle_body(body) {
-            continue;
-        }
-        let (count, start) = compact_int(body, 1);
-        if prefix.feature_id != 0
-            && start > 1
-            && (two_chart_sample_count(body, start, count, cache).is_some()
-                || two_chart_frame_body(body).is_some_and(|trimmed| {
-                    two_chart_sample_count(trimmed, start, count, cache).is_some()
-                }))
-        {
-            canonical_counts
-                .entry((row.namespace_start, prefix.feature_id, prefix.type_byte))
-                .or_default()
-                .insert(count);
-        }
-    }
-    let mut result = Vec::new();
+    let mut rows = Vec::new();
     for row in framed {
-        if row.bare_matrix_body {
-            continue;
-        }
         let bytes = &payload[row.start..row.end];
         let Some(prefix) = topology_prefix(bytes, 0, row.suffix_start) else {
             continue;
         };
         let body = &bytes[prefix.end..row.suffix_start];
-        let decoded = if body.first() == Some(&0xfc) {
+        let counted = if body.first() == Some(&0xfc) {
             if is_fc05_cap_circle_body(body) {
                 continue;
             }
+            let (count, start) = compact_int(body, 1);
             let parse = |candidate: &'_ [u8]| {
-                let (count, start) = compact_int(candidate, 1);
                 (start > 1).then_some(()).and_then(|()| {
                     two_chart_sample_count(candidate, start, count, cache)
                         .map(|count| (start, count, candidate.len()))
                 })
             };
-            parse(body).or_else(|| two_chart_frame_body(body).and_then(parse))
+            let decoded = parse(body).or_else(|| two_chart_frame_body(body).and_then(parse));
+            if prefix.feature_id != 0 && decoded.is_some() {
+                canonical_counts
+                    .entry((row.namespace_start, prefix.feature_id, prefix.type_byte))
+                    .or_default()
+                    .insert(count);
+            }
+            Some(decoded)
+        } else {
+            None
+        };
+        if !row.bare_matrix_body {
+            rows.push((row, prefix, body, counted));
+        }
+    }
+    let mut result = Vec::new();
+    for (row, prefix, body, counted) in rows {
+        let decoded = if let Some(decoded) = counted {
+            decoded
         } else {
             let Some(counts) =
                 canonical_counts.get(&(row.namespace_start, prefix.feature_id, prefix.type_byte))
@@ -8342,17 +8329,29 @@ pub(crate) fn two_chart_pcurve_samples_with_modes(
         .map(|(samples, angular, _)| (samples, angular))
 }
 
-pub(crate) fn two_chart_pcurve_samples_with_modes_and_legacy(
+#[cfg(test)]
+fn two_chart_pcurve_samples_with_modes_and_legacy(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     payload: &[u8],
     face_ids: Option<&BTreeSet<u32>>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<TwoChartSampleModes, cadmpeg_core::CodecError> {
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let scalars = scalar::ScalarCache::from_section_checked(payload);
+    let section = CurveSection::new(payload, &scalars, face_ids);
+    two_chart_pcurve_samples_from_section(ctx, &section, losses)
+}
+
+pub(crate) fn two_chart_pcurve_samples_from_section(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    section: &CurveSection<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<TwoChartSampleModes, cadmpeg_core::CodecError> {
+    let (payload, cache) = (section.payload, section.scalars);
+    losses.extend(section.two_chart_losses.iter().cloned());
     let mut result = Vec::new();
     let mut angular_ids = BTreeSet::new();
     let mut legacy_compatible_ids = BTreeSet::new();
-    for frame in two_chart_scalar_frames(payload, face_ids, &cache, losses) {
+    for frame in &section.two_chart_frames {
         let mut samples =
             ctx.alloc_filled(frame.sample_count, [[0.0; 2]; 2], "creo two-chart samples")?;
         let mut cursor = frame.start;
@@ -8367,7 +8366,7 @@ pub(crate) fn two_chart_pcurve_samples_with_modes_and_legacy(
         {
             if repeated == 0 {
                 let Some((decoded, repeat, end)) =
-                    two_chart_scalar_run(frame.body, cursor, slot, previous, &cache, frame.mode)
+                    two_chart_scalar_run(frame.body, cursor, slot, previous, cache, frame.mode)
                 else {
                     complete = false;
                     break;
@@ -8389,7 +8388,7 @@ pub(crate) fn two_chart_pcurve_samples_with_modes_and_legacy(
                 &frame.body[..frame.end],
                 frame.start,
                 &samples,
-                &cache,
+                cache,
             ) {
                 legacy_compatible_ids.insert(frame.curve_id);
             }
@@ -8456,7 +8455,7 @@ pub(crate) fn two_chart_pcurve_samples_with_modes_and_legacy(
             continue;
         };
         let decoded =
-            two_chart_mode_sample_count(body, 0, count, &cache, TwoChartScalarMode::Angular);
+            two_chart_mode_sample_count(body, 0, count, cache, TwoChartScalarMode::Angular);
         let Some((sample_count, token_count, TwoChartScalarMode::Angular)) = decoded else {
             if decoded.is_none() && count != 2 {
                 losses.push(crate::loss::CreoLossCode::TwoChartScalarFrameUnresolved.note(format!("Curve {} named sampled pcurve at byte {points_label} has no complete angular scalar frame; its bytes remain native", topology.curve_id)));
@@ -8491,7 +8490,7 @@ pub(crate) fn two_chart_pcurve_samples_with_modes_and_legacy(
         {
             if remaining == 0 {
                 let Some((decoded, repeat, end)) =
-                    two_chart_scalar_run(frame.body, cursor, slot, previous, &cache, frame.mode)
+                    two_chart_scalar_run(frame.body, cursor, slot, previous, cache, frame.mode)
                 else {
                     complete = false;
                     break;
@@ -9134,12 +9133,27 @@ fn topology_prefix(row: &[u8], start: usize, suffix_start: usize) -> Option<Topo
     (fields.end <= suffix_start).then_some(fields)
 }
 
+fn curve_row_packed_compact_int(row: &[u8], offset: usize) -> Option<(u32, usize)> {
+    if matches!(row.get(offset), Some(0xc0..=0xdf)) {
+        let (value, end) = psb::packed_compact_int(row, offset)?;
+        return (value >= 0x4000).then_some((value, end));
+    }
+    let (value, end) = psb::compact_int(row, offset);
+    (end > offset).then_some((value, end))
+}
+
+fn curve_row_reference_id(row: &[u8], offset: usize) -> Option<(u32, usize)> {
+    if matches!(row.get(offset), Some(0xc0..=0xdf)) {
+        let (value, end) = psb::packed_compact_int(row, offset)?;
+        return (value >= 0x4000).then_some((value, end));
+    }
+    psb::reference_id(row, offset).ok()
+}
+
 fn topology_prefix_fields(row: &[u8], start: usize) -> Option<TopologyPrefix> {
-    let (id, after_id) = compact_int(row, start);
-    (after_id > start).then_some(())?;
+    let (id, after_id) = curve_row_packed_compact_int(row, start)?;
     let type_byte = *row.get(after_id)?;
-    let (feature_id, after_feature) = compact_int(row, after_id + 1);
-    (after_feature > after_id + 1).then_some(())?;
+    let (feature_id, after_feature) = curve_row_packed_compact_int(row, after_id + 1)?;
     let directions = [*row.get(after_feature)?, *row.get(after_feature + 1)?];
     directions
         .iter()
@@ -9181,7 +9195,50 @@ fn topology_suffix_with_face_ids(
         (Some(_), Some(_)) => return None,
         _ => {}
     }
-    legacy.map(|candidate| (candidate, false))
+    legacy
+        .or_else(|| {
+            let face_exists = |id: u32| {
+                [materialized_face_ids, known_face_ids]
+                    .into_iter()
+                    .flatten()
+                    .any(|ids| ids.contains(&id))
+            };
+            topology_suffix_by_endpoint_frame(row, &candidates, face_exists, &cache)
+        })
+        .map(|candidate| (candidate, false))
+}
+
+/// The one competing suffix whose preceding body is a complete endpoint frame,
+/// when its faces exist and the only other starts are at the low byte of its
+/// two-byte first reference.
+fn topology_suffix_by_endpoint_frame(
+    row: &[u8],
+    candidates: &[Option<TopologySuffixCandidate>],
+    face_exists: impl Fn(u32) -> bool,
+    cache: &scalar::ScalarCache,
+) -> Option<TopologySuffixCandidate> {
+    let mut complete = candidates.iter().flatten().copied().filter(|candidate| {
+        topology_prefix(row, 0, candidate.start).is_some_and(|prefix| {
+            matches!(prefix.type_byte, 0x00 | 0x01 | 0x06 | 0x08)
+                && scalar::decode_pcurve_scalar_frame(&row[prefix.end..candidate.start], cache)
+                    .is_some()
+        })
+    });
+    let candidate = complete.next()?;
+    if complete.next().is_some() {
+        return None;
+    }
+    let two_bytes = matches!(row.get(candidate.start), Some(0x80..=0xbf));
+    let only_low_byte_starts = candidates
+        .iter()
+        .flatten()
+        .all(|other| *other == candidate || (two_bytes && other.start == candidate.start + 1));
+    let faces_exist = candidate
+        .faces
+        .iter()
+        .flatten()
+        .all(|id| face_exists(id.get()));
+    (only_low_byte_starts && faces_exist).then_some(candidate)
 }
 
 fn topology_suffix_by_face_ids(
@@ -9241,49 +9298,42 @@ fn unique_topology_suffix_in_segment(segment: &[u8]) -> Option<TopologySuffixCan
 fn topology_suffix_candidates(row: &[u8]) -> Option<[Option<TopologySuffixCandidate>; 24]> {
     let close = row.len().checked_sub(1)?;
     (row.get(close) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    let mut reference_geometry_candidates = [None; 3];
-    let mut reference_count = 0;
+    let mut reference_geometry_candidates = Vec::new();
     if close.checked_sub(2).and_then(|start| row.get(start..close)) == Some(&[0, 0]) {
-        reference_geometry_candidates[0] = Some((close - 2, [0, 0]));
-        reference_count = 1;
+        reference_geometry_candidates.push((close - 2, [0, 0]));
     } else {
-        for length in 2..=4 {
+        for length in 2..=6 {
             let Some(start) = close.checked_sub(length) else {
                 continue;
             };
-            let Some((first, next)) = generic_compact_at(row, start) else {
+            let Some((first, next)) = curve_row_packed_compact_int(row, start) else {
                 continue;
             };
-            let Some((second, end)) = generic_compact_at(row, next) else {
+            let Some((second, end)) = curve_row_packed_compact_int(row, next) else {
                 continue;
             };
             if end == close {
-                reference_geometry_candidates[reference_count] = Some((start, [first, second]));
-                reference_count += 1;
+                reference_geometry_candidates.push((start, [first, second]));
             }
         }
     }
     let mut candidates = [None; 24];
     let mut candidate_count = 0;
-    for (reference_geometry_start, reference_geometry) in reference_geometry_candidates
-        .into_iter()
-        .take(reference_count)
-        .flatten()
-    {
-        for length in 4..=11 {
+    for (reference_geometry_start, reference_geometry) in reference_geometry_candidates {
+        for length in 4..=12 {
             let Some(start) = reference_geometry_start.checked_sub(length) else {
                 continue;
             };
-            let Ok((f0, p1)) = reference_id(row, start) else {
+            let Some((f0, p1)) = curve_row_reference_id(row, start) else {
                 continue;
             };
-            let Ok((f1, p2)) = reference_id(row, p1) else {
+            let Some((f1, p2)) = curve_row_reference_id(row, p1) else {
                 continue;
             };
-            let Ok((e0, p3)) = reference_id(row, p2) else {
+            let Some((e0, p3)) = curve_row_reference_id(row, p2) else {
                 continue;
             };
-            let Ok((e1, end)) = reference_id(row, p3) else {
+            let Some((e1, end)) = curve_row_reference_id(row, p3) else {
                 continue;
             };
             if end == reference_geometry_start {

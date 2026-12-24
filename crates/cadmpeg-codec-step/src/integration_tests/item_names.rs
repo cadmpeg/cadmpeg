@@ -3,19 +3,16 @@
 //! item names and read back: the NIST MBE PMI STEP specimens in
 //! `corpus/nist-pmi/step`, and a synthetic geometric set.
 
-use std::io::Cursor;
-use std::path::Path;
-
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::AttributeId;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::decode_source;
+use crate::test_support::exchange::written_with_losses;
+use crate::StepSchema;
 
 const SPECIMENS: [&str; 8] = [
     "nist_ctc_01_asme1_ap242-e1.stp",
@@ -28,24 +25,8 @@ const SPECIMENS: [&str; 8] = [
     "nist_ftc_10_asme1_ap242-e2.stp",
 ];
 
-fn read(bytes: Vec<u8>) -> CadIr {
-    StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode")
-        .ir()
-        .clone()
-}
-
-fn write(ir: &CadIr) -> (Vec<u8>, Vec<LossNote>) {
-    let mut output = Vec::new();
-    let report = write_step(
-        ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write");
-    (output, report.losses)
+fn read(bytes: impl AsRef<[u8]>) -> CadIr {
+    decode_source(bytes).ir().clone()
 }
 
 /// The kind and value of each `name` attribute of a curve, surface or
@@ -111,13 +92,10 @@ fn contained(part: &[(&str, &str)], whole: &[(&str, &str)]) -> bool {
 fn the_item_names_of_each_specimen_read_back() {
     let mut written = 0;
     for name in SPECIMENS {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../corpus/nist-pmi/step")
-            .join(name);
-        let source = read(std::fs::read(&path).expect("read specimen"));
-        let (bytes, losses) = write(&source);
+        let source = super::nist_pmi_conformance::decode_specimen(name).ir();
+        let (bytes, losses) = written_with_losses(source, StepSchema::Ap242Edition3);
         let reread = read(bytes);
-        let stated = names(&source);
+        let stated = names(source);
         let read_back = names(&reread);
         assert!(
             contained(&read_back, &stated),
@@ -184,9 +162,9 @@ fn the_names_of_a_geometric_set_read_back() {
             ("surface", "reference plane"),
         ]
     );
-    let (bytes, losses) = write(&source);
+    let (bytes, losses) = written_with_losses(&source, StepSchema::Ap242Edition3);
     assert_eq!(unwritten(&losses), 0, "{losses:?}");
-    let text = String::from_utf8(bytes.clone()).expect("UTF-8");
+    let text = bytes.clone();
     assert_eq!(text.matches("(1.,2.,3.)").count(), 1, "{text}");
     assert_eq!(names(&read(bytes)), stated);
 }
@@ -206,7 +184,7 @@ fn two_names_of_one_carrier_are_not_written() {
     second.id = AttributeId::mint("synthetic:test:attribute#second").expect("identity");
     second.values = vec![Some(AttributeValue::String("other".to_owned()))];
     source.model.attributes.push(second);
-    let (bytes, losses) = write(&source);
+    let (bytes, losses) = written_with_losses(&source, StepSchema::Ap242Edition3);
     assert_eq!(unwritten(&losses), 2, "{losses:?}");
     let reread = read(bytes);
     let stated = names(&source);
@@ -216,4 +194,42 @@ fn two_names_of_one_carrier_are_not_written() {
         !read_back.iter().any(|(_, name)| *name == "other"),
         "{read_back:?}"
     );
+}
+
+/// An edge that names a point as its curve makes an unknown curve of that
+/// record, which the edge owns. The point of the same record is free, so the
+/// geometric set that lists it gives it its name.
+#[test]
+fn a_set_member_whose_curve_an_edge_owns_still_names_its_point() {
+    let ir = decode_inline(
+        "#10=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+         #15=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#10)) REPRESENTATION_CONTEXT('model','3D'));\n\
+         #20=SHAPE_REPRESENTATION('',(#30,#45),#15);\n\
+         #30=GEOMETRIC_SET('',(#31));\n\
+         #31=CARTESIAN_POINT('datum mark',(1.,2.,3.));\n\
+         #32=CARTESIAN_POINT('',(0.,0.,0.));\n\
+         #33=CARTESIAN_POINT('',(1.,0.,0.));\n\
+         #41=VERTEX_POINT('',#32);\n\
+         #42=VERTEX_POINT('',#33);\n\
+         #43=EDGE_CURVE('',#41,#42,#31,.T.);\n\
+         #44=CONNECTED_EDGE_SET('',(#43));\n\
+         #45=EDGE_BASED_WIREFRAME_MODEL('',(#44));\n",
+    )
+    .ir()
+    .clone();
+    assert!(
+        ir.geometry.edges.iter().any(|edge| edge
+            .curve()
+            .is_some_and(|curve| curve.as_str().ends_with("#31"))),
+        "{:?}",
+        ir.geometry.edges
+    );
+    let point = ir
+        .geometry
+        .points
+        .iter()
+        .find(|point| point.id.as_str().ends_with("#31"))
+        .expect("the point of the set");
+    assert!(point.source_object.is_some());
+    assert_eq!(names(&ir), [("point", "datum mark")]);
 }

@@ -12,8 +12,8 @@ use super::endpoints::{
 };
 use super::markers::{
     compact_legacy_142_profile_curve_endpoints, finite_coordinate_pair, inline_arc_coordinates,
-    legacy_extended_profile_curve_kind, marker_is_geometry_locus, marker_native_code,
-    sketch_marker_prefix_at,
+    legacy_extended_profile_curve_kind, marker_head, marker_is_geometry_locus, marker_native_code,
+    sketch_marker_follows, sketch_marker_prefix_at,
 };
 use super::relation_geometry::RELATION_POINT_PREFIX;
 use super::relation_loci::{
@@ -36,6 +36,7 @@ use crate::design_read::relations::{
 };
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink};
+use crate::sole::sole;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::nonblank_literal;
 use cadmpeg_core::CodecError;
@@ -460,12 +461,8 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                                 super::transforms::SketchLocusRole::Entity.copy_locus(identity),
                             ));
                         }
-                        let Some(locus) = marker_point_locus(
-                            ctx,
-                            &link.entity_ref,
-                            markers_by_id,
-                            loci_by_marker,
-                        )?
+                        let Some(locus) =
+                            marker_point_locus(&link.entity_ref, markers_by_id, loci_by_marker)
                         else {
                             return Ok(None);
                         };
@@ -538,7 +535,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                         )
                     }) {
                         if let Some(loci) =
-                            relation_operand_loci(ctx, marker, markers_by_id, loci_by_marker)?
+                            relation_operand_loci(marker, markers_by_id, loci_by_marker)
                         {
                             if let Ok([first, second]) = <[SketchLocus; 2]>::try_from(loci) {
                                 return Ok(Some(SketchConstraintDefinitionInput::SameCoordinate {
@@ -650,18 +647,16 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                 }
                 single.definition(marker_resolved_or_none!(entities.into_iter().next()))
             } else if let Some((same_coordinate, profile_axis)) = axes {
-                let loci = match relation_operand_loci(ctx, marker, markers_by_id, loci_by_marker)?
-                {
+                let loci = match relation_operand_loci(marker, markers_by_id, loci_by_marker) {
                     Some(loci) => Some(loci),
                     None => unique_axis_aligned_linked_loci(
-                        ctx,
                         marker,
                         sketch,
                         sketch_entities,
                         markers_by_id,
                         loci_by_marker,
                         profile_axis,
-                    )?,
+                    ),
                 };
                 let Some(loci) = loci else {
                     return Ok(Some(native()?));
@@ -895,8 +890,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
             binary.definition(first, second)
         }
         MarkerRelationGroup::Coincidence => {
-            let Some(loci) = relation_operand_loci(ctx, marker, markers_by_id, loci_by_marker)?
-            else {
+            let Some(loci) = relation_operand_loci(marker, markers_by_id, loci_by_marker) else {
                 return Ok(Some(native()?));
             };
             if loci.len() < 2 {
@@ -912,8 +906,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
             SketchConstraintDefinitionInput::CoincidentLoci { loci }
         }
         MarkerRelationGroup::AxisPoints => {
-            let Some(loci) = relation_operand_loci(ctx, marker, markers_by_id, loci_by_marker)?
-            else {
+            let Some(loci) = relation_operand_loci(marker, markers_by_id, loci_by_marker) else {
                 return Ok(Some(native()?));
             };
             let Ok([first, second]) = <[SketchLocus; 2]>::try_from(loci) else {
@@ -936,8 +929,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
             if sketch_entities.is_empty() {
                 return Ok(Some(native()?));
             }
-            let Some(loci) = relation_operand_loci(ctx, marker, markers_by_id, loci_by_marker)?
-            else {
+            let Some(loci) = relation_operand_loci(marker, markers_by_id, loci_by_marker) else {
                 return Ok(Some(native()?));
             };
             let mut point = None;
@@ -995,8 +987,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
             if sketch_entities.is_empty() {
                 return Ok(Some(native()?));
             }
-            let Some(loci) = relation_operand_loci(ctx, marker, markers_by_id, loci_by_marker)?
-            else {
+            let Some(loci) = relation_operand_loci(marker, markers_by_id, loci_by_marker) else {
                 return Ok(Some(native()?));
             };
             let mut axis = None;
@@ -1425,14 +1416,13 @@ fn tangent_geometry(first: &SketchEntity, second: &SketchEntity) -> bool {
 }
 
 pub(super) fn unique_axis_aligned_linked_loci(
-    ctx: &DecodeContext<'_>,
     marker: &SketchInputEntity,
     sketch: &SketchId,
     sketch_entities: &[SketchEntity],
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
     axis: ProfileAxis,
-) -> Result<Option<Vec<SketchLocus>>, CodecError> {
+) -> Option<Vec<SketchLocus>> {
     let mut links = [None, None];
     let mut count = 0;
     for link in marker.links() {
@@ -1440,24 +1430,22 @@ pub(super) fn unique_axis_aligned_linked_loci(
             continue;
         }
         if count == links.len() {
-            return Ok(None);
+            return None;
         }
         links[count] = Some(link);
         count += 1;
     }
     let [Some(first_link), Some(second_link)] = links else {
-        return Ok(None);
+        return None;
     };
-    let first = marker_point_locus(ctx, &first_link.entity_ref, markers_by_id, loci_by_marker)?;
-    let second = marker_point_locus(ctx, &second_link.entity_ref, markers_by_id, loci_by_marker)?;
+    let first = marker_point_locus(&first_link.entity_ref, markers_by_id, loci_by_marker);
+    let second = marker_point_locus(&second_link.entity_ref, markers_by_id, loci_by_marker);
     let (known, known_is_first) = match (first, second) {
         (Some(known), None) => (known, true),
         (None, Some(known)) => (known, false),
-        _ => return Ok(None),
+        _ => return None,
     };
-    let Some(known_point) = profile_locus_point(&known, sketch_entities) else {
-        return Ok(None);
-    };
+    let known_point = profile_locus_point(&known, sketch_entities)?;
     let mut selected: Option<SketchLocus> = None;
     for (candidate_point, candidate) in canonical_profile_loci(sketch, sketch_entities) {
         let aligned = if axis == ProfileAxis::U {
@@ -1472,18 +1460,16 @@ pub(super) fn unique_axis_aligned_linked_loci(
             .as_ref()
             .is_some_and(|selected| selected != &candidate)
         {
-            return Ok(None);
+            return None;
         }
         selected = Some(candidate);
     }
-    let Some(candidate) = selected else {
-        return Ok(None);
-    };
-    Ok(Some(if known_is_first {
+    let candidate = selected?;
+    Some(if known_is_first {
         vec![known, candidate]
     } else {
         vec![candidate, known]
-    }))
+    })
 }
 
 struct AxisRelationPointCollection<'a> {
@@ -1587,14 +1573,13 @@ fn collect_axis_relation_point_loci<'a>(
         match linked.kind() {
             SketchInputKind::Point | SketchInputKind::ConstrainedPoint => {
                 append_axis_relation_point_locus(
-                    ctx,
                     linked.id(),
                     sketch,
                     sketch_entities,
                     markers_by_id,
                     loci_by_marker,
                     collection,
-                )?;
+                );
             }
             SketchInputKind::Relation(_) => {
                 collect_axis_relation_point_loci(
@@ -1615,14 +1600,13 @@ fn collect_axis_relation_point_loci<'a>(
                 SketchInputKind::Point | SketchInputKind::ConstrainedPoint
             ) {
                 append_axis_relation_point_locus(
-                    ctx,
                     owner.id(),
                     sketch,
                     sketch_entities,
                     markers_by_id,
                     loci_by_marker,
                     collection,
-                )?;
+                );
             }
         }
     }
@@ -1630,17 +1614,16 @@ fn collect_axis_relation_point_loci<'a>(
 }
 
 fn append_axis_relation_point_locus(
-    ctx: &DecodeContext<'_>,
     marker_id: &str,
     sketch: &SketchId,
     sketch_entities: &[SketchEntity],
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
     collection: &mut AxisRelationPointCollection<'_>,
-) -> Result<(), CodecError> {
-    if let Some(locus) = marker_point_locus(ctx, marker_id, markers_by_id, loci_by_marker)? {
+) {
+    if let Some(locus) = marker_point_locus(marker_id, markers_by_id, loci_by_marker) {
         collection.append(locus);
-        return Ok(());
+        return;
     }
     let mut selected = None;
     for entity in sketch_entities {
@@ -1654,7 +1637,7 @@ fn append_axis_relation_point_locus(
             continue;
         }
         if selected.is_some() {
-            return Ok(());
+            return;
         }
         selected = Some(entity.id());
     }
@@ -1662,7 +1645,6 @@ fn append_axis_relation_point_locus(
         let locus = super::transforms::SketchLocusRole::Entity.copy_locus(identity);
         collection.append(locus);
     }
-    Ok(())
 }
 
 pub(super) fn relation_owner_markers<'a>(
@@ -2131,6 +2113,36 @@ fn coordinate_profile_line_endpoints<'a>(
     (curve.coordinates_m?.get() != point.coordinates_m?.get()).then_some([curve, point])
 }
 
+/// The one point marker in the feature of `curve` that `admits` allows.
+fn sole_point_marker<'a>(
+    markers: &[&'a SketchInputEntity],
+    curve: &SketchInputEntity,
+    admits: impl Fn(&SketchInputEntity) -> bool,
+) -> Option<&'a SketchInputEntity> {
+    sole(markers.iter().copied().filter(|marker| {
+        marker.feature_ref == curve.feature_ref
+            && matches!(
+                marker.kind(),
+                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+            )
+            && admits(marker)
+    }))
+}
+
+/// The one point marker in the feature of `curve` at `coordinates`.
+fn point_marker_at<'a>(
+    markers: &[&'a SketchInputEntity],
+    curve: &SketchInputEntity,
+    coordinates: cadmpeg_ir::units::FiniteVector<2>,
+) -> Option<&'a SketchInputEntity> {
+    sole_point_marker(markers, curve, |marker| {
+        marker.coordinates_m.is_some_and(|point| {
+            same_dimension_length(point[0], coordinates[0])
+                && same_dimension_length(point[1], coordinates[1])
+        })
+    })
+}
+
 pub(super) fn extended_direct_object_line_endpoints<'a>(
     payload: &[u8],
     curve: &SketchInputEntity,
@@ -2142,21 +2154,14 @@ pub(super) fn extended_direct_object_line_endpoints<'a>(
     let offset = usize::try_from(curve.offset()).ok()?;
     let endpoint_ids = extended_direct_object_line_endpoint_ids(payload, offset)?;
     let resolve = |id| {
-        let mut candidates = markers.iter().copied().filter(|marker| {
-            marker.feature_ref == curve.feature_ref
-                && marker.coordinates_m.is_some()
-                && matches!(
-                    marker.kind(),
-                    SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                )
+        sole_point_marker(markers, curve, |marker| {
+            marker.coordinates_m.is_some()
                 && if id == 0 {
                     marker.object_index().is_none()
                 } else {
                     marker.object_index() == Some(id)
                 }
-        });
-        let marker = candidates.next()?;
-        candidates.next().is_none().then_some(marker)
+        })
     };
     let endpoints = [resolve(endpoint_ids[0])?, resolve(endpoint_ids[1])?];
     (endpoints[0].id() != endpoints[1].id()
@@ -2172,17 +2177,9 @@ pub(super) fn compact_legacy_object_line_endpoints<'a>(
     let offset = usize::try_from(curve.offset()).ok()?;
     let endpoint_ids = compact_legacy_code_one_line_endpoint_indices(payload, offset)?;
     let resolve = |id| {
-        let mut candidates = markers.iter().copied().filter(|marker| {
-            marker.feature_ref == curve.feature_ref
-                && marker.object_index() == Some(id)
-                && marker.coordinates_m.is_some()
-                && matches!(
-                    marker.kind(),
-                    SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                )
-        });
-        let marker = candidates.next()?;
-        candidates.next().is_none().then_some(marker)
+        sole_point_marker(markers, curve, |marker| {
+            marker.object_index() == Some(id) && marker.coordinates_m.is_some()
+        })
     };
     let endpoints = [resolve(endpoint_ids[0])?, resolve(endpoint_ids[1])?];
     (endpoints[0].id() != endpoints[1].id()
@@ -2198,10 +2195,7 @@ fn extended_wide_selected_axis_endpoints<'a>(
     let encoded = (|| {
         let offset = usize::try_from(curve.offset()).ok()?;
         if curve.kind() != SketchInputKind::LineOrCircle
-            || payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-                != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-            || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-            || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+            || !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
             || marker_native_code(payload, offset) != Some(2)
             || payload.get(offset + 23..offset + 31)
                 != Some(&[0x04, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00])
@@ -2214,7 +2208,7 @@ fn extended_wide_selected_axis_endpoints<'a>(
             || payload.get(offset + 72..offset + 80) != Some(&(-1.0f64).to_le_bytes())
             || payload.get(offset + 80..offset + 84) != Some(&[0x00, 0x00, 0x02, 0x00])
             || payload.get(offset + 84..offset + 88) != Some(&[0; 4])
-            || !sketch_marker_prefix_at(payload, offset.checked_add(92)?)
+            || !sketch_marker_follows(payload, offset, 92)
         {
             return None;
         }
@@ -2316,9 +2310,7 @@ fn one_based_point_roster_line_endpoint_markers<'a>(
 ) -> Option<[&'a SketchInputEntity; 2]> {
     let indices = (|| {
         let offset = usize::try_from(curve.offset()).ok()?;
-        if payload.get(offset..offset + SKETCH_MARKER.len()) != Some(SKETCH_MARKER)
-            || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-            || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+        if !marker_head(payload, offset, SKETCH_MARKER)
             || marker_native_code(payload, offset) != Some(1)
             || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
             || marker_profile_curve_role(payload, offset) != Some(1)
@@ -2329,7 +2321,7 @@ fn one_based_point_roster_line_endpoint_markers<'a>(
             || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
             || payload.get(offset + 60..offset + 64) != Some(&1u32.to_le_bytes())
             || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
-            || !sketch_marker_prefix_at(payload, offset.checked_add(84)?)
+            || !sketch_marker_follows(payload, offset, 84)
         {
             return None;
         }
@@ -2367,10 +2359,7 @@ fn legacy_point_roster_line_endpoint_markers<'a>(
     let indices = (|| {
         let offset = usize::try_from(curve.offset()).ok()?;
         if curve.kind() != SketchInputKind::LineOrCircle
-            || payload.get(offset..offset + LEGACY_SKETCH_MARKER.len())
-                != Some(LEGACY_SKETCH_MARKER)
-            || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-            || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+            || !marker_head(payload, offset, LEGACY_SKETCH_MARKER)
             || marker_native_code(payload, offset) != Some(0)
             || !marker_is_geometry_locus(payload, offset)
             || marker_profile_curve_role(payload, offset) != Some(1)
@@ -2388,7 +2377,7 @@ fn legacy_point_roster_line_endpoint_markers<'a>(
             || payload
                 .get(offset + 80..offset + 84)
                 .is_none_or(|identity| identity == [0; 4] || identity == [0xff; 4])
-            || !sketch_marker_prefix_at(payload, offset.checked_add(84)?)
+            || !sketch_marker_follows(payload, offset, 84)
         {
             return None;
         }
@@ -2454,22 +2443,10 @@ fn inline_arc_endpoint_markers<'a>(
 ) -> Option<[&'a SketchInputEntity; 2]> {
     let offset = usize::try_from(arc.offset()).ok()?;
     let [_, start, end] = inline_arc_coordinates(payload, offset)?;
-    let endpoint = |coordinates: cadmpeg_ir::units::FiniteVector<2>| {
-        let mut candidates = markers.iter().copied().filter(|marker| {
-            marker.feature_ref == arc.feature_ref
-                && matches!(
-                    marker.kind(),
-                    SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                )
-                && marker.coordinates_m.is_some_and(|point| {
-                    same_dimension_length(point[0], coordinates[0])
-                        && same_dimension_length(point[1], coordinates[1])
-                })
-        });
-        let candidate = candidates.next()?;
-        candidates.next().is_none().then_some(candidate)
-    };
-    let endpoints = [endpoint(start)?, endpoint(end)?];
+    let endpoints = [
+        point_marker_at(markers, arc, start)?,
+        point_marker_at(markers, arc, end)?,
+    ];
     (endpoints[0].id() != endpoints[1].id()).then_some(endpoints)
 }
 
@@ -2483,22 +2460,10 @@ fn compact_legacy_142_profile_curve_endpoint_markers<'a>(
     }
     let offset = usize::try_from(curve.offset()).ok()?;
     let [start, end] = compact_legacy_142_profile_curve_endpoints(payload, offset)?;
-    let resolve = |coordinates: cadmpeg_ir::units::FiniteVector<2>| {
-        let mut candidates = markers.iter().copied().filter(|marker| {
-            marker.feature_ref == curve.feature_ref
-                && matches!(
-                    marker.kind(),
-                    SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                )
-                && marker.coordinates_m.is_some_and(|point| {
-                    same_dimension_length(point[0], coordinates[0])
-                        && same_dimension_length(point[1], coordinates[1])
-                })
-        });
-        let candidate = candidates.next()?;
-        candidates.next().is_none().then_some(candidate)
-    };
-    let endpoints = [resolve(start)?, resolve(end)?];
+    let endpoints = [
+        point_marker_at(markers, curve, start)?,
+        point_marker_at(markers, curve, end)?,
+    ];
     (endpoints[0].id() != endpoints[1].id()).then_some(endpoints)
 }
 
@@ -2540,9 +2505,7 @@ fn current_coordinate_linked_line_endpoints<'a>(
     let offset = usize::try_from(line.offset()).ok()?;
     let cell = payload.get(offset + 86..offset + 98)?;
     let kind = operand_kind(cell[..2].try_into().ok()?)?;
-    if payload.get(offset..offset + SKETCH_MARKER.len()) != Some(SKETCH_MARKER)
-        || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
+    if !marker_head(payload, offset, SKETCH_MARKER)
         || marker_native_code(payload, offset) != Some(1)
         || !marker_is_geometry_locus(payload, offset)
         || marker_profile_curve_role(payload, offset) != Some(1)
@@ -2559,7 +2522,7 @@ fn current_coordinate_linked_line_endpoints<'a>(
         || payload.get(offset + 98..offset + 102) != Some(&[0; 4])
         || payload.get(offset + 102..offset + 106) != Some(&(-2i32).to_le_bytes())
         || payload.get(offset + 106..offset + 148) != Some(&[0; 42])
-        || !sketch_marker_prefix_at(payload, offset.checked_add(152)?)
+        || !sketch_marker_follows(payload, offset, 152)
     {
         return None;
     }
@@ -2716,9 +2679,7 @@ pub(super) fn legacy_terminal_indexed_profile_line(
         || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
         || payload.get(offset + 60..offset + 64) != Some(&1u32.to_le_bytes())
         || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
-        || offset
-            .checked_add(84)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at))
+        || sketch_marker_follows(payload, offset, 84)
     {
         return false;
     }

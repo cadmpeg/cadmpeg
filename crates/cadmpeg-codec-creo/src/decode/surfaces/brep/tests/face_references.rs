@@ -3,9 +3,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{LoopId, ShellId};
 
-use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::FaceLoops;
 
 use super::super::{state_face_loops, BrepFaceReferences};
@@ -43,13 +41,10 @@ fn brep_face_references_preserve_service_loop_order() {
 }
 
 fn plane() -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 3.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ))
 }
 

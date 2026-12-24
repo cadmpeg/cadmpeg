@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::HashMap;
 use super::{
-    bounded_pcurve_range, close_radial_rings, edge_endpoint_uses, is_identity,
-    normalize_occt_curve_range, normalize_pcurve_parameter_range, occurrence_label,
-    pcurve_geometry, select_exact_curve_representation, select_pcurve_representation,
-    source_topology_indices, unique_fallback_polygon_representation, IndexedPolygon, Located,
-    Locations, OccurrenceKey, PcurveSelection, SourceOccurrenceKey, Tables,
+    bounded_pcurve_range, edge_endpoint_uses, is_identity, normalize_occt_curve_range,
+    normalize_pcurve_parameter_range, occurrence_label, pcurve_geometry,
+    select_exact_curve_representation, select_pcurve_representation, source_topology_indices,
+    unique_fallback_polygon_representation, IndexedPolygon, Located, Locations, OccurrenceKey,
+    PcurveSelection, SourceOccurrenceKey, Tables,
 };
 use crate::brep::{
     surface_parameter_affine, TextCurve, TextCurve2d, TextEdgeRepresentation, TextLocation,
     TextOrientation, TextShapeKind, TextShapeUse, TextSurface, TextTShape, TextTShapeGeometry,
 };
-use crate::test_support::test_archive::{archive_entries, assert_valid_document};
+use crate::test_support::test_archive::{
+    archive_entries, assert_valid_document, decode_entries, decode_shape,
+};
 use crate::FcstdCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
@@ -19,9 +21,10 @@ use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, SolvedCurveGeometry, SolvedSu
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{Coedge, Sense};
+use cadmpeg_ir::topology::{Coedge, LoopBoundary, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{Codec, DecodeOptions};
+use cadmpeg_test_support::assembly::translation;
 use std::io::Cursor;
 
 const EPS_RANGE_PAD: f64 = 1.0e-11;
@@ -32,11 +35,6 @@ fn admitted_range(values: [f64; 2]) -> [FiniteReal; 2] {
 
 fn raw_range(values: [FiniteReal; 2]) -> [f64; 2] {
     values.map(FiniteReal::get)
-}
-
-fn translation(x: f64, y: f64, z: f64) -> Transform {
-    Transform::affine([[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]])
-        .expect("translation is affine")
 }
 
 fn test_indexed_polygon(
@@ -608,9 +606,7 @@ Fa
 1101000
 +2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
         .expect("exact pcurve location selection");
     let pcurve_id = &result.ir().geometry.coedges[0].pcurves[0].pcurve;
     let pcurve = result
@@ -684,9 +680,7 @@ Co
 +2 2 +2 3 *
 
 +1 1";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
         .expect("nearby location transfer");
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.edges.len(), 2);
@@ -700,67 +694,71 @@ Co
 }
 
 #[test]
-fn non_manifold_incidence_does_not_invent_a_radial_order() {
-    let edge = EdgeId::mint("fcstd:test:edge#1").expect("identity grammar");
-    let mut coedges = (0..3)
-        .map(|index| {
-            let id =
-                CoedgeId::mint(format!("fcstd:test:coedge#{index}")).expect("identity grammar");
-            Coedge {
-                id: id.clone(),
-                owner_loop: LoopId::mint(format!("fcstd:test:loop#{index}"))
-                    .expect("identity grammar"),
-                edge: edge.clone(),
-                radial_next: id,
-                sense: Sense::Forward,
-                use_curve: None,
-                pcurves: Vec::new(),
-            }
-        })
-        .collect::<Vec<_>>();
-    close_radial_rings(&mut coedges);
-    assert!(coedges.iter().all(|coedge| coedge.radial_next == coedge.id));
-
-    let mut four = (0..4)
-        .map(|index| {
-            let id = CoedgeId::mint(format!("fcstd:test:coedge#four-{index}"))
-                .expect("identity grammar");
-            Coedge {
-                id: id.clone(),
-                owner_loop: LoopId::mint(format!("fcstd:test:loop#four-{index}"))
-                    .expect("identity grammar"),
-                edge: edge.clone(),
-                radial_next: id,
-                sense: Sense::Forward,
-                use_curve: None,
-                pcurves: Vec::new(),
-            }
-        })
-        .collect::<Vec<_>>();
-    let original_ids = four
+fn an_edge_of_three_faces_holds_every_use_in_one_radial_ring() {
+    // Three triangles about the edge from the origin to (0, 0, 1).
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 7
+1 0 0 0 0 0 1
+1 0 0 1 0.70710678118654746 0 -0.70710678118654746
+1 0 0 0 1 0 0
+1 0 0 1 0 0.70710678118654746 -0.70710678118654746
+1 0 0 0 0 1 0
+1 0 0 1 -0.70710678118654746 0 -0.70710678118654746
+1 0 0 0 -1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 3
+1 0 0 0 0 1 0 0 0 1 1 0 0
+1 0 0 0 -1 0 0 0 0 1 0 1 0
+1 0 0 0 0 -1 0 0 0 1 -1 0 0
+Triangulations 0
+TShapes 19
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 0 0 1 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ve 0.001 0 1 0 0 0 1001000 *
+Ve 0.001 -1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +19 0 -18 0 *
+Ed 0.001 1 1 0 1 2 0 0 1.4142135623730951 0 1001000 +18 0 -17 0 *
+Ed 0.001 1 1 0 1 3 0 0 1 0 1001000 +19 0 -17 0 *
+Ed 0.001 1 1 0 1 4 0 0 1.4142135623730951 0 1001000 +18 0 -16 0 *
+Ed 0.001 1 1 0 1 5 0 0 1 0 1001000 +19 0 -16 0 *
+Ed 0.001 1 1 0 1 6 0 0 1.4142135623730951 0 1001000 +18 0 -15 0 *
+Ed 0.001 1 1 0 1 7 0 0 1 0 1001000 +19 0 -15 0 *
+Wi 1001000 +14 0 +13 0 -12 0 *
+Wi 1001000 +14 0 +11 0 -10 0 *
+Wi 1001000 +14 0 +9 0 -8 0 *
+Fa 0 0.001 1 0 1001000 +7 0 *
+Fa 0 0.001 2 0 1001000 +6 0 *
+Fa 0 0.001 3 0 1001000 +5 0 *
+Sh 1001000 +4 0 +3 0 +2 0 *
++1 0 *";
+    let result = decode_shape(brep).expect("three faces on one edge");
+    let geometry = &result.ir().geometry;
+    assert_eq!((geometry.faces.len(), geometry.edges.len()), (3, 7));
+    let next: Vec<usize> = geometry
+        .coedges
         .iter()
-        .map(|coedge| coedge.radial_next.clone())
+        .map(|coedge| {
+            geometry
+                .coedges
+                .iter()
+                .position(|other| other.id == coedge.radial_next)
+                .expect("a radial ring names a stated coedge")
+        })
+        .collect();
+    // Each wire lists the shared edge first.
+    assert_eq!(next, [3, 1, 2, 6, 4, 5, 0, 7, 8]);
+    let errors = cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.severity == cadmpeg_ir::report::Severity::Error)
+        .filter(|finding| finding.check != cadmpeg_ir::report::check::Check::Identity)
         .collect::<Vec<_>>();
-    close_radial_rings(&mut four);
-    assert_eq!(
-        four.iter()
-            .map(|coedge| &coedge.radial_next)
-            .collect::<Vec<_>>(),
-        original_ids.iter().collect::<Vec<_>>()
-    );
-
-    let id = CoedgeId::mint("fcstd:test:coedge#single").expect("identity grammar");
-    let mut singleton = vec![Coedge {
-        id: id.clone(),
-        owner_loop: LoopId::mint("fcstd:test:loop#single").expect("identity grammar"),
-        edge,
-        radial_next: id.clone(),
-        sense: Sense::Forward,
-        use_curve: None,
-        pcurves: Vec::new(),
-    }];
-    close_radial_rings(&mut singleton);
-    assert_eq!(singleton[0].radial_next, id);
+    assert!(errors.is_empty(), "{errors:#?}");
 }
 
 #[test]
@@ -959,15 +957,13 @@ Co 1001000 +2 0 *
     for _ in 0..3 {
         shape_appearance.extend_from_slice(&0_u32.to_le_bytes());
     }
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("GuiDocument.xml", gui),
         ("ShapeAppearance", &shape_appearance),
         ("Shape.brp", brep),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("connected topology");
+    ])
+    .expect("connected topology");
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(result.ir().geometry.loops.len(), 1);
@@ -1176,10 +1172,6 @@ So 1001000 +2 0 *
 
 #[test]
 pub(crate) fn keeps_a_seam_face_whose_two_pcurves_coincide_with_a_loss() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 2
@@ -1204,10 +1196,7 @@ Sh 1001000 +5 0 +4 0 *
 So 1001000 +3 0 *
 Co 1001000 +2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("zero-area seam face");
+    let result = decode_shape(brep).expect("zero-area seam face");
     assert_eq!(result.ir().geometry.faces.len(), 2);
     assert_eq!(result.ir().geometry.coedges.len(), 2);
     let code = crate::loss::FreecadLossCode::TopologyZeroAreaSeamFace
@@ -1251,9 +1240,7 @@ Sh 1001000 +4 0 *
 So 1001000 +3 0 *
 Co 1001000 +2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
         .expect("cylindrical seam");
     assert_eq!(result.ir().geometry.edges.len(), 1);
     assert_eq!(result.ir().geometry.coedges.len(), 2);
@@ -1275,10 +1262,6 @@ Co 1001000 +2 0 *
 
 #[test]
 fn preserves_a_free_edge_as_a_wire_body() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0
@@ -1293,10 +1276,7 @@ Ve 0.001 0 0 0 0 0 1001000 *
 Ve 0.001 1 0 0 0 0 1001000 *
 Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 0 -2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("free edge");
+    let result = decode_shape(brep).expect("free edge");
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
         result.ir().geometry.bodies[0].kind,
@@ -1309,10 +1289,6 @@ Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 0 -2 0 *
 
 #[test]
 fn states_a_wireless_planar_face_partial() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0
@@ -1326,10 +1302,7 @@ TShapes 2
 Fa 0 0.001 1 0 1001000 *
 Sh 1001000 +2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("wireless planar face");
+    let result = decode_shape(brep).expect("wireless planar face");
     let faces = &result.ir().geometry.faces;
     assert_eq!(faces.len(), 1);
     assert!(matches!(
@@ -1352,10 +1325,6 @@ Sh 1001000 +2 0 *
 
 #[test]
 fn names_the_wire_of_a_planar_face_that_bounds_nothing() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     // The face's one wire holds its edge as an internal use.
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
@@ -1375,10 +1344,7 @@ Wi 1001000 i4 0 *
 Fa 0 0.001 1 0 1001000 +3 0 *
 Sh 1001000 +2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("planar face with an internal wire");
+    let result = decode_shape(brep).expect("planar face with an internal wire");
     let faces = &result.ir().geometry.faces;
     assert_eq!(faces.len(), 1);
     assert!(matches!(
@@ -1408,10 +1374,6 @@ Sh 1001000 +2 0 *
 
 #[test]
 fn accepts_equivalent_repeated_exact_curve_records() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 0
 Curve2ds 0
@@ -1427,10 +1389,7 @@ Ve 0.001 0 0 0 0 0 1001000 *
 Ve 0.001 1 0 0 0 0 1001000 *
 Ed 0.001 1 1 0 1 1 0 0 1 1 2 0 0 1 0 1001000 +3 0 -2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("equivalent repeated exact curve");
+    let result = decode_shape(brep).expect("equivalent repeated exact curve");
     assert_eq!(result.ir().geometry.edges.len(), 1);
     assert_eq!(result.ir().geometry.curves.len(), 2);
     assert!(result.ir().geometry.edges[0]
@@ -1474,9 +1433,7 @@ Ve 0.001 0 0 0 0 0 1001000 *
 Ve 0.001 1 0 0 0 0 1001000 *
 Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 0 -2 0 *
 +1 0 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
         .expect("repeated roots");
 
     assert_eq!(result.ir().geometry.bodies.len(), 2);
@@ -1518,9 +1475,7 @@ Triangulations 0
 TShapes 1
 Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Axis.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Axis.brp", brep)])
         .expect("unbounded datum axis");
     assert!(result.ir().geometry.bodies.is_empty());
     assert_eq!(result.ir().geometry.curves.len(), 1);
@@ -1561,9 +1516,7 @@ Sh 1001000 +4 2 *
 So 1001000 +3 0 *
 Co 1001000 +2 1 +2 3 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
         .expect("located topology");
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
@@ -1716,43 +1669,6 @@ fn refuses_a_pcurve_weight_lane_shorter_than_its_pole_lane() {
 }
 
 #[test]
-fn refuses_a_placed_vertex_position_that_overflows_to_non_finite() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
-    // The location and both vertex points are finite; their sum is not.
-    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
-Locations 1
-1 1 0 0 1.7e308 0 1 0 0 0 0 1 0
-Curve2ds 0
-Curves 1
-1 0 0 0 1 0 0
-Polygon3D 0
-PolygonOnTriangulations 0
-Surfaces 0
-Triangulations 0
-TShapes 3
-Ve 0.001 1.7e308 0 0 0 0 1001000 *
-Ve 0.001 1.7e308 0 0 0 0 1001000 *
-Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 1 -2 1 *
-+1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let error = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect_err("placed vertex position");
-
-    assert!(
-        matches!(
-            &error,
-            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(message))
-                if message.contains("position contains a non-finite coordinate")
-        ),
-        "refusal names the placed vertex position: {error:?}"
-    );
-}
-
-#[test]
 fn numerical_followup_similarity_and_normalization_are_scale_independent() {
     for a in [1.0, 1e-6, 1e-200, 1e200] {
         let shear = Transform::affine([
@@ -1864,13 +1780,11 @@ So 1001000 +3 0 *
 Co 1001000 +2 1 +2 3 *
 +1 0 *"
     );
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Shape.brp", brep.as_bytes()),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("shell topology");
+    ])
+    .expect("shell topology");
     result.ir().geometry.bodies[0].kind
 }
 
@@ -1892,10 +1806,6 @@ fn a_shell_whose_edges_are_each_used_as_often_forward_as_reversed_is_closed() {
 
 #[test]
 fn a_solid_with_a_non_shell_child_is_a_general_body() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
-<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
-</Document>"#;
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 3
 1 1 0 0 10 0 1 0 0 0 0 1 0
@@ -1922,10 +1832,7 @@ Fa 0 0.001 1 0 1001000 +4 0 *
 Sh 1001000 +3 2 *
 So 1001000 +2 0 +6 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("solid with an edge child");
+    let result = decode_shape(brep).expect("solid with an edge child");
     assert_eq!(
         result.ir().geometry.bodies[0].kind,
         cadmpeg_ir::topology::BodyKind::General
@@ -1964,4 +1871,108 @@ fn non_boundary_edges_use_boundary_incidence_from_other_shells() {
             .note("")
             .code
     );
+}
+
+/// A unit square face on the plane `z = 0` with normal `+Z`. Its wire
+/// serializes the edge uses A→B, D→A, C→D, B→C.
+const REVERSED_SQUARE_WIRE: &[u8] = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 4
+1 0 0 0 1 0 0
+1 1 0 0 0 1 0
+1 0 1 0 1 0 0
+1 0 0 0 0 1 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 10
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ve 0.001 1 1 0 0 0 1001000 *
+Ve 0.001 0 1 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +10 0 -9 0 *
+Ed 0.001 1 1 0 1 2 0 0 1 0 1001000 +9 0 -8 0 *
+Ed 0.001 1 1 0 1 3 0 0 1 0 1001000 +7 0 -8 0 *
+Ed 0.001 1 1 0 1 4 0 0 1 0 1001000 +10 0 -7 0 *
+Wi 1001000 +6 0 -3 0 -4 0 +5 0 *
+Fa 0 0.001 1 0 1001000 +2 0 *
++1 0 *";
+
+#[test]
+fn a_face_ring_runs_in_traversal_order_whatever_the_wire_serialization() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+    let result = decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Shape.brp", REVERSED_SQUARE_WIRE),
+    ])
+    .expect("square face");
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.faces.len(), 1);
+    assert_eq!(geometry.faces[0].sense, Sense::Forward);
+    let [face_loop] = geometry.loops.as_slice() else {
+        panic!("one loop expected");
+    };
+    let LoopBoundary::Ring(ring) = &face_loop.boundary else {
+        panic!("edge loop expected");
+    };
+    let point_of = |vertex: &cadmpeg_ir::ids::VertexId| -> Point3 {
+        let vertex = geometry
+            .vertices
+            .iter()
+            .find(|item| item.id == *vertex)
+            .expect("vertex");
+        geometry
+            .points
+            .iter()
+            .find(|item| item.id == vertex.point)
+            .expect("point")
+            .position()
+            .get()
+    };
+    let oriented: Vec<(Point3, Point3)> = ring
+        .coedges()
+        .iter()
+        .map(|id| {
+            let coedge = geometry
+                .coedges
+                .iter()
+                .find(|item| item.id == *id)
+                .expect("coedge");
+            let edge = geometry
+                .edges
+                .iter()
+                .find(|item| item.id == coedge.edge)
+                .expect("edge");
+            match coedge.sense {
+                Sense::Forward => (
+                    point_of(&edge.ends.as_ref().unwrap().start),
+                    point_of(&edge.ends.as_ref().unwrap().end),
+                ),
+                Sense::Reversed => (
+                    point_of(&edge.ends.as_ref().unwrap().end),
+                    point_of(&edge.ends.as_ref().unwrap().start),
+                ),
+            }
+        })
+        .collect();
+    let starts: Vec<Point3> = oriented.iter().map(|(start, _)| *start).collect();
+    let corner = |x: f64, y: f64| Point3::new(x, y, 0.0);
+    assert_eq!(
+        starts,
+        [
+            corner(0.0, 0.0),
+            corner(1.0, 0.0),
+            corner(1.0, 1.0),
+            corner(0.0, 1.0)
+        ]
+    );
+    for (index, (_, end)) in oriented.iter().enumerate() {
+        assert_eq!(*end, oriented[(index + 1) % oriented.len()].0);
+    }
 }

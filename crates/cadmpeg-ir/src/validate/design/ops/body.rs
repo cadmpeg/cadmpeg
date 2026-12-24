@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Patterns, template instances, and body operations (§6.5).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -11,18 +12,19 @@ use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
 use crate::design::ids::{FeatureId, ParameterId};
-use crate::design::names::InstanceIndex;
+use crate::design::names::{InstanceIndex, NativeName};
 use crate::design::ops::body::{
     Combine, DeleteFaces, Flex, Graft, InstanceChange, Kept, MoveFaces, Pattern, PatternInstances,
-    PatternSeeds, ReplaceFaces, Split, SplitMethod, SplitMode, SplitTool, TemplateInstance,
-    TransformBodies, TransformMode, TransformStep, Transformation,
+    PatternSeeds, ReplaceFaces, ReverseBodies, Split, SplitMethod, SplitMode, SplitTool,
+    TemplateInstance, TransformBodies, TransformMode, TransformStep, Transformation,
 };
 use crate::design::ops::shared::{
     CircularLayout, CompositeStage, InstanceOrientation, JointKind, LinearLayout, PatternLayout,
     PatternRun, RunSides, ScaleLayout, Spacing, UpToFill,
 };
 use crate::design::options::{BooleanOp, ProjectionDirection};
-use crate::design::selection::{OrderedSelection, PickDomain, PickTarget};
+use crate::design::refs::EntityRef;
+use crate::design::selection::{OrderedSelection, PickContext, PickDomain, PickTarget, Picked};
 use crate::report::check::Finding;
 
 use super::super::records::{DesignRecords, MemberKey};
@@ -91,6 +93,9 @@ fn literal_count<Q>(spacing: &Spacing<Q>) -> Option<u32> {
         _ => None,
     }
 }
+
+/// Whether a dimension of a seed feature's definition binds a parameter.
+type Binds<'a> = &'a dyn Fn(&str) -> bool;
 
 /// The parameters a seed feature's definition binds by a dimension: the ids
 /// its definition holds, and the ids the records of the sketches it owns or
@@ -182,15 +187,15 @@ pub(super) fn check_pattern(
         }
     }
     let seeds = seed_features(index, &pattern.seeds);
-    let bound = seeds.as_ref().map(|seeds| seed_bindings(index, seeds));
-    check_layout(
-        index,
-        site,
-        &pattern.layout,
-        false,
-        bound.as_ref(),
-        findings,
-    );
+    let seeds = seeds.as_deref();
+    let bindings = OnceCell::new();
+    let binds = |parameter: &str| {
+        bindings
+            .get_or_init(|| seed_bindings(index, seeds.unwrap_or_default()))
+            .contains(parameter)
+    };
+    let bound: Option<Binds<'_>> = seeds.is_some().then_some(&binds);
+    check_layout(index, site, &pattern.layout, false, bound, findings);
     match &pattern.instances {
         PatternInstances::Implicit(overrides) => {
             if matches!(pattern.layout, PatternLayout::Mirror(_)) && !overrides.is_empty() {
@@ -218,10 +223,7 @@ pub(super) fn check_pattern(
                         );
                     }
                     for parameter in parameters.keys() {
-                        if bound
-                            .as_ref()
-                            .is_some_and(|bound| !bound.contains(parameter.as_str()))
-                        {
+                        if bound.is_some_and(|bound| !bound(parameter.as_str())) {
                             error(
                                 findings,
                                 site.entity,
@@ -314,7 +316,7 @@ fn check_member_containers(
 /// lists belongs to one generator.
 pub(super) fn check_generators(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let mut generators: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for (_, generator, definition) in index.feature_definitions() {
+    for (_, generator, definition) in index.ir.design.feature_definitions() {
         let members: Vec<&str> = match &definition.operation {
             FeatureOperation::Pattern(pattern) => match &pattern.instances {
                 PatternInstances::Members(members) => members
@@ -549,7 +551,7 @@ pub(super) fn check_layout(
     site: Site<'_, '_>,
     layout: &PatternLayout,
     component: bool,
-    bound: Option<&BTreeSet<String>>,
+    bound: Option<Binds<'_>>,
     findings: &mut Vec<Finding>,
 ) {
     match layout {
@@ -723,7 +725,7 @@ const RADIAL_RUN: RunKind = RunKind {
 fn check_linear(
     site: Site<'_, '_>,
     layout: &LinearLayout,
-    bound: Option<&BTreeSet<String>>,
+    bound: Option<Binds<'_>>,
     findings: &mut Vec<Finding>,
 ) {
     if layout.seed_only.is_some() && layout.second.is_none() {
@@ -752,7 +754,7 @@ fn check_linear(
 fn check_circular(
     site: Site<'_, '_>,
     layout: &CircularLayout,
-    bound: Option<&BTreeSet<String>>,
+    bound: Option<Binds<'_>>,
     findings: &mut Vec<Finding>,
 ) {
     check_run(
@@ -819,7 +821,7 @@ fn check_run<Q>(
     run: &PatternRun<Q>,
     kind: RunKind,
     path: bool,
-    bound: Option<&BTreeSet<String>>,
+    bound: Option<Binds<'_>>,
     findings: &mut Vec<Finding>,
 ) {
     check_spacing(site, field, &run.spacing, kind, findings);
@@ -848,7 +850,7 @@ fn check_run<Q>(
 fn check_increments(
     site: Site<'_, '_>,
     increments: &[crate::design::ops::shared::Increment],
-    bound: Option<&BTreeSet<String>>,
+    bound: Option<Binds<'_>>,
     findings: &mut Vec<Finding>,
 ) {
     let mut seen = BTreeSet::new();
@@ -864,7 +866,7 @@ fn check_increments(
                 ),
             );
         }
-        if bound.is_some_and(|bound| !bound.contains(parameter)) {
+        if bound.is_some_and(|bound| !bound(parameter)) {
             error(
                 findings,
                 site.entity,
@@ -1256,6 +1258,43 @@ pub(super) fn check_split(site: Site<'_, '_>, split: &Split, findings: &mut Vec<
     }
 }
 
+/// The entity that a piece pick divides, by one of the statements that name it.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum DividedEntity<'a> {
+    /// The target, with the source's name where the target is `Native`.
+    Target {
+        target: &'a PickTarget,
+        context: Option<&'a PickContext>,
+        native: Option<&'a NativeName>,
+    },
+    /// The entities that the pick resolves to.
+    Resolved {
+        entities: &'a [EntityRef],
+        context: Option<&'a PickContext>,
+    },
+}
+
+impl<'a> DividedEntity<'a> {
+    fn of(pick: &'a Picked) -> [Option<Self>; 2] {
+        let context = pick.context.as_ref();
+        let native = match pick.target {
+            PickTarget::Native { .. } => pick.native.as_ref().map(Some),
+            _ => Some(None),
+        };
+        let target = native.map(|native| Self::Target {
+            target: &pick.target,
+            context,
+            native,
+        });
+        let resolved = pick
+            .resolved
+            .as_deref()
+            .filter(|entities| !entities.is_empty())
+            .map(|entities| Self::Resolved { entities, context });
+        [target, resolved]
+    }
+}
+
 fn check_kept<S>(site: Site<'_, '_>, kept: &Kept<S>, findings: &mut Vec<Finding>) {
     let Kept::Pieces { keep, remove } = kept else {
         return;
@@ -1274,21 +1313,41 @@ fn check_kept<S>(site: Site<'_, '_>, kept: &Kept<S>, findings: &mut Vec<Finding>
         let Some(picks) = picks::named(list) else {
             continue;
         };
-        let fragments: Vec<_> = picks
-            .iter()
-            .filter_map(|pick| match &pick.domain {
-                Some(PickDomain::Fragment(fragment)) => Some(fragment),
-                _ => None,
-            })
-            .collect();
-        let counts: BTreeSet<u32> = fragments.iter().map(|f| f.count).collect();
-        if counts.len() > 1 || fragments.iter().any(|f| f.index >= f.count) {
+        let mut counts = BTreeMap::new();
+        let mut broken = false;
+        for pick in picks {
+            let Some(PickDomain::Fragment(fragment)) = &pick.domain else {
+                continue;
+            };
+            broken |= fragment.index >= fragment.count;
+            for entity in DividedEntity::of(pick).into_iter().flatten() {
+                broken |= *counts.entry(entity).or_insert(fragment.count) != fragment.count;
+            }
+        }
+        if broken {
             error(
                 findings,
                 site.entity,
-                crate::rule!("design.piece-picks-one-list-do-not", "piece picks of one list do not share one fragment count, or an index is not below it"),
+                crate::rule!("design.piece-picks-one-list-do-not", "piece picks of one entity in one list do not share one fragment count, or an index is not below it"),
             );
         }
+    }
+}
+
+pub(super) fn check_reverse_bodies(
+    site: Site<'_, '_>,
+    reverse: &ReverseBodies,
+    findings: &mut Vec<Finding>,
+) {
+    if let Some(class) = picks::refused(&reverse.bodies, picks::is_body) {
+        error(
+            findings,
+            site.entity,
+            crate::rule!(
+                "design.reversebodies-bodies-picks-picks-bodies",
+                "ReverseBodies.bodies picks {class}; it picks bodies"
+            ),
+        );
     }
 }
 

@@ -55,6 +55,44 @@ fn superseded_xref_placements_have_a_distinct_loss_note() {
 }
 
 #[test]
+fn xref_loss_notes_state_the_file_name_of_a_stored_path() {
+    let mut report =
+        cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ));
+    let mut table = placement_table();
+    table.references[0].relative_path = "D:/invented-account/Cache/part.f3d"
+        .to_owned()
+        .try_into()
+        .unwrap();
+    table
+        .placement_failures
+        .push(crate::xref::OccurrencePlacementFailure {
+            carrier_record_index: Some(7),
+            link_names: vec!["role-guid".into()],
+            pose_unstated: false,
+        });
+
+    report_xref_placement_overrides(&mut report, &table);
+    super::super::report_xref_placement_failures(&mut report, &table);
+
+    assert_eq!(report.losses.len(), 2);
+    for loss in &report.losses {
+        assert!(
+            loss.message.contains("external occurrence part.f3d "),
+            "{}",
+            loss.message
+        );
+        assert!(
+            !loss.message.contains("invented-account"),
+            "{}",
+            loss.message
+        );
+    }
+}
+
+#[test]
 fn missing_placement_metadata_has_a_distinct_loss_note() {
     let mut report =
         cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(

@@ -347,6 +347,22 @@ fn geometry_entry_returns_the_original_refusal_in_its_single_result() {
 }
 
 #[test]
+fn leaf_depth_refuses_at_zero_headroom() {
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_recursion_depth = 0;
+    with_policy(policy, |ctx| {
+        let scratch = super::Scratch::new(ctx);
+        assert!(scratch.enter_leaf(true).is_none());
+        let refused = scratch.refused().expect("refusal recorded");
+        assert!(matches!(
+            refused,
+            crate::eval::admission::EvaluationRefusal::ResourceLimit(limit)
+                if limit.dimension == ResourceDimension::RecursionDepth
+        ));
+    });
+}
+
+#[test]
 fn a_prior_session_refusal_precedes_no_value_at_scratch_and_entries() {
     use crate::eval::EvaluationFailure;
     use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};

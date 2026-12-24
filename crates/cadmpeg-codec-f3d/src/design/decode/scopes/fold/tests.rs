@@ -1,8 +1,12 @@
 use super::*;
+use crate::test_support::optional_reference;
+use crate::test_support::sheet_metal_rule::Rule;
+use crate::test_support::sheet_metal_rule::ALLOWANCE_GUID;
+use crate::test_support::sheet_metal_rule::RULE_GUID;
 use crate::test_support::{indexed_header, lp_utf16, with_decode_context};
 
 #[test]
-fn unfold_retains_material_scalar_with_an_independent_first_rule_entry() {
+fn unfold_states_the_k_factor_of_its_rule() {
     let mut scope = DesignParameterScope::empty(
         "f3d:test/Design1/BulkStream.dat:scope#10",
         DesignFeatureKind::Unfold,
@@ -31,22 +35,13 @@ fn unfold_retains_material_scalar_with_an_independent_first_rule_entry() {
     bytes.push(0);
     reference(&mut bytes, 10, None);
     indexed_header(&mut bytes, *b"001", 30);
-    indexed_header(&mut bytes, *b"000", 60);
-    bytes.extend([0; 10]);
-    bytes.extend(3_u32.to_le_bytes());
-    lp_utf16(&mut bytes, "RadiusExpression");
-    bytes.extend(0.2_f64.to_le_bytes());
-    bytes.extend([0; 12]);
-    bytes.extend(0.44_f64.to_le_bytes());
-    lp_utf16(&mut bytes, "Alloy");
-    lp_utf16(&mut bytes, "Thickness");
-    bytes.extend(0.125_f64.to_le_bytes());
-    indexed_header(&mut bytes, *b"001", 60);
+    Rule::new(1).write(&mut bytes);
     let records = IndexedRecordOffsets::build(&bytes);
     let types = HashMap::from([
         (10, (UNFOLD_GUID, 0)),
         (30, (SETTINGS_GUID, 1)),
-        (60, (super::super::sheet_metal_rule::RULE_GUID, 1)),
+        (60, (RULE_GUID, 1)),
+        (61, (ALLOWANCE_GUID, 0)),
     ]);
     let value = unfold(
         &bytes,
@@ -55,27 +50,22 @@ fn unfold_retains_material_scalar_with_an_independent_first_rule_entry() {
         &types,
         &ParameterScopeSources::default(),
     )
-    .expect("independent rule entries");
+    .expect("unfold operation");
     assert_eq!(value.rule_record_index, Some(60));
     assert_eq!(
         value
-            .rule_material_scalar
-            .expect("retained material scalar")
+            .rule_k_factor
+            .expect("K factor of the rule")
             .value
             .get(),
-        0.44
+        0.3
     );
+    assert!(!value.rule_values_assumed);
 }
 use std::collections::HashMap;
 
 fn reference(out: &mut Vec<u8>, index: u32, guid: Option<&str>) {
-    out.push(1);
-    out.extend(u64::from(index).to_le_bytes());
-    if let Some(guid) = guid {
-        out.extend(36_u32.to_le_bytes());
-        out.extend(guid.as_bytes());
-    }
-    out.extend([0, 0]);
+    optional_reference(out, u64::from(index), guid);
 }
 
 #[test]
@@ -132,7 +122,7 @@ fn unfold_prefix_reads_both_reference_forms_and_extension_widths() {
                 assert_eq!(value.settings.value, 30);
                 assert_eq!(value.wrapper.value, 35);
                 assert_eq!(value.stationary_group.value, 40);
-                assert!(value.rule_material_scalar.is_none());
+                assert!(value.rule_k_factor.is_none());
                 bytes[11] = 1;
                 assert!(unfold(
                     &bytes,
@@ -143,6 +133,51 @@ fn unfold_prefix_reads_both_reference_forms_and_extension_widths() {
                 )
                 .is_none());
             }
+        }
+    }
+}
+
+#[test]
+fn a_bend_line_keeps_its_control_bytes_and_its_position() {
+    const START: usize = 11;
+    let located = |value, at: usize| Located {
+        value,
+        offset: u64_from_index(START + at),
+    };
+    let record = Located {
+        value: 30,
+        offset: 5,
+    };
+    for (control, position) in [([1_u8, 0], 0_u32), ([1, 0], 1), ([1, 0], 2), ([0, 7], 9)] {
+        for typed_references in [false, true] {
+            let mut bytes = Vec::new();
+            indexed_header(&mut bytes, *b"001", 10);
+            indexed_header(&mut bytes, *b"000", 30);
+            bytes.extend([0; 10]);
+            bytes.extend(control);
+            bytes.extend(position.to_le_bytes());
+            reference(&mut bytes, 70, None);
+            reference(&mut bytes, 80, typed_references.then_some(SELECTION_GUID));
+            indexed_header(&mut bytes, *b"002", 31);
+            let read = |bytes: &[u8]| {
+                let records = IndexedRecordOffsets::build(bytes);
+                bend_line(bytes, &records, &HashMap::new(), record)
+            };
+            assert_eq!(
+                read(&bytes),
+                Some(DesignBendLine {
+                    record,
+                    control_bytes: Located {
+                        value: control.into(),
+                        offset: u64_from_index(START + 21),
+                    },
+                    line_position: located(position, 23),
+                    angle_owner: located(70, 27),
+                    line_group: located(80, 38),
+                })
+            );
+            bytes[START + 11] = 1;
+            assert_eq!(read(&bytes), None);
         }
     }
 }

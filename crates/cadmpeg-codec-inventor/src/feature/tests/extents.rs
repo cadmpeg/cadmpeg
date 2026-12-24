@@ -7,6 +7,7 @@ use crate::feature::maps::ProfileRead;
 use crate::feature::operation::{
     BodyBoolean, Extent, ExtrudeOrigin, Operation, PlaneSource, Side, Termination,
 };
+use crate::test_support::sketch_curves::closed_spline_profile;
 
 /// A face-surface form the decoder does not read: not the plane form 25
 /// nor the parametric forms 29 and 73.
@@ -45,8 +46,8 @@ fn assert_to_plane(
         cadmpeg_ir::math::Vector3::new(point.x, point.y, point.z),
         origin
     ));
-    assert!(close(plane.normal.get(), normal));
-    assert!(close(plane.u_axis.get(), u_axis));
+    assert!(close(*plane.normal.as_raw(), normal));
+    assert!(close(*plane.u_axis.as_raw(), u_axis));
     assert_eq!(id.as_str(), native);
 }
 
@@ -82,6 +83,14 @@ fn work_plane_tilted(ordinal: u32) -> PmDcWorkPlane {
     let mut plane = work_plane(ordinal);
     let s = std::f64::consts::FRAC_1_SQRT_2;
     plane.edit(|payload| payload.v_axis = reals([0.0, s, s]));
+    plane
+}
+
+/// [`work_plane`] at `origin`, in centimetres, whose v axis is `v_axis`. The
+/// stored axes need not be orthonormal.
+fn work_plane_with_v_axis(ordinal: u32, origin: [f64; 3], v_axis: [f64; 3]) -> PmDcWorkPlane {
+    let mut plane = work_plane_at(ordinal, origin);
+    plane.edit(|payload| payload.v_axis = reals(v_axis));
     plane
 }
 
@@ -153,6 +162,7 @@ fn placed_extent_extrusion(
             solid_input: SolidInput::None,
             plane_side_assumed: false,
             slot_count: 30,
+            closed_spline: false,
         },
         slots,
         extra,
@@ -178,6 +188,7 @@ struct ExtentCase {
     /// Property slots of the feature record, at least the highest slot in
     /// use plus one and at least 30.
     slot_count: usize,
+    closed_spline: bool,
 }
 
 /// Where the solid extrusion that stores the slot-14 wrapper stands in the
@@ -233,6 +244,7 @@ fn build_extent_extrusion(
         solid_input,
         plane_side_assumed,
         slot_count,
+        closed_spline,
     } = case;
     let raw_parameters = vec![
         raw_parameter(70),
@@ -298,7 +310,7 @@ fn build_extent_extrusion(
         Vector3::new(matrix[0][0], matrix[1][0], matrix[2][0]),
     )
     .expect("valid test fixture");
-    neutral_sketch.frame = crate::sketch::read::frame_value(
+    neutral_sketch.frame = cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
         neutral_sketch.axes.origin,
         neutral_sketch.axes.normal,
         neutral_sketch.axes.u_axis,
@@ -539,7 +551,11 @@ fn build_extent_extrusion(
         work_plane_at(42, [1.0, -2.0, -0.5]),
         work_plane_at(43, [1.0, -2.0, 0.0]),
         work_plane_tilted(44),
+        work_plane_with_v_axis(45, [1.0, -2.0, -0.5], [0.6, 0.8, 0.0]),
+        work_plane_with_v_axis(46, [1.0, -2.0, -0.5], [0.0, 1.0, 1.0]),
     ];
+    let spline = closed_spline
+        .then(|| closed_spline_profile(&raw_sketch, &transform, &directions, &mut neutral_sketch));
     let mut index = test_projection_index(
         &properties,
         &raw_parameters,
@@ -550,6 +566,15 @@ fn build_extent_extrusion(
         std::slice::from_ref(&transform),
         &[],
     );
+    if let Some((inventory, projected, links)) = &spline {
+        index.profiles = crate::feature::profile::ProfileIndex::new(
+            &[],
+            &[],
+            links,
+            &inventory.entities,
+            &projected.reads.entities,
+        );
+    }
     index.entity_style_links.insert(("generated", 51));
     for plane in &planes {
         index.work_planes.insert(
@@ -608,7 +633,13 @@ fn build_extent_extrusion(
             .expect("operation")
             .clone()
     });
-    let unresolved_face = |flag: usize, surface: usize, item: Option<usize>| -> bool {
+    // The decoder charges a face item that did not join after all the joins.
+    if projected.is_some() {
+        losses.extend(crate::feature::face_selection::native_losses(
+            &index.operations.borrow(),
+        ));
+    }
+    let unresolved_face = |flag: usize, surface: Option<usize>, item: Option<usize>| -> bool {
         let slots = feature.properties.references();
         if slots.get(flag).is_none_or(|slot| slot.index() == 0) {
             return false;
@@ -625,7 +656,7 @@ fn build_extent_extrusion(
                 .map(|property| &property.kind)
         };
         matches!(
-            kind(surface),
+            surface.and_then(kind),
             Some(PmDcFeaturePropertyKind::ParametricSurface { .. })
         ) || item.is_some_and(|item| {
             matches!(kind(item), Some(PmDcFeaturePropertyKind::FaceItem { .. }))
@@ -633,13 +664,14 @@ fn build_extent_extrusion(
     };
     // A form-25 plane is the stated extent. A parametric surface or a face
     // item still has no body-face identity.
-    let face_targets =
-        if output == Output::Solid && projected.is_some() && matches!(extent, 6 | 7 | 12) {
-            usize::from(unresolved_face(13, 18, Some(12)))
-                + usize::from(matches!(extent, 6 | 12) && unresolved_face(10, 17, None))
-        } else {
-            0
-        };
+    // Only a solid extrusion charges a parametric surface target.
+    let solid = output == Output::Solid;
+    let face_targets = if projected.is_some() && matches!(extent, 6 | 7 | 12) {
+        usize::from(unresolved_face(13, solid.then_some(18), Some(12)))
+            + usize::from(solid && matches!(extent, 6 | 12) && unresolved_face(10, Some(17), None))
+    } else {
+        0
+    };
     assert_eq!(
         losses
             .iter()
@@ -733,10 +765,10 @@ fn enum_property(ordinal: u32, family: PmDcFeatureEnumFamily, value: u16) -> PmD
 }
 
 fn plane_surface(ordinal: u32) -> PmDcFeatureProperty {
-    plane_surface_with(ordinal, None)
+    plane_surface_with(ordinal, None, 4.0)
 }
 
-fn plane_surface_with(ordinal: u32, extension: Option<u32>) -> PmDcFeatureProperty {
+fn plane_surface_with(ordinal: u32, extension: Option<u32>, z: f64) -> PmDcFeatureProperty {
     let mut surface = test_property(
         ordinal,
         PmDcFeaturePropertyKind::PlaneSurface {
@@ -745,7 +777,7 @@ fn plane_surface_with(ordinal: u32, extension: Option<u32>) -> PmDcFeatureProper
             state: 1,
             surface_form: PLANE_SURFACE_FORM,
             value: 0,
-            origin: reals([0.0, 0.0, 4.0]),
+            origin: reals([0.0, 0.0, z]),
             u_axis: reals([1.0, 0.0, 0.0]),
             v_axis: reals([0.0, 1.0, 0.0]),
         },
@@ -857,7 +889,7 @@ fn extrusion_extent_branches_project_exactly() {
     let native = &target.native;
     assert_eq!(native.as_str(), work_plane(41).id());
     assert_eq!(plane.origin.get(), Point3::new(10.0, -20.0, 5.0));
-    assert_eq!(plane.normal.get(), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(*plane.normal.as_raw(), Vector3::new(0.0, 0.0, 1.0));
     assert!(matches!(
         extent,
         Extent::One(Side {
@@ -1389,6 +1421,7 @@ fn fixed_distance_cut_with_zero_length_keeps_native_operands_and_loss() {
         solid_input: SolidInput::None,
         plane_side_assumed: false,
         slot_count: 30,
+        closed_spline: false,
     };
     let reversed = || {
         vec![test_property(
@@ -1568,7 +1601,7 @@ fn face_target_requires_a_zero_surface_extension() {
             &[(13, 20), (18, 21)],
             vec![
                 test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-                plane_surface_with(21, extension),
+                plane_surface_with(21, extension, 4.0),
             ],
         )
     };
@@ -1690,8 +1723,8 @@ fn work_point_extent_ends_at_a_resolved_plane() {
     let plane = &target.plane;
     assert_eq!(actual.as_str(), native);
     assert_eq!(plane.origin.get(), Point3::new(0.0, 0.0, 25.0));
-    assert_eq!(plane.normal.get(), Vector3::new(0.0, 0.0, 1.0));
-    assert_eq!(plane.u_axis.get(), Vector3::new(1.0, 0.0, 0.0));
+    assert_eq!(*plane.normal.as_raw(), Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(*plane.u_axis.as_raw(), Vector3::new(1.0, 0.0, 0.0));
     assert!(matches!(
         extrude_definition(&feature).1,
         ExtrudeOrigin::ProfilePlane
@@ -1822,83 +1855,7 @@ fn work_point_extent_pins_every_slot_it_reads() {
     .is_none());
 }
 
-#[test]
-fn parses_work_point_across_header_and_value_count_forms() {
-    let point = [0.5, -0.25, 1.75];
-    let empty_list = [2u8, 0, 0, 0x30, 0, 0, 0, 0];
-    for (version, stamps, extended) in [
-        (19, &[][..], false),
-        (21, &[][..], false),
-        (22, &[][..], true),
-        (23, &[-1][..], true),
-        (25, &[-1, -1][..], true),
-        (29, &[-1, -1][..], true),
-    ] {
-        let mut record = crate::test_support::test_fixtures::content_at(13, version, stamps);
-        record.extend_from_slice(&0u32.to_le_bytes());
-        record.extend_from_slice(&[0; 8]);
-        if extended {
-            record.extend_from_slice(&0u32.to_le_bytes());
-        }
-        push_f64s(&mut record, &point);
-        record.extend_from_slice(&empty_list);
-        record.extend_from_slice(&empty_list);
-        let header_len = crate::test_support::test_fixtures::content_at(13, version, stamps).len();
-        let parsed = parse(&record, |ctx, source| {
-            crate::feature::parse_work_point(ctx, source, version).expect("work point")
-        });
-        let PmDcFeaturePropertyKind::WorkPoint {
-            entity_flags,
-            values,
-            origin,
-            references,
-        } = parsed.kind
-        else {
-            panic!("work point kind");
-        };
-        assert_eq!(entity_flags, 0);
-        assert_eq!(values.len(), if extended { 3 } else { 2 });
-        assert_eq!(origin.map(cadmpeg_ir::scalar::FiniteReal::get), point);
-        assert!(references.iter().all(|list| list.references().is_empty()));
-        assert_eq!(
-            record.len() - header_len,
-            crate::layout::pm_dc_work_point_fields::LEN
-                + if extended { 4 } else { 0 }
-                + 2 * empty_list.len()
-        );
-
-        // A list that holds one reference parses and keeps it; the extrusion
-        // target refuses it.
-        let list = [
-            2u8, 0, 0, 0x30, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0x80,
-        ];
-        let mut listed = record[..record.len() - 2 * empty_list.len()].to_vec();
-        listed.extend_from_slice(&list);
-        listed.extend_from_slice(&empty_list);
-        let parsed = parse(&listed, |ctx, source| {
-            crate::feature::parse_work_point(ctx, source, version).expect("work point with a list")
-        });
-        let PmDcFeaturePropertyKind::WorkPoint { references, .. } = parsed.kind else {
-            panic!("work point kind");
-        };
-        assert_eq!(references[0].references().len(), 1);
-        assert_eq!(references[0].references()[0].index(), 5);
-        assert!(references[0].references()[0].qualified());
-        assert!(references[1].references().is_empty());
-
-        // A byte more or fewer is not a work point.
-        for variant in [
-            record[..record.len() - 1].to_vec(),
-            [record.clone(), vec![0]].concat(),
-        ] {
-            assert!(parse(&variant, |ctx, source| {
-                crate::feature::parse_work_point(ctx, source, version)
-            })
-            .is_err());
-        }
-    }
-}
-
+mod closed_spline;
 mod face_item;
 mod face_targets;
 mod from_plane_distance;

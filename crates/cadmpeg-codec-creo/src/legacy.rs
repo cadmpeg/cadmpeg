@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Structural grammar for legacy ASCII persistence records.
 
+use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::CodecError;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
@@ -16,23 +18,31 @@ mod numeric_array;
 pub(crate) mod type_code;
 use type_code::LegacyTypeCode;
 
+/// The scalar of the one row `name` under `parent`.
+fn unique_scalar<'a, K, T>(rows: &'a [ValueRecord<K>], parent: usize, name: &str) -> Option<&'a T>
+where
+    K: LegacyCode<Payload = NumericPayload<T>>,
+{
+    let mut matches = rows
+        .iter()
+        .filter(|record| record.parent == Some(parent) && record.name == name);
+    let record = matches.next()?;
+    matches.next().is_none().then_some(())?;
+    record.payload.scalar()
+}
+
+/// Values by parent object and name; `None` marks a name that one parent
+/// repeats.
+pub(crate) type ValueIndex<'a, K> = HashMap<(usize, &'a str), Option<&'a ValueRecord<K>>>;
+
 pub(crate) fn value_index<'a, K: LegacyCode>(
     records: impl IntoIterator<Item = &'a ValueRecord<K>>,
-    index: &mut BTreeMap<(usize, &'a str), Option<&'a ValueRecord<K>>>,
-) {
-    for record in records {
-        if let Some(parent) = record.parent {
-            let key = (parent, record.name.as_str());
-            match index.entry(key) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(record));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
-        }
-    }
+) -> ValueIndex<'a, K> {
+    unique_index(
+        records
+            .into_iter()
+            .filter_map(|record| Some(((record.parent?, record.name.as_str()), record))),
+    )
 }
 
 const PRINCIPAL_UNIT_NAME: &str = "principal_sys_units";
@@ -154,6 +164,14 @@ impl<T> NumericPayload<T> {
     /// Admits source runs whose count sum equals the extent product.
     pub(crate) fn array(dimensions: Vec<u32>, runs: Vec<NumericRun<T>>) -> Option<Self> {
         numeric_array::NumericArray::try_new(dimensions, runs).map(Self::Array)
+    }
+
+    /// The value, when the payload is one scalar.
+    pub(crate) fn scalar(&self) -> Option<&T> {
+        match self {
+            Self::Scalar { value } => Some(value),
+            Self::Array(_) | Self::Empty { .. } => None,
+        }
     }
 
     /// Number of logical scalar elements represented by this payload.
@@ -880,17 +898,7 @@ impl Persistence {
 
     /// The one integer scalar `name` of the object at `parent`.
     pub(crate) fn unique_integer_scalar(&self, parent: usize, name: &str) -> Option<i32> {
-        let mut matches = self
-            .integer_values
-            .rows
-            .iter()
-            .filter(|record| record.parent == Some(parent) && record.name == name);
-        let record = matches.next()?;
-        matches.next().is_none().then_some(())?;
-        match &record.payload {
-            NumericPayload::Scalar { value } => Some(*value),
-            NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
-        }
+        unique_scalar(&self.integer_values.rows, parent, name).copied()
     }
 
     /// Whether `object` stores no field `name`, read or unread. A scope that
@@ -914,17 +922,7 @@ impl Persistence {
     }
 
     fn unique_real_scalar(&self, parent: usize, name: &str) -> Option<f64> {
-        let mut matches = self
-            .real_values
-            .rows
-            .iter()
-            .filter(|record| record.parent == Some(parent) && record.name == name);
-        let record = matches.next()?;
-        matches.next().is_none().then_some(())?;
-        match &record.payload {
-            NumericPayload::Scalar { value } => Some(value.value()),
-            NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
-        }
+        unique_scalar(&self.real_values.rows, parent, name).map(|value| value.value())
     }
 
     fn unique_utf8_scalar<'a>(&'a self, parent: usize, name: &str) -> Option<&'a str> {
@@ -1029,13 +1027,7 @@ fn is_unsigned_integer(bytes: &[u8]) -> bool {
 
 fn signed_integer(bytes: &[u8]) -> Option<i32> {
     let text = std::str::from_utf8(bytes).ok()?;
-    if text.is_empty()
-        || !text
-            .strip_prefix('-')
-            .unwrap_or(text)
-            .bytes()
-            .all(|byte| byte.is_ascii_digit())
-    {
+    if !is_decimal_digits(text.strip_prefix('-').unwrap_or(text)) {
         return None;
     }
     text.parse().ok()
@@ -1043,7 +1035,7 @@ fn signed_integer(bytes: &[u8]) -> Option<i32> {
 
 fn unsigned_integer(bytes: &[u8]) -> Option<u32> {
     let text = std::str::from_utf8(bytes).ok()?;
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+    if !is_decimal_digits(text) {
         return None;
     }
     text.parse().ok()

@@ -16,7 +16,8 @@ use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, PointId, ProceduralCurveId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{Body, BodyKind, Edge, Point, Region, Shell, Vertex};
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::topology::{Edge, Point, Vertex};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
@@ -106,14 +107,7 @@ fn closed_wire_loop_members<'a>(
             parameter_range,
         });
     }
-    members
-        .iter()
-        .enumerate()
-        .all(|(index, member)| {
-            let next_start = members[(index + 1) % member_count].endpoints[0];
-            member.endpoints[1].distance(next_start.get()) <= ZERO_ENTITY_WIRE_TOLERANCE.get()
-        })
-        .then_some(members)
+    Some(members)
 }
 
 fn append_oriented_wire_curve(
@@ -619,31 +613,21 @@ fn transfer_closed_wire_loops(
             if root_owns_support_runs {
                 owned_edge_ids.extend(edge_ids);
             } else {
-                admission.charge()?;
-                ir.geometry.bodies.push(Body {
-                    id: body_id.clone(),
-                    kind: BodyKind::Wire,
-                    transform: None,
-                    name: None,
-                    color: None,
-                    visible: None,
-                    unstated: None,
-                });
-                let shells = vec![shell_id.clone()];
-                admission.charge()?;
-                ir.geometry
-                    .regions
-                    .push(Region::new(region_id.clone(), body_id, shells));
-                admission.charge()?;
-                if edge_ids.is_empty() {
+                for _ in 0..3 {
+                    admission.charge()?;
+                }
+                let ids = WireBodyIds {
+                    body: body_id,
+                    region: region_id,
+                    shell: shell_id,
+                };
+                if ir
+                    .geometry
+                    .push_wire_body(ids, edge_ids, Vec::new())
+                    .is_none()
+                {
                     return Ok(counts);
                 }
-                ir.geometry.shells.push(Shell::with_members(
-                    shell_id,
-                    region_id,
-                    edge_ids,
-                    Vec::new(),
-                ));
                 counts.bodies += 1;
             }
             counts.loops += 1;
@@ -694,31 +678,21 @@ fn transfer_closed_wire_loops(
             "owned_wire_shell",
             Exactness::Derived,
         )?;
-        admission.charge()?;
-        ir.geometry.bodies.push(Body {
-            id: body_id.clone(),
-            kind: BodyKind::Wire,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
-        let shells = vec![shell_id.clone()];
-        admission.charge()?;
-        ir.geometry
-            .regions
-            .push(Region::new(region_id.clone(), body_id, shells));
-        admission.charge()?;
-        if owned_edge_ids.is_empty() {
+        for _ in 0..3 {
+            admission.charge()?;
+        }
+        let ids = WireBodyIds {
+            body: body_id,
+            region: region_id,
+            shell: shell_id,
+        };
+        if ir
+            .geometry
+            .push_wire_body(ids, owned_edge_ids, Vec::new())
+            .is_none()
+        {
             return Ok(counts);
         }
-        ir.geometry.shells.push(Shell::with_members(
-            shell_id,
-            region_id,
-            owned_edge_ids,
-            Vec::new(),
-        ));
         counts.bodies += 1;
         counts.owned_bodies += 1;
     }
@@ -827,21 +801,22 @@ pub(in crate::families) fn try_decode_zero_entity(
         };
     }
     let preamble = container::outer_preamble_range(&scan.data)?;
-    let surfaces = crate::families::zero_entity::records::zero_entity_surfaces_in_range(&scan.data, preamble.clone(), refusal);
+    let records = crate::families::zero_entity::records::zero_entity_records_in_range(&scan.data, preamble);
+    let surfaces = crate::families::zero_entity::records::zero_entity_surfaces_from_records(&scan.data, &records, refusal);
     if surfaces.is_empty() {
         return None;
     }
-    let support_runs = match crate::families::zero_entity::records::zero_entity_support_runs_in_range(
-        ctx, &scan.data, preamble.clone(), refusal,
+    let support_runs = match crate::families::zero_entity::records::zero_entity_support_runs_from_records(
+        ctx, &scan.data, &records, refusal,
     ) {
         Ok(runs) => runs,
         Err(error) => return Some(Err(error)),
     };
-    let allocation_topology = match super::allocation::parse(&scan.data, preamble.clone(), &support_runs) {
+    let allocation_topology = match super::allocation::parse(&scan.data, &records, &support_runs) {
         Ok(topology) => topology,
         Err(error) => return Some(Err(error)),
     };
-    let ownership_root = crate::families::zero_entity::records::zero_entity_ownership_root_in_range(&scan.data, preamble.clone());
+    let ownership_root = crate::families::zero_entity::records::zero_entity_ownership_root_from_records(&scan.data, &records);
 
     let mut ir = CadIr::empty();
     let mut admission = FamilyEntityAdmission::new(ctx);
@@ -1094,9 +1069,9 @@ pub(in crate::families) fn try_decode_zero_entity(
     let mut losses = vec![topology_loss.note(topology_message.to_string())];
     if topology_counts.is_none() {
         let face_records =
-            crate::families::zero_entity::records::zero_entity_face_ordinals_in_range(
+            crate::families::zero_entity::records::zero_entity_face_ordinals_from_records(
                 &scan.data,
-                preamble.clone(),
+                &records,
             )
             .into_iter()
             .collect::<std::collections::BTreeSet<_>>();
@@ -1115,7 +1090,7 @@ pub(in crate::families) fn try_decode_zero_entity(
     }
     admitted!(crate::families::zero_entity::records::drop_supports_with_refused_carriers(
         &scan.data,
-        preamble,
+        &records,
         refusal,
         refused_carrier_support_records,
     ));
@@ -1131,6 +1106,7 @@ body
         unknowns,
         given_up: Vec::new(),
         admitted_model_entities: admission.admitted(),
+        face_families: crate::face_family::FaceFamilies::default(),
     }))
     })()
     .transpose()
@@ -1189,7 +1165,11 @@ fn refused_carrier_support_records(
 mod tests {
     use super::{transfer_closed_wire_loops, WireTransferCounts};
     use crate::families::zero_entity::decode::closed_wire_loop_members;
-    use crate::families::zero_entity::records::{ZeroEntityLoopClass, ZeroEntityLoopMembers};
+    use crate::families::zero_entity::records::{
+        ZeroEntityFace, ZeroEntityFaceControl, ZeroEntityLoop, ZeroEntityLoopClass,
+        ZeroEntityLoopMembers, ZeroEntityOwnershipRoot, ZeroEntitySupportOccurrence,
+        ZeroEntitySupportRun,
+    };
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::{
@@ -1210,7 +1190,7 @@ mod tests {
         record_ordinal: u32,
         pos: usize,
         endpoints: [Point3; 2],
-    ) -> crate::families::zero_entity::records::ZeroEntitySupportOccurrence {
+    ) -> ZeroEntitySupportOccurrence {
         support_with_parameters(record_ordinal, pos, endpoints, Some([0.0, 1.0]))
     }
 
@@ -1219,8 +1199,8 @@ mod tests {
         pos: usize,
         endpoints: [Point3; 2],
         model_parameters: Option<[f64; 2]>,
-    ) -> crate::families::zero_entity::records::ZeroEntitySupportOccurrence {
-        crate::families::zero_entity::records::ZeroEntitySupportOccurrence {
+    ) -> ZeroEntitySupportOccurrence {
+        ZeroEntitySupportOccurrence {
             pos,
             record_ordinal,
             tag: [0x21, 0x71],
@@ -1239,8 +1219,112 @@ mod tests {
         pair.map(|point| FinitePoint3::new(point).expect("finite test endpoint"))
     }
 
-    fn finite_pairs(pairs: Vec<[Point3; 2]>) -> Vec<[FinitePoint3; 2]> {
-        pairs.into_iter().map(finite_pair).collect()
+    /// A `62 14` outer loop whose members walk from `first` to `second` and back.
+    fn outer_loop(
+        terminal_id: u32,
+        supports: &[u32],
+        forward_senses: &[bool],
+        [first, second]: [Point3; 2],
+    ) -> ZeroEntityLoop {
+        let count = NonZeroUsize::new(supports.len()).expect("nonzero loop member count");
+        ZeroEntityLoop {
+            pos: 20,
+            record_ordinal: 3,
+            tag: [0x62, 0x14],
+            members: ZeroEntityLoopMembers::try_new(terminal_id, 1, count)
+                .expect("admitted loop member run"),
+            edge_stride_distances: (1..).take(count.get()).collect(),
+            support_record_ordinals: supports.to_vec(),
+            loop_class: ZeroEntityLoopClass::Outer41,
+            forward_senses: forward_senses.to_vec(),
+            oriented_model_endpoints: [[first, second], [second, first]]
+                .into_iter()
+                .cycle()
+                .take(count.get())
+                .map(finite_pair)
+                .collect(),
+        }
+    }
+
+    fn face_support_run(
+        allocations: Vec<u32>,
+        loops: Vec<ZeroEntityLoop>,
+        supports: Vec<ZeroEntitySupportOccurrence>,
+    ) -> ZeroEntitySupportRun {
+        ZeroEntitySupportRun {
+            carrier_pos: 0,
+            carrier_record_ordinal: 1,
+            face: Some(ZeroEntityFace {
+                pos: 10,
+                record_ordinal: 2,
+                tag: [0x5f, 0x0c],
+                allocations,
+                loops: Some(loops),
+                terminal_control: ZeroEntityFaceControl::Control05,
+            }),
+            supports,
+        }
+    }
+
+    fn test_curve_id(id: &str) -> CurveId {
+        CurveId::mint(id.to_string()).expect("identity grammar")
+    }
+
+    fn solved_curve(id: &str, geometry: SolvedCurveGeometry) -> Curve {
+        Curve {
+            parameter_range: None,
+            id: test_curve_id(id),
+            geometry: CurveGeometry::Solved(geometry),
+            source_object: None,
+        }
+    }
+
+    fn line(origin: Point3, direction: Vector3) -> SolvedCurveGeometry {
+        SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(origin, direction)
+                .expect("valid LineCurve fixture"),
+        )
+    }
+
+    fn transfer_wires(
+        ir: &mut CadIr,
+        support_runs: &[ZeroEntitySupportRun],
+        curve_ids: &HashMap<u32, CurveId>,
+        ownership_root: Option<&ZeroEntityOwnershipRoot>,
+    ) -> WireTransferCounts {
+        crate::test_support::with_service_context(|ctx| {
+            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+            transfer_closed_wire_loops(
+                &mut admission,
+                ir,
+                &mut AnnotationBuilder::new(),
+                support_runs,
+                curve_ids,
+                ownership_root,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
+        })
+        .expect("valid exactness fields")
+    }
+
+    #[track_caller]
+    fn assert_edge_range(ir: &CadIr, edge: usize, expected: [f64; 2]) {
+        assert_eq!(
+            ir.geometry.edges[edge]
+                .param_range()
+                .map(cadmpeg_ir::units::FiniteVector::get),
+            Some(expected)
+        );
+    }
+
+    #[track_caller]
+    fn assert_admissible(ir: &mut CadIr) {
+        assert!(crate::assemble::neutral_model_is_admissible(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            ir,
+            &[]
+        )
+        .expect("check that the neutral model is admissible"));
     }
 
     #[test]
@@ -1248,10 +1332,9 @@ mod tests {
         let first = Point3::new(0.0, 0.0, 0.0);
         let corner = Point3::new(1.0, 0.0, 0.0);
         let mut ir = CadIr::empty();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint("catia:test:nurbs#0".to_string()).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ir.geometry.curves.push(solved_curve(
+            "catia:test:nurbs#0",
+            SolvedCurveGeometry::Nurbs(
                 NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -1260,98 +1343,29 @@ mod tests {
                     false,
                 )
                 .expect("valid linear NURBS"),
-            )),
-            source_object: None,
-        });
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint("catia:test:line#1".to_string()).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                    corner,
-                    Vector3::new(-1.0, 0.0, 0.0),
-                )
-                .expect("valid LineCurve fixture"),
-            )),
-            source_object: None,
-        });
-        let support_runs = vec![
-            crate::families::zero_entity::records::ZeroEntitySupportRun {
-                carrier_pos: 0,
-                carrier_record_ordinal: 1,
-                face: Some(crate::families::zero_entity::records::ZeroEntityFace {
-                    pos: 10,
-                    record_ordinal: 2,
-                    tag: [0x5f, 0x0c],
-                    allocations: vec![8],
-                    loops: Some(vec![
-                        crate::families::zero_entity::records::ZeroEntityLoop {
-                            pos: 20,
-                            record_ordinal: 3,
-                            tag: [0x62, 0x14],
-                            members: ZeroEntityLoopMembers::try_new(
-                                8,
-                                1,
-                                NonZeroUsize::new(2).expect("nonzero loop member count"),
-                            )
-                            .expect("admitted loop member run"),
-                            edge_stride_distances: vec![1, 2],
-                            support_record_ordinals: vec![4, 5],
-                            loop_class: ZeroEntityLoopClass::Outer41,
-                            forward_senses: vec![true, true],
-                            oriented_model_endpoints: finite_pairs(vec![
-                                [first, corner],
-                                [corner, first],
-                            ]),
-                        },
-                    ]),
-                    terminal_control:
-                        crate::families::zero_entity::records::ZeroEntityFaceControl::Control05,
-                }),
-                supports: vec![
-                    support_with_parameters(
-                        4,
-                        30,
-                        [first, corner],
-                        Some([-1.0e-12, 1.0 + 1.0e-12]),
-                    ),
-                    support(5, 40, [corner, first]),
-                ],
-            },
-        ];
+            ),
+        ));
+        ir.geometry.curves.push(solved_curve(
+            "catia:test:line#1",
+            line(corner, Vector3::new(-1.0, 0.0, 0.0)),
+        ));
+        let support_runs = vec![face_support_run(
+            vec![8],
+            vec![outer_loop(8, &[4, 5], &[true, true], [first, corner])],
+            vec![
+                support_with_parameters(4, 30, [first, corner], Some([-1.0e-12, 1.0 + 1.0e-12])),
+                support(5, 40, [corner, first]),
+            ],
+        )];
         let support_curve_ids = HashMap::from([
-            (
-                4,
-                CurveId::mint("catia:test:nurbs#0".to_string()).expect("identity grammar"),
-            ),
-            (
-                5,
-                CurveId::mint("catia:test:line#1".to_string()).expect("identity grammar"),
-            ),
+            (4, test_curve_id("catia:test:nurbs#0")),
+            (5, test_curve_id("catia:test:line#1")),
         ]);
-        let mut annotations = AnnotationBuilder::new();
 
-        let counts = crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-            transfer_closed_wire_loops(
-                &mut admission,
-                &mut ir,
-                &mut annotations,
-                &support_runs,
-                &support_curve_ids,
-                None,
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("valid exactness fields");
+        let counts = transfer_wires(&mut ir, &support_runs, &support_curve_ids, None);
 
         assert_eq!(counts.edges, 2);
-        assert_eq!(
-            ir.geometry.edges[0]
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
-            Some([0.0, 1.0])
-        );
+        assert_edge_range(&ir, 0, [0.0, 1.0]);
     }
 
     #[test]
@@ -1366,122 +1380,51 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: CurveId::mint(format!("catia:test:curve#{index}")).expect("identity grammar"),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(origin, direction)
-                        .expect("valid LineCurve fixture"),
-                )),
-                source_object: None,
-            });
+            ir.geometry.curves.push(solved_curve(
+                &format!("catia:test:curve#{index}"),
+                line(origin, direction),
+            ));
         }
-        let support_runs = vec![
-            crate::families::zero_entity::records::ZeroEntitySupportRun {
-                carrier_pos: 0,
-                carrier_record_ordinal: 1,
-                face: Some(crate::families::zero_entity::records::ZeroEntityFace {
-                    pos: 10,
-                    record_ordinal: 2,
-                    tag: [0x5f, 0x0c],
-                    allocations: vec![9, 8],
-                    loops: Some(vec![
-                        crate::families::zero_entity::records::ZeroEntityLoop {
-                            pos: 20,
-                            record_ordinal: 3,
-                            tag: [0x62, 0x14],
-                            members: ZeroEntityLoopMembers::try_new(
-                                8,
-                                1,
-                                NonZeroUsize::new(2).expect("nonzero loop member count"),
-                            )
-                            .expect("admitted loop member run"),
-                            edge_stride_distances: vec![1, 2],
-                            support_record_ordinals: vec![4, 5],
-                            loop_class: ZeroEntityLoopClass::Outer41,
-                            forward_senses: vec![true, false],
-                            oriented_model_endpoints: finite_pairs(vec![
-                                [first, corner],
-                                [corner, first],
-                            ]),
-                        },
-                        crate::families::zero_entity::records::ZeroEntityLoop {
-                            pos: 25,
-                            record_ordinal: 6,
-                            tag: [0x62, 0x14],
-                            members: ZeroEntityLoopMembers::try_new(
-                                9,
-                                1,
-                                NonZeroUsize::new(2).expect("nonzero loop member count"),
-                            )
-                            .expect("admitted loop member run"),
-                            edge_stride_distances: vec![4, 5],
-                            support_record_ordinals: vec![5, 4],
-                            loop_class: ZeroEntityLoopClass::Outer41,
-                            forward_senses: vec![true, false],
-                            oriented_model_endpoints: finite_pairs(vec![
-                                [first, corner],
-                                [corner, first],
-                            ]),
-                        },
-                        crate::families::zero_entity::records::ZeroEntityLoop {
-                            pos: 30,
-                            record_ordinal: 7,
-                            tag: [0x62, 0x14],
-                            members: ZeroEntityLoopMembers::try_new(
-                                10,
-                                1,
-                                NonZeroUsize::new(1).expect("nonzero loop member count"),
-                            )
-                            .expect("admitted loop member run"),
-                            edge_stride_distances: vec![3],
-                            support_record_ordinals: vec![99],
-                            loop_class: ZeroEntityLoopClass::Bound50,
-                            forward_senses: vec![true],
-                            oriented_model_endpoints: finite_pairs(vec![[first, corner]]),
-                        },
-                    ]),
-                    terminal_control:
-                        crate::families::zero_entity::records::ZeroEntityFaceControl::Control05,
-                }),
-                supports: vec![
-                    support_with_parameters(4, 30, [first, corner], Some([1.0, 0.0])),
-                    support(5, 40, [first, corner]),
-                ],
-            },
-        ];
+        let support_runs = vec![face_support_run(
+            vec![9, 8],
+            vec![
+                outer_loop(8, &[4, 5], &[true, false], [first, corner]),
+                ZeroEntityLoop {
+                    pos: 25,
+                    record_ordinal: 6,
+                    edge_stride_distances: vec![4, 5],
+                    ..outer_loop(9, &[5, 4], &[true, false], [first, corner])
+                },
+                ZeroEntityLoop {
+                    pos: 30,
+                    record_ordinal: 7,
+                    edge_stride_distances: vec![3],
+                    loop_class: ZeroEntityLoopClass::Bound50,
+                    ..outer_loop(10, &[99], &[true], [first, corner])
+                },
+            ],
+            vec![
+                support_with_parameters(4, 30, [first, corner], Some([1.0, 0.0])),
+                support(5, 40, [first, corner]),
+            ],
+        )];
         let support_curve_ids = HashMap::from([
-            (
-                4,
-                CurveId::mint("catia:test:curve#0".to_string()).expect("identity grammar"),
-            ),
-            (
-                5,
-                CurveId::mint("catia:test:curve#1".to_string()).expect("identity grammar"),
-            ),
+            (4, test_curve_id("catia:test:curve#0")),
+            (5, test_curve_id("catia:test:curve#1")),
         ]);
-        let ownership_root = crate::families::zero_entity::records::ZeroEntityOwnershipRoot {
+        let ownership_root = ZeroEntityOwnershipRoot {
             face_roster_pos: 50,
             face_roster_record_ordinal: 6,
             face_slots: vec![1],
             shell_pos: 60,
             body_pos: 70,
         };
-        let mut annotations = AnnotationBuilder::new();
-
-        let counts = crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-            transfer_closed_wire_loops(
-                &mut admission,
-                &mut ir,
-                &mut annotations,
-                &support_runs,
-                &support_curve_ids,
-                Some(&ownership_root),
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("valid exactness fields");
+        let counts = transfer_wires(
+            &mut ir,
+            &support_runs,
+            &support_curve_ids,
+            Some(&ownership_root),
+        );
 
         assert_eq!(counts.bodies, 1);
         assert_eq!(counts.owned_bodies, 1);
@@ -1496,28 +1439,18 @@ mod tests {
         );
         assert!(matches!(ir.geometry.bodies[0].kind, BodyKind::Wire));
         assert_eq!(ir.geometry.shells[0].wire_edges().count(), 4);
-        assert_eq!(
-            ir.geometry.edges[0]
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
-            Some([0.0, 1.0])
-        );
-        assert_eq!(
-            ir.geometry.edges[1]
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
-            Some([0.0, 1.0])
-        );
+        assert_edge_range(&ir, 0, [0.0, 1.0]);
+        assert_edge_range(&ir, 1, [0.0, 1.0]);
         assert_eq!(
             ir.geometry.edges[1].curve().cloned(),
-            Some(CurveId::mint("catia:test:curve#1".to_string()).expect("identity grammar"))
+            Some(test_curve_id("catia:test:curve#1"))
         );
         assert!(matches!(ir
         .geometry
         .curves
         .iter()
         .find(|curve| curve.id
-            == CurveId::mint("catia:test:curve#1".to_string()).expect("identity grammar"))
+            == test_curve_id("catia:test:curve#1"))
         .map(|curve| &curve.geometry), Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)))
             if {
                 let origin = line_curve.origin().get();
@@ -1526,24 +1459,13 @@ mod tests {
             }));
         assert_eq!(
             ir.geometry.edges[2].curve().cloned(),
-            Some(
-                CurveId::mint("catia:zero-entity:wire-curve#1-2-6-0".to_string())
-                    .expect("identity grammar")
-            )
+            Some(test_curve_id("catia:zero-entity:wire-curve#1-2-6-0"))
         );
         assert_eq!(
             ir.geometry.edges[3].curve().cloned(),
-            Some(
-                CurveId::mint("catia:zero-entity:wire-curve#1-2-6-1".to_string())
-                    .expect("identity grammar")
-            )
+            Some(test_curve_id("catia:zero-entity:wire-curve#1-2-6-1"))
         );
-        assert!(crate::assemble::neutral_model_is_admissible(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut ir,
-            &[]
-        )
-        .expect("check that the neutral model is admissible"));
+        assert_admissible(&mut ir);
     }
 
     #[test]
@@ -1554,10 +1476,9 @@ mod tests {
         let corner = Point3::new(end_angle.cos(), end_angle.sin(), 0.0);
         let chord = first.distance(corner);
         let mut ir = CadIr::empty();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint("catia:test:circle#0".to_string()).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        ir.geometry.curves.push(solved_curve(
+            "catia:test:circle#0",
+            SolvedCurveGeometry::Circle(
                 cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -1565,113 +1486,39 @@ mod tests {
                     1.0,
                 )
                 .expect("valid CircleCurve fixture"),
-            )),
-            source_object: None,
-        });
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint("catia:test:line#1".to_string()).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                    corner,
-                    first.vector_from(corner).scale(1.0 / chord),
-                )
-                .expect("valid LineCurve fixture"),
-            )),
-            source_object: None,
-        });
-        let support_runs = vec![
-            crate::families::zero_entity::records::ZeroEntitySupportRun {
-                carrier_pos: 0,
-                carrier_record_ordinal: 1,
-                face: Some(crate::families::zero_entity::records::ZeroEntityFace {
-                    pos: 10,
-                    record_ordinal: 2,
-                    tag: [0x5f, 0x0c],
-                    allocations: vec![8],
-                    loops: Some(vec![
-                        crate::families::zero_entity::records::ZeroEntityLoop {
-                            pos: 20,
-                            record_ordinal: 3,
-                            tag: [0x62, 0x14],
-                            members: ZeroEntityLoopMembers::try_new(
-                                8,
-                                1,
-                                NonZeroUsize::new(2).expect("nonzero loop member count"),
-                            )
-                            .expect("admitted loop member run"),
-                            edge_stride_distances: vec![1, 2],
-                            support_record_ordinals: vec![4, 5],
-                            loop_class: ZeroEntityLoopClass::Outer41,
-                            forward_senses: vec![true, true],
-                            oriented_model_endpoints: finite_pairs(vec![
-                                [first, corner],
-                                [corner, first],
-                            ]),
-                        },
+            ),
+        ));
+        ir.geometry.curves.push(solved_curve(
+            "catia:test:line#1",
+            line(corner, first.vector_from(corner).scale(1.0 / chord)),
+        ));
+        let support_runs = vec![face_support_run(
+            vec![8],
+            vec![outer_loop(8, &[4, 5], &[true, true], [first, corner])],
+            vec![
+                support_with_parameters(
+                    4,
+                    30,
+                    [first, corner],
+                    Some([
+                        std::f64::consts::TAU + start_angle,
+                        std::f64::consts::TAU + end_angle,
                     ]),
-                    terminal_control:
-                        crate::families::zero_entity::records::ZeroEntityFaceControl::Control05,
-                }),
-                supports: vec![
-                    support_with_parameters(
-                        4,
-                        30,
-                        [first, corner],
-                        Some([
-                            std::f64::consts::TAU + start_angle,
-                            std::f64::consts::TAU + end_angle,
-                        ]),
-                    ),
-                    support_with_parameters(5, 40, [corner, first], Some([0.0, chord])),
-                ],
-            },
-        ];
+                ),
+                support_with_parameters(5, 40, [corner, first], Some([0.0, chord])),
+            ],
+        )];
         let support_curve_ids = HashMap::from([
-            (
-                4,
-                CurveId::mint("catia:test:circle#0".to_string()).expect("identity grammar"),
-            ),
-            (
-                5,
-                CurveId::mint("catia:test:line#1".to_string()).expect("identity grammar"),
-            ),
+            (4, test_curve_id("catia:test:circle#0")),
+            (5, test_curve_id("catia:test:line#1")),
         ]);
-        let mut annotations = AnnotationBuilder::new();
 
-        let counts = crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-            transfer_closed_wire_loops(
-                &mut admission,
-                &mut ir,
-                &mut annotations,
-                &support_runs,
-                &support_curve_ids,
-                None,
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("valid exactness fields");
+        let counts = transfer_wires(&mut ir, &support_runs, &support_curve_ids, None);
 
         assert_eq!(counts.loops, 1);
-        assert_eq!(
-            ir.geometry.edges[0]
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
-            Some([start_angle, end_angle])
-        );
-        assert_eq!(
-            ir.geometry.edges[1]
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
-            Some([0.0, chord])
-        );
-        assert!(crate::assemble::neutral_model_is_admissible(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut ir,
-            &[]
-        )
-        .expect("check that the neutral model is admissible"));
+        assert_edge_range(&ir, 0, [start_angle, end_angle]);
+        assert_edge_range(&ir, 1, [0.0, chord]);
+        assert_admissible(&mut ir);
     }
 
     #[test]
@@ -1679,8 +1526,7 @@ mod tests {
     fn closed_wire_reverses_helix_construction_and_clones_mixed_orientation() {
         let first = Point3::new(0.0, 0.0, 0.0);
         let corner = Point3::new(1.0, 0.0, 0.0);
-        let curve_id =
-            CurveId::mint("catia:test:helix-curve#0".to_string()).expect("identity grammar");
+        let curve_id = test_curve_id("catia:test:helix-curve#0");
         let construction_id =
             ProceduralCurveId::mint("catia:test:helix-construction#0".to_string())
                 .expect("identity grammar");
@@ -1715,85 +1561,29 @@ mod tests {
                 ProceduralCurve::new(construction_id.clone(), definition.clone()),
             )
             .unwrap();
-        let support_runs = vec![
-            crate::families::zero_entity::records::ZeroEntitySupportRun {
-                carrier_pos: 0,
-                carrier_record_ordinal: 1,
-                face: Some(crate::families::zero_entity::records::ZeroEntityFace {
-                    pos: 10,
-                    record_ordinal: 2,
-                    tag: [0x5f, 0x0c],
-                    allocations: vec![8],
-                    loops: Some(vec![
-                        crate::families::zero_entity::records::ZeroEntityLoop {
-                            pos: 20,
-                            record_ordinal: 3,
-                            tag: [0x62, 0x14],
-                            members: ZeroEntityLoopMembers::try_new(
-                                8,
-                                1,
-                                NonZeroUsize::new(2).expect("nonzero loop member count"),
-                            )
-                            .expect("admitted loop member run"),
-                            edge_stride_distances: vec![1, 2],
-                            support_record_ordinals: vec![4, 4],
-                            loop_class: ZeroEntityLoopClass::Outer41,
-                            forward_senses: vec![true, false],
-                            oriented_model_endpoints: finite_pairs(vec![
-                                [first, corner],
-                                [corner, first],
-                            ]),
-                        },
-                    ]),
-                    terminal_control:
-                        crate::families::zero_entity::records::ZeroEntityFaceControl::Control05,
-                }),
-                supports: vec![support_with_parameters(
-                    4,
-                    30,
-                    [first, corner],
-                    Some([1.0, 0.0]),
-                )],
-            },
-        ];
+        let support_runs = vec![face_support_run(
+            vec![8],
+            vec![outer_loop(8, &[4, 4], &[true, false], [first, corner])],
+            vec![support_with_parameters(
+                4,
+                30,
+                [first, corner],
+                Some([1.0, 0.0]),
+            )],
+        )];
         let support_curve_ids = HashMap::from([(4, curve_id.clone())]);
-        let mut annotations = AnnotationBuilder::new();
-
-        let counts = crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-            transfer_closed_wire_loops(
-                &mut admission,
-                &mut ir,
-                &mut annotations,
-                &support_runs,
-                &support_curve_ids,
-                None,
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("valid exactness fields");
+        let counts = transfer_wires(&mut ir, &support_runs, &support_curve_ids, None);
 
         assert_eq!(counts.bodies, 1);
         assert_eq!(counts.loops, 1);
         assert_eq!(counts.edges, 2);
-        assert_eq!(
-            ir.geometry.edges[0]
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
-            Some([0.0, 1.0])
-        );
-        assert_eq!(
-            ir.geometry.edges[1]
-                .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
-            Some([0.0, 1.0])
-        );
+        assert_edge_range(&ir, 0, [0.0, 1.0]);
+        assert_edge_range(&ir, 1, [0.0, 1.0]);
         assert_eq!(
             ir.geometry.edges[0].curve().cloned(),
             Some(curve_id.clone())
         );
-        let derived_curve_id = CurveId::mint("catia:zero-entity:wire-curve#1-2-3-1".to_string())
-            .expect("identity grammar");
+        let derived_curve_id = test_curve_id("catia:zero-entity:wire-curve#1-2-3-1");
         assert_eq!(
             ir.geometry.edges[1].curve().cloned(),
             Some(derived_curve_id.clone())
@@ -1828,67 +1618,20 @@ mod tests {
                 .definition(),
             &definition
         );
-        assert!(crate::assemble::neutral_model_is_admissible(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut ir,
-            &[]
-        )
-        .expect("check that the neutral model is admissible"));
+        assert_admissible(&mut ir);
     }
 
     #[test]
     fn incomplete_face_local_loop_is_not_emitted_as_wire() {
         let first = Point3::new(0.0, 0.0, 0.0);
         let second = Point3::new(1.0, 0.0, 0.0);
-        let support_runs = vec![
-            crate::families::zero_entity::records::ZeroEntitySupportRun {
-                carrier_pos: 0,
-                carrier_record_ordinal: 1,
-                face: Some(crate::families::zero_entity::records::ZeroEntityFace {
-                    pos: 10,
-                    record_ordinal: 2,
-                    tag: [0x5f, 0x0c],
-                    allocations: vec![9, 8],
-                    loops: Some(vec![
-                        crate::families::zero_entity::records::ZeroEntityLoop {
-                            pos: 20,
-                            record_ordinal: 3,
-                            tag: [0x62, 0x14],
-                            members: ZeroEntityLoopMembers::try_new(
-                                8,
-                                1,
-                                NonZeroUsize::new(1).expect("nonzero loop member count"),
-                            )
-                            .expect("admitted loop member run"),
-                            edge_stride_distances: vec![1],
-                            support_record_ordinals: vec![4],
-                            loop_class: ZeroEntityLoopClass::Outer41,
-                            forward_senses: vec![true],
-                            oriented_model_endpoints: finite_pairs(vec![[first, second]]),
-                        },
-                    ]),
-                    terminal_control:
-                        crate::families::zero_entity::records::ZeroEntityFaceControl::Control05,
-                }),
-                supports: vec![support(4, 30, [first, second])],
-            },
-        ];
+        let support_runs = vec![face_support_run(
+            vec![9, 8],
+            vec![outer_loop(8, &[4], &[true], [first, second])],
+            vec![support(4, 30, [first, second])],
+        )];
         let mut ir = CadIr::empty();
-        let mut annotations = AnnotationBuilder::new();
-
-        let counts = crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
-            transfer_closed_wire_loops(
-                &mut admission,
-                &mut ir,
-                &mut annotations,
-                &support_runs,
-                &HashMap::new(),
-                None,
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("valid exactness fields");
+        let counts = transfer_wires(&mut ir, &support_runs, &HashMap::new(), None);
 
         assert_eq!(counts, WireTransferCounts::default());
         assert!(ir.geometry.bodies.is_empty());
@@ -1909,28 +1652,17 @@ mod tests {
     #[test]
     fn closed_wire_loop_yields_one_member() {
         let point = Point3::new(0.0, 0.0, 0.0);
-        let run = crate::families::zero_entity::records::ZeroEntitySupportRun {
+        let run = ZeroEntitySupportRun {
             carrier_pos: 0,
             carrier_record_ordinal: 1,
             face: None,
             supports: vec![support(7, 10, [point, point])],
         };
-        let loop_record = crate::families::zero_entity::records::ZeroEntityLoop {
-            pos: 20,
+        let loop_record = ZeroEntityLoop {
             record_ordinal: 2,
-            tag: [0x62, 0x14],
-            members: ZeroEntityLoopMembers::try_new(2, 1, NonZeroUsize::MIN)
-                .expect("one loop member"),
-            edge_stride_distances: vec![1],
-            support_record_ordinals: vec![7],
-            loop_class: ZeroEntityLoopClass::Outer41,
-            forward_senses: vec![true],
-            oriented_model_endpoints: finite_pairs(vec![[point, point]]),
+            ..outer_loop(2, &[7], &[true], [point, point])
         };
-        let curve_ids = HashMap::from([(
-            7,
-            CurveId::mint("catia:test:wire#0".to_string()).expect("identity grammar"),
-        )]);
+        let curve_ids = HashMap::from([(7, test_curve_id("catia:test:wire#0"))]);
         let service = { closed_wire_loop_members(&run, &loop_record, &curve_ids) };
         assert_eq!(service.expect("closed wire").len(), 1);
     }

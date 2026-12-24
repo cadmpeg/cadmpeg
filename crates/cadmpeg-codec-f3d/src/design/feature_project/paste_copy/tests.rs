@@ -26,6 +26,7 @@ pub(crate) fn component_body(suffix: u64, body: &str, component: u64) -> DesignB
             body: reference(suffix),
             owner: reference(component),
         },
+        roster: None,
     });
     binding
 }
@@ -58,6 +59,7 @@ pub(crate) fn paste_scope(sources: &[u64], copies: &[u64]) -> DesignParameterSco
                 })
                 .collect(),
             owner_timeline_name: None,
+            moved_bodies: Vec::new(),
         });
     }
     scope

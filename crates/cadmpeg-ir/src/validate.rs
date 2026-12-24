@@ -17,6 +17,7 @@ use crate::report::{
 use crate::source_fidelity::SourceFidelity;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
+use std::collections::BTreeMap;
 
 /// Narrow admissibility predicates as documented `Check` subsets.
 #[doc(hidden)]
@@ -25,7 +26,6 @@ pub use pmi::PmiContexts;
 mod annotations_native;
 mod appearance_attributes;
 pub(crate) mod carriers_parameterization;
-mod cycles;
 pub(crate) mod design;
 mod drawings;
 pub(crate) mod evaluation_cycles;
@@ -58,6 +58,15 @@ use topology::graphs::{
 };
 use topology::procedural_owners::check_procedural_owners;
 use topology::{check_subdivision_schemes, check_tolerances, check_topology_tolerances};
+
+/// The records by identity. A repeated identity keeps its first record.
+fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> BTreeMap<&'a str, &'a T> {
+    let mut index = BTreeMap::new();
+    for record in records {
+        index.entry(id(record)).or_insert(record);
+    }
+    index
+}
 
 fn record_finding(
     findings: &mut Vec<Finding>,
@@ -331,19 +340,36 @@ const EAGER_RECORDS: usize = 4096;
 
 /// The number of records of `ir`'s model arenas.
 fn record_count(ir: &CadIr) -> usize {
-    macro_rules! count_records {
-        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-            0 $(+ ir.$home.$field.len())*
-        };
-    }
-    crate::document::arena_registry!(count_records)
+    crate::document::arena_lengths(ir).iter().sum()
 }
 
+/// The verdict of the run whose pass a thread runs, and that pass's position
+/// in the run.
+type RunMarker = (std::sync::Arc<std::sync::atomic::AtomicUsize>, usize);
+
 thread_local! {
-    /// The verdict of the run whose pass this worker thread runs, and that
-    /// pass's position in the run.
-    static RUNNING: std::cell::RefCell<Option<(std::sync::Arc<std::sync::atomic::AtomicUsize>, usize)>> =
+    static RUNNING: std::cell::RefCell<Option<RunMarker>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// The marker of this thread for as long as the guard lives; the marker
+/// before it returns on drop.
+///
+/// A worker that waits for a nested parallel call may take work of another
+/// run meanwhile, on the stack of the pass that waits. Work that may start
+/// there and reads the marker starts under a marker of its own run, or none.
+struct Running(Option<RunMarker>);
+
+impl Running {
+    fn enter(marker: Option<RunMarker>) -> Self {
+        Self(RUNNING.replace(marker))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.set(self.0.take());
+    }
 }
 
 /// Whether the pass running on this thread can no longer change its run's
@@ -429,11 +455,9 @@ fn run_passes_on(
             if at > decided.load(std::sync::atomic::Ordering::Relaxed) {
                 continue;
             }
-            RUNNING.with(|running| {
-                *running.borrow_mut() = Some((std::sync::Arc::clone(&decided), at));
-            });
+            let running = Running::enter(Some((std::sync::Arc::clone(&decided), at)));
             let detached = run_detached(&checkpoint, |ctx, findings| run(ctx, findings));
-            RUNNING.with(|running| running.borrow_mut().take());
+            drop(running);
             // A pass that reads earlier findings ran without them.
             if detached.0.is_ok() && !reads && scope.decided(&detached.1) {
                 decided.fetch_min(at, std::sync::atomic::Ordering::Relaxed);
@@ -567,6 +591,7 @@ fn validate_model_with_index<'ir>(
     scope: Scope<'_>,
 ) -> Result<ValidationReport, CodecError> {
     let _depth = ctx.enter_nested("IR neutral validation")?;
+    let _running = Running::enter(None);
     ids.warm_geometry();
 
     let mut findings = Vec::new();
@@ -616,8 +641,8 @@ fn validate_model_with_index<'ir>(
         Pass::plain(&["topology"], |findings| {
             check_procedural_owners(ir, findings);
         }),
-        Pass::new(&["evaluation_cycles"], |ctx, findings| {
-            check_evaluation_cycles(ctx, ir, ids, findings)
+        Pass::plain(&["evaluation_cycles"], |findings| {
+            check_evaluation_cycles(ir, ids, findings);
         })
         .first(),
         Pass::plain(&["pmi"], |findings| {
@@ -650,8 +675,8 @@ fn validate_model_with_index<'ir>(
         Pass::plain(&["geometry_payloads"], |findings| {
             geometry_payloads::check_tessellations_with(ids, states(), findings);
         }),
-        Pass::new(&["products"], |ctx, findings| {
-            products::check_products_with(ctx, ir, &design_records, findings)
+        Pass::plain(&["products"], |findings| {
+            products::check_products_with(ir, &design_records, findings);
         }),
         Pass::plain(&["physics"], |findings| {
             physics::check_physics(ir, findings);
@@ -1222,6 +1247,52 @@ mod pass_tests {
             super::warm_shared(workers, &index, scope, || built += 1);
             assert_eq!(built, expected, "{workers} workers, {what}");
         }
+    }
+
+    /// A worker that waits inside a pass may take a whole validation: it
+    /// runs apart from the waiting run, whose marker is back when it ends.
+    #[test]
+    fn a_validation_inside_a_pass_runs_apart_from_the_outer_run() {
+        let ir = crate::validate::design::fixture::document();
+        let expected = super::validate_neutral(&ir).unwrap().findings;
+        let schedule = Schedule {
+            serial_span: Duration::ZERO,
+            workers: 4,
+        };
+        let inner = std::sync::Mutex::new(None);
+        let position = || super::RUNNING.with_borrow(|running| running.as_ref().map(|(_, at)| *at));
+        let passes = vec![
+            Pass::plain(&["test"], |_| {}),
+            Pass::plain(&["test"], |_| {
+                let before = position();
+                let report = super::validate_neutral(&ir);
+                *inner.lock().unwrap() = Some((before, report, position()));
+            }),
+        ];
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        run_passes_on(&ctx, Scope::All, passes, &mut Vec::new(), schedule).unwrap();
+        let (before, report, after) = inner.into_inner().unwrap().unwrap();
+        assert_eq!(before, Some(1));
+        assert_eq!(report.unwrap().findings, expected);
+        assert_eq!(after, before);
+        assert_eq!(position(), None);
+    }
+
+    #[test]
+    fn a_panic_in_a_run_restores_the_marker_before_it() {
+        let marker = |at| Some((std::sync::Arc::default(), at));
+        let position = || super::RUNNING.with_borrow(|running| running.as_ref().map(|(_, at)| *at));
+        let outer = super::Running::enter(marker(1));
+        let caught = std::panic::catch_unwind(|| {
+            let _inner = super::Running::enter(marker(2));
+            panic!("a pass panicked");
+        });
+        assert!(caught.is_err());
+        assert_eq!(position(), Some(1));
+        drop(outer);
+        assert_eq!(position(), None);
     }
 
     /// Validation of a document with several design scopes returns, however

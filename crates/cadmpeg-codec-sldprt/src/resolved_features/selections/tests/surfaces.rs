@@ -2,12 +2,11 @@
 
 use super::super::super::CLASS_MARKER;
 use super::super::selection_vector_tail;
+use super::edge_vector_payload;
 use crate::classification::FeatureClass;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
-use crate::records::{
-    Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
-};
+use crate::records::{Feature, FeatureInputClass, FeatureInputLane, FeatureInputName};
 use crate::resolved_features::selections::compact_edge_component_path_at;
 use crate::resolved_features::selections::compact_edge_selection_at;
 use crate::resolved_features::selections::compact_extrusion_endpoint_selector_for_marker;
@@ -23,24 +22,23 @@ use crate::resolved_features::selections::counted_surface_component_path_at;
 use crate::resolved_features::selections::face_reference_plane_selection_candidates;
 use crate::resolved_features::selections::fillet_face_selection_candidates;
 use crate::resolved_features::selections::generated_surface_identities;
-use crate::resolved_features::selections::history_features_with_object_sources;
-use crate::resolved_features::selections::inline_surface_reference_at;
 use crate::resolved_features::selections::mirror_pattern_component_path_at;
 use crate::resolved_features::selections::operation_surface_selection_candidates;
 use crate::resolved_features::selections::planar_surface_selection_candidates;
+use crate::resolved_features::selections::surface_chain_at;
 use crate::resolved_features::selections::surface_reference_matches_at;
 use crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
-use std::collections::BTreeMap;
+use crate::test_support::carchive::declaration;
+use crate::test_support::carchive::declare_at;
+use crate::test_support::history::bare_feature;
+use crate::test_support::history::history;
+use crate::test_support::records::feature_lane;
+use crate::test_support::records::input_class;
+use crate::test_support::records::input_name;
 
 #[test]
 fn extrusion_endpoint_selector_is_found_after_feature_name_offset() {
-    let path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("component path test context");
+    let path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
 
     let mut body = vec![0; 30];
     body[..2].copy_from_slice(&[0x0c, 0x8e]);
@@ -72,25 +70,10 @@ fn extrusion_endpoint_selector_is_found_after_feature_name_offset() {
 
 #[test]
 fn compact_edge_selection_accepts_counted_u16_ids() {
-    let reference_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (reference_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &reference_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let edge_ids_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (edge_ids_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &edge_ids_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let reference_ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let edge_ids_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let marker = 12;
-    let mut payload = vec![0; 80];
-    payload[..4].copy_from_slice(&3u32.to_le_bytes());
-    payload[4..8].copy_from_slice(&[0, 2, 0, 0]);
-    payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+    let mut payload = edge_vector_payload(80, 3);
     let ids = marker + 18;
     payload[ids..ids + 6].copy_from_slice(&[4, 0, 8, 0, 12, 0]);
     payload[ids + 22..ids + 25].copy_from_slice(&[0xff, 0xfe, 0xff]);
@@ -170,15 +153,9 @@ fn compact_surface_selection_ends_with_its_entry_signature() {
     );
 }
 
-#[test]
-fn operation_surface_selection_finds_marker_inside_class_body() {
-    let identity_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (identity_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &identity_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+/// A `moCompSurfaceBody_c` lane whose body holds one surface vector of `count`
+/// entries under `role`, with the offset of that vector and the lane payload.
+fn surface_body_vector(count: u32, role: [u8; 4]) -> (usize, Vec<u8>, FeatureInputLane) {
     let class_name = "moCompSurfaceBody_c";
     let class_body = 6 + class_name.len();
     let marker = class_body + 43;
@@ -187,42 +164,25 @@ fn operation_surface_selection_finds_marker_inside_class_body() {
         0x23, 0x86, 0x25, 0x06, 0x02, 0x02, 0, 0, 0xc3, 0xea, 0xde, 0x51,
     ];
     let mut payload = vec![0; entry + 20];
-    payload[..4].copy_from_slice(CLASS_MARKER);
-    payload[4..6].copy_from_slice(
-        &u16::try_from(class_name.len())
-            .expect("length fits u16")
-            .to_le_bytes(),
-    );
-    payload[6..class_body].copy_from_slice(class_name.as_bytes());
+    declare_at(&mut payload, 0, class_name);
     payload[class_body..class_body + 2].copy_from_slice(&0x860eu16.to_le_bytes());
-    payload[marker - 12..marker - 8].copy_from_slice(&6u32.to_le_bytes());
-    payload[marker - 8..marker - 4].copy_from_slice(&[0x04, 0x02, 0, 0]);
+    payload[marker - 12..marker - 8].copy_from_slice(&count.to_le_bytes());
+    payload[marker - 8..marker - 4].copy_from_slice(&role);
     payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
     payload[entry..entry + 2].copy_from_slice(&0x8781u16.to_le_bytes());
     payload[entry + 4..entry + 16].copy_from_slice(&signature);
     payload[entry + 16..entry + 20].copy_from_slice(&6u32.to_le_bytes());
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.clone().into(),
-        classes: vec![FeatureInputClass {
-            id: "class".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            name: class_name.into(),
-        }],
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        classes: vec![input_class("class", "lane", 0, class_name)],
+        ..feature_lane("lane", payload.clone())
     };
+    (marker, payload, lane)
+}
+
+#[test]
+fn operation_surface_selection_finds_marker_inside_class_body() {
+    let identity_ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let (marker, payload, lane) = surface_body_vector(6, [0x04, 0x02, 0, 0]);
 
     let selections = operation_surface_selection_candidates(
         &identity_ctx,
@@ -242,57 +202,8 @@ fn operation_surface_selection_finds_marker_inside_class_body() {
 
 #[test]
 fn shell_surface_selection_reads_role_three_vectors() {
-    let identity_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (identity_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &identity_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let class_name = "moCompSurfaceBody_c";
-    let class_body = 6 + class_name.len();
-    let marker = class_body + 43;
-    let entry = marker + 18;
-    let signature = [
-        0x23, 0x86, 0x25, 0x06, 0x02, 0x02, 0, 0, 0xc3, 0xea, 0xde, 0x51,
-    ];
-    let mut payload = vec![0; entry + 20];
-    payload[..4].copy_from_slice(CLASS_MARKER);
-    payload[4..6].copy_from_slice(
-        &u16::try_from(class_name.len())
-            .expect("length fits u16")
-            .to_le_bytes(),
-    );
-    payload[6..class_body].copy_from_slice(class_name.as_bytes());
-    payload[class_body..class_body + 2].copy_from_slice(&0x860eu16.to_le_bytes());
-    payload[marker - 12..marker - 8].copy_from_slice(&2u32.to_le_bytes());
-    payload[marker - 8..marker - 4].copy_from_slice(&[0x04, 0x03, 0, 0]);
-    payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
-    payload[entry..entry + 2].copy_from_slice(&0x8781u16.to_le_bytes());
-    payload[entry + 4..entry + 16].copy_from_slice(&signature);
-    payload[entry + 16..entry + 20].copy_from_slice(&6u32.to_le_bytes());
-    let mut lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.clone().into(),
-        classes: vec![FeatureInputClass {
-            id: "class".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            name: class_name.into(),
-        }],
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    };
+    let identity_ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let (marker, mut payload, mut lane) = surface_body_vector(2, [0x04, 0x03, 0, 0]);
 
     let selections = operation_surface_selection_candidates(
         &identity_ctx,
@@ -326,13 +237,7 @@ fn shell_surface_selection_reads_role_three_vectors() {
 
 #[test]
 fn operation_surface_selection_scans_inline_component_faces_and_rejects_collisions() {
-    let identity_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (identity_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &identity_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let identity_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let class_name = "moCompFace_c";
     let class_body = 6 + class_name.len();
     let class_token = 0x802b_u16;
@@ -354,37 +259,13 @@ fn operation_surface_selection_scans_inline_component_faces_and_rejects_collisio
         payload[entry + 16..entry + 20].copy_from_slice(&local_id.to_le_bytes());
     };
     let lane_for = |payload: Vec<u8>| FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: vec![FeatureInputClass {
-            id: "class".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            name: class_name.into(),
-        }],
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        classes: vec![input_class("class", "lane", 0, class_name)],
+        ..feature_lane("lane", payload)
     };
 
     let first_end = first_body + 68 + 18 + 20;
     let mut one = vec![0; first_end];
-    one[..4].copy_from_slice(CLASS_MARKER);
-    one[4..6].copy_from_slice(
-        &u16::try_from(class_name.len())
-            .expect("length fits u16")
-            .to_le_bytes(),
-    );
-    one[6..class_body].copy_from_slice(class_name.as_bytes());
+    declare_at(&mut one, 0, class_name);
     one[class_body..class_body + 2].copy_from_slice(&class_token.to_le_bytes());
     build_face(&mut one, first_body, 6);
     let lane = lane_for(one);
@@ -424,13 +305,7 @@ fn operation_surface_selection_scans_inline_component_faces_and_rejects_collisio
 
 #[test]
 fn component_face_reference_accepts_both_nested_body_flags() {
-    let face_path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (face_path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &face_path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let face_path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let body_offset = 30;
     let nested_marker =
         body_offset + crate::layout::component_face_nested_reference_prefix::COMPONENT_MARKER;
@@ -481,13 +356,7 @@ fn component_face_reference_accepts_both_nested_body_flags() {
     )
     .unwrap()
     .is_some());
-    let mut record = CLASS_MARKER.to_vec();
-    record.extend(
-        u16::try_from(b"moCompFace_c".len())
-            .expect("length fits u16")
-            .to_le_bytes(),
-    );
-    record.extend(b"moCompFace_c");
+    let mut record = declaration("moCompFace_c");
     record.extend_from_slice(&flagged[body_offset..]);
     assert!(component_face_reference_in_record(&face_path_ctx, &record)
         .unwrap()
@@ -526,13 +395,7 @@ fn component_face_reference_accepts_both_nested_body_flags() {
 
 #[test]
 fn component_face_reference_accepts_compact_body_frame() {
-    let face_path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (face_path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &face_path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let face_path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let body_offset = 30;
     let marker = body_offset + 64;
     let count = 6u32;
@@ -569,13 +432,7 @@ fn component_face_reference_accepts_compact_body_frame() {
 
 #[test]
 fn fillet_face_candidates_require_three_ordered_role_three_paths() {
-    let candidates_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (candidates_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &candidates_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let candidates_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut payload = vec![0; 700];
     let signature = [0x34, 0x80, 1, 0, 1, 0, 0, 0, 2, 0, 0, 0];
     for (body, base) in [(18, 1u32), (220, 11), (420, 21)] {
@@ -597,26 +454,8 @@ fn fillet_face_candidates_require_three_ordered_role_three_paths() {
         }
     }
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: vec![FeatureInputClass {
-            id: "class".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            name: "moCompFace_c".into(),
-        }],
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        classes: vec![input_class("class", "lane", 0, "moCompFace_c")],
+        ..feature_lane("lane", payload)
     };
 
     let candidates = fillet_face_selection_candidates(&candidates_ctx, &lane, 0, 700).unwrap();
@@ -1032,18 +871,9 @@ fn planar_surface_candidates_keep_only_defining_type_two_vectors() {
 
 #[test]
 fn counted_surface_path_preserves_tagged_and_anonymous_nodes() {
-    let face_path_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (face_path_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &face_path_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let face_path_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let marker = 12;
-    let mut payload = vec![0; marker];
-    payload[..4].copy_from_slice(&2u32.to_le_bytes());
-    payload[4..8].copy_from_slice(&[0, 2, 0, 0]);
-    payload.extend(COMPACT_EDGE_VECTOR_MARKER);
+    let mut payload = edge_vector_payload(marker + 16, 2);
     payload.extend([0, 0]);
     payload.extend(0x803e_u16.to_le_bytes());
     payload.extend([0, 0]);
@@ -1075,32 +905,14 @@ fn counted_surface_path_preserves_tagged_and_anonymous_nodes() {
 
 #[test]
 fn face_reference_plane_owns_its_counted_surface_path() {
-    let candidates_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (candidates_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &candidates_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let identity_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (identity_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &identity_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let candidates_ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let identity_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let class_name = "moFaceRefPlnData_c";
     let class_offset = 32;
     let class_body = class_offset + 6 + class_name.len();
     let marker = class_body + 109;
     let mut payload = vec![0; marker + 18];
-    payload[class_offset..class_offset + 4].copy_from_slice(CLASS_MARKER);
-    payload[class_offset + 4..class_offset + 6].copy_from_slice(
-        &u16::try_from(class_name.len())
-            .expect("length fits u16")
-            .to_le_bytes(),
-    );
-    payload[class_offset + 6..class_body].copy_from_slice(class_name.as_bytes());
+    declare_at(&mut payload, class_offset, class_name);
     payload[marker - 12..marker - 8].copy_from_slice(&3u32.to_le_bytes());
     payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
     payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
@@ -1113,51 +925,29 @@ fn face_reference_plane_owns_its_counted_surface_path() {
         payload.extend(local_id.to_le_bytes());
     }
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: vec![FeatureInputClass {
-            id: "face-plane-data".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: cadmpeg_core::decode::u64_from_index(class_offset),
-            name: class_name.into(),
-        }],
+        classes: vec![input_class(
+            "face-plane-data",
+            "lane",
+            cadmpeg_core::decode::u64_from_index(class_offset),
+            class_name,
+        )],
         names: vec![
             FeatureInputName {
-                id: "producer-40-name".into(),
-                parent: "lane".into(),
-                ordinal: 0,
-                offset: 0,
                 object_id: ObjectId::from_value(40),
-                value: "Producer40".into(),
+                ..input_name("producer-40-name", "lane", 0, "Producer40")
             },
             FeatureInputName {
-                id: "producer-41-name".into(),
-                parent: "lane".into(),
                 ordinal: 1,
-                offset: 8,
                 object_id: ObjectId::from_value(41),
-                value: "Producer41".into(),
+                ..input_name("producer-41-name", "lane", 8, "Producer41")
             },
             FeatureInputName {
-                id: "plane-name".into(),
-                parent: "lane".into(),
                 ordinal: 2,
-                offset: 16,
                 object_id: ObjectId::from_value(37),
-                value: "Plane".into(),
+                ..input_name("plane-name", "lane", 16, "Plane")
             },
         ],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane", payload)
     };
 
     let candidates = face_reference_plane_selection_candidates(
@@ -1179,34 +969,16 @@ fn face_reference_plane_owns_its_counted_surface_path() {
     );
 
     let native_feature = |id: &str, source: u32, input_class: &str| Feature {
-        id: id.into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id: FeatureSource::from_value(source),
         ordinal: source,
-        name: id.to_string(),
-        kind: "Feature".into(),
         input_class: Some(input_class.into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(id)
     };
-    let histories = [FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![
-            native_feature("producer-40", 40, "moExtrusion_c"),
-            native_feature("producer-41", 41, "moExtrusion_c"),
-            native_feature("plane", 37, "moRefPlane_c"),
-        ],
-    }];
+    let histories = [history(vec![
+        native_feature("producer-40", 40, "moExtrusion_c"),
+        native_feature("producer-41", 41, "moExtrusion_c"),
+        native_feature("plane", 37, "moRefPlane_c"),
+    ])];
     let selections = compact_surface_selections(&identity_ctx, &histories, &lane).unwrap();
     assert_eq!(selections.len(), 1);
     assert_eq!(selections[0].feature_ref, "plane");
@@ -1218,26 +990,14 @@ fn face_reference_plane_owns_its_counted_surface_path() {
 
 #[test]
 fn face_reference_plane_accepts_a_component_face_path() {
-    let candidates_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (candidates_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &candidates_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let candidates_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let class_name = "moCompFace_c";
     let class_offset = 0;
     let body_offset = class_offset + 6 + class_name.len();
     let marker =
         body_offset + crate::layout::component_face_nested_reference_prefix::COMPONENT_MARKER;
     let mut payload = vec![0; marker - 12];
-    payload[class_offset..class_offset + 4].copy_from_slice(CLASS_MARKER);
-    payload[class_offset + 4..class_offset + 6].copy_from_slice(
-        &u16::try_from(class_name.len())
-            .expect("length fits u16")
-            .to_le_bytes(),
-    );
-    payload[class_offset + 6..body_offset].copy_from_slice(class_name.as_bytes());
+    declare_at(&mut payload, class_offset, class_name);
     payload[body_offset..body_offset + 2].copy_from_slice(&0x802b_u16.to_le_bytes());
     payload[body_offset + 2..body_offset + 6].copy_from_slice(&2u32.to_le_bytes());
     let nested_class = b"moFaceRef_c";
@@ -1253,26 +1013,13 @@ fn face_reference_plane_accepts_a_component_face_path() {
     assert_eq!(selection_vector_tail(&mut payload, &[6]), marker);
 
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: vec![FeatureInputClass {
-            id: "component-face".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: cadmpeg_core::decode::u64_from_index(class_offset),
-            name: class_name.into(),
-        }],
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        classes: vec![input_class(
+            "component-face",
+            "lane",
+            cadmpeg_core::decode::u64_from_index(class_offset),
+            class_name,
+        )],
+        ..feature_lane("lane", payload)
     };
 
     let candidates = face_reference_plane_selection_candidates(
@@ -1311,7 +1058,7 @@ fn inline_surface_path_distinguishes_branch_and_selection_nodes() {
     payload.extend(signature(10, 2));
     payload.extend(7u32.to_le_bytes());
 
-    let path = inline_surface_reference_at(&payload, 4).expect("required invariant");
+    let path = surface_chain_at(&payload, 4).expect("required invariant");
     assert_eq!(path.len(), 2);
     assert_eq!(path[0].instance, Some(0x8157));
     assert_eq!(path[0].local_id, None);
@@ -1321,13 +1068,7 @@ fn inline_surface_path_distinguishes_branch_and_selection_nodes() {
 
 #[test]
 fn projected_split_line_consumes_self_owned_surface_identity_paths() {
-    let identity_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (identity_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &identity_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let identity_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let class_name = "moPLineSurfIdRep_c";
     let prefix = [0xc3, 0x80, 0xc5, 0x00];
     let signature = |source: u32, identity: u32| {
@@ -1337,13 +1078,7 @@ fn projected_split_line_consumes_self_owned_surface_identity_paths() {
         signature[8..].copy_from_slice(&identity.to_le_bytes());
         signature
     };
-    let mut payload = CLASS_MARKER.to_vec();
-    payload.extend(
-        u16::try_from(class_name.len())
-            .expect("length fits u16")
-            .to_le_bytes(),
-    );
-    payload.extend(class_name.as_bytes());
+    let mut payload = declaration(class_name);
     payload.extend([0, 0]);
     payload.extend(signature(711, 1));
     payload.extend(0x80a7_u16.to_le_bytes());
@@ -1351,35 +1086,19 @@ fn projected_split_line_consumes_self_owned_surface_identity_paths() {
     payload.extend(signature(314, 2));
     payload.extend(3u32.to_le_bytes());
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.clone().into(),
         classes: vec![
+            input_class("surface-class", "lane", 0, class_name),
             FeatureInputClass {
-                id: "surface-class".into(),
-                parent: "lane".into(),
-                ordinal: 0,
-                offset: 0,
-                name: class_name.into(),
-            },
-            FeatureInputClass {
-                id: "projection-class".into(),
-                parent: "lane".into(),
                 ordinal: 1,
-                offset: cadmpeg_core::decode::u64_from_index(payload.len()),
-                name: "moPLineProjIdRep_c".into(),
+                ..input_class(
+                    "projection-class",
+                    "lane",
+                    cadmpeg_core::decode::u64_from_index(payload.len()),
+                    "moPLineProjIdRep_c",
+                )
             },
         ],
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane", payload.clone())
     };
 
     let candidates = operation_surface_selection_candidates(
@@ -1420,13 +1139,7 @@ fn projected_split_line_consumes_self_owned_surface_identity_paths() {
 fn generated_surface_identities_are_producer_outputs() {
     let class_name = "moWzdHoleSurfIdRep_c";
     let prefix = [0xc3, 0x80, 0xc5, 0x00];
-    let mut payload = CLASS_MARKER.to_vec();
-    payload.extend(
-        u16::try_from(class_name.len())
-            .expect("length fits u16")
-            .to_le_bytes(),
-    );
-    payload.extend(class_name.as_bytes());
+    let mut payload = declaration(class_name);
     payload.extend([0, 0]);
     payload.extend(prefix);
     payload.extend(89u32.to_le_bytes());
@@ -1439,26 +1152,8 @@ fn generated_surface_identities_are_producer_outputs() {
     payload.extend(0x52e4_6185u32.to_le_bytes());
     payload.extend(2u32.to_le_bytes());
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: vec![FeatureInputClass {
-            id: "class".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            name: class_name.into(),
-        }],
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        classes: vec![input_class("class", "lane", 0, class_name)],
+        ..feature_lane("lane", payload)
     };
 
     let identities = generated_surface_identities(&lane).unwrap();
@@ -1471,74 +1166,6 @@ fn generated_surface_identities_are_producer_outputs() {
     }));
     assert_eq!(identities[0].components[0].instance, None);
     assert_eq!(identities[1].components[0].instance, Some(0x85b5));
-}
-
-#[test]
-fn idless_history_features_use_unique_feature_input_object_sources() {
-    let feature = Feature {
-        id: "producer".into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
-        source_id: None,
-        ordinal: 0,
-        name: "Producer".into(),
-        kind: "Feature".into(),
-        input_class: Some("ProducerClass".into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
-    };
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![feature],
-    };
-    let mut lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: vec![FeatureInputName {
-            id: "name".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            object_id: ObjectId::from_value(233),
-            value: "Producer".into(),
-        }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    };
-
-    let ambiguous_history = history.clone();
-    let resolved = history_features_with_object_sources(&[history], &lane);
-
-    assert_eq!(resolved[0].source_id, FeatureSource::from_value(233));
-
-    lane.names.push(FeatureInputName {
-        id: "ambiguous-name".into(),
-        parent: "lane".into(),
-        ordinal: 1,
-        offset: 1,
-        object_id: ObjectId::from_value(234),
-        value: "Producer".into(),
-    });
-    let ambiguous = history_features_with_object_sources(&[ambiguous_history], &lane);
-    assert_eq!(ambiguous[0].source_id, None);
 }
 
 #[test]
@@ -1591,13 +1218,7 @@ fn counted_role_three_face_path_preserves_root_slot() {
             payload.extend([7, 0x81, 10, 1, 39, 0, 0, 0, 56, 89, 254, 106]);
             payload.extend(local.to_le_bytes());
         }
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .unwrap();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let (offset, path) = component_face_reference_at_for_operation(&ctx, &payload, 0)
             .unwrap()
             .unwrap();
@@ -1650,16 +1271,11 @@ fn a_selection_two_objects_claim_belongs_to_the_object_that_contains_it() {
 fn inline_surface_components_reject_vector_and_class_markers() {
     let mut mid_marker = COMPACT_EDGE_VECTOR_MARKER.to_vec();
     mid_marker.extend_from_slice(&[0x00, 0x00, 0x1d, 0x81, 0x00, 0x00, 0x1f, 0x81]);
-    assert!(
-        crate::resolved_features::selections::inline_surface_reference_at(&mid_marker, 8).is_none()
-    );
+    assert!(crate::resolved_features::selections::surface_chain_at(&mid_marker, 8).is_none());
 
     let mut shifted_class = vec![0x00];
     shifted_class.extend_from_slice(CLASS_MARKER);
     shifted_class.extend_from_slice(&[0x13, 0x00]);
     shifted_class.extend_from_slice(b"moSimpleSurfIdRep_c");
-    assert!(
-        crate::resolved_features::selections::inline_surface_reference_at(&shifted_class, 0)
-            .is_none()
-    );
+    assert!(crate::resolved_features::selections::surface_chain_at(&shifted_class, 0).is_none());
 }

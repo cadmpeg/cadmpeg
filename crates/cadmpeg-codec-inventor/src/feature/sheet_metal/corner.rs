@@ -4,15 +4,20 @@
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::{decode::unique_index, CodecError};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 
 use super::{operands, projection, SheetMetalProperty};
 use crate::{
     feature::{
         length_reference,
         node::Node,
-        operation::{operands::EdgeRead, Operation, Operations},
+        operation::{
+            operands::{EdgeRead, SeamRead},
+            Operation, Operations,
+        },
         resolve_property, FeatureInventory, HistoryItem, PmDcFeature, PmDcFeatureProperty,
         PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
     },
@@ -129,6 +134,18 @@ pub(crate) fn read<'a>(
     })
 }
 
+/// Whether the unchanged reading of the corner, control, relief, and secondary
+/// forms is the most likely one, not a proven one.
+fn assumed_treatment(values: &Operands) -> bool {
+    !(values.corner_form == (8, 3)
+        && matches!(
+            (values.control, values.relief_form, values.secondary_form),
+            (true, (304, 103), (304, 303))
+                | (true, (501, 103), (501, 303))
+                | (false, (501, 100), (501, 303))
+        ))
+}
+
 fn unchanged(
     values: &Operands,
     source: u32,
@@ -137,13 +154,7 @@ fn unchanged(
     !values.selection_sources.is_empty()
         && values.option
         && values.raw_value == 0
-        && values.corner_form == (8, 3)
-        && matches!(
-            (values.control, values.relief_form, values.secondary_form),
-            (true, (304, 103), (304, 303))
-                | (true, (501, 103), (501, 303))
-                | (false, (501, 100), (501, 303))
-        )
+        && matches!(values.corner_form, (8, 3 | 5))
         && inventory.generated_sources_complete
         && inventory
             .generated_sources
@@ -151,11 +162,25 @@ fn unchanged(
             .is_some_and(|names| !names.contains_key(&source))
 }
 
+/// The loss of an unchanged corner that has an assumed treatment form.
+fn assumed_treatment_loss(values: &Operands, node: &Node) -> Option<LossNote> {
+    assumed_treatment(values).then(|| {
+        InventorLossCode::FeatureCornerTreatmentAssumed.note(format!(
+            "Feature {} has corner form {}:{}, corner control {}, relief form {}:{}, and secondary form {}:{}; the reading assumes that the corner leaves the body unchanged.",
+            node.id,
+            values.corner_form.0,
+            values.corner_form.1,
+            values.control,
+            values.relief_form.0,
+            values.relief_form.1,
+            values.secondary_form.0,
+            values.secondary_form.1,
+        ))
+    })
+}
+
 /// The loss of an unchanged corner that selects more than one attachment edge.
-fn unchanged_edges_loss(
-    values: &Operands,
-    node: &Node,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
+fn unchanged_edges_loss(values: &Operands, node: &Node) -> Option<LossNote> {
     let count = values.selection_sources.len();
     (count > 1).then(|| {
         InventorLossCode::FeatureCornerUnchangedEdgesAssumed.note(format!(
@@ -181,6 +206,82 @@ fn result_shared(source: &PmDcFeature, plate: &PmDcFeature) -> bool {
         .references()
         .get(pair.1)
         .is_some_and(|plate_result| operands::same(pair.0, *plate_result))
+}
+
+/// The property count of a separate Corner Seam.
+const SEAM_SLOTS: usize = 20;
+
+/// The seam form and relief of a separate Corner Seam, or why the record has
+/// no seam reading.
+fn seam_read(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Result<SeamRead, &'static str> {
+    let token = source.identity.segment_token.as_str();
+    let slots = source.properties.references();
+    if slots.len() != SEAM_SLOTS {
+        return Err("its property count is not 20");
+    }
+    let form = |at: usize| enumeration(resolve_property(token, slots.get(at)?.index(), index)?);
+    let length = |at: usize| length_reference(token, slots.get(at)?.index(), index);
+    let overlap = match form(0) {
+        Some((8, 0 | 3)) => false,
+        Some((8, 6)) => true,
+        _ => return Err("its seam enumeration has no seam reading"),
+    };
+    let gap = length(3)
+        .and_then(|value| NonNegativeLength::try_from(value).ok())
+        .map(Dimension::Literal)
+        .ok_or("its gap is not a stored nonnegative length")?;
+    let size = || {
+        length(12)
+            .and_then(|value| PositiveLength::try_from(value).ok())
+            .map(Dimension::Literal)
+            .ok_or("its relief size is not a stored positive length")
+    };
+    let relief = match form(13) {
+        Some((304 | 501, 100)) => Some(CornerRelief::Round {
+            diameter: Some(size()?),
+        }),
+        Some((304 | 501, 101)) => Some(CornerRelief::Square {
+            width: Some(size()?),
+        }),
+        Some((304 | 501, 102)) => Some(CornerRelief::Tear),
+        Some((304 | 501, 103)) => Some(CornerRelief::TrimToBend),
+        Some((304 | 501, _)) => None,
+        _ => return Err("its relief shape is not a relief enumeration"),
+    };
+    Ok(SeamRead {
+        form: if overlap {
+            CornerSeamForm::Overlap {
+                gap: Some(gap),
+                over: None,
+            }
+        } else {
+            CornerSeamForm::Butt { gap: Some(gap) }
+        },
+        relief,
+    })
+}
+
+/// Whether `edges` names two edges of features that precede the seam in the
+/// history.
+fn seam_edges(
+    edges: &EdgeRead,
+    seam: u64,
+    ordinals: &BTreeMap<cadmpeg_ir::design::ids::FeatureId, u64>,
+) -> Result<(), &'static str> {
+    let EdgeRead::Generated { edges, .. } = edges else {
+        return Err("its selected edges are unresolved");
+    };
+    if edges.len() != 2 {
+        return Err("it does not select exactly two edges");
+    }
+    if edges.iter().any(|edge| {
+        ordinals
+            .get(&edge.feature)
+            .is_none_or(|ordinal| *ordinal >= seam)
+    }) {
+        return Err("a selected edge is not from a preceding feature");
+    }
+    Ok(())
 }
 
 /// Project unchanged corners and retain effectful corner controls.
@@ -359,6 +460,7 @@ pub(in crate::feature) fn project(
                 operations.insert(source.id(), operation);
                 item.neutral = true;
                 added += 1;
+                losses.extend(assumed_treatment_loss(&values, &item.node));
                 losses.extend(unchanged_edges_loss(&values, &item.node));
             }
         }
@@ -369,32 +471,31 @@ pub(in crate::feature) fn project(
             )));
         }
     }
+    let ordinals: BTreeMap<_, _> = projected
+        .iter()
+        .map(|item| (item.node.id.clone(), item.node.ordinal))
+        .collect();
     for item in projected.iter_mut().filter(|item| !item.neutral) {
         if !matches!(&item.node.kind, crate::feature::node::NodeKind::Feature(kind)
             if kind == "SheetMetalCornerSeam")
         {
             continue;
         }
-        let overlap = inventory
+        let source = inventory
             .features
             .iter()
-            .find(|source| source.id() == item.node.record)
-            .and_then(|source| {
-                source
-                    .properties
-                    .references()
-                    .first()
-                    .and_then(|reference| {
-                        resolve_property(
-                            source.identity.segment_token.as_str(),
-                            reference.index(),
-                            index,
-                        )
-                    })
-            })
-            .and_then(enumeration)
-            .is_some_and(|value| value == (8, 6));
-        if overlap {
+            .find(|source| source.id() == item.node.record);
+        let property = |slot: usize| {
+            let source = source?;
+            let reference = source.properties.references().get(slot)?;
+            resolve_property(
+                source.identity.segment_token.as_str(),
+                reference.index(),
+                index,
+            )
+        };
+        let form = property(0).and_then(enumeration);
+        if form == Some((8, 6)) {
             losses.push(
                 InventorLossCode::FeatureCornerSeamGapMeasureAssumed.note(format!(
                     "Feature {} uses maximum-gap measurement for the overlap seam reading.",
@@ -402,33 +503,62 @@ pub(in crate::feature) fn project(
                 )),
             );
         }
-        let edges = inventory
-            .features
-            .iter()
-            .find(|source| source.id() == item.node.record)
+        let edges = property(5).map_or_else(
+            || EdgeRead::Native(item.node.record.clone()),
+            |property| crate::feature::edge_selection::resolve(property, index),
+        );
+        let seam = source
+            .ok_or("its source record is absent")
             .and_then(|source| {
-                source.properties.references().get(5).and_then(|reference| {
-                    resolve_property(
-                        source.identity.segment_token.as_str(),
-                        reference.index(),
-                        index,
-                    )
-                })
-            })
-            .map_or_else(
-                || EdgeRead::Native(item.node.record.clone()),
-                |property| crate::feature::edge_selection::resolve(property, index),
-            );
-        operations.insert(item.node.record.clone(), Operation::CornerSeam { edges });
+                seam_edges(&edges, item.node.ordinal, &ordinals)?;
+                seam_read(source, index)
+            });
+        let mut unstated = Vec::new();
+        match &seam {
+            Ok(seam) => {
+                if form == Some((8, 0)) {
+                    losses.push(
+                        InventorLossCode::FeatureCornerSeamGapMeasureAssumed.note(format!(
+                            "Feature {} states a face/edge gap distance, which the reading takes as the distance between the seam end faces.",
+                            item.node.id
+                        )),
+                    );
+                }
+                losses.push(InventorLossCode::FeatureCornerSeamPairingAssumed.note(format!(
+                    "Feature {} selects two edges, which the reading takes as the two walls of one corner.",
+                    item.node.id
+                )));
+                if matches!(seam.form, CornerSeamForm::Overlap { .. }) {
+                    unstated.push("the overlapping wall".to_owned());
+                }
+                if let (None, Some((type_value, value))) =
+                    (&seam.relief, property(13).and_then(enumeration))
+                {
+                    unstated.push(format!("the relief shape {type_value}:{value}"));
+                }
+            }
+            Err(reason) => losses.push(InventorLossCode::FeatureCornerSeamNative.note(format!(
+                "Feature {} retains its corner seam as a native sheet-metal operation: {reason}.",
+                item.node.id
+            ))),
+        }
+        operations.insert(
+            item.node.record.clone(),
+            Operation::CornerSeam {
+                edges,
+                seam: seam.ok().map(Box::new),
+            },
+        );
         item.neutral = true;
         added += 1;
-        losses.push(InventorLossCode::FeatureCornerSeamNative.note(format!(
-            "Feature {} retains its corner seam as a native sheet-metal operation.",
-            item.node.id
-        )));
+        let unstated = if unstated.is_empty() {
+            String::new()
+        } else {
+            format!(" It does not state {}.", unstated.join(" and "))
+        };
         losses.push(
             InventorLossCode::FeatureCornerSeamControlsAssumed.note(format!(
-                "Feature {} retains unresolved corner controls in its source record.",
+                "Feature {} retains unresolved corner controls in its source record.{unstated}",
                 item.node.id
             )),
         );
@@ -442,7 +572,6 @@ fn option(
     name: &str,
     value: String,
 ) -> Result<(), CodecError> {
-    use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::names::CodecName;
     use cadmpeg_ir::design::options::{BlankText, NativeOption};
     let key = CodecName::new(&cadmpeg_core::codec_id!("inventor"), name)

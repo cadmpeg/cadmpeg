@@ -2,10 +2,11 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    group, names, reference, scope, scope_at, Document, Stated, SCOPE, STREAM,
+    edge_at, entity, face_operand_draft, group, names, reference, scope, scope_at, state, Document,
+    Stated, SCOPE, STREAM,
 };
 use crate::records::dimensions::DesignRecipeReference;
-use crate::records::feature::hole::{DesignHoleExtent, DesignHoleStandard};
+use crate::records::feature::hole::{DesignHoleEdge, DesignHoleExtent, DesignHoleStandard};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
@@ -18,7 +19,10 @@ use crate::records::topology::body_recipe::{
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
 use crate::records::topology::historical_context::DesignHistoricalFaceSupportContext;
+use crate::test_support::design_type_row;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::report::loss::LossNote;
 
 fn located<T>(value: T) -> Located<T> {
     Located { value, offset: 0 }
@@ -76,35 +80,9 @@ fn face_at(
     recipe_kind: crate::records::recipes::ConstructionRecipeKind,
 ) -> DesignFaceOperand {
     DesignFaceOperand::try_new(DesignFaceOperandDraft {
-        id: format!("{STREAM}:face-operand#{record}"),
-        scope_record_index: SCOPE,
-        scope_reference_ordinal: ordinal,
-        group: None,
-        record_index: record,
-        byte_offset: 10,
-        class_tag: "256".to_owned().try_into().unwrap(),
-        paired_byte_offset: 30,
-        paired_class_tag: "257".to_owned().try_into().unwrap(),
-        recipe_record_index: record + 3,
-        recipe_record_byte_offset: 40,
-        recipe_id: format!("{STREAM}:construction-recipe#{}", record + 3),
-        recipe_prefix_offset: 51,
-        recipe_prefix_bytes: Vec::new(),
-        recipe_references: Vec::new(),
         recipe_kind,
-        recipe_program_offset: 60,
-        recipe_program: vec![0, -1],
-        recipe_nodes: Vec::new(),
-        candidate_faces: Vec::new(),
-        unreferenced_candidate_faces: Vec::new(),
-        alternate_selector_candidate_faces: Vec::new(),
-        preceding_candidate_faces: Vec::new(),
-        changed_candidate_faces: Vec::new(),
-        historical_support_contexts: Vec::new(),
-        resolved_face_slots: Vec::new(),
-        resolved_active_face: None,
         next_record_index: 90,
-        next_byte_offset: 70,
+        ..face_operand_draft(record, ordinal)
     })
     .unwrap()
 }
@@ -172,42 +150,12 @@ fn a_simple_hole_states_its_point_travel_diameter_and_depth() {
     assert_eq!(names(targets), [81]);
 }
 
-/// The type-table row that registers `entities` under `type_guid`.
-fn type_row(
-    type_guid: &str,
-    version: u32,
-    entities: &[u32],
-) -> crate::records::entity_header::SegmentType {
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::identity::ReferenceRun;
-    SegmentType::try_new(
-        "f3d:Design/MetaStream.dat:design-type#0".into(),
-        SegmentTypeData {
-            byte_offset: 0,
-            type_guid: type_guid.to_owned().try_into().unwrap(),
-            type_guid_offset: 0,
-            base_type_guid: BaseTypeGuid::Absent,
-            version,
-            version_offset: 0,
-            module: "Fusion".into(),
-            entities: ReferenceRun::located(
-                entities
-                    .iter()
-                    .map(|&entity| located(u64::from(entity)))
-                    .collect(),
-            ),
-        },
-    )
-    .unwrap()
-}
-
 /// The target records of a hole with `groups`, `None` where they are unread,
-/// and whether the hole notes an unverified participant body and an assumed
-/// body group.
+/// and the losses of the hole.
 fn target_records(
     groups: Vec<DesignConstructionOperandGroup>,
     row: Option<crate::records::entity_header::SegmentType>,
-) -> (Option<Vec<i64>>, [bool; 2]) {
+) -> (Option<Vec<i64>>, Vec<LossNote>) {
     let mut document = Document::new([hole_scope(extent())])
         .groups(groups)
         .parameter("HoleDiameter", LENGTH, number(4.0))
@@ -227,33 +175,31 @@ fn target_records(
         assert!(stated.complete(), "{:?}", stated.losses);
         Some(names(selection))
     };
-    (
-        records,
-        [
-            F3dLossCode::HoleParticipantBodyUnverified,
-            F3dLossCode::HoleParticipantBodiesAssumed,
-        ]
-        .map(|code| stated.noted(code)),
-    )
+    (records, stated.losses)
+}
+
+/// Whether `losses` note an unverified participant body.
+fn unverified(losses: &[LossNote]) -> bool {
+    let code = F3dLossCode::HoleParticipantBodyUnverified.kind();
+    losses.iter().any(|loss| loss.code == code)
 }
 
 #[test]
 fn a_hole_names_every_member_of_its_body_group_as_a_target() {
     use crate::records::feature::path_features::pipe::BODY_GUID;
-    for (role, assumed) in [
-        (DesignOperandRole::BODIES_A, false),
-        (DesignOperandRole::BODIES_B, true),
-    ] {
-        let groups = || vec![group(1, 80, &[81, 91], role)];
-        assert_eq!(
-            target_records(groups(), Some(type_row(BODY_GUID, 1, &[81, 91]))),
-            (Some(vec![81, 91]), [false, assumed])
-        );
-        // The type table does not register body 91.
-        assert_eq!(
-            target_records(groups(), Some(type_row(BODY_GUID, 1, &[81]))),
-            (Some(vec![81, 91]), [true, assumed])
-        );
+    // The type table does not register body 101 in the second row.
+    for (registered, unregistered) in [(&[81, 91, 101][..], false), (&[81, 91][..], true)] {
+        let read = |ordinal, role| {
+            target_records(
+                vec![group(ordinal, 80, &[81, 91, 101], role)],
+                Some(design_type_row(BODY_GUID, 1, "Fusion", registered)),
+            )
+        };
+        let first = read(0, DesignOperandRole::BODIES_A);
+        assert_eq!(first.0, Some(vec![81, 91, 101]));
+        assert_eq!(unverified(&first.1), unregistered);
+        // The group after the parameter owners has the same meaning.
+        assert_eq!(read(4, DesignOperandRole::BODIES_B), first);
     }
 }
 
@@ -271,16 +217,18 @@ fn a_hole_without_one_group_of_whole_bodies_keeps_its_targets_unread() {
                 bodies(1, 80, DesignOperandRole::BODIES_A),
                 bodies(2, 90, DesignOperandRole::BODIES_B),
             ],
-            Some(type_row(BODY_GUID, 1, &[81, 91])),
+            Some(design_type_row(BODY_GUID, 1, "Fusion", &[81, 91])),
         ),
-        (one(), Some(type_row(other, 1, &[81]))),
-        (one(), Some(type_row(BODY_GUID, 2, &[81]))),
+        (one(), Some(design_type_row(other, 1, "Fusion", &[81]))),
+        (one(), Some(design_type_row(BODY_GUID, 2, "Fusion", &[81]))),
         (
             vec![bodies(1, 80, DesignOperandRole::BODIES_B)],
-            Some(type_row(other, 1, &[81])),
+            Some(design_type_row(other, 1, "Fusion", &[81])),
         ),
     ] {
-        assert_eq!(target_records(groups, row), (None, [false, false]));
+        let (records, losses) = target_records(groups, row);
+        assert_eq!(records, None);
+        assert!(!unverified(&losses));
     }
 }
 
@@ -654,6 +602,122 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
     }
 }
 
+/// A document whose hole has one more point record of `reference_type`, on
+/// the edge that the operand at record 90 selects.
+fn edge_document(reference_type: u32, fraction: Option<f64>) -> Document {
+    let mut document = document(extent());
+    let DesignScopePayloadMut::Hole(slot) =
+        document.records.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("hole scope")
+    };
+    let locations = &mut slot.point.as_mut().unwrap().locations;
+    let mut location = locations[0].clone();
+    location.reference_type = reference_type;
+    location.edge = Some(DesignHoleEdge {
+        record_index: 90,
+        fraction: fraction.map(|value| located(FiniteReal::new(value).unwrap())),
+    });
+    locations.push(location);
+    document
+}
+
+#[test]
+fn a_point_record_on_an_edge_states_the_edge_and_the_place_on_it() {
+    let input = |stated: &Stated| {
+        let HolePositions::Placed(points) = &hole(stated).positions else {
+            panic!("expected a placed point")
+        };
+        assert_eq!(
+            points[0].resolved,
+            FinitePoint3::new(Point3::new(10.0, 20.0, 30.0))
+        );
+        let [input] = points[0].inputs.as_slice() else {
+            panic!("expected one input")
+        };
+        assert_eq!(names(reference(input)), [90]);
+        (
+            input.role.as_ref().unwrap().relation.clone(),
+            input.value.clone(),
+        )
+    };
+    for (fraction, assumed) in [(0.0, false), (0.5, true), (1.0, false)] {
+        let stated = edge_document(11, Some(fraction)).stated();
+        assert!(stated.complete());
+        assert_eq!(stated.noted(F3dLossCode::HoleEdgeFractionAssumed), assumed);
+        let ratio = Dimension::Literal(FiniteReal::new(fraction).unwrap());
+        assert_eq!(
+            input(&stated),
+            (Relation::AtParameter, Some(ScalarDimension::Ratio(ratio)))
+        );
+    }
+    let center = edge_document(5, None).stated();
+    assert!(center.complete());
+    assert_eq!(input(&center), (Relation::Center, None));
+    for fraction in [None, Some(1.5)] {
+        let stated = edge_document(11, fraction).stated();
+        assert!(stated.marked && stated.lost("the place of a position on its edge"));
+        assert_eq!(input(&stated), (Relation::Coincident, None));
+    }
+}
+
+/// What a hole at x = 10 states for the stored place `fraction` on an edge
+/// along x between `ends`: its value, whether it is measured from the end of
+/// the edge, and whether it is assumed.
+fn place_between(fraction: f64, ends: [f64; 2]) -> (Option<ScalarDimension>, Option<bool>, bool) {
+    let mut document = edge_document(11, Some(fraction));
+    document.records.design_parameter_scopes[0]
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    document.records.design_entity_selection_operands = vec![entity(90, 900, Some(7))];
+    let point = |x: f64| FinitePoint3::new(Point3::new(x, 20.0, 30.0)).unwrap();
+    let mut side = edge_at(7, point(0.5 * (ends[0] + ends[1])));
+    side.witness.endpoints = Some(ends.map(point));
+    document.records.design_parameter_scopes[0].input_states = vec![state(4, vec![side])];
+    let stated = document.stated();
+    let HolePositions::Placed(points) = &hole(&stated).positions else {
+        panic!("expected a placed point")
+    };
+    let [input] = points[0].inputs.as_slice() else {
+        panic!("expected one input")
+    };
+    (
+        input.value.clone(),
+        input.reversed,
+        stated.noted(F3dLossCode::HoleEdgeFractionAssumed),
+    )
+}
+
+/// f3d.md: the place is `0` at the start of the edge and `1` at its end, and
+/// between them a fraction of the length of a straight edge.
+#[test]
+fn a_place_on_an_edge_is_compared_with_the_ends_of_the_edge() {
+    for (fraction, ends, reversed, assumed) in [
+        (0.5, [0.0, 20.0], None, false),
+        (0.5, [0.0, 24.0], None, true),
+        (0.0, [10.0, 50.0], None, false),
+        (1.0, [-30.0, 10.0], None, false),
+        (0.0, [10.0, 10.0], None, false),
+        // The edge runs from the other end.
+        (0.0, [50.0, 10.0], Some(true), true),
+        (1.0, [10.0, -30.0], Some(true), true),
+        (0.25, [40.0, 0.0], Some(true), true),
+        // The point lies at neither end.
+        (0.0, [0.0, 50.0], None, true),
+        (1.0, [0.0, 50.0], None, true),
+    ] {
+        let ratio = Dimension::Literal(FiniteReal::new(fraction).unwrap());
+        assert_eq!(
+            place_between(fraction, ends),
+            (Some(ScalarDimension::Ratio(ratio)), reversed, assumed),
+            "{fraction} {ends:?}"
+        );
+    }
+}
+
 /// A whole-body recipe operand of the hole at `record`, named by the scope
 /// reference at `ordinal`, whose reference has the candidate and preceding
 /// faces `faces`.
@@ -819,6 +883,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
         selector_offset: 61,
         token: "3".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 62,
         design_reference: 303,
         design_reference_offset: 63,
@@ -828,10 +893,21 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
         alternate_selector_edges: Vec::new(),
         operand_offset: None,
     });
-    assert_eq!(
-        through_all(&references, with(vec![named]), &[29], Vec::new(), body()),
-        unexplained
-    );
+    // A name with a nonzero discriminator that joins no face counts as none.
+    let mut discriminated = named.clone();
+    discriminated.recipe_references[0].discriminator = 0x0400_0200;
+    let mut joined = discriminated.clone();
+    joined.recipe_references[0].candidate_faces = face_ids(&[3]);
+    for (operand, expected) in [
+        (named, &unexplained),
+        (discriminated, &through),
+        (joined, &unexplained),
+    ] {
+        assert_eq!(
+            &through_all(&references, with(vec![operand]), &[29], Vec::new(), body()),
+            expected
+        );
+    }
     assert_eq!(
         through_all(
             &references,
@@ -1121,6 +1197,42 @@ fn a_hole_to_a_face_names_the_face_of_its_extent() {
     assert!(unread.noted(F3dLossCode::HoleTerminationUnresolved));
 }
 
+#[test]
+fn a_hole_to_a_construction_plane_ends_at_the_plane_that_its_selection_names() {
+    use crate::design_v11::body::tests::{entity, work_plane};
+    let build = |identity: u64, plane_entity: Option<u32>| {
+        let extent = DesignHoleExtent {
+            saved_non_distance_depth: Some(located(FiniteReal::new(1.0).unwrap())),
+            ..extent()
+        };
+        let mut plane = work_plane(40);
+        plane.work_plane_frame_mut().unwrap().work_plane_entity = plane_entity;
+        Document::new([hole_scope(extent), plane])
+            .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X5)])
+            .entities([entity(101, identity, None)])
+            .parameter("HoleDiameter", LENGTH, number(4.0))
+            .parameter("TipAngle", ANGLE, number(std::f64::consts::PI))
+            .stated()
+    };
+    let to_plane = build(39, Some(39));
+    assert!(!to_plane.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
+    let unreferenced = build(39, None);
+    assert!(unreferenced.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
+    assert_eq!(hole(&unreferenced).extent, hole(&to_plane).extent);
+    let Some(Limit::ToPlane(plane)) = &hole(&to_plane).extent else {
+        panic!("expected a plane: {:?}", hole(&to_plane).extent)
+    };
+    assert_eq!(names(reference(&plane.inputs[0])), [101]);
+    assert_eq!(
+        plane.resolved.as_ref().unwrap().origin.get(),
+        cadmpeg_ir::math::Point3::new(5.0, 0.0, 0.0)
+    );
+    assert!(matches!(
+        hole(&build(50, Some(39))).extent,
+        Some(Limit::ToGeometry { .. })
+    ));
+}
+
 fn hole_thread(major: f64, pitch_diameter: f64, minor: f64) -> DesignThreadConstruction {
     let mut thread: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
         "form": "standard_extended", "class": "6H", "designation_offset": 100,
@@ -1388,6 +1500,44 @@ fn a_through_all_hole_that_keeps_its_hole_depth_is_not_bounded_by_it() {
     let both = build(Some(1.0));
     assert_eq!(hole(&both).extent, Some(Limit::Unread));
     assert!(extent_lost(&both));
+}
+
+/// A hole that keeps its depth in a `HoleDepth`, with one face operand that is
+/// no start face and the role-0x5 member 101, which is a whole body or not.
+#[test]
+fn a_control_one_hole_whose_extent_group_holds_a_whole_body_is_through_all() {
+    let build = |control: u8, saved: bool, whole_body: bool| {
+        let mut document = document(DesignHoleExtent {
+            extent_control: Some(control),
+            saved_non_distance_depth: saved.then(|| located(FiniteReal::new(1.0).unwrap())),
+            ..extent()
+        })
+        .groups([group(8, 100, &[101], DesignOperandRole::ROLE_0X5)]);
+        if whole_body {
+            document
+                .records
+                .design_body_recipe_operands
+                .push(body_recipe(101, 8, &[7]));
+        }
+        document.stated()
+    };
+    let through = build(1, false, true);
+    assert_eq!(hole(&through).extent, Some(Limit::ThroughAll));
+    assert!(through.noted(F3dLossCode::HoleThroughAllAssumed));
+    assert!(!extent_lost(&through), "{:?}", through.losses);
+
+    for (saved, whole_body) in [(false, false), (true, true)] {
+        let unproven = build(1, saved, whole_body);
+        assert_eq!(hole(&unproven).extent, Some(Limit::Unread));
+        assert!(extent_lost(&unproven));
+        assert!(!unproven.noted(F3dLossCode::HoleThroughAllAssumed));
+    }
+
+    for whole_body in [false, true] {
+        let distance = build(0, false, whole_body);
+        assert!(matches!(hole(&distance).extent, Some(Limit::Amount(_))));
+        assert!(!distance.noted(F3dLossCode::HoleThroughAllAssumed));
+    }
 }
 
 /// A control-1 hole whose face operands can name an extent face states no

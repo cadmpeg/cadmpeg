@@ -7,6 +7,11 @@ const LEGACY_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x07, 0x00, 0x01];
 
 pub(crate) const LEGACY_EXTENDED_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x01];
 
+/// Four reference words of -2, which name no record.
+const MINUS_TWO_QUAD: [u8; 16] = [
+    0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff,
+];
+
 const CLASS_MARKER: &[u8] = &[0xff, 0xff, 0x01, 0x00];
 
 const NAME_MARKER: &[u8] = &[0x04, 0x80, 0xff, 0xfe, 0xff];
@@ -107,6 +112,8 @@ pub(crate) mod hops;
 
 pub(crate) mod lane_cache;
 
+mod lane_objects;
+
 pub(crate) mod lofts;
 
 pub(crate) mod markers;
@@ -140,6 +147,7 @@ pub(crate) mod feature_sources;
 
 pub(crate) mod scalars;
 
+pub(crate) mod setbacks;
 pub(crate) mod sheet_classes;
 
 pub(crate) mod scale_tail;
@@ -161,6 +169,8 @@ pub(crate) mod stream_readings;
 pub(crate) mod sketch_write;
 
 pub(crate) mod template_dimensions;
+
+mod text_outline;
 
 pub(crate) mod terminations;
 

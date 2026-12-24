@@ -7,7 +7,7 @@ use crate::ids::{brep_id, IdFormat};
 use crate::nurbs::proc_surface::{
     DecodedProceduralSurfaceDefinition, EmbeddedRollingBall, EmbeddedScaledCompoundLoftShape,
 };
-use crate::nurbs::reader::LEN_TO_MM;
+use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::nurbs::support_chart::{cone_axis_reversed, cone_is_circular_cylinder};
 use crate::sab::{Record, Token};
 use cadmpeg_ir::geometry::analytic::{
@@ -20,6 +20,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
+use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Sense};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
@@ -107,10 +108,6 @@ pub(super) fn collect_carrier(rec: &Record) -> Carrier {
     c
 }
 
-pub(super) fn scale_point(p: [f64; 3]) -> Point3 {
-    Point3::new(p[0] * LEN_TO_MM, p[1] * LEN_TO_MM, p[2] * LEN_TO_MM)
-}
-
 pub(super) fn norm3(v: [f64; 3]) -> f64 {
     Vector3::from(v).norm()
 }
@@ -180,7 +177,7 @@ fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeo
     match rec.head() {
         "plane" => Some((
             SolvedSurfaceGeometry::Plane(PlaneSurface::new(
-                FinitePoint3::new(scale_point(origin))?,
+                FinitePoint3::new(millimetres(origin))?,
                 frame(*vectors.first()?, *vectors.get(1)?)?,
             )),
             false,
@@ -205,7 +202,7 @@ fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeo
             if cone_is_circular_cylinder(sine, ratio) {
                 Some((
                     SolvedSurfaceGeometry::Cylinder(CylinderSurface::new(
-                        FinitePoint3::new(scale_point(origin))?,
+                        FinitePoint3::new(millimetres(origin))?,
                         OrthonormalFrame3::from_units(axis, ref_direction)?,
                         PositiveLength::new(radius)?,
                     )),
@@ -223,7 +220,7 @@ fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeo
                 };
                 Some((
                     SolvedSurfaceGeometry::Cone(ConeSurface::new(
-                        FinitePoint3::new(scale_point(origin))?,
+                        FinitePoint3::new(millimetres(origin))?,
                         OrthonormalFrame3::from_units(axis, ref_direction)?,
                         NonNegativeLength::new(radius)?,
                         PositiveReal::new(ratio)?,
@@ -237,7 +234,7 @@ fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeo
             let signed = *doubles.first()?;
             Some((
                 SolvedSurfaceGeometry::Sphere(SphereSurface::new(
-                    FinitePoint3::new(scale_point(origin))?,
+                    FinitePoint3::new(millimetres(origin))?,
                     frame(*vectors.get(1)?, *vectors.first()?)?,
                     NonZeroLength::new(signed * LEN_TO_MM)?,
                 )),
@@ -251,7 +248,7 @@ fn decode_surface_carrier(rec: &Record, c: &Carrier) -> Option<(SolvedSurfaceGeo
             let minor = *doubles.get(1)?;
             Some((
                 SolvedSurfaceGeometry::Torus(TorusSurface::new(
-                    FinitePoint3::new(scale_point(origin))?,
+                    FinitePoint3::new(millimetres(origin))?,
                     frame(axis, ref_direction)?,
                     PositiveLength::new(major.abs() * LEN_TO_MM)?,
                     NonZeroLength::new(minor * LEN_TO_MM)?,
@@ -511,6 +508,28 @@ pub(super) fn pcurve_ranges_on_domain(
     Some(ranges)
 }
 
+/// Index of the start of a tolerant coedge's parameter interval: chunk 11
+/// after the reserved integer in the modern layout, chunk 10 without it.
+pub(super) fn tolerant_coedge_parameter_start(record: &Record) -> usize {
+    match record.chunk(9) {
+        Some(Token::Long(_)) => 11,
+        _ => 10,
+    }
+}
+
+/// The finite parameter interval a tolerant coedge record states.
+pub(super) fn tolerant_coedge_interval(record: &Record) -> Option<[f64; 2]> {
+    let start = tolerant_coedge_parameter_start(record);
+    match (record.chunk(start), record.chunk(start + 1)) {
+        (Some(Token::Double(first)), Some(Token::Double(last)))
+            if first.is_finite() && last.is_finite() =>
+        {
+            Some([*first, *last])
+        }
+        _ => None,
+    }
+}
+
 /// Decode an analytic curve carrier.
 pub fn decode_curve(rec: &Record) -> Option<CurveGeometry> {
     decode_curve_carrier(rec, &collect_carrier(rec))
@@ -523,7 +542,7 @@ fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry
     match rec.head() {
         "straight" => Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::new(
-                FinitePoint3::new(scale_point(base))?,
+                FinitePoint3::new(millimetres(base))?,
                 direction(*vectors.first()?)?,
             ),
         ))),
@@ -532,7 +551,7 @@ fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry
             let reference = *vectors.get(1)?;
             let ratio = *doubles.first()?;
             let major_radius = norm3(reference) * LEN_TO_MM;
-            let center = FinitePoint3::new(scale_point(base))?;
+            let center = FinitePoint3::new(millimetres(base))?;
             let conic_frame = frame(axis, reference)?;
             if (ratio.abs() - 1.0).abs() <= f64::EPSILON {
                 Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
@@ -551,7 +570,7 @@ fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry
             }
         }
         "degenerate_curve" => Some(CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
-            cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(scale_point(base)).ok()?,
+            cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(millimetres(base)).ok()?,
         ))),
         _ => None,
     }
@@ -622,24 +641,10 @@ pub fn record_reversed(rec: &Record) -> bool {
 }
 
 /// Reverse a curve carrier to its opposite orientation, `C'(t) = C(-t)`.
-/// Lines negate their direction, conics negate their plane normal (flipping
-/// the angular sweep while keeping the zero-angle direction), and B-splines
-/// reverse poles and knots. Carriers without an orientation pass through.
+/// A carrier without a decoded shape has no orientation and passes through.
 pub(super) fn reverse_curve_geometry(geometry: &mut CurveGeometry) {
-    match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-            line_curve.reverse_parameterization();
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-            circle_curve.reverse_parameterization();
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
-            ellipse_curve.reverse_parameterization();
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) => {
-            curve.reverse_parameterization();
-        }
-        _ => {}
+    if let CurveGeometry::Solved(curve) = geometry {
+        let _unreversed = curve.reverse_parameterization();
     }
 }
 
@@ -1183,39 +1188,6 @@ pub(super) fn clamp_edge_ranges_to_carrier_domains(
     Ok(())
 }
 
-/// Solid or sheet kind of a faced body without wire topology, from the edge
-/// and sense of each coedge use.
-///
-/// The faces bound a volume when every edge that does not collapse to a point
-/// has as many forward as reversed uses. A non-manifold edge closes the faces
-/// in the same way as a two-use edge. A collapsed edge bounds no area, so its
-/// uses do not open the faces. A body with no counted edge is a sheet.
-pub fn faced_body_kind<'a>(
-    uses: impl IntoIterator<Item = (&'a EdgeId, Sense)>,
-    collapsed: impl Fn(&EdgeId) -> bool,
-) -> BodyKind {
-    let mut balance = FastMap::<&EdgeId, (usize, usize)>::default();
-    for (edge, sense) in uses {
-        if collapsed(edge) {
-            continue;
-        }
-        let (forward, reversed) = balance.entry(edge).or_default();
-        match sense {
-            Sense::Forward => *forward += 1,
-            Sense::Reversed => *reversed += 1,
-        }
-    }
-    if !balance.is_empty()
-        && balance
-            .values()
-            .all(|(forward, reversed)| forward == reversed)
-    {
-        BodyKind::Solid
-    } else {
-        BodyKind::Sheet
-    }
-}
-
 pub(super) fn collapsed_edges_dense(
     records: &[impl AsRef<Record>],
     view: &super::dense::RecordTableView,
@@ -1387,7 +1359,7 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>
     let mut body_has_faces = vec![false; out.bodies.len()];
     let mut body_has_wires = vec![false; out.bodies.len()];
     let mut body_has_bounded_faces = vec![false; out.bodies.len()];
-    let mut body_uses: Vec<Vec<(&EdgeId, Sense)>> = vec![Vec::new(); out.bodies.len()];
+    let mut body_uses = vec![EdgeBalance::<&EdgeId>::default(); out.bodies.len()];
 
     for shell in &out.shells {
         if let Some(&body_ord) = shell_bodies.get(&shell.id) {
@@ -1441,8 +1413,11 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>
         }
     }
     for coedge in &out.coedges {
+        if collapsed.contains(&coedge.edge) {
+            continue;
+        }
         if let Some(&body_ord) = coedge_bodies.get(&coedge.id) {
-            body_uses[body_ord].push((&coedge.edge, coedge.sense));
+            body_uses[body_ord].add(&coedge.edge, coedge.sense);
         }
     }
     for (ord, body) in out.bodies.iter_mut().enumerate() {
@@ -1454,12 +1429,10 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>
             body.kind = BodyKind::General;
             continue;
         }
-        body.kind = if body_has_bounded_faces[ord] {
-            faced_body_kind(body_uses[ord].iter().copied(), |edge| {
-                collapsed.contains(edge)
-            })
-        } else {
+        body.kind = if !body_has_bounded_faces[ord] || body_uses[ord].closes() == Some(true) {
             BodyKind::Solid
+        } else {
+            BodyKind::Sheet
         };
     }
 }
@@ -1467,18 +1440,8 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>
 #[cfg(test)]
 mod analytic_surface_tests {
     use super::{collect_carrier, decode_surface};
-    use crate::sab::{Record, Token};
-
-    fn surface_record(head: &str, tokens: Vec<Token>) -> Record {
-        Record {
-            index: 1,
-            name: format!("{head}-surface"),
-
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }
-    }
+    use crate::sab::Token;
+    use crate::test_support::sab::surface_record;
 
     #[test]
     fn finite_cone_intervals_do_not_shift_the_carrier_scalars() {

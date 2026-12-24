@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    BoundedCurve, DefiningRole, EntityDefinition, PlanarCurve, SketchSpace, SpatialCurve,
+    BoundedCurve, EntityDefinition, PlanarCurve, SketchSpace, SpatialCurve,
 };
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::portable::Portable;
@@ -21,14 +21,6 @@ use crate::design_read::spatial_sketches::{
 };
 use crate::resolved_features::sketch_write::patch_line_profile;
 use crate::resolved_features::write_prepare::patch_spatial_sketch;
-
-/// The solved curve of an entity.
-fn curve<S: SketchSpace>(definition: &EntityDefinition<S>) -> Option<&S::Curve> {
-    match definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }
-}
 
 /// Replaces the solved curve of an entity.
 fn set_curve<S: SketchSpace>(definition: &mut EntityDefinition<S>, value: S::Curve) {
@@ -63,8 +55,8 @@ impl Patcher<'_> {
             let edited = planar_read
                 .get(&before.id)
                 .map(|&i| &read.sketch_entities[i])
-                .and_then(|entity| curve(&entity.definition))
-                .filter(|edited| curve(&before.definition) != Some(*edited));
+                .and_then(|entity| entity.definition.solved_curve())
+                .filter(|edited| before.definition.solved_curve() != Some(*edited));
             if let Some(edited) = edited {
                 planar.entry(&before.sketch).or_default().push((at, edited));
             }
@@ -89,8 +81,8 @@ impl Patcher<'_> {
             let edited = spatial_read
                 .get(&before.id)
                 .map(|&i| &read.spatial_sketch_entities[i])
-                .and_then(|entity| curve(&entity.definition))
-                .filter(|edited| curve(&before.definition) != Some(*edited));
+                .and_then(|entity| entity.definition.solved_curve())
+                .filter(|edited| before.definition.solved_curve() != Some(*edited));
             if let Some(edited) = edited {
                 spatial
                     .entry(&before.sketch)
@@ -203,7 +195,7 @@ impl Patcher<'_> {
                 index
                     .get(&role.of)
                     .map(|&i| &entities[i])
-                    .and_then(|entity| locus(curve(&entity.definition)?, &role.role))
+                    .and_then(|entity| entity.definition.solved_curve()?.role_point(&role.role))
                     .is_some_and(|at| near(at, position.get()))
             })
     }
@@ -248,40 +240,6 @@ fn near(left: Point2, right: Point2) -> bool {
         .into_iter()
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
     (left.u - right.u).abs() <= COINCIDENT * scale && (left.v - right.v).abs() <= COINCIDENT * scale
-}
-
-/// The point of `curve` that `role` names.
-fn locus(curve: &PlanarCurve, role: &DefiningRole) -> Option<Point2> {
-    match (curve, role) {
-        (PlanarCurve::Line { start, .. }, DefiningRole::Start) => Some(start.get()),
-        (PlanarCurve::Line { end, .. }, DefiningRole::End) => Some(end.get()),
-        (
-            PlanarCurve::Circle { center, .. }
-            | PlanarCurve::Arc { center, .. }
-            | PlanarCurve::Ellipse { center, .. },
-            DefiningRole::Center,
-        ) => Some(center.get()),
-        (
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            },
-            DefiningRole::Start | DefiningRole::End,
-        ) => {
-            let angle = match role {
-                DefiningRole::Start => start.get(),
-                _ => end.get(),
-            };
-            let center = center.get();
-            Some(Point2 {
-                u: center.u + radius.get() * angle.portable_cos(),
-                v: center.v + radius.get() * angle.portable_sin(),
-            })
-        }
-        _ => None,
-    }
 }
 
 /// The decoder's form of a planar curve the stored records hold.

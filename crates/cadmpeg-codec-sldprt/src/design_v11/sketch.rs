@@ -84,9 +84,10 @@ pub(super) mod spatial;
 mod text;
 
 use curves::{ends, frame, planar_curve};
+use helpers::point_of;
 pub(super) use helpers::{
-    leave_out, name_hole_positions, selector_zero_position_note, BuiltLine, Helpers, LeftOut,
-    Repeated,
+    drawn_points, leave_out, name_hole_positions, selector_zero_position_note, BuiltLine, Helpers,
+    LeftOut, Repeated,
 };
 use points::Points;
 use records::{first, only, Records};
@@ -146,7 +147,7 @@ pub(super) struct Sketches {
     pub(super) outside: Vec<Feature>,
     /// The entities with no planar curve, stated by their native kind.
     pub(super) native_entities: Vec<SketchEntityId>,
-    /// The texts, each of which drops the glyph outlines it stores.
+    /// The texts that drop the glyph outlines they store.
     pub(super) texts: Vec<SketchEntityId>,
     /// The texts with no anchor, stated by their native kind.
     pub(super) unplaced_texts: Vec<SketchEntityId>,
@@ -790,14 +791,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
                 let mut definitions = out.entities.iter().filter(|entity| {
                     &entity.sketch == block_sketch
                         && entity.native_ref.as_ref() == Some(&native)
-                        && matches!(
-                            &entity.definition,
-                            EntityDefinition::Free(PlanarCurve::Point(_))
-                                | EntityDefinition::Defined {
-                                    solved: Some(PlanarCurve::Point(_)),
-                                    ..
-                                }
-                        )
+                        && point_of(entity).is_some()
                 });
                 let definition = definitions.next()?;
                 if definitions.next().is_some() {

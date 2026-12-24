@@ -3,8 +3,9 @@
 //! the documents an assembly references.
 //!
 //! Each reference-class object selected by the `References Collection
-//! Object` or the object-table fallback becomes one occurrence of the external definition of its
-//! `CLSID_JSite` object. The definition's path is the drive-absolute path of
+//! Object` or the object-table fallback becomes one occurrence of the external
+//! definition of its `CLSID_JSite` object. The collection also states the names
+//! of the occurrences. The definition's path is the drive-absolute path of
 //! the first file moniker of the site's link stream; CADIR states one path per
 //! document, and the relative moniker is the path a reader resolves against the
 //! assembly's own folder, which the decode does not know. A moniker that does
@@ -26,7 +27,9 @@
 //! `R` maps a row vector `p` to `p R + t`; CADIR applies a transform to a
 //! column vector, so its linear rows are the columns of `R`.
 
+pub(crate) mod collection;
 mod pattern;
+mod visibility;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,8 +49,7 @@ use crate::extents::MM_PER_M;
 use crate::layout::{
     assembly_reference, assembly_reference_early_tail, file_moniker, file_moniker_extension,
     link_stream_header, occurrence_structure_entry, occurrence_structure_header,
-    occurrence_structure_node, occurrence_structure_property, references_collection,
-    visibility_header, visibility_record,
+    occurrence_structure_node, occurrence_structure_property,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
@@ -57,9 +59,9 @@ mod relations;
 /// The class of the object that lists the occurrences.
 const COLLECTION_CLASS: &str = "References Collection Object";
 /// The class of an occurrence.
-const REFERENCE_CLASSES: [&str; 2] = ["CLSID_JAsmReference", "JAsmReference"];
+pub(crate) const REFERENCE_CLASSES: [&str; 2] = ["CLSID_JAsmReference", "JAsmReference"];
 /// The class of a referenced document's site.
-const SITE_CLASSES: [&str; 2] = ["CLSID_JSite", "JSite"];
+pub(crate) const SITE_CLASSES: [&str; 2] = ["CLSID_JSite", "JSite"];
 /// The up-level counts of the absolute and the relative moniker (§9.3).
 const ABSOLUTE_UP_LEVEL: u16 = 0;
 const RELATIVE_UP_LEVEL: u16 = 1;
@@ -80,19 +82,17 @@ const HIDDEN_FLAG: u32 = 0x2;
 /// The bit of a structure item's detail word that marks a property list after
 /// the item's head (§9.4).
 const PROPERTY_LIST_FLAG: u32 = 0x1_0000;
-/// The state words of a grounded occurrence and of an occurrence that is not
-/// grounded (§9.2).
+/// The state word of a grounded occurrence (§9.2).
 const STATE_GROUNDED: u32 = 2;
-const STATE_FREE: u32 = 4;
+/// The state words of an occurrence that is not grounded (§9.2).
+const STATES_FREE: [u32; 2] = [1, 4];
 
-/// Largest deviation of a rotation entry from an orthonormal matrix.
+/// Largest [`Transform::rigid_deviation`] of a stored rotation.
 const EPS_ORTHO: f64 = 1e-6;
-/// Largest deviation of a rotation's determinant from +1.
-const EPS_DET: f64 = 1e-6;
 /// Largest deviation of the stored trailing word from `1`.
 const EPS_UNIT: f64 = 1e-9;
 
-fn occurrence_id(object: u32) -> OccurrenceId {
+pub(crate) fn occurrence_id(object: u32) -> OccurrenceId {
     OccurrenceId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "occurrence"),
         object,
@@ -106,41 +106,28 @@ pub(crate) fn site_definition(site: u32) -> ProductDefinitionId {
     )
 }
 
-/// The identifiers the references collection lists, and whether the list is
-/// longer than the object's bytes.
-struct Listing {
-    declared: usize,
-    ids: Vec<u32>,
-}
-
 /// The listing of the first references collection of `cluster`, or `None`
 /// where the cluster holds none.
-fn listing(cluster: &Cluster<'_>, types: &TypeTable) -> Option<Listing> {
-    let object = cluster
+fn listing<'a>(cluster: &Cluster<'a>, types: &TypeTable) -> Option<collection::Listing<'a>> {
+    cluster
         .objects()
-        .find(|object| types.class_name(object.form, object.flags) == Some(COLLECTION_CLASS))?;
-    let bytes = object.bytes;
-    let declared = View::u32_le_at(bytes, references_collection::COUNT)
-        .and_then(|count| usize::try_from(count).ok())
-        .unwrap_or(0);
-    let first = references_collection::COUNT
-        .checked_add(4)
-        .and_then(|at| at.checked_add(declared.div_ceil(8)));
-    let mut ids = Vec::new();
-    if let Some(first) = first {
-        let room = bytes.len().checked_sub(first).map_or(0, |rest| rest / 4);
-        for index in 0..declared.min(room) {
-            let Some(id) = index
-                .checked_mul(4)
-                .and_then(|offset| first.checked_add(offset))
-                .and_then(|at| View::u32_le_at(bytes, at))
-            else {
-                break;
-            };
-            ids.push(id);
-        }
+        .find(|object| types.class_name(object.form, object.flags) == Some(COLLECTION_CLASS))
+        .map(|object| collection::listing(object.bytes))
+}
+
+/// The occurrence name that the entry text `text` of `object` states. A text
+/// that is not ASCII has no known code page and adds a loss.
+fn occurrence_name(object: u32, text: &[u8], losses: &mut Vec<LossNote>) -> Option<String> {
+    if !text.is_ascii() {
+        losses.push(
+            SolidEdgeLossCode::AssemblyOccurrenceNameUnread.note(format!(
+                "the name of occurrence object {object:#x} is not ASCII and its code page is not \
+             known; the occurrence states no name"
+            )),
+        );
+        return None;
     }
-    Some(Listing { declared, ids })
+    NonBlankString::new(String::from_utf8_lossy(text)).map(|name| name.as_str().to_owned())
 }
 
 /// One occurrence as stored.
@@ -153,61 +140,44 @@ struct Stored {
     transform: Result<Transform, String>,
 }
 
-fn reals<const N: usize>(bytes: &[u8], at: usize) -> Option<[f64; N]> {
-    let mut values = [0.0; N];
-    for (index, value) in values.iter_mut().enumerate() {
-        let offset = index.checked_mul(8)?.checked_add(at)?;
-        *value = View::f64_le_at(bytes, offset).filter(|real| real.is_finite())?;
-    }
-    Some(values)
-}
-
-/// Whether `r` is orthonormal with determinant +1.
-fn proper_rotation(r: &[[f64; 3]; 3]) -> bool {
-    for (i, row_i) in r.iter().enumerate() {
-        for (j, row_j) in r.iter().enumerate() {
-            let dot: f64 = row_i.iter().zip(row_j).map(|(a, b)| a * b).sum();
-            let want = if i == j { 1.0 } else { 0.0 };
-            if (dot - want).abs() > EPS_ORTHO {
-                return false;
-            }
-        }
-    }
-    let cross = [
-        r[1][1] * r[2][2] - r[1][2] * r[2][1],
-        r[1][2] * r[2][0] - r[1][0] * r[2][2],
-        r[1][0] * r[2][1] - r[1][1] * r[2][0],
-    ];
-    let det: f64 = r[0].iter().zip(&cross).map(|(a, b)| a * b).sum();
-    (det - 1.0).abs() <= EPS_DET
-}
-
-fn placement(
+/// The matrix whose rotation, translation in metres and unit value are at the
+/// given offsets of `bytes`. Its linear part is as stored.
+fn stored_matrix(
     bytes: &[u8],
     rotation: usize,
     translation: usize,
     unit: usize,
 ) -> Result<Transform, String> {
-    let (Some(flat), Some(t), Some([unit])) = (
-        reals::<9>(bytes, rotation),
-        reals::<3>(bytes, translation),
-        reals::<1>(bytes, unit),
+    let (Some(r), Some(t), Some([unit])) = (
+        View::finite_f64s_le_at::<9>(bytes, rotation),
+        View::finite_f64s_le_at::<3>(bytes, translation),
+        View::finite_f64s_le_at::<1>(bytes, unit),
     ) else {
         return Err("the rotation or translation holds a value that is not finite".into());
     };
     if (unit - 1.0).abs() > EPS_UNIT {
         return Err("the word after the translation is not 1".into());
     }
-    let r = [
-        [flat[0], flat[1], flat[2]],
-        [flat[3], flat[4], flat[5]],
-        [flat[6], flat[7], flat[8]],
-    ];
-    if !proper_rotation(&r) {
-        return Err("the rotation is not orthonormal with determinant +1".into());
-    }
-    let rows = std::array::from_fn(|j| [r[0][j], r[1][j], r[2][j], t[j] * MM_PER_M]);
+    // CADIR rows are the columns of the stored rotation (§9.2).
+    let rows = std::array::from_fn(|j| [r[j], r[3 + j], r[6 + j], t[j] * MM_PER_M]);
     Transform::affine(rows).ok_or_else(|| "the placement is not finite".into())
+}
+
+/// The rigid placement that a stored matrix states.
+fn rigid(stored: Transform) -> Option<Transform> {
+    stored.nearest_rigid(EPS_ORTHO).map(Transform::from)
+}
+
+/// The placement whose rotation, translation in metres and unit value are at
+/// the given offsets of `bytes`.
+pub(crate) fn placement(
+    bytes: &[u8],
+    rotation: usize,
+    translation: usize,
+    unit: usize,
+) -> Result<Transform, String> {
+    rigid(stored_matrix(bytes, rotation, translation, unit)?)
+        .ok_or_else(|| "the rotation is not orthonormal with determinant +1".into())
 }
 
 fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Stored, String> {
@@ -270,7 +240,7 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
     };
     let grounded = match View::u32_le_at(bytes, assembly_reference::STATE) {
         Some(STATE_GROUNDED) => Some(true),
-        Some(STATE_FREE) => Some(false),
+        Some(state) if STATES_FREE.contains(&state) => Some(false),
         _ => None,
     };
     Ok(Stored {
@@ -498,31 +468,29 @@ fn structure_flags(
 }
 
 /// The object identifiers of the hidden occurrences, or `None` where the
-/// visibility table is absent or shorter than its count states.
+/// visibility stream is absent or does not read.
 fn hidden_occurrences<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &DocStreams<'_, 'a>,
-) -> Option<BTreeSet<u32>> {
-    let entry = snapshot.stream(VISIBILITY_STREAM)?;
-    let view = snapshot.open(ctx, entry).ok()?;
-    let bytes = view.window();
-    let count = usize::try_from(View::u32_le_at(bytes, visibility_header::COUNT)?).ok()?;
-    let first = visibility_header::LEN;
-    let end = count
-        .checked_mul(visibility_record::LEN)
-        .and_then(|len| first.checked_add(len))?;
-    if bytes.len() < end {
-        return None;
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<BTreeSet<u32>>, CodecError> {
+    let Some(view) = snapshot
+        .stream(VISIBILITY_STREAM)
+        .and_then(|entry| snapshot.open(ctx, entry).ok())
+    else {
+        return Ok(None);
+    };
+    let Some(visibility) = visibility::read(ctx, view.window())? else {
+        return Ok(None);
+    };
+    if let Some(form) = visibility.assumed_form {
+        losses.push(
+            SolidEdgeLossCode::AssemblyVisibilityFormAssumed.note(format!(
+            "the visibility stream has form {form}; its hidden flag is read as the flag of form 2"
+        )),
+        );
     }
-    let mut hidden = BTreeSet::new();
-    for index in 0..count {
-        let at = index
-            .checked_mul(visibility_record::LEN)?
-            .checked_add(first)?
-            .checked_add(visibility_record::OCCURRENCE)?;
-        hidden.insert(View::u32_le_at(bytes, at)?);
-    }
-    Some(hidden)
+    Ok(Some(visibility.hidden))
 }
 
 pub(crate) fn site_stream(site: u32) -> String {
@@ -608,16 +576,28 @@ pub(crate) fn project<'a>(
         snapshot.charge_mismatch(&[], losses);
         return Ok(());
     };
-    let use_collection = listing.ids.len() == listing.declared
-        && listing.ids.iter().all(|id| {
-            cluster.object(*id).is_some_and(|object| {
+    if let Some(form) = listing.assumed_form {
+        losses.push(
+            SolidEdgeLossCode::AssemblyCollectionFormAssumed.note(format!(
+                "the references collection has form {form}; its entries are read as the entries \
+                 of form 3"
+            )),
+        );
+    }
+    let use_collection = listing.entries.len() == listing.declared
+        && listing.entries.iter().all(|entry| {
+            cluster.object(entry.object).is_some_and(|object| {
                 types
                     .class_name(object.form, object.flags)
                     .is_some_and(|name| REFERENCE_CLASSES.contains(&name))
             })
         });
-    let ids = if use_collection {
-        listing.ids
+    let mut names = BTreeMap::new();
+    for entry in &listing.entries {
+        names.entry(entry.object).or_insert(entry.text);
+    }
+    let ids: Vec<u32> = if use_collection {
+        listing.entries.iter().map(|entry| entry.object).collect()
     } else {
         losses.push(SolidEdgeLossCode::AssemblyOccurrenceOrderAssumed.note(
             "the collection identifiers do not all resolve to reference objects; all reference \
@@ -730,7 +710,11 @@ pub(crate) fn project<'a>(
                 grounded: stored.grounded,
             },
         );
-        occurrences.push((id, Occurrence::new(occurrence_id(id), prototype, transform)));
+        let mut occurrence = Occurrence::new(occurrence_id(id), prototype, transform);
+        occurrence.name = names
+            .get(&id)
+            .and_then(|text| occurrence_name(id, text, losses));
+        occurrences.push((id, occurrence));
     }
     if occurrences.is_empty() {
         return Ok(());
@@ -742,11 +726,11 @@ pub(crate) fn project<'a>(
         Some(view) => structure_flags(ctx, view.window())?,
         None => None,
     };
-    let hidden = snapshot
-        .stream(STRUCTURE_STREAM)
-        .is_none()
-        .then(|| hidden_occurrences(ctx, snapshot))
-        .flatten();
+    let hidden = if snapshot.stream(STRUCTURE_STREAM).is_none() {
+        hidden_occurrences(ctx, snapshot, losses)?
+    } else {
+        None
+    };
     match (&structure, hidden) {
         (Some(flags), _) => {
             for (id, occurrence) in &mut occurrences {

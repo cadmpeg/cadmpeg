@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Curve-from-equation feature transfer and assignment parameter ordering.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::graph::cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId as IrFeatureId, ParameterId};
 use cadmpeg_ir::document::CadIr;
@@ -158,30 +160,6 @@ fn curve_expression_helix_operation(
     }))
 }
 
-fn expression_dependency_reaches(
-    ctx: &DecodeContext<'_>,
-    dependencies: &[Vec<usize>],
-    start: usize,
-    target: usize,
-) -> Result<bool, CodecError> {
-    let mut pending = ctx.alloc_filled(1, start, "creo curve-expression pending dependency")?;
-    let mut visited = ctx.alloc_filled(
-        dependencies.len(),
-        false,
-        "creo curve-expression visited dependencies",
-    )?;
-    while let Some(index) = pending.pop() {
-        if index == target {
-            return Ok(true);
-        }
-        if !visited[index] {
-            visited[index] = true;
-            pending.extend(dependencies[index].iter().copied());
-        }
-    }
-    Ok(false)
-}
-
 fn curve_expression_parameter_order(
     ctx: &DecodeContext<'_>,
     record: &crate::curve::CurveExpressionRecord,
@@ -193,23 +171,49 @@ fn curve_expression_parameter_order(
         "creo curve-expression dependency rows",
     )?;
     for (row, assignment) in dependencies.iter_mut().zip(&record.assignments) {
+        let mut seen = HashSet::new();
         for name in &assignment.dependencies {
             let mut key = name.clone();
             key.make_ascii_lowercase();
             let Some(&index) = unique_assignment_indices.get(&key) else {
                 continue;
             };
-            if row.contains(&index) {
-                continue;
+            if seen.insert(index) {
+                row.push(index);
             }
-            row.push(index);
+        }
+    }
+    let mut cycle_of = ctx.alloc_filled(
+        dependencies.len(),
+        None,
+        "creo curve-expression dependency components",
+    )?;
+    let found = cycles(dependencies.len(), |assignment| {
+        dependencies[assignment].iter().copied()
+    });
+    for (cycle, set) in found.sets.iter().enumerate() {
+        for &member in set {
+            cycle_of[member] = Some(cycle);
         }
     }
     let mut cyclic_edges = HashSet::new();
+    let mut consumers = ctx.alloc_filled(
+        dependencies.len(),
+        Vec::new(),
+        "creo curve-expression consumer rows",
+    )?;
+    let mut unassigned = ctx.alloc_filled(
+        dependencies.len(),
+        0usize,
+        "creo curve-expression unassigned dependencies",
+    )?;
     for (consumer, dependency_indices) in dependencies.iter().enumerate() {
         for &dependency in dependency_indices {
-            if expression_dependency_reaches(ctx, &dependencies, dependency, consumer)? {
+            if cycle_of[consumer].is_some() && cycle_of[consumer] == cycle_of[dependency] {
                 cyclic_edges.insert((consumer, dependency));
+            } else {
+                consumers[dependency].push(consumer);
+                unassigned[consumer] += 1;
             }
         }
     }
@@ -218,25 +222,26 @@ fn curve_expression_parameter_order(
         0u32,
         "creo curve-expression parameter ordinals",
     )?;
-    let mut assigned = ctx.alloc_filled(
-        dependencies.len(),
-        false,
-        "creo curve-expression assigned ordinals",
-    )?;
+    let mut ready = BinaryHeap::new();
+    ready.extend(
+        (0..dependencies.len())
+            .filter(|&index| unassigned[index] == 0)
+            .map(Reverse),
+    );
     for ordinal in 0..dependencies.len() {
-        let Some(index) = (0..dependencies.len()).find(|&candidate| {
-            !assigned[candidate]
-                && dependencies[candidate].iter().all(|dependency| {
-                    cyclic_edges.contains(&(candidate, *dependency)) || assigned[*dependency]
-                })
-        }) else {
+        let Some(Reverse(index)) = ready.pop() else {
             return Ok(None);
         };
         let Ok(ordinal) = u32::try_from(ordinal) else {
             return Ok(None);
         };
         ordinals[index] = ordinal;
-        assigned[index] = true;
+        for &consumer in &consumers[index] {
+            unassigned[consumer] -= 1;
+            if unassigned[consumer] == 0 {
+                ready.push(Reverse(consumer));
+            }
+        }
     }
     Ok(Some(CurveExpressionParameterOrder {
         ordinals,

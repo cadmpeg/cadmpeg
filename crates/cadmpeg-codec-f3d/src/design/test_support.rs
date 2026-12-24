@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared helpers for design-owner unit tests.
 
+use crate::design::sketches::Sketch;
+use crate::test_support::{counted_reference_record, put_reference};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::test_support::lp_utf16;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -13,6 +17,24 @@ pub(crate) fn with_test_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> 
     f(&ctx)
 }
 
+/// An empty sketch `id` on the XY plane at the origin.
+pub(crate) fn empty_sketch(id: SketchId) -> Sketch {
+    Sketch {
+        id,
+        name: None,
+        visible: None,
+        frame: crate::design::sketches::SketchFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        origin: None,
+        profiles: Vec::new(),
+        native_ref: None,
+    }
+}
+
 /// The frame of the plane z = 0 whose `u` axis is x.
 pub(crate) fn sketch_frame() -> crate::design::sketches::SketchFrame {
     use cadmpeg_ir::math::{Point3, Vector3};
@@ -22,6 +44,46 @@ pub(crate) fn sketch_frame() -> crate::design::sketches::SketchFrame {
         Vector3::new(1.0, 0.0, 0.0),
     )
     .unwrap()
+}
+
+/// A sketch on the plane z = 0 whose profiles are `loops`, each use forward.
+pub(crate) fn sketch_of_loops(
+    id: cadmpeg_ir::design::ids::SketchId,
+    loops: Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
+) -> crate::design::sketches::Sketch {
+    use crate::design::sketches::{Sketch, SketchEntityUse};
+    let profiles = loops
+        .into_iter()
+        .map(|ids| {
+            ids.into_iter()
+                .map(|entity| SketchEntityUse {
+                    entity,
+                    reversed: false,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    Sketch {
+        id,
+        name: None,
+        visible: None,
+        frame: sketch_frame(),
+        origin: None,
+        profiles,
+        native_ref: None,
+    }
+}
+
+/// [`sketch_of_loops`] over the entities of `loops`.
+pub(crate) fn sketch_with_loops(
+    id: cadmpeg_ir::design::ids::SketchId,
+    loops: &[&[crate::design::sketches::SketchEntity]],
+) -> crate::design::sketches::Sketch {
+    let loops = loops
+        .iter()
+        .map(|entities| entities.iter().map(|entity| entity.id().clone()).collect())
+        .collect();
+    sketch_of_loops(id, loops)
 }
 
 /// The planar sketches of `inputs` with their profiles closed.
@@ -37,7 +99,7 @@ pub(crate) fn project_sketch_design(
     cadmpeg_core::CodecError,
 > {
     use crate::design::sketch_project::{close_profiles, project_planar_sketches};
-    let (mut sketches, entities) = project_planar_sketches(inputs)?;
+    let (mut sketches, entities) = project_planar_sketches(inputs, linear_tolerance)?;
     close_profiles(ctx, &mut sketches, &entities, linear_tolerance)?;
     Ok((sketches, entities))
 }
@@ -47,6 +109,36 @@ pub(crate) fn indexed_record_offsets_for_test(
     bytes: &[u8],
 ) -> crate::metastream::IndexedRecordOffsets {
     crate::metastream::IndexedRecordOffsets::build(bytes)
+}
+
+/// The parameter scope `record_index` of class `class_tag` at `byte_offset`.
+#[track_caller]
+pub(crate) fn parse_scope_record(
+    bytes: &[u8],
+    record_index: u32,
+    class_tag: &str,
+    byte_offset: usize,
+) -> Option<crate::records::feature::scope::DesignParameterScope> {
+    crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
+        bytes,
+        &indexed_record_offsets_for_test(bytes),
+        record_index,
+        &class_tag.to_owned().try_into().unwrap(),
+        u64_from_index(byte_offset),
+    )
+    .unwrap()
+}
+
+/// A `Fusion` segment type row of the design metadata stream.
+pub(crate) fn fusion_segment_type(
+    guid: &str,
+    version: u32,
+) -> crate::records::entity_header::SegmentType {
+    crate::records::entity_header::SegmentType::try_new(
+        "f3d:Design/MetaStream.dat:design-type#0".into(),
+        design_type(guid, None, version, "Fusion", vec![]),
+    )
+    .unwrap()
 }
 
 pub(crate) fn legacy_symmetric_extrude_scope(
@@ -84,6 +176,7 @@ pub(crate) fn legacy_symmetric_extrude_scope(
             at(layout::SECOND_SIDE_EXTENT),
         ],
         extent: Some(DesignExtrudeExtent::SymmetricDistance),
+        distance_tail: None,
         direction_face_extend_offsets: [at(prefix::DIRECTION), at(prefix::FACE_EXTEND)],
         direction_reversed: false,
         direction_reversed_offset: at(prefix::DIRECTION_REVERSED),
@@ -142,27 +235,16 @@ pub(crate) fn parameter_record(
 }
 
 pub(crate) fn parameter_owner_frame() -> Vec<u8> {
-    let mut frame = vec![0; 104];
-    frame[0..4].copy_from_slice(&3u32.to_le_bytes());
-    frame[4..7].copy_from_slice(b"292");
-    frame[7..11].copy_from_slice(&44u32.to_le_bytes());
-    frame[19] = 1;
-    frame[20..24].copy_from_slice(&1u32.to_le_bytes());
-    frame[24] = 1;
-    frame[25..29].copy_from_slice(&12u32.to_le_bytes());
+    let mut frame = counted_reference_record(104, *b"292", 44, 1, 12);
     frame[35..39].copy_from_slice(&2u32.to_le_bytes());
     frame[40..48].copy_from_slice(&6.0f64.to_le_bytes());
-    frame[48] = 1;
-    frame[49..53].copy_from_slice(&45u32.to_le_bytes());
+    put_reference(&mut frame, 48, 45);
     frame[59..63].copy_from_slice(&9u32.to_le_bytes());
-    frame[67] = 1;
-    frame[68..72].copy_from_slice(&12u32.to_le_bytes());
+    put_reference(&mut frame, 67, 12);
     frame[78] = 1;
     frame[79] = 1;
-    frame[81] = 1;
-    frame[82..86].copy_from_slice(&46u32.to_le_bytes());
-    frame[93] = 1;
-    frame[94..98].copy_from_slice(&12u32.to_le_bytes());
+    put_reference(&mut frame, 81, 46);
+    put_reference(&mut frame, 93, 12);
     frame
 }
 
@@ -175,7 +257,7 @@ pub(super) fn identity_matrix() -> [[f64; 4]; 4] {
     ]
 }
 
-pub(super) fn design_type(
+pub(crate) fn design_type(
     type_guid: &str,
     base_type_guid: Option<&str>,
     version: u32,
@@ -208,6 +290,44 @@ pub(super) fn primary_record(
         entity_id,
         bulk_offset: u64_from_index(bulk_offset),
     }
+}
+
+/// Appends a class `282` point record that spans 208 bytes and reads `inputs`,
+/// then the second header that closes it. Returns the offsets of the point
+/// record, its position, and its input count.
+pub(super) fn append_point_data(
+    bytes: &mut Vec<u8>,
+    record_index: u32,
+    position: [f64; 3],
+    reference_type: u32,
+    inputs: [u32; 2],
+) -> [usize; 3] {
+    let point_at = bytes.len();
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(b"282");
+    bytes.extend_from_slice(&record_index.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 27]);
+    let position_at = bytes.len();
+    for value in position {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&reference_type.to_le_bytes());
+    for _ in 0..3 {
+        bytes.extend_from_slice(&(-1.0f64).to_le_bytes());
+    }
+    let count_at = bytes.len();
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    for target in inputs {
+        bytes.push(1);
+        bytes.extend_from_slice(&u64::from(target).to_le_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+    }
+    bytes.resize(point_at + 208, 0);
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(b"259");
+    bytes.extend_from_slice(&record_index.to_le_bytes());
+    [point_at, position_at, count_at]
 }
 
 pub(super) fn push_reference(out: &mut Vec<u8>, reference: u32) {
@@ -387,10 +507,7 @@ pub(crate) fn name_scope_references(
     scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(members);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .expect("the scope fixture admits its extended reference table");
 }
@@ -470,4 +587,214 @@ pub(crate) fn annotation_frame(
     }
 }
 
+/// A `BaseFeature` scope of `frame_length` bytes whose one-entry reference
+/// table names `metadata_record`. `classes` are the class tag and the paired
+/// class tag.
+pub(crate) fn base_feature_scope(
+    id: &str,
+    record_index: u32,
+    classes: (&str, &str),
+    kind_offset: usize,
+    frame_length: usize,
+    metadata_record: u32,
+) -> crate::records::feature::scope::DesignParameterScope {
+    use crate::records::references::DesignClassTag;
+
+    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+        id,
+        crate::records::feature::scope::DesignFeatureKind::BaseFeature,
+        record_index,
+    );
+    scope.class_tag = DesignClassTag::try_from(classes.0.to_owned()).unwrap();
+    scope.paired_class_tag = DesignClassTag::try_from(classes.1.to_owned()).unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = u64_from_index(frame_length);
+            draft.kind_offset = u64_from_index(kind_offset);
+            draft.paired_byte_offset = u64_from_index(frame_length);
+            draft.reference_members =
+                crate::records::identity::ReferenceRun::unlocated(vec![metadata_record]);
+            draft.reference_count_offset =
+                draft.kind_offset - 12 - 11 * u64_from_index(draft.reference_members.len());
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope
+}
+
+/// A result-body frame of `body_count` bodies with entities `101..`, passive
+/// references `201..`, metadata record 301 and results `401..`, and its scope.
+pub(crate) fn base_feature_result_body_frame(
+    body_count: usize,
+    id: &str,
+    record_index: u32,
+    classes: (&str, &str),
+) -> (
+    Vec<u8>,
+    crate::records::feature::scope::DesignParameterScope,
+) {
+    let count = u32::try_from(body_count).expect("fixture value fits u32");
+    let frame_length = 262 + 52 * body_count;
+    let mut bytes = vec![0u8; frame_length];
+    bytes[19] = 1;
+    bytes[20..24].copy_from_slice(&(2 * count).to_le_bytes());
+    let mut cursor = 24;
+    for base in [101u64, 201] {
+        for ordinal in 0..u64::from(count) {
+            bytes[cursor] = 1;
+            bytes[cursor + 1..cursor + 9].copy_from_slice(&(base + ordinal).to_le_bytes());
+            cursor += 15;
+        }
+    }
+    bytes[cursor] = 1;
+    bytes[cursor + 7..cursor + 11].copy_from_slice(&count.to_le_bytes());
+    cursor += 11;
+    for ordinal in 0..count {
+        crate::test_support::write_marked_reference(&mut bytes, cursor, 201 + ordinal);
+        cursor += 11;
+    }
+    cursor += 1;
+    bytes[cursor] = 1;
+    bytes[cursor + 1..cursor + 9].copy_from_slice(&301u64.to_le_bytes());
+    cursor += 11;
+    bytes[cursor..cursor + 4].copy_from_slice(&count.to_le_bytes());
+    cursor += 4;
+    for ordinal in 0..count {
+        crate::test_support::write_marked_reference(&mut bytes, cursor, 401 + ordinal);
+        cursor += 11;
+    }
+    assert!(cursor <= frame_length);
+    let scope = base_feature_scope(
+        id,
+        record_index,
+        classes,
+        frame_length - 102,
+        frame_length,
+        301,
+    );
+    (bytes, scope)
+}
+
+/// The history-state lanes of a named scope tail: three marked lanes that share
+/// one ordinal. The first lane stores the preceding state and repeats the epoch.
+pub(crate) fn push_named_tail_lanes(
+    bytes: &mut Vec<u8>,
+    [first, second, third]: [u8; 3],
+    ordinal: u64,
+    previous: u32,
+    epoch: u32,
+) {
+    bytes.extend_from_slice(&[1, first]);
+    bytes.extend_from_slice(&ordinal.to_le_bytes());
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&previous.to_le_bytes());
+    bytes.extend_from_slice(&epoch.to_le_bytes());
+    bytes.extend_from_slice(&0.25f64.to_le_bytes());
+    bytes.extend_from_slice(&epoch.to_le_bytes());
+    bytes.extend_from_slice(&[1, second]);
+    bytes.extend_from_slice(&ordinal.to_le_bytes());
+    bytes.extend_from_slice(&[0, 1, 0, 0, 1, third]);
+    bytes.extend_from_slice(&ordinal.to_le_bytes());
+    bytes.extend_from_slice(&[0; 3]);
+}
+
+/// The dimension annotation frame of the operands 40 and 41 after a null operand,
+/// with every reference spelled as a 51-byte typed local reference, and paired
+/// flag byte `0`.
+pub(crate) fn typed_annotation_of(
+    stream: &str,
+    annotation_bytes: Vec<u8>,
+) -> crate::records::dimensions::DesignDimensionAnnotationFrame {
+    let owner_reference_at = 194 + u64_from_index(annotation_bytes.len()) + 1;
+    let operand =
+        |index: u32, at: u64| crate::records::dimensions::DesignDimensionAnnotationOperand {
+            geometry_record_index: std::num::NonZeroU32::new(index),
+            geometry_reference_offset: at + 1,
+            role: 1,
+            role_offset: at + 51,
+        };
+    crate::records::dimensions::DesignDimensionAnnotationFrame::try_new_typed(
+        crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+            id: format!("{stream}:design-dimension-annotation-frame#50"),
+            companion_record_index: None,
+            governing_companion_record_index: 22,
+            byte_offset: 0,
+            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
+                .unwrap(),
+            record_index: 50,
+            frame_length: 600,
+            operands: vec![operand(0, 24), operand(40, 79), operand(41, 134)],
+            entity_genesis: None,
+            metadata_absent: false,
+            annotation_bytes,
+            annotation_byte_offset: 194,
+            governing_owner_record_index: 21,
+            governing_owner_reference_offset: owner_reference_at,
+            return_members: [40, 41]
+                .into_iter()
+                .zip([owner_reference_at + 55, owner_reference_at + 106])
+                .map(|(value, offset)| crate::records::identity::Located {
+                    value: std::num::NonZeroU32::new(value).unwrap(),
+                    offset,
+                })
+                .collect(),
+            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+                "257".to_owned(),
+            )
+            .unwrap(),
+            paired_byte_offset: 600,
+            owner_reference: 100,
+            owner_reference_offset: 620,
+        },
+        0,
+    )
+    .unwrap()
+}
+
 pub(crate) mod typed_dimension_frame;
+
+/// An unnamed component naming space at `record` for the context `uuid`.
+pub(crate) fn component_naming_space(
+    record: u64,
+    uuid: &str,
+) -> crate::records::recipes::DesignComponentNamingSpace {
+    crate::records::recipes::DesignComponentNamingSpace {
+        id: format!("f3d:Design/BulkStream.dat:component-naming-space#{record}"),
+        byte_offset: 0,
+        component_record_index: record,
+        context_uuid: uuid.to_owned().try_into().unwrap(),
+        context_uuid_offset: 0,
+        name: None,
+        name_offset: None,
+        body_context: None,
+    }
+}
+
+/// The head of a typed selection record: the indexed header, the record it
+/// targets, the optional type identifier, the presence word and the two context
+/// identifiers. The child records follow it.
+pub(crate) fn selection_envelope_head(
+    class_tag: [u8; 3],
+    record_index: u32,
+    target: u32,
+    type_id: Option<&str>,
+    presence: u32,
+    context: &str,
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    crate::test_support::indexed_header(&mut bytes, class_tag, record_index);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.push(1);
+    bytes.extend_from_slice(&u64::from(target).to_le_bytes());
+    if let Some(type_id) = type_id {
+        crate::test_support::lp_ascii(&mut bytes, type_id);
+    }
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&presence.to_le_bytes());
+    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
+    lp_utf16(&mut bytes, context);
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes
+}

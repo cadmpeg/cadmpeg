@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_archive::archive_entries;
+use crate::test_support::test_archive::{archive_entries, decode_entries};
 use crate::FcstdCodec;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::report::Severity;
@@ -323,4 +323,54 @@ Co 1001000 +3 0 +2 0 *
         loss.code.local_code(),
         "topology.record-repeated" | "id.repeated"
     )));
+}
+
+/// The first curve of the seam pair has no direction. The second still binds
+/// to the use that reads it.
+#[test]
+fn an_unreadable_seam_pcurve_leaves_its_pair_bound() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 2
+1 0 0 0 0
+1 6.283185307179586 0 0 1
+Curves 1
+1 1 0 0 0 0 1
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+2 0 0 0 0 0 1 1 0 0 0 1 0 1
+Triangulations 0
+TShapes 8
+Ve 0.001 1 0 0 0 0 1001000 *
+Ve 0.001 1 0 1 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 3 1 2 C0 1 0 0 1 0 1001000 +8 0 -7 0 *
+Wi 1001000 +6 0 -6 0 *
+Fa 0 0.001 1 0 1001000 +5 0 *
+Sh 1001000 +4 0 *
+So 1001000 +3 0 *
+Co 1001000 +2 0 *
++1 0 *";
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
+        .expect("cylindrical seam");
+    let geometry = &result.ir().geometry;
+    let [pcurve] = geometry.pcurves.as_slice() else {
+        panic!("one readable seam curve: {:?}", geometry.pcurves);
+    };
+    let bound: Vec<_> = geometry
+        .coedges
+        .iter()
+        .flat_map(|coedge| &coedge.pcurves)
+        .map(|bound| &bound.pcurve)
+        .collect();
+    assert_eq!(bound, [&pcurve.id]);
+    let code = crate::loss::FreecadLossCode::PcurveNotTransferred
+        .note("")
+        .code;
+    let losses = result.report().losses.iter();
+    assert_eq!(losses.filter(|loss| loss.code == code).count(), 1);
 }

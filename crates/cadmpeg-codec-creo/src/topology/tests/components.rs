@@ -122,3 +122,109 @@ fn open_topology_membership_keeps_ten_thousand_rows_open() {
     assert!(edges.iter().all(|edge| edge.next.is_none()));
     assert!(loops.is_empty());
 }
+
+#[test]
+fn scoped_nonvisible_successors_join_only_closing_same_face_cycles() {
+    let mut visible = row(1, 2);
+    visible.faces = [std::num::NonZeroU32::new(10), std::num::NonZeroU32::new(20)];
+    visible.next_edges = [2, 0];
+    let mut closing = row(2, 1);
+    closing.faces = [std::num::NonZeroU32::new(10), std::num::NonZeroU32::new(30)];
+    closing.next_edges = [1, 0];
+    let mut unrelated = row(3, 4);
+    unrelated.faces = [std::num::NonZeroU32::new(40), std::num::NonZeroU32::new(50)];
+    unrelated.next_edges = [4, 0];
+    let selected = super::super::scoped_nonvisible_successors(
+        &[visible.clone()],
+        &[closing.clone(), unrelated],
+        &[],
+        &[],
+    );
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].id, 2);
+    let mut components = super::super::face_components(&[visible]).expect("face components");
+    super::super::extend_component_curves(&mut components, &[closing]);
+    assert!(components[0].curve_ids().contains(&2));
+}
+
+fn parameter_record(curve_id: u32, endpoints: [[f64; 2]; 2]) -> crate::curve::CurveParameterRecord {
+    let values = [
+        endpoints[0][0],
+        endpoints[0][1],
+        0.0,
+        0.0,
+        endpoints[1][0],
+        endpoints[1][1],
+        0.0,
+        0.0,
+    ];
+    crate::curve::CurveParameterRecord {
+        curve_id,
+        type_byte: 0,
+        body: Vec::new(),
+        scalar_tokens: values
+            .map(|value| crate::curve::CurveParameterScalar {
+                value,
+                raw: Vec::new(),
+                offset: 0,
+            })
+            .into_iter()
+            .collect(),
+        references: Vec::new(),
+        opaque_spans: Vec::new(),
+        reference_geometry: [0, 0],
+        offset: 0,
+        body_offset: 0,
+        suffix_offset: 0,
+        count_framed: false,
+    }
+}
+
+#[test]
+fn scoped_nonvisible_successors_complete_open_chain_from_parameter_endpoints() {
+    let face = std::num::NonZeroU32::new(10);
+    let mut start = row(1, 0);
+    start.faces = [face, std::num::NonZeroU32::new(20)];
+    start.next_edges = [2, 0];
+    let mut next = row(2, 0);
+    next.faces = [face, std::num::NonZeroU32::new(30)];
+    next.next_edges = [3, 0];
+    let mut corner = row(3, 0);
+    corner.faces = [face, std::num::NonZeroU32::new(40)];
+    corner.next_edges = [0, 0];
+    let mut closing = row(4, 0);
+    closing.faces = [face, std::num::NonZeroU32::new(50)];
+    closing.next_edges = [0, 0];
+    let parameters = [
+        parameter_record(1, [[0.0, 0.0], [1.0, 0.0]]),
+        parameter_record(2, [[1.0, 0.0], [1.0, 1.0]]),
+        parameter_record(3, [[1.0, 1.0], [0.0, 1.0]]),
+        parameter_record(4, [[0.0, 1.0], [0.0, 0.0]]),
+    ];
+    let selected = super::super::scoped_nonvisible_successors(
+        &[start.clone()],
+        &[next, corner, closing],
+        &parameters,
+        &[],
+    );
+    assert_eq!(
+        selected.iter().map(|row| row.id).collect::<Vec<_>>(),
+        [2, 3, 4]
+    );
+    let row_override = |id: u32| {
+        selected
+            .iter()
+            .find(|row| row.id == id)
+            .expect("selected row")
+            .next_edges
+    };
+    assert_eq!(row_override(2), [3, 0]);
+    assert_eq!(row_override(3), [4, 0]);
+    assert_eq!(row_override(4), [1, 0]);
+    let mut rows = vec![start];
+    rows.extend(selected);
+    let (_, loops) = super::super::build(&rows).expect("closed derived loop");
+    assert_eq!(loops.len(), 1);
+    assert_eq!(loops[0].half_edges().len(), 4);
+    assert_eq!(loops[0].face_id().map(std::num::NonZero::get), Some(10));
+}

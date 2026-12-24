@@ -210,8 +210,7 @@ pub(super) fn pattern_body_block(
     reader: &mut Reader<'_>,
     body_count: usize,
 ) -> Res<Option<PatternBlock>> {
-    let saved = reader.snapshot();
-    let result = (|| -> Res<PatternBlock> {
+    let block = reader.attempt(|reader| {
         let first = pattern_body_ids(reader)?;
         let Some(flags) = PATTERN_HELPER_FLAGS.into_iter().find(|flags| {
             reader.eq(reader.p, flags)
@@ -233,15 +232,8 @@ pub(super) fn pattern_body_block(
             block.body_ids = Some(first);
         }
         Ok(block)
-    })();
-    match result {
-        Ok(block) => Ok(Some(block)),
-        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
-        Err(_) => {
-            reader.restore(saved);
-            Ok(None)
-        }
-    }
+    })?;
+    Ok(block.ok())
 }
 
 /// A circular pattern's counted end: the map of the pattern's body
@@ -257,8 +249,7 @@ pub(super) fn pattern_body_end(
     if width == 0 || width > PATTERN_BODY_ID_LIMIT {
         return Ok(None);
     }
-    let saved = reader.snapshot();
-    let result = (|| -> Res<PatternBodyEnd> {
+    let end = reader.attempt(|reader| {
         reader.expect_bytes(&[1, 0, 0, 0, 0, 1, 0, 0], "circular body end marker")?;
         let count = reader.u32()?;
         if count > PATTERN_BODY_ROW_LIMIT {
@@ -303,20 +294,14 @@ pub(super) fn pattern_body_end(
             return Err(bad("circular body end named-object boundary"));
         }
         Ok(PatternBodyEnd { rows, body_ids })
-    })();
-    match result {
-        Ok(value) => {
-            reader.layout_assumptions.push(
-                "circular pattern: assume the matching counted end map belongs to its body identifiers".to_owned(),
-            );
-            Ok(Some(value))
-        }
-        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
-        Err(_) => {
-            reader.restore(saved);
-            Ok(None)
-        }
+    })?;
+    if end.is_ok() {
+        reader.layout_assumptions.push(
+            "circular pattern: assume the matching counted end map belongs to its body identifiers"
+                .to_owned(),
+        );
     }
+    Ok(end.ok())
 }
 
 /// The most body identifiers a pattern's roster states.
@@ -391,6 +376,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
                 body_sources: None,
                 axis_line: false,
                 axis_reference: None,
+                axis_entity: None,
                 body_carrier: None,
                 other_sources: false,
                 mirror_plane: None,
@@ -593,6 +579,7 @@ fn pattern_fields(
         }
         let axis_at = reader.p;
         let ax = reader.ptr(None)?;
+        let axis_entity = reader.entity_from(axis_at);
         item1(reader, &ax)?;
         let mut z = 0;
         while z < PATTERN_END_GAP && reader.zeros(reader.p + z, 1) {
@@ -607,7 +594,7 @@ fn pattern_fields(
                 }
             }
             if !ax.is_null() {
-                reader.note_pattern_axis_reference(axis_at);
+                reader.note_pattern_axis_reference(axis_at, axis_entity.clone());
             }
             reader.skip(z);
             if !isclass(reader, reader.p, DISPLAY)? {
@@ -630,7 +617,7 @@ fn pattern_fields(
             }
             reader.note_pattern_axis(&tail, flag, ax.class() == Some("moLineRef_w"));
             if !ax.is_null() {
-                reader.note_pattern_axis_reference(axis_at);
+                reader.note_pattern_axis_reference(axis_at, axis_entity.clone());
             }
             display_objects(reader)?;
             while reader.byte(reader.p)? <= 1 && isclass(reader, reader.p + 1, DISPLAY)? {

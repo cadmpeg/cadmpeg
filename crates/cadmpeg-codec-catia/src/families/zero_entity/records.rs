@@ -393,7 +393,7 @@ pub(crate) struct ZeroEntityRecordIdentity {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct ZeroEntityRecord {
+pub(crate) struct ZeroEntityRecord {
     pos: usize,
     end: usize,
     tag: [u8; 2],
@@ -482,16 +482,23 @@ fn zero_entity_face_roster_logical_end(data: &[u8], record: usize) -> Option<usi
         .then_some(end)
 }
 
-fn zero_entity_records_in_range(data: &[u8], range: Range<usize>) -> Vec<ZeroEntityRecord> {
+/// Frame every complete record whose extent stays inside `range`.
+pub(crate) fn zero_entity_records_in_range(
+    data: &[u8],
+    range: Range<usize>,
+) -> Vec<ZeroEntityRecord> {
     if data.get(range.clone()).is_none() {
         return Vec::new();
     }
     let mut records = Vec::new();
     let mut position = range.start;
-    while position + a9_03::LEN <= range.end {
-        if data[position + a9_03::FAMILY..position + a9_03::TAG_HI] != [0xa9, 0x03] {
-            position += 1;
-            continue;
+    while let Some(skipped) = data
+        .get(position + a9_03::FAMILY..range.end)
+        .and_then(|rest| memchr::memmem::find(rest, &[0xa9, 0x03]))
+    {
+        position += skipped;
+        if position + a9_03::LEN > range.end {
+            break;
         }
         let tag = [
             data[position + a9_03::TAG_HI],
@@ -662,18 +669,16 @@ fn zero_entity_nurbs_knot_lane(
 
 /// Inventory every complete framed record in the one-based global namespace.
 pub(crate) fn zero_entity_record_inventory(data: &[u8]) -> Vec<ZeroEntityRecordIdentity> {
-    zero_entity_record_inventory_in_range(data, 0..data.len())
+    zero_entity_record_inventory_from_records(&zero_entity_records_in_range(data, 0..data.len()))
 }
 
-/// Inventory complete framed records whose extents stay inside `range`.
-pub(crate) fn zero_entity_record_inventory_in_range(
-    data: &[u8],
-    range: Range<usize>,
+/// Identify each framed record in `records`.
+pub(crate) fn zero_entity_record_inventory_from_records(
+    records: &[ZeroEntityRecord],
 ) -> Vec<ZeroEntityRecordIdentity> {
-    let records = zero_entity_records_in_range(data, range);
     let mut output = Vec::new();
 
-    for record in records {
+    for &record in records {
         output.push(ZeroEntityRecordIdentity {
             pos: record.pos,
             end: record.end,
@@ -688,33 +693,32 @@ pub(crate) fn zero_entity_record_inventory_in_range(
 #[cfg(test)]
 #[must_use]
 fn zero_entity_ownership_root(data: &[u8]) -> Option<ZeroEntityOwnershipRoot> {
-    zero_entity_ownership_root_in_range(data, 0..data.len())
+    zero_entity_ownership_root_from_records(data, &zero_entity_records(data))
 }
 
 /// Decode every complete ownership hierarchy in the zero-entity stream.
 #[cfg(test)]
 #[must_use]
 fn zero_entity_ownership_roots(data: &[u8]) -> Vec<ZeroEntityOwnershipRoot> {
-    zero_entity_ownership_roots_in_range(data, 0..data.len())
+    zero_entity_ownership_roots_from_records(data, &zero_entity_records(data))
 }
 
-/// Decode ownership roots whose records stay inside `range`.
-pub(super) fn zero_entity_ownership_root_in_range(
+/// Decode ownership roots from the framed `records`.
+pub(super) fn zero_entity_ownership_root_from_records(
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
 ) -> Option<ZeroEntityOwnershipRoot> {
-    let roots = zero_entity_ownership_roots_in_range(data, range);
+    let roots = zero_entity_ownership_roots_from_records(data, records);
     (roots.len() == 1)
         .then(|| roots.into_iter().next())
         .flatten()
 }
 
-/// Decode every ownership root whose records stay inside `range`.
-pub(crate) fn zero_entity_ownership_roots_in_range(
+/// Decode every ownership root from the framed `records`.
+pub(crate) fn zero_entity_ownership_roots_from_records(
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
 ) -> Vec<ZeroEntityOwnershipRoot> {
-    let records = zero_entity_records_in_range(data, range);
     let mut roots = Vec::new();
     for window in records.windows(3) {
         let candidate = (|| {
@@ -782,18 +786,21 @@ pub(crate) fn zero_entity_ownership_roots_in_range(
 /// the decoder walks framed records.
 #[cfg(test)]
 fn zero_entity_surfaces(data: &[u8]) -> Vec<ZeroEntitySurface> {
-    zero_entity_surfaces_in_range(data, 0..data.len(), &mut crate::nurbs::LaneRefusals::new())
+    zero_entity_surfaces_from_records(
+        data,
+        &zero_entity_records(data),
+        &mut crate::nurbs::LaneRefusals::new(),
+    )
 }
 
-/// Decode surface carriers whose records stay inside `range`.
-pub(super) fn zero_entity_surfaces_in_range(
+/// Decode surface carriers from the framed `records`.
+pub(super) fn zero_entity_surfaces_from_records(
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Vec<ZeroEntitySurface> {
-    let records = zero_entity_records_in_range(data, range);
     let mut surfaces = Vec::new();
-    for record in records {
+    for &record in records {
         if let Some(geometry) = zero_entity_surface_at(data, record.pos, refusal) {
             surfaces.push(ZeroEntitySurface {
                 pos: record.pos,
@@ -809,24 +816,23 @@ pub(super) fn zero_entity_surfaces_in_range(
 #[must_use]
 fn zero_entity_support_runs(data: &[u8]) -> Vec<ZeroEntitySupportRun> {
     crate::test_support::with_service_context(|ctx| {
-        zero_entity_support_runs_in_range(
+        zero_entity_support_runs_from_records(
             ctx,
             data,
-            0..data.len(),
+            &zero_entity_records(data),
             &mut crate::nurbs::LaneRefusals::new(),
         )
     })
     .expect("compute the zero entity support runs in range")
 }
 
-/// Decode support runs whose complete record population stays inside `range`.
-pub(crate) fn zero_entity_support_runs_in_range(
+/// Decode support runs from the framed `records`.
+pub(crate) fn zero_entity_support_runs_from_records(
     ctx: &DecodeContext<'_>,
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<ZeroEntitySupportRun>, CodecError> {
-    let records = zero_entity_records_in_range(data, range);
     let mut runs = Vec::new();
     let mut index = 0usize;
     while index + 1 < records.len() {
@@ -920,8 +926,8 @@ pub(crate) fn zero_entity_support_runs_in_range(
         }
         index = next.max(index + 1);
     }
-    let mut faces = zero_entity_faces_from_records(data, &records);
-    let loops = zero_entity_loops_from_records(data, &records);
+    let mut faces = zero_entity_faces_from_records(data, records);
+    let loops = zero_entity_loops_from_records(data, records);
     let mut flattened_terminals = Vec::new();
     let mut face_terminals = Vec::new();
 
@@ -1006,11 +1012,10 @@ pub(crate) fn zero_entity_support_runs_in_range(
 /// names no record.
 pub(crate) fn drop_supports_with_refused_carriers(
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
     ids: impl Fn(&ZeroEntitySupportOccurrence) -> Result<Vec<cadmpeg_ir::ids::Identity>, CodecError>,
 ) -> Result<(), CodecError> {
-    let records = zero_entity_records_in_range(data, range);
     for (index, carrier) in records.iter().enumerate() {
         if !refusal.holds(ZERO_ENTITY_NURBS_SURFACE_PART, carrier.pos) {
             continue;
@@ -1143,9 +1148,12 @@ pub(crate) fn oriented_closed_model_endpoints(
         .then_some(complete)
 }
 
-/// The record ordinal of each zero-entity face record in `range`.
-pub(crate) fn zero_entity_face_ordinals_in_range(data: &[u8], range: Range<usize>) -> Vec<u32> {
-    zero_entity_faces_from_records(data, &zero_entity_records_in_range(data, range))
+/// The record ordinal of each zero-entity face record in `records`.
+pub(crate) fn zero_entity_face_ordinals_from_records(
+    data: &[u8],
+    records: &[ZeroEntityRecord],
+) -> Vec<u32> {
+    zero_entity_faces_from_records(data, records)
         .iter()
         .map(|face| face.record_ordinal)
         .collect()
@@ -2068,17 +2076,16 @@ fn zero_entity_surface_point(
 #[cfg(test)]
 #[must_use]
 fn zero_entity_edge_strides(data: &[u8]) -> Vec<ZeroEntityEdgeStride> {
-    zero_entity_edge_strides_in_range(data, 0..data.len())
+    zero_entity_edge_strides_from_records(data, &zero_entity_records(data))
 }
 
-/// Decode edge strides whose records stay inside `range`.
-pub(crate) fn zero_entity_edge_strides_in_range(
+/// Decode edge strides from the framed `records`.
+pub(crate) fn zero_entity_edge_strides_from_records(
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
 ) -> Vec<ZeroEntityEdgeStride> {
-    let records = zero_entity_records_in_range(data, range);
     let mut output = Vec::new();
-    for record in records {
+    for &record in records {
         let parsed = (|| {
             if record.tag != [0x5e, 0x1a]
                 || tagged_u32(data, record.pos + edge_5e1a::TAGGED_ONE_PREFIX) != Some(1)
@@ -2118,15 +2125,14 @@ pub(crate) fn zero_entity_edge_strides_in_range(
 #[cfg(test)]
 #[must_use]
 fn zero_entity_oriented_use_pairs(data: &[u8]) -> Vec<ZeroEntityOrientedUsePair> {
-    zero_entity_oriented_use_pairs_in_range(data, 0..data.len())
+    zero_entity_oriented_use_pairs_from_records(data, &zero_entity_records(data))
 }
 
-/// Decode oriented-use pairs whose records stay inside `range`.
-pub(crate) fn zero_entity_oriented_use_pairs_in_range(
+/// Decode oriented-use pairs from the framed `records`.
+pub(crate) fn zero_entity_oriented_use_pairs_from_records(
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
 ) -> Vec<ZeroEntityOrientedUsePair> {
-    let records = zero_entity_records_in_range(data, range);
     let mut output = Vec::new();
     for records in records.windows(3) {
         let parsed = (|| {
@@ -2186,15 +2192,14 @@ pub(crate) fn zero_entity_oriented_use_pairs_in_range(
 #[cfg(test)]
 #[must_use]
 fn zero_entity_vertex_incidences(data: &[u8]) -> Vec<ZeroEntityVertexIncidence> {
-    zero_entity_vertex_incidences_in_range(data, 0..data.len())
+    zero_entity_vertex_incidences_from_records(data, &zero_entity_records(data))
 }
 
-/// Decode vertex incidences whose records stay inside `range`.
-pub(crate) fn zero_entity_vertex_incidences_in_range(
+/// Decode vertex incidences from the framed `records`.
+pub(crate) fn zero_entity_vertex_incidences_from_records(
     data: &[u8],
-    range: Range<usize>,
+    records: &[ZeroEntityRecord],
 ) -> Vec<ZeroEntityVertexIncidence> {
-    let records = zero_entity_records_in_range(data, range);
     let mut output = Vec::new();
     for records in records.windows(2) {
         let parsed = (|| {
@@ -2410,8 +2415,7 @@ fn zero_entity_cylinder(payload: &[u8]) -> Option<SurfaceGeometry> {
 
 fn zero_entity_cone(payload: &[u8]) -> Option<SurfaceGeometry> {
     let mut c = crate::wire::cursor::Cursor::new_at(payload, 8)?;
-    let (geometry, _, _) = crate::analytic::cone_ozra(&mut c)?;
-    Some(geometry)
+    crate::analytic::cone_ozra(&mut c).map(|(geometry, _, _)| geometry)
 }
 
 fn zero_entity_torus(payload: &[u8]) -> Option<SurfaceGeometry> {
@@ -3172,6 +3176,15 @@ mod tests {
             matches!(zero_entity_cone(&cone), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
                 if { cone_surface.radius().get() == 2_000_000.0 })
         );
+
+        cone[112..120].copy_from_slice(&0.0_f64.to_le_bytes());
+        assert!(
+            matches!(zero_entity_cone(&cone), Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
+                if { cone_surface.radius().get() == 0.0 })
+        );
+
+        cone[112..120].copy_from_slice(&(-1.0_f64).to_le_bytes());
+        assert!(zero_entity_cone(&cone).is_none());
 
         let mut torus = vec![0_u8; 120];
         torus[32..40].copy_from_slice(&1.0_f64.to_le_bytes());

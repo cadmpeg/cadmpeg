@@ -2,7 +2,8 @@
 //! Ordered composite-curve projection.
 
 use super::curve_conversion::{circular_arc_nurbs, elliptical_arc_nurbs, parabolic_arc_nurbs};
-use super::geometry::{resolve_transform, source_object, WireProjectionOutcome};
+use super::free_edge::{FreeEdge, FreeSpan};
+use super::geometry::{entry_transform, WireProjectionOutcome};
 use super::nurbs_controls::{
     bezier_blends, bezier_span_count, euclidean_control_points, homogeneous_control_points,
     homogeneous_point_is_valid, trim_nurbs_lanes, BlendCheck, EuclideanControlNet, RefiningNet,
@@ -25,7 +26,7 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
-use cadmpeg_ir::topology::{Edge, Point, Vertex};
+use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
@@ -41,6 +42,9 @@ const MAX_COMPOSITE_CHILDREN: usize = 100_000;
 const MAX_COMPOSITE_DEGREE: usize = 1024;
 // resource-cap: MAX_COMPOSITE_DEPTH = 4
 const MAX_COMPOSITE_DEPTH: usize = 64;
+/// The poles that the children of one composite may hold together.
+// resource-cap: MAX_COMPOSITE_POLES = 4
+const MAX_COMPOSITE_POLES: usize = 1 << 22;
 
 fn composite_minimum_child_count(global_table: GlobalTable) -> usize {
     if matches!(global_table, GlobalTable::V4_0) {
@@ -181,13 +185,12 @@ impl CompositePointContext<'_, '_, '_, '_> {
         else {
             return Ok(None);
         };
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             self.entries,
             self.records,
             self.global.length_factor_mm(),
             self.global.real_precision(),
-            &mut BTreeSet::new(),
             self.ctx,
         ) {
             Ok(transform) => transform,
@@ -282,14 +285,7 @@ pub(super) fn curve_carrier_sequence(
         // curve geometry is the model-space C pointer; the UV B pointer is
         // not a three-dimensional composite segment. This is the same
         // choice made by OCCT's Curve3D transfer path.
-        let carrier_sequence = records
-            .get(&sequence)
-            .and_then(|record| record.integer(4))
-            .and_then(|value| {
-                let sequence = u32::try_from(value).ok()?;
-                (sequence % 2 == 1).then_some(sequence)
-            })?;
-        carrier_sequence
+        super::pointer(records.get(&sequence)?, 4)?
     } else {
         sequence
     };
@@ -352,17 +348,22 @@ impl CompositeIndex {
             .and_then(|position| ir.geometry.curves.get(*position))
     }
 
-    fn add_model_entity(
-        &mut self,
-        curve_id: &CurveId,
-        curve_index: usize,
-        edge: CompositeEdge,
-        endpoints: [(VertexId, FinitePoint3); 2],
-    ) {
-        self.curve_positions.insert(curve_id.clone(), curve_index);
-        self.edges.entry(curve_id.clone()).or_default().push(edge);
-        for (vertex, point) in endpoints {
-            self.vertex_points.insert(vertex, point);
+    /// Adds an edge that enters the model with its curve at `curve_index`.
+    fn add_edge(&mut self, staged: &FreeEdge, curve_index: usize, param_range: Option<[f64; 2]>) {
+        let curve = &staged.curve.id;
+        self.curve_positions.insert(curve.clone(), curve_index);
+        let ends = staged.ends();
+        let [start, end] = ends.map(|(vertex, _)| vertex.clone());
+        self.edges
+            .entry(curve.clone())
+            .or_default()
+            .push(CompositeEdge {
+                start,
+                end,
+                param_range,
+            });
+        for (vertex, point) in ends {
+            self.vertex_points.insert(vertex.clone(), point);
         }
     }
 }
@@ -551,7 +552,7 @@ impl<T> ConcatenatedSegments<T> {
 /// read are the child's own stated degree, knots and interval, so a reader that
 /// cannot reflect them states which of them it refused.
 fn reverse_nurbs(
-    curve: NurbsCurve,
+    mut curve: NurbsCurve,
     interval: [f64; 2],
 ) -> Result<(NurbsCurve, [f64; 2]), CompositeCurveError> {
     let Ok(degree) = usize::try_from(curve.degree()) else {
@@ -569,18 +570,16 @@ fn reverse_nurbs(
         return Err(CompositeCurveError::ReversedChildInterval { start, end });
     }
     let (domain_start, domain_end) = (curve.knots()[degree], curve.knots()[control_count]);
+    let non_finite = || CompositeCurveError::ReversedChildReflectionNonFinite {
+        domain_start,
+        domain_end,
+    };
     let (Some(lower), Some(upper)) = (FiniteReal::new(domain_start), FiniteReal::new(domain_end))
     else {
-        return Err(CompositeCurveError::ReversedChildReflectionNonFinite {
-            domain_start,
-            domain_end,
-        });
+        return Err(non_finite());
     };
     if domain_start >= domain_end {
-        return Err(CompositeCurveError::ReversedChildReflectionNonFinite {
-            domain_start,
-            domain_end,
-        });
+        return Err(non_finite());
     }
     if start < domain_start || end > domain_end {
         return Err(CompositeCurveError::ReversedChildIntervalOutsideDomain {
@@ -593,27 +592,13 @@ fn reverse_nurbs(
     let reflect = |parameter| {
         cadmpeg_ir::math::reflect_parameter(parameter, lower, upper)
             .map(FiniteReal::get)
-            .ok_or(CompositeCurveError::ReversedChildReflectionNonFinite {
-                domain_start,
-                domain_end,
-            })
+            .ok_or_else(non_finite)
     };
     let reversed_range = [reflect(finite_end)?, reflect(finite_start)?];
-    let (source_degree, admitted_knots, mut poles, periodic) = curve.into_parts();
-    let mut knots = admitted_knots.into_values();
-    knots.reverse();
-    for knot in &mut knots {
-        let finite = FiniteReal::new(*knot).ok_or(
-            CompositeCurveError::ReversedChildReflectionNonFinite {
-                domain_start,
-                domain_end,
-            },
-        )?;
-        *knot = reflect(finite)?;
-    }
-    poles.reverse();
-    let reversed = NurbsCurve::new(source_degree, knots, poles, periodic)?;
-    Ok((reversed, reversed_range))
+    curve
+        .reverse_parameterization_in_range(lower, upper)
+        .ok_or_else(non_finite)?;
+    Ok((curve, reversed_range))
 }
 
 /// Trim a curve to `interval`. `Ok(None)` states an interval the curve cannot
@@ -780,6 +765,18 @@ pub(super) enum CompositeCurveError {
     #[error("the composite nests deeper than {limit} levels")]
     NestingLimit {
         /// The nesting depth the flattening admits.
+        limit: usize,
+    },
+    /// The children of the composite hold more poles than [`MAX_COMPOSITE_POLES`].
+    #[error("the composite holds more than {limit} child poles")]
+    PoleLimit {
+        /// The child poles that one composite admits.
+        limit: usize,
+    },
+    /// The boundary composes more parameter curves than one boundary admits.
+    #[error("the boundary composes more than {limit} parameter curves")]
+    PcurvePieceLimit {
+        /// The parameter curves that one boundary admits.
         limit: usize,
     },
     /// Raising the children's Bézier spans to the composite degree exceeds
@@ -1351,6 +1348,21 @@ fn bounded_edge_for_curve(
     select_composite_edge(ctx, ir, index, geometry, &edge_candidates, tolerance)
 }
 
+/// The flattened carrier of each nested composite, with the deepest nesting at
+/// which it flattened.
+type FlattenedComposites = HashMap<CurveId, (usize, (NurbsCurve, [f64; 2]))>;
+
+/// Add the poles of one more child to the `poles` that a composite holds.
+fn add_child_poles(poles: &mut usize, child: &NurbsCurve) -> Result<(), CompositeCurveError> {
+    *poles = poles
+        .checked_add(child.pole_count())
+        .filter(|poles| *poles <= MAX_COMPOSITE_POLES)
+        .ok_or(CompositeCurveError::PoleLimit {
+            limit: MAX_COMPOSITE_POLES,
+        })?;
+    Ok(())
+}
+
 fn bounded_nurbs_for_id(
     ir: &CadIr,
     curve_id: &CurveId,
@@ -1358,6 +1370,7 @@ fn bounded_nurbs_for_id(
     join_tolerance: Option<f64>,
     ctx: &DecodeContext<'_>,
     index: Option<&CompositeIndex>,
+    flattened: &mut FlattenedComposites,
 ) -> Result<Option<(NurbsCurve, [f64; 2])>, CompositeCurveError> {
     let _nested = ctx.enter_nested("iges_composite_flatten")?;
     if depth >= MAX_COMPOSITE_DEPTH {
@@ -1380,13 +1393,28 @@ fn bounded_nurbs_for_id(
         return Ok(None);
     };
     if let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() {
+        if let Some((_, (nurbs, range))) = flattened
+            .get(curve_id)
+            .filter(|(flattened_at, _)| depth <= *flattened_at)
+        {
+            return Ok(Some((nurbs.clone(), *range)));
+        }
         let mut children = Vec::new();
+        let mut poles = 0;
         for segment in segments {
-            let Some(child) =
-                bounded_nurbs_for_id(ir, &segment.curve, depth + 1, join_tolerance, ctx, index)?
+            let Some(child) = bounded_nurbs_for_id(
+                ir,
+                &segment.curve,
+                depth + 1,
+                join_tolerance,
+                ctx,
+                index,
+                flattened,
+            )?
             else {
                 return Ok(None);
             };
+            add_child_poles(&mut poles, &child.0)?;
             let (curve, range) = if segment.same_sense {
                 child
             } else {
@@ -1398,6 +1426,12 @@ fn bounded_nurbs_for_id(
             return Ok(None);
         };
         let range = [0.0, concatenated.segments.end()];
+        if depth > 0 {
+            flattened.insert(
+                curve_id.clone(),
+                (depth, (concatenated.nurbs.clone(), range)),
+            );
+        }
         return Ok(Some((concatenated.nurbs, range)));
     }
     let Some(edge) =
@@ -1518,7 +1552,15 @@ fn bounded_nurbs(
     join_tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(NurbsCurve, [f64; 2])>, CompositeCurveError> {
-    bounded_nurbs_for_id(ir, curve_id, 0, Some(join_tolerance), ctx, Some(index))
+    bounded_nurbs_for_id(
+        ir,
+        curve_id,
+        0,
+        Some(join_tolerance),
+        ctx,
+        Some(index),
+        &mut HashMap::new(),
+    )
 }
 
 pub(super) fn bounded_nurbs_for_curve(
@@ -1527,7 +1569,7 @@ pub(super) fn bounded_nurbs_for_curve(
     ctx: &DecodeContext<'_>,
     index: Option<&CompositeIndex>,
 ) -> Result<Option<(NurbsCurve, [f64; 2])>, CompositeCurveError> {
-    bounded_nurbs_for_id(ir, curve_id, 0, None, ctx, index)
+    bounded_nurbs_for_id(ir, curve_id, 0, None, ctx, index, &mut HashMap::new())
 }
 
 pub(super) fn bounded_parameter_range_for_curve(
@@ -1555,6 +1597,7 @@ pub(super) fn bounded_nurbs_for_curve_with_tolerance(
         tolerance.filter(|tolerance| tolerance.is_finite() && *tolerance >= 0.0),
         ctx,
         index,
+        &mut HashMap::new(),
     )
 }
 
@@ -1718,79 +1761,27 @@ fn project_native_composite(
             },
         });
     }
-    let stem = crate::ids::Stem::directory(entry.sequence);
-    let start_point = crate::ids::point(&stem.tail(crate::ids::Word::Start));
-    sequences.record_point(&start_point, &stem);
-    let end_point = crate::ids::point(&stem.tail(crate::ids::Word::End));
-    sequences.record_point(&end_point, &stem);
-    let start_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::Start));
-    let end_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::End));
-    let curve_id = crate::ids::curve(&stem);
-    let edge_id = crate::ids::edge(&stem);
-
-    ctx.charge_entities(2, "iges_geometry_composites")?;
-    ir.geometry.points.extend([
-        Point::new(start_point.clone(), start, None),
-        Point::new(end_point.clone(), end, None),
-    ]);
-    ctx.charge_entities(2, "iges_geometry_composites")?;
-    ir.geometry.vertices.extend([
-        Vertex {
-            id: start_vertex.clone(),
-            point: start_point,
-            tolerance: None,
-        },
-        Vertex {
-            id: end_vertex.clone(),
-            point: end_point,
-            tolerance: None,
-        },
-    ]);
-    sequences.record_curve(&curve_id, entry.sequence);
     let Some(segments) = cadmpeg_ir::geometry::CompositeCurveSegments::try_from(segments).ok()
     else {
         return Ok(None);
     };
-    let source = match source_object(entry) {
-        Ok(source) => source,
-        Err(error) => {
-            super::non_resource_error(error)?;
-            return Ok(None);
-        }
-    };
-
-    ctx.charge_entities(1, "iges_geometry_composites")?;
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+    let staged = FreeEdge::stage(
+        ctx,
+        "iges_geometry_composites",
+        entry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Composite {
             segments,
             self_intersect: None,
         }),
-        source_object: Some(source),
-    });
-
-    ctx.charge_entities(1, "iges_geometry_composites")?;
-    ir.geometry.edges.push(Edge {
-        id: edge_id.clone(),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id.clone())),
-        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-            start_vertex.clone(),
-            end_vertex.clone(),
-        )),
-        tolerance: None,
-    });
-    index.add_model_entity(
-        &curve_id,
-        ir.geometry.curves.len() - 1,
-        CompositeEdge {
-            start: start_vertex.clone(),
-            end: end_vertex.clone(),
-            param_range: None,
+        FreeSpan {
+            start,
+            end: Some(end),
+            parameter_range: None,
+            tolerance: None,
         },
-        [(start_vertex, start), (end_vertex, end)],
-    );
-    Ok(Some(edge_id))
+    )?;
+    index.add_edge(&staged, ir.geometry.curves.len(), None);
+    Ok(Some(staged.push(ir, sequences)))
 }
 
 /// The degraded carrier, if one was built, and the loss it charges either way.
@@ -2089,13 +2080,12 @@ fn project_with_type_130_policy(
             continue;
         }
         let composite_transform = if entry.transform != 0 {
-            match resolve_transform(
-                entry.transform,
+            match entry_transform(
+                entry,
                 &entries,
                 &records,
                 global.length_factor_mm(),
                 global.real_precision(),
-                &mut BTreeSet::new(),
                 ctx,
             ) {
                 Ok(transform) => Some(transform),
@@ -2214,10 +2204,17 @@ fn project_with_type_130_policy(
         };
 
         let mut children = Vec::new();
+        let mut poles = 0;
         let mut child_refusal = None;
         for (curve_id, sequence) in curve_ids.iter().zip(&curve_sequences) {
             match bounded_nurbs(ir, &index, curve_id, join_tolerance, ctx) {
-                Ok(Some((curve, range))) => children.push((curve, range, curve_id.clone())),
+                Ok(Some((curve, range))) => {
+                    if let Err(error) = add_child_poles(&mut poles, &curve) {
+                        child_refusal = Some(CompositeRefusal::Other(error));
+                        break;
+                    }
+                    children.push((curve, range, curve_id.clone()));
+                }
                 Ok(None) => {
                     if index.curve_by_id(ir, curve_id).is_none() {
                         carrier.missing_child =
@@ -2386,68 +2383,21 @@ fn project_with_type_130_policy(
             }
             continue;
         };
-        let stem = crate::ids::Stem::directory(entry.sequence);
-        let start_point = crate::ids::point(&stem.tail(crate::ids::Word::Start));
-        sequences.record_point(&start_point, &stem);
-        let end_point = crate::ids::point(&stem.tail(crate::ids::Word::End));
-        sequences.record_point(&end_point, &stem);
-        let start_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::Start));
-        let end_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::End));
-        let curve_id = crate::ids::curve(&stem);
-        let edge = crate::ids::edge(&stem);
-
-        ctx.charge_entities(2, "iges_geometry_composites")?;
-        ir.geometry.points.extend([
-            Point::new(start_point.clone(), start, None),
-            Point::new(end_point.clone(), end, None),
-        ]);
-        ctx.charge_entities(2, "iges_geometry_composites")?;
-        ir.geometry.vertices.extend([
-            Vertex {
-                id: start_vertex.clone(),
-                point: start_point,
+        let staged = FreeEdge::stage(
+            ctx,
+            "iges_geometry_composites",
+            entry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+            FreeSpan {
+                start,
+                end: Some(end),
+                parameter_range: Some([0.0, cursor]),
                 tolerance: None,
             },
-            Vertex {
-                id: end_vertex.clone(),
-                point: end_point,
-                tolerance: None,
-            },
-        ]);
-        sequences.record_curve(&curve_id, entry.sequence);
-
-        ctx.charge_entities(1, "iges_geometry_composites")?;
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-            source_object: Some(source_object(entry)?),
-        });
-
-        ctx.charge_entities(1, "iges_geometry_composites")?;
-        ir.geometry.edges.push(Edge {
-            id: edge.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(curve_id.clone()),
-                Some([0.0, cursor]),
-            )
-            .map_err(CodecError::malformed)?,
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                start_vertex.clone(),
-                end_vertex.clone(),
-            )),
-            tolerance: None,
-        });
-        index.add_model_entity(
-            &curve_id,
-            ir.geometry.curves.len() - 1,
-            CompositeEdge {
-                start: start_vertex.clone(),
-                end: end_vertex.clone(),
-                param_range: Some([0.0, cursor]),
-            },
-            [(start_vertex, start), (end_vertex, end)],
-        );
+        )?;
+        index.add_edge(&staged, ir.geometry.curves.len(), Some([0.0, cursor]));
+        let curve_id = staged.curve.id.clone();
+        let edge = staged.push(ir, sequences);
         let mut boundaries = vec![0.0];
         let mut components = Vec::new();
         for segment in segments.into_iter() {
@@ -2464,7 +2414,7 @@ fn project_with_type_130_policy(
                 &mut ir.geometry,
                 &curve_id,
                 ProceduralCurve::new(
-                    crate::ids::procedural_curve(&stem),
+                    crate::ids::procedural_curve(&crate::ids::Stem::directory(entry.sequence)),
                     ProceduralCurveDefinition::Compound(
                         cadmpeg_ir::geometry::procedural_curves::CompoundCurveConstruction::try_new(
                             boundaries, components, None,

@@ -27,7 +27,7 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use super::super::sketch::pick;
 use super::sizes::{ANGLE, LENGTH};
 use super::{datum, picks, Reader};
-use crate::carchive::reader::PatternBodyCarrier;
+use crate::carchive::reader::{PatternBodyCarrier, WalkedEntity};
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
@@ -208,18 +208,9 @@ impl Reader<'_> {
             picks::named(seeds)
         } else if let Some(sources) = self.record.properties.get("Seeds") {
             let seeds = sources.split(',').map(str::trim).map(|source| {
-                let record = source.parse::<u32>().ok().and_then(|id| {
-                    let mut matching = context
-                        .read
-                        .histories
-                        .iter()
-                        .filter(|history| history.id == self.record.parent)
-                        .flat_map(|history| &history.features)
-                        .filter(|record| record.source_value() == Some(id));
-                    let first = matching.next()?;
-                    matching.next().is_none().then_some(first)
-                });
-                if let Some(record) = record {
+                let id = source.parse().ok();
+                if let Some(record) = id.and_then(|id| context.read.record_beside(self.record, id))
+                {
                     if let Some(pick) = result(record) {
                         return Some(pick);
                     }
@@ -292,6 +283,22 @@ impl Reader<'_> {
         (!seeds.is_empty()).then_some((seeds, partly))
     }
 
+    /// The edge that gives the direction `index`, where each direction of the
+    /// pattern is given by an edge that the record stores.
+    fn direction_edge(
+        &mut self,
+        operands: &PatternOperands<'_>,
+        index: usize,
+    ) -> Option<OrderedSelection> {
+        let stored = self.context.read.edges(self.record)?;
+        if stored.edges.len() != operands.directions.len() {
+            return None;
+        }
+        let edge = self.bounded(stored.edges.get(index)?)?;
+        let picks = picks::named(std::iter::once(Some(edge)))?;
+        Some(self.selection(picks))
+    }
+
     fn linear_run(
         &mut self,
         operands: &PatternOperands<'_>,
@@ -317,8 +324,14 @@ impl Reader<'_> {
                 direction.line
             }
         });
-        let mut construction =
-            self.placed("the direction references of a linear pattern", resolved);
+        let mut construction = match self.direction_edge(operands, index) {
+            Some(edge) => {
+                let mut construction = picks::construction(edge);
+                construction.resolved = resolved;
+                construction
+            }
+            None => self.placed("the direction references of a linear pattern", resolved),
+        };
         if let Some(segment) = direction.and_then(|direction| direction.segment) {
             // The direction before its flip runs with the line; an unread
             // flag leaves the sense of the direction unstated.
@@ -413,8 +426,14 @@ impl Reader<'_> {
             .and_then(|(lane, list)| {
                 let at = list.axis_reference?;
                 list.axis?;
-                let picked = picks::text(&format!("{}@pattern-axis:{at}", lane.id), None)?;
-                picks::named(std::iter::once(Some(picked)))
+                let entity = list.axis_entity.as_ref();
+                let named = entity.and_then(|entity| self.entity(entity));
+                let face = named.is_some() && matches!(entity, Some(WalkedEntity::Face(_)));
+                let picked = match named {
+                    Some(picked) => picked,
+                    None => picks::text(&format!("{}@pattern-axis:{at}", lane.id), None)?,
+                };
+                Some((picks::named(std::iter::once(Some(picked)))?, face))
             });
         let axis = match axis {
             None if unstated && reference.is_none() => {
@@ -426,9 +445,9 @@ impl Reader<'_> {
             }
             axis => axis,
         };
-        let axis = if let Some(reference) = reference {
+        let axis = if let Some((reference, face)) = reference {
             let reference = self.selection(reference);
-            let mut construction = picks::coincident(reference);
+            let mut construction = picks::axis_through(reference, face);
             construction.resolved = axis;
             construction
         } else {
@@ -455,6 +474,10 @@ impl Reader<'_> {
         .unwrap_or_default();
         let turn = angle.and_then(|name| self.value(name, &ANGLE, Angle::new)?.0);
         let spacing = if turn.is_some_and(|turn| (turn.get() - TAU).abs() <= EPS_FULL_TURN_RAD) {
+            // The kind of the spacing states the turn; the option keeps its dimension.
+            options.extend(
+                angle.and_then(|name| self.kept(name, &ANGLE, Angle::new, NativeOption::Angle)),
+            );
             Spacing::Fit {
                 count: self.count(count),
             }
@@ -596,7 +619,8 @@ impl Reader<'_> {
 
     fn mirror(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
         let frame = one(&operands.planes);
-        let resolved = frame.and_then(|frame| datum::plane_value(frame, self.context.read.angular));
+        let resolved =
+            frame.and_then(|frame| datum::plane_value(frame, &self.context.read.tolerances));
         let datum = one(&operands.plane_sources)
             .or_else(|| self.walked_mirror_plane())
             .and_then(|record| self.context.features.get(&record.id))
@@ -735,7 +759,9 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         }
     } else if record.input_class.as_deref() == Some("moMirrorSolid_c") {
         PatternSeeds::Bodies {
-            bodies: reader.unread_picks("the bodies of a mirror"),
+            bodies: reader
+                .walked_bodies()
+                .unwrap_or_else(|| reader.unread_picks("the bodies of a mirror")),
             join: None,
         }
     } else {
