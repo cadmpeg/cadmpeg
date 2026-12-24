@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::eval::analytic_surface_parameters;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, EllipseCurve};
 use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::math::Vector3;
@@ -15,8 +16,11 @@ use crate::families::standard::records::{
 use crate::families::standard::topology::StandardTopology;
 
 use super::arc_bounds;
+use super::loop_winding::{
+    arcs_to_turn, sample_curve_uv, Flip, LoopEdge, RevolutionChart, DOCUMENT_WINDING, ROW_WINDING,
+};
 use super::{
-    analytic_surface_uv, ordered_range, rational_pcurve_arc, standard_analytic_curve_angle,
+    ordered_range, rational_pcurve_arc, standard_analytic_curve_angle,
     standard_circle_axis_from_carrier, unwrap_angle, witness_arc_end, CadIr, CurveGeometry,
     CurveId, DecodeContext, HashMap, Point3, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry, SurfaceId, ANALYTIC_CURVE_ENDPOINT_TOLERANCE, CYLINDER_PLANE_CONIC_TOLERANCE,
@@ -25,11 +29,10 @@ use super::{
 use crate::families::standard::decode::sphere_charts;
 
 const AZIMUTH_ENDPOINT_MARGIN_RAD: f64 = 1.0e-3;
-const AXIS_PARALLEL_TOLERANCE: f64 = 1.0e-4;
+pub(super) const AXIS_PARALLEL_TOLERANCE: f64 = 1.0e-4;
 const BOX_DISAMBIGUATION_RATIO: f64 = 10.0;
 const BOX_MAX_EXCESS_FRACTION: f64 = 0.05;
 const BOX_MAX_EXCESS_MM: f64 = 0.5;
-const SEGMENT_CROSSING_DENOM_TOLERANCE: f64 = 1.0e-12;
 
 pub(in crate::families::standard::decode) struct CylindricalArcInputs<'a> {
     pub(in crate::families::standard::decode) ir: &'a CadIr,
@@ -469,10 +472,7 @@ pub(in crate::families::standard::decode) fn ranges(
             if ends[0].distance(ends[1]) <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
                 continue;
             }
-            let bounds: Vec<StandardFaceBounds> = incident_faces
-                .iter()
-                .filter_map(|&f| face_bounds.get(f).and_then(|b| *b))
-                .collect();
+            let bounds = incident_bounds(incident_faces, face_bounds);
             let proposed = if let Some(circle) = edge_circle(row) {
                 unambiguous_box_circle_range(circle, ends, &bounds)
             } else if let Some(ellipse) = edge_ellipse(row) {
@@ -601,23 +601,6 @@ struct WindingRepairInputs<'a> {
     sampled: &'a [bool],
 }
 
-#[derive(Clone)]
-struct LoopEdgeUv {
-    edge_row: usize,
-    du: f64,
-    pts: Vec<[f64; 2]>,
-    flippable: Option<FlipCandidate>,
-}
-
-#[derive(Clone)]
-struct FlipCandidate {
-    flipped_directed: [f64; 2],
-    flipped_du: f64,
-    flipped_pts: Vec<[f64; 2]>,
-    orig_box_gap: f64,
-    flipped_box_gap: f64,
-}
-
 fn repair_revolution_single_wire_winding<'a>(
     ctx: &DecodeContext<'_>,
     inputs: &WindingRepairInputs<'_>,
@@ -627,8 +610,6 @@ fn repair_revolution_single_wire_winding<'a>(
     active_ranges: &mut BTreeMap<usize, [f64; 2]>,
     recovered: &mut BTreeMap<usize, Option<RecoveredArc>>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    use std::f64::consts::{PI, TAU};
-
     let WindingRepairInputs {
         ir,
         bindings,
@@ -639,6 +620,7 @@ fn repair_revolution_single_wire_winding<'a>(
         sampled,
     } = *inputs;
     let is_sampled = |row: usize| sampled.get(row).copied().unwrap_or(false);
+    let bounds_of = |row: usize| incident_bounds(&edge_incident_faces[row], face_bounds);
 
     let mut flipped_edges = BTreeSet::<usize>::new();
 
@@ -646,34 +628,13 @@ fn repair_revolution_single_wire_winding<'a>(
         let [boundary] = face_topology.boundaries() else {
             continue;
         };
-        let Some(surface) = bindings
+        let Some(chart) = bindings
             .get(face)
             .and_then(|(id, _, _)| surface_indices.get(id))
             .and_then(|&idx| ir.geometry.surfaces.get(idx))
-            .map(|s| &s.geometry)
+            .and_then(|s| RevolutionChart::of(&s.geometry))
         else {
             continue;
-        };
-        let (surf_origin, surf_axis, is_cylinder) = match surface {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(c)) => {
-                (c.origin().get(), *c.frame().axis().as_raw(), true)
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(c)) => {
-                (c.origin().get(), *c.frame().axis().as_raw(), false)
-            }
-            _ => continue,
-        };
-        let ref_dir = cadmpeg_ir::geometry::derive_reference_direction(surf_axis);
-        let tan_dir = surf_axis.cross(ref_dir);
-        let uv_of = |p: Point3| -> Option<[f64; 2]> {
-            let offset = p.vector_from(surf_origin);
-            let v = offset.dot(surf_axis);
-            let radial = offset - surf_axis.scale(v);
-            if radial.norm() <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
-                return None;
-            }
-            let u = radial.dot(tan_dir).atan2(radial.dot(ref_dir));
-            (u.is_finite() && v.is_finite()).then_some([u, v])
         };
 
         let coedges = boundary.coedges();
@@ -687,9 +648,10 @@ fn repair_revolution_single_wire_winding<'a>(
             let row = cu.edge_row;
             let fixed = is_sampled(row);
             let raw_ends = endpoints(row);
+            let open_ends = raw_ends[0].distance(raw_ends[1]) > ANALYTIC_CURVE_ENDPOINT_TOLERANCE;
             let p_start = vertex_position(cu.start_vertex);
             let p_end = vertex_position(cu.end_vertex);
-            let (Some(uv0), Some(uv1)) = (uv_of(p_start), uv_of(p_end)) else {
+            let (Some(uv0), Some(uv1)) = (chart.uv(p_start), chart.uv(p_end)) else {
                 complete = false;
                 break;
             };
@@ -704,202 +666,96 @@ fn repair_revolution_single_wire_winding<'a>(
             };
             match solved {
                 Some(SolvedCurveGeometry::Line(_)) => {
-                    let du = (uv1[0] - uv0[0] + PI).rem_euclid(TAU) - PI;
-                    loop_edges.push(LoopEdgeUv {
-                        edge_row: row,
-                        du,
-                        pts: vec![[0.0, uv0[1]], [du, uv1[1]]],
-                        flippable: None,
-                    });
+                    loop_edges.push(LoopEdge::line(row, uv0, uv1));
                 }
                 Some(SolvedCurveGeometry::Circle(circle)) => {
                     let default_range = active_ranges.get(&row).copied().or_else(|| {
-                        if raw_ends[0].distance(raw_ends[1]) <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
-                            return None;
-                        }
-                        let (pos, neg) = circle_directed_arcs(circle, raw_ends)?;
-                        let pos_ord = [pos[0].min(pos[1]), pos[0].max(pos[1])];
-                        let neg_ord = [neg[0].min(neg[1]), neg[0].max(neg[1])];
-                        Some(if (pos_ord[1] - pos_ord[0]) <= (neg_ord[1] - neg_ord[0]) {
-                            pos_ord
-                        } else {
-                            neg_ord
-                        })
+                        open_ends
+                            .then(|| circle_directed_arcs(circle, raw_ends))
+                            .flatten()
+                            .map(shorter_arc)
                     });
-                    let Some([lo, hi]) = default_range else {
+                    let Some(range) = default_range else {
                         complete = false;
                         break;
                     };
-                    let c_axis = *circle.frame().axis().as_raw();
-                    let coaxial = c_axis.cross(surf_axis).norm() <= AXIS_PARALLEL_TOLERANCE
-                        && circle
-                            .center()
-                            .get()
-                            .vector_from(surf_origin)
-                            .cross(surf_axis)
-                            .norm()
-                            <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE;
-                    if coaxial
-                        && raw_ends[0].distance(raw_ends[1]) > ANALYTIC_CURVE_ENDPOINT_TOLERANCE
-                    {
-                        let p_lo = circle_point_at(circle, lo);
-                        let p_hi = circle_point_at(circle, hi);
-                        let forward_on_curve = p_start.distance(p_lo) <= p_start.distance(p_hi);
-                        let sweep = hi - lo;
-                        let axis_sign = if c_axis.dot(surf_axis) >= 0.0 {
-                            1.0
-                        } else {
-                            -1.0
-                        };
-                        let dir_sign = if forward_on_curve { 1.0 } else { -1.0 };
-                        let du = axis_sign * dir_sign * sweep;
-                        let arcs = circle_directed_arcs(circle, raw_ends).filter(|_| !fixed);
-                        let flippable = arcs.map(|(pos, neg)| {
-                            let mid_cur = lo.midpoint(hi);
-                            let in_pos = angle_strictly_in_periodic_arc(mid_cur, pos);
-                            let flipped_directed = if in_pos { neg } else { pos };
-                            let flipped_du = if du > 0.0 { du - TAU } else { du + TAU };
-                            let bounds: Vec<StandardFaceBounds> = edge_incident_faces[row]
-                                .iter()
-                                .filter_map(|&f| face_bounds.get(f).and_then(|b| *b))
-                                .collect();
-                            let orig_box_gap = circle_bounds_excess(circle, [lo, hi], &bounds);
-                            let fl_ord = [
-                                flipped_directed[0].min(flipped_directed[1]),
-                                flipped_directed[0].max(flipped_directed[1]),
-                            ];
-                            let flipped_box_gap = circle_bounds_excess(circle, fl_ord, &bounds);
-                            FlipCandidate {
-                                flipped_directed,
-                                flipped_du,
-                                flipped_pts: vec![[0.0, uv0[1]], [flipped_du, uv1[1]]],
-                                orig_box_gap,
-                                flipped_box_gap,
-                            }
-                        });
-                        loop_edges.push(LoopEdgeUv {
-                            edge_row: row,
-                            du,
-                            pts: vec![[0.0, uv0[1]], [du, uv1[1]]],
-                            flippable,
-                        });
+                    if chart.is_coaxial(circle) && open_ends {
+                        let du = chart.coaxial_turn(circle, range, p_start);
+                        let other = circle_directed_arcs(circle, raw_ends)
+                            .filter(|_| !fixed)
+                            .map(|arcs| {
+                                let turned = other_arc(arcs, range);
+                                let bounds = bounds_of(row);
+                                let box_gap = [
+                                    circle_bounds_excess(circle, range, &bounds),
+                                    circle_bounds_excess(circle, ordered_range(turned), &bounds),
+                                ];
+                                (turned, box_gap)
+                            });
+                        loop_edges.push(LoopEdge::coaxial_arc(row, du, uv0, uv1, other));
                     } else {
-                        let Some((du, pts)) =
-                            sample_curve_uv(ctx, curve, [lo, hi], p_start, &uv_of)?
+                        let Some(path) = sample_curve_uv(ctx, curve, range, p_start, &chart)?
                         else {
                             complete = false;
                             break;
                         };
-                        loop_edges.push(LoopEdgeUv {
-                            edge_row: row,
-                            du,
-                            pts,
-                            flippable: None,
-                        });
+                        loop_edges.push(LoopEdge::sampled(row, path));
                     }
                 }
                 Some(SolvedCurveGeometry::Ellipse(ellipse)) => {
                     let default_range = active_ranges.get(&row).copied().or_else(|| {
-                        if raw_ends[0].distance(raw_ends[1]) <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
-                            return None;
-                        }
-                        let (pos, neg) = ellipse_directed_arcs(ellipse, raw_ends)?;
-                        let pos_ord = [pos[0].min(pos[1]), pos[0].max(pos[1])];
-                        let neg_ord = [neg[0].min(neg[1]), neg[0].max(neg[1])];
-                        Some(if (pos_ord[1] - pos_ord[0]) <= (neg_ord[1] - neg_ord[0]) {
-                            pos_ord
-                        } else {
-                            neg_ord
-                        })
+                        open_ends
+                            .then(|| ellipse_directed_arcs(ellipse, raw_ends))
+                            .flatten()
+                            .map(shorter_arc)
                     });
-                    let Some([lo, hi]) = default_range else {
+                    let Some(range) = default_range else {
                         complete = false;
                         break;
                     };
-                    let Some((du, pts)) = sample_curve_uv(ctx, curve, [lo, hi], p_start, &uv_of)?
-                    else {
+                    let Some(path) = sample_curve_uv(ctx, curve, range, p_start, &chart)? else {
                         complete = false;
                         break;
                     };
-                    let flippable = if is_cylinder
-                        && !fixed
-                        && raw_ends[0].distance(raw_ends[1]) > ANALYTIC_CURVE_ENDPOINT_TOLERANCE
-                    {
-                        if let Some((pos, neg)) = ellipse_directed_arcs(ellipse, raw_ends) {
-                            let mid_cur = lo.midpoint(hi);
-                            let in_pos = angle_strictly_in_periodic_arc(mid_cur, pos);
-                            let flipped_directed = if in_pos { neg } else { pos };
-                            let fl_ord = [
-                                flipped_directed[0].min(flipped_directed[1]),
-                                flipped_directed[0].max(flipped_directed[1]),
-                            ];
-                            if let Some((flipped_du, flipped_pts)) =
-                                sample_curve_uv(ctx, curve, fl_ord, p_start, &uv_of)?
+                    let mut edge = LoopEdge::sampled(row, path);
+                    if chart.is_cylinder && !fixed && open_ends {
+                        if let Some(arcs) = ellipse_directed_arcs(ellipse, raw_ends) {
+                            let turned = other_arc(arcs, range);
+                            let turned_range = ordered_range(turned);
+                            if let Some((du, pts)) =
+                                sample_curve_uv(ctx, curve, turned_range, p_start, &chart)?
                             {
-                                let bounds: Vec<StandardFaceBounds> = edge_incident_faces[row]
-                                    .iter()
-                                    .filter_map(|&f| face_bounds.get(f).and_then(|b| *b))
-                                    .collect();
-                                let orig_box_gap =
-                                    ellipse_bounds_excess(ellipse, [lo, hi], &bounds);
-                                let flipped_box_gap =
-                                    ellipse_bounds_excess(ellipse, fl_ord, &bounds);
-                                Some(FlipCandidate {
-                                    flipped_directed,
-                                    flipped_du,
-                                    flipped_pts,
-                                    orig_box_gap,
-                                    flipped_box_gap,
-                                })
-                            } else {
-                                None
+                                let bounds = bounds_of(row);
+                                edge.flip = Some(Flip {
+                                    range: turned,
+                                    du,
+                                    pts,
+                                    box_gap: [
+                                        ellipse_bounds_excess(ellipse, range, &bounds),
+                                        ellipse_bounds_excess(ellipse, turned_range, &bounds),
+                                    ],
+                                });
                             }
-                        } else {
-                            None
                         }
-                    } else {
-                        None
-                    };
-                    loop_edges.push(LoopEdgeUv {
-                        edge_row: row,
-                        du,
-                        pts,
-                        flippable,
-                    });
+                    }
+                    loop_edges.push(edge);
                 }
-                Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                    let [lo, hi] = active_ranges
-                        .get(&row)
-                        .copied()
-                        .unwrap_or_else(|| nurbs.full_knot_endpoints().endpoints());
-                    let Some((du, pts)) = sample_curve_uv(ctx, curve, [lo, hi], p_start, &uv_of)?
-                    else {
+                other => {
+                    let range = match (active_ranges.get(&row), other) {
+                        (Some(&range), _) => range,
+                        (None, Some(SolvedCurveGeometry::Nurbs(nurbs))) => {
+                            nurbs.full_knot_endpoints().endpoints()
+                        }
+                        (None, _) => {
+                            complete = false;
+                            break;
+                        }
+                    };
+                    let Some(path) = sample_curve_uv(ctx, curve, range, p_start, &chart)? else {
                         complete = false;
                         break;
                     };
-                    loop_edges.push(LoopEdgeUv {
-                        edge_row: row,
-                        du,
-                        pts,
-                        flippable: None,
-                    });
-                }
-                _ => {
-                    let Some(&[lo, hi]) = active_ranges.get(&row) else {
-                        complete = false;
-                        break;
-                    };
-                    let Some((du, pts)) = sample_curve_uv(ctx, curve, [lo, hi], p_start, &uv_of)?
-                    else {
-                        complete = false;
-                        break;
-                    };
-                    loop_edges.push(LoopEdgeUv {
-                        edge_row: row,
-                        du,
-                        pts,
-                        flippable: None,
-                    });
+                    loop_edges.push(LoopEdge::sampled(row, path));
                 }
             }
         }
@@ -907,128 +763,37 @@ fn repair_revolution_single_wire_winding<'a>(
             continue;
         }
 
-        let total_du: f64 = loop_edges.iter().map(|e| e.du).sum();
-        let turns = (total_du / TAU).round();
-        if turns.abs() < 0.5 || (total_du - turns * TAU).abs() > 0.08 {
-            continue;
-        }
-        let need: i32 = if (turns - 1.0).abs() < 0.1 {
-            1
-        } else if (turns + 1.0).abs() < 0.1 {
-            -1
-        } else if (turns - 2.0).abs() < 0.1 {
-            2
-        } else if (turns + 2.0).abs() < 0.1 {
-            -2
-        } else {
-            continue;
-        };
-
-        // Collect candidate indices whose flip changes total_du by -sign(need) * TAU.
-        let want_delta = if need > 0 { -TAU } else { TAU };
-        let candidates: Vec<usize> = loop_edges
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, e)| {
-                let fl = e.flippable.as_ref()?;
-                let delta = fl.flipped_du - e.du;
-                ((delta - want_delta).abs() <= 0.15).then_some(idx)
-            })
-            .collect();
-        if candidates.is_empty() {
-            continue;
-        }
-
-        let chosen: Option<Vec<usize>> = if need.abs() == 1 {
-            let mut valid = Vec::new();
-            let mut box_improved = Vec::new();
-            for &ci in &candidates {
-                let eval = evaluate_uv_loop(&loop_edges, &[ci]);
-                let fl = loop_edges[ci].flippable.as_ref();
-                if let Some(fl) = fl {
-                    if !eval.has_crossing && !eval.has_overlap && eval.u_span <= TAU + 1.0e-2 {
-                        valid.push((ci, fl.flipped_box_gap, eval.u_span));
-                    } else if eval.u_span <= TAU + 1.0e-2
-                        && fl.orig_box_gap > 0.5
-                        && fl.flipped_box_gap <= 0.05 * fl.orig_box_gap
-                    {
-                        box_improved.push((ci, fl.flipped_box_gap, eval.u_span));
-                    }
+        for idx in arcs_to_turn(&loop_edges, &ROW_WINDING)
+            .into_iter()
+            .flatten()
+        {
+            let row = loop_edges[idx].edge;
+            let Some(flip) = &loop_edges[idx].flip else {
+                continue;
+            };
+            let ordered = ordered_range(flip.range);
+            active_ranges.insert(row, ordered);
+            let row_bounds = bounds_of(row);
+            let bounds_excess = match edge_curve_geom(row) {
+                Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle))) => {
+                    let (raw, adm) = circle_bounds_gaps(circle, ordered, &row_bounds);
+                    (adm > 0.0).then_some(raw)
                 }
-            }
-            if !valid.is_empty() {
-                valid.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.2.total_cmp(&b.2)));
-                Some(vec![valid[0].0])
-            } else if box_improved.len() == 1 {
-                Some(vec![box_improved[0].0])
-            } else {
-                None
-            }
-        } else if need.abs() == 2 && candidates.len() <= 12 {
-            let mut valid = Vec::new();
-            for a in 0..candidates.len() {
-                for b in (a + 1)..candidates.len() {
-                    let pair = [candidates[a], candidates[b]];
-                    if loop_edges[pair[0]].edge_row == loop_edges[pair[1]].edge_row {
-                        continue;
-                    }
-                    let eval = evaluate_uv_loop(&loop_edges, &pair);
-                    if !eval.has_crossing && !eval.has_overlap && eval.u_span <= TAU + 1.0e-2 {
-                        let gap = loop_edges[pair[0]]
-                            .flippable
-                            .as_ref()
-                            .map_or(0.0, |f| f.flipped_box_gap)
-                            + loop_edges[pair[1]]
-                                .flippable
-                                .as_ref()
-                                .map_or(0.0, |f| f.flipped_box_gap);
-                        valid.push((pair, gap, eval.u_span));
-                    }
+                Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse))) => {
+                    let (raw, adm) = ellipse_bounds_gaps(ellipse, ordered, &row_bounds);
+                    (adm > 0.0).then_some(raw)
                 }
-            }
-            if valid.is_empty() {
-                None
-            } else {
-                valid.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.2.total_cmp(&b.2)));
-                Some(valid[0].0.to_vec())
-            }
-        } else {
-            None
-        };
-
-        if let Some(indices) = chosen {
-            for idx in indices {
-                let row = loop_edges[idx].edge_row;
-                if let Some(fl) = &loop_edges[idx].flippable {
-                    let directed = fl.flipped_directed;
-                    let ordered = [directed[0].min(directed[1]), directed[0].max(directed[1])];
-                    active_ranges.insert(row, ordered);
-                    let row_bounds: Vec<StandardFaceBounds> = edge_incident_faces[row]
-                        .iter()
-                        .filter_map(|&f| face_bounds.get(f).and_then(|b| *b))
-                        .collect();
-                    let bounds_excess = match edge_curve_geom(row) {
-                        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle))) => {
-                            let (raw, adm) = circle_bounds_gaps(circle, ordered, &row_bounds);
-                            (adm > 0.0).then_some(raw)
-                        }
-                        Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse))) => {
-                            let (raw, adm) = ellipse_bounds_gaps(ellipse, ordered, &row_bounds);
-                            (adm > 0.0).then_some(raw)
-                        }
-                        _ => None,
-                    };
-                    recovered.insert(
-                        row,
-                        Some(RecoveredArc {
-                            range: directed,
-                            bounds_excess,
-                            antipodal_inferred: false,
-                        }),
-                    );
-                    flipped_edges.insert(row);
-                }
-            }
+                _ => None,
+            };
+            recovered.insert(
+                row,
+                Some(RecoveredArc {
+                    range: flip.range,
+                    bounds_excess,
+                    antipodal_inferred: false,
+                }),
+            );
+            flipped_edges.insert(row);
         }
     }
 
@@ -1062,26 +827,19 @@ fn repair_revolution_single_wire_winding<'a>(
                 else {
                     continue;
                 };
-                if !same_circle_carrier(c_known, c_target)
-                    || !same_distinct_unordered_pair(endpoints(known), endpoints(target))
-                {
-                    continue;
-                }
-                if circles_overlap_same_arc(c_known, r_known, c_target, r_target) {
-                    if let Some(comp) =
-                        complementary_circle_range(c_known, r_known, c_target, endpoints(target))
-                    {
-                        let ordered = [comp[0].min(comp[1]), comp[0].max(comp[1])];
-                        active_ranges.insert(target, ordered);
-                        recovered.insert(
-                            target,
-                            Some(RecoveredArc {
-                                range: comp,
-                                bounds_excess: None,
-                                antipodal_inferred: false,
-                            }),
-                        );
-                    }
+                if let Some(comp) = overlapping_partner_range(
+                    (c_known, r_known, endpoints(known)),
+                    (c_target, r_target, endpoints(target)),
+                ) {
+                    active_ranges.insert(target, ordered_range(comp));
+                    recovered.insert(
+                        target,
+                        Some(RecoveredArc {
+                            range: comp,
+                            bounds_excess: None,
+                            antipodal_inferred: false,
+                        }),
+                    );
                 }
             }
         }
@@ -1104,21 +862,6 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     use cadmpeg_ir::topology::{PcurveUse, Sense};
-    use std::f64::consts::{PI, TAU};
-
-    struct IrFlip {
-        edge_idx: usize,
-        flipped_range: [f64; 2],
-        flipped_du: f64,
-        flipped_pts: Vec<[f64; 2]>,
-    }
-
-    struct IrLoopEdge {
-        edge_idx: usize,
-        du: f64,
-        pts: Vec<[f64; 2]>,
-        flippable: Option<IrFlip>,
-    }
 
     let surfaces: HashMap<_, _> = ir
         .geometry
@@ -1190,26 +933,8 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
         let Some(&surf_idx) = surfaces.get(&face.surface) else {
             continue;
         };
-        let (surf_origin, surf_axis, is_cylinder) = match &ir.geometry.surfaces[surf_idx].geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(c)) => {
-                (c.origin().get(), *c.frame().axis().as_raw(), true)
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(c)) => {
-                (c.origin().get(), *c.frame().axis().as_raw(), false)
-            }
-            _ => continue,
-        };
-        let ref_dir = cadmpeg_ir::geometry::derive_reference_direction(surf_axis);
-        let tan_dir = surf_axis.cross(ref_dir);
-        let uv_of = |p: Point3| -> Option<[f64; 2]> {
-            let offset = p.vector_from(surf_origin);
-            let v = offset.dot(surf_axis);
-            let radial = offset - surf_axis.scale(v);
-            if radial.norm() <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
-                return None;
-            }
-            let u = radial.dot(tan_dir).atan2(radial.dot(ref_dir));
-            (u.is_finite() && v.is_finite()).then_some([u, v])
+        let Some(chart) = RevolutionChart::of(&ir.geometry.surfaces[surf_idx].geometry) else {
+            continue;
         };
 
         let loop_coedges = ir.geometry.loops[loop_idx].coedges();
@@ -1217,7 +942,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
             continue;
         }
 
-        let mut loop_edges: Vec<IrLoopEdge> = Vec::with_capacity(loop_coedges.len());
+        let mut loop_edges = Vec::with_capacity(loop_coedges.len());
         let mut complete = true;
         for coedge_id in loop_coedges {
             let Some(&ci) = coedges.get(coedge_id) else {
@@ -1249,7 +974,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                 complete = false;
                 break;
             };
-            let (Some(uv0), Some(uv1)) = (uv_of(p_start), uv_of(p_end)) else {
+            let (Some(uv0), Some(uv1)) = (chart.uv(p_start), chart.uv(p_end)) else {
                 complete = false;
                 break;
             };
@@ -1269,13 +994,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
             };
             match solved {
                 Some(SolvedCurveGeometry::Line(_)) => {
-                    let du = (uv1[0] - uv0[0] + PI).rem_euclid(TAU) - PI;
-                    loop_edges.push(IrLoopEdge {
-                        edge_idx: ei,
-                        du,
-                        pts: vec![[0.0, uv0[1]], [du, uv1[1]]],
-                        flippable: None,
-                    });
+                    loop_edges.push(LoopEdge::line(ei, uv0, uv1));
                 }
                 Some(SolvedCurveGeometry::Circle(circle)) => {
                     let circle_angle = |pt: Point3| -> Option<f64> {
@@ -1297,78 +1016,36 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                             {
                                 return None;
                             }
-                            let a0 = circle_angle(p_edge_start)?;
-                            let a1 = circle_angle(p_edge_end)?;
-                            let sweep = (a1 - a0).rem_euclid(TAU);
-                            (sweep > 1.0e-5 && sweep < TAU - 1.0e-5).then_some([a0, a0 + sweep])
+                            counterclockwise_arc(
+                                circle_angle(p_edge_start)?,
+                                circle_angle(p_edge_end)?,
+                            )
                         });
                     let Some([lo, hi]) = default_range else {
                         complete = false;
                         break;
                     };
                     let sweep = hi - lo;
-                    if sweep <= 1.0e-5
+                    if sweep <= MIN_ARC_SWEEP
                         && p_start.distance(p_end) <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE
                     {
-                        loop_edges.push(IrLoopEdge {
-                            edge_idx: ei,
-                            du: 0.0,
-                            pts: vec![[0.0, uv0[1]]],
-                            flippable: None,
-                        });
+                        loop_edges.push(LoopEdge::sampled(ei, (0.0, vec![[0.0, uv0[1]]])));
                         continue;
                     }
-                    let c_axis = *circle.frame().axis().as_raw();
-                    let coaxial = c_axis.cross(surf_axis).norm() <= AXIS_PARALLEL_TOLERANCE
-                        && circle
-                            .center()
-                            .get()
-                            .vector_from(surf_origin)
-                            .cross(surf_axis)
-                            .norm()
-                            <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE;
-                    if coaxial
+                    if chart.is_coaxial(circle)
                         && p_start.distance(p_end) > ANALYTIC_CURVE_ENDPOINT_TOLERANCE
-                        && sweep > 1.0e-5
-                        && sweep < TAU - 1.0e-5
+                        && is_partial_turn(sweep)
                     {
-                        let p_lo = circle_point_at(circle, lo);
-                        let p_hi = circle_point_at(circle, hi);
-                        let forward_on_curve = p_start.distance(p_lo) <= p_start.distance(p_hi);
-                        let axis_sign = if c_axis.dot(surf_axis) >= 0.0 {
-                            1.0
-                        } else {
-                            -1.0
-                        };
-                        let dir_sign = if forward_on_curve { 1.0 } else { -1.0 };
-                        let du = axis_sign * dir_sign * sweep;
-                        let flipped_du = if du > 0.0 { du - TAU } else { du + TAU };
-                        let fl_start = hi.rem_euclid(TAU);
-                        let fl_range = [fl_start, fl_start + (TAU - sweep)];
-                        loop_edges.push(IrLoopEdge {
-                            edge_idx: ei,
-                            du,
-                            pts: vec![[0.0, uv0[1]], [du, uv1[1]]],
-                            flippable: (!fixed).then(|| IrFlip {
-                                edge_idx: ei,
-                                flipped_range: fl_range,
-                                flipped_du,
-                                flipped_pts: vec![[0.0, uv0[1]], [flipped_du, uv1[1]]],
-                            }),
-                        });
+                        let du = chart.coaxial_turn(circle, [lo, hi], p_start);
+                        let other = (!fixed).then(|| (complement_from_end([lo, hi]), [0.0; 2]));
+                        loop_edges.push(LoopEdge::coaxial_arc(ei, du, uv0, uv1, other));
                     } else {
-                        let Some((du, pts)) =
-                            sample_curve_uv(ctx, curve, [lo, hi], p_start, &uv_of)?
+                        let Some(path) = sample_curve_uv(ctx, curve, [lo, hi], p_start, &chart)?
                         else {
                             complete = false;
                             break;
                         };
-                        loop_edges.push(IrLoopEdge {
-                            edge_idx: ei,
-                            du,
-                            pts,
-                            flippable: None,
-                        });
+                        loop_edges.push(LoopEdge::sampled(ei, path));
                     }
                 }
                 Some(SolvedCurveGeometry::Ellipse(_)) => {
@@ -1383,63 +1060,47 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                             {
                                 return None;
                             }
-                            let a0 = standard_analytic_curve_angle(curve, p_edge_start)?;
-                            let a1 = standard_analytic_curve_angle(curve, p_edge_end)?;
-                            let sweep = (a1 - a0).rem_euclid(TAU);
-                            (sweep > 1.0e-5 && sweep < TAU - 1.0e-5).then_some([a0, a0 + sweep])
+                            counterclockwise_arc(
+                                standard_analytic_curve_angle(curve, p_edge_start)?,
+                                standard_analytic_curve_angle(curve, p_edge_end)?,
+                            )
                         });
                     let Some([lo, hi]) = default_range else {
                         complete = false;
                         break;
                     };
-                    let sweep = hi - lo;
-                    let Some((du, pts)) = sample_curve_uv(ctx, curve, [lo, hi], p_start, &uv_of)?
-                    else {
+                    let Some(path) = sample_curve_uv(ctx, curve, [lo, hi], p_start, &chart)? else {
                         complete = false;
                         break;
                     };
-                    let flippable = if is_cylinder
+                    let mut loop_edge = LoopEdge::sampled(ei, path);
+                    if chart.is_cylinder
                         && !fixed
                         && p_start.distance(p_end) > ANALYTIC_CURVE_ENDPOINT_TOLERANCE
-                        && sweep > 1.0e-5
-                        && sweep < TAU - 1.0e-5
+                        && is_partial_turn(hi - lo)
                     {
-                        let fl_start = hi.rem_euclid(TAU);
-                        let fl_range = [fl_start, fl_start + (TAU - sweep)];
-                        sample_curve_uv(ctx, curve, fl_range, p_start, &uv_of)?.map(
-                            |(flipped_du, flipped_pts)| IrFlip {
-                                edge_idx: ei,
-                                flipped_range: fl_range,
-                                flipped_du,
-                                flipped_pts,
+                        let range = complement_from_end([lo, hi]);
+                        loop_edge.flip = sample_curve_uv(ctx, curve, range, p_start, &chart)?.map(
+                            |(du, pts)| Flip {
+                                range,
+                                du,
+                                pts,
+                                box_gap: [0.0; 2],
                             },
-                        )
-                    } else {
-                        None
-                    };
-                    loop_edges.push(IrLoopEdge {
-                        edge_idx: ei,
-                        du,
-                        pts,
-                        flippable,
-                    });
+                        );
+                    }
+                    loop_edges.push(loop_edge);
                 }
                 Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
                     let [lo, hi] = edge.param_range().map_or_else(
                         || nurbs.full_knot_endpoints().endpoints(),
                         cadmpeg_ir::units::FiniteVector::get,
                     );
-                    let Some((du, pts)) = sample_curve_uv(ctx, curve, [lo, hi], p_start, &uv_of)?
-                    else {
+                    let Some(path) = sample_curve_uv(ctx, curve, [lo, hi], p_start, &chart)? else {
                         complete = false;
                         break;
                     };
-                    loop_edges.push(IrLoopEdge {
-                        edge_idx: ei,
-                        du,
-                        pts,
-                        flippable: None,
-                    });
+                    loop_edges.push(LoopEdge::sampled(ei, path));
                 }
                 _ => {
                     complete = false;
@@ -1451,99 +1112,12 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
             continue;
         }
 
-        let total_du: f64 = loop_edges.iter().map(|e| e.du).sum();
-        let turns = (total_du / TAU).round();
-        if turns.abs() < 0.5 || (total_du - turns * TAU).abs() > 0.12 {
-            continue;
-        }
-        let need: i32 = if (turns - 1.0).abs() < 0.1 {
-            1
-        } else if (turns + 1.0).abs() < 0.1 {
-            -1
-        } else if (turns - 2.0).abs() < 0.1 {
-            2
-        } else if (turns + 2.0).abs() < 0.1 {
-            -2
-        } else {
-            continue;
-        };
-
-        let want_delta = if need > 0 { -TAU } else { TAU };
-        let candidates: Vec<usize> = loop_edges
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, e)| {
-                let fl = e.flippable.as_ref()?;
-                let delta = fl.flipped_du - e.du;
-                ((delta - want_delta).abs() <= 0.18).then_some(idx)
-            })
-            .collect();
-        if candidates.is_empty() {
-            continue;
-        }
-
-        let eval_ir = |flips: &[usize]| -> UvLoopEval {
-            let adapted: Vec<LoopEdgeUv> = loop_edges
-                .iter()
-                .map(|e| LoopEdgeUv {
-                    edge_row: e.edge_idx,
-                    du: e.du,
-                    pts: e.pts.clone(),
-                    flippable: e.flippable.as_ref().map(|fl| FlipCandidate {
-                        flipped_directed: fl.flipped_range,
-                        flipped_du: fl.flipped_du,
-                        flipped_pts: fl.flipped_pts.clone(),
-                        orig_box_gap: 0.0,
-                        flipped_box_gap: 0.0,
-                    }),
-                })
-                .collect();
-            evaluate_uv_loop(&adapted, flips)
-        };
-
-        let chosen: Option<Vec<usize>> = if need.abs() == 1 {
-            let mut valid = Vec::new();
-            for &ci in &candidates {
-                let ev = eval_ir(&[ci]);
-                if !ev.has_crossing && !ev.has_overlap && ev.u_span <= TAU + 2.0e-2 {
-                    valid.push((ci, ev.u_span));
-                }
-            }
-            if valid.is_empty() {
-                None
-            } else {
-                valid.sort_by(|a, b| a.1.total_cmp(&b.1));
-                Some(vec![valid[0].0])
-            }
-        } else if need.abs() == 2 && candidates.len() <= 12 {
-            let mut valid = Vec::new();
-            for a in 0..candidates.len() {
-                for b in (a + 1)..candidates.len() {
-                    let pair = [candidates[a], candidates[b]];
-                    if loop_edges[pair[0]].edge_idx == loop_edges[pair[1]].edge_idx {
-                        continue;
-                    }
-                    let ev = eval_ir(&pair);
-                    if !ev.has_crossing && !ev.has_overlap && ev.u_span <= TAU + 2.0e-2 {
-                        valid.push((pair, ev.u_span));
-                    }
-                }
-            }
-            if valid.is_empty() {
-                None
-            } else {
-                valid.sort_by(|a, b| a.1.total_cmp(&b.1));
-                Some(valid[0].0.to_vec())
-            }
-        } else {
-            None
-        };
-
-        if let Some(indices) = chosen {
-            for idx in indices {
-                if let Some(fl) = &loop_edges[idx].flippable {
-                    flipped_edges.insert(fl.edge_idx, fl.flipped_range);
-                }
+        for idx in arcs_to_turn(&loop_edges, &DOCUMENT_WINDING)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(flip) = &loop_edges[idx].flip {
+                flipped_edges.insert(loop_edges[idx].edge, flip.range);
             }
         }
     }
@@ -1823,33 +1397,26 @@ fn synchronize_ir_complementary_cap_arcs(
                 else {
                     continue;
                 };
-                if !same_circle_carrier(c_known, c_target)
-                    || !same_distinct_unordered_pair(ends_known, ends_target)
-                {
-                    continue;
-                }
                 let r_known = ordered_range(flipped_edges[&known]);
                 let Some(r_target) = ir.geometry.edges[target]
                     .param_range()
                     .map(cadmpeg_ir::units::FiniteVector::get)
                     .or_else(|| {
                         let geom = CurveGeometry::Solved(SolvedCurveGeometry::Circle(*c_target));
-                        let a0 = standard_analytic_curve_angle(&geom, ends_target[0])?;
-                        let a1 = standard_analytic_curve_angle(&geom, ends_target[1])?;
-                        let sweep = (a1 - a0).rem_euclid(std::f64::consts::TAU);
-                        (sweep > 1.0e-5 && sweep < std::f64::consts::TAU - 1.0e-5)
-                            .then_some([a0, a0 + sweep])
+                        counterclockwise_arc(
+                            standard_analytic_curve_angle(&geom, ends_target[0])?,
+                            standard_analytic_curve_angle(&geom, ends_target[1])?,
+                        )
                     })
                 else {
                     continue;
                 };
-                if circles_overlap_same_arc(c_known, r_known, c_target, r_target) {
-                    if let Some(comp) =
-                        complementary_circle_range(c_known, r_known, c_target, ends_target)
-                    {
-                        flipped_edges.insert(target, comp);
-                        added = true;
-                    }
+                if let Some(comp) = overlapping_partner_range(
+                    (c_known, r_known, ends_known),
+                    (c_target, r_target, ends_target),
+                ) {
+                    flipped_edges.insert(target, comp);
+                    added = true;
                 }
             }
         }
@@ -1876,11 +1443,11 @@ fn rebuild_flipped_planar_circle_pcurve(
     {
         return None;
     }
-    let center_uv = analytic_surface_uv(surface, center)?;
+    let center_uv = analytic_surface_parameters(surface, center)?;
     let p_lo = circle_point_at(circle, ordered[0]);
     let p_mid = circle_point_at(circle, 0.5 * (ordered[0] + ordered[1]));
-    let lo_uv = analytic_surface_uv(surface, p_lo)?;
-    let mid_uv = analytic_surface_uv(surface, p_mid)?;
+    let lo_uv = analytic_surface_parameters(surface, p_lo)?;
+    let mid_uv = analytic_surface_parameters(surface, p_mid)?;
     let a0 = (lo_uv.v - center_uv.v).atan2(lo_uv.u - center_uv.u);
     let a_mid = unwrap_angle((mid_uv.v - center_uv.v).atan2(mid_uv.u - center_uv.u), a0);
     let sweep = ordered[1] - ordered[0];
@@ -1910,7 +1477,7 @@ fn rebuild_flipped_planar_circle_pcurve(
     Some((geometry, plane_range))
 }
 
-fn circle_point_at(circle: &CircleCurve, angle: f64) -> Point3 {
+pub(super) fn circle_point_at(circle: &CircleCurve, angle: f64) -> Point3 {
     let center = circle.center().get();
     let reference = *circle.frame().reference().as_raw();
     let tangent = circle.frame().axis().as_raw().cross(reference);
@@ -1920,6 +1487,72 @@ fn circle_point_at(circle: &CircleCurve, angle: f64) -> Point3 {
         center.y + r * (angle.cos() * reference.y + angle.sin() * tangent.y),
         center.z + r * (angle.cos() * reference.z + angle.sin() * tangent.z),
     )
+}
+
+/// The sweep below which, and the distance from a whole turn below which, an
+/// arc between two points is not a part of its circle.
+const MIN_ARC_SWEEP: f64 = 1.0e-5;
+
+fn is_partial_turn(sweep: f64) -> bool {
+    sweep > MIN_ARC_SWEEP && sweep < std::f64::consts::TAU - MIN_ARC_SWEEP
+}
+
+/// The arc from the angle `start` to the angle `end` in increasing angle.
+fn counterclockwise_arc(start: f64, end: f64) -> Option<[f64; 2]> {
+    let sweep = (end - start).rem_euclid(std::f64::consts::TAU);
+    is_partial_turn(sweep).then_some([start, start + sweep])
+}
+
+/// The rest of the circle of the arc `[lo, hi]`, in increasing angle.
+fn complement_from_end([lo, hi]: [f64; 2]) -> [f64; 2] {
+    let start = hi.rem_euclid(std::f64::consts::TAU);
+    [start, start + (std::f64::consts::TAU - (hi - lo))]
+}
+
+/// The shorter of the two directed arcs between two points, as an interval.
+fn shorter_arc((forward, backward): ([f64; 2], [f64; 2])) -> [f64; 2] {
+    let forward = ordered_range(forward);
+    let backward = ordered_range(backward);
+    if forward[1] - forward[0] <= backward[1] - backward[0] {
+        forward
+    } else {
+        backward
+    }
+}
+
+/// The directed arc that does not hold the middle of `range`.
+fn other_arc((forward, backward): ([f64; 2], [f64; 2]), [lo, hi]: [f64; 2]) -> [f64; 2] {
+    if angle_strictly_in_periodic_arc(lo.midpoint(hi), forward) {
+        backward
+    } else {
+        forward
+    }
+}
+
+/// The interval that an edge takes where it closes a two-edge loop with the
+/// known edge but holds the same arc: the other arc of their circle. Each edge
+/// is its circle, its interval and its end points.
+fn overlapping_partner_range(
+    (known, known_range, known_ends): (&CircleCurve, [f64; 2], [Point3; 2]),
+    (target, target_range, target_ends): (&CircleCurve, [f64; 2], [Point3; 2]),
+) -> Option<[f64; 2]> {
+    if !same_circle_carrier(known, target)
+        || !same_distinct_unordered_pair(known_ends, target_ends)
+        || !circles_overlap_same_arc(known, known_range, target, target_range)
+    {
+        return None;
+    }
+    complementary_circle_range(known, known_range, target, target_ends)
+}
+
+fn incident_bounds(
+    faces: &BTreeSet<usize>,
+    face_bounds: &[Option<StandardFaceBounds>],
+) -> Vec<StandardFaceBounds> {
+    faces
+        .iter()
+        .filter_map(|&face| face_bounds.get(face).and_then(|bounds| *bounds))
+        .collect()
 }
 
 fn ellipse_directed_arcs(
@@ -1984,146 +1617,6 @@ fn ellipse_bounds_excess(
     bounds: &[StandardFaceBounds],
 ) -> f64 {
     ellipse_bounds_gaps(ellipse, ordered, bounds).0
-}
-
-type SampledCurveUv = (f64, Vec<[f64; 2]>);
-
-fn sample_curve_uv(
-    ctx: &DecodeContext<'_>,
-    curve: &CurveGeometry,
-    range: [f64; 2],
-    p_start: Point3,
-    uv_of: &impl Fn(Point3) -> Option<[f64; 2]>,
-) -> Result<Option<SampledCurveUv>, cadmpeg_core::CodecError> {
-    use std::f64::consts::{PI, TAU};
-    const SAMPLES: u32 = 16;
-
-    let Some(p_lo) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-        cadmpeg_ir::eval::decode::curve_point(ctx, curve, range[0]),
-    )?)?
-    else {
-        return Ok(None);
-    };
-    let Some(p_hi) = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-        cadmpeg_ir::eval::decode::curve_point(ctx, curve, range[1]),
-    )?)?
-    else {
-        return Ok(None);
-    };
-    let (t0, t1) = if p_start.distance(p_lo.get()) <= p_start.distance(p_hi.get()) {
-        (range[0], range[1])
-    } else {
-        (range[1], range[0])
-    };
-    let mut pts = Vec::with_capacity(usize::try_from(SAMPLES).unwrap_or(16) + 1);
-    let mut prev_u: Option<f64> = None;
-    let mut acc_u = 0.0_f64;
-    for step in 0..=SAMPLES {
-        let frac = f64::from(step) / f64::from(SAMPLES);
-        let t = t0 + (t1 - t0) * frac;
-        let Some(p) =
-            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::curve_point(ctx, curve, t),
-            )?)?
-        else {
-            return Ok(None);
-        };
-        let Some([u, v]) = uv_of(p.get()) else {
-            return Ok(None);
-        };
-        if let Some(pu) = prev_u {
-            let step_du = (u - pu + PI).rem_euclid(TAU) - PI;
-            acc_u += step_du;
-        }
-        prev_u = Some(u);
-        pts.push([acc_u, v]);
-    }
-    Ok(Some((acc_u, pts)))
-}
-
-struct UvLoopEval {
-    u_span: f64,
-    has_crossing: bool,
-    has_overlap: bool,
-}
-
-fn evaluate_uv_loop(edges: &[LoopEdgeUv], flip_indices: &[usize]) -> UvLoopEval {
-    let mut cur_u = 0.0_f64;
-    let mut min_u = 0.0_f64;
-    let mut max_u = 0.0_f64;
-    let mut edge_polys: Vec<Vec<[f64; 2]>> = Vec::with_capacity(edges.len());
-
-    for (idx, edge) in edges.iter().enumerate() {
-        let flipped = flip_indices.contains(&idx);
-        let (du, local_pts) = match (&edge.flippable, flipped) {
-            (Some(fl), true) => (fl.flipped_du, fl.flipped_pts.as_slice()),
-            _ => (edge.du, edge.pts.as_slice()),
-        };
-        let mut poly = Vec::with_capacity(local_pts.len());
-        for &[lu, lv] in local_pts {
-            let u = cur_u + lu;
-            min_u = min_u.min(u);
-            max_u = max_u.max(u);
-            poly.push([u, lv]);
-        }
-        cur_u += du;
-        edge_polys.push(poly);
-    }
-
-    let n = edge_polys.len();
-    let mut has_crossing = false;
-    let mut has_overlap = false;
-    for i in 0..n {
-        for j in (i + 1)..n {
-            let adj = j == i + 1 || (i == 0 && j + 1 == n);
-            let pi = &edge_polys[i];
-            let pj = &edge_polys[j];
-            // Check co-linear horizontal overlap at same v.
-            if pi.len() == 2
-                && pj.len() == 2
-                && (pi[0][1] - pi[1][1]).abs() <= 1.0e-3
-                && (pj[0][1] - pj[1][1]).abs() <= 1.0e-3
-                && (pi[0][1] - pj[0][1]).abs() <= 1.0e-3
-            {
-                let lo_i = pi[0][0].min(pi[1][0]);
-                let hi_i = pi[0][0].max(pi[1][0]);
-                let lo_j = pj[0][0].min(pj[1][0]);
-                let hi_j = pj[0][0].max(pj[1][0]);
-                if hi_i.min(hi_j) - lo_i.max(lo_j) > 1.0e-3 {
-                    has_overlap = true;
-                }
-            }
-            if adj {
-                continue;
-            }
-            for si in pi.windows(2) {
-                for sj in pj.windows(2) {
-                    if segments_properly_cross_2d(si[0], si[1], sj[0], sj[1]) {
-                        has_crossing = true;
-                    }
-                }
-            }
-        }
-    }
-
-    UvLoopEval {
-        u_span: max_u - min_u,
-        has_crossing,
-        has_overlap,
-    }
-}
-
-fn segments_properly_cross_2d(p0: [f64; 2], p1: [f64; 2], q0: [f64; 2], q1: [f64; 2]) -> bool {
-    let seg_p = [p1[0] - p0[0], p1[1] - p0[1]];
-    let seg_q = [q1[0] - q0[0], q1[1] - q0[1]];
-    let den = seg_p[0] * seg_q[1] - seg_p[1] * seg_q[0];
-    if den.abs() <= SEGMENT_CROSSING_DENOM_TOLERANCE {
-        return false;
-    }
-    let delta = [q0[0] - p0[0], q0[1] - p0[1]];
-    let t_param = (delta[0] * seg_q[1] - delta[1] * seg_q[0]) / den;
-    let u_param = (delta[0] * seg_p[1] - delta[1] * seg_p[0]) / den;
-    t_param > 1.0e-3 && t_param < 1.0 - 1.0e-3 && u_param > 1.0e-3 && u_param < 1.0 - 1.0e-3
 }
 
 fn merge_proposal(
@@ -2927,56 +2420,6 @@ mod tests {
             &circle,
             [PI, TAU]
         ));
-    }
-
-    #[test]
-    fn evaluate_uv_loop_rejects_overlap_and_accepts_repaired_winding() {
-        let edges = vec![
-            LoopEdgeUv {
-                edge_row: 0,
-                du: 0.0,
-                pts: vec![[0.0, 0.0], [0.0, 1.0]],
-                flippable: None,
-            },
-            LoopEdgeUv {
-                edge_row: 1,
-                du: 1.0,
-                pts: vec![[0.0, 1.0], [1.0, 1.0]],
-                flippable: Some(FlipCandidate {
-                    flipped_directed: [1.0, TAU],
-                    flipped_du: 1.0 - TAU,
-                    flipped_pts: vec![[0.0, 1.0], [1.0 - TAU, 1.0]],
-                    orig_box_gap: 0.0,
-                    flipped_box_gap: 0.0,
-                }),
-            },
-            LoopEdgeUv {
-                edge_row: 2,
-                du: 0.0,
-                pts: vec![[0.0, 1.0], [0.0, 0.0]],
-                flippable: None,
-            },
-            LoopEdgeUv {
-                edge_row: 3,
-                du: TAU - 1.0,
-                pts: vec![[0.0, 0.0], [TAU - 1.0, 0.0]],
-                flippable: Some(FlipCandidate {
-                    flipped_directed: [0.0, 1.0],
-                    flipped_du: -1.0,
-                    flipped_pts: vec![[0.0, 0.0], [-1.0, 0.0]],
-                    orig_box_gap: 0.0,
-                    flipped_box_gap: 0.0,
-                }),
-            },
-        ];
-        let flip_short = evaluate_uv_loop(&edges, &[3]);
-        assert!(!flip_short.has_crossing);
-        assert!(!flip_short.has_overlap);
-        assert!((flip_short.u_span - 1.0).abs() < 1.0e-12);
-        let flip_long = evaluate_uv_loop(&edges, &[1]);
-        assert!(!flip_long.has_crossing);
-        assert!(!flip_long.has_overlap);
-        assert!((flip_long.u_span - (TAU - 1.0)).abs() < 1.0e-12);
     }
 
     #[test]

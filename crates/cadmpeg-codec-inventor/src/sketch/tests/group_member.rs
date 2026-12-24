@@ -151,6 +151,7 @@ fn the_inventory_admits_a_group_member_and_keeps_a_broken_one_unresolved() {
     trailing.push(0);
     let refused = inventory_with_record_at(&trailing, 19).expect("inventory");
     assert!(refused.text_members.is_empty());
+    assert_eq!(refused.issues.len(), 1);
 }
 
 #[test]

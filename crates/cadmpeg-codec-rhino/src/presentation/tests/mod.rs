@@ -1496,6 +1496,20 @@ fn legacy_rdk_material_userdata_rejects_malformed_xml() {
     assert!(matches!(error, FramingError::Structural { .. }));
 }
 
+fn object_rendering(
+    bytes: &[u8],
+) -> Result<super::RenderingAttributesPresentation, crate::chunks::FramingError> {
+    let mut reader = crate::chunks::BoundedReader::new(bytes, 0, bytes.len())?;
+    let parsed = settings::parse_rendering_attributes(
+        bytes,
+        &mut reader,
+        ArchiveVersion::V8,
+        settings::RenderingAttributesKind::Object,
+        &mut crate::loss::Diagnostics::new(),
+    )?;
+    rendering_attributes(Some(&parsed))
+}
+
 #[test]
 fn rendering_attributes_transfer_mapping_channels_and_flags() {
     let mut channel_body = 7_i32.to_le_bytes().to_vec();
@@ -1515,13 +1529,7 @@ fn rendering_attributes_transfer_mapping_channels_and_flags() {
     rendering_body.extend([0xee, 0xff]);
     let bytes = anonymous(3, &rendering_body);
 
-    let value = rendering_attributes(
-        &bytes,
-        Some(0..bytes.len()),
-        ArchiveVersion::V8,
-        settings::RenderingAttributesKind::Object,
-    )
-    .expect("object rendering attributes");
+    let value = object_rendering(&bytes).expect("object rendering attributes");
     assert!(value.materials.is_empty());
     assert_eq!(value.mappings.len(), 1);
     assert_eq!(
@@ -1558,12 +1566,7 @@ fn rendering_attributes_reject_negative_nested_version_minors() {
             object_rendering_with_minors(1, 0, Some(0), Some(-1)),
         ),
     ] {
-        let result = rendering_attributes(
-            &bytes,
-            Some(0..bytes.len()),
-            ArchiveVersion::V8,
-            settings::RenderingAttributesKind::Object,
-        );
+        let result = object_rendering(&bytes);
         assert!(result.is_err(), "negative {label} minor was admitted");
     }
 }
@@ -1590,13 +1593,7 @@ fn rendering_material_reference_consumes_obsolete_mapping_channels() {
     rendering_body.extend([1, 1, 0]);
     let bytes = anonymous(3, &rendering_body);
 
-    let value = rendering_attributes(
-        &bytes,
-        Some(0..bytes.len()),
-        ArchiveVersion::V8,
-        settings::RenderingAttributesKind::Object,
-    )
-    .expect("obsolete material-reference mapping array");
+    let value = object_rendering(&bytes).expect("obsolete material-reference mapping array");
     assert_eq!(value.materials.len(), 1);
     assert_eq!(
         value.materials[0].front_material_uuid,
@@ -1780,7 +1777,13 @@ mod utf16;
 fn a_negative_minor_mapping_channel_is_undecoded() {
     let archive = crate::chunks::ArchiveVersion::V5;
     let chunk = crate::test_support::test_dump::anonymous_chunk(archive, -1, &[0; 24]);
-    let error = super::parse_rendering_mapping_channel(&chunk, 0, chunk.len(), archive, false)
-        .expect_err("negative minor");
+    let mut reader = crate::chunks::BoundedReader::new(&chunk, 0, chunk.len()).expect("channel");
+    let error = settings::read_rendering_channel(
+        &chunk,
+        &mut reader,
+        archive,
+        &mut crate::loss::Diagnostics::new(),
+    )
+    .expect_err("negative minor");
     assert_eq!(error.cause(), cadmpeg_ir::unknown::part::Cause::Undecoded);
 }

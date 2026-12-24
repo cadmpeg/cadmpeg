@@ -31,6 +31,26 @@ pub(super) fn exact_same_segment_record_reference(bytes: &[u8], at: usize) -> Op
     (cursor == at.checked_add(11)?).then_some((target, u64::try_from(at.checked_add(1)?).ok()?))
 }
 
+/// The start and the paired header of the one record `record_index` that has
+/// `class_tag`, spans `frame_length` bytes and ends at a header with
+/// `paired_class_tag`.
+pub(super) fn exact_record_frame(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    record_index: u32,
+    [class_tag, paired_class_tag]: [&str; 2],
+    frame_length: usize,
+) -> Option<(usize, usize)> {
+    let mut candidates = records.frames(record_index).filter(|(start, paired_at)| {
+        Some(*paired_at) == start.checked_add(frame_length)
+            && exact_indexed_header_at(bytes, *start, record_index).as_deref() == Some(class_tag)
+            && exact_indexed_header_at(bytes, *paired_at, record_index).as_deref()
+                == Some(paired_class_tag)
+    });
+    let candidate = candidates.next()?;
+    candidates.next().is_none().then_some(candidate)
+}
+
 pub(in crate::design::decode) fn rigid_transform_at(
     bytes: &[u8],
     at: usize,

@@ -7,6 +7,7 @@ use super::face_operand_frames::has_typed_edge_treatment_group;
 use super::face_sources::indexed_operand_headers;
 use crate::bytes::{lp_ascii_filtered_view, take_reference};
 use crate::container::ContainerScan;
+use crate::design::decode::mesh::MESH_OPERATION_GROUP_TYPE_GUID;
 use crate::design::decode::record::{recover, DesignRecord};
 use crate::design::decode::scopes::extrude::{
     extrude_marked_reference_slots, is_class_296_two_sided_to_faces_scope,
@@ -15,7 +16,7 @@ use crate::design::decode::scopes::parameter_scope::payload_prologue;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::design::decode::text::design_record_id;
-use crate::design::{design_feature_family, DesignFeatureFamily};
+use crate::design::{design_feature_family, is_solid_primitive, DesignFeatureFamily};
 use crate::ids::native_stream;
 use crate::layout::{
     construction_operand_affine_transform_frame as trailing_affine,
@@ -31,6 +32,7 @@ use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
 };
+use crate::records::feature::mesh_operation::PLANE_CUT_KIND;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::references::LostEdgeReference;
 use crate::records::topology::construction::{
@@ -51,7 +53,7 @@ use std::collections::{HashMap, HashSet};
 /// registers with the point-data type is a point-data record and not a group;
 /// any other record, registered or not, is parsed.
 pub(super) fn reference_group_parse(
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record_index: u32,
     parse: impl FnOnce() -> ConstructionOperandGroupParse,
 ) -> ConstructionOperandGroupParse {
@@ -62,7 +64,10 @@ pub(super) fn reference_group_parse(
     }
 }
 
-fn is_point_data_record(stream_types: &HashMap<u64, (&str, u32)>, record_index: u32) -> bool {
+fn is_point_data_record(
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
+    record_index: u32,
+) -> bool {
     stream_types
         .get(&u64::from(record_index))
         .is_some_and(|(type_guid, _)| {
@@ -115,10 +120,12 @@ pub(crate) fn decode_construction_operand_groups(
             || scope.kind() == crate::records::feature::scope::DesignFeatureKind::SplitFace
             || scope.kind() == crate::records::feature::scope::DesignFeatureKind::PathPattern
             || scope.mesh_face_groups().is_some()
+            || scope.kind_name() == PLANE_CUT_KIND
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Scale)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::CircularPattern)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::RectangularPattern)
             || design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Mirror)
+            || is_solid_primitive(&scope.kind())
             || scope.kind() == crate::records::feature::scope::DesignFeatureKind::RemoveBody
             || scope.kind() == crate::records::feature::scope::DesignFeatureKind::ReverseNormal
             || scope.rib_operation().is_some()
@@ -178,6 +185,15 @@ pub(crate) fn decode_construction_operand_groups(
                 continue;
             }
             if scope.emboss_operand_construction().is_some() && !matches!(ordinal, 0 | 2) {
+                continue;
+            }
+            if scope.kind_name() == PLANE_CUT_KIND
+                && registered
+                    .get(&u64::from(record_index))
+                    .is_none_or(|(type_guid, _)| {
+                        type_guid.eq_ignore_ascii_case(MESH_OPERATION_GROUP_TYPE_GUID)
+                    })
+            {
                 continue;
             }
             let (Ok(ordinal), Some(header)) =
