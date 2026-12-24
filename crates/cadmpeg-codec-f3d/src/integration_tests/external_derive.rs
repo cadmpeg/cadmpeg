@@ -144,7 +144,7 @@ fn a_derive_of_a_single_design_links_its_source_document_at_the_referenced_versi
                 .iter()
                 .find(|row| row.id == context.definition)
                 .unwrap();
-            assert_eq!(definition.source_name.as_deref(), Some("Bracket"));
+            assert_eq!(definition.label.as_deref(), Some("Bracket"));
             let Storage::External(document) = &definition.storage else {
                 panic!("the source document is external");
             };
@@ -189,6 +189,25 @@ fn a_derive_stays_native_where_no_reference_has_its_asset_guid() {
         charged(&result, F3dLossCode::FeatureDeriveSourceVersionAssumed),
         0
     );
+}
+
+#[test]
+fn a_derive_without_a_body_or_sketch_source_adds_no_document_and_no_version_loss() {
+    let result = decode(&design(&[], ASSET), DecodeDemand::everything());
+    let item = derive_item(&result);
+    assert_eq!(item.name.as_deref(), Some("Derived from Bracket"));
+    assert!(matches!(
+        item.definition.operation,
+        FeatureOperation::Native { .. }
+    ));
+    assert_eq!(
+        charged(&result, F3dLossCode::FeatureDeriveSourceVersionAssumed),
+        0
+    );
+    let definitions = &result.ir().model.product_definitions;
+    assert!(definitions
+        .iter()
+        .all(|row| !matches!(row.storage, Storage::External(_))));
 }
 
 #[test]

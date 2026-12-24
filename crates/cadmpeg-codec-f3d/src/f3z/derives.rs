@@ -18,7 +18,6 @@ use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use serde::de::IgnoredAny;
 use serde::Deserialize;
 
 use super::F3zSession;
@@ -27,6 +26,7 @@ use crate::design::decode::external_derive::{
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::derived_base::is_derived_base_kind;
+use crate::records::identity::Located;
 use crate::xref::message_name;
 
 pub(super) mod single;
@@ -72,7 +72,7 @@ impl Followed {
     }
 }
 
-cadmpeg_core::named_optional_field!(deserialize_label, IgnoredAny, "label");
+cadmpeg_core::named_optional_field!(deserialize_label, Located<String>, "label");
 
 /// A scope row of the Design stream, as far as the join reads it.
 #[derive(Deserialize)]
@@ -83,15 +83,19 @@ struct ScopeRow {
     kind: String,
     /// The custom label that the scope tail stores.
     #[serde(default, deserialize_with = "deserialize_label")]
-    label: Option<IgnoredAny>,
+    label: Option<Located<String>>,
 }
 
-impl ScopeRow {
-    /// Whether the feature of this derived base scope has the default name of
-    /// its kind.
-    fn is_unlabeled_derived_base(&self) -> bool {
-        self.label.is_none() && is_derived_base_kind(&self.kind)
-    }
+/// The name of the timeline item of `derive`, whose derived base scopes are
+/// `scopes`: the first custom label of a scope, else the name that the derive
+/// record stores.
+fn item_name<'a>(derive: &'a DesignExternalDerive, scopes: &[&'a ScopeRow]) -> Option<&'a str> {
+    scopes
+        .iter()
+        .filter_map(|row| row.label.as_ref())
+        .map(|label| label.value.as_str())
+        .chain([derive.derived_name.as_str()])
+        .find(|name| !name.trim().is_empty())
 }
 
 fn read_document(
@@ -453,7 +457,7 @@ fn other_elements(derive: &DesignExternalDerive) -> usize {
 /// Gives each followed source member that the merge did not read an external
 /// definition, and links the stored feature of each derive scope to the
 /// definition of its source member. The timeline item of a derive takes the
-/// name that the derive record stores.
+/// custom label of its scope, else the name that the derive record stores.
 pub(super) fn apply(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -481,7 +485,7 @@ pub(super) fn apply(
             ctx.charge_entities(1, "F3Z derive source definition")?;
             let mut definition =
                 ProductDefinition::new(id.clone(), Storage::External(document.clone()));
-            definition.source_name = followed
+            definition.label = followed
                 .documents
                 .values()
                 .flatten()
@@ -518,18 +522,20 @@ pub(super) fn apply(
             let item = member.as_ref().and_then(|member| {
                 timeline_item(&ir.design.features, member.as_deref(), derive.record_index)
             });
+            let bases = wanted
+                .iter()
+                .copied()
+                .filter(|row| is_derived_base_kind(&row.kind))
+                .collect::<Vec<_>>();
             let named = item.or_else(|| {
-                let unlabeled = wanted
-                    .iter()
-                    .filter(|row| row.is_unlabeled_derived_base())
-                    .map(|row| row.id.as_str())
-                    .collect::<Vec<_>>();
-                scope_feature(&ir.design.features, &unlabeled)
+                let ids = bases.iter().map(|row| row.id.as_str()).collect::<Vec<_>>();
+                scope_feature(&ir.design.features, &ids)
             });
-            if let Some(feature) = named.and_then(|at| ir.design.features.get_mut(at)) {
-                if !derive.derived_name.trim().is_empty() {
-                    feature.name = Some(derive.derived_name.clone());
-                }
+            if let (Some(feature), Some(name)) = (
+                named.and_then(|at| ir.design.features.get_mut(at)),
+                item_name(derive, &bases),
+            ) {
+                feature.name = Some(name.to_owned());
             }
             // The link names a sketch that the merge did not read by its record
             // index, as it names a body.

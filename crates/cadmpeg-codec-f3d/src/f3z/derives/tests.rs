@@ -139,7 +139,13 @@ struct ScopeRecord {
     record_index: u64,
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    label: Option<&'static str>,
+    label: Option<Label>,
+}
+
+#[derive(serde::Serialize)]
+struct Label {
+    value: &'static str,
+    offset: u64,
 }
 
 /// A document with the derived base scopes [`SCOPE`] and [`OTHER`], each with
@@ -158,7 +164,7 @@ fn derived_document(
                 id: id.to_owned(),
                 record_index,
                 kind: "Derived Base Feature",
-                label,
+                label: label.map(|value| Label { value, offset: 7 }),
             }),
         )
         .unwrap();
@@ -242,7 +248,7 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
     assert_eq!(notes.len(), 1);
     assert!(notes[0].contains("1 stored feature(s) linked") && notes[0].contains("external"));
     assert_eq!(
-        ir.model.product_definitions[0].source_name.as_deref(),
+        ir.model.product_definitions[0].label.as_deref(),
         Some("source")
     );
     assert_eq!(
@@ -253,6 +259,45 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
         ir.design.features[1].name.as_deref(),
         Some("Derived from source")
     );
+}
+
+#[test]
+fn the_timeline_item_of_a_derive_takes_the_label_of_its_scope_before_the_record_name() {
+    for (label, name) in [
+        (Some("My bracket"), "My bracket"),
+        (None, "Derived from source"),
+    ] {
+        let ctx = service_decode_context();
+        let mut ir = derived_document(&ctx, label);
+        let kind = crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
+        let mut item = feature(
+            2,
+            FeatureOperation::Native {
+                kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).unwrap(),
+                marker: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            },
+            Some("f3d:Design/BulkStream.dat:design-feature-timeline#1"),
+        );
+        item.id = FeatureId::mint("f3d:design:timeline-item#1:5").unwrap();
+        // The scope of the derive has no feature of its own.
+        ir.design.features = vec![item];
+        apply(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+            &followed(vec![275, 276]),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(ir.design.features[0].name.as_deref(), Some(name));
+        assert!(matches!(
+            &ir.design.features[0].definition.operation,
+            FeatureOperation::Stored { .. }
+        ));
+    }
 }
 
 #[test]

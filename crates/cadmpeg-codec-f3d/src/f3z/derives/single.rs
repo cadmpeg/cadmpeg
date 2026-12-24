@@ -3,12 +3,15 @@
 //! that its reference table names
 //! ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, StoredOrigin};
+use cadmpeg_ir::design::selection::{PickContext, Picks};
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::ExternalDocument;
 
@@ -16,7 +19,7 @@ use super::Followed;
 use crate::container::ContainerScan;
 use crate::design::decode::external_derive::{decode_external_derives, DesignExternalDerive};
 use crate::loss::F3dLossCode;
-use crate::xref::{message_name, XrefTable};
+use crate::xref::{document_definition_id, message_name, XrefTable};
 
 /// The name that a message gives the decoded document.
 const ROOT: &str = "the document";
@@ -65,6 +68,33 @@ fn source_path<'a>(table: &'a XrefTable, guid: &str) -> Option<&'a str> {
     paths.all(|other| other == path).then_some(path)
 }
 
+/// The definitions that the links of `features` name.
+fn linked_definitions(features: &[Feature]) -> BTreeSet<ProductDefinitionId> {
+    let mut linked = BTreeSet::new();
+    for feature in features {
+        let FeatureOperation::Stored {
+            origin: StoredOrigin::Linked(link),
+            ..
+        } = &feature.definition.operation
+        else {
+            continue;
+        };
+        linked.extend(link.document.iter().map(|named| named.definition.clone()));
+        if let Some(Picks::Named(picks)) = link.source.as_ref().map(|source| &source.picks) {
+            linked.extend(
+                picks
+                    .as_slice()
+                    .iter()
+                    .filter_map(|pick| match &pick.context {
+                        Some(PickContext::Definition(named)) => Some(named.definition.clone()),
+                        _ => None,
+                    }),
+            );
+        }
+    }
+    linked
+}
+
 fn follow(derives: Vec<DesignExternalDerive>, table: &XrefTable) -> Followed {
     let mut followed = Followed {
         root: ROOT.to_owned(),
@@ -92,7 +122,8 @@ fn follow(derives: Vec<DesignExternalDerive>, table: &XrefTable) -> Followed {
 
 /// Links the derives of `decoded` to the external definitions of their source
 /// documents. A definition has the version that the reference table names. A
-/// loss reports that no stored field ties the results of the derive to it.
+/// loss reports that no stored field ties the results of the derive to it. A
+/// source document that no feature links gets neither.
 pub(in crate::f3z) fn apply(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -102,6 +133,13 @@ pub(in crate::f3z) fn apply(
     if followed.documents.is_empty() {
         return Ok(());
     }
+    let held = decoded
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|definition| definition.id.clone())
+        .collect::<BTreeSet<_>>();
     super::apply(
         ctx,
         token,
@@ -110,11 +148,18 @@ pub(in crate::f3z) fn apply(
         &mut decoded.body.losses,
         &mut decoded.body.notes,
     )?;
+    let linked = linked_definitions(&decoded.ir.design.features);
+    decoded
+        .ir
+        .model
+        .product_definitions
+        .retain(|definition| held.contains(&definition.id) || linked.contains(&definition.id));
     for (derive, path) in followed.documents.values().flatten() {
-        if followed
-            .identities
-            .get(path)
-            .is_some_and(|document| document.version.is_some())
+        if linked.contains(&document_definition_id(path))
+            && followed
+                .identities
+                .get(path)
+                .is_some_and(|document| document.version.is_some())
         {
             let known = followed.identities.keys().map(String::as_str);
             decoded
