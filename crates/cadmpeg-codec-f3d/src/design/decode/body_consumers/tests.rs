@@ -584,6 +584,197 @@ fn a_join_consumes_a_participant_that_its_run_omits_where_no_other_scope_does() 
     assert_eq!(consumption(&bytes, &meta), by(&[41], &[41]));
 }
 
+#[test]
+fn a_stitch_consumes_the_hidden_surfaces_of_its_consumed_run() {
+    for typed in [false, true] {
+        for (consumed, target_hidden, bodies) in [
+            (&[30, 31][..], true, &[50, 51][..]),
+            (&[30, 31][..], false, &[50][..]),
+            (&[30][..], true, &[50][..]),
+            (&[][..], true, &[][..]),
+        ] {
+            let runs = Runs {
+                prologue: PROLOGUE,
+                created: &[],
+                consumed,
+                typed,
+            };
+            let (bytes, mut meta) = extrude_source(0, &runs, target_hidden);
+            meta.types[1] = design_type(SURFACE_STITCH_TYPE_GUID, None, 0, "Fusion", vec![40]);
+            let expected: HashMap<_, _> = bodies
+                .iter()
+                .map(|body| (*body, BTreeSet::from([40])))
+                .collect();
+            assert_eq!(
+                consumption(&bytes, &meta),
+                (expected, BTreeSet::new()),
+                "{consumed:?} typed {typed} target hidden {target_hidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_stitch_leaves_a_surface_that_its_run_omits_to_the_scope_that_consumes_it() {
+    // The Stitch, record 40, selects the nodes 30 and 31 and consumes node 30.
+    let consumed = |later: Option<&[Item]>| {
+        let runs = Runs {
+            prologue: PROLOGUE,
+            created: &[],
+            consumed: &[30],
+            typed: false,
+        };
+        let (mut bytes, mut meta) = extrude_source(0, &runs, true);
+        meta.types[1] = design_type(SURFACE_STITCH_TYPE_GUID, None, 0, "Fusion", vec![40]);
+        let mut selections = vec![(17, 30, 40), (16, 31, 40)];
+        if later.is_some() {
+            selections.push((15, 31, 41));
+        }
+        select(&mut bytes, &mut meta, &selections);
+        if let Some(items) = later {
+            append_later(&mut bytes, &mut meta, COMBINE_TYPE_GUID, items);
+        }
+        append_items(&mut bytes, &mut meta, &[LISTS_40]);
+        consumption(&bytes, &meta)
+    };
+    for (later, consumers, assumed) in [
+        (Some(&[TIMELINE][..]), &[41][..], false),
+        (Some(&[][..]), &[40, 41][..], true),
+        (None, &[40][..], true),
+    ] {
+        let expected: Consumption = (
+            HashMap::from([
+                (50, BTreeSet::from([40])),
+                (51, consumers.iter().copied().collect()),
+            ]),
+            assumed.then_some((40, 51)).into_iter().collect(),
+        );
+        assert_eq!(consumed(later), expected, "{later:?}");
+    }
+}
+
+#[test]
+fn a_stitch_ends_a_body_that_the_run_of_a_join_omits() {
+    let runs = |prologue, consumed| Runs {
+        prologue,
+        created: &[],
+        consumed,
+        typed: false,
+    };
+    let (mut bytes, mut meta) = extrude_source(8, &runs(JOIN_PROLOGUE, &[]), false);
+    select(&mut bytes, &mut meta, &[(17, 30, 40), (16, 31, 40)]);
+    meta.records.push(primary_record(41, bytes.len()));
+    append_scope(&mut bytes, 41, &runs(PROLOGUE, &[30]));
+    meta.types.push(design_type(
+        SURFACE_STITCH_TYPE_GUID,
+        None,
+        0,
+        "Fusion",
+        vec![41],
+    ));
+    append_items(&mut bytes, &mut meta, &[LISTS_40, TIMELINE]);
+    assert_eq!(
+        consumption(&bytes, &meta),
+        (HashMap::from([(50, BTreeSet::from([41]))]), BTreeSet::new())
+    );
+}
+
+/// Append a body map that pairs `entity` with a BREP blob. The map ends the
+/// stream, and its type ends the type table.
+fn append_body_map(bytes: &mut Vec<u8>, meta: &mut MetaStream, entity: u64) {
+    use crate::design::body;
+    const MAP: u32 = 90;
+    let class = (256 + meta.types.len()).to_string();
+    meta.records
+        .push(primary_record(u64::from(MAP), bytes.len()));
+    indexed_header(bytes, class.as_bytes().try_into().unwrap(), MAP);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&0u64.to_le_bytes());
+    bytes.extend_from_slice(&entity.to_le_bytes());
+    bytes.extend_from_slice(&1793u64.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    lp_utf16(bytes, "BREP.synthetic.smbh");
+    meta.types.push(design_type(
+        body::BODY_MAP_CARRIER_TYPE_GUID,
+        Some(body::BODY_MAP_CARRIER_BASE_TYPE_GUID),
+        body::BODY_MAP_CARRIER_TYPE_VERSION,
+        "Body",
+        vec![u64::from(MAP)],
+    ));
+}
+
+/// A suppressed, rolled-back, or failed Stitch keeps its runs, and the body map
+/// does not pair its result.
+#[test]
+fn a_stitch_without_a_result_body_leaves_its_input_to_a_later_item() {
+    // The Stitch, record 40, creates node 31 (body 51) from node 30 (body 50).
+    let consumed = |result_mapped: bool, removed: bool| {
+        let runs = Runs {
+            prologue: PROLOGUE,
+            created: &[31],
+            consumed: &[30],
+            typed: false,
+        };
+        let (mut bytes, mut meta) = extrude_source(0, &runs, true);
+        meta.types[1] = design_type(SURFACE_STITCH_TYPE_GUID, None, 0, "Fusion", vec![40]);
+        let mut selections = vec![(17, 30, 40)];
+        if removed {
+            selections.push((15, 30, 41));
+        }
+        select(&mut bytes, &mut meta, &selections);
+        if removed {
+            append_later(&mut bytes, &mut meta, REMOVE_BODY_TYPE_GUID, &[TIMELINE]);
+        }
+        append_items(&mut bytes, &mut meta, &[LISTS_40]);
+        append_body_map(&mut bytes, &mut meta, if result_mapped { 51 } else { 50 });
+        consumption(&bytes, &meta)
+    };
+    for (result_mapped, removed, scopes) in [
+        (false, true, &[41][..]),
+        (true, true, &[40, 41][..]),
+        (false, false, &[40][..]),
+        (true, false, &[40][..]),
+    ] {
+        let expected: Consumption = (
+            HashMap::from([(50, scopes.iter().copied().collect())]),
+            BTreeSet::new(),
+        );
+        assert_eq!(
+            consumed(result_mapped, removed),
+            expected,
+            "result mapped {result_mapped}, removed {removed}"
+        );
+    }
+}
+
+/// A Stitch removes an input surface of another component through a companion
+/// `RemoveBody` scope, and its consumed run omits that surface.
+#[test]
+fn a_stitch_consumes_the_surface_that_its_companion_removes() {
+    /// Nine zero bytes and a local reference to record 41.
+    const NAMES_41: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 41, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let runs = Runs {
+        prologue: NAMES_41,
+        created: &[],
+        consumed: &[30],
+        typed: false,
+    };
+    let (mut bytes, mut meta) = extrude_source(0, &runs, true);
+    meta.types[1] = design_type(SURFACE_STITCH_TYPE_GUID, None, 0, "Fusion", vec![40]);
+    select(
+        &mut bytes,
+        &mut meta,
+        &[(17, 30, 40), (16, 31, 40), (15, 31, 41)],
+    );
+    append_later(&mut bytes, &mut meta, REMOVE_BODY_TYPE_GUID, &[LISTS_40]);
+    let expected: Consumption = (
+        HashMap::from([(50, BTreeSet::from([40])), (51, BTreeSet::from([40, 41]))]),
+        BTreeSet::new(),
+    );
+    assert_eq!(consumption(&bytes, &meta), expected);
+}
+
 /// A scope of a component: its record, type, consumed run, and the item that
 /// creates the component.
 type ComponentScope = (u32, &'static str, &'static [u64], u32);
