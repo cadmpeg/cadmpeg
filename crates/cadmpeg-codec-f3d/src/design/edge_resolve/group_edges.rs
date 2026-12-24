@@ -684,9 +684,72 @@ pub(crate) fn bind(
                     });
                 }
             }
-            _ => {}
+            _ => {
+                if let Some(selection) = two_clause_selection(group, operands, identities) {
+                    group.selected = Some(selection);
+                }
+            }
         }
     }
+}
+
+/// The edges of the members whose reading assumes the two-clause tail of a
+/// recipe. The members whose words match the tail alone set the history state,
+/// and with two such states there is no selection. A member of another state
+/// and a member without such an edge keep the edges of their operands.
+fn two_clause_selection(
+    group: &DesignConstructionOperandGroup,
+    operands: &OperandIndex<'_>,
+    identities: &IdentityIndex<'_>,
+) -> Option<DesignGroupSelection> {
+    let tail = |member: u32| {
+        let operand = find_group_operand(group, member, operands)?;
+        Some((
+            operand.recipe_state_id?,
+            operand.two_clause_edge_slot.0?,
+            resolved_edge_operand(operand).is_none(),
+        ))
+    };
+    let members = group
+        .members()
+        .iter()
+        .map(|member| tail(member.value))
+        .collect::<Vec<_>>();
+    let mut states = members
+        .iter()
+        .flatten()
+        .filter_map(|(state, _, tail_alone)| tail_alone.then_some(*state));
+    let state_id = match states.next() {
+        Some(state_id) => state_id,
+        None => members.iter().flatten().next()?.0,
+    };
+    if states.any(|state| state != state_id) {
+        return None;
+    }
+    let member_slots = members
+        .iter()
+        .map(|member| member.and_then(|(state, slot, _)| (state == state_id).then_some(slot)))
+        .collect::<Vec<_>>();
+    let mut slots = Vec::new();
+    if member_slots.iter().all(Option::is_some) {
+        let mut seen = HashSet::new();
+        slots.extend(
+            member_slots
+                .iter()
+                .flatten()
+                .filter(|slot| seen.insert(**slot)),
+        );
+    }
+    let member_evidence =
+        member_evidence(group, state_id, &member_slots, true, operands, identities);
+    Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id,
+        member_slots,
+        slots,
+        inferred: true,
+        member_evidence,
+    })
 }
 
 type OperandIndex<'a> = HashMap<(Option<&'a str>, u32, u32), &'a DesignEdgeOperand>;
