@@ -419,7 +419,8 @@ for kind, orientation, file in (
     finish(document, f"{file}.FCStd")
 
 # A circle edge of an earlier feature. The disk is tilted and off the origin, so
-# that no frame axis lies on the axis of its circles.
+# that no frame axis lies on the axis of its circles. The seed stands on the disk
+# in the same frame, so that all their edges are lines and circles.
 for orientation in ("Forward", "Reversed"):
     name = f"Polar{orientation}Circle"
     document = begin(name, "Pattern axis on a circle edge")
@@ -429,7 +430,11 @@ for orientation in ("Forward", "Reversed"):
     disk.Placement = App.Placement(
         App.Vector(3, 2, 0), App.Rotation(App.Vector(1, 0, 0), 10)
     )
-    seed = block(body, f"{name}Seed")
+    seed = body.newObject("PartDesign::AdditiveBox", f"{name}Seed")
+    seed.Length, seed.Width, seed.Height = 4, 4, 8
+    seed.Placement = disk.Placement.multiply(
+        App.Placement(App.Vector(5, -2, 3), App.Rotation())
+    )
     document.recompute()
     number, edge = next(
         (number, edge)
@@ -438,6 +443,7 @@ for orientation in ("Forward", "Reversed"):
         and disk.Shape.getElement(f"Edge{number}").Orientation == orientation
     )
     result = pattern(body, "PolarPattern", name, seed, (disk, [f"Edge{number}"]))
+    result.Angle = 90
     document.recompute()
     require_valid(result)
     center = tuple(edge.Curve.Center)
@@ -451,13 +457,18 @@ for orientation in ("Forward", "Reversed"):
         radius = math.hypot(*sub(arm, scale(disk_axis, height)))
         return height < -TOLERANCE or height > 6 + TOLERANCE or radius > 12 + TOLERANCE
 
+    corners = [
+        tuple(seed.Placement.multVec(App.Vector(x, y, z)))
+        for x in (0, 4)
+        for y in (0, 4)
+        for z in (0, 8)
+    ]
     readings = []
     for label, sense in (("circle axis forward", 1), ("circle axis backward", -1)):
         added = [
-            rotated(corner, center, scale(normal, sense), 20)
-            for corner in block_corners()
+            rotated(corner, center, scale(normal, sense), 90) for corner in corners
         ]
-        shown = [p for p in added if outside_block(p) and outside_disk(p)]
+        shown = [p for p in added if outside_disk(p)]
         readings.append((label, holds(result, shown)))
     require_reading(name, readings, "circle axis forward")
     finish(document, f"circle_axis_{orientation.lower()}.FCStd")
