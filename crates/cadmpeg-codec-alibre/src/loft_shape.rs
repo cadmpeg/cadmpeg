@@ -491,3 +491,6 @@ impl LoftShape {
         )
     }
 }
+
+#[cfg(test)]
+mod tests;

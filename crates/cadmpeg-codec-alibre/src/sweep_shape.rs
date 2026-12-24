@@ -463,3 +463,6 @@ impl SweepShape {
         )
     }
 }
+
+#[cfg(test)]
+mod tests;

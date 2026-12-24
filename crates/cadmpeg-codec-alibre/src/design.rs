@@ -257,8 +257,15 @@ impl StoredShapes {
                         .map(SweepShape::describe)
                         .map_err(|reason| *reason),
                 );
+                let record = match &feature.operation {
+                    Operation::Sweep {
+                        condition: Some(class),
+                        ..
+                    } => format!("a condition record {class}"),
+                    _ => "a condition record".to_owned(),
+                };
                 notes.push(AlibreLossCode::HistorySweepSettingsUnmapped.note(format!(
-                    "state {name} holds sweep attributes, and a condition record, that the history does not map; {shown}"
+                    "state {name} holds sweep attributes, and {record}, that the history does not map; {shown}"
                 )));
             }
         }
