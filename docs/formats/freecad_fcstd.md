@@ -2758,7 +2758,19 @@ to the two stored branch points. Other curve gates are the cosmetic-edge gates.
 Other forms emit `drawing.center-line-not-transferred`. Cosmetic vertices remain
 native and emit `drawing.cosmetic-vertex-not-transferred` per record. Geometry
 format overrides remain native and emit `drawing.geometry-format-not-transferred`
-per record. Empty lists emit no loss. A model view stores its model references
+per record. Each of these losses names the record by its index in its list. Empty lists emit no
+loss.
+
+A view states the fields of these records that no member holds in `native_options`, one list for
+each field, under the property name and the field name: `fcstd:CosmeticEdges.Weight` holds the
+`Weight` of each `CosmeticEdge`. The entries follow record order. The fields are `Style`, `Weight`,
+`Color`, and the line number of each edge, center line, and geometry format; the adjustment fields,
+`Mode`, `Type`, and the reference lists of a center line; `GeomIndex` and `Visible` of a geometry
+format; and `Point`, `PermaPoint`, `HLRVisible`, `IsCenter`, `LinkGeom`, `Color`, `Size`, `Style`,
+`Visible`, and `Tag` of a cosmetic vertex. A record that lacks a field that another record stores has
+the empty text there. A value that does not read, a number that is not finite included, is its
+stored text. No field that no record stores is listed. The remaining fields stay in the native
+record. A model view stores its model references
 and view parameters, without projected hidden-line edges. Source B-rep edges and selected dimension caches are not complete projected
 visible/hidden edge collections.
 

@@ -27,6 +27,19 @@ Center-line records contain branch geometry and the `HShift`, `VShift`, `Rotate`
 **Need.** Nonempty arc and center-line records whose sweep and adjustment values are set
 independently.
 
+## TD-04. Line formats and cosmetic vertices of a view
+
+**Question.** Which line does each `Style` value and `LineNumber` select, what length does a
+`Weight` or a vertex `Size` state, what frame and scale do a cosmetic vertex's `Point` and
+`PermaPoint` have, and which projected edge does a `GeomFormat` `GeomIndex` name?
+
+**Known.** The specification gives the grammar of the records. Each view of the committed files stores
+the four lists empty. The decoder states the fields as options of the view, without these meanings,
+and charges one loss for each cosmetic vertex and each geometry format.
+
+**Need.** A saved view with cosmetic vertices, cosmetic edges, and center lines of two styles, weights,
+and colors, and with a line format on two edges whose positions differ, at a view scale other than 1.
+
 ## TD-05. Mesh placement expansion under the work allowance
 
 **Question.** How many mesh placements does a native reader expand, and in which order, when occurrence uses exceed the placement work allowance?

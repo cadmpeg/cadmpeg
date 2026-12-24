@@ -123,12 +123,26 @@ pub(crate) fn enrich(
                 continue;
             };
             let xml = ctx.parse_xml(property.xml.text(), "drawing curve XML")?;
-            for record in xml
+            let records = xml
                 .root_element()
                 .children()
                 .filter(roxmltree::Node::is_element)
                 .flat_map(|n| n.children().filter(|n| n.has_tag_name(record_tag)))
-            {
+                .collect::<Vec<_>>();
+            if matches!(drawing.definition, DrawingDefinition::View(_)) {
+                drawing.native_options.extend(super::formats::options(
+                    &property.name,
+                    record_tag,
+                    &records,
+                ));
+            }
+            let refused = |index: usize| {
+                loss.note(format!(
+                    "{}: {record_tag} {index} is not transferred",
+                    property.id
+                ))
+            };
+            for (index, record) in records.into_iter().enumerate() {
                 let curve = match record_tag {
                     "CosmeticEdge" => cosmetic(record, source),
                     "CenterLine" => center_line(record),
@@ -138,10 +152,10 @@ pub(crate) fn enrich(
                     if let DrawingDefinition::View(view) = &mut drawing.definition {
                         view.curves.push(curve);
                     } else {
-                        losses.push(loss.note(format!("{}: {}", property.id, record_tag)));
+                        losses.push(refused(index));
                     }
                 } else {
-                    losses.push(loss.note(format!("{}: {}", property.id, record_tag)));
+                    losses.push(refused(index));
                 }
             }
         }
@@ -209,7 +223,7 @@ fn svg_length(text: &str) -> Option<PositiveLength> {
     None
 }
 
-fn child<'a, 'input>(
+pub(super) fn child<'a, 'input>(
     node: roxmltree::Node<'a, 'input>,
     name: &str,
 ) -> Option<roxmltree::Node<'a, 'input>> {
