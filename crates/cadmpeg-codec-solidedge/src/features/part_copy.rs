@@ -91,10 +91,7 @@ pub(super) fn project<'a>(
         if types.class_name(source.form, source.flags) != Some("CLSID_JMPartReference") {
             continue;
         }
-        let Some(feature) = feature_indices
-            .get(&feature_id(entry.object))
-            .and_then(|&i| ir.design.features.get_mut(i))
-        else {
+        let Some(&index) = feature_indices.get(&feature_id(entry.object)) else {
             continue;
         };
         let mut native_options = BTreeMap::new();
@@ -148,6 +145,7 @@ pub(super) fn project<'a>(
         } else {
             None
         };
+        let feature = &mut ir.design.features[index];
         feature.definition.operation = FeatureOperation::Stored {
             bodies: None,
             tessellations: Vec::new(),

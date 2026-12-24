@@ -7,6 +7,7 @@ use crate::archive::Bundle;
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};

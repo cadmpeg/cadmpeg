@@ -911,7 +911,7 @@ const STEP_LOSS: &str = "the test decoder left a face out";
 
 /// The codec with a STEP decoder that reports one loss for each export.
 fn charging_codec() -> crate::OnshapeCodec {
-    use cadmpeg_ir::codec::CodecBackend;
+    use cadmpeg_ir::codec::{Codec, CodecBackend};
     crate::OnshapeCodec::new(|ctx, view| {
         let step = cadmpeg_codec_step::StepCodec::default();
         let token = step.native_token();
