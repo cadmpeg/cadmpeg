@@ -4721,9 +4721,11 @@ impl FeatureWalker<'_, '_> {
                 )?;
                 return id_names_brep(body.id(), source).then(|| (vec![body], Exactness::Derived));
             }
+            // Without a witness, the design does not hold the occurrence of the
+            // limit.
             let limit = u32::try_from(value)
                 .ok()
-                .filter(|_| !asm_slot_direct)
+                .filter(|_| !asm_slot_direct && pick.witness.is_some())
                 .and_then(|record| {
                     let key = (self.stream, self.scope_record_index, record);
                     self.slots.component_faces.get(&key)

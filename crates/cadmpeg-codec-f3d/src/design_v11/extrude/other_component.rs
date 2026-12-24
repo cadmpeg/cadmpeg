@@ -17,9 +17,9 @@ const POSE_TRANSLATION_MM: f64 = 1.0e-4;
 const POSE_ROTATION: f64 = 1.0e-9;
 
 /// State in `target`, the pick of the member of `group`, the component of the
-/// face and the face in the frame of that component. Where the component has
-/// moved since the pick, its placement at the pick is a native option of
-/// `side`.
+/// face and the face in the frame of that component. Where the present
+/// placement of the component is not the stored one, the stored one is a
+/// native option of `side`.
 pub(super) fn state(
     group: &Group,
     side: usize,
@@ -68,7 +68,7 @@ pub(super) fn state(
     }
     source
         .unread
-        .push("the placement that the component of a target of the extent had at the pick");
+        .push("the stored placement of the component of a target of the extent");
 }
 
 /// The frame that `placement` moves the model frame to.

@@ -8,10 +8,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
-use super::{changed_faces, exact_plane, sole};
+use super::{changed_faces, crosses_travel, exact_plane, profile_frame, sole, transitions};
 use crate::design::decode::operands::limit_places::LimitPlaces;
-use crate::design::extrude_travel::{TravelEnd, TravelSides};
+use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
+use crate::design::sketches::Sketch;
 use crate::history::combine_tools::component_of_context;
 use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
 use crate::history::face_recipe::own_name::named_faces;
@@ -31,6 +32,7 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::DesignFaceOperand;
 
 pub(crate) struct Inputs<'a> {
+    pub(crate) sketches: &'a [Sketch],
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     /// The two components of each group that selects in another component.
     pub(crate) places: &'a HashMap<String, LimitPlaces>,
@@ -88,7 +90,7 @@ pub(crate) fn bind(
                 continue;
             };
             let face = inputs.face(
-                extrusion.scope,
+                extrusion,
                 (group, places, *offset),
                 operand,
                 &ordinals,
@@ -119,7 +121,7 @@ pub(crate) fn state(scopes: &mut [DesignParameterScope], faces: LimitFaces) {
 impl Inputs<'_> {
     fn face(
         &self,
-        scope: &DesignParameterScope,
+        extrusion: &Extrusion<'_>,
         (group, places, offset): (&DesignConstructionOperandGroup, &LimitPlaces, f64),
         operand: &DesignFaceOperand,
         ordinals: &Ordinals<'_>,
@@ -138,7 +140,12 @@ impl Inputs<'_> {
             self.naming_spaces,
         )
         .and_then(|component| component.history(document_prefix(&group.id), self.histories))
-        .and_then(|history| Some((history, self.entered_state(scope, history, ordinals)?)))
+        .and_then(|history| {
+            Some((
+                history,
+                self.entered_state(extrusion.scope, history, ordinals)?,
+            ))
+        })
         .and_then(|(history, state)| {
             Some((
                 historical_brep_source(&history.id)?,
@@ -156,7 +163,7 @@ impl Inputs<'_> {
         }
         let named = named_faces(&named_operand, &topology);
         let placement = places.target.place.placement_in(&places.own.place);
-        let caps = self.caps(scope);
+        let caps = self.caps(extrusion);
         let confirmed = sole(named.iter().copied().filter(|slot| {
             exact_plane(&topology, *slot)
                 .zip(placement)
@@ -244,22 +251,49 @@ impl Inputs<'_> {
         )
     }
 
-    /// The planes of the faces that `scope` makes or changes, in the frame of
-    /// its component.
-    fn caps(&self, scope: &DesignParameterScope) -> Vec<AsmHistoricalPlane> {
+    /// The planes of the end caps of `extrusion`, in the frame of its component:
+    /// the faces that it makes or changes across its travel and away from its
+    /// start. A plane in which it changes or removes a face of the state before
+    /// it is none, because that face can lie there without an end cap. There is
+    /// none where the start is no plane of a sketch.
+    fn caps(&self, extrusion: &Extrusion<'_>) -> Vec<AsmHistoricalPlane> {
         let read = || -> Option<Vec<AsmHistoricalPlane>> {
-            let state = extrude_selection_state(scope, self.scope_histories, self.histories)?;
+            let frame = profile_frame(&extrusion.profile, self.sketches)?;
+            let sweep = frame.normal.get().unit()?;
+            let start = match extrusion.travel.start {
+                TravelStart::ProfilePlane => frame.origin.get(),
+                TravelStart::Offset(offset) => {
+                    frame.origin.get().translated(frame.normal.get(), offset)
+                }
+                TravelStart::Faces { .. } | TravelStart::Unread => return None,
+            };
+            let state =
+                extrude_selection_state(extrusion.scope, self.scope_histories, self.histories)?;
             let history = &self.histories[state.history];
             let current = &history.states()[state.state];
             let previous = &history.states()[state.previous];
-            let changed = changed_faces(self.histories, history, current, previous)?;
-            let after = history.topology(current)?;
-            Some(
-                changed
-                    .iter()
-                    .filter_map(|slot| exact_plane(&after, *slot).cloned())
-                    .collect(),
-            )
+            let (before, after) = history.topology(previous).zip(history.topology(current))?;
+            let earlier = transitions(self.histories, history, current, previous)?
+                .into_iter()
+                .map(|transition| &transition.topology.faces)
+                .flat_map(|faces| faces.updated.iter().chain(&faces.deleted))
+                .filter_map(|slot| exact_plane(&before, *slot))
+                .collect::<Vec<_>>();
+            let tolerances = (self.linear_tolerance, self.angular_tolerance);
+            let caps = changed_faces(self.histories, history, current, previous)?
+                .into_iter()
+                .filter_map(|slot| exact_plane(&after, slot))
+                .filter(|cap| crosses_travel(cap, start, sweep, tolerances))
+                .filter(|cap| {
+                    !earlier.iter().any(|plane| {
+                        (plane.normal.dot(sweep).abs() - 1.0).abs() <= self.angular_tolerance
+                            && plane.origin.vector_from(cap.origin).dot(sweep).abs()
+                                <= self.linear_tolerance
+                    })
+                })
+                .cloned()
+                .collect();
+            Some(caps)
         };
         read().unwrap_or_default()
     }

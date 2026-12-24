@@ -2320,6 +2320,7 @@ impl<'a> Read<'a> {
         group: &DesignConstructionOperandGroup,
     ) -> Option<Vector3> {
         if let Some(limit) = Self::limit_face(scope, group) {
+            self.limit_reach(limit, None)?;
             let placement = limit.target.placement_in(&limit.own)?;
             let normal = placement.apply_normal(plane_outward(&limit.face)?)?;
             return Some(*normal.as_raw());

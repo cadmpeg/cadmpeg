@@ -1766,6 +1766,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &extrusions,
         &mut design.design_face_operands,
         &crate::history::extrude_target::other_component::Inputs {
+            sketches: &sketches.planar,
             groups: &design.design_construction_operand_groups,
             places: &crate::design::decode::operands::limit_places::read(
                 scan,
