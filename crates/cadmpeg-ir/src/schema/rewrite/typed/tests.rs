@@ -376,6 +376,38 @@ fn bijective_prefix_validates_prefix_rewrites_and_falls_back() {
 }
 
 #[test]
+fn a_key_tail_reaches_every_identity_and_no_text() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let tail = crate::ids::IdentityKeyTail::try_new("@site/1").unwrap();
+    let mut map = IdentityMap::key_tail(&tail);
+    let ids = vec![
+        PointId::mint("test:model:point#a").unwrap(),
+        PointId::mint("other:model:point#b").unwrap(),
+        PointId::mint("test:model:point#a").unwrap(),
+    ];
+
+    let rewritten = ids.rewrite_identities(&ctx, &mut map).unwrap();
+
+    assert_eq!(
+        rewritten.iter().map(PointId::as_str).collect::<Vec<_>>(),
+        [
+            "test:model:point#a@site/1",
+            "other:model:point#b@site/1",
+            "test:model:point#a@site/1",
+        ]
+    );
+    assert_eq!(
+        "test:model:point#a"
+            .to_owned()
+            .rewrite_identities(&ctx, &mut map)
+            .unwrap(),
+        "test:model:point#a"
+    );
+    map.finish().unwrap();
+}
+
+#[test]
 fn bijective_prefix_apply_identity_matches_admit_text_for_short_and_long_ids() {
     let ctx_arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::default();

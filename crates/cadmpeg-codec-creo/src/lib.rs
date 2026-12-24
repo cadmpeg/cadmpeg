@@ -89,18 +89,6 @@ use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
-/// Index `value` under `key`; `None` marks a key that two or more values carry.
-fn insert_unique<K: Ord, V>(rows: &mut std::collections::BTreeMap<K, Option<V>>, key: K, value: V) {
-    match rows.entry(key) {
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            entry.insert(Some(value));
-        }
-        std::collections::btree_map::Entry::Occupied(mut entry) => {
-            entry.insert(None);
-        }
-    }
-}
-
 /// Keep a refusal that a caller reports after it leaves an `Option` chain.
 fn capture_refusal<T>(
     refusal: &mut Option<CodecError>,

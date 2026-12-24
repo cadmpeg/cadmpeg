@@ -882,22 +882,14 @@ pub(crate) fn emit_topology(
             curve_indices.insert(curve.id.clone(), index);
         }
     }
-    let mut procedural_owners: Lookup<&ProceduralCurveId, (usize, &CurveId)> = Lookup::default();
-    for curve in &ir.geometry.curves {
-        if let Some(construction) = curve.geometry.procedural_construction() {
-            procedural_owners
-                .entry(construction)
-                .and_modify(|(count, _)| *count += 1)
-                .or_insert((1, &curve.id));
-        }
-    }
+    let procedural_owners = ir.geometry.procedural_curve_owners();
     let mut procedural_curve_ids: Membership<CurveId> = Membership::default();
     let mut curve_cache_tolerances: Lookup<CurveId, f64> = Lookup::default();
     for procedural in &ir.geometry.procedural_curves {
-        if let Some((1, owner)) = procedural_owners.get(&procedural.id) {
-            procedural_curve_ids.insert((*owner).clone());
+        if let Some(owner) = procedural_owners.get(procedural.id.as_str()) {
+            procedural_curve_ids.insert(owner.clone());
             if let Some(tolerance) = procedural.cache_fit_tolerance() {
-                curve_cache_tolerances.insert((*owner).clone(), tolerance.get());
+                curve_cache_tolerances.insert(owner.clone(), tolerance.get());
             }
         }
     }
