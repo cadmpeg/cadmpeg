@@ -11,6 +11,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{curve_point, surface_point};
 use cadmpeg_ir::eval::EvaluationFailure;
+use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
@@ -22,7 +23,6 @@ use cadmpeg_ir::topology::{Coedge, LoopBoundary, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
 
 use super::super::exact::projected::{Projection, Support};
-use super::super::exact::Spline;
 
 pub(super) mod apex;
 pub(super) mod band;
@@ -229,7 +229,7 @@ type Hull = ([f64; 2], [f64; 2]);
 
 /// The patch pcurve of a coedge of a projected edge, with the coedge and
 /// the edge.
-type PatchPcurve = (CoedgeId, EdgeId, Spline);
+type PatchPcurve = (CoedgeId, EdgeId, HomogeneousSpline);
 
 /// The patch pcurves of the projected NURBS edges of cylinder and cone
 /// faces.
@@ -241,7 +241,7 @@ pub(super) struct Projected {
     /// The identity of a new pcurve record for each coedge of a projected
     /// edge, and the pcurve in the parameters of its face's NURBS patch,
     /// running the coedge's way.
-    pub(super) pcurves: HashMap<String, (PcurveId, Spline)>,
+    pub(super) pcurves: HashMap<String, (PcurveId, HomogeneousSpline)>,
     /// The reason each face whose NURBS edge has no patch pcurve is not
     /// written.
     pub(super) refusals: HashMap<String, String>,
@@ -687,8 +687,9 @@ fn coedge_trace(
             return Ok(form
                 .support()
                 .and_then(|support| {
-                    Spline::from_curve(nurbs)
-                        .and_then(|spline| spline.over(nurbs.periodic(), [from, to]))
+                    HomogeneousSpline::from(nurbs)
+                        .restricted(nurbs.periodic(), [from, to], RANGE_ROUNDING)
+                        .map_err(|error| error.to_string())
                         .and_then(|spline| Projection::new(&spline, &support, tolerance))
                 })
                 .map(|projection| Trace::Projected {

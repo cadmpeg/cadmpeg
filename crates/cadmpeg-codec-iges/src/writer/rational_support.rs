@@ -4,10 +4,9 @@
 
 use super::covered_uses::{over, referenced_pcurves, visit_pole_use_lists, visit_pole_uses};
 use super::degrade::{naming, Unwritten};
-use super::exact::nurbs_form;
 use super::same_range;
 use super::{edge_span, flatten_curve, solved_curve, TopologyIndex};
-use crate::entities::curve_conversion::{turn_arc, ANGULAR_TOLERANCE};
+use crate::entities::curve_conversion::{turn_arc, ANGULAR_TOLERANCE, TURN_ARCS};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -1543,7 +1542,10 @@ fn edge_heights(
             let curve = index.curves.get(edge.curve()?.as_str()).copied()?;
             let geometry = flatten_curve(solved_curve(curve).ok()?).ok()?;
             let span = edge_span(ctx, index, edge, &geometry).ok()?;
-            let nurbs = nurbs_form(&geometry, span.range)?;
+            let nurbs = geometry
+                .solved()?
+                .to_nurbs(span.range.get(), TURN_ARCS)
+                .ok()?;
             heights.extend(nurbs.control_points().into_iter().map(|point| {
                 let point = point.get();
                 Vector3::new(

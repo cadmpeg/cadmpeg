@@ -13,6 +13,8 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
 };
+use cadmpeg_ir::geometry::placement::{placed_curve, placed_pcurve, placed_plane, placed_surface};
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
@@ -23,22 +25,23 @@ use cadmpeg_ir::ids::{IdentityKey, UnknownId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
-use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
+use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Color, Edge, Face, Loop, Point, Region, Sense, Shell,
     Vertex,
 };
-use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FinitePoint2, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::SourceProvenance;
 use cadmpeg_ir::{Exactness, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
 fn instance_members_are_unique(members: &[crate::wire::Uuid]) -> bool {
@@ -75,6 +78,15 @@ impl From<String> for CandidateError {
 impl From<cadmpeg_core::CodecError> for CandidateError {
     fn from(error: cadmpeg_core::CodecError) -> Self {
         Self::Codec(error)
+    }
+}
+
+impl From<crate::curves::GeometryError> for CandidateError {
+    fn from(error: crate::curves::GeometryError) -> Self {
+        match error {
+            crate::curves::GeometryError::Codec(error) => Self::Codec(error),
+            error => Self::Admission(error.to_string()),
+        }
     }
 }
 
@@ -1058,7 +1070,7 @@ impl<'a> DecodeContext<'a> {
                 }
             };
         for hatch_loop in &mut hatch.loops {
-            match transform_decoded_curve(self.expand.ctx(), &mut hatch_loop.curve, transform) {
+            match transform_decoded_curve(&mut hatch_loop.curve, transform) {
                 Ok(()) => {}
                 Err(ReferenceFailure::Codec(error)) => return Err(error),
                 Err(failure) => {
@@ -1094,7 +1106,7 @@ impl<'a> DecodeContext<'a> {
                     candidate,
                     candidate_annotations,
                     hatch_loop.curve,
-                    CurveCommitSource {
+                    CurveTreeSource {
                         key: key.as_str(),
                         association: &association,
                         path: &format!("hatch-loop-{index}"),
@@ -1333,7 +1345,7 @@ impl<'a> DecodeContext<'a> {
                 candidate,
                 candidate_annotations,
                 parameter_curve,
-                CurveCommitSource {
+                CurveTreeSource {
                     key: key.as_str(),
                     association: &association,
                     path: "curve-on-surface-c2",
@@ -1345,7 +1357,7 @@ impl<'a> DecodeContext<'a> {
                     candidate,
                     candidate_annotations,
                     model_curve,
-                    CurveCommitSource {
+                    CurveTreeSource {
                         key: key.as_str(),
                         association: &association,
                         path: "curve-on-surface-c3",
@@ -1889,7 +1901,7 @@ impl<'a> DecodeContext<'a> {
                 CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.pole_count(),
                 _ => 0,
             })?;
-            transform_curve(self.expand.ctx(), curve, transform)?;
+            transform_curve(&mut curve.geometry, transform)?;
 
             let id = curve.id.as_str().to_string();
             links.push(id);
@@ -1911,6 +1923,7 @@ impl<'a> DecodeContext<'a> {
                     ))
                 })
                 .collect();
+        let mut charts = HashMap::new();
         for surface in before
             .added_mut::<Surface>(ir)
             .ok_or_else(|| "instance decode removed existing surfaces".to_string())?
@@ -1925,12 +1938,20 @@ impl<'a> DecodeContext<'a> {
                     .ok_or_else(|| COPY_ELEMENT_BUDGET_EXCEEDED.to_owned())?,
                 _ => 0,
             })?;
-            transform_surface(surface, transform)?;
+            if let Some(chart) = transform_surface(&mut surface.geometry, transform)? {
+                charts.insert(surface.id.clone(), chart);
+            }
 
             let id = surface.id.as_str().to_string();
             links.push(id);
 
             derived_ids.push(cadmpeg_ir::annotations::AnnotationKey::from(&surface.id));
+        }
+        if !charts.is_empty() {
+            transform_pcurves(ir, before, &charts)?;
+        }
+        if transform.orientation().is_some_and(|sign| sign < 0.0) {
+            turn_faces_over(ir, before);
         }
         for mesh in before
             .added_mut::<Tessellation>(ir)
@@ -2949,7 +2970,7 @@ impl<'a> DecodeContext<'a> {
                         candidate,
                         annotations,
                         curve,
-                        CurveCommitSource {
+                        CurveTreeSource {
                             key: key.as_str(),
                             association: &association,
                             path: "root",
@@ -3034,7 +3055,7 @@ impl<'a> DecodeContext<'a> {
                         candidate,
                         candidate_annotations,
                         child,
-                        CurveCommitSource {
+                        CurveTreeSource {
                             key,
                             association: &association,
                             path,
@@ -3127,7 +3148,7 @@ impl<'a> DecodeContext<'a> {
                         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                         Diagnostics::new(),
                     )),
-                    CurveCommitSource {
+                    CurveTreeSource {
                         key: key.as_str(),
                         association: &association,
                         path: &format!("profile-{index}.start"),
@@ -4266,7 +4287,7 @@ fn stage_brep_carriers(
                     format_args!("C3 slot {index}"),
                 )?;
                 let arcs = curve.arcs();
-                let id = match stage_curve_tree_indexed(
+                let id = match stage_curve_tree(
                     &mut staged,
                     curve,
                     &format!("c3-{index}"),
@@ -4988,7 +5009,7 @@ fn stage_brep_procedural_surface(
         .map_err(|error| crate::curves::GeometryError::unpositioned(error.to_string()))?;
     let definition = definition.into_definition(
         |child_index, _, child| {
-            stage_curve_tree_indexed(
+            stage_curve_tree(
                 staged,
                 child,
                 &format!("surface-{index}.child-{child_index}"),
@@ -5031,99 +5052,26 @@ fn stage_brep_procedural_surface(
     Ok(surface_id)
 }
 
-fn stage_curve_tree_indexed(
+/// Adds the model curves of `curve` to the Brep's draft and links.
+fn stage_curve_tree(
     staged: &mut BrepDraft,
     curve: crate::curves::DecodedCurve,
     path: &str,
     context: &BrepStageContext<'_>,
 ) -> Result<cadmpeg_ir::ids::CurveId, crate::curves::GeometryError> {
-    let BrepStageContext {
-        ctx,
-        key,
-        association,
-    } = *context;
-    let _nested = ctx.enter_nested("Rhino Brep curve tree")?;
-    let (geometry, parameter_range) = match curve {
-        crate::curves::DecodedCurve::Leaf { geometry, .. } => (geometry, None),
-        crate::curves::DecodedCurve::Compound {
-            mut children,
-            end_parameter,
-            scale,
-            ..
-        } => {
-            crate::curves::fit_polycurve_pieces(ctx, &mut children, end_parameter, 0)?;
-            let parameter_range = children.first().and_then(|(start, _)| {
-                cadmpeg_ir::topology::IncreasingParameterInterval::between(*start, end_parameter)
-            });
-            let transitions = crate::curves::polycurve_transitions(ctx, &children, scale)?;
-            let mut segments = Vec::new();
-            for (index, ((_, child), transition)) in
-                children.into_iter().zip(transitions).enumerate()
-            {
-                segments.push(polycurve_segment(
-                    stage_curve_tree_indexed(
-                        staged,
-                        child,
-                        &format!("{path}.component-{index}"),
-                        context,
-                    )?,
-                    transition,
-                ));
-            }
-            (
-                polycurve_geometry(segments).map_err(crate::curves::GeometryError::unpositioned)?,
-                parameter_range,
-            )
-        }
+    let source = CurveTreeSource {
+        key: context.key,
+        association: context.association,
+        path,
     };
-    let key = IdentityKey::try_new(key.to_owned())
-        .map_err(|error| crate::curves::GeometryError::unpositioned(error.to_string()))?;
-    let id = {
-        Ok::<_, crate::curves::GeometryError>(cadmpeg_ir::ids::CurveId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
-            if path == "root" {
-                key.clone()
-            } else {
-                key.clone().then(cadmpeg_ir::identity_key!(".")).then(
-                    IdentityKey::try_new(path.to_owned()).map_err(|error| {
-                        crate::curves::GeometryError::unpositioned(error.to_string())
-                    })?,
-                )
-            },
-        ))
-    }?;
-    staged.draft.geometry_mut().curves.push(Curve {
-        parameter_range,
-        id: id.clone(),
-        geometry,
-        source_object: Some(association.clone()),
-    });
-    staged.draft.exactness(&id, Exactness::Derived);
-    staged.links.push(id.to_string());
-    Ok(id)
-}
-
-/// One piece of a polycurve as a composite segment, followed by `transition`
-/// ([`crate::curves::polycurve_transitions`]).
-fn polycurve_segment(
-    curve: cadmpeg_ir::ids::CurveId,
-    transition: cadmpeg_ir::geometry::CompositeCurveTransition,
-) -> cadmpeg_ir::geometry::CompositeCurveSegment {
-    cadmpeg_ir::geometry::CompositeCurveSegment {
-        curve,
-        same_sense: true,
-        transition,
+    let mut curves = Vec::new();
+    let id = push_curve_tree(context.ctx, &mut curves, curve, source)?;
+    for curve in &curves {
+        staged.draft.exactness(&curve.id, Exactness::Derived);
+        staged.links.push(curve.id.to_string());
     }
-}
-
-fn polycurve_geometry(
-    segments: Vec<cadmpeg_ir::geometry::CompositeCurveSegment>,
-) -> Result<CurveGeometry, String> {
-    Ok(CurveGeometry::Solved(SolvedCurveGeometry::Composite {
-        segments: cadmpeg_ir::geometry::CompositeCurveSegments::try_from(segments)
-            .map_err(ToString::to_string)?,
-        self_intersect: None,
-    }))
+    staged.draft.geometry_mut().curves.append(&mut curves);
+    Ok(id)
 }
 
 struct DecodedPcurves {
@@ -5350,7 +5298,7 @@ fn c2_curve_to_nurbs_join(
                     offset,
                 )?);
             }
-            let mut joined = crate::curves::join_nurbs_segments(ctx, segments, offset)?;
+            let mut joined = crate::curves::join_nurbs_segments(&segments, offset)?;
             warnings.append(&mut joined.warnings);
             joined.warnings = warnings;
             Ok(joined)
@@ -5567,21 +5515,23 @@ fn append_curve_warnings<P: std::fmt::Display + Copy>(
     Ok(())
 }
 
+/// The object that a curve comes from, and the place of the curve in it.
 #[derive(Clone, Copy)]
-struct CurveCommitSource<'a> {
+struct CurveTreeSource<'a> {
     key: &'a str,
     association: &'a SourceObjectAssociation,
     path: &'a str,
 }
 
-fn commit_curve_tree(
+/// Pushes the model curves of `curve` to `curves`: the pieces of a polycurve,
+/// each at a path below it, and then the curve itself, whose identity it gives.
+fn push_curve_tree(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut CadIr,
-    annotations: &mut impl ExactnessTarget,
+    curves: &mut Vec<Curve>,
     curve: crate::curves::DecodedCurve,
-    source: CurveCommitSource<'_>,
-) -> Result<cadmpeg_ir::ids::CurveId, CandidateError> {
-    let _nested = ctx.enter_nested("Rhino committed curve tree")?;
+    source: CurveTreeSource<'_>,
+) -> Result<cadmpeg_ir::ids::CurveId, crate::curves::GeometryError> {
+    let _nested = ctx.enter_nested("Rhino curve tree")?;
     let (geometry, parameter_range) = match curve {
         crate::curves::DecodedCurve::Leaf { geometry, .. } => (geometry, None),
         crate::curves::DecodedCurve::Compound {
@@ -5590,57 +5540,78 @@ fn commit_curve_tree(
             scale,
             ..
         } => {
-            crate::curves::fit_polycurve_pieces(ctx, &mut children, end_parameter, 0)
-                .map_err(|error| error.to_string())?;
+            crate::curves::fit_polycurve_pieces(&mut children, end_parameter, 0)?;
             let parameter_range = children.first().and_then(|(start, _)| {
                 cadmpeg_ir::topology::IncreasingParameterInterval::between(*start, end_parameter)
             });
-            let transitions = crate::curves::polycurve_transitions(ctx, &children, scale)
-                .map_err(|error| error.to_string())?;
+            let transitions = crate::curves::polycurve_transitions(ctx, &children, scale)?;
             let mut segments = Vec::new();
             for (index, ((_, child), transition)) in
                 children.into_iter().zip(transitions).enumerate()
             {
-                let child_path = format!("{}.component-{index}", source.path);
-                segments.push(polycurve_segment(
-                    commit_curve_tree(
+                let path = format!("{}.component-{index}", source.path);
+                segments.push(cadmpeg_ir::geometry::CompositeCurveSegment {
+                    curve: push_curve_tree(
                         ctx,
-                        ir,
-                        annotations,
+                        curves,
                         child,
-                        CurveCommitSource {
-                            key: source.key,
-                            association: source.association,
-                            path: &child_path,
+                        CurveTreeSource {
+                            path: &path,
+                            ..source
                         },
                     )?,
+                    same_sense: true,
                     transition,
-                ));
+                });
             }
-            (polycurve_geometry(segments)?, parameter_range)
+            let segments = cadmpeg_ir::geometry::CompositeCurveSegments::try_from(segments)
+                .map_err(|error| crate::curves::GeometryError::unpositioned(error.to_string()))?;
+            (
+                CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+                    segments,
+                    self_intersect: None,
+                }),
+                parameter_range,
+            )
         }
     };
-    let key = IdentityKey::try_new(source.key.to_owned()).map_err(|error| error.to_string())?;
-
-    let curve_key = if source.path == "root" {
-        key
-    } else {
-        key.then(cadmpeg_ir::identity_key!("."))
-            .then(IdentityKey::try_new(source.path.to_owned()).map_err(|error| error.to_string())?)
+    let part = |text: &str| {
+        IdentityKey::try_new(text.to_owned())
+            .map_err(|error| crate::curves::GeometryError::unpositioned(error.to_string()))
     };
-    let id = {
-        Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::CurveId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
-            curve_key,
-        ))
-    }?;
-    ir.geometry.curves.push(Curve {
+    let mut key = part(source.key)?;
+    if source.path != "root" {
+        key = key
+            .then(cadmpeg_ir::identity_key!("."))
+            .then(part(source.path)?);
+    }
+    let id = cadmpeg_ir::ids::CurveId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
+        key,
+    );
+    curves.push(Curve {
         parameter_range,
         id: id.clone(),
         geometry,
         source_object: Some(source.association.clone()),
     });
-    set_exactness(annotations, &id, Exactness::Derived);
+    Ok(id)
+}
+
+/// Adds the model curves of `curve` to the document.
+fn commit_curve_tree(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut impl ExactnessTarget,
+    curve: crate::curves::DecodedCurve,
+    source: CurveTreeSource<'_>,
+) -> Result<cadmpeg_ir::ids::CurveId, CandidateError> {
+    let mut curves = Vec::new();
+    let id = push_curve_tree(ctx, &mut curves, curve, source)?;
+    for curve in &curves {
+        annotate_derived(annotations, &curve.id);
+    }
+    ir.geometry.curves.append(&mut curves);
     Ok(id)
 }
 
@@ -5698,48 +5669,18 @@ fn hatch_plane_transform(
 }
 
 fn transform_decoded_curve(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     curve: &mut crate::curves::DecodedCurve,
     transform: Transform,
 ) -> Result<(), ReferenceFailure> {
     match curve {
-        crate::curves::DecodedCurve::Compound { children, .. } => {
-            for (_, child) in children {
-                transform_decoded_curve(ctx, child, transform)?;
-            }
-            Ok(())
-        }
-        crate::curves::DecodedCurve::Leaf { geometry, .. } => {
-            let source = std::mem::replace(
-                geometry,
-                CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            );
-            let mut carrier = Curve {
-                parameter_range: None,
-                id: cadmpeg_ir::ids::CurveId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "hatch", "curve"),
-                    cadmpeg_ir::identity_key!("placement"),
-                ),
-                geometry: source,
-                source_object: None,
-            };
-            transform_curve(ctx, &mut carrier, transform)?;
-            *geometry = carrier.geometry;
-            Ok(())
-        }
+        crate::curves::DecodedCurve::Compound { children, .. } => children
+            .iter_mut()
+            .try_for_each(|(_, child)| transform_decoded_curve(child, transform)),
+        crate::curves::DecodedCurve::Leaf { geometry, .. } => transform_curve(geometry, transform),
     }
 }
 
 const NON_FINITE_PLACEMENT: &str = "instance transform produced a non-finite coordinate";
-
-/// Places a point, refusing a placement the transform sends out of the finite
-/// range.
-fn placed_point(transform: Transform, point: Point3) -> Result<Point3, String> {
-    transform
-        .apply_point(point)
-        .map(FinitePoint3::get)
-        .ok_or_else(|| NON_FINITE_PLACEMENT.to_string())
-}
 
 /// Places an admitted point, refusing a placement the transform sends out of
 /// the finite range. The placed point stays admitted.
@@ -5749,97 +5690,49 @@ fn placed_finite_point(transform: Transform, point: FinitePoint3) -> Result<Fini
         .ok_or_else(|| NON_FINITE_PLACEMENT.to_string())
 }
 
+/// Places a decoded curve. A circle under a placement that is not a rigid
+/// motion becomes its exact NURBS form.
 fn transform_curve(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    curve: &mut Curve,
+    geometry: &mut CurveGeometry,
     transform: Transform,
 ) -> Result<(), ReferenceFailure> {
-    let geometry = std::mem::replace(
-        &mut curve.geometry,
-        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-    );
-    curve.geometry = match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(mut nurbs)) => {
-            if let Err(message) = nurbs.try_map_control_points(|_, pole| {
-                transform
-                    .apply_point(pole.get())
-                    .ok_or("instance control point transform produced a non-finite coordinate")
-            }) {
-                return Err(ReferenceFailure::Semantic(message.to_owned()));
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs))
+    let refused = |message: &str| ReferenceFailure::Semantic(message.to_owned());
+    let not_convertible =
+        || refused("analytic curve family has no exact general-affine instance conversion");
+    let solved = geometry.solved().ok_or_else(not_convertible)?;
+    let placed = match (placed_curve(transform, solved), solved) {
+        (Some(placed), _) => placed,
+        (None, SolvedCurveGeometry::Circle(_)) => {
+            let decoded = crate::curves::DecodedCurve::leaf(geometry.clone(), Diagnostics::new());
+            let nurbs = crate::curves::exact_nurbs(&decoded, 0).map_err(|error| match error {
+                crate::curves::GeometryError::Codec(error) => ReferenceFailure::Codec(error),
+                other => ReferenceFailure::Semantic(format!(
+                    "analytic instance curve conversion failed: {other}"
+                )),
+            })?;
+            placed_curve(transform, &SolvedCurveGeometry::Nurbs(nurbs))
+                .ok_or_else(|| refused(NON_FINITE_PLACEMENT))?
         }
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-            let decoded = crate::curves::DecodedCurve::leaf(
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
-                Diagnostics::new(),
-            );
-            let mut nurbs =
-                crate::curves::exact_nurbs(ctx, &decoded, 0).map_err(|error| match error {
-                    crate::curves::GeometryError::Codec(error) => ReferenceFailure::Codec(error),
-                    other => ReferenceFailure::Semantic(format!(
-                        "analytic instance curve conversion failed: {other}"
-                    )),
-                })?;
-            if let Err(message) = nurbs.try_map_control_points(|_, pole| {
-                transform
-                    .apply_point(pole.get())
-                    .ok_or("instance control point transform produced a non-finite coordinate")
-            }) {
-                return Err(ReferenceFailure::Semantic(message.to_owned()));
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs))
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
-            let origin = line_curve.origin();
-            let direction = *line_curve.direction().as_raw();
-            let transformed_origin = placed_finite_point(transform, origin)?;
-            let endpoint = placed_point(
-                transform,
-                Point3::new(
-                    origin.x + direction.x,
-                    origin.y + direction.y,
-                    origin.z + direction.z,
-                ),
-            )?;
-            let value = cadmpeg_ir::math::Vector3::new(
-                endpoint.x - transformed_origin.x,
-                endpoint.y - transformed_origin.y,
-                endpoint.z - transformed_origin.z,
-            );
-            let norm = PositiveReal::new(value.norm())
-                .ok_or_else(|| "instance line transform collapsed its direction".to_string())?;
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::new(
-                    transformed_origin,
-                    UnitVector3::normalized_with_admitted_length(value, norm)
-                        .ok_or_else(|| "LineCurve.direction must have unit length".to_string())?,
-                ),
+        (None, SolvedCurveGeometry::Line(line)) => {
+            let direction = transform
+                .apply_vector(*line.direction().as_raw())
+                .and_then(|image| UnitVector3::normalized_with_length(image.get()))
+                .ok_or_else(|| refused("instance line transform collapsed its direction"))?
+                .0;
+            SolvedCurveGeometry::Line(cadmpeg_ir::geometry::analytic::LineCurve::new(
+                placed_finite_point(transform, line.origin())?,
+                direction,
             ))
         }
-        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(degenerate_curve)) => {
-            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
-                cadmpeg_ir::geometry::analytic::DegenerateCurve::new(placed_finite_point(
-                    transform,
-                    degenerate_curve.point(),
-                )?),
-            ))
+        (None, SolvedCurveGeometry::Nurbs(_) | SolvedCurveGeometry::Degenerate(_)) => {
+            return Err(refused(NON_FINITE_PLACEMENT));
         }
-        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record }) => {
-            curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record });
-            return Err("unknown free curve cannot be transformed exactly"
-                .to_string()
-                .into());
+        (None, SolvedCurveGeometry::Unknown { .. }) => {
+            return Err(refused("unknown free curve cannot be transformed exactly"));
         }
-        other => {
-            curve.geometry = other;
-            return Err(
-                "analytic curve family has no exact general-affine instance conversion"
-                    .to_string()
-                    .into(),
-            );
-        }
+        (None, _) => return Err(not_convertible()),
     };
+    *geometry = CurveGeometry::Solved(placed);
     Ok(())
 }
 
@@ -5880,81 +5773,93 @@ fn place_procedural_surface(
     ))
 }
 
-fn transform_surface(surface: &mut Surface, transform: Transform) -> Result<(), ReferenceFailure> {
-    let geometry = std::mem::replace(
-        &mut surface.geometry,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-    );
-    surface.geometry = match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(mut nurbs)) => {
-            if let Err(message) = nurbs.try_map_control_points(|_, pole| {
-                transform
-                    .apply_point(pole.get())
-                    .ok_or("instance control point transform produced a non-finite coordinate")
-            }) {
-                return Err(ReferenceFailure::Semantic(message.to_owned()));
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))
+/// Places a decoded surface. Returns the map from the old parameters to the
+/// new ones where the placement changes the parameters of a plane.
+fn transform_surface(
+    geometry: &mut SurfaceGeometry,
+    transform: Transform,
+) -> Result<Option<Transform2>, ReferenceFailure> {
+    let refused = |message: &str| ReferenceFailure::Semantic(message.to_owned());
+    let not_convertible =
+        || refused("analytic surface family has no exact general-affine instance conversion");
+    let solved = geometry.solved().ok_or_else(not_convertible)?;
+    let (placed, chart) = match (placed_surface(transform, solved), solved) {
+        (Some(placed), _) => (placed, None),
+        (None, SolvedSurfaceGeometry::Plane(plane)) => {
+            let (plane, chart) = placed_plane(transform, plane)
+                .ok_or_else(|| refused("instance plane transform collapsed its frame"))?;
+            (SolvedSurfaceGeometry::Plane(plane), Some(chart))
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            let source_origin = plane_surface.origin().get();
-            let u_axis = *plane_surface.frame().reference().as_raw();
-            let origin = placed_finite_point(transform, plane_surface.origin())?;
-            let unit_normal = transform
-                .apply_unit_normal(*plane_surface.frame().axis())
-                .ok_or_else(|| {
-                    "instance plane normal transform could not produce a finite unit normal"
-                        .to_string()
-                })?;
-            let normal = *unit_normal.as_raw();
-            let endpoint = placed_point(
-                transform,
-                Point3::new(
-                    source_origin.x + u_axis.x,
-                    source_origin.y + u_axis.y,
-                    source_origin.z + u_axis.z,
-                ),
-            )?;
-            let projected = cadmpeg_ir::math::Vector3::new(
-                endpoint.x - origin.x,
-                endpoint.y - origin.y,
-                endpoint.z - origin.z,
-            );
-            let dot = projected.x * normal.x + projected.y * normal.y + projected.z * normal.z;
-            let value = cadmpeg_ir::math::Vector3::new(
-                projected.x - dot * normal.x,
-                projected.y - dot * normal.y,
-                projected.z - dot * normal.z,
-            );
-            let length = PositiveReal::new(value.norm())
-                .ok_or_else(|| "instance plane transform collapsed its frame".to_string())?;
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::new(
-                    origin,
-                    UnitVector3::normalized_with_admitted_length(value, length)
-                        .and_then(|u_axis| OrthonormalFrame3::from_units(unit_normal, u_axis))
-                        .ok_or_else(|| {
-                            "PlaneSurface.normal/u_axis must form an orthonormal frame".to_string()
-                        })?,
-                ),
-            ))
+        (None, SolvedSurfaceGeometry::Nurbs(_)) => return Err(refused(NON_FINITE_PLACEMENT)),
+        (None, SolvedSurfaceGeometry::Unknown { .. }) => {
+            return Err(refused(
+                "unknown free surface cannot be transformed exactly",
+            ));
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record }) => {
-            surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record });
-            return Err("unknown free surface cannot be transformed exactly"
-                .to_string()
-                .into());
-        }
-        other => {
-            surface.geometry = other;
-            return Err(
-                "analytic surface family has no exact general-affine instance conversion"
-                    .to_string()
-                    .into(),
-            );
-        }
+        (None, _) => return Err(not_convertible()),
     };
+    *geometry = SurfaceGeometry::Solved(placed);
+    Ok(chart)
+}
+
+/// Restates the pcurves of the faces after `before` on the placed planes of
+/// `charts`, each by the map from its old parameters to its new ones.
+fn transform_pcurves(
+    ir: &mut CadIr,
+    before: &ModelCheckpoint,
+    charts: &HashMap<cadmpeg_ir::ids::SurfaceId, Transform2>,
+) -> Result<(), ReferenceFailure> {
+    let loops: HashMap<_, _> = ir.geometry.faces[before.arena_len::<Face>()..]
+        .iter()
+        .filter_map(|face| Some((charts.get(&face.surface)?, face)))
+        .flat_map(|(chart, face)| face.loops.stated().map(move |id| (id.clone(), *chart)))
+        .collect();
+    let coedges = ir.geometry.coedges[before.arena_len::<Coedge>()..]
+        .iter()
+        .filter_map(|coedge| Some((*loops.get(&coedge.owner_loop)?, &coedge.pcurves)))
+        .flat_map(|(chart, uses)| uses.iter().map(move |use_| (use_.pcurve.clone(), chart)));
+    let poles = ir.geometry.loops[before.arena_len::<Loop>()..]
+        .iter()
+        .filter_map(|loop_| Some((*loops.get(&loop_.id)?, loop_)))
+        .flat_map(|(chart, loop_)| {
+            loop_
+                .vertex_pcurves()
+                .map(move |use_| (use_.pcurve.clone(), chart))
+        });
+    let pcurves: HashMap<_, _> = coedges.chain(poles).collect();
+    for pcurve in &mut ir.geometry.pcurves[before.arena_len::<Pcurve>()..] {
+        if let Some(chart) = pcurves.get(&pcurve.id) {
+            pcurve.geometry = placed_pcurve(*chart, &pcurve.geometry)
+                .ok_or_else(|| ReferenceFailure::Semantic(NON_FINITE_PLACEMENT.to_owned()))?;
+        }
+    }
     Ok(())
+}
+
+/// Turns each face after `before` over, with its loops. A reflection keeps the
+/// parameters of a surface, so it takes the normal of the surface against the
+/// image of the normal, and turns each loop about that image.
+fn turn_faces_over(ir: &mut CadIr, before: &ModelCheckpoint) {
+    let ranges: HashMap<_, _> = ir.geometry.pcurves[before.arena_len::<Pcurve>()..]
+        .iter()
+        .filter_map(|pcurve| {
+            let range = DirectedParameterRange::new(pcurve.parameter_range()?.get()).ok()?;
+            Some((pcurve.id.clone(), range))
+        })
+        .collect();
+    let stated = |use_: &cadmpeg_ir::topology::PcurveUse| {
+        Ok::<_, Infallible>(ranges.get(&use_.pcurve).copied())
+    };
+    for face in &mut ir.geometry.faces[before.arena_len::<Face>()..] {
+        face.sense = face.sense.reversed();
+    }
+    for coedge in &mut ir.geometry.coedges[before.arena_len::<Coedge>()..] {
+        coedge.sense = coedge.sense.reversed();
+        let Ok(()) = reverse_uses(&mut coedge.pcurves, stated);
+    }
+    for loop_ in &mut ir.geometry.loops[before.arena_len::<Loop>()..] {
+        let Ok(()) = loop_.boundary.reverse(stated);
+    }
 }
 
 fn source_association(

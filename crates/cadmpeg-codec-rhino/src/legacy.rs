@@ -11,6 +11,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
+use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes},
     pcurve::{Pcurve, PcurveGeometry, PcurveNurbs},
@@ -848,7 +850,7 @@ fn legacy_curve(
 ) -> Result<NurbsCurve, CodecError> {
     let offset = range.start;
     let segments = legacy_curve_segments(data, range, scale)?;
-    crate::curves::join_nurbs_segments(ctx, segments, offset)
+    crate::curves::join_nurbs_segments(&segments, offset)
         .map(|joined| joined.curve)
         .map_err(geometry_error)
 }
@@ -1570,6 +1572,19 @@ fn curve_domain(curve: &NurbsCurve) -> Result<[f64; 2], CodecError> {
     Ok([curve.knots()[degree], curve.knots()[end]])
 }
 
+/// The points of `curve` at the two ends of its domain.
+fn curve_ends(
+    ctx: &DecodeContext<'_>,
+    curve: &NurbsCurve,
+) -> Result<[FinitePoint3; 2], CodecError> {
+    let [start, end] = curve_domain(curve)?;
+    let point = |parameter| {
+        finite_or_refusal(nurbs_curve_point_at(ctx, curve, parameter))?
+            .ok_or_else(|| CodecError::malformed("V1 curve has no finite end point"))
+    };
+    Ok([point(start)?, point(end)?])
+}
+
 fn append_legacy_brep(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1683,14 +1698,7 @@ fn append_legacy_brep(
 
     let mut group_points = BTreeMap::<usize, [Point3; 2]>::new();
     for (root, curve) in &group_curve {
-        let domain = curve_domain(curve)?;
-        group_points.insert(
-            *root,
-            [
-                evaluate_nurbs(curve, domain[0])?,
-                evaluate_nurbs(curve, domain[1])?,
-            ],
-        );
+        group_points.insert(*root, curve_ends(ctx, curve)?.map(FinitePoint3::get));
     }
     let mut next_global = 0;
     for (face_index, face) in brep.faces.iter().enumerate() {
@@ -2472,68 +2480,6 @@ fn legacy_mesh(
     .map_err(|err| CodecError::Malformed(err.to_string()))
 }
 
-fn evaluate_nurbs(curve: &NurbsCurve, parameter: f64) -> Result<Point3, CodecError> {
-    let degree = usize::try_from(curve.degree())
-        .map_err(|_| CodecError::Malformed("V1 curve degree overflow".to_string()))?;
-    let last = curve
-        .pole_count()
-        .checked_sub(1)
-        .ok_or_else(|| CodecError::Malformed("V1 curve has no control points".to_string()))?;
-    let span = if parameter >= curve.knots()[last + 1] {
-        last
-    } else {
-        (degree..=last)
-            .find(|index| {
-                parameter >= curve.knots()[*index] && parameter < curve.knots()[*index + 1]
-            })
-            .ok_or_else(|| {
-                CodecError::Malformed("V1 curve parameter is outside knot domain".to_string())
-            })?
-    };
-    let count = degree.checked_add(1).ok_or_else(|| {
-        CodecError::NotImplemented("Rhino V1 curve degree exceeds address space".to_string())
-    })?;
-
-    let mut values = Vec::new();
-    let poles = curve.pole_rows();
-    for j in 0..count {
-        let index = span - degree + j;
-        let (point, weight) = match poles {
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => (points[index], 1.0),
-            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
-                (points[index].point, points[index].weight.get())
-            }
-        };
-        values.push([point.x * weight, point.y * weight, point.z * weight, weight]);
-    }
-    for level in 1..=degree {
-        for j in (level..=degree).rev() {
-            let index = span - degree + j;
-            let denominator = curve.knots()[index + degree + 1 - level] - curve.knots()[index];
-            let alpha = if denominator == 0.0 {
-                0.0
-            } else {
-                (parameter - curve.knots()[index]) / denominator
-            };
-            let previous = values[j - 1];
-            for (coordinate, value) in values[j].iter_mut().enumerate() {
-                *value = (1.0 - alpha) * previous[coordinate] + alpha * *value;
-            }
-        }
-    }
-    let value = values[degree];
-    if value[3] == 0.0 || !value[3].is_finite() {
-        return Err(CodecError::Malformed(
-            "V1 curve evaluates with invalid weight".to_string(),
-        ));
-    }
-    Ok(Point3::new(
-        value[0] / value[3],
-        value[1] / value[3],
-        value[2] / value[3],
-    ))
-}
-
 /// Decodes the V1 flat geometry stream.
 pub(crate) fn decode_v1(
     ctx: &DecodeContext<'_>,
@@ -2822,27 +2768,14 @@ pub(crate) fn decode_v1(
                             &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
                             legacy_identity_key(format!("{suffix}.end"))?,
                         );
-                        let degree = usize::try_from(segment.degree()).map_err(|_| {
-                            CodecError::Malformed("V1 curve degree is negative".to_string())
-                        })?;
-                        let parameter_range = [
-                            segment.knots()[degree],
-                            segment.knots()[segment.knots().len() - degree - 1],
-                        ];
-                        let start = evaluate_nurbs(&segment, parameter_range[0])?;
-                        let end = evaluate_nurbs(&segment, parameter_range[1])?;
+                        let parameter_range = curve_domain(&segment)?;
+                        let [start, end] = curve_ends(ctx, &segment)?;
                         ir.geometry.curves.push(Curve {
                             parameter_range: None,
                             id: curve_id.clone(),
                             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(segment)),
                             source_object: None,
                         });
-                        let start = FinitePoint3::new(start)
-                            .ok_or(Point::NON_FINITE_POSITION)
-                            .map_err(cadmpeg_core::CodecError::malformed)?;
-                        let end = FinitePoint3::new(end)
-                            .ok_or(Point::NON_FINITE_POSITION)
-                            .map_err(cadmpeg_core::CodecError::malformed)?;
                         ir.geometry.points.extend([
                             Point::new(start_point.clone(), start, None),
                             Point::new(end_point.clone(), end, None),

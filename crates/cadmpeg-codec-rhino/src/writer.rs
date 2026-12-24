@@ -1150,6 +1150,7 @@ fn placed_brep(
     ir: &CadIr,
     transform: cadmpeg_ir::transform::Transform,
 ) -> Result<(CadIr, Option<LossNote>), CodecError> {
+    use cadmpeg_ir::geometry::placement::placed_plane;
     use cadmpeg_ir::geometry::{
         CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
     };
@@ -1171,12 +1172,6 @@ fn placed_brep(
     let direction = |direction: cadmpeg_ir::units::UnitVector3| {
         transform
             .apply_unit_normal(direction)
-            .ok_or_else(unplaceable)
-    };
-    let linear = |vector: cadmpeg_ir::math::Vector3| {
-        transform
-            .apply_vector(vector)
-            .map(|vector| *vector.as_raw())
             .ok_or_else(unplaceable)
     };
     let mut placed = ir.clone();
@@ -1262,28 +1257,7 @@ fn placed_brep(
                 );
             }
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => {
-                let reference = cadmpeg_ir::units::UnitVector3::normalized(linear(
-                    *plane.frame().reference().as_raw(),
-                )?)
-                .ok_or_else(unplaceable)?;
-                let mapped = linear(*plane.frame().binormal().as_raw())?;
-                let along = mapped.dot(*reference.as_raw());
-                let r = *reference.as_raw();
-                let binormal =
-                    cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(
-                        mapped.x - along * r.x,
-                        mapped.y - along * r.y,
-                        mapped.z - along * r.z,
-                    ))
-                    .ok_or_else(unplaceable)?;
-                let axis = cadmpeg_ir::units::UnitVector3::normalized(r.cross(*binormal.as_raw()))
-                    .ok_or_else(unplaceable)?;
-                let frame = cadmpeg_ir::units::OrthonormalFrame3::from_units(axis, reference)
-                    .ok_or_else(unplaceable)?;
-                *plane = cadmpeg_ir::geometry::analytic::PlaneSurface::new(
-                    point(plane.origin())?,
-                    frame,
-                );
+                (*plane, _) = placed_plane(transform, plane).ok_or_else(unplaceable)?;
                 reframed.insert(surface.id.as_str().to_owned());
             }
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
