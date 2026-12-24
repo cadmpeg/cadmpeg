@@ -119,6 +119,11 @@ fn empty_auxiliary_streams_are_not_charged() {
             populated_hole,
             "{name}: {named:?}"
         );
+        // The records of every assembly repeat the references of its inclusions.
+        assert!(
+            !named.iter().any(|n| n == "CONSTITUENTS"),
+            "{name}: {named:?}"
+        );
         for stream in ["PROP_DATA", "VERSION", "LIGHT_CONFIGURATION_DATA"] {
             assert!(named.iter().any(|n| n == stream), "{name}: {stream}");
         }
