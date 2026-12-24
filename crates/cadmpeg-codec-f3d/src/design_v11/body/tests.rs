@@ -213,6 +213,7 @@ pub(in crate::design_v11) struct Stated {
     pub(in crate::design_v11) marked: bool,
     pub(in crate::design_v11) losses: Vec<LossNote>,
     pub(in crate::design_v11) marks: Vec<Mark>,
+    pub(in crate::design_v11) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
 }
 
 /// Whether a loss of kind `code` that `stated` charges has `text` in its
@@ -463,13 +464,14 @@ impl Document {
             )
         })
         .unwrap();
-        let marks = projected.marks;
+        let (marks, absent_limits) = (projected.marks, projected.absent_limits);
         let [feature] = features;
         Stated {
             operation: feature.definition.operation,
             marked: feature.unstated == Some(Unstated::Members),
             losses,
             marks,
+            absent_limits,
         }
     }
 }

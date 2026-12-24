@@ -133,8 +133,9 @@ struct Design {
     bodies: Vec<BodyStates>,
     /// Each Body member's Body and position.
     member_of: HashMap<FeatureId, (usize, usize)>,
-    /// The feature of each object the design states one for.
     no_tool_body: HashSet<FeatureId>,
+    /// The feature of each object the design states one for. An object with a
+    /// derived unfold stores the shape after that unfold.
     feature_of: HashMap<String, FeatureId>,
 }
 
@@ -196,7 +197,7 @@ impl Design {
                 tip,
             });
         }
-        let feature_of = ir
+        let mut feature_of = ir
             .design
             .features
             .iter()
@@ -206,7 +207,12 @@ impl Design {
                     feature.id.clone(),
                 ))
             })
-            .collect();
+            .collect::<HashMap<_, _>>();
+        feature_of.extend(
+            super::unfolds::derived(&ir.design.features)
+                .into_iter()
+                .map(|(object, unfold)| (object.to_owned(), unfold.clone())),
+        );
         Some(Self {
             scope: scope.definition.clone(),
             bodies,

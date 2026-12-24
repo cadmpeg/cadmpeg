@@ -1599,6 +1599,30 @@ sha256 = "f5b4e003ab022946c1bb83894d3413cbc2cee38dc7e77161b15043304140e1db"
 notes = "CC0 Fusion API save. Surface Revolve of one open sketch line on the XZ plane about the Z origin axis, Symmetric, 90 deg."
 
 [[file]]
+filename = "f3d/stitch_two_components.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "5c445efb0de53b1d62872126572df3d142065f23912b775ad2ecb4e084a1a0b0"
+notes = "CC0 Fusion API save. Stitch of two adjacent surface extrudes, 40 x 20 mm in component CA and 30 x 20 mm in component CB, with a 0.1 mm tolerance; the result is one surface body in CA."
+
+[[file]]
+filename = "f3d/stitch_closed_box.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "5c7eb72ad89a1e8a98afd31fb39b9f5a9b22ee09cfd8d2218dd644e8b6e52ad6"
+notes = "CC0 Fusion API save. Stitch of the four walls of a 40 x 30 x 10 mm box and two boundary patches with a 0.1 mm tolerance; the result is one solid body."
+
+[[file]]
 filename = "f3d/form_plane.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -5687,6 +5711,18 @@ sha256 = "3d500eac58b58d5558439aac93a740faeb78880c93cb51cc51b35d8b2f2a2b13"
 notes = "Deterministic polar Draft arrays of boxes: 360 degrees with copied shapes and with links, -360 degrees, and 180 degrees."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/recipes/0.21.2-F05a.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "0.21.2"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "7ecbc46a1cff5d8c8998cbd40c86f2104ab151746e0270c7bf3e8e2af37d9859"
+notes = "CC0 recipe F05a. Grid of 3 by 2 holes, a MultiTransform of two linear patterns."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/recipes/0.21.2-S02f.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -5723,6 +5759,18 @@ sha256 = "1d2db48cb073138d6eeb890e4f800929624563456f41513d3e3fc2dca8fe4b06"
 notes = "CC0 recipe S12a, SheetMetal add-on. flattened 2 mm sheet with a cutout, folded 90 degrees along a sketched line, bend radius 1 mm."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.0.2-F05b.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.0.2"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "f3b471671ab9bbb81f8baee5302ae22d04bf15b2cd8574f16a1ef7223f7af2de"
+notes = "CC0 recipe F05b. F05a with 4 by 2 holes."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/recipes/1.0.2-S02f.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -5733,6 +5781,18 @@ acquisition_date = "2026-12-23"
 license = "CC0-1.0"
 sha256 = "acbd87b4062229b0be8b1c8ecc8c01ffd2363b2eb0ca9e7aeecf98306dbb1d29"
 notes = "CC0 recipe S02f, SheetMetal add-on. S02a with gaps 30 and 20, which cut rectangular reliefs."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.0.2-S12a.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.0.2"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "0b72512576b787279e93f99f4ceeaaf07b2658273690b1c5f61f641bdab0509e"
+notes = "CC0 recipe S12a, SheetMetal add-on. flattened 2 mm sheet with a cutout, folded 90 degrees along a sketched line, bend radius 1 mm."
 
 [[file]]
 filename = "freecad_fcstd/fixtures/recipes/1.1.4-S02a.FCStd"
