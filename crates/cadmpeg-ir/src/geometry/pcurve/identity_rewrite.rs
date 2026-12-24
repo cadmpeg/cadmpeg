@@ -40,7 +40,7 @@ rewrite_enum!(PcurveMetadata, []; {
     AsmInline {form},
     General {form},
 });
-rewrite_record!(PcurveNurbs, []; {degree, knots, poles, periodic});
+rewrite_scalar!(PcurveNurbs);
 rewrite_enum!(PcurveNurbsPoles<P>, [P]; {
     Polynomial {points},
     Rational {points},
