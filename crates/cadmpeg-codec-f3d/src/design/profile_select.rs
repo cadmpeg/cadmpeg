@@ -521,6 +521,11 @@ fn own_ring_profile(
     if own.is_some() && work.coincident_direction_assumed() {
         resolution.profile_work.note_coincident_direction_assumed();
     }
+    if own.is_some() && work.coincident_circle_piece_assumed() {
+        resolution
+            .profile_work
+            .note_coincident_circle_piece_assumed();
+    }
     Ok(own)
 }
 
@@ -1831,6 +1836,32 @@ fn bind_one_extrude_profile_selection_indexed(
                 has_unstated = unstated(profile);
                 losses.push(crate::loss::F3dLossCode::FeatureProfilePartsOutlineAssumed.note(
                     format!("Feature {feature_id} takes its profile from the stored outline of its picked parts; the stored rings of a part state no area in the Sketch, and each curve that the outline does not name lies between parts (DR-4294).")
+                ));
+            }
+        }
+
+        if matches!(
+            &*profile,
+            ProfileRef::Planar(
+                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+            )
+        ) {
+            if let Some(selected) = own_ring_profile(
+                scope,
+                false,
+                curve_resolution,
+                &resolution,
+                own_rings::Coincident::AssumedWithLengthenedLines,
+            )? {
+                *profile = ProfileRef::Planar(selected);
+                *inferred = true;
+                let contradiction = if transition_refused {
+                    " The regions of its stored transition contradict its stored rings or cannot be compared with them."
+                } else {
+                    ""
+                };
+                losses.push(crate::loss::F3dLossCode::FeatureProfileLengthenedLineAssumed.note(
+                    format!("Feature {feature_id} takes its profile from its stored rings, of which a line has more pieces now than the rings count; each further piece is taken as a later extension of the line past a corner of its ring (DR-4294).{contradiction}")
                 ));
             }
         }
