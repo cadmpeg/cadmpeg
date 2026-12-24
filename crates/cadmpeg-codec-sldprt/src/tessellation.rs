@@ -9,7 +9,9 @@ use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
 use crate::carchive::declaration::schema_one_declarations;
 use crate::container::{ContainerScan, Section};
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -1446,33 +1448,16 @@ fn assign_unique_surface_owners_with_workers(
             candidates.push(candidate);
         }
     }
-    if candidates.len() >= 64 {
-        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-            candidates.len(),
-            |idx| {
-                candidates[idx]
-                    .surface
-                    .solved()
-                    .and_then(NurbsPatchBoxes::of)
-            },
-            || Some(()),
-            |(), idx| {
-                candidates[idx]
-                    .surface
-                    .solved()
-                    .and_then(NurbsPatchBoxes::of)
-            },
-        );
-        for (candidate, boxes) in candidates
-            .iter_mut()
-            .zip(ordered.serial.into_iter().chain(ordered.parallel))
-        {
-            candidate.patch_boxes = boxes;
-        }
-    } else {
-        for candidate in &mut candidates {
-            candidate.patch_boxes = candidate.surface.solved().and_then(NurbsPatchBoxes::of);
-        }
+    let boxes = Schedule::default()
+        .when(candidates.len() >= 64)
+        .map(candidates.len(), |at| {
+            candidates[at]
+                .surface
+                .solved()
+                .and_then(NurbsPatchBoxes::of)
+        });
+    for (candidate, boxes) in candidates.iter_mut().zip(boxes) {
+        candidate.patch_boxes = boxes;
     }
 
     let solves = cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default();
@@ -1923,61 +1908,21 @@ pub(crate) fn assign_persistent_owners(
     stored: &HashSet<BodyId>,
 ) -> Vec<cadmpeg_ir::tessellation::TessellationId> {
     let face_bodies = face_bodies(&ir.geometry);
-    let mut faces_by_identity = HashMap::<&PersistentFaceIdentity, Option<&FaceId>>::new();
-    for (target, identity) in face_identities
-        .iter()
-        .filter(|(face, _)| owns_display(&face_bodies, face, stored))
-    {
-        match faces_by_identity.entry(identity) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(target));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                if entry.get().as_ref().is_some_and(|face| face != &target) {
-                    *entry.get_mut() = None;
-                }
-            }
-        }
-    }
-
-    let mut bindings_by_mesh = HashMap::<&str, Option<&PersistentFaceIdentity>>::new();
-    for binding in bindings {
-        let key = binding.tessellation.as_str();
-        let identity = &binding.identity;
-        match bindings_by_mesh.entry(key) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(identity));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                if entry.get() != &Some(identity) {
-                    *entry.get_mut() = None;
-                }
-            }
-        }
-    }
-
-    let mut assigned = Vec::new();
-    for mesh in &mut ir.model.tessellations {
-        if !matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Unresolved) {
-            continue;
-        }
-        let Some(Some(identity)) = bindings_by_mesh.get(mesh.id.as_str()) else {
-            continue;
-        };
-        let Some(Some(face)) = faces_by_identity.get(identity) else {
-            continue;
-        };
-        let Some(body) = face_bodies.get(*face) else {
-            continue;
-        };
-        let assigned_id = mesh.id.clone();
-        mesh.of = cadmpeg_ir::tessellation::Meshed::Body {
-            body: body.clone(),
-            faces: vec![(*face).clone()],
-        };
-        assigned.push(assigned_id);
-    }
-    assigned
+    let faces_by_identity = unique_by_key(
+        face_identities
+            .iter()
+            .filter(|(face, _)| owns_display(&face_bodies, face, stored))
+            .map(|(face, identity)| (identity, face)),
+    );
+    let identities_by_table = unique_by_key(
+        bindings
+            .iter()
+            .map(|binding| (binding.tessellation.as_str(), &binding.identity)),
+    );
+    assign_owners(&mut ir.model.tessellations, &face_bodies, |table| {
+        let identity = (*identities_by_table.get(table)?)?;
+        *faces_by_identity.get(identity)?
+    })
 }
 
 /// Bind `DisplayLists` tables to faces through the face key at `M+0x64`.
@@ -2004,26 +1949,38 @@ pub(crate) fn assign_face_key_owners(
             .iter()
             .map(|binding| (binding.key, binding.tessellation.as_str())),
     );
-    let mut owners = HashMap::new();
+    let mut faces_by_table = HashMap::new();
     for (key, table) in &tables_by_key {
-        let (Some(table), Some(Some(face))) = (table, faces_by_key.get(key)) else {
-            continue;
-        };
-        if let Some(body) = face_bodies.get(*face) {
-            owners.insert(*table, (*face, body));
+        if let (Some(table), Some(Some(face))) = (table, faces_by_key.get(key)) {
+            faces_by_table.insert(*table, *face);
         }
     }
+    assign_owners(&mut ir.model.tessellations, &face_bodies, |table| {
+        faces_by_table.get(table).copied()
+    })
+}
+
+/// Gives each mesh without an owner the face that `face_of` states for its
+/// table, with the body of that face. Returns the meshes that gain an owner.
+fn assign_owners<'a>(
+    meshes: &mut [cadmpeg_ir::tessellation::Tessellation],
+    face_bodies: &HashMap<FaceId, BodyId>,
+    face_of: impl Fn(&str) -> Option<&'a FaceId>,
+) -> Vec<cadmpeg_ir::tessellation::TessellationId> {
     let mut assigned = Vec::new();
-    for mesh in &mut ir.model.tessellations {
+    for mesh in meshes {
         if !matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Unresolved) {
             continue;
         }
-        let Some((face, body)) = owners.get(mesh.id.as_str()) else {
+        let Some(face) = face_of(mesh.id.as_str()) else {
+            continue;
+        };
+        let Some(body) = face_bodies.get(face) else {
             continue;
         };
         mesh.of = cadmpeg_ir::tessellation::Meshed::Body {
-            body: (*body).clone(),
-            faces: vec![(*face).clone()],
+            body: body.clone(),
+            faces: vec![face.clone()],
         };
         assigned.push(mesh.id.clone());
     }
@@ -2034,22 +1991,9 @@ pub(crate) fn assign_face_key_owners(
 fn unique_by_key<K: Eq + std::hash::Hash, V: PartialEq>(
     pairs: impl IntoIterator<Item = (K, V)>,
 ) -> HashMap<K, Option<V>> {
-    let mut found = HashMap::<K, Option<V>>::new();
+    let mut found = HashMap::new();
     for (key, value) in pairs {
-        match found.entry(key) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(value));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                if entry
-                    .get()
-                    .as_ref()
-                    .is_some_and(|previous| *previous != value)
-                {
-                    *entry.get_mut() = None;
-                }
-            }
-        }
+        insert_consistent(&mut found, key, value);
     }
     found
 }

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Revolve projection and revolve axis binding.
 
-use crate::design::decode::operands::entity_selections::entity_selection_matches_curve;
 use crate::design::feature_project::unique_feature_match;
-use crate::design::sketches::SketchGeometry;
+use crate::design::sketch_curves::CurveName;
 use crate::ids;
 use crate::ids::native_stream;
 use crate::records::feature::scope::DesignParameterScope;
@@ -13,9 +12,9 @@ use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::design::construction::AxisValue;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::FinitePoint2;
 
 /// The records that show which line an axis operand names.
 pub(crate) struct AxisSources<'a> {
@@ -256,25 +255,12 @@ pub(crate) fn runs_against_plane(
 pub(super) fn revolve_profile_sample_points(
     geometry: &crate::design::sketches::SketchGeometry,
 ) -> Vec<cadmpeg_ir::math::Point2> {
-    use cadmpeg_ir::math::Point2;
-
-    match geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => vec![start.get(), end.get()],
-        SketchGeometry::Curve(PlanarCurve::Arc {
-            center,
-            radius,
-            start: start_angle,
-            end: end_angle,
-        }) => [start_angle, end_angle]
-            .into_iter()
-            .map(|angle| {
-                Point2::new(
-                    center.u + radius.get() * angle.get().cos(),
-                    center.v + radius.get() * angle.get().sin(),
-                )
-            })
-            .collect(),
-        SketchGeometry::Curve(PlanarCurve::Circle { center, .. }) => vec![center.get()],
+    let Some(curve) = geometry.curve() else {
+        return Vec::new();
+    };
+    match (curve.ends(), curve.center()) {
+        (Some(ends), _) => ends.map(FinitePoint2::get).into(),
+        (None, Some(center)) if curve.closes() => vec![center.get()],
         _ => Vec::new(),
     }
 }
@@ -449,16 +435,11 @@ pub(super) fn resolve_sketch_axis_selection(
             && operand.group_member_ordinal == 0
             && operand.record_index() == axis_member
     }))?;
-    let owner_reference = u32::try_from(selection.primary_identity).ok()?;
     let placement = unique_feature_match(placements.iter().filter(|placement| {
         native_stream(&placement.id) == Some(stream)
             && placement.entity_id.suffix() == selection.primary_identity
     }))?;
-    let curve = unique_feature_match(curve_identities.iter().filter(|curve| {
-        native_stream(&curve.id) == Some(stream)
-            && curve.owner_reference == Some(owner_reference)
-            && entity_selection_matches_curve(selection, curve)
-    }))?;
+    let curve = CurveName::of_selection(stream, selection)?.sole_of(curve_identities)?;
     let SketchCurveGeometry::Line {
         start, direction, ..
     } = curve.geometry.as_ref()?

@@ -374,7 +374,7 @@ fn missing_metadata_does_not_infer_an_external_transform_from_record_shape() {
         }
         zip.start_file(
             name,
-            crate::zip_write::file_options(zip::CompressionMethod::Stored),
+            cadmpeg_container::member_options(zip::CompressionMethod::Stored),
         )
         .unwrap();
         let mut bytes = Vec::new();

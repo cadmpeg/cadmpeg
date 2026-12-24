@@ -47,6 +47,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 use super::claims::Claims;
 use super::index::{CarrierIndex, CurveIndex, PointIndex, SurfaceIndex};
+use super::placement2::placement2_references;
 use super::{opaque_record_id, StageOutcome};
 
 mod units;
@@ -269,8 +270,10 @@ pub(super) fn infer_edge_parameter_ranges(
             ctx,
             &model_index,
             curve,
-            [start, end],
-            [start_offset, end_offset].map(|offset| tolerance + offset.unwrap_or(0.0)),
+            [
+                (start, tolerance + start_offset.unwrap_or(0.0)),
+                (end, tolerance + end_offset.unwrap_or(0.0)),
+            ],
             ends.start == ends.end,
         )?
         else {
@@ -378,22 +381,23 @@ fn conic_irreducible_offset(
 }
 
 /// The interval on `curve` that runs along its parameter from the first to the
-/// second of `ends`, each met within its allowance. `closed` where both ends
-/// are one vertex.
+/// second of `ends`, each a point met within the distance next to it. `closed`
+/// where both ends are one vertex.
 pub(super) fn directed_curve_range(
     ctx: &DecodeContext<'_>,
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     curve: &CurveId,
-    [start, end]: [Point3; 2],
-    [start_allowance, end_allowance]: [f64; 2],
+    ends: [(Point3, f64); 2],
     closed: bool,
 ) -> Result<Option<[f64; 2]>, CodecError> {
-    let ends = [(start, start_allowance), (end, end_allowance)];
     let Some(parameters) = vertex_parameters(ctx, index, curve, ends)? else {
         return Ok(None);
     };
-    let period = model_curve_period(index, curve);
-    Ok(edge_parameter_range(period, parameters, closed))
+    Ok(edge_parameter_range(
+        model_curve_period(index, curve),
+        parameters,
+        closed,
+    ))
 }
 
 /// The range of an edge between the `parameters` of its start and its end on a
@@ -965,17 +969,14 @@ pub(super) fn decode(
         if record.partial("AXIS2_PLACEMENT_2D").is_none() {
             continue;
         }
-        let placement = named_parameter(record, "AXIS2_PLACEMENT_2D", 1)
-            .and_then(Value::reference)
-            .and_then(|point| points2.get(&point).copied())
-            .and_then(|origin| {
-                let x_axis = match named_parameter(record, "AXIS2_PLACEMENT_2D", 2) {
-                    Some(Value::Reference(direction)) => directions2.get(direction).copied()?,
-                    Some(Value::Omitted) | None => HypotDirection2::X_AXIS,
-                    _ => return None,
-                };
-                Some((origin, x_axis, x_axis.quarter_turn()))
-            });
+        let placement = placement2_references(record).and_then(|(location, direction)| {
+            let origin = *points2.get(&location)?;
+            let x_axis = match direction {
+                Some(direction) => *directions2.get(&direction)?,
+                None => HypotDirection2::X_AXIS,
+            };
+            Some((origin, x_axis, x_axis.quarter_turn()))
+        });
         if let Some(placement) = placement {
             placements2.insert(id, placement);
             typed.insert(id);
@@ -4404,8 +4405,8 @@ fn trimmed_curve_parameter_range(
 
 /// Orders a directed STEP trim. A closed basis may cross its parameter seam, so
 /// the endpoint that follows the declared traversal moves onto the next branch
-/// of the periodic `domain` first. The flag is false when the ordered interval
-/// runs against the traversal.
+/// of the periodic `domain` first. The flag is true when the trim follows
+/// increasing parameters.
 fn directed_parameter_range(
     domain: Option<[f64; 2]>,
     mut start: f64,
@@ -4419,11 +4420,10 @@ fn directed_parameter_range(
             start = shift_periodic_parameter(start, domain);
         }
     }
-    let [from, to] = if sense { [start, end] } else { [end, start] };
-    if from <= to {
-        ([from, to], true)
+    if start <= end {
+        ([start, end], sense)
     } else {
-        ([to, from], false)
+        ([end, start], false)
     }
 }
 
@@ -5442,6 +5442,11 @@ fn decode_pcurve_geometry(
                     for record in basis_records {
                         records.insert(record);
                     }
+                    let distance = if crate::geometry::pcurve_record_runs_back(&basis) {
+                        distance.negated()
+                    } else {
+                        distance
+                    };
 
                     PcurveGeometry::Offset(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::OffsetPcurve::from_finite_parts(

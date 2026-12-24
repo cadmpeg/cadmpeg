@@ -2,13 +2,14 @@
 
 use super::super::{declared_solver_rows, section_skamp_constraints, synchronize_skamp_count};
 use super::fixtures::base_definition;
-use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::feature::definitions::test_support::append_points;
 use crate::feature::definitions::{ScalarLane, VariableType};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 #[test]
 fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
@@ -188,11 +189,11 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
         .kind,
         SectionRelationKind::CoincidentLoci {
             loci: [
-                SectionLocus::Center(
+                SketchLocus::Center(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                         .expect("valid test fixture")
                 ),
-                SectionLocus::Start(
+                SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                         .expect("valid test fixture")
                 ),
@@ -285,11 +286,11 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
     assert_eq!(
         constraints[5].0.kind,
         SectionRelationKind::TangentLoci {
-            first: SectionLocus::End(
+            first: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::End(
+            second: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),
@@ -298,11 +299,11 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
     assert_eq!(
         constraints[6].0.kind,
         SectionRelationKind::Symmetric {
-            first: SectionLocus::Start(
+            first: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Start(
+            second: SketchLocus::Start(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),
@@ -313,11 +314,11 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
     assert_eq!(
         constraints[7].0.kind,
         SectionRelationKind::Symmetric {
-            first: SectionLocus::Center(
+            first: SketchLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),
-            second: SectionLocus::Center(
+            second: SketchLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),
@@ -329,11 +330,11 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
         constraints[8].0.kind,
         SectionRelationKind::CoincidentLoci {
             loci: [
-                SectionLocus::Entity(
+                SketchLocus::Entity(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                         .expect("valid test fixture")
                 ),
-                SectionLocus::Center(
+                SketchLocus::Center(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                         .expect("valid test fixture")
                 ),
@@ -343,7 +344,7 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
     assert_eq!(
         constraints[9].0.kind,
         SectionRelationKind::PointOnObject {
-            point: SectionLocus::Entity(
+            point: SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                     .expect("valid test fixture")
             ),
@@ -390,7 +391,7 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
         .0
         .kind,
         SectionRelationKind::PointOnObject {
-            point: SectionLocus::Center(
+            point: SketchLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),
@@ -433,11 +434,11 @@ fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {
         constraints[14].0.kind,
         SectionRelationKind::SameCoordinate {
             relation: crate::decode::section::relation::SameCoordinate::try_new(
-                SectionLocus::Start(
+                SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:12".to_string())
                         .expect("valid test fixture")
                 ),
-                SectionLocus::Start(
+                SketchLocus::Start(
                     SketchEntityId::mint("creo:featdefs:sketch_entity#917:15".to_string())
                         .expect("valid test fixture")
                 ),

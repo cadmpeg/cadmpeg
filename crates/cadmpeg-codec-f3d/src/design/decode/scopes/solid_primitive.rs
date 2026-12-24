@@ -113,7 +113,7 @@ pub(super) fn exact_solid_primitive(
             }
         }
         "CylinderPrimitive" => {
-            if let Some(prologue) = cylinder_prologue {
+            if let Some(prologue) = &cylinder_prologue {
                 (prologue.operation, prologue.operation_offset, None)
             } else if let Some(operation_offset) =
                 exact_named_solid_primitive_operation(bytes, start)

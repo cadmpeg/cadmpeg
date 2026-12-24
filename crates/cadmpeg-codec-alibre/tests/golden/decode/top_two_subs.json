@@ -7436,7 +7436,11 @@
     "codec_digests": {},
     "content_digest": "4722260bf3fc56afebe4e88bdc538d1ef6f7167fb82431ff2bf99ac6603dc5c2",
     "decode_digest": "f402bc466920ce46c68d963755c5ea1dcbe12e1f50202ff44ce4a9edbe4dfcc9",
-    "file_digests": {},
+    "file_digests": {
+      "alibre:m0@xref:product-definition#m0/m0": "c4fee18548575072bd060addde07f1647145d54ccf46e7eb4fba30d98b76dbcc",
+      "alibre:m0@xref:product-definition#m0/m1": "02d37143c4f702dc0abc11a2bfd0c9cae0efbaf91797a2063043c98e4915411f",
+      "alibre:xref:product-definition#m0": "00ce2719cd98942ccd85a72a548125189f93c01d44edd24f3d88e1b212e33ef3"
+    },
     "retained_records": {},
     "unrepresented": []
   }

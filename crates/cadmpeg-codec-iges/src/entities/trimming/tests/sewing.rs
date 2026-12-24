@@ -741,7 +741,7 @@ fn parallel_edge_sampling_matches_serial_over_large_open_sheet_count() {
         use_126_curves: false,
         pcurve_only: false,
     };
-    // 18 disjoint 4-edge trimmed faces produce 72 edges (>= EDGE_SAMPLE_PARALLEL_THRESHOLD = 64).
+    // 18 disjoint 4-edge trimmed faces produce 72 edges, which are more than one sample chunk.
     let mut entities = Vec::new();
     for i in 0..18 {
         let z = f64::from(i) * 5.0;

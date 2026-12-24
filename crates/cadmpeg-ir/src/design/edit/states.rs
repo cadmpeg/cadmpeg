@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 use super::{malformed, EditError};
@@ -19,6 +20,7 @@ use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::index::identities::FastBuildHasher;
 use crate::schema::{ArenaRecord, EntitySchema};
+use crate::topology::body_reach::select_where;
 use crate::transform::Transform;
 use crate::CadIr;
 
@@ -65,21 +67,6 @@ pub(crate) fn ids(topology: &Topology) -> BTreeSet<String> {
 /// The records of a topology whose ids `keep` holds.
 pub(crate) fn select(topology: &Topology, keep: &BTreeSet<String>) -> Topology {
     select_where(topology, |id| keep.contains(id))
-}
-
-/// The records of a topology whose ids `keep` accepts.
-fn select_where(topology: &Topology, keep: impl Fn(&str) -> bool) -> Topology {
-    let mut selected = Topology::default();
-    macro_rules! copy {
-        ($($field:ident $arm:ident),*) => {
-            $(selected.$field = topology.$field.iter()
-                .filter(|record| keep(record.record_identity()))
-                .cloned()
-                .collect();)*
-        };
-    }
-    topology_arenas!(copy);
-    selected
 }
 
 /// The records of `state` that `base` does not hold with equal content, and a
@@ -671,23 +658,13 @@ fn reach_in_blocks<'t>(
         })
     };
     let schedule = if count >= 4096 {
-        cadmpeg_core::parallelism::Schedule {
-            serial_span: std::time::Duration::ZERO,
-            ..cadmpeg_core::parallelism::Schedule::default()
-        }
+        Schedule::at_once(cadmpeg_core::parallelism())
     } else {
-        cadmpeg_core::parallelism::Schedule::default()
+        Schedule::default()
     };
-    let ordered = schedule.ordered(
-        blocks.len(),
-        |at| named(blocks[at]),
-        || Some(()),
-        |(), at| named(blocks[at]),
-    );
-    let named = ordered
-        .serial
+    let named = schedule
+        .map(blocks.len(), |at| named(blocks[at]))
         .into_iter()
-        .chain(ordered.parallel)
         .collect::<Result<Vec<_>, _>>()
         .map_err(malformed)?;
 

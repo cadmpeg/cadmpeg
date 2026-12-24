@@ -17,7 +17,7 @@ use crate::{fast_map_with_capacity, FastMap};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{sole, Occurrence, Placements, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -67,40 +67,14 @@ pub(crate) fn chain<'ir>(
             return None;
         }
     }
-    let mut owners = fast_map_with_capacity(model.occurrences.len());
-    for definition in &model.product_definitions {
-        for child in &definition.occurrences {
-            owners.entry(child.as_str()).or_insert(definition);
-        }
-    }
-    let mut placements = fast_map_with_capacity(model.product_definitions.len());
-    for member in &model.occurrences {
-        placements
-            .entry(member.prototype.as_str())
-            .and_modify(|sole| *sole = None)
-            .or_insert(Some(member));
-    }
+    let placements = Placements::new(&model.product_definitions, &model.occurrences);
     for pair in listed.windows(2) {
-        let owner = owners.get(pair[1].id.as_str())?;
+        let owner = placements.owner(&pair[1].id)?;
         if owner.id != pair[0].prototype {
             return None;
         }
     }
-    let first = listed[0];
-    let mut chain = vec![first];
-    let mut current = first;
-    loop {
-        let owner = owners.get(current.id.as_str())?;
-        if owner.is_root() {
-            break;
-        }
-        if chain.len() > model.occurrences.len() {
-            return None;
-        }
-        current = (*placements.get(owner.id.as_str())?)?;
-        chain.push(current);
-    }
-    chain.reverse();
+    let mut chain = placements.path_to(listed[0], ProductDefinition::is_root, sole)?;
     chain.extend(listed.into_iter().skip(1));
     Some(chain)
 }

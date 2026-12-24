@@ -10,6 +10,7 @@
 //! code and message.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
@@ -1545,27 +1546,20 @@ pub(crate) fn emit_topology(
             nurbs_range_job,
         });
     }
-    let workers = topology_workers.max(1);
-    let precomputed_ranges: Vec<Option<([f64; 2], bool)>> = if workers > 1 && range_jobs.len() >= 4
-    {
-        ctx.fork_prefix(workers, &range_jobs, |fork_ctx, job| {
-            let Some(SolvedCurveGeometry::Nurbs(nurbs)) =
-                ir.geometry.curves[job.curve_index].geometry.solved()
-            else {
-                return Some(None);
-            };
-            vertex_range_nurbs(
-                fork_ctx,
+    let nurbs_ranges = ctx.try_map_ordered_with(
+        Schedule::at_once(topology_workers).when(range_jobs.len() >= 4),
+        &range_jobs,
+        |ctx, job| match ir.geometry.curves[job.curve_index].geometry.solved() {
+            Some(SolvedCurveGeometry::Nurbs(nurbs)) => vertex_range_nurbs(
+                ctx,
                 nurbs,
                 job.endpoints,
                 job.tolerances,
                 job.cache_fit_tolerance,
-            )
-            .ok()
-        })
-    } else {
-        Vec::new()
-    };
+            ),
+            _ => Ok(None),
+        },
+    )?;
     for PreparedEdge {
         xmt,
         id,
@@ -1580,22 +1574,8 @@ pub(crate) fn emit_topology(
     } in prepared_edges
     {
         if param_range.is_none() {
-            let derived = if let Some(job_idx) = nurbs_range_job {
-                if let Some(&cached) = precomputed_ranges.get(job_idx) {
-                    cached
-                } else {
-                    let job = &range_jobs[job_idx];
-                    match ir.geometry.curves[job.curve_index].geometry.solved() {
-                        Some(SolvedCurveGeometry::Nurbs(nurbs)) => vertex_range_nurbs(
-                            ctx,
-                            nurbs,
-                            job.endpoints,
-                            job.tolerances,
-                            job.cache_fit_tolerance,
-                        )?,
-                        _ => None,
-                    }
-                }
+            let derived = if let Some(job) = nurbs_range_job {
+                nurbs_ranges[job]
             } else {
                 vertex_range(
                     ctx,

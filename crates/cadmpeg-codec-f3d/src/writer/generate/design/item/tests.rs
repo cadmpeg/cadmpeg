@@ -4,7 +4,7 @@ use super::*;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 use cadmpeg_ir::design::ops::swept::{Rib, RibGrowth};
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::{Anchor, Selection};
+use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 
 /// A Rib or Web wall the decoder states, which the writer writes as no
 /// geometry item.

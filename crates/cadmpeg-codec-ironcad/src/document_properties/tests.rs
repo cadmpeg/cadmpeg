@@ -596,14 +596,6 @@ fn the_dictionary_of_a_section_without_code_page_1200_is_unread() {
     );
 }
 
-/// The unread clauses of a summary set whose last author is stored as
-/// `value`, after checking that only its locale is stated.
-fn last_author_unread(value: Stored) -> Vec<String> {
-    let properties = parsed(&summary(vec![(PID_LAST_AUTHOR, value)])).unwrap();
-    assert_eq!(properties.attributes, [("locale", "1053".to_owned())]);
-    properties.unread
-}
-
 #[test]
 fn a_string_without_a_terminating_nul_is_unread() {
     let mut bytes = summary(vec![(PID_LAST_AUTHOR, Stored::Text("ab"))]);
@@ -620,24 +612,26 @@ fn a_string_without_a_terminating_nul_is_unread() {
 }
 
 #[test]
-fn an_empty_string_count_is_unread() {
-    assert_eq!(
-        last_author_unread(Stored::Other(VT_LPWSTR, 0)),
-        [
-            "summary-information property 0x8 of type 0x001f is not read: a string does not end \
-          with a NUL code unit"
-        ]
+fn a_string_count_of_zero_is_a_blank_string() {
+    assert_reads(
+        &summary(vec![(PID_LAST_AUTHOR, Stored::Other(VT_LPWSTR, 0))]),
+        &[
+            ("last_author", String::new()),
+            ("locale", "1053".to_owned()),
+        ],
+        &[],
     );
 }
 
 #[test]
 fn a_string_count_past_its_section_is_unread() {
-    assert_eq!(
-        last_author_unread(Stored::Other(VT_LPWSTR, 1000)),
-        [
+    assert_reads(
+        &summary(vec![(PID_LAST_AUTHOR, Stored::Other(VT_LPWSTR, 1000))]),
+        &[("locale", "1053".to_owned())],
+        &[
             "summary-information property 0x8 of type 0x001f is not read: a field lies outside \
-          the stream or its section"
-        ]
+             the stream or its section",
+        ],
     );
 }
 
@@ -776,13 +770,16 @@ fn a_locale_value_outside_its_section_is_unread() {
 fn a_first_property_of_a_listed_name_whose_value_does_not_read_keeps_the_name() {
     assert_reads(
         &user_defined(
-            vec![(2, Stored::Other(VT_LPWSTR, 0)), (3, Stored::Text("a.ics"))],
+            vec![
+                (2, Stored::Other(VT_LPWSTR, 1000)),
+                (3, Stored::Text("a.ics")),
+            ],
             vec![(2, "File Name"), (3, "File Name")],
         ),
         &[("locale", "1053".to_owned())],
         &[
-            "user-defined property `File Name` of type 0x001f is not read: a string does not end \
-             with a NUL code unit",
+            "user-defined property `File Name` of type 0x001f is not read: a field lies outside \
+             the stream or its section",
             "user-defined property `File Name` of type 0x001f, whose name an earlier property \
              of the section has, is not read",
         ],

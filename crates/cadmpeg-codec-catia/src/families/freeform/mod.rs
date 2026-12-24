@@ -549,7 +549,6 @@ pub(super) fn try_decode_freeform_surfaces(
             &selected_object_records,
             &object_frames,
             crate::families::b5::graph::B5GraphScope::Topology,
-            Some(&selection_budget),
             refusal,
         ) {
             Ok(graph) => graph,
@@ -2963,7 +2962,7 @@ struct ConsolidatedStandardFaceBinding {
     inferred_partner: Option<(usize, usize)>,
 }
 
-impl<'a> ConsolidatedCarrierChart<'a> {
+impl ConsolidatedCarrierChart<'_> {
     pub(super) fn point(&self, [u, v]: [f64; 2]) -> [f64; 2] {
         match self {
             Self::Identity => [u, v],
@@ -4775,7 +4774,6 @@ mod tests {
                 std::slice::from_ref(&record),
                 &[],
                 B5GraphScope::Carriers,
-                None,
                 &mut crate::nurbs::LaneRefusals::new()
             ))
             .expect("parse from records")
@@ -4788,7 +4786,6 @@ mod tests {
                 &[record.clone(), record],
                 &[],
                 B5GraphScope::Carriers,
-                None,
                 &mut crate::nurbs::LaneRefusals::new()
             ))
             .expect("parse from records")

@@ -562,6 +562,12 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
                     direction: Some(plane.normal()),
                     ..Witness::default()
                 });
+                if source.read.is_foreign_origin_plane(source.scope, record) {
+                    source.assume(
+                        F3dLossCode::FeatureMirrorOriginPlaneFrameAssumed,
+                        "the mirror's origin plane is not found as an origin of the mirror's own component; its plane is read in the frame of that component",
+                    );
+                }
             }
             (Some(pick), stored.plane.and_then(solved_plane))
         }
@@ -637,27 +643,14 @@ fn picked_path(path: &PathRef, read: &read::Read<'_>) -> Option<PickedPath> {
     let mut length = 0.0;
     let mut ends = Vec::new();
     for curve in &curves {
-        match curve {
-            PlanarCurve::Line { start, end } => {
-                let (start, end) = (start.get(), end.get());
-                length += (end.u - start.u).hypot(end.v - start.v);
-                ends.extend([[start.u, start.v], [end.u, end.v]]);
-            }
+        length += match curve {
+            PlanarCurve::Line { start, end } => (end.u - start.u).hypot(end.v - start.v),
             PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => {
-                let (center, radius) = (center.get(), radius.get());
-                length += radius * (end.get() - start.get()).rem_euclid(std::f64::consts::TAU);
-                ends.extend([start, end].map(|angle| {
-                    let (sin, cos) = angle.get().sin_cos();
-                    [center.u + radius * cos, center.v + radius * sin]
-                }));
-            }
+                radius, start, end, ..
+            } => radius.get() * (end.get() - start.get()).rem_euclid(std::f64::consts::TAU),
             _ => return None,
-        }
+        };
+        ends.extend(curve.ends()?.map(|end| [end.u, end.v]));
     }
     let tolerance = read.tolerances.linear.get();
     let open = ends.iter().enumerate().any(|(at, end)| {

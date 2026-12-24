@@ -7,7 +7,7 @@ use crate::decode::holes::placement::{
 };
 use crate::decode::holes::sweep::{circular_sweep_operation, CircularSweepGeometry};
 use crate::decode::operation::{Effect, Extrude, ExtrudeExtent, Operation, Profile, Travel};
-use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::test_support::{carriers, entity, forward, section};
 use crate::decode::section::{SectionGeometry, SectionUse};
 use crate::decode::sketch_transfer::skamp_constraints::sketch_constraint_loci_compatible;
@@ -15,6 +15,7 @@ use crate::decode::sweep::circular::circular_section_profile_from_cylinder;
 use crate::decode::sweep::profiles::connected_sketch_profile_vertices;
 use crate::test_support::surface_row;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
@@ -109,8 +110,8 @@ fn typed_center_locus_requires_a_circular_geometry_family() {
     let entity = SketchEntityId::mint("creo:test:entity#1").expect("valid test fixture");
     let definition = SectionRelationKind::CoincidentLoci {
         loci: [
-            SectionLocus::Center(entity.clone()),
-            SectionLocus::Center(entity.clone()),
+            SketchLocus::Center(entity.clone()),
+            SketchLocus::Center(entity.clone()),
         ],
     };
     let unresolved = BTreeMap::from([(

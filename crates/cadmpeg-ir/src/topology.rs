@@ -2940,6 +2940,7 @@ cadmpeg_core::named_optional_field!(
     "source_object"
 );
 
+pub mod body_placement;
 pub mod body_reach;
 pub mod edge_balance;
 mod identity_rewrite;

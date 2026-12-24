@@ -195,3 +195,58 @@ fn a_search_past_an_edge_finds_the_foot_on_that_edge() {
         assert!((v - 0.9).abs() < 1.0e-12, "{v}");
     }
 }
+
+/// The parallelogram with the sides `du` and `dv` over [0.1, 3]². On a flat
+/// patch the nearest place is the foot on the plane where that lies inside,
+/// and otherwise the nearest of the feet on the four edges.
+#[test]
+fn a_search_on_a_skew_patch_finds_the_nearest_place_from_everywhere() {
+    const ENDS: [f64; 2] = [0.1, 3.0];
+    let (du, dv) = (Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.8, 0.6, 0.0));
+    let at = |[u, v]: [f64; 2]| Point3::new(u + 0.8 * v, 0.6 * v, 0.0);
+    let nearest = |target: Point3| {
+        let v = target.y / 0.6;
+        let inside = [target.x - 0.8 * v, v];
+        if inside.iter().all(|value| (0.1..=3.0).contains(value)) {
+            return 0.0;
+        }
+        let edges = ENDS.into_iter().flat_map(|end| {
+            let along = |fixed: [f64; 2], way: Vector3| {
+                target.vector_from(at(fixed)).dot(way).clamp(0.1, 3.0)
+            };
+            [[end, along([end, 0.0], dv)], [along([0.0, end], du), end]]
+        });
+        edges
+            .map(|place| at(place).distance(target))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let search = search([FootAxis::between(ENDS); 2]);
+    let starts = [0.1, 0.1_f64.next_up(), 0.7, 2.9, 3.0_f64.next_down(), 3.0];
+    for u in starts {
+        for v in starts {
+            for step in 0..64 {
+                let angle = f64::from(step) * std::f64::consts::TAU / 64.0;
+                for reach in [0.3, 2.0, 5.0, 40.0] {
+                    let middle = at([1.55, 1.55]);
+                    let target = middle
+                        .translated(du, reach * angle.cos())
+                        .translated(Vector3::new(0.0, 1.0, 0.0), reach * angle.sin());
+                    let foot = surface_foot(&search, target, [real(u), real(v)], |parameters| {
+                        Ok::<_, Infallible>(Some(FootJet {
+                            point: FinitePoint3::new(at(parameters.map(FiniteReal::get))).unwrap(),
+                            partials: Some([du, dv].map(|way| FiniteVector3::new(way).unwrap())),
+                        }))
+                    })
+                    .unwrap()
+                    .unwrap();
+                    assert!(foot.settled);
+                    let miss = foot.distance - nearest(target);
+                    assert!(
+                        miss < 1.0e-12,
+                        "from {u}, {v} to {target:?}: {miss} too far"
+                    );
+                }
+            }
+        }
+    }
+}

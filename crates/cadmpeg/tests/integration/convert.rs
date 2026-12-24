@@ -753,7 +753,7 @@ fn reject_lossy_judges_the_design_history_a_geometry_decode_skips() {
             .any(|loss| loss["message"]
                 .as_str()
                 .unwrap()
-                .contains("parametric/design record(s) were not represented in STEP")),
+                .contains("design feature(s) were not represented in STEP")),
         "{report:#}"
     );
 }

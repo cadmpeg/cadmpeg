@@ -44,6 +44,7 @@ fn decode_construction_offset(kept: usize) -> cadmpeg_ir::codec::DecodeResult {
     let bytes = document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", test_support::cluster_table(&[0])),
         (
             "PSMtypetable",
             type_table(
@@ -179,6 +180,7 @@ fn offset_of_faces(proxy: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     let bytes = document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", test_support::cluster_table(&[0])),
         ("PSMtypetable", types),
     ]);
     SolidEdgeCodec

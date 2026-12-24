@@ -884,6 +884,9 @@ pub(crate) struct VertexComparison<'ir> {
     pub(crate) ends: [ComparedEnd<'ir>; 2],
     /// Whether the positions agree with the vertices within the allowances.
     pub(crate) agrees: bool,
+    /// Whether a pcurve image agrees only in the direction opposite to the
+    /// coedge, over an interval that the coedge states.
+    pub(crate) against_use: bool,
     /// The measure a finding states where the positions disagree.
     pub(crate) mismatch: f64,
 }
@@ -1084,6 +1087,7 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
             carrier: ComparedCarrier::Curve(curve),
             ends: [end(0), end(1)],
             agrees: mismatch.is_finite() && mismatch <= measured.bound,
+            against_use: false,
             mismatch,
         }
     }
@@ -1309,8 +1313,8 @@ fn check_coedges<'ir>(
 /// A coedge's pcurve, mapped through its face's surface, must land on the
 /// owning edge's vertex positions over the edge's parameter interval within
 /// the topology tolerances or the evaluated pcurve carriers' fit tolerances.
-/// Pcurve parameter sign and direction are independent of edge sense, so
-/// either sign and either endpoint assignment satisfy the check.
+/// An interval that the use states runs in the direction of the use. The
+/// parameter of the pcurve itself can run either way.
 pub(super) fn check_pcurve_surface_consistency(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'_>,
@@ -1337,6 +1341,18 @@ pub(super) fn check_pcurve_surface_consistency(
                     "pcurve mapped through the face surface misses the edge's vertex positions \
                      by {mismatch:.6}"
                 ),
+                );
+            }
+            if comparison.against_use {
+                super::record_finding(
+                    findings,
+                    Check::GeometricConsistency,
+                    Severity::Error,
+                    Some(comparison.subject),
+                    crate::rule!(
+                        "geometry_consistency.pcurve-interval-runs-against-coedge",
+                        "the pcurve interval of the coedge runs from its end to its start"
+                    ),
                 );
             }
         },
@@ -1596,8 +1612,14 @@ fn compare_images<'ir>(
         let mut minimum_mismatch: Option<f64> = None;
         let mut nearest: Option<[ComparedEnd<'ir>; 2]> = None;
         let mut qualified = false;
-        let mut qualifies = |ranges: &Option<Vec<[f64; 2]>>| -> Result<bool, ResourceLimit> {
-            for [t0, t1] in ranges.iter().flat_map(|ranges| ranges.iter()).copied() {
+        let mut against_use = false;
+        let states_interval =
+            first_use.parameter_range.is_some() && last_use.parameter_range.is_some();
+        let mut qualifies = |ranges: &Option<Vec<[f64; 2]>>,
+                             first_is_stated: bool|
+         -> Result<bool, ResourceLimit> {
+            let ranges = ranges.iter().flat_map(|ranges| ranges.iter()).copied();
+            for (place, [t0, t1]) in ranges.enumerate() {
                 // A non-finite pcurve or surface point is measured as a finite
                 // one is: the distance it produces is the finding's measure.
                 let pcurve_point = |geometry, parameter| match crate::eval::decode::pcurve_uv(
@@ -1645,9 +1667,15 @@ fn compare_images<'ir>(
                     ends.iter()
                         .all(|end| end.distance.is_finite() && end.distance <= end.allowance)
                 };
-                if let Some(ends) = [forward, reversed].into_iter().find(agrees) {
-                    nearest = Some(ends);
+                if let Some(order) = EndOrder::of(agrees(&forward), agrees(&reversed)) {
+                    nearest = Some(match order {
+                        EndOrder::Along | EndOrder::Either => forward,
+                        EndOrder::Against => reversed,
+                    });
                     qualified = true;
+                    against_use = first_is_stated
+                        && place == 0
+                        && order.sense().is_some_and(|sense| sense != coedge.sense);
                     return Ok(true);
                 }
             }
@@ -1655,7 +1683,7 @@ fn compare_images<'ir>(
         };
         // A forward-evaluated declared interval already proves consistency.
         // Recover another interval only when no declared candidate qualifies.
-        if !qualifies(&declared)? {
+        if !qualifies(&declared, states_interval)? {
             let recovered = edge_pcurve_parameter_ranges(
                 ctx,
                 &surface_context,
@@ -1665,7 +1693,7 @@ fn compare_images<'ir>(
                 last,
                 recovery_bound,
             )?;
-            qualifies(&recovered)?;
+            qualifies(&recovered, false)?;
         }
         let (Some(mismatch), Some(ends)) = (minimum_mismatch, nearest) else {
             continue;
@@ -1687,6 +1715,7 @@ fn compare_images<'ir>(
             carrier: ComparedCarrier::Surface(face.surface.as_str(), geometry),
             ends,
             agrees: qualified,
+            against_use,
             mismatch,
         });
     }

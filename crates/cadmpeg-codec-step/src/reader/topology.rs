@@ -50,6 +50,7 @@ use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
 use self::admissions::{pcurve_admission_note, PcurveAdmission};
+use self::representation_bodies::RepresentationBodies;
 use super::claims::Claims;
 use super::geometry::{directed_curve_range, surface_periodic_domains};
 use super::groups::NonemptyGroup;
@@ -60,6 +61,7 @@ const EPS_TOPOLOGY_READ_DEGENERATE: f64 = 1.0e-10;
 const EPS_TOPOLOGY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 mod admissions;
+pub(super) mod representation_bodies;
 pub(crate) mod roots;
 pub(super) mod tolerances;
 
@@ -211,80 +213,6 @@ fn settle_lost_members(
             .lost()
             .drop_record_with(member, record(member), owner);
     }
-}
-
-/// Resolve the bodies represented by a representation item graph.
-///
-/// A representation can contain a body root directly or contain mapped items
-/// whose representation map points at another representation. Keep this
-/// traversal shared by topology classification and product placement so both
-/// consumers apply the same graph and cycle rules.
-pub(super) fn representation_bodies(
-    representation: u64,
-    exchange: &Exchange,
-    topology: &TopologyData,
-    cache: &mut BTreeMap<u64, Vec<BodyId>>,
-    active: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Vec<BodyId>, cadmpeg_core::CodecError> {
-    if let Some(bodies) = cache.get(&representation) {
-        return Ok(bodies.clone());
-    }
-    let _depth_guard = ctx.enter_nested("step_representation_body_walk")?;
-    if let Some(bodies) = topology.body_by_root.get(&representation) {
-        cache.insert(representation, bodies.clone());
-        return Ok(bodies.clone());
-    }
-    if active.contains(&representation) {
-        return Ok(Vec::new());
-    }
-    active.insert(representation);
-    let mut body_ids = BTreeSet::new();
-    if let Some(items) = exchange
-        .records()
-        .get(representation)
-        .and_then(representation_item_values)
-    {
-        for item in items.iter().filter_map(ValueExt::reference) {
-            let Some(record) = exchange.records().get(item) else {
-                continue;
-            };
-            if let Some(bodies) = topology.body_by_root.get(&item) {
-                body_ids.extend(bodies.iter().cloned());
-                continue;
-            }
-            if record.partial("MAPPED_ITEM").is_none() {
-                continue;
-            }
-            let Some(mapped_representation) = mapped_representation(record, exchange) else {
-                continue;
-            };
-            let nested = representation_bodies(
-                mapped_representation,
-                exchange,
-                topology,
-                cache,
-                active,
-                ctx,
-            )?;
-            body_ids.extend(nested);
-        }
-    }
-    for related in topology
-        .shape_representation_relationships
-        .get(&representation)
-        .into_iter()
-        .flatten()
-        .copied()
-    {
-        let nested = representation_bodies(related, exchange, topology, cache, active, ctx)?;
-        body_ids.extend(nested);
-    }
-
-    let bodies = body_ids.into_iter().collect::<Vec<_>>();
-    active.remove(&representation);
-    cache.insert(representation, bodies.clone());
-    Ok(bodies)
 }
 
 /// Which representation of an assembly placement is the PARENT's and which the CHILD's.
@@ -727,7 +655,6 @@ pub(super) fn decode(
     }
     let scope_distinct_roots = root_sources.len() > 1;
     let mut built_roots = BTreeMap::<RootKey, RootBuilt>::new();
-    let mut representation_cache = BTreeMap::new();
     let mut admissions: Vec<PcurveAdmission> = Vec::new();
     // Pcurve evaluation uses the geometry fixed before topology drafting.
     // Build each distinct root against one index, then admit its draft through
@@ -1015,6 +942,7 @@ pub(super) fn decode(
         }
         mark_standalone_geometric_set(id, record, exchange, carrier_index, &mut result.claims);
     }
+    let mut represented = RepresentationBodies::default();
     for (id, record) in exchange.entities_any(&[
         "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
         "ADVANCED_BREP_REPRESENTATION",
@@ -1034,16 +962,7 @@ pub(super) fn decode(
         {
             continue;
         }
-        let has_body = !representation_bodies(
-            id,
-            exchange,
-            &result,
-            &mut representation_cache,
-            &mut BTreeSet::new(),
-            ctx,
-        )?
-        .is_empty();
-        if has_body {
+        if !represented.of(id, exchange, &result, ctx)?.is_empty() {
             result.claims.insert(id);
         }
     }
@@ -3710,7 +3629,7 @@ fn build_one(
                                         surface,
                                         coedge_use: use_step,
                                     });
-                                    vec![(selected.id, selected.parameter_range)]
+                                    vec![(selected.id, selected.curve_interval)]
                                 }
                                 Err(PcurveSelectionFailure::ResourceLimit(limit)) => {
                                     return Err(CodecError::ResourceLimit(limit).into());
@@ -3755,13 +3674,25 @@ fn build_one(
                         )));
                         Vec::new()
                     };
+                    let sense = if (o.forward == edge.same()) == bound_forward {
+                        Sense::Forward
+                    } else {
+                        Sense::Reversed
+                    };
                     let mut pcurve_uses = Vec::new();
-                    for (pcurve, parameter_range) in pcurves {
-                        let parameter_range = match parameter_range
-                            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new)
-                            .transpose()
-                        {
-                            Ok(range) => range,
+                    for (pcurve, curve_interval) in pcurves {
+                        let pcurve_use = match curve_interval {
+                            Some(interval) => {
+                                PcurveUse::over(pcurve, interval, sense == Sense::Reversed)
+                            }
+                            None => Ok(PcurveUse {
+                                pcurve,
+                                isoparametric: None,
+                                parameter_range: None,
+                            }),
+                        };
+                        match pcurve_use {
+                            Ok(pcurve_use) => pcurve_uses.push(pcurve_use),
                             Err(error) => {
                                 losses.push(
                                     StepLossCode::DecodeWarning
@@ -3769,12 +3700,7 @@ fn build_one(
                                 );
                                 return Err(BuildError::Absent);
                             }
-                        };
-                        pcurve_uses.push(PcurveUse {
-                            pcurve,
-                            isoparametric: None,
-                            parameter_range,
-                        });
+                        }
                     }
                     coedge_ids.push(cid.clone());
                     coedges.push(Coedge {
@@ -3782,11 +3708,7 @@ fn build_one(
                         owner_loop: lid.clone(),
                         edge: scoped_edge_id(o.edge, id, shell_step, scope_edges, scope_root),
                         radial_next: cid,
-                        sense: if (o.forward == edge.same()) == bound_forward {
-                            Sense::Forward
-                        } else {
-                            Sense::Reversed
-                        },
+                        sense,
                         pcurves: pcurve_uses,
                         use_curve: None,
                     });
@@ -4493,7 +4415,8 @@ fn associated_pcurves(
 /// global equality proof.
 struct SelectedPcurve {
     id: PcurveId,
-    parameter_range: Option<[f64; 2]>,
+    /// The interval that the edge runs over, in the direction of its curve.
+    curve_interval: Option<[f64; 2]>,
 }
 
 #[derive(Debug)]
@@ -4624,7 +4547,7 @@ fn select_associated_pcurve(
         .is_none_or(|miss| !miss.is_finite() || miss <= allowance),
         None => true,
     };
-    let parameter_range = if whole_is_the_edge {
+    let curve_interval = if whole_is_the_edge {
         None
     } else {
         let seeds = cached_pcurve_selection_seeds(
@@ -4636,12 +4559,12 @@ fn select_associated_pcurve(
             seed_cache,
             ctx,
         )?;
-        let middle = edge_middle(ctx, index, exchange, edge, witness)?;
+        let middle = || edge_middle(ctx, index, exchange, edge, witness);
         pcurve_interval_of_edge(ctx, index, &surface_id, geometry, witness, middle, &seeds)?
     };
     Ok(SelectedPcurve {
         id: candidate,
-        parameter_range,
+        curve_interval,
     })
 }
 
@@ -4665,8 +4588,7 @@ fn edge_middle(
         ctx,
         index,
         &curve,
-        [witness.curve_start, witness.curve_end],
-        [witness.bound; 2],
+        [witness.curve_start, witness.curve_end].map(|point| (point, witness.bound)),
         start == end,
     )?
     else {
@@ -4692,7 +4614,7 @@ fn pcurve_interval_of_edge(
     surface_id: &SurfaceId,
     geometry: &PcurveGeometry,
     witness: PcurveWitness,
-    middle: Option<Point3>,
+    middle: impl FnOnce() -> Result<Option<Point3>, CodecError>,
     seeds: &[f64],
 ) -> Result<Option<[f64; 2]>, CodecError> {
     let PcurveWitness {
@@ -4723,7 +4645,7 @@ fn pcurve_interval_of_edge(
             [false, true] => [[start, end], [start, low], [start, high]],
             [true, true] => return Ok(None),
         };
-        let Some(middle) = middle else {
+        let Some(middle) = middle()? else {
             return Ok(None);
         };
         pcurve_surface_closest(ctx, index, surface_id, geometry, middle, seeds)?
@@ -5011,8 +4933,8 @@ fn surface_selection_point(
     v: f64,
 ) -> Result<Option<Point3>, ResourceLimit> {
     let [u, v] = surface_selection_parameters(index, surface_id, u, v, ctx)?;
-    // A non-finite point is returned as the evaluation reached it; the
-    // selection measures read it as a miss.
+    // A non-finite point is returned as the evaluation reached it. The
+    // endpoint measures leave a distance that is not a number to the other end.
     match model_surface_point_by_id(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
         index,
@@ -5081,9 +5003,8 @@ fn pcurve_declared_endpoint_fit_directed(
     ))
 }
 
-/// The pcurve point at `parameter`. A non-finite offset-pcurve point is
-/// returned as the evaluation reached it; the selection measures read it as a
-/// miss.
+/// The pcurve point at `parameter`. A non-finite point is returned as the
+/// evaluation reached it; its distance decides in `surface_selection_point`.
 fn pcurve_selection_uv(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &PcurveGeometry,

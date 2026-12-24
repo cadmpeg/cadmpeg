@@ -448,13 +448,15 @@ fn carrier_reachability_follows_composite_segments_through_cycles_and_repeats() 
 }
 
 #[test]
-fn a_placed_composite_reaches_its_segments() {
-    use crate::geometry::{CompositeCurveSegment, CompositeCurveTransition, PlacedCurve};
+fn a_placed_composite_reaches_its_segments_under_every_placement() {
+    use crate::geometry::{
+        CompositeCurveSegment, CompositeCurveTransition, PlacedCurve, MAX_GEOMETRY_NESTING,
+    };
     let mut ir = unit_cube().unwrap();
     let mut segment = ir.geometry.curves[0].clone();
     segment.id = "test:model:curve#segment".try_into().unwrap();
     segment.source_object = None;
-    let composite = SolvedCurveGeometry::Composite {
+    let mut placed = SolvedCurveGeometry::Composite {
         segments: vec![CompositeCurveSegment {
             curve: segment.id.clone(),
             same_sense: true,
@@ -464,9 +466,13 @@ fn a_placed_composite_reaches_its_segments() {
         .unwrap(),
         self_intersect: None,
     };
-    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
-        PlacedCurve::try_new(Box::new(composite), crate::transform::Transform::identity()).unwrap(),
-    ));
+    for _ in 0..MAX_GEOMETRY_NESTING {
+        placed = SolvedCurveGeometry::Transformed(
+            PlacedCurve::try_new(Box::new(placed), crate::transform::Transform::identity())
+                .unwrap(),
+        );
+    }
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(placed);
     ir.geometry.curves.push(segment);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut findings = Vec::new();

@@ -112,10 +112,13 @@ pub(super) fn restate_line_pcurves(
             let Some(ends) = &edge.ends else {
                 continue;
             };
-            let (Some(start), Some(end)) = (
-                vertices.get(ends.start.as_str()),
-                vertices.get(ends.end.as_str()),
-            ) else {
+            let [start, end] = match coedge.sense {
+                Sense::Forward => [&ends.start, &ends.end],
+                Sense::Reversed => [&ends.end, &ends.start],
+            };
+            let (Some(start), Some(end)) =
+                (vertices.get(start.as_str()), vertices.get(end.as_str()))
+            else {
                 continue;
             };
             let (Some(start_point), Some(end_point)) = (
@@ -174,7 +177,8 @@ pub(super) fn restate_line_pcurves(
                     Err(_) => Ok(None),
                 }
             };
-            // The orders in which the images at `range` meet the vertices.
+            // The orders in which the images at `range` meet the vertices of the
+            // coedge.
             let order = |range: [f64; 2],
                          base: f64,
                          rounding: f64|

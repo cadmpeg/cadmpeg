@@ -114,7 +114,7 @@ pub(super) struct MemberPoses {
     pub(super) insertion_frames: crate::xref_compose::insertion_frame::InsertionFrames,
 }
 
-type MemberDecoded = (
+pub(super) type MemberDecoded = (
     Decoded,
     MemberPoses,
     crate::scene::Sources,

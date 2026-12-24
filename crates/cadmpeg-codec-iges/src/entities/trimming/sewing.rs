@@ -1392,7 +1392,6 @@ struct EdgeMerge {
     opposite_dir: bool,
 }
 
-const EDGE_SAMPLE_PARALLEL_THRESHOLD: usize = 64;
 const EDGE_SAMPLE_CHUNK: usize = 32;
 
 /// The first use of an edge, to evaluate the edge in its own direction.
@@ -1488,30 +1487,13 @@ fn match_and_merge_edges(
     carrier_index: &ModelIndex<'_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Vec<EdgeMerge>, CodecError> {
-    let mut descs = Vec::new();
-    if ws.edges.len() < EDGE_SAMPLE_PARALLEL_THRESHOLD {
-        for (edge_id, edge) in &ws.edges {
-            if let Some(desc) = sample_edge_descriptor(ws, carrier_index, edge_id, edge, ctx)? {
-                descs.push(desc);
-            }
-        }
-    } else {
-        let edge_items: Vec<(&EdgeId, &Edge)> = ws.edges.iter().collect();
-        let chunks: Vec<&[(&EdgeId, &Edge)]> = edge_items.chunks(EDGE_SAMPLE_CHUNK).collect();
-        let results = ctx.map_ordered(&chunks, |ctx, chunk| {
-            chunk
-                .iter()
-                .map(|&(edge_id, edge)| {
-                    sample_edge_descriptor(ws, carrier_index, edge_id, edge, ctx)
-                })
-                .collect::<Result<Vec<_>, CodecError>>()
-        });
-        for chunk_result in results {
-            for desc in chunk_result?.into_iter().flatten() {
-                descs.push(desc);
-            }
-        }
-    }
+    let edges: Vec<(&EdgeId, &Edge)> = ws.edges.iter().collect();
+    let mut descs: Vec<_> = ctx
+        .try_map_chunks(&edges, EDGE_SAMPLE_CHUNK, |ctx, &(edge_id, edge)| {
+            sample_edge_descriptor(ws, carrier_index, edge_id, edge, ctx)
+        })?
+        .flatten()
+        .collect();
 
     // Sort by minimum X coordinate and sweep only overlapping AABBs within max tolerance.
     descs.sort_by(|a, b| a.aabb_min[0].total_cmp(&b.aabb_min[0]));

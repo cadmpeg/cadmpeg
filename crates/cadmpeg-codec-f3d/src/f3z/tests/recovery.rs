@@ -241,6 +241,11 @@ fn a_merged_member_part_loss_names_the_stub_in_the_document() {
         .retained_record(stub.id.as_str())
         .expect("the part is named in the sidecar");
     assert_eq!(retained.data(), None);
+    let stream = cadmpeg_test_support::losses::given_up_stream(loss, decoded.source_fidelity());
+    assert_eq!(
+        crate::ids::member_key(stream),
+        crate::ids::member_key(stub.id.as_str())
+    );
 }
 
 #[test]

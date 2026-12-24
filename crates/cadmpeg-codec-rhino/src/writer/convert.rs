@@ -185,19 +185,15 @@ impl<'a> CompoundIndex<'a> {
             .is_some_and(|curve| self.joint(curve).is_some())
     }
 
-    /// The components of the joined curve `id` that are joined curves
-    /// themselves.
-    pub(super) fn joined_components(&self, id: &str) -> Vec<&'a str> {
+    /// The curves that the joined curve `id` is directly made of, in order.
+    pub(super) fn direct_components(&self, id: &str) -> Vec<&'a Curve> {
         self.curves
             .get(id)
             .and_then(|curve| self.joint(curve))
             .map(|joint| joint.components())
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|(component, _)| {
-                let (id, _) = self.curves.get_key_value(component)?;
-                self.is_joined(id).then_some(*id)
-            })
+            .filter_map(|(component, _)| self.curves.get(component).copied())
             .collect()
     }
 

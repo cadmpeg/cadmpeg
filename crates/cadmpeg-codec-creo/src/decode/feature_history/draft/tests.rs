@@ -633,6 +633,22 @@ fn shell_removed_faces_use_the_affected_surface_producer() {
             assert!(matches!(faces, Operand::Native(_)));
         }
     }
+    let row = FeatureRow {
+        feature_id: 17,
+        root_schema_class: Some(SchemaClass::Shell),
+        stream_offset: 0,
+        body: FeatureRowBody::try_from(
+            b"\xe3\x00\xe0\x01geoms_affected\x00\xf8\x02\x0b\x63".to_vec(),
+        )
+        .expect("synthetic row"),
+        body_offset: 0,
+        offset: 0,
+    };
+    scan.features.affected_ids = crate::feature::rows::affected_ids(&[row], &[]);
+    assert!(matches!(
+        feature_face_selection(&scan, 17).expect("selection"),
+        Operand::Partial { ids, .. } if ids == [11, 99]
+    ));
     scan.features.affected_ids.clear();
     assert_eq!(
         feature_face_selection(&scan, 17).expect("selection"),
