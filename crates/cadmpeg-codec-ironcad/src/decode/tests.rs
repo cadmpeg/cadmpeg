@@ -425,7 +425,10 @@ fn every_value_that_no_field_states_is_an_attribute() {
     let mass = super::mass_properties(&record, &definition.id, 0).expect("the part has a mass");
 
     assert_eq!(definition.title.as_deref(), Some("Plate"));
-    assert_eq!(mass.mass.map(|mass| mass.get()), Some(2.0));
+    assert_eq!(
+        mass.mass.map(cadmpeg_ir::scalar::PositiveReal::get),
+        Some(2.0)
+    );
     assert_eq!(mass.density, None);
     let attributes: Vec<_> = ir
         .model

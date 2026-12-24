@@ -56,7 +56,7 @@ fn an_occurrence_whose_transform_does_not_read_states_no_placement() {
         .map(|occurrence| {
             occurrence
                 .transform
-                .map(|transform| transform.affine_rows())
+                .map(cadmpeg_ir::transform::Transform::affine_rows)
         })
         .collect();
     let mirror = [
