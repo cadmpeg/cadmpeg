@@ -70,25 +70,21 @@ fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
         let mut operands = operands.clone();
         operands[0].resolved_edge_slot = resolved;
         let mut losses = Vec::new();
-        let resolved_groups = crate::test_support::with_decode_context(|ctx| {
-            group_edges::resolve(
-                ctx,
-                group_edges::Sources {
-                    scopes: std::slice::from_ref(&scope),
-                    groups: std::slice::from_ref(&group),
-                    radius_groups: &[],
-                    operands: &operands,
-                    identities: &[],
-                    vertices: &[],
-                    owners: &[],
-                    parameters: &[],
-                    boundaries: &[],
-                },
-                (&[], &HashMap::new()),
-                &mut losses,
-            )
-        })
-        .unwrap()
+        let resolved_groups = group_edges::resolve(
+            group_edges::Sources {
+                scopes: std::slice::from_ref(&scope),
+                groups: std::slice::from_ref(&group),
+                radius_groups: &[],
+                operands: &operands,
+                identities: &[],
+                vertices: &[],
+                owners: &[],
+                parameters: &[],
+                boundaries: &[],
+            },
+            (&[], &HashMap::new()),
+            &mut losses,
+        )
         .into_groups();
         let Some(GroupEdges::State {
             state_id,

@@ -261,7 +261,7 @@ pub(crate) fn with_root_segment_in(archive: Vec<u8>, segment: &str, root: Vec<u8
     );
     let mut source = zip::ZipArchive::new(std::io::Cursor::new(archive)).unwrap();
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         zip.raw_copy_file(source.by_index_raw(index).unwrap())
             .unwrap();
@@ -286,6 +286,7 @@ pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations:
         &crate::design::parameters::Inputs {
             parameters: &native.design_parameters,
             owners: &native.design_parameter_owners,
+            companions: &native.design_parameter_companions,
             scopes,
             ordinals: ordinals.clone(),
             ..Default::default()
@@ -462,6 +463,7 @@ impl Natives {
             &crate::design::parameters::Inputs {
                 parameters: &native.design_parameters,
                 owners: &native.design_parameter_owners,
+                companions: &native.design_parameter_companions,
                 scopes: &native.design_parameter_scopes,
                 ordinals: crate::design::features::ordinals(
                     &native.design_parameter_scopes,

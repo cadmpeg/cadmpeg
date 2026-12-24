@@ -502,9 +502,9 @@ mod endpoint_probes;
 
 #[test]
 fn binary_curve_relation_does_not_replace_point_handles_by_incident_curves() {
-    use crate::design_read::relations::SketchLocus;
     use crate::records::{SketchInputLinks, SketchRelationKind};
     use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
     let context = cadmpeg_core::decode::test_support::service_decode_context();
     let mut relation = SketchInputEntity::new(
         "relation",

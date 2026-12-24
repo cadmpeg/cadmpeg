@@ -18,6 +18,11 @@ use crate::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEn
 use crate::design::selection::{BoundaryUse, Fragment, SketchRegion};
 use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use crate::geometry::pcurve::PcurveNurbs;
+use crate::math::period::whole_periods;
+use crate::math::planar::{
+    circle_intersections, circle_touch, ellipse, line_circle_intersections, line_circle_touch,
+    line_crossing,
+};
 use crate::math::portable::Portable;
 use crate::math::Point2;
 use crate::scalar::PositiveLength;
@@ -382,7 +387,7 @@ impl Curve {
             Self::Arc { radius, .. } | Self::Circle { radius, .. } => delta * radius,
             Self::EllipticalArc { radii, .. } | Self::Ellipse { radii, .. } => {
                 if delta < PI {
-                    delta * ellipse_speed(*radii, 0.5 * (first + second))
+                    delta * ellipse::speed(*radii, 0.5 * (first + second))
                 } else {
                     delta * radii[0].min(radii[1])
                 }
@@ -487,7 +492,7 @@ impl Curve {
                 start,
                 sweep,
             } => {
-                let angle = ellipse_parameter(point, center, major, radii, near)?;
+                let angle = ellipse::parameter(point, center, major, radii, near.cut)?;
                 let offset = (angle - start).rem_euclid(TAU);
                 if offset <= sweep {
                     return Some(start + offset);
@@ -509,7 +514,7 @@ impl Curve {
                 major,
                 radii,
             } => {
-                let angle = ellipse_parameter(point, center, major, radii, near)?;
+                let angle = ellipse::parameter(point, center, major, radii, near.cut)?;
                 Some(
                     if angle > PI && distance(point, self.point_at(0.0)) <= near.end {
                         0.0
@@ -533,7 +538,17 @@ impl Curve {
         found: &mut Vec<Point2>,
     ) -> bool {
         let points = match (self, other) {
-            (Self::Line { .. }, Self::Line { .. }) => line_line(self, other),
+            (
+                Self::Line { start, end },
+                Self::Line {
+                    start: other_start,
+                    end: other_end,
+                },
+            ) => [
+                line_crossing(*start, *end, *other_start, *other_end, EPS_PARALLEL_SINE)
+                    .map(FinitePoint2::get),
+                None,
+            ],
             (
                 Self::Line { start, end },
                 Self::Arc { center, radius, .. } | Self::Circle { center, radius },
@@ -724,12 +739,6 @@ impl Curve {
     }
 }
 
-/// Millimetres along an ellipse for one radian of its parameter.
-fn ellipse_speed([a, b]: [f64; 2], parameter: f64) -> f64 {
-    let (sin, cos) = parameter.portable_sin_cos();
-    (a * sin).portable_hypot(b * cos)
-}
-
 fn ellipse_point(center: Point2, [ux, uy]: [f64; 2], [a, b]: [f64; 2], parameter: f64) -> Point2 {
     let (sin, cos) = parameter.portable_sin_cos();
     let along = a * cos;
@@ -738,53 +747,6 @@ fn ellipse_point(center: Point2, [ux, uy]: [f64; 2], [a, b]: [f64; 2], parameter
         along.mul_add(ux, (-across).mul_add(uy, center.u)),
         along.mul_add(uy, across.mul_add(ux, center.v)),
     )
-}
-
-fn ellipse_parameter(
-    point: Point2,
-    center: Point2,
-    [ux, uy]: [f64; 2],
-    [major_r, minor_r]: [f64; 2],
-    near: Nearness,
-) -> Option<f64> {
-    let du = point.u - center.u;
-    let dv = point.v - center.v;
-    let local_x = du * ux + dv * uy;
-    let local_y = -du * uy + dv * ux;
-    let mut angle = if local_x == 0.0 && local_y == 0.0 {
-        0.0
-    } else {
-        (local_y / minor_r).portable_atan2(local_x / major_r)
-    };
-    let dist2 = |theta: f64| {
-        let (sin, cos) = theta.portable_sin_cos();
-        let ex = major_r * cos - local_x;
-        let ey = minor_r * sin - local_y;
-        ex * ex + ey * ey
-    };
-    let mut best_d2 = dist2(angle);
-    for _ in 0..4 {
-        let (sin, cos) = angle.portable_sin_cos();
-        let rx = major_r * cos - local_x;
-        let ry = minor_r * sin - local_y;
-        let tx = -major_r * sin;
-        let ty = minor_r * cos;
-        let grad = rx * tx + ry * ty;
-        let hess = tx * tx + ty * ty - rx * (major_r * cos) - ry * (minor_r * sin);
-        let denom = if hess > 0.0 { hess } else { tx * tx + ty * ty };
-        if denom <= 0.0 {
-            break;
-        }
-        let next = angle - grad / denom;
-        let next_d2 = dist2(next);
-        if next_d2 <= best_d2 {
-            angle = next;
-            best_d2 = next_d2;
-        } else {
-            break;
-        }
-    }
-    (best_d2.sqrt() <= near.cut).then(|| angle.rem_euclid(TAU))
 }
 
 fn polar(center: Point2, radius: f64, angle: f64) -> Point2 {
@@ -808,38 +770,6 @@ fn angle_about(point: Point2, center: Point2, base: f64) -> f64 {
     ((point.v - center.v).portable_atan2(point.u - center.u) - base).rem_euclid(TAU)
 }
 
-fn line_line(first: &Curve, second: &Curve) -> [Option<Point2>; 2] {
-    let (
-        Curve::Line {
-            start: a,
-            end: a_end,
-        },
-        Curve::Line {
-            start: b,
-            end: b_end,
-        },
-    ) = (first, second)
-    else {
-        return [None, None];
-    };
-    let (d1, d2) = (
-        (a_end.u - a.u, a_end.v - a.v),
-        (b_end.u - b.u, b_end.v - b.v),
-    );
-    let cross = d1.0 * d2.1 - d1.1 * d2.0;
-    if cross.abs() <= EPS_PARALLEL_SINE * d1.0.portable_hypot(d1.1) * d2.0.portable_hypot(d2.1) {
-        return [None, None];
-    }
-    let along = ((b.u - a.u) * d2.1 - (b.v - a.v) * d2.0) / cross;
-    [
-        Some(Point2::new(
-            along.mul_add(d1.0, a.u),
-            along.mul_add(d1.1, a.v),
-        )),
-        None,
-    ]
-}
-
 fn line_circle(
     start: Point2,
     end: Point2,
@@ -847,21 +777,12 @@ fn line_circle(
     radius: f64,
     near: Nearness,
 ) -> [Option<Point2>; 2] {
-    let (du, dv) = (end.u - start.u, end.v - start.v);
-    let length_squared = du * du + dv * dv;
-    let foot = ((center.u - start.u) * du + (center.v - start.v) * dv) / length_squared;
-    let nearest = Point2::new(foot.mul_add(du, start.u), foot.mul_add(dv, start.v));
-    let gap = distance(nearest, center);
-    if gap > radius + near.cut {
-        return [None, None];
+    if let Some((_, touch)) = line_circle_touch(start, end, center, radius, near.cut) {
+        return [Some(touch.get()), None];
     }
-    if (gap - radius).abs() <= near.cut {
-        return [Some(nearest), None];
-    }
-    let half = (radius * radius - gap * gap).sqrt() / length_squared.sqrt();
-    [foot - half, foot + half]
-        .map(|at| Point2::new(at.mul_add(du, start.u), at.mul_add(dv, start.v)))
-        .map(Some)
+    line_circle_intersections(start, end, center, radius).map_or([None, None], |crossings| {
+        crossings.map(|(_, crossing)| Some(crossing.get()))
+    })
 }
 
 fn line_ellipse(
@@ -939,45 +860,15 @@ fn circle_circle(
     other: f64,
     near: Nearness,
 ) -> [Option<Point2>; 2] {
-    let between = distance(first, second);
-    if between <= near.cut || between > radius + other + near.cut {
+    if distance(first, second) <= near.cut {
         return [None, None];
     }
-    let inside = (radius - other).abs();
-    if between < inside - near.cut {
-        return [None, None];
+    if let Some(touch) = circle_touch(first, radius, second, other, near.cut) {
+        return [Some(touch.get()), None];
     }
-    let (du, dv) = (
-        (second.u - first.u) / between,
-        (second.v - first.v) / between,
-    );
-    if (between - (radius + other)).abs() <= near.cut {
-        return [
-            Some(Point2::new(
-                radius.mul_add(du, first.u),
-                radius.mul_add(dv, first.v),
-            )),
-            None,
-        ];
-    }
-    if (between - inside).abs() <= near.cut {
-        let reach = if radius > other { radius } else { -radius };
-        return [
-            Some(Point2::new(
-                reach.mul_add(du, first.u),
-                reach.mul_add(dv, first.v),
-            )),
-            None,
-        ];
-    }
-    let along = (radius * radius - other * other + between * between) / (2.0 * between);
-    let half = (radius * radius - along * along).max(0.0).sqrt();
-    let base = Point2::new(along.mul_add(du, first.u), along.mul_add(dv, first.v));
-    [
-        Point2::new(base.u - half * dv, base.v + half * du),
-        Point2::new(base.u + half * dv, base.v - half * du),
-    ]
-    .map(Some)
+    circle_intersections(first, radius, second, other).map_or([None, None], |crossings| {
+        crossings.map(|crossing| crossing.map(FinitePoint2::get))
+    })
 }
 
 /// What the entities of a sketch are for cutting.
@@ -1301,7 +1192,7 @@ impl Arrangement {
         let (low, high) = if matches!(curve, Curve::Arc { .. } | Curve::EllipticalArc { .. }) {
             let mid_domain = 0.5 * (first + last);
             let mid_interval = 0.5 * (low + high);
-            let shift = ((mid_domain - mid_interval) / TAU).round() * TAU;
+            let shift = whole_periods(mid_domain - mid_interval, TAU);
             (low + shift, high + shift)
         } else {
             (low, high)
@@ -1359,7 +1250,7 @@ impl Arrangement {
                 [before.interval[1], after.interval[0]]
             };
             let turns = if curve.closed() {
-                ((from - to) / TAU).round() * TAU
+                whole_periods(from - to, TAU)
             } else {
                 0.0
             };
@@ -1559,8 +1450,8 @@ fn cover_closed(
     let span_ok = match curve {
         Curve::Circle { radius, .. } => (covered_span - span).abs() * radius <= near.end,
         Curve::Ellipse { radii, .. } => {
-            let tol = (near.end / ellipse_speed(*radii, low)
-                + near.end / ellipse_speed(*radii, high))
+            let tol = (near.end / ellipse::speed(*radii, low)
+                + near.end / ellipse::speed(*radii, high))
             .min(PI);
             (covered_span - span).abs() <= tol
         }

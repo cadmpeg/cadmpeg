@@ -17,13 +17,15 @@ Authored in Fusion `2706.1.17` (CAD Fixture Recipes). `Owner B` is nested inside
 
 ### Occurrence placements
 
-Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Every occurrence is a child of the root component. The API read back each occurrence's `transform2`, name, and component, along with each body's world bounding box.
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Every occurrence is a child of the root component, except `B:1` in the files that move it into `Outer`. The API read back each occurrence's `transform2`, name, and component, along with each body's world bounding box.
 
 | File | Description |
 | --- | --- |
 | `occurrence_moved_uncaptured.f3d` | Component `A` (`20 × 10 × 5 mm` box at identity, `A:1`) and component `B` (`10 mm` cube); `transform2` moves `B:1` after creation to origin `(30, 15, 5) mm`, X axis `(0, 1, 0)`, Y axis `(−1, 0, 0)`; position is pending and not captured |
 | `occurrence_moved_captured.f3d` | Same move as `occurrence_moved_uncaptured.f3d`, followed by Capture Position adding timeline item `Position1` |
 | `occurrence_moved_second_instance.f3d` | Same pending uncaptured move of `B:1`, plus a second occurrence `B:2` added while `B:1` is pending and set to origin `(−20, 0, 0) mm` with identity rotation (not captured) |
+| `occurrence_moved_into_component.f3d` | `A:1` (`20 × 10 × 5 mm` box) and `B:1` (`10 mm` cube) at identity and empty `Outer:1` at `(0, 80, 0) mm`; `B:1` moved to `(30, 15, 5) mm` and captured, moved to `(30, 15, 12) mm` without a capture, then moved into `Outer`, which discards the pending move; `Outer:1` then moved to `(0, 80, 40) mm` and captured. World origin of `B:1`: `(30, 15, 45) mm` |
+| `occurrence_moved_into_component_group.f3d` | Same components; `B:1` moved to `(30, 15, 5) mm` without a capture, then moved into `Outer`, which discards the pending move; rigid group of `A:1` and `B:1`; `Outer:1` then moved to `(0, 80, 40) mm` and captured. World origin of `B:1`: `(0, 0, 0) mm` |
 | `occurrence_creation_placements.f3d` | `PCB:1` (`30 × 20 × 1.6 mm` board at identity) plus `R1:1`, `C1:1`, and `U1:1` placed at `(5, 5, 1.6)`, `(12, 5, 1.6)`, and `(20, 10, 1.6) mm` with identity rotation set at creation (no move, capture, or joint) |
 | `occurrence_component_renamed.f3d` | Same assembly as `occurrence_creation_placements.f3d` with component `R1` renamed to `renamed_part`; the browser displays its occurrence as `renamed_part:1` |
 
@@ -86,7 +88,7 @@ Built through the Fusion API in Fusion `2706.1.17` (`mirror_component_with_remov
 
 ### Profile regions
 
-Built through the Fusion API in Fusion `2704.1.53`; `region_loop_added_later.f3d` and `region_three_of_four_cells.f3d` in `2706.1.17`. Each file extrudes a nested sketch profile-region selection.
+Built through the Fusion API in Fusion `2704.1.53`; `region_loop_added_later.f3d`, `region_overlapping_lines.f3d`, `region_three_of_four_cells.f3d`, and `region_two_holes_joined_by_line.f3d` in `2706.1.17`. Each file extrudes a nested sketch profile-region selection.
 
 | File | Description | API measurements |
 | --- | --- | --- |
@@ -95,7 +97,9 @@ Built through the Fusion API in Fusion `2704.1.53`; `region_loop_added_later.f3d
 | `region_C.f3d` | One selected region with a hole | `543.4513 mm³` |
 | `region_D.f3d` | Two separate selected regions | `40.0 mm³` |
 | `region_loop_added_later.f3d` | `5 mm` Extrude of a `20 × 10 mm` rectangle without a circle of radius `2 mm`; the Sketch then gained a concentric circle of radius `3 mm`. Fusion lists the regions outside and inside the later circle (`171.7257` and `15.708 mm²`) as the profiles | `937.1681 mm³`, `7 faces` |
+| `region_overlapping_lines.f3d` | `5 mm` Extrude of both parts (`80` and `120 mm²`) of a `20 × 10 mm` rectangle that a line at `x = 8 mm` divides. Two more lines run along its bottom side, from `x = 0` to `12 mm` and from `x = 20` to `8 mm` | `1000.0 mm³`, `6 faces` |
 | `region_three_of_four_cells.f3d` | `5 mm` Extrude of three of the four `10 × 10 mm` cells of one Sketch | `1500.0 mm³`, `8 faces` |
+| `region_two_holes_joined_by_line.f3d` | `5 mm` Extrude of a `40 × 20 mm` rectangle without two `15 × 14 mm` rectangles (`380 mm²`); a line joins the two inner rectangles | `1900.0 mm³`, `14 faces` |
 | `strip_cut.f3d` | Cut whose single Sketch-profile operand selects 3 of 5 profiles (`3.0`, `14.61354`, and `2.0 mm²`), followed by a rectangular pattern of the cut | `Extrude1`: `990 mm³`, `6 faces`; cut: `975.38646 mm³`, `10 faces`; pattern: `898.882541 mm³`, `30 faces` |
 
 ### Timeline state
@@ -110,6 +114,8 @@ Built through the Fusion API in Fusion `2706.1.17` with the root component activ
 | `timeline_marker_after_occurrence.f3d` | 3 of 5 | Timeline contains `Sketch1`, `Extrude1`, an occurrence of a new empty component, `Sketch2`, and `Extrude2`, with the marker directly after the occurrence |
 | `timeline_position_rolled_back.f3d` | 6 of 7 | Components `A` and `B` hold one box each; the captured position `Position1` of the moved `B` is rolled back |
 | `timeline_position_suppressed.f3d` | 7 of 7 | The same design with `Position1` suppressed |
+| `component_cut_paste_rolled_back.f3d` | 5 of 6 | Component `A` holds a `40 × 30 × 10 mm` box, and the empty component `X` stands at `(100, 0, 0) mm`; the item that cuts and pastes `A:1` into `X:1` is rolled back. The API lists occurrences `A:1` at the origin and `X:1`, both in the root |
+| `component_and_cut_paste_rolled_back.f3d` | 3 of 8 | The same design with a `10 mm` cube in `X`; the marker stands before the item that creates `X`. The API lists occurrence `A:1` at the origin of the root and its body alone |
 | `timeline_group_suppressed.f3d` | — | `Sketch3` and `Extrude3` cut a `5 mm` hole at `(15, 15) mm` through `T` inside suppressed timeline group `HoleGroup`; the API reports both items suppressed |
 
 ## Extrude fixtures
@@ -157,6 +163,17 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | --- | --- | --- | ---: | ---: | ---: |
 | `extrude_cut_taper_one_sided.f3d` | Top face, `z = 10` | One-sided, `−Z`, `5°` | `4.875 mm` | `4 mm` | `11379.388` |
 | `extrude_cut_taper_two_sided.f3d` | `XY` offset by `5 mm` | Two-sided: side one `+Z` `5°`, side two `−Z` `−5°` | `3.563 mm` | `4.437 mm` | `11495.341` |
+
+### Extrude offsets From Object and To Object
+
+Built through the Fusion API in Fusion `2706.1.17`. The bodies were read at the end of the timeline.
+
+| File | Extrude | Result |
+| --- | --- | --- |
+| `extrude_to_plane_below_plus2.f3d` | Radius-`4 mm` circle on `XY`, new body, to a construction plane at `z = −12 mm` with normal `+Z`, offset `2 mm` | Body over `z = −10..0 mm` |
+| `extrude_to_face_plus2.f3d` | `10 × 10 mm` square at `z = −10 mm`, new body, to the bottom face of a box at `z = 0`, offset `2 mm` | Body over `z = −10..−2 mm` |
+| `extrude_from_inclined_face_plus2.f3d` | `10 × 10 mm` square on `XY` over `x = 10..20 mm`, new body, `6 mm` from the `45°` face `z = x`, start offset `2 mm` | Body over `z = 12.828..28.828 mm`, `600 mm³` |
+| `extrude_to_inclined_face_plus2.f3d` | `10 × 10 mm` square at `z = 40 mm` over `x = 10..20 mm`, new body, down to the `45°` face `z = x`, offset `2 mm` | Body over `z = 12.828..40 mm`, `2217.1573 mm³` |
 
 ### Extrude to a face behind its sketch
 
@@ -288,6 +305,15 @@ Built through the Fusion API in Fusion `2704.1.53` for body selections of a remo
 | `Mirror1` across `YZ` origin plane | 2 | `1987.43363` | 16 |
 | `RemoveBody` of original body | 1 | `993.716815` | 8 |
 
+### Component mirrors
+
+Built through the Fusion API in Fusion `2706.1.17` for the states before and after a component `Mirror` of several components (DR-1071). Component `A` holds a `40 × 30 × 10 mm` box, `B` one `10 × 10 × 10 mm` box, and `C` two such boxes. `MirrorComponent1` mirrors `A` and `B` across the `YZ` origin plane in one item.
+
+| File | Timeline marker | Bodies before the mirror | Bodies in the saved state |
+| --- | --- | ---: | ---: |
+| `mirror_two_components.f3d` | At the end | 4 | 6 |
+| `mirror_two_components_rolled.f3d` | Before `MirrorComponent1` | 4 | 4 |
+
 ### Parting-line drafts
 
 Built through the Fusion API in Fusion `2706.1.17`. The face `x = 40 mm` of a `40 × 30 × 10 mm` block holds a Sketch line from `(40, 0, 4)` to `(40, 30, 6) mm`. A Draft of this face takes the line as its parting line and the bottom face as its plane.
@@ -324,6 +350,10 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 ### Sheet-metal conversion
 
 Built through the Fusion API in Fusion `2706.1.17` for the faces of a `ConvertToSheetMetal` scope (DR-4156). `convert_to_sheet_metal.f3d` is a `60 × 40 × 2 mm` plate converted with its top face picked at `(30, 20, 2) mm` as the face that stays in place. It yields `1 body` of `4800 mm³`.
+
+### Sheet-metal rule
+
+Built through the Fusion API in Fusion `2706.1.17` for the values of a sheet-metal rule (DR-93). `sheet_rule_relief_width.f3d` is a `60 × 40 × 2 mm` plate converted to sheet metal, with a rule `R_ef_width` that differs from `Steel (mm)` in its `5 mm` bend radius and its `1.3 mm` bend-relief width, and a `20 mm` edge flange along the full edge at x = 60 mm. It yields `1 body` of `6593.98 mm³`.
 
 ### Ribs and webs
 
@@ -610,6 +640,15 @@ Built through the Fusion API in Fusion `2706.1.17`. Unless noted, a `40 × 40 ×
 | `optimized_symmetric_pattern.f3d` | Quantity `3` at `10 mm`, `Symmetric`; copies at `−10, 0, +10 mm` (`−10 mm` cuts plate edge) | 1 | `7842.92` | 10 |
 | `optimized_symmetric_extent_pattern.f3d` | Quantity `3`, `Extent` `20 mm`, `Symmetric`; copies at `−20, 0, +20 mm` (`−20 mm` lies outside plate) | 1 | `7874.34` | 8 |
 | `two_target_pattern.f3d` | Two plates at `x = 0..40 mm` and `41..81 mm` with one `21 × 4 mm` slot cut through both, patterned along `Y`, quantity `3` at `10 mm`, `Compute Adjust` | 2 | `14800` | 36 |
+
+#### Direction two without a picked entity
+
+Built through the Fusion API in Fusion `2706.1.17`. A `200 × 200 × 5 mm` plate has a `4 mm` hole cut at `(20, 20) mm`. One rectangular pattern repeats the cut with distance type `Extent`. Direction one is the `X` construction axis. Direction two has no picked entity, quantity `6` and distance `50 mm`; Fusion chooses its sense.
+
+| File | Direction one | Copy coordinates (mm) | Volume (mm³) | Faces |
+| --- | --- | --- | ---: | ---: |
+| `pattern_unpicked_direction_two.f3d` | Quantity `1` | `y = 20, 10, 0, −10, −20, −30` | `199842.92` | 10 |
+| `pattern_zero_distance_direction_one.f3d` | Quantity `3` at `0 mm` | `y = 20, 30, 40, 50, 60, 70`, three at each place | `199623.01` | 12 |
 
 #### Symmetric pattern directions
 

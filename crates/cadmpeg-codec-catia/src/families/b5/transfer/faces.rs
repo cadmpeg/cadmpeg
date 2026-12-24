@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
@@ -170,26 +171,12 @@ pub(super) fn orient_loop_members(
             uses.entry(member.edge).or_default().push((node, sense));
         }
     }
-    let mut constraints = ctx.alloc_filled(
-        loop_ids.len(),
-        Vec::<(usize, bool)>::new(),
-        "catia b5 loop orientation constraints",
-    )?;
-    for [(left, left_reversed), (right, right_reversed)] in uses
-        .values()
-        .filter_map(|occurrences| <&[_; 2]>::try_from(occurrences.as_slice()).ok())
-    {
-        let parity = left_reversed == right_reversed;
-        if left == right {
-            if parity {
-                return Ok(None);
-            }
-        } else {
-            constraints[*left].push((*right, parity));
-            constraints[*right].push((*left, parity));
+    let mut pairs = Vec::new();
+    for occurrences in uses.values() {
+        if let [(left, left_reversed), (right, right_reversed)] = occurrences.as_slice() {
+            pairs.push((*left, *right, left_reversed == right_reversed));
         }
     }
-
     let clockwise = |node: usize| {
         graph.loops[&loop_ids[node]].metadata.framing_controls[0] == B5FramingControl::Control03
     };
@@ -209,50 +196,21 @@ pub(super) fn orient_loop_members(
             }
         }
         for (&left, &right) in nodes().zip(nodes().skip(1)) {
-            let parity = clockwise(left) != clockwise(right);
-            constraints[left].push((right, parity));
-            constraints[right].push((left, parity));
+            pairs.push((left, right, clockwise(left) != clockwise(right)));
         }
     }
 
-    let mut flips = ctx.alloc_filled(
-        loop_ids.len(),
-        None,
-        "catia b5 loop orientation assignments",
-    )?;
-    for seeded_only in [true, false] {
-        for root in 0..loop_ids.len() {
-            if flips[root].is_some() || (seeded_only && roster_flips[root].is_none()) {
-                continue;
-            }
-            let seed = roster_flips[root].unwrap_or(false);
-            flips[root] = Some(seed);
-            let mut pending = Vec::new();
-            pending.push((root, seed));
-            while let Some((node, flip)) = pending.pop() {
-                for &(neighbor, parity) in &constraints[node] {
-                    let required = flip ^ parity;
-                    if roster_flips[neighbor].is_some_and(|expected| expected != required) {
-                        return Ok(None);
-                    }
-                    match flips[neighbor] {
-                        Some(existing) if existing != required => return Ok(None),
-                        Some(_) => {}
-                        None => {
-                            flips[neighbor] = Some(required);
-                            pending.push((neighbor, required));
-                        }
-                    }
-                }
-            }
-        }
+    let flips = disjoint_set::flips(&roster_flips, pairs);
+    let off_roster = roster_flips
+        .iter()
+        .zip(&flips.flipped)
+        .any(|(roster, flipped)| roster.is_some_and(|roster| roster != *flipped));
+    if off_roster || !flips.conflicts.is_empty() {
+        return Ok(None);
     }
 
     let mut oriented = BTreeMap::new();
-    for (node, loop_id) in loop_ids.into_iter().enumerate() {
-        let Some(flipped) = flips[node] else {
-            return Ok(None);
-        };
+    for (loop_id, flipped) in loop_ids.into_iter().zip(flips.flipped) {
         let Some(senses) = reversed.remove(&loop_id) else {
             return Ok(None);
         };

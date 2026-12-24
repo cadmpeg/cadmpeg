@@ -198,7 +198,7 @@ fn a_stream_with_final_byte_one_relations_names_the_assumption_once() {
         &[(7, 0), (8, u64::try_from(tangent_at).unwrap())],
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(STREAM, stored).unwrap();
     zip.write_all(&bulk).unwrap();

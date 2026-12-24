@@ -7,6 +7,7 @@ pub(crate) mod lex;
 mod tests;
 
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU64;
 
 use cadmpeg_core::graph::closing_edges;
 use cadmpeg_core::text::NonBlankString;
@@ -25,7 +26,9 @@ use crate::records::dimensions::{
 };
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::parameters::{DesignParameter, DesignParameterKind, DesignParameterOwner};
+use crate::records::parameters::{
+    DesignParameter, DesignParameterCompanion, DesignParameterKind, DesignParameterOwner,
+};
 
 /// Millimetres per Design length unit (the Design stream stores centimetres).
 pub(crate) const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
@@ -95,6 +98,7 @@ pub(crate) fn untyped_parameter_unit_count(parameters: &[DesignParameter]) -> us
 pub(crate) struct Inputs<'a> {
     pub(crate) parameters: &'a [DesignParameter],
     pub(crate) owners: &'a [DesignParameterOwner],
+    pub(crate) companions: &'a [DesignParameterCompanion],
     pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) ordinals: ScopeOrder<'a>,
     pub(crate) annotation_frames: &'a [DesignDimensionAnnotationFrame],
@@ -113,6 +117,41 @@ pub(crate) fn item_owners(timelines: &[DesignFeatureTimeline]) -> HashSet<(&str,
                 .item_parameter_owners()
                 .map(move |(item, owner)| (stream, item, owner))
         })
+        .collect()
+}
+
+/// The entity suffix of the sketch that the dimension frames of each parameter
+/// owner without a scope name, by the stream and the record of the owner. An
+/// owner whose frames name different sketches has none.
+pub(crate) fn sketch_owners<'a>(
+    owners: &'a [DesignParameterOwner],
+    frames: &'a [DesignDimensionAnnotationFrame],
+) -> HashMap<(&'a str, u32), u32> {
+    let unscoped = owners
+        .iter()
+        .filter(|owner| owner.is_unscoped())
+        .filter_map(|owner| Some((native_stream(owner.id())?, owner.record_index())))
+        .collect::<HashSet<_>>();
+    let mut named = HashMap::new();
+    for frame in frames {
+        let Some(stream) = native_stream(&frame.id) else {
+            continue;
+        };
+        let key = (stream, frame.governing_owner_record_index);
+        if unscoped.contains(&key) {
+            named
+                .entry(key)
+                .and_modify(|sketch| {
+                    if *sketch != Some(frame.owner_reference) {
+                        *sketch = None;
+                    }
+                })
+                .or_insert(Some(frame.owner_reference));
+        }
+    }
+    named
+        .into_iter()
+        .filter_map(|(owner, sketch)| Some((owner, sketch?)))
         .collect()
 }
 
@@ -141,13 +180,18 @@ pub(crate) enum Host {
     Hole(FeatureId),
     /// The joint of the one joint scope whose decoded operand names a
     /// `JointOrigin` scope with no timeline position.
-    Joint(FeatureId),
+    Joint {
+        feature: FeatureId,
+        /// Whether one operation created the parameters of the joint and those
+        /// of its joint origins.
+        created_together: bool,
+    },
 }
 
 impl Host {
     pub(crate) fn feature(&self) -> &FeatureId {
         match self {
-            Self::Hole(feature) | Self::Joint(feature) => feature,
+            Self::Hole(feature) | Self::Joint { feature, .. } => feature,
         }
     }
 }
@@ -242,9 +286,11 @@ pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Param
     }
     let hole_threads = hole_threads(inputs.scopes);
     let mut joint_origins = HashMap::new();
-    for ((stream, origin), joint) in operand_origins(inputs.scopes) {
+    let mut origins_of_joints = HashMap::<_, Vec<_>>::new();
+    for ((stream, origin), joint_record) in operand_origins(inputs.scopes) {
         let key = (stream, origin.record_index);
-        let Some(joint) = features.get(&(stream, joint)).cloned() else {
+        let joint_key = (stream, joint_record);
+        let Some(joint) = features.get(&joint_key).cloned() else {
             continue;
         };
         if features.contains_key(&key) {
@@ -254,8 +300,13 @@ pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Param
         if let Some(ordinal) = feature_order.get(&joint).copied() {
             feature_order.insert(feature.clone(), ordinal);
         }
-        joint_origins.insert(key, (origin, feature, joint));
+        origins_of_joints
+            .entry(joint_key)
+            .or_default()
+            .push(origin.record_index);
+        joint_origins.insert(key, (origin, feature, joint, joint_key));
     }
+    let created_together = joints_created_with_origins(inputs, &origins_of_joints);
     let owners = inputs
         .owners
         .iter()
@@ -317,20 +368,28 @@ pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Param
                     .zip(OPERAND_ROLES)
                     .find(|(_, role)| *role == record.source_kind_str())?
                     .0;
-                let (_, feature, joint) = joint_origins
+                let (_, feature, joint, joint_key) = joint_origins
                     .get(&(stream, owner.scope_record_index()))
                     .filter(|(origin, ..)| origin.names_owner(owner))?;
-                Some((role, feature, joint))
+                Some((role, feature, joint, joint_key))
             });
-            let bound = bound.or_else(|| operand.map(|(role, feature, _)| (role, feature)));
+            let bound = bound.or_else(|| operand.map(|(role, feature, ..)| (role, feature)));
             let host = owner_record
                 .and_then(|owner| hole_threads.get(&(stream, owner.scope_record_index())))
                 .and_then(|&hole| features.get(&(stream, hole)))
                 .cloned()
                 .map(Host::Hole)
-                .or_else(|| operand.map(|(_, _, joint)| Host::Joint(joint.clone())));
+                .or_else(|| {
+                    operand.map(|(.., joint, joint_key)| Host::Joint {
+                        feature: joint.clone(),
+                        created_together: created_together.contains(joint_key),
+                    })
+                });
+            // The legacy 68-byte owner form names no scope.
+            let scopeless = owner_record.is_some_and(DesignParameterOwner::is_unscoped);
             let owner = match (record.owner_record_index(), bound) {
                 (_, Some((_, feature))) => Owner::Feature(feature.clone()),
+                (Some(_), None) if scopeless || record.flags().detached => Owner::Document,
                 (Some(index), None) => Owner::Unresolved(index),
                 (None, None) => Owner::Document,
             };
@@ -406,6 +465,56 @@ fn open_cycles(parameters: &mut [Parameter]) {
     for (index, needed) in closing {
         parameters[index].dependencies.retain(|id| *id != needed);
     }
+}
+
+/// The joints of `origins` whose parameters, together with those of the joint
+/// origins, are one uninterrupted run of the creation times of their stream.
+/// Each parameter owner of the run has a companion with a creation time, and
+/// the joint and each joint origin own at least one of them.
+fn joints_created_with_origins<'a>(
+    inputs: &Inputs<'a>,
+    origins: &HashMap<(&'a str, u32), Vec<u32>>,
+) -> HashSet<(&'a str, u32)> {
+    let mut lists = HashMap::<(&str, u32), Vec<u32>>::new();
+    for owner in inputs.owners {
+        if let Some(stream) = native_stream(owner.id()) {
+            lists
+                .entry((stream, owner.scope_record_index()))
+                .or_default()
+                .push(owner.record_index());
+        }
+    }
+    let mut created = HashMap::<&str, HashMap<u32, NonZeroU64>>::new();
+    for companion in inputs.companions {
+        if let Some(stream) = native_stream(companion.id()) {
+            created
+                .entry(stream)
+                .or_default()
+                .insert(companion.owner_record_index(), companion.timestamp_micros());
+        }
+    }
+    let one_run = |stream: &str, joint: u32, origins: &[u32]| -> Option<bool> {
+        let created = created.get(stream)?;
+        let mut owners = HashSet::new();
+        for scope in std::iter::once(&joint).chain(origins) {
+            owners.extend(lists.get(&(stream, *scope))?);
+        }
+        let times = owners
+            .iter()
+            .map(|owner| created.get(owner))
+            .collect::<Option<Vec<_>>>()?;
+        let span = *times.iter().min()?..=*times.iter().max()?;
+        Some(
+            created
+                .iter()
+                .all(|(owner, time)| owners.contains(owner) || !span.contains(&time)),
+        )
+    };
+    origins
+        .iter()
+        .filter(|(&(stream, joint), origins)| one_run(stream, joint, origins) == Some(true))
+        .map(|(&joint, _)| joint)
+        .collect()
 }
 
 /// The Hole record of each Thread scope whose stored form names a Hole scope

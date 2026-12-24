@@ -290,9 +290,10 @@ pub(in crate::feature) fn retain_attachments(
 pub(in crate::feature) fn read_attachments(
     ctx: &DecodeContext<'_>,
     document: &crate::rse::RseInventory<'_>,
+    history: &crate::feature::history_states::History<'_>,
     inventory: &mut FeatureInventory,
 ) -> Result<(), CodecError> {
-    let resolved = attachment::read(ctx, document, inventory)?;
+    let resolved = attachment::read(ctx, document, history, inventory)?;
     retain_attachments(ctx, inventory, &resolved)
 }
 

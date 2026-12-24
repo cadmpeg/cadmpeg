@@ -7,6 +7,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
+use crate::loss::SldprtLossCode;
 use crate::test_support::container::make_block;
 use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
@@ -77,6 +78,15 @@ fn decode_surfaces_preview_and_solidworks_xml_metadata() {
         ),
     ));
 
+    let container = SldprtCodec
+        .decode(
+            &mut Cursor::new(&source),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("decode the container");
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .expect("decode metadata fixture");
@@ -87,6 +97,16 @@ fn decode_surfaces_preview_and_solidworks_xml_metadata() {
         .expect("source metadata")
         .attributes;
     assert_eq!(attributes["png_preview_0_width"], "640");
+    assert_eq!(attributes["parasolid_description"], "partition body");
+    assert_eq!(
+        &container
+            .ir()
+            .source
+            .as_ref()
+            .expect("source metadata")
+            .attributes,
+        attributes
+    );
     assert_eq!(attributes["png_preview_0_height"], "480");
     assert_eq!(attributes["png_preview_0_color_type"], "6");
     for key in [
@@ -116,6 +136,26 @@ fn decode_surfaces_preview_and_solidworks_xml_metadata() {
         attributes["sw_configuration_0_alternate_name"],
         "Default derived"
     );
+}
+
+#[test]
+fn a_path_with_a_control_character_is_an_attribute_without_it_and_a_loss() {
+    let mut source = synthetic_sldprt();
+    source.extend(make_block(
+        0x12,
+        "SolidWorksMetadata",
+        br#"<?xml version="1.0"?><swSolidWorks swVersion="34000" swPath="C:\pa&#9;rt.SLDPRT"/>"#,
+    ));
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .expect("decode metadata fixture");
+    let source = decoded.ir().source.as_ref().expect("source metadata");
+    assert_eq!(source.attributes["sw_path"], r"C:\part.SLDPRT");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == SldprtLossCode::HeaderControlsOmitted.kind()));
 }
 
 #[test]

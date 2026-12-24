@@ -262,7 +262,7 @@ fn mesh_texture_bytes_refuse_one_byte_below_their_retained_ceiling() {
 
     const ENTRY: &str = "FusionAssetName[Active]/Design1/Images.BlobParts/a.png";
     const DATA: &[u8] = b"PNG texture";
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(ENTRY, stored).unwrap();
@@ -401,6 +401,34 @@ fn stored_body_scope_keeps_opaque_payload_loss_after_history_projection() {
         .losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind()));
+}
+
+/// A paste object is stated by the `Base Feature` scope that it owns when that
+/// scope names the source of each copy.
+#[test]
+fn a_paste_object_whose_owned_scope_names_its_sources_has_no_scope_loss() {
+    use crate::design::feature_project::paste_copy::tests::paste_scope;
+    let uninterpreted = |sources: &[u64], object_record: u32| {
+        let owned = paste_scope(sources, &[30]);
+        let stream = crate::ids::native_stream(&owned.id).unwrap();
+        let object = DesignParameterScope::empty(
+            &format!("{stream}:design-parameter-scope#90"),
+            crate::records::feature::scope::DesignFeatureKind::CopyPasteBodies,
+            object_record,
+        );
+        let mut native = F3dNative::default();
+        native.design_parameter_scopes.extend([owned, object]);
+        let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
+        report_gaps(&mut report, &native);
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::FeatureScopePayloadUninterpreted.kind())
+    };
+    // The owned scope of the fixture names object 9.
+    assert!(!uninterpreted(&[20], 9));
+    assert!(uninterpreted(&[], 9));
+    assert!(uninterpreted(&[20], 10));
 }
 
 #[test]

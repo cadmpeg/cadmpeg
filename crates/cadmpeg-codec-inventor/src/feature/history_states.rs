@@ -9,12 +9,13 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::ControlFlow;
 
 use cadmpeg_asm::history::{
     archived_active_record_count, decode_record_archive_with_frames,
     frame_history_chain_with_preframed, historical_record_archive, insert_only_active_record_count,
-    walk_entity_versions, ChainFraming, DeltaStateView, EntityChange, FramedSpan, HistoryChain,
-    RecordArchiveFrames,
+    walk_entity_versions, walk_entity_versions_until, ChainFraming, DeltaStateView, EntityChange,
+    FramedSpan, HistoryChain, RecordArchiveFrames,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token};
@@ -850,6 +851,39 @@ fn bind(
     record
 }
 
+/// One state of a closed chain, as a walk gives it.
+pub(crate) struct VisitedState<'v, 'c> {
+    /// Oldest-first ordinal in the chain.
+    pub(crate) ordinal: u32,
+    /// The view of the state.
+    pub(crate) view: &'c DeltaStateView<'c>,
+    /// The revision that each live slot holds in the state.
+    pub(crate) versions: &'v BTreeMap<i64, i64>,
+}
+
+/// Why a reader cuts its walk over the states of a chain.
+pub(crate) enum Cut {
+    /// The local work cap of the reader refuses the state.
+    Bounded,
+    /// The decode refuses the state.
+    Refused(CodecError),
+}
+
+impl From<CodecError> for Cut {
+    fn from(error: CodecError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+/// How far a walk over the states of a chain went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Walked {
+    /// To the oldest state that the reader asked for.
+    All,
+    /// To the state that the reader's local work cap refused.
+    Bounded,
+}
+
 /// A closed chain with its state index. The archive of historical records is
 /// built on first use, because only a nest or an evidence view reads it.
 pub(crate) struct Closed<'a> {
@@ -884,6 +918,44 @@ impl<'a> Closed<'a> {
         }
     }
 
+    /// Give `visit` each state of the chain, from the newest to the one at the
+    /// ordinal `oldest`, until it cuts the walk.
+    pub(crate) fn walk_back_to<'c>(
+        &'c self,
+        oldest: u32,
+        mut visit: impl FnMut(VisitedState<'_, 'c>) -> Result<(), Cut>,
+    ) -> Result<Walked, CodecError> {
+        let mut ordinals = (0..self.views.len()).rev();
+        let mut cut = Ok(());
+        let end = walk_entity_versions_until(
+            &self.views,
+            self.active_count,
+            &self.archived_ids,
+            |place, versions| {
+                let next = ordinals.next();
+                let Some(ordinal) = next.and_then(|ordinal| u32::try_from(ordinal).ok()) else {
+                    return true;
+                };
+                cut = visit(VisitedState {
+                    ordinal,
+                    view: &self.views[place],
+                    versions,
+                });
+                cut.is_ok() && ordinal > oldest
+            },
+        );
+        debug_assert_ne!(
+            end,
+            ControlFlow::Continue(false),
+            "the state index shows that the walk closes"
+        );
+        match cut {
+            Ok(()) => Ok(Walked::All),
+            Err(Cut::Bounded) => Ok(Walked::Bounded),
+            Err(Cut::Refused(error)) => Err(error),
+        }
+    }
+
     /// Whether the archive was built.
     #[cfg(test)]
     pub(crate) fn archive_built(&self) -> bool {
@@ -913,8 +985,54 @@ pub(crate) enum Read<'a> {
     Closed(Box<Closed<'a>>),
 }
 
+/// The history of the active carrier, framed and read when a reader first asks
+/// for it.
+pub(crate) struct History<'a> {
+    carrier: Option<&'a crate::kernel::ActiveCarrier<'a>>,
+    framing: &'a OnceCell<Framing>,
+    read: OnceCell<Read<'a>>,
+}
+
+impl<'a> History<'a> {
+    /// The history of `carrier`, whose framed chain `framing` holds.
+    pub(crate) fn new(
+        carrier: &'a crate::kernel::ActiveCarrierState<'a>,
+        framing: &'a OnceCell<Framing>,
+    ) -> Self {
+        Self {
+            carrier: match carrier {
+                crate::kernel::ActiveCarrierState::Selected(carrier) => Some(carrier),
+                _ => None,
+            },
+            framing,
+            read: OnceCell::new(),
+        }
+    }
+
+    /// The history. `active` holds the active records that the kernel decode
+    /// framed, which the first read takes.
+    pub(crate) fn read(
+        &self,
+        ctx: &DecodeContext<'_>,
+        active: Option<FramedSpan>,
+    ) -> Result<&Read<'a>, CodecError> {
+        if let Some(read) = self.read.get() {
+            return Ok(read);
+        }
+        let first = match self.carrier {
+            Some(carrier) => {
+                let framed = frame_carrier(ctx, carrier)?;
+                let framing = self.framing.get_or_init(|| framed);
+                read(ctx, carrier, framing, active)?
+            }
+            None => Read::Absent,
+        };
+        Ok(self.read.get_or_init(|| first))
+    }
+}
+
 /// Frame the `delta_state` chain of the active carrier.
-pub(crate) fn frame_carrier(
+fn frame_carrier(
     ctx: &DecodeContext<'_>,
     carrier: &crate::kernel::ActiveCarrier<'_>,
 ) -> Result<Framing, CodecError> {
@@ -929,7 +1047,7 @@ pub(crate) fn frame_carrier(
 
 /// Read the framed chain of the active carrier and its state index. `active`
 /// holds the active records that the kernel decode framed.
-pub(crate) fn read<'a>(
+fn read<'a>(
     ctx: &DecodeContext<'_>,
     carrier: &crate::kernel::ActiveCarrier<'a>,
     framed: &'a Framing,

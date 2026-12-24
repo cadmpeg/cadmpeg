@@ -13,7 +13,7 @@
 
 use cadmpeg_asm::brep::inspect_with_table;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
-use cadmpeg_asm::history::{materialize_record_table, walk_entity_versions_until};
+use cadmpeg_asm::history::materialize_record_table;
 use cadmpeg_asm::kernel_header::BinaryHeader;
 use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_asm::sab::Record;
@@ -26,10 +26,9 @@ use cadmpeg_ir::document::Topology;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::ops::ControlFlow;
 use std::rc::Rc;
 
-use super::history_states::Closed;
+use super::history_states::{Closed, Cut, Walked};
 use crate::kernel::ActiveCarrier;
 
 /// Cap of records materialized for all views of a part.
@@ -137,41 +136,24 @@ impl<'c, 'a> StateViews<'c, 'a> {
         header: &BinaryHeader,
         ordinal: u32,
     ) -> Result<StateModel, CodecError> {
-        let Closed {
-            views,
-            archived_ids,
-            active_count,
-            ..
-        } = self.closed;
-        let state_count = views.len();
-        let mut visited = 0_usize;
-        let mut bounded = false;
         let mut versions = None;
-        let walk = walk_entity_versions_until(views, *active_count, archived_ids, |view, map| {
-            let at = state_count
-                .checked_sub(visited + 1)
-                .and_then(|at| u32::try_from(at).ok());
-            visited += 1;
-            let found = at == Some(ordinal);
+        let walked = self.closed.walk_back_to(ordinal, |state| {
+            let found = state.ordinal == ordinal;
             let records = if found {
-                map.len()
+                state.versions.len()
             } else {
-                views[view].changes.len()
+                state.view.changes.len()
             };
             if !self.work.charge_by(work_units(records)) {
-                bounded = true;
-                return false;
+                return Err(Cut::Bounded);
             }
             if found {
-                versions = Some(map.clone());
+                versions = Some(state.versions.clone());
             }
-            !found
-        });
-        if bounded {
+            Ok(())
+        })?;
+        if walked == Walked::Bounded {
             return Ok(StateModel::Bounded(StateLimit::Work));
-        }
-        if walk == ControlFlow::Continue(false) {
-            return Ok(StateModel::Failed);
         }
         let Some(archive) = self.closed.archive() else {
             return Ok(StateModel::Unavailable);

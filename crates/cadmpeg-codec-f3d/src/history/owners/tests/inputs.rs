@@ -570,3 +570,130 @@ fn the_recipe_family_of_a_combine_moves_the_feature_of_its_tool() {
         assert_eq!(document.owner(17), Some(owner));
     }
 }
+
+/// A sketch 15 that the extrusion 20 consumes, and the extrusion 25. The
+/// stored-frame group holds the bodies of both extrusions.
+fn sketch_of_an_unbound_component() -> (Document, SketchId, ProductDefinitionId) {
+    let mut document = Document::new([
+        (15, DesignFeatureKind::Sketch),
+        (20, DesignFeatureKind::Extrude),
+        (25, DesignFeatureKind::Extrude),
+    ]);
+    document.native.design_component_naming_spaces.truncate(1);
+    let group = ProductDefinitionId::mint(
+        "f3d:Design/BulkStream.dat:product-definition#stored-frame".to_owned(),
+    )
+    .unwrap();
+    document.definitions[1].id = group.clone();
+    let sketch = document.place(15, 7);
+    document.extrude(20, &sketch);
+    document.result(20, 1);
+    document.result(25, 1);
+    (document, sketch, group)
+}
+
+/// The sketch of an extrusion that takes the stored-frame group of its bodies
+/// takes the group too, where both name one component definition record.
+#[test]
+fn a_sketch_takes_the_stored_frame_group_of_its_extrusion() {
+    let unbound = StoredOwner::Unbound(31);
+    for (sketch_owner, other, follows) in [
+        (unbound, None, true),
+        (unbound, Some(unbound), true),
+        (unbound, Some(StoredOwner::Component(10)), true),
+        (StoredOwner::Unbound(32), None, false),
+    ] {
+        let (mut document, sketch, group) = sketch_of_an_unbound_component();
+        if other.is_some() {
+            document.extrude(25, &sketch);
+        }
+        for (record, stored) in [
+            (15, sketch_owner),
+            (20, unbound),
+            (25, other.unwrap_or(unbound)),
+        ] {
+            let id = document.scope(record).id.clone();
+            document.components.insert(id, stored);
+        }
+        let (owned, _) = document.read();
+        let case = format!("{sketch_owner:?} {other:?}");
+        assert_eq!(
+            document.feature(&owned, 20).owner.as_ref(),
+            Some(&group),
+            "{case}"
+        );
+        assert_eq!(
+            document.feature(&owned, 15).owner.as_ref(),
+            follows.then_some(&group),
+            "{case}"
+        );
+    }
+}
+
+/// A feature that names the component definition record of a stored-frame group
+/// takes the group without an output body, and not with one outside the group.
+/// The sketch that it shares with a feature of the group takes the group in both
+/// cases, and keeps the owner of a collection that lists it.
+#[test]
+fn the_features_of_one_unbound_component_share_its_stored_frame_group() {
+    for (foreign, listed) in [(false, false), (true, false), (false, true)] {
+        let (mut document, sketch, group) = sketch_of_an_unbound_component();
+        document.extrude(25, &sketch);
+        document.scope(25).output_bodies.clear();
+        if foreign {
+            let body = body("foreign");
+            document.definitions[0].bodies.push(body.clone());
+            document.scope(25).output_bodies.push(body);
+        }
+        let part = document.definitions[0].id.clone();
+        if listed {
+            document.listed.insert(sketch, part.clone());
+        }
+        for record in [15, 20, 25] {
+            let id = document.scope(record).id.clone();
+            document.components.insert(id, StoredOwner::Unbound(31));
+        }
+        let (owned, losses) = document.read();
+        let case = format!("{foreign} {listed}");
+        let owner = |record: u32| document.feature(&owned, record).owner.as_ref();
+        assert_eq!(owner(20), Some(&group), "{case}");
+        assert_eq!(owner(25), (!foreign).then_some(&group), "{case}");
+        assert_eq!(
+            owner(15),
+            Some(if listed { &part } else { &group }),
+            "{case}"
+        );
+        let unresolved = F3dLossCode::ScopeOwnerUnresolved.kind();
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            [unresolved.clone(), unresolved.clone(), unresolved],
+            "{case}"
+        );
+    }
+}
+
+/// A sketch without a readable owner takes the component that the scope of its
+/// only consumer names, also where no body of the consumer moves it. A joint
+/// does not take its inputs along.
+#[test]
+fn a_sketch_without_a_readable_owner_follows_the_stated_owner_of_its_extrusion() {
+    for (kind, owner) in [
+        (DesignFeatureKind::Extrude, 1),
+        (DesignFeatureKind::Assemble, 0),
+    ] {
+        let mut document = Document::new([(15, DesignFeatureKind::Sketch), (20, kind.clone())]);
+        let sketch = document.place(15, 7);
+        document.extrude(20, &sketch);
+        for (record, stored) in [(15, StoredOwner::Unnamed), (20, StoredOwner::Component(30))] {
+            let id = document.scope(record).id.clone();
+            document.components.insert(id, stored);
+        }
+        assert_eq!(document.owner(20), Some(1), "{kind:?}");
+        assert_eq!(document.owner(15), Some(owner), "{kind:?}");
+        let losses = document.read().1;
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            [F3dLossCode::ScopeOwnerPositionAssumed.kind()]
+        );
+    }
+}

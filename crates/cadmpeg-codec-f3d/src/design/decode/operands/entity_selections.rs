@@ -19,7 +19,6 @@ use crate::metastream::{indexed_record_header_at, next_indexed_record_offset};
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::{DesignParameterScope, DesignWorkPlaneInputSelection};
 use crate::records::feature::work_geometry::DesignWorkPointSketchPointIdentityForm;
-use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandIdentity,
 };
@@ -321,20 +320,6 @@ fn typed_nested_selection_asset_start(
         return None;
     }
     after_type_guid.checked_add(6)
-}
-
-/// Match the selected curve identity carried by a nested entity-selection frame.
-pub(in crate::design) fn entity_selection_matches_curve(
-    operand: &DesignEntitySelectionOperand,
-    curve: &SketchCurveIdentity,
-) -> bool {
-    operand.sketch_point().is_none()
-        && operand.secondary().is_some_and(|secondary| {
-            curve.primary_id.get() == secondary.identity.value
-                && secondary
-                    .curve_identity
-                    .is_none_or(|identity| curve.secondary_id == identity.value)
-        })
 }
 
 /// Direct sketch-point identity carried by a `WorkPoint` input.

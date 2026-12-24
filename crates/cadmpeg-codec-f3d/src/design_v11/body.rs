@@ -530,6 +530,12 @@ impl<'a> Source<'a> {
         found
     }
 
+    /// The record index of the owner record of `parameter`.
+    pub(super) fn owner_record(&self, parameter: &DesignParameter) -> Option<u32> {
+        let native = parameter.native_ref.as_ref()?;
+        Some(self.places.get(native.as_str())?.owner_index)
+    }
+
     /// The parameters of `kind` with the stored role `role`.
     pub(super) fn roles(&self, role: &str, kind: &ValueKind) -> Vec<&'a DesignParameter> {
         self.owned_parameters(kind)
@@ -671,6 +677,17 @@ pub(super) fn project(
         };
         let charged = losses.len();
         let operation = operation(ctx, &mut source, losses)?;
+        let silent =
+            losses.len() == charged && source.unread.is_empty() && source.unstated.is_empty();
+        if !scope.unclosed_construction_operand_groups.is_empty() {
+            let records = scope
+                .unclosed_construction_operand_groups
+                .iter()
+                .collect::<BTreeSet<_>>();
+            source.unstated(format!(
+                "the operands of each construction group that does not close, at the records {records:?}"
+            ));
+        }
         if let Some(operation) = &operation {
             let mut selected = exactness::selected(operation, read.groups(scope))?;
             if let FeatureOperation::Extrude(extrude) = operation {
@@ -756,7 +773,7 @@ pub(super) fn project(
                         native_options.entry(key).or_insert(option);
                     }
                 }
-                if losses.len() == charged {
+                if silent {
                     losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
                         "feature {}: the design operation states the bodies that it tessellates and the mesh bodies that it produces only as record numbers of its {} operands.",
                         feature.id,
@@ -765,7 +782,7 @@ pub(super) fn project(
                 }
             } else if let Some(positions) = &scope.captured_positions {
                 let stated = super::captured_positions::state(ctx, scope, positions);
-                if stated.options.is_none() || losses.len() == charged {
+                if stated.options.is_none() || silent {
                     losses.push(
                         F3dLossCode::FeatureNativeValueOmitted
                             .note(format!("feature {}: {}.", feature.id, stated.omitted)),
@@ -779,7 +796,7 @@ pub(super) fn project(
                         native_options.entry(key).or_insert(option);
                     }
                 }
-            } else if losses.len() == charged && !joint {
+            } else if silent && !joint {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
                     "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
                     feature.id,
@@ -789,7 +806,7 @@ pub(super) fn project(
             continue;
         };
         if scope.enters_empty_state() {
-            first_solid(&mut operation);
+            first_body(&mut operation);
         }
         if marked {
             feature.unstated = Some(Unstated::Members);
@@ -804,25 +821,25 @@ pub(super) fn project(
     })
 }
 
-/// A join of a solid with the empty state makes a new body.
-fn first_solid(operation: &mut FeatureOperation) {
-    let Some(SolidOutput {
-        body: Some(BodyForm::Solid),
-        boolean: Some(boolean),
-    }) = operation.solid_output_mut()
-    else {
-        return;
+/// A join with the empty state makes a new body.
+fn first_body(operation: &mut FeatureOperation) {
+    let boolean = match operation {
+        FeatureOperation::BoundaryFill(fill) => &mut fill.boolean,
+        _ => match operation.solid_output_mut() {
+            Some(output) => &mut output.boolean,
+            None => return,
+        },
     };
     if !matches!(
         boolean,
-        Boolean::Apply {
+        Some(Boolean::Apply {
             op: BooleanOp::Join,
             ..
-        }
+        })
     ) {
         return;
     }
-    *boolean = Boolean::NewBody;
+    *boolean = Some(Boolean::NewBody);
     if let Some(settings) = operation.source_settings_mut() {
         settings.insert(
             cadmpeg_ir::codec_name!("f3d:operation"),
@@ -1379,9 +1396,7 @@ fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
 /// of the stored planes of these Sketches. A split of faces is assumed to cut
 /// with this sweep (DR-4065G).
 fn spatial_split_method(picks: &[Picked], read: &Read<'_>) -> Option<SplitMethod> {
-    let mut normals = picks.iter().map(|pick| read.spatial_curve_normal(pick));
-    let normal = normals.next()??;
-    normals.all(|other| other == Some(normal)).then(|| {
+    read.spatial_curves_normal(picks).map(|normal| {
         SplitMethod::Project(Box::new(ProjectionDirection::Along(Construction::<
             kinds::Direction,
         >::new(
@@ -1396,7 +1411,11 @@ fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOp
     let [tool, targets] = source.read.groups(source.scope) else {
         return None;
     };
-    if targets.role() != DesignOperandRole::BODIES_A {
+    if targets.role() != DesignOperandRole::BODIES_A
+        || source
+            .scope
+            .unclosed_group_precedes(tool.scope_reference_ordinal)
+    {
         return None;
     }
     let (tool, targets) = (*tool, *targets);

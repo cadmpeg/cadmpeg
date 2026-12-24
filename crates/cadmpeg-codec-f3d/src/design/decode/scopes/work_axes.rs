@@ -75,12 +75,7 @@ impl<'a> Reader<'a> {
     }
 
     fn tail(&mut self, start: usize, cause: Cause, message: &'static str) {
-        self.fail(
-            start,
-            self.view.end(),
-            cause,
-            crate::loss::give_up_error(cause, message),
-        );
+        self.fail(start, self.view.end(), cause, cause.error(message));
         self.view.seek_to_end();
     }
 
@@ -196,10 +191,7 @@ impl<'a> Reader<'a> {
                 leading_at,
                 self.view.end(),
                 Cause::Undecoded,
-                crate::loss::give_up_error(
-                    Cause::Undecoded,
-                    "WorkAxis carrier leading block layout is assumed",
-                ),
+                Cause::Undecoded.error("WorkAxis carrier leading block layout is assumed"),
             ),
             ReadField::Absent | ReadField::Unread => return Ok(false),
         }

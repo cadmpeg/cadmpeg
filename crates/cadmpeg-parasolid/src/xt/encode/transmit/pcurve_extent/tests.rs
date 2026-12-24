@@ -77,6 +77,35 @@ fn an_unranged_circle_pcurve_on_a_closed_edge_takes_one_turn() {
     );
 }
 
+/// The pcurve of a closed edge starts a quarter turn after the edge, so only
+/// the sense in which it turns states the direction of the use.
+#[test]
+fn a_use_on_a_closed_edge_takes_the_sense_in_which_its_pcurve_turns() {
+    let ir = cadmpeg_test_support::solids::solid_cylinder();
+    let cap = ir
+        .geometry
+        .coedges
+        .iter()
+        .find(|coedge| coedge.id.as_str() == "test:model:coedge#side-bottom")
+        .expect("the bottom circle on the side face");
+    let model = ExtentModel::new(&ir);
+    for (turn, sense) in [(1.0, cap.sense), (-1.0, cap.sense.reversed())] {
+        let line = pcurve(PcurveGeometry::Line(
+            LinePcurve::try_new(
+                Point2::new(std::f64::consts::FRAC_PI_2, 0.0),
+                Point2::new(turn, 0.0),
+            )
+            .expect("a line pcurve"),
+        ));
+        assert_eq!(
+            model
+                .use_sense(cap, &line, [0.0, std::f64::consts::TAU])
+                .expect("the evaluation completes"),
+            Some(sense)
+        );
+    }
+}
+
 #[test]
 fn a_line_pcurve_within_the_reader_resolution_of_its_vertices_takes_their_parameters() {
     let ir = offset_line_pcurve_cube(0.5 * LINEAR_RESOLUTION_MM).expect("the pcurve fixture");

@@ -107,7 +107,7 @@ impl Patcher<'_> {
                 }
                 self.settle(
                     Edit::EntityGeometry(id.clone()),
-                    format!("design.sketch_entities[{id}].definition"),
+                    ("sketch_entities", id.as_str(), ".definition"),
                     written.clone(),
                 )?;
             }
@@ -129,7 +129,7 @@ impl Patcher<'_> {
                 }
                 self.settle(
                     Edit::SpatialEntityGeometry(id.clone()),
-                    format!("design.spatial_sketch_entities[{id}].definition"),
+                    ("spatial_sketch_entities", id.as_str(), ".definition"),
                     written.clone(),
                 )?;
             }
@@ -196,7 +196,7 @@ impl Patcher<'_> {
                     .get(&role.of)
                     .map(|&i| &entities[i])
                     .and_then(|entity| entity.definition.solved_curve()?.role_point(&role.role))
-                    .is_some_and(|at| near(at, position.get()))
+                    .is_some_and(|at| near(at.get(), position.get()))
             })
     }
 

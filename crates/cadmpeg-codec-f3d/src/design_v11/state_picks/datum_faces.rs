@@ -52,17 +52,18 @@ impl FeatureWalker<'_, '_> {
         };
         let candidates = self.slots.datum_face_candidates.contains_key(&key);
         let mut faces = Vec::with_capacity(slots.len());
-        for slot in slots {
+        for (slot, brep) in slots {
             let kind = EntityKind::Face;
+            let source = self.brep_source.or(brep);
             let held = self
                 .states
-                .slot_entities(stored, self.prefix, self.brep_source, kind, slot);
+                .slot_entities(stored, self.prefix, source, kind, slot);
             if held == 0 && candidates {
                 continue;
             }
             let EntityRef::Face(face) =
                 self.states
-                    .match_slot(stored, self.prefix, self.brep_source, kind, slot)?
+                    .match_slot(stored, self.prefix, source, kind, slot)?
             else {
                 return None;
             };

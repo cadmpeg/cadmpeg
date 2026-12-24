@@ -3,7 +3,10 @@
 
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
-use cadmpeg_ir::eval::edge_range::{arc_runs_forward, conic_angle, conic_offsets, forward_range};
+use cadmpeg_ir::eval::edge_range::{
+    arc_runs_forward, canonical_periodic_range, conic_angle, conic_offsets, forward_arc,
+    seam_allowance,
+};
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -13,7 +16,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::super::surfaces::intersection_resolve::curve_contains_points;
 
 use super::planes::valid_positive_nurbs_curve;
-use super::vertices::{finite_model_point, model_points_agree};
+use super::vertices::{finite_model_point, model_points_agree_within};
 use crate::vecmath::dot;
 
 macro_rules! require_some {
@@ -685,7 +688,7 @@ fn arc_between(first: f64, second: f64, interior: f64) -> Option<[f64; 2]> {
     } else {
         [second, first]
     };
-    forward_range(ends, IncreasingParameterInterval::TURN, 0.0)
+    forward_arc(ends)
 }
 
 pub(in crate::decode) fn periodic_conic_edge_parameter_range(
@@ -721,12 +724,22 @@ pub(in crate::decode) fn periodic_conic_edge_parameter_range(
 
 /// Orient a periodic conic so that `range` starts at `points[0]`. An arc that
 /// starts at `points[1]` reverses the carrier and becomes `[tau - end,
-/// tau - start]`, moved by one turn when its start is negative.
+/// tau - start]`, moved by one turn when its start is below the seam.
 pub(in crate::decode) fn orient_periodic_conic_edge_carrier(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &mut CurveGeometry,
     range: [f64; 2],
     points: [[f64; 3]; 2],
+) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
+    orient_periodic_conic_edge_carrier_within(ctx, geometry, range, points, EPS_AGREE)
+}
+
+pub(in crate::decode) fn orient_periodic_conic_edge_carrier_within(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    geometry: &mut CurveGeometry,
+    range: [f64; 2],
+    points: [[f64; 3]; 2],
+    tolerance: f64,
 ) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
     let start = require_some!(cadmpeg_ir::eval::finite_or_refusal(
         cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
@@ -738,8 +751,8 @@ pub(in crate::decode) fn orient_periodic_conic_edge_carrier(
         return Ok(None);
     };
     match [
-        model_points_agree(start, first),
-        model_points_agree(start, second),
+        model_points_agree_within(start, first, tolerance),
+        model_points_agree_within(start, second, tolerance),
     ] {
         [true, _] => Ok(Some(range)),
         [false, true] => {
@@ -747,9 +760,12 @@ pub(in crate::decode) fn orient_periodic_conic_edge_carrier(
                 return Ok(None);
             };
             require_some!(curve.reverse_parameterization());
-            let tau = std::f64::consts::TAU;
-            let turn = if tau - range[1] < 0.0 { tau } else { 0.0 };
-            Ok(Some([tau - range[1] + turn, tau - range[0] + turn]))
+            let turn = IncreasingParameterInterval::TURN;
+            Ok(canonical_periodic_range(
+                [turn.upper() - range[1], turn.upper() - range[0]],
+                turn,
+                seam_allowance(turn),
+            ))
         }
         _ => Ok(None),
     }
@@ -795,7 +811,7 @@ pub(in crate::decode) fn full_periodic_conic_edge_parameter_range(
 ) -> Option<[f64; 2]> {
     curve_contains_points(geometry, [point, point]).then_some(())?;
     let angle = conic_angle(geometry.solved()?, Point3::from(point))?;
-    forward_range([angle; 2], IncreasingParameterInterval::TURN, 0.0)
+    forward_arc([angle; 2])
 }
 
 #[cfg(test)]

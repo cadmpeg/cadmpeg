@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! NURBS curve operations the B-rep writer needs: reversal, extraction of a
-//! parameter segment, and the exact rational form of a harmonic arc.
-use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
+//! NURBS curve operations the B-rep writer needs: reversal and extraction of a
+//! parameter segment.
 use cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan;
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 
@@ -963,30 +962,6 @@ impl<const N: usize> Nurbs<N> {
             weights: self.weights.clone(),
         }
     }
-}
-
-/// The rational quadratic form of the harmonic arc
-/// `center + cos t · a + sin t · b` for `t` from `start` to `end`.
-pub(crate) fn harmonic_arc<const N: usize>(
-    center: [f64; N],
-    a: [f64; N],
-    b: [f64; N],
-    start: f64,
-    end: f64,
-) -> Option<Nurbs<N>> {
-    let arc = RationalArc::circular([start, end], [0.0, 1.0])
-        .filter(|arc| arc.spans() <= super::convert::MAX_ARC_SPANS)?;
-    let arc = arc.over([0.0, f64::from(arc.spans())])?;
-    let (points, weights) = arc
-        .poles()
-        .map(|pole| (pole.on(center, a, b), pole.weight.get()))
-        .unzip();
-    Some(Nurbs {
-        degree: 2,
-        knots: arc.knots(),
-        points,
-        weights,
-    })
 }
 
 #[cfg(test)]
