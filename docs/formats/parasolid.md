@@ -1747,11 +1747,12 @@ record in the stream has that XMT, its `name_count` equals the declaration
 value record. The resolved names correspond positionally to the declaration
 field codes.
 
-In a type-81 record, `flags` is in `1..=0x20`, `xmt` is non-null, and `sequence`
+In a type-81 record, `flags` is in `0..=0x20`, `xmt` is non-null, and `sequence`
 is nonzero. The reference lane holds five leading references and `flags`
-trailing references. The first leading reference is the owner identity. The
-other leading references are structural and carry no field value. Trailing
-reference `i` addresses declared field `i`.
+trailing references. A record with `flags = 0` belongs to a class that declares
+no fields, and states only its class and its owner. The first leading reference
+is the owner identity. The other leading references are structural and carry no
+field value. Trailing reference `i` addresses declared field `i`.
 
 Every counted value record is a complete frame: the count is nonzero, the XMT
 is non-null, and the payload holds exactly `count` elements. Type-83 values are

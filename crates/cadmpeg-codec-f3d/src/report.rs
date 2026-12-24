@@ -79,12 +79,9 @@ pub(crate) fn classify_layers(
     let mut layers = DialectLayers::of(primary);
     let mut losses = Vec::new();
     let mut add_layer = |layer: DialectMatch| {
-        if let Err(cadmpeg_core::dialect::DuplicateDialectLayer(rejected)) = layers.insert(layer) {
-            let format = rejected.format();
-            let instance = rejected.instance().unwrap_or("unidentified");
-            losses.push(F3dLossCode::DialectLayerCollision.note(
-                format!("the document produced a duplicate {format} dialect layer at instance {instance}; the later layer was omitted"),
-            ));
+        if let Err(duplicate) = layers.insert(layer) {
+            losses
+                .push(F3dLossCode::DialectLayerCollision.note(duplicate.omission("the document")));
         }
     };
     let instance = if scan.breps.len() + crate::container::text_brep_names(scan).count() > 1 {
@@ -99,29 +96,20 @@ pub(crate) fn classify_layers(
         );
         add_layer(cadmpeg_asm::dialect::classify_layer(
             header, &brep.name, instance,
-        )?);
+        ));
     }
     for name in crate::container::text_brep_names(scan) {
-        let matched = match scan.text_breps.get(name) {
+        let parsed = match scan.text_breps.get(name) {
             Some(crate::container::TextBrepFraming::Parsed(stream)) => {
-                let header = stream.header.as_kernel_header();
-                let reference = match stream.terminator {
-                    cadmpeg_asm::sat::Terminator::Asm => {
-                        cadmpeg_asm::dialect::KernelHeaderRef::TextAsm(&header)
-                    }
-                    cadmpeg_asm::sat::Terminator::Acis => {
-                        cadmpeg_asm::dialect::KernelHeaderRef::TextAcis(&header)
-                    }
-                };
-                cadmpeg_asm::dialect::classify_layer(reference, name, instance)?
+                Some((stream.terminator, stream.header.as_kernel_header()))
             }
-            _ => cadmpeg_asm::dialect::classify_layer(
-                cadmpeg_asm::dialect::KernelHeaderRef::Unknown,
-                name,
-                instance,
-            )?,
+            _ => None,
         };
-        add_layer(matched);
+        let header = match &parsed {
+            Some((family, header)) => cadmpeg_asm::dialect::KernelHeaderRef::Text(*family, header),
+            None => cadmpeg_asm::dialect::KernelHeaderRef::Unknown,
+        };
+        add_layer(cadmpeg_asm::dialect::classify_layer(header, name, instance));
     }
     Ok((layers, losses))
 }
