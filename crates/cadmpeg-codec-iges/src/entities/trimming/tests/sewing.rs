@@ -549,11 +549,8 @@ fn push_face_in_model_space(
         "128,1,1,1,1,0,0,0,0,0,0,0,1,1,0,0,1,1,1,1,1,1"
     };
     let list = |points: &[[f64; 3]]| -> String {
-        points
-            .iter()
-            .flatten()
-            .map(|value| format!(",{value}"))
-            .collect()
+        let values = points.iter().flatten().map(f64::to_string);
+        format!(",{}", values.collect::<Vec<_>>().join(","))
     };
     let child = |entity_type, parameters| entity(entity_type, 0, "PART", "00010000", parameters);
     entities.push(child(128, format!("{grid}{},0,1,0,1;", list(poles))));

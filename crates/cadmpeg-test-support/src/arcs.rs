@@ -215,7 +215,7 @@ impl Arc {
     }
 
     /// Add `curve` as the part of `source` that a trim keeps.
-    fn push_trimmed(&self, ir: &mut CadIr, curve: CurveId, source: SolvedCurveGeometry) {
+    fn push_trimmed(&self, ir: &mut CadIr, curve: &CurveId, source: SolvedCurveGeometry) {
         let source_id: CurveId = id(CurveId::mint, "curve", "source");
         let subset = SubsetCurveConstruction::try_new(
             source_id.clone(),
@@ -229,7 +229,7 @@ impl Arc {
         push_curve(ir, curve.clone(), cache, None);
         ir.geometry
             .add_procedural_curve(
-                &curve,
+                curve,
                 ProceduralCurve::new(
                     id(ProceduralCurveId::mint, "construction", "arc"),
                     ProceduralCurveDefinition::Subset(subset),
@@ -253,7 +253,7 @@ impl Arc {
                 range = Some([0.0, self.sweep]);
             }
             ArcCurve::Trimmed => {
-                self.push_trimmed(&mut ir, curve.clone(), circle_from(up(), before_the_trim()));
+                self.push_trimmed(&mut ir, &curve, circle_from(up(), before_the_trim()));
             }
             ArcCurve::TrimmedEllipse => {
                 let source = EllipseCurve::try_new(
@@ -264,7 +264,7 @@ impl Arc {
                     ARC_RADIUS,
                 )
                 .expect("an ellipse");
-                self.push_trimmed(&mut ir, curve.clone(), SolvedCurveGeometry::Ellipse(source));
+                self.push_trimmed(&mut ir, &curve, SolvedCurveGeometry::Ellipse(source));
             }
             ArcCurve::Placed => {
                 let placed = placed(circle(self.axis()), Transform::identity());
