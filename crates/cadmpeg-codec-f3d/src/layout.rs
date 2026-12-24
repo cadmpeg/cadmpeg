@@ -11064,7 +11064,7 @@ pub(crate) mod component_record_with_item {
 /// Spec §3.1. Record length 70 B.
 ///
 /// ```text
-/// Offsets are relative to the primary indexed header of a derived base scope whose references use the eleven-byte form; the 711-, 707-, and 491-byte typed-reference forms store other fields here. The same eleven bytes repeat twelve bytes before the frame end, followed by u8 0.
+/// Offsets are relative to the primary indexed header of a derived base scope whose references use the eleven-byte form and that has two body references; each further body moves the fields by 30 bytes. The 711-, 707-, and 491-byte typed-reference forms store other fields here. The same eleven bytes repeat twelve bytes before the frame end, followed by u8 0.
 /// ```
 pub(crate) mod derived_base_owner_reference {
     /// Record length in bytes. Spec §3.1.
@@ -12504,18 +12504,22 @@ pub(crate) mod sphere_typed_prefix {
 /// Spec §Captured component positions. Record length 33 B.
 ///
 /// ```text
-/// Offsets are relative to the scope primary indexed header.
+/// Offsets are relative to the scope primary indexed header. The form without joints that has one zero word.
 /// ```
 pub(crate) mod captured_position_prefix {
     /// Record length in bytes. Spec §Captured component positions.
     pub(crate) const LEN: usize = 33;
-    /// Offset of `zero_run` (`bytes[18]`). Spec §Captured component positions.
+    /// Offset of `zero_run` (`bytes[9]`). Spec §Captured component positions.
     pub(crate) const ZERO_RUN: usize = 11;
-    /// Stated value of `zero_run` (`bytes[18]`). Spec §Captured component positions.
-    pub(crate) const ZERO_RUN_VALUE: [u8; 18] = [
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00,
-    ];
+    /// Stated value of `zero_run` (`bytes[9]`). Spec §Captured component positions.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 9] =
+        [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `zero_word` (`u32`, little-endian). Spec §Captured component positions.
+    pub(crate) const ZERO_WORD: usize = 21;
+    /// Stated value of `zero_word` (`u32`). Spec §Captured component positions.
+    pub(crate) const ZERO_WORD_VALUE: u32 = 0x0000_0000;
+    /// Offset of `joint_count` (`u32`, little-endian). Spec §Captured component positions.
+    pub(crate) const JOINT_COUNT: usize = 25;
 }
 
 /// Byte offsets for the `captured_position_row` record.
@@ -12523,19 +12527,13 @@ pub(crate) mod captured_position_prefix {
 /// Spec §Captured component positions. Record length 13 B.
 ///
 /// ```text
-/// Offsets are relative to the start of each ordered row.
+/// Offsets are relative to the start of each ordered row whose reference has no inline type GUID.
 /// ```
 pub(crate) mod captured_position_row {
     /// Record length in bytes. Spec §Captured component positions.
     pub(crate) const LEN: usize = 13;
-    /// Stated value of `zero` (`u8`). Spec §Captured component positions.
-    pub(crate) const ZERO_VALUE: u8 = 0;
-    /// Stated value of `reference_marker` (`u8`). Spec §Captured component positions.
-    pub(crate) const REFERENCE_MARKER_VALUE: u8 = 1;
     /// Offset of `target` (`u64`, little-endian). Spec §Captured component positions.
     pub(crate) const TARGET: usize = 2;
-    /// Stated value of `reference_padding` (`u16`). Spec §Captured component positions.
-    pub(crate) const REFERENCE_PADDING_VALUE: u16 = 0x0000;
 }
 
 /// Byte offsets for the `captured_position_matrix` record.
@@ -12559,11 +12557,16 @@ pub(crate) mod captured_position_matrix {
 /// ```
 pub(crate) mod captured_position_suffix {
     /// Record length in bytes. Spec §Captured component positions.
+    #[cfg(test)]
     pub(crate) const LEN: usize = 83;
     /// Stated value of `zero_word` (`u32`). Spec §Captured component positions.
     pub(crate) const ZERO_WORD_VALUE: u32 = 0x0000_0000;
+    /// Offset of `identity_length` (`u32`, little-endian). Spec §Captured component positions.
+    pub(crate) const IDENTITY_LENGTH: usize = 4;
     /// Stated value of `identity_length` (`u32`). Spec §Captured component positions.
     pub(crate) const IDENTITY_LENGTH_VALUE: u32 = 0x0000_0024;
+    /// Offset of `zero_tail` (`bytes[3]`). Spec §Captured component positions.
+    pub(crate) const ZERO_TAIL: usize = 80;
     /// Stated value of `zero_tail` (`bytes[3]`). Spec §Captured component positions.
     pub(crate) const ZERO_TAIL_VALUE: [u8; 3] = [0x00, 0x00, 0x00];
 }
@@ -12580,8 +12583,6 @@ pub(crate) mod captured_position_v4 {
     pub(crate) const ROW_COUNT_VALUE: u32 = 0x0000_0001;
     /// Offset of `row` (`bytes[141]`). Spec §Captured component positions.
     pub(crate) const ROW: usize = 99;
-    /// Offset of `identity_length` (`u32`, little-endian). Spec §Captured component positions.
-    pub(crate) const IDENTITY_LENGTH: usize = 240;
 }
 
 /// Byte offsets for the `captured_position_v4_identity_locator` record.

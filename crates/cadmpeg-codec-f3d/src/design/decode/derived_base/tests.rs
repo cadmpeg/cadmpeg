@@ -195,6 +195,61 @@ fn a_derived_base_frame_names_its_owner_twice() {
     assert_eq!(owner.repeat_offset, 1393);
 }
 
+/// A derived base frame with the body references `bodies`, that names `owner`
+/// after them and again twelve bytes before its end.
+fn frame_with_bodies(bodies: &[u32], owner: u64) -> Vec<u8> {
+    let mut frame = vec![0; 19];
+    frame.push(1);
+    frame.extend_from_slice(&u32::try_from(bodies.len()).unwrap().to_le_bytes());
+    for body in bodies {
+        crate::test_support::push_marked_reference(&mut frame, *body);
+        frame.extend_from_slice(&[0; 4]);
+    }
+    frame.extend_from_slice(&[1, 0, 0, 0, 0]);
+    // Two zero bytes end each reference.
+    for zeroes in [2 + 200, 2 + 1] {
+        frame.push(1);
+        frame.extend_from_slice(&owner.to_le_bytes());
+        frame.extend(std::iter::repeat_n(0, zeroes));
+    }
+    frame
+}
+
+#[test]
+fn a_derived_base_frame_names_its_owner_after_the_references_of_every_body() {
+    for (bodies, at) in [
+        (&[31, 41][..], 59),
+        (&[31, 32, 41, 42], 89),
+        (&[31, 32, 33, 41, 42, 43], 119),
+    ] {
+        let bytes = frame_with_bodies(bodies, 8269);
+        assert_eq!(bytes[at], 1);
+        let owner = derived_base_owner(&bytes, 1000).expect("owner");
+        assert_eq!(owner.record_index.value, 8269);
+        assert_eq!(owner.record_index.offset, 1001 + u64::try_from(at).unwrap());
+        let end = 1000 + u64::try_from(bytes.len()).unwrap();
+        assert_eq!(owner.repeat_offset, end - 12);
+        assert!(owner.frame_holds(1000, end));
+        let mut between = owner;
+        between.record_index.offset += 15;
+        assert!(!between.frame_holds(1000, end));
+    }
+}
+
+#[test]
+fn a_derived_base_frame_with_a_malformed_body_run_names_no_owner() {
+    let good = frame_with_bodies(&[31, 32, 41, 42], 8269);
+    // The marker and the count of the run, the marker, the record and the
+    // zeroes of its last reference, and the marker and the zeroes after it.
+    for at in [19, 20, 69, 70, 78, 84, 85] {
+        let mut bytes = good.clone();
+        bytes[at] = if at == 70 { 0 } else { bytes[at] ^ 3 };
+        assert_eq!(derived_base_owner(&bytes, 0), None, "byte {at}");
+    }
+    let odd = frame_with_bodies(&[31, 32, 33], 8269);
+    assert_eq!(derived_base_owner(&odd, 0), None);
+}
+
 #[test]
 fn a_derived_base_owner_needs_two_equal_well_formed_references() {
     let mut differs = frame(405, 8269);

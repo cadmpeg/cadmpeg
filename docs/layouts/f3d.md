@@ -12356,7 +12356,7 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 70 B
 
-Offsets are relative to the primary indexed header of a derived base scope whose references use the eleven-byte form; the 711-, 707-, and 491-byte typed-reference forms store other fields here. The same eleven bytes repeat twelve bytes before the frame end, followed by u8 0.
+Offsets are relative to the primary indexed header of a derived base scope whose references use the eleven-byte form and that has two body references; each further body moves the fields by 30 bytes. The 711-, 707-, and 491-byte typed-reference forms store other fields here. The same eleven bytes repeat twelve bytes before the frame end, followed by u8 0.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/derived_base.rs`
@@ -14329,33 +14329,36 @@ Unstated regions:
 
 Spec §Captured component positions · layout: byte offsets · size: 33 B
 
-Offsets are relative to the scope primary indexed header.
+Offsets are relative to the scope primary indexed header. The form without joints that has one zero word.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/position.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The inline prefix starts with the eleven-byte indexed header |
-| 11 | 18 | `zero_run` | `bytes[18]` | little | spec | The inline prefix starts with the eleven-byte indexed header · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
-| 29 | 4 | `row_count` | `u32` | little | spec | The inline prefix starts with the eleven-byte indexed header |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The 33-byte prefix form without joints |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | The 33-byte prefix form without joints · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 20 | 1 | `flag` | `u8` | little | spec | The 33-byte prefix form without joints |
+| 21 | 4 | `zero_word` | `u32` | little | spec | The 33-byte prefix form without joints · value `0` |
+| 25 | 4 | `joint_count` | `u32` | little | spec | The 33-byte prefix form without joints · value `0` |
+| 29 | 4 | `row_count` | `u32` | little | spec | The 33-byte prefix form without joints |
 
 ## `captured_position_row`
 
 Spec §Captured component positions · layout: byte offsets · size: 13 B
 
-Offsets are relative to the start of each ordered row.
+Offsets are relative to the start of each ordered row whose reference has no inline type GUID.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/position.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `zero` | `u8` | little | spec | Each Position row starts with byte zero · value `0` |
-| 1 | 1 | `reference_marker` | `u8` | little | spec | Each Position row starts with byte zero · value `1` |
-| 2 | 8 | `target` | `u64` | little | spec | Each Position row starts with byte zero |
-| 10 | 2 | `reference_padding` | `u16` | little | spec | Each Position row starts with byte zero · value `0` |
-| 12 | 1 | `matrix_marker` | `u8` | little | spec | Each Position row starts with byte zero |
+| 0 | 1 | `flag` | `u8` | little | spec | Each Position row starts with a flag byte |
+| 1 | 1 | `reference_marker` | `u8` | little | spec | Each Position row starts with a flag byte · value `1` |
+| 2 | 8 | `target` | `u64` | little | spec | Each Position row starts with a flag byte |
+| 10 | 2 | `reference_padding` | `u16` | little | spec | Each Position row starts with a flag byte · value `0` |
+| 12 | 1 | `matrix_marker` | `u8` | little | spec | Each Position row starts with a flag byte |
 
 ## `captured_position_matrix`
 
@@ -14414,7 +14417,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 56 | 4 | `discriminator` | `u32` | little | spec | Its 62-byte identity locator stores u32 discriminator one at offset 56 · value `1` |
+| 56 | 4 | `discriminator` | `u32` | little | spec | identity locator stores u32 discriminator one at offset 56 · value `1` |
 
 Unstated regions:
 

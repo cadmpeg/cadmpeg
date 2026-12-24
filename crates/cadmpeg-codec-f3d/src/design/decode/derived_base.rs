@@ -10,7 +10,7 @@ use crate::records::entity_header::DESIGN_MODULE_FUSION;
 use crate::records::feature::component_item::can_change_bodies;
 use crate::records::feature::derived_base::{
     is_derived_base, DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
-    REPEAT_FROM_END, TYPE_GUID,
+    BODY_REFERENCE_LEN, REPEAT_FROM_END, TYPE_GUID,
 };
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;
@@ -331,25 +331,58 @@ fn plain_reference(frame: View<'_>, at: usize) -> Option<u32> {
     (index != 0 && reference.u16_le()? == 0).then_some(index)
 }
 
-/// The owner that `frame`, which starts at stream offset `start`, names at
-/// its owner-reference offset and again twelve bytes before its end, with a
-/// zero last byte. `None` when either reference is malformed or they differ.
+/// The owner that `frame`, which starts at stream offset `start`, names after
+/// its body references and again twelve bytes before its end, with a zero last
+/// byte. `None` when either reference is malformed or they differ.
 pub(crate) fn derived_base_owner(frame: &[u8], start: usize) -> Option<DesignDerivedBaseOwner> {
-    let reference = frame.get(owner::MARKER..owner::LEN)?;
-    let repeat_at = frame.len().checked_sub(REPEAT_FROM_END)?;
-    if repeat_at < owner::LEN
-        || frame.get(repeat_at..repeat_at.checked_add(owner::LEN - owner::MARKER)?)? != reference
-        || frame.last() != Some(&0)
-        || reference.first() != Some(&owner::MARKER_VALUE)
-        || frame.get(owner::ZERO_RUN_2..owner::LEN) != Some(&[0; 2])
+    owner_at(frame, start, 0).or_else(|| owner_at(frame, start, further_bodies(frame)?))
+}
+
+/// The length of the body references of `frame` after the first two.
+/// `None` where `frame` does not hold a run of four or more, for two or more
+/// bodies, and the marker and the zero u32 after it.
+fn further_bodies(frame: &[u8]) -> Option<usize> {
+    use crate::layout::derived_base_source_pair_prefix as prefix;
+    let count = usize::try_from(View::u32_le_at(frame, prefix::BODY_REFERENCE_COUNT)?).ok()?;
+    if frame.get(prefix::BODY_MARKER) != Some(&prefix::BODY_MARKER_VALUE)
+        || count < 4
+        || !count.is_multiple_of(2)
     {
         return None;
     }
-    let record_index = u32::try_from(View::u64_le_at(frame, owner::RECORD_INDEX)?).ok()?;
+    let run = count.checked_mul(BODY_REFERENCE_LEN)?;
+    let end = mirror::FIRST_BODY_REFERENCE.checked_add(run)?;
+    let bodies = frame.get(mirror::FIRST_BODY_REFERENCE..end)?;
+    let references = bodies.chunks_exact(BODY_REFERENCE_LEN).all(|body| {
+        body.first() == Some(&1)
+            && View::u64_le_at(body, 1).is_some_and(|record| record != 0)
+            && body.get(9..) == Some(&[0; BODY_REFERENCE_LEN - 9])
+    });
+    let gap = owner::MARKER - prefix::COPY_MARKER;
+    (references && frame.get(end..end.checked_add(gap)?)? == [1, 0, 0, 0, 0])
+        .then(|| (count - 2) * BODY_REFERENCE_LEN)
+}
+
+/// The owner of `frame` whose reference is `shift` bytes after its place in a
+/// frame with two body references.
+fn owner_at(frame: &[u8], start: usize, shift: usize) -> Option<DesignDerivedBaseOwner> {
+    let end = owner::LEN.checked_add(shift)?;
+    let reference = frame.get(owner::MARKER.checked_add(shift)?..end)?;
+    let repeat_at = frame.len().checked_sub(REPEAT_FROM_END)?;
+    if repeat_at < end
+        || frame.get(repeat_at..repeat_at.checked_add(owner::LEN - owner::MARKER)?)? != reference
+        || frame.last() != Some(&0)
+        || reference.first() != Some(&owner::MARKER_VALUE)
+        || frame.get(owner::ZERO_RUN_2.checked_add(shift)?..end) != Some(&[0; 2])
+    {
+        return None;
+    }
+    let record_at = owner::RECORD_INDEX.checked_add(shift)?;
+    let record_index = u32::try_from(View::u64_le_at(frame, record_at)?).ok()?;
     Some(DesignDerivedBaseOwner {
         record_index: Located {
             value: record_index,
-            offset: u64_from_index(start.checked_add(owner::RECORD_INDEX)?),
+            offset: u64_from_index(start.checked_add(record_at)?),
         },
         repeat_offset: u64_from_index(start.checked_add(repeat_at)?),
         result_body: None,

@@ -140,7 +140,7 @@ cadmpeg_core::named_optional_field!(
 
 cadmpeg_core::named_optional_field!(
     deserialize_captured_positions,
-    super::position::DesignCapturedPositions,
+    Box<super::position::DesignCapturedPositions>,
     "captured_positions"
 );
 
@@ -1331,7 +1331,7 @@ pub(crate) struct DesignParameterScope {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) captured_positions: Option<super::position::DesignCapturedPositions>,
+    pub(crate) captured_positions: Option<Box<super::position::DesignCapturedPositions>>,
     /// Family-specific construction records.
     payload: DesignScopePayload,
     /// Reference members whose records open a construction-operand group the
@@ -1418,7 +1418,7 @@ struct DesignParameterScopeSerde {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_captured_positions"
     )]
-    captured_positions: Option<super::position::DesignCapturedPositions>,
+    captured_positions: Option<Box<super::position::DesignCapturedPositions>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -4022,8 +4022,19 @@ impl DesignParameterScope {
         let stride = reference_table_stride(&draft).unwrap_or(11);
         let typed = stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN
             || (draft.reference_members.is_empty()
-                && kind == "As-built"
-                && tail == crate::layout::typed_reference_parameter_scope_tail::LEN);
+                && (kind == "As-built"
+                    && tail == crate::layout::typed_reference_parameter_scope_tail::LEN
+                    || kind == "Position"
+                        && draft
+                            .label
+                            .as_ref()
+                            .map_or(0, |label| label.value.encode_utf16().count())
+                            .checked_mul(2)
+                            .and_then(|label| {
+                                crate::layout::typed_reference_parameter_scope_tail::LEN
+                                    .checked_add(label)
+                            })
+                            == Some(tail)));
         let typed_canvas =
             typed && kind == "Canvas" && tail == crate::layout::canvas_scope_typed_tail::LEN;
         let mut named_hole_history = None;
@@ -4194,6 +4205,7 @@ impl DesignParameterScope {
             && draft.reference_count_offset < draft.kind_offset)
             || (draft.reference_members.is_empty()
                 && empty_table_at != Some(draft.reference_count_offset)
+                && kind != "Position"
                 && !(kind == "MoveFace"
                     && [
                         crate::layout::move_face_marker_zero_prologue::REFERENCE_COUNT,

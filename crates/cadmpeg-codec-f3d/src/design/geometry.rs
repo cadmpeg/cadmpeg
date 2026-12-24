@@ -1298,6 +1298,12 @@ impl ProfileGeometryWork {
         self.coincident_direction_assumed.set(true);
     }
 
+    /// Whether the open selection depends on the member flags of an edge of
+    /// coincident curves.
+    pub(super) fn coincident_direction_assumed(&self) -> bool {
+        self.coincident_direction_assumed.get()
+    }
+
     /// Record that the open selection took regions from the faces a cut
     /// changed.
     pub(crate) fn note_cut_regions_assumed(&self) {
