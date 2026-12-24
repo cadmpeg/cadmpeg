@@ -172,7 +172,7 @@ that identify the side of the travel.
 
 **Conflict.** None.
 
-## AJ-01. Element types of a distance joint across files
+## AJ-4797. Element types of a distance joint across files
 
 **Question.** Which facts of an assembly file give the surface or curve type of a joint element whose
 shape is in a linked file, where the saved connector frames fit more than one type?
