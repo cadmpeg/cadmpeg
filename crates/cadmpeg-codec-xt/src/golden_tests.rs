@@ -9,7 +9,7 @@ use cadmpeg_test_support::golden::{decode_snapshot, inspect_snapshot, Branch, Ha
 use crate::test_support::{cube_file, text_file};
 use crate::XtCodec;
 
-const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test-fast golden";
+const REGENERATE: &str = "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-xt golden";
 
 fn harness() -> Harness {
     Harness::new(env!("CARGO_MANIFEST_DIR"), "xt", REGENERATE)

@@ -205,12 +205,7 @@ pub(super) fn repair(
     if roles.is_empty() {
         return Ok(0);
     }
-    let Some(flips) = crate::families::standard::topology::solve_boundary_orientation_constraints(
-        ctx,
-        ir.geometry.loops.len(),
-        &uses,
-        false,
-    )?
+    let Some(flips) = solve_boundary_orientation_constraints(ctx, ir.geometry.loops.len(), &uses)?
     else {
         return Ok(0);
     };
@@ -320,11 +315,90 @@ fn signed_area(points: &[Point3], plane: &PlaneSurface) -> f64 {
         * 0.5
 }
 
+/// Whether each boundary reverses so that every edge used twice is used once in
+/// each direction. `None` when no choice does that, or an edge has more uses.
+fn solve_boundary_orientation_constraints(
+    ctx: &DecodeContext<'_>,
+    boundary_count: usize,
+    edge_uses: &HashMap<usize, Vec<(usize, bool)>>,
+) -> Result<Option<Vec<bool>>, CodecError> {
+    let mut constraints = ctx.alloc_filled(
+        boundary_count,
+        Vec::<(usize, bool)>::new(),
+        "catia standard boundary constraints",
+    )?;
+    for uses in edge_uses.values() {
+        let [(left_node, left_reversed), (right_node, right_reversed)] = uses.as_slice() else {
+            if uses.len() == 1 {
+                continue;
+            }
+            return Ok(None);
+        };
+        if *left_node >= boundary_count || *right_node >= boundary_count {
+            return Ok(None);
+        }
+        let parity = left_reversed == right_reversed;
+        if left_node == right_node {
+            if parity {
+                return Ok(None);
+            }
+        } else {
+            constraints[*left_node].push((*right_node, parity));
+            constraints[*right_node].push((*left_node, parity));
+        }
+    }
+
+    let mut flips = ctx.alloc_filled(boundary_count, None, "catia standard boundary flips")?;
+    let mut result = Vec::new();
+    for root in 0..boundary_count {
+        if let Some(flip) = flips[root] {
+            result.push(flip);
+            continue;
+        }
+        flips[root] = Some(false);
+        let mut stack = Vec::new();
+        stack.push((root, false));
+        while let Some((face, flip)) = stack.pop() {
+            for &(neighbor, parity) in &constraints[face] {
+                let required = flip ^ parity;
+                match flips[neighbor] {
+                    Some(existing) if existing != required => return Ok(None),
+                    Some(_) => {}
+                    None => {
+                        flips[neighbor] = Some(required);
+                        stack.push((neighbor, required));
+                    }
+                }
+            }
+        }
+        result.push(false);
+    }
+    Ok(Some(result))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::project_source_point;
+    use super::{project_source_point, solve_boundary_orientation_constraints};
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
     use cadmpeg_ir::math::{Point3, Vector3};
+    use std::collections::HashMap;
+
+    #[test]
+    fn boundary_orientation_constraints_retain_the_flip_assignment() {
+        let edge_uses = HashMap::from([
+            (0, vec![(0, false), (1, false)]),
+            (1, vec![(1, false), (2, true)]),
+        ]);
+
+        assert_eq!(
+            crate::test_support::with_service_context(|ctx| {
+                solve_boundary_orientation_constraints(ctx, 4, &edge_uses)
+            })
+            .expect("solve boundary orientation constraints"),
+            Some(vec![false, true, true, false])
+        );
+    }
+
     #[test]
     fn source_float_roundoff_projects_onto_the_carrier_plane() {
         let plane = PlaneSurface::try_new(

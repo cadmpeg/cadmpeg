@@ -6,12 +6,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, EllipseCurve};
+use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::math::Vector3;
 
 use crate::families::standard::records::{
     StandardCurveGeometry, StandardCurveSupport, StandardFaceBounds,
 };
-use crate::families::standard::topology::admitted::StandardTopology;
+use crate::families::standard::topology::StandardTopology;
 
 use super::arc_bounds;
 use super::{
@@ -21,6 +22,7 @@ use super::{
     SurfaceGeometry, SurfaceId, ANALYTIC_CURVE_ENDPOINT_TOLERANCE, CYLINDER_PLANE_CONIC_TOLERANCE,
     EPS_STANDARD_DECODE_GEOMETRY,
 };
+use crate::families::standard::decode::sphere_charts;
 
 const AZIMUTH_ENDPOINT_MARGIN_RAD: f64 = 1.0e-3;
 const AXIS_PARALLEL_TOLERANCE: f64 = 1.0e-4;
@@ -37,6 +39,9 @@ pub(in crate::families::standard::decode) struct CylindricalArcInputs<'a> {
     pub(in crate::families::standard::decode) supports: &'a [StandardCurveSupport],
     pub(in crate::families::standard::decode) face_bounds: &'a [Option<StandardFaceBounds>],
     pub(in crate::families::standard::decode) topology: &'a StandardTopology,
+    /// Rows whose stored display samples selected the interval. No pass or
+    /// repair replaces it.
+    pub(in crate::families::standard::decode) sampled: &'a [bool],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,7 +65,9 @@ pub(in crate::families::standard::decode) fn ranges(
         supports,
         face_bounds,
         topology,
+        sampled,
     } = *inputs;
+    let is_sampled = |row: usize| sampled.get(row).copied().unwrap_or(false);
     let mut recovered = BTreeMap::<usize, Option<RecoveredArc>>::new();
     let mut active_ranges = BTreeMap::<usize, [f64; 2]>::new();
     let mut conflicted = BTreeSet::<usize>::new();
@@ -194,6 +201,9 @@ pub(in crate::families::standard::decode) fn ranges(
         }
     }
     for row in invalidated {
+        if is_sampled(row) {
+            continue;
+        }
         active_ranges.remove(&row);
     }
 
@@ -229,7 +239,7 @@ pub(in crate::families::standard::decode) fn ranges(
     };
 
     loop {
-        // Pass 1: Coaxial cylinder/cone/torus/sphere boundary loop witnesses
+        // Pass 1: Coaxial cylinder/cone/torus boundary loop witnesses
         // (covers both 4-edge generator-checked cylinder strips and multi-edge
         // curved faces, for circles and oblique cylinder-plane ellipses).
         let mut proposals = BTreeMap::<usize, Option<RecoveredArc>>::new();
@@ -242,6 +252,13 @@ pub(in crate::families::standard::decode) fn ranges(
             else {
                 continue;
             };
+            // A sphere states no axis, so azimuth on it is not a boundary relation.
+            if matches!(
+                surface,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_))
+            ) {
+                continue;
+            }
             let Some((surf_origin, surf_axis, cyl_ref)) = surface_revolution_axis(surface) else {
                 continue;
             };
@@ -333,6 +350,15 @@ pub(in crate::families::standard::decode) fn ranges(
                         continue;
                     }
                     let proposed = if let Some(circle) = edge_circle(target) {
+                        let witnesses = witnesses
+                            .iter()
+                            .map(|&(row, point)| ArcWitness {
+                                point,
+                                beside: row != target
+                                    && edge_circle(row)
+                                        .is_some_and(|other| same_circle_carrier(circle, other)),
+                            })
+                            .collect::<Vec<_>>();
                         circle_range_from_revolution_witnesses(
                             surf_origin,
                             surf_axis,
@@ -342,6 +368,10 @@ pub(in crate::families::standard::decode) fn ranges(
                         )
                     } else if let (Some(cylinder), Some(ellipse)) = (cyl_ref, edge_ellipse(target))
                     {
+                        let witnesses = witnesses
+                            .iter()
+                            .map(|&(_, point)| point)
+                            .collect::<Vec<_>>();
                         ellipse_range_from_cylinder_witnesses(
                             cylinder,
                             ellipse,
@@ -539,6 +569,7 @@ pub(in crate::families::standard::decode) fn ranges(
             edge_incident_faces: &edge_incident_faces,
             face_bounds,
             topology,
+            sampled,
         },
         &edge_curve_geom,
         &edge_circle,
@@ -557,6 +588,7 @@ struct WindingRepairInputs<'a> {
     edge_incident_faces: &'a [BTreeSet<usize>],
     face_bounds: &'a [Option<StandardFaceBounds>],
     topology: &'a StandardTopology,
+    sampled: &'a [bool],
 }
 
 #[derive(Clone)]
@@ -594,7 +626,9 @@ fn repair_revolution_single_wire_winding<'a>(
         edge_incident_faces,
         face_bounds,
         topology,
+        sampled,
     } = *inputs;
+    let is_sampled = |row: usize| sampled.get(row).copied().unwrap_or(false);
 
     let mut flipped_edges = BTreeSet::<usize>::new();
 
@@ -641,6 +675,7 @@ fn repair_revolution_single_wire_winding<'a>(
         let mut complete = true;
         for cu in coedges {
             let row = cu.edge_row;
+            let fixed = is_sampled(row);
             let raw_ends = endpoints(row);
             let p_start = vertex_position(cu.start_vertex);
             let p_end = vertex_position(cu.end_vertex);
@@ -708,7 +743,8 @@ fn repair_revolution_single_wire_winding<'a>(
                         };
                         let dir_sign = if forward_on_curve { 1.0 } else { -1.0 };
                         let du = axis_sign * dir_sign * sweep;
-                        let flippable = circle_directed_arcs(circle, raw_ends).map(|(pos, neg)| {
+                        let arcs = circle_directed_arcs(circle, raw_ends).filter(|_| !fixed);
+                        let flippable = arcs.map(|(pos, neg)| {
                             let mid_cur = lo.midpoint(hi);
                             let in_pos = angle_strictly_in_periodic_arc(mid_cur, pos);
                             let flipped_directed = if in_pos { neg } else { pos };
@@ -776,6 +812,7 @@ fn repair_revolution_single_wire_winding<'a>(
                         break;
                     };
                     let flippable = if is_cylinder
+                        && !fixed
                         && raw_ends[0].distance(raw_ends[1]) > ANALYTIC_CURVE_ENDPOINT_TOLERANCE
                     {
                         if let Some((pos, neg)) = ellipse_directed_arcs(ellipse, raw_ends) {
@@ -1003,6 +1040,9 @@ fn repair_revolution_single_wire_winding<'a>(
                         (false, true) => (e1, e0),
                         _ => continue,
                     };
+                if is_sampled(target) {
+                    continue;
+                }
                 let (Some(&r_known), Some(&r_target)) =
                     (active_ranges.get(&known), active_ranges.get(&target))
                 else {
@@ -1043,9 +1083,11 @@ fn repair_revolution_single_wire_winding<'a>(
 /// Post-attachment winding repair on single-wire `Cylinder` and `Cone` faces in
 /// the assembled `CadIr`, after `bind_journal_standard_surfaces` and
 /// `weighted_edges::attach` have resolved freeform surfaces and `BSpline` edges.
+/// The interval of an edge in `sampled` stays.
 pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    sampled: &BTreeSet<EdgeId>,
     annotations: &mut cadmpeg_ir::AnnotationBuilder<
         impl cadmpeg_ir::annotations::AnnotationStorage,
     >,
@@ -1182,6 +1224,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                 break;
             }
             let edge = &ir.geometry.edges[ei];
+            let fixed = sampled.contains(&edge.id);
             let Some(ends) = &edge.ends else {
                 complete = false;
                 break;
@@ -1296,7 +1339,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                             edge_idx: ei,
                             du,
                             pts: vec![[0.0, uv0[1]], [du, uv1[1]]],
-                            flippable: Some(IrFlip {
+                            flippable: (!fixed).then(|| IrFlip {
                                 edge_idx: ei,
                                 flipped_range: fl_range,
                                 flipped_du,
@@ -1346,6 +1389,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                         break;
                     };
                     let flippable = if is_cylinder
+                        && !fixed
                         && p_start.distance(p_end) > ANALYTIC_CURVE_ENDPOINT_TOLERANCE
                         && sweep > 1.0e-5
                         && sweep < TAU - 1.0e-5
@@ -1505,6 +1549,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
             curves: &curves,
             vertex_pos: &vertex_pos,
         },
+        sampled,
         &mut flipped_edges,
     );
 
@@ -1598,22 +1643,47 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
             if coedge.pcurves.is_empty() {
                 continue;
             }
-            let rebuilt_planar = face_by_coedge
+            let carriers = face_by_coedge
                 .get(ci)
                 .copied()
                 .flatten()
                 .and_then(|fi| surfaces.get(&ir.geometry.faces[fi].surface).copied())
                 .and_then(|si| ir.geometry.surfaces.get(si))
-                .zip(circle_opt)
-                .and_then(|(surf, circle)| {
-                    rebuild_flipped_planar_circle_pcurve(&surf.geometry, &circle, ordered, refusal)
-                });
+                .zip(circle_opt);
+            let rebuilt = match carriers {
+                Some((surf, circle)) => {
+                    match rebuild_flipped_planar_circle_pcurve(
+                        &surf.geometry,
+                        &circle,
+                        ordered,
+                        refusal,
+                    ) {
+                        Some((geometry, range)) => Some((geometry, range, None, Some(false))),
+                        None => sphere_charts::circle_image(
+                            ctx,
+                            &surf.geometry,
+                            &circle,
+                            ordered,
+                            refusal,
+                        )?
+                        .map(|image| {
+                            (
+                                image.geometry,
+                                sphere_charts::CircleImage::RANGE,
+                                image.fit_tolerance,
+                                None,
+                            )
+                        }),
+                    }
+                }
+                None => None,
+            };
             let mut kept_pcurves = Vec::new();
             for mut usage in coedge.pcurves.drain(..) {
-                if let Some((ref geom, plane_range)) = rebuilt_planar {
+                if let Some((ref geom, range, fit_tolerance, isoparametric)) = rebuilt {
                     if pcurve_use_count.get(&usage.pcurve).copied() == Some(1) {
                         if let Some(&pi) = pcurve_idx_by_id.get(&usage.pcurve) {
-                            let param_meta = cadmpeg_ir::units::FiniteVector::new(plane_range)
+                            let param_meta = cadmpeg_ir::units::FiniteVector::new(range)
                                 .ok_or(
                                     cadmpeg_ir::geometry::pcurve::PcurveMetadata::NON_FINITE_PARAMETER_RANGE,
                                 )
@@ -1623,18 +1693,18 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                                 cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                                     None,
                                     Some(param_meta),
-                                    None,
+                                    fit_tolerance,
                                 );
                             annotations.derived(&usage.pcurve, "geometry")?;
                             usage.parameter_range = (coedge.sense == Sense::Reversed)
                                 .then(|| {
                                     cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                                        [plane_range[1], plane_range[0]],
+                                        [range[1], range[0]],
                                     )
                                 })
                                 .transpose()
                                 .map_err(cadmpeg_core::CodecError::malformed)?;
-                            usage.isoparametric = Some(false);
+                            usage.isoparametric = isoparametric;
                             kept_pcurves.push(usage);
                             continue;
                         }
@@ -1685,6 +1755,7 @@ struct IrTopologyLookup<'a> {
 fn synchronize_ir_complementary_cap_arcs(
     ir: &CadIr,
     lookup: &IrTopologyLookup<'_>,
+    sampled: &BTreeSet<EdgeId>,
     flipped_edges: &mut BTreeMap<usize, [f64; 2]>,
 ) {
     let IrTopologyLookup {
@@ -1739,6 +1810,9 @@ fn synchronize_ir_complementary_cap_arcs(
                     (false, true) => (e1, e0),
                     _ => continue,
                 };
+                if sampled.contains(&ir.geometry.edges[target].id) {
+                    continue;
+                }
                 let (Some(c_known), Some(c_target)) = (circle_of(known), circle_of(target)) else {
                     continue;
                 };
@@ -2106,13 +2180,21 @@ fn surface_revolution_axis(
     }
 }
 
+/// A point of a boundary loop that constrains one arc of that loop.
+struct ArcWitness {
+    point: Point3,
+    /// The point belongs to another edge on the same circle, so the arc
+    /// excludes its azimuth. Any other point lies at an azimuth of the arc.
+    beside: bool,
+}
+
 fn collect_loop_witness_points<'a>(
     ctx: &DecodeContext<'_>,
     coedges: &[crate::families::standard::topology::CoedgeUse],
     active_ranges: &BTreeMap<usize, [f64; 2]>,
     edge_curve_geom: &impl Fn(usize) -> Option<&'a CurveGeometry>,
     endpoints: &impl Fn(usize) -> [Point3; 2],
-) -> Result<Vec<Point3>, cadmpeg_core::CodecError> {
+) -> Result<Vec<(usize, Point3)>, cadmpeg_core::CodecError> {
     let mut points = Vec::new();
     let mut seen_edges = BTreeSet::new();
     for cu in coedges {
@@ -2121,8 +2203,7 @@ fn collect_loop_witness_points<'a>(
             continue;
         }
         let ends = endpoints(row);
-        points.push(ends[0]);
-        points.push(ends[1]);
+        points.extend(ends.map(|point| (row, point)));
         let Some(&[lo, hi]) = active_ranges.get(&row) else {
             continue;
         };
@@ -2137,7 +2218,7 @@ fn collect_loop_witness_points<'a>(
                 cadmpeg_ir::eval::decode::curve_point(ctx, curve, lo.midpoint(hi)),
             )?)?
         {
-            points.push(mid.get());
+            points.push((row, mid.get()));
         }
     }
     Ok(points)
@@ -2179,7 +2260,7 @@ fn circle_range_from_revolution_witnesses(
     surf_axis: Vector3,
     circle: &CircleCurve,
     ends: [Point3; 2],
-    witnesses: &[Point3],
+    witnesses: &[ArcWitness],
 ) -> Option<[f64; 2]> {
     let c_axis = *circle.frame().axis().as_raw();
     if c_axis.cross(surf_axis).norm() > AXIS_PARALLEL_TOLERANCE {
@@ -2194,8 +2275,8 @@ fn circle_range_from_revolution_witnesses(
     let tangent = c_axis.cross(reference);
     let mut saw_pos = false;
     let mut saw_neg = false;
-    for &w in witnesses {
-        let offset = w.vector_from(surf_origin);
+    for &ArcWitness { point, beside } in witnesses {
+        let offset = point.vector_from(surf_origin);
         let radial = offset - surf_axis.scale(offset.dot(surf_axis));
         if radial.norm() <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
             continue;
@@ -2206,10 +2287,13 @@ fn circle_range_from_revolution_witnesses(
         }
         let in_pos = angle_strictly_in_periodic_arc(theta, pos);
         let in_neg = angle_strictly_in_periodic_arc(theta, neg);
-        if in_pos && !in_neg {
-            saw_pos = true;
-        } else if in_neg && !in_pos {
+        if in_pos == in_neg {
+            continue;
+        }
+        if in_pos == beside {
             saw_neg = true;
+        } else {
+            saw_pos = true;
         }
     }
     match (saw_pos, saw_neg) {
@@ -2638,11 +2722,33 @@ mod tests {
             Point3::new(2.0, 0.0, 5.0),
             Point3::new(0.0, -2.0, 5.0),
             Point3::new(-2.0, 0.0, 5.0),
-        ];
+        ]
+        .map(|point| ArcWitness {
+            point,
+            beside: false,
+        });
         let range = circle_range_from_revolution_witnesses(origin, axis, &circle, ends, &witnesses)
             .expect("lower semicircle selected by opposite-rim vertex");
         assert!((range[0] - TAU).abs() < 1.0e-12);
         assert!((range[1] - PI).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn revolution_witness_on_the_same_circle_excludes_its_azimuth() {
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let axis = Vector3::new(0.0, 0.0, 1.0);
+        let reference = Vector3::new(1.0, 0.0, 0.0);
+        let circle = CircleCurve::try_new(origin, axis, reference, 2.0).expect("circle");
+        let ends = [Point3::new(2.0, 0.0, 0.0), Point3::new(0.0, 2.0, 0.0)];
+        let neighbor = ArcWitness {
+            point: Point3::new(-2.0, 0.0, 0.0),
+            beside: true,
+        };
+        let range =
+            circle_range_from_revolution_witnesses(origin, axis, &circle, ends, &[neighbor])
+                .expect("arc beside the neighbor");
+        assert!(range[0].abs() < 1.0e-12);
+        assert!((range[1] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
     }
 
     #[test]
@@ -3192,8 +3298,20 @@ mod tests {
             tolerance: None,
         });
 
-        let applied = repair_ir_revolution_winding(&ctx, &mut ir, &mut annotations, &mut refusal)
-            .expect("winding repair succeeds");
+        let sampled = BTreeSet::from([0, 1].map(|row| ir.geometry.edges[row].id.clone()));
+        let kept =
+            repair_ir_revolution_winding(&ctx, &mut ir, &sampled, &mut annotations, &mut refusal)
+                .expect("winding repair succeeds");
+        assert_eq!(kept, 0, "sampled intervals stay");
+
+        let applied = repair_ir_revolution_winding(
+            &ctx,
+            &mut ir,
+            &BTreeSet::new(),
+            &mut annotations,
+            &mut refusal,
+        )
+        .expect("winding repair succeeds");
         assert_eq!(
             applied, 2,
             "must flip cylinder edge and sync complementary cap edge"

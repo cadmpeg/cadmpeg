@@ -107,8 +107,8 @@ fn complete_surface_cores_cover_polynomial_and_rational_weights() {
         assert_eq!(program.extrapolation_flags, [5, 6, 7]);
         assert_eq!(program.continuation_bits, [9, 10, 11, 12, 13, 14, 15, 16]);
         assert_eq!(
-            program.suffix_controls.map(|control| control.0),
-            [8, 9, 10, 11, 12, 13]
+            program.suffix_controls,
+            [8, 9, 10, 11, 12, 13].map(crate::families::e5::limit_program::SuffixControl)
         );
         assert!(!program.is_disabled_identity());
     }
@@ -167,7 +167,12 @@ fn native_projection_refuses_class_aliases_wrong_families_and_malformed_cores() 
     for class in [0xaa, 0xe7] {
         let payload = if class == 0xaa { curve() } else { surface(1) };
         for length in 0..payload.len() {
-            assert_eq!(records(&frame(class, 1, &payload[..length])).count(), 0);
+            // A surface program can end before its extrapolation suffix.
+            let complete = class == 0xe7 && length + 6 == payload.len();
+            assert_eq!(
+                records(&frame(class, 1, &payload[..length])).count(),
+                usize::from(complete)
+            );
         }
         let mut extra = payload;
         extra.push(0);

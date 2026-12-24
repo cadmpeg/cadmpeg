@@ -1494,6 +1494,17 @@ fn a_paste_object_names_its_timeline_item() {
         (name.kind.value.as_str(), name.ordinal.value),
         ("CopyPasteBodies", 3)
     );
+    assert_eq!(name.label, None);
+    // A custom label follows the ordinal and a zero word.
+    let mut labeled = 3u32.to_le_bytes().to_vec();
+    labeled.extend([0; 4]);
+    crate::test_support::lp_utf16(&mut labeled, "Spare parts");
+    let construction = tail("CopyPasteBodies", u32::MAX, &labeled);
+    let label = construction
+        .owner_timeline_name()
+        .and_then(|name| name.label.as_ref())
+        .expect("a custom label");
+    assert_eq!(label.value, "Spare parts");
     // Another value in place of 0xffffffff names nothing.
     assert!(tail("CopyPasteBodies", 0, &3u32.to_le_bytes())
         .owner_timeline_name()
@@ -1539,5 +1550,34 @@ fn the_one_pair_of_a_one_body_paste_belongs_to_its_body() {
             [42]
         );
         assert_eq!(losses, []);
+    }
+}
+
+/// The placement of the bodies stands between the owned-scope reference and
+/// the removal key of an object that moves them.
+#[test]
+fn an_object_that_moves_its_bodies_names_its_timeline_item() {
+    for (owner, kind) in [
+        (PASTE_OBJECT, "CutPasteBodies"),
+        (BODY_TO_COMPONENT_OBJECT, "Body->Comp"),
+    ] {
+        let mut owner_tail = vec![0, 0, 0, 0, 1, 0, 0, 0, 3];
+        owner_tail.extend(removal_key(24, SOURCE_A));
+        owner_tail.extend([0, 0, 0]);
+        owner_tail.extend(2u32.to_le_bytes());
+        for member in [80, 81] {
+            crate::test_support::push_marked_reference(&mut owner_tail, member);
+        }
+        owner_tail.extend(u32::MAX.to_le_bytes());
+        crate::test_support::lp_utf16(&mut owner_tail, kind);
+        owner_tail.extend(2u32.to_le_bytes());
+        owner_tail.extend(owner_paired_header());
+        let construction =
+            owned_construction(owner, &owner_tail, &two_source_pairs(), &source_nodes())
+                .0
+                .expect("owned two-body scope");
+        assert_eq!(construction.copy_source_suffixes().len(), 0);
+        let name = construction.owner_timeline_name().expect("timeline name");
+        assert_eq!((name.kind.value.as_str(), name.ordinal.value), (kind, 2));
     }
 }

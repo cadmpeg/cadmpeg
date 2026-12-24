@@ -7,6 +7,7 @@ use cadmpeg_core::decode::View;
 use serde::{Deserialize, Serialize};
 
 use crate::layout::value_block_7c0b as value_block;
+use crate::wire::tokens::{catalog_entry, entity_identity};
 
 /// One exact `7C0B` value block immediately preceding a schema catalog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,10 +67,6 @@ impl TryFrom<ValueBlockWire> for ValueBlock {
 pub(crate) struct InlineBytes(NativeBytes);
 
 impl InlineBytes {
-    /// Exact inline bytes.
-    pub(crate) fn as_slice(&self) -> &[u8] {
-        &self.0
-    }
     /// Inline length code.
     pub(crate) fn code(&self) -> Result<u8, &'static str> {
         let length = u8::try_from(self.0.len()).map_err(|_| "inline length exceeds byte range")?;
@@ -137,9 +134,9 @@ impl TryFrom<InlineBytesWire> for InlineBytes {
 /// One token in a `7C0B` value payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum ValueField {
-    /// `0x32` followed by a source-schema ordinal or terminal absent sentinel.
+    /// `0x32` followed by a one-based source-schema ordinal.
     SchemaSelector {
-        /// Source-schema entry ordinal or its terminal absent-schema sentinel.
+        /// Stored one-based ordinal.
         ordinal: u32,
         /// Byte offset within the value payload.
         offset: usize,
@@ -206,6 +203,74 @@ pub(crate) enum ValueField {
         /// Byte offset within the value payload.
         offset: usize,
     },
+}
+
+/// One property of an entity's group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Property<'b> {
+    /// Zero-based ordinal of the catalog entry that names the property.
+    pub(crate) key: usize,
+    /// The bytes of the value with its token.
+    pub(crate) value: &'b [u8],
+    /// The bytes of an inline value.
+    pub(crate) inline: Option<&'b [u8]>,
+}
+
+/// The property groups of a `7C0B` payload in entity order: one group
+/// `<count> (<key field> <value>){count}` for each entity. `None` where a byte
+/// belongs to no group.
+pub(crate) fn groups(payload: &[u8]) -> Option<Vec<Vec<Property<'_>>>> {
+    let mut groups = Vec::new();
+    let mut at = 0;
+    while at < payload.len() {
+        let (count, mut next) = entity_identity(payload, at)?;
+        let mut group = Vec::new();
+        for _ in 0..count {
+            let (key, start) = catalog_entry(payload, next)?;
+            let inline;
+            (inline, next) = property_value(payload, start, 0)?;
+            let value = payload.get(start..next)?;
+            group.push(Property { key, value, inline });
+        }
+        groups.push(group);
+        at = next;
+    }
+    Some(groups)
+}
+
+/// Maximum nesting of counted values in one property value.
+// resource-cap: MAX_VALUE_DEPTH = 2
+const MAX_VALUE_DEPTH: usize = 16;
+
+/// The inline bytes and the end offset of the property value at `at`.
+fn property_value(payload: &[u8], at: usize, depth: usize) -> Option<(Option<&[u8]>, usize)> {
+    let framed = |length_at: usize| {
+        let length = usize::try_from(View::u32_le_at(payload, length_at)?).ok()?;
+        length_at.checked_add(4)?.checked_add(length)
+    };
+    let end = match (*payload.get(at)?, payload.get(at + 1).copied()) {
+        (0x81, _) => at + 1,
+        (0x83..=0x86, _) => entity_identity(payload, at + 1)?.1,
+        (0x87, Some(0xe6)) => at + 10,
+        (0x87, Some(0xe7..=0xe9)) => at + 2,
+        (0x8c | 0x8f, _) => catalog_entry(payload, at + 1)?.1,
+        (0x8d, _) if depth < MAX_VALUE_DEPTH => {
+            let (count, mut next) = entity_identity(payload, at + 1)?;
+            for _ in 0..count {
+                (_, next) = property_value(payload, next, depth + 1)?;
+            }
+            next
+        }
+        (0x8e, Some(code @ 0xe8..=0xef)) => {
+            let start = at + 3;
+            let end = start + usize::from(code - 0xe7);
+            return Some((Some(payload.get(start..end)?), end));
+        }
+        (0x8e, Some(0xe5)) => framed(at + 2)?,
+        (0xe5, _) => framed(at + 1)?,
+        _ => return None,
+    };
+    (end <= payload.len()).then_some((None, end))
 }
 
 /// Parse every exact `7C0B` value block immediately followed by `7C02`.

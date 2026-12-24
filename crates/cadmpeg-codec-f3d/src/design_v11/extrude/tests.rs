@@ -1834,3 +1834,4 @@ mod opaque_walls;
 mod plane_targets;
 mod side_controls;
 mod symmetric_measure;
+mod target_words;

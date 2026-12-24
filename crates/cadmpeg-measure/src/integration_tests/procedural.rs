@@ -319,7 +319,7 @@ fn only_canal<'ir>(
 }
 
 #[test]
-fn a_reused_foot_grid_charges_and_refuses_as_evaluating_it_again() {
+fn a_reused_foot_grid_gives_the_same_start_and_charges_nothing() {
     use crate::budget::PassAllowance;
     use crate::context::Eval;
     use crate::owners::Owners;
@@ -335,56 +335,27 @@ fn a_reused_foot_grid_charges_and_refuses_as_evaluating_it_again() {
         [2.0, 19.0, 1.0],
     ];
     let points = centres.map(|[x, y, z]| Point3::new(x, y, z));
-    let recorder = PassAllowance::new(1 << 30);
-    let slice = recorder.face_slice();
-    let eval = Eval {
-        ctx: &ctx,
-        index: &owners.index,
-        work: &slice,
-    };
-    let mut boundaries = vec![0];
-    for point in points {
-        canal.evaluated_grid_start(&eval, 0, point).unwrap();
-        boundaries.push(recorder.used());
-    }
-    let total = recorder.used();
-    let stride = (total / 256).max(1);
-    let mut allowances: Vec<usize> = (0..=total + 1).step_by(stride).collect();
-    for boundary in boundaries {
-        allowances.extend(boundary.saturating_sub(1)..=boundary + 1);
-    }
-    for allowance in allowances {
-        let (fresh, reused) = (PassAllowance::new(allowance), PassAllowance::new(allowance));
-        let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
-        let at = |work| Eval {
-            ctx: &ctx,
-            index: &owners.index,
-            work,
-        };
-        for point in points {
-            let expected = canal.evaluated_grid_start(&at(&fresh_slice), 0, point);
-            let got = canal.kept_grid_start(&at(&reused_slice), 0, point);
-            assert_eq!(format!("{expected:?}"), format!("{got:?}"), "{allowance}");
-            assert_eq!(
-                (fresh.used(), fresh_slice.exhausted(), fresh.exhausted()),
-                (reused.used(), reused_slice.exhausted(), reused.exhausted()),
-                "{allowance}"
-            );
-        }
-    }
-    let key = (canal.blend, canal.placement);
-    let (fresh, kept) = (recorder.face_slice(), recorder.face_slice());
+    let (fresh, reused) = (PassAllowance::new(1 << 30), PassAllowance::new(1 << 30));
+    let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
     let at = |work| Eval {
         ctx: &ctx,
         index: &owners.index,
         work,
     };
-    canal
-        .evaluated_grid_start(&at(&fresh), 0, points[0])
-        .unwrap();
-    canal.kept_grid_start(&at(&kept), 0, points[0]).unwrap();
-    assert!(fresh.known_foot_grid(&ctx, key, 0).is_none());
-    assert!(kept.known_foot_grid(&ctx, key, 0).is_some());
+    for (index, point) in points.into_iter().enumerate() {
+        let before = (fresh.used(), reused.used());
+        let expected = canal
+            .evaluated_grid_start(&at(&fresh_slice), 0, point)
+            .unwrap();
+        let got = canal.kept_grid_start(&at(&reused_slice), 0, point).unwrap();
+        assert_eq!(expected.map(f64::to_bits), got.map(f64::to_bits));
+        let ran = fresh.used() - before.0;
+        assert!(ran > 0);
+        assert_eq!(reused.used() - before.1, if index == 0 { ran } else { 0 });
+    }
+    let key = (canal.blend, canal.placement);
+    assert!(fresh_slice.known_foot_grid(key, 0).is_none());
+    assert!(reused_slice.known_foot_grid(key, 0).is_some());
     ctx.finish_session().expect("session stays unrefused");
 }
 
@@ -781,70 +752,33 @@ fn a_rolling_ball_blend_along_a_circular_spine_measures_a_torus_quarter_tube() {
 }
 
 #[test]
-fn a_reused_canal_column_charges_and_refuses_as_computing_it_again() {
+fn a_reused_canal_column_is_the_same_and_charges_nothing() {
     use crate::budget::PassAllowance;
-    use crate::canonical::placement::Placement;
-    use crate::canonical::surface::Chart;
-    use crate::canonical::Carrier;
     use crate::context::Eval;
     use crate::owners::Owners;
 
-    let ir = floor_wall_fillet();
+    let ir = nurbs_floor_fillet();
     let owners = Owners::new(&ir);
-    let face = &ir.geometry.faces[0];
-    let surface = owners.surface(face.surface.as_str()).unwrap();
-    let carrier = Carrier::resolve_in(&owners, surface, Placement::identity()).unwrap();
-    let Chart::Canal(canal) = carrier.chart().unwrap() else {
-        panic!("a canal chart");
-    };
+    let canal = only_canal(&owners);
     let ctx = crate::test_support::builders::service_context();
-    let spine = [0.3, 0.3, 0.9, 0.3, 0.9, 1.2];
-    let recorder = PassAllowance::new(1 << 30);
-    let slice = recorder.face_slice();
-    let eval = Eval {
+    let spine = [0.3, 0.3, 0.9, 0.3, 0.9, 0.6];
+    let (fresh, reused) = (PassAllowance::new(1 << 30), PassAllowance::new(1 << 30));
+    let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
+    let at = |work| Eval {
         ctx: &ctx,
         index: &owners.index,
-        work: &slice,
+        work,
     };
-    let mut boundaries = vec![0];
-    for t in spine {
-        canal.computed_column(&eval, t).unwrap();
-        boundaries.push(recorder.used());
+    for (index, t) in spine.into_iter().enumerate() {
+        let before = (fresh.used(), reused.used());
+        let expected = canal.computed_column(&at(&fresh_slice), t).unwrap();
+        let got = canal.column(&at(&reused_slice), t).unwrap();
+        assert_eq!(format!("{expected:?}"), format!("{got:?}"));
+        let ran = fresh.used() - before.0;
+        assert!(ran > 0);
+        let first = !spine[..index].contains(&t);
+        assert_eq!(reused.used() - before.1, if first { ran } else { 0 });
     }
-    let total = recorder.used();
-    let stride = (total / 512).max(1);
-    let mut allowances: Vec<usize> = (0..=total + 1).step_by(stride).collect();
-    for boundary in boundaries {
-        allowances.extend(boundary.saturating_sub(1)..=boundary + 1);
-    }
-    let mut reuses = 0;
-    for allowance in allowances {
-        let (fresh, reused) = (PassAllowance::new(allowance), PassAllowance::new(allowance));
-        let (fresh_slice, reused_slice) = (fresh.face_slice(), reused.face_slice());
-        let at = |work| Eval {
-            ctx: &ctx,
-            index: &owners.index,
-            work,
-        };
-        for t in spine {
-            let expected = canal.computed_column(&at(&fresh_slice), t);
-            let got = match reused_slice.known_canal_column(&ctx, (canal.blend, canal.placement), t)
-            {
-                Some(column) => {
-                    reuses += 1;
-                    Ok(column)
-                }
-                None => canal.column(&at(&reused_slice), t),
-            };
-            assert_eq!(format!("{expected:?}"), format!("{got:?}"), "{allowance}");
-            assert_eq!(
-                (fresh.used(), fresh_slice.exhausted(), fresh.exhausted()),
-                (reused.used(), reused_slice.exhausted(), reused.exhausted()),
-                "{allowance}"
-            );
-        }
-    }
-    assert!(reuses > 0);
     ctx.finish_session().expect("session stays unrefused");
 }
 
@@ -889,8 +823,8 @@ fn a_rejected_canal_point_computes_no_column() {
             .unwrap();
         assert!(none.is_none());
         assert_eq!(shown, Some(expected.point));
-        assert!(slices[1].known_canal_column(&ctx, key, t).is_some());
-        assert!(slices[2].known_canal_column(&ctx, key, t).is_none());
+        assert!(slices[1].known_canal_column(key, t).is_some());
+        assert!(slices[2].known_canal_column(key, t).is_none());
     }
     ctx.finish_session().expect("session stays unrefused");
 }
