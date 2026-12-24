@@ -424,6 +424,48 @@ fn faces_that_share_an_arc_are_sewn_at_its_farthest_point() {
     assert_eq!(shared, 4, "each half of the arc has two uses");
 }
 
+/// Three faces lie along one edge of a fourth. The parameter curve of that edge
+/// leaves the edge at the second vertex between them, so the edge can only be
+/// split at the first one.
+#[test]
+fn a_vertex_off_the_parameter_curve_leaves_the_other_splits_in_place() {
+    let config = BoxFaceConfig {
+        child_status: "00010000",
+        pcurve_status: "00010500",
+        use_126_curves: false,
+        pcurve_only: false,
+    };
+    let rectangle = |x: [f64; 2], y: [f64; 2]| {
+        [[x[0], y[0]], [x[1], y[0]], [x[1], y[1]], [x[0], y[1]]].map(|[x, y]| [x, y, 0.0])
+    };
+    let mut entities = Vec::new();
+    push_planar_128_trimmed_face(&mut entities, rectangle([0.0, 4.0], [0.0, 1.0]), config);
+    // The first child after the surface is the parameter curve of the edge at y = 0.
+    entities[1] = entity(
+        126,
+        0,
+        "BENT",
+        config.pcurve_status,
+        "126,4,1,1,0,1,0,0.0,0.0,0.45,0.5,0.55,1.0,1.0,1.0,1.0,1.0,1.0,1.0,\
+         0.0,0.0,0.0,0.45,0.0,0.0,0.5,0.02,0.0,0.55,0.0,0.0,1.0,0.0,0.0,\
+         0.0,1.0,0.0,0.0,1.0;"
+            .into(),
+    );
+    for x in [[0.0, 1.0], [1.0, 2.0], [2.0, 4.0]] {
+        push_planar_128_trimmed_face(&mut entities, rectangle(x, [-1.0, 0.0]), config);
+    }
+
+    let result = decode(owned_test_file(&entities));
+
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.faces.len(), 4, "{:#?}", result.report().losses);
+    assert_eq!(
+        geometry.bodies.len(),
+        1,
+        "the first face joins the long edge"
+    );
+}
+
 #[test]
 fn open_trimmed_surfaces_remain_sheet_bodies() {
     // Case A: single trimmed face remains 1 open sheet body.
