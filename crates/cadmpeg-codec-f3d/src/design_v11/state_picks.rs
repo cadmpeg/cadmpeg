@@ -2281,7 +2281,7 @@ impl<'a> OperandSlots<'a> {
                     ))
                 })
                 .collect(),
-            sketch_derivation_assumed: unique_values(records.sketch_derivations.iter().filter_map(
+            sketch_derivation_assumed: unique_index(records.sketch_derivations.iter().filter_map(
                 |derivation| {
                     let assumed = derivation.assumed_source.as_ref()?;
                     Some((

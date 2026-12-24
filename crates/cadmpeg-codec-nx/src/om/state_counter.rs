@@ -138,7 +138,7 @@ impl StateCounterMap {
         // row can end there.
         let mut runs = [None::<Run>; WIDEST_ROW + 1];
         let mut best: Option<(usize, Run)> = None;
-        for at in (0..bytes.len().saturating_sub(2)).rev() {
+        for at in (0..bytes.len()).rev() {
             let run = StateCounter::read(bytes, at, base_offset).map(|row| {
                 let end = at + row.byte_len();
                 runs[end % runs.len()].map_or(Run { rows: 1, end }, |next| Run {
