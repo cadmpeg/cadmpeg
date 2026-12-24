@@ -5219,10 +5219,11 @@ Decoded curve members constrain the chosen outline. Admit a region set only when
 
 The fallback records `feature.profile-arrangement-region-assumed` and `feature.profile-after-state-cap-assumed`. Sampled cap carriers also record `feature.profile-cap-carrier-assumed` and `feature.profile-cap-outline-assumed`. Stored selection resolution runs first. A pick whose stored rings close with their stored pieces keeps their area, also when a cap has another one. The cap checks apply to native picks with a known Sketch owner. When the transition or the selection group of an `Extrude` shows regions that are no reading of the selection by "The transition of an `Extrude` shows the parts of the profile", the pick stays native without a cap check: the faces around the picked area can have the same boundary curves as the picked area. Transition regions that no neutral region can state take the cap check too. The regions of a cap that replaces them carry the losses of the fallback in place of `feature.profile-transition-region-assumed`. A resolved selection keeps its regions. Native records remain available.
 
-A profile selection of an `Extrude`, a `Loft` profile section, or a `Face` source pair that selects no region of its `Sketch` stays a native pick within that `Sketch`. The decoder records `feature.profile-region-unresolved` with one of these causes:
+A profile selection of an `Extrude`, a `Revolve`, a `Loft` profile section, or a `Face` source pair that selects no region of its `Sketch` stays a native pick within that `Sketch`. The decoder records `feature.profile-region-unresolved` with one of these causes:
 
 - The members reference curve identities absent from the `Sketch`.
 - The member rings match no unique region of the `Sketch` curve arrangement.
+- The curve selections of a profile group bound no unique region of the `Sketch` curve arrangement.
 - The curve selections of a profile group name construction curves of the `Sketch`.
 - The curve selections of a profile group do not each join a curve of one planar `Sketch`: they name different Sketches or a `Sketch` that is not planar, or a member of the group selects no Sketch curves. Each curve selection is then a native pick within the planar or spatial `Sketch` that its owner reference names, when the design holds that `Sketch`.
 - The curve selections are the profile of a surface `Extrude`, and no region and no open chain is read from them.
