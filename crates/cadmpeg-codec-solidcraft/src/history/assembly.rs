@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::construction::{FrameAxis, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -143,7 +144,7 @@ struct Relation {
     kind: JointKind,
     /// The current coordinates of the joint.
     coordinates: NativeOptions,
-    /// Whether a limit of the record is no range from a minimum to a maximum.
+    /// Whether a limit of the record is no range of two numbers.
     limits_unread: bool,
 }
 
@@ -157,6 +158,7 @@ fn relation(record: &Value) -> Option<Relation> {
             .and_then(|values| values.get(index))
             .and_then(Value::as_f64)
     };
+    let number = |key: &str| record.get(key).and_then(Value::as_f64).unwrap_or(0.0);
     let limits_unread = Cell::new(false);
     let limit = |index: usize| {
         record
@@ -165,7 +167,7 @@ fn relation(record: &Value) -> Option<Relation> {
             .filter(|range| !range.is_null())
     };
     let rotation = |index: usize| {
-        let limits = bounds(limit(index)?, Angle::new);
+        let limits = bounds(limit(index)?, number("angle"), Angle::new);
         limits_unread.set(limits_unread.get() || limits.is_none());
         Some(AxisLimits::Rotation {
             axis: FrameAxis::Z,
@@ -174,7 +176,7 @@ fn relation(record: &Value) -> Option<Relation> {
         })
     };
     let translation = |index: usize| {
-        let limits = bounds(limit(index)?, Length::new);
+        let limits = bounds(limit(index)?, number("offset"), Length::new);
         limits_unread.set(limits_unread.get() || limits.is_none());
         Some(AxisLimits::Translation {
             axis: FrameAxis::Z,
@@ -195,7 +197,6 @@ fn relation(record: &Value) -> Option<Relation> {
             .map(NativeOption::Length)
     };
     let motion = |motion: JointMotion, limits: Vec<AxisLimits>| {
-        let number = |key: &str| record.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         let lateral = record
             .get("offset_xy")
             .and_then(Value::as_array)
@@ -259,13 +260,19 @@ fn relation(record: &Value) -> Option<Relation> {
     })
 }
 
-/// The bounds that `range` states, a list of a minimum and a maximum.
-fn bounds<Q: PartialOrd>(range: &Value, value: impl Fn(f64) -> Option<Q>) -> Option<Bounds<Q>> {
-    let [minimum, maximum] = range.as_array()?.as_slice() else {
+/// The bounds that `range` states, a list of two ends in either order. A record
+/// measures them from `zero`, the coordinate at which its values start.
+fn bounds<Q: PartialOrd>(
+    range: &Value,
+    zero: f64,
+    value: impl Fn(f64) -> Option<Q>,
+) -> Option<Bounds<Q>> {
+    let [first, second] = range.as_array()?.as_slice() else {
         return None;
     };
-    let minimum = value(minimum.as_f64()?)?;
-    let maximum = value(maximum.as_f64()?)?;
+    let (first, second) = (first.as_f64()?, second.as_f64()?);
+    let minimum = value(zero + first.min(second))?;
+    let maximum = value(zero + first.max(second))?;
     Bounds::literal(Some(minimum), Some(maximum)).ok()?
 }
 
@@ -317,7 +324,7 @@ impl super::Walk<'_, '_> {
                 component.get("name").and_then(Value::as_str),
                 component
                     .get("identification_color_index")
-                    .and_then(Value::as_u64),
+                    .and_then(Value::as_i64),
             ));
         }
         let mut seen = BTreeSet::new();
@@ -341,22 +348,25 @@ impl super::Walk<'_, '_> {
             } else {
                 Storage::Embedded
             };
-            let mut bom_properties = BTreeMap::new();
+            let key = component_id.to_string();
+            let id = make::product_id(&key);
             if let Some(color) = color {
-                bom_properties.insert(
-                    cadmpeg_core::nonblank_const!("identification_color_index"),
-                    color.to_string(),
-                );
+                self.ir.model.attributes.push(SourceAttribute {
+                    id: make::attribute_id(&key),
+                    target: AttributeTarget::ProductDefinition(id.clone()).into(),
+                    name: "identification_color_index".to_owned(),
+                    values: vec![Some(AttributeValue::Integer(color))],
+                });
             }
             self.ir.model.product_definitions.push(ProductDefinition {
-                id: make::product_id(&component_id.to_string()),
+                id,
                 kind: Some(ProductDefinitionKind::Part),
                 source_name: label.map(str::to_owned),
                 label: label.map(str::to_owned),
                 description: None,
                 part_number: None,
                 title: None,
-                bom_properties,
+                bom_properties: BTreeMap::new(),
                 generated_from: None,
                 storage,
                 bodies: bodies.get(&component_id).cloned().unwrap_or_default(),
@@ -633,8 +643,8 @@ impl super::Walk<'_, '_> {
             outcome
                 .losses
                 .push(SolidcraftLossCode::AssemblyJointLimitsUnread.note(format!(
-                    "{limits_unread} joints have a limit that is no range from a minimum to a \
-                     maximum, so they are stated without it"
+                    "{limits_unread} joints have a limit that is no range of two numbers, so \
+                     they are stated without it"
                 )));
         }
         if unresolved > 0 {

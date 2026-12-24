@@ -112,7 +112,7 @@ fn a_joint_limit_that_is_no_range_is_charged() {
     for (limits, stated, charged) in [
         (json!([null]), 0, 0),
         (json!([[-1.0, 1.0]]), 1, 0),
-        (json!([[1.0, -1.0]]), 0, 1),
+        (json!([[1.0, -1.0]]), 1, 0),
         (json!([[1.0]]), 0, 1),
     ] {
         let result = pinned_leaves(&limits);

@@ -3252,8 +3252,17 @@ four inherited `GEOMETRIC_TOLERANCE` attributes and then `datum_system` as its
 fifth attribute. Another tolerance kind references a datum system only through
 a `GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE` partial in a complex instance. CADIR
 decision: a `DATUM_SYSTEM` with a compartment whose datum does not transfer is
-given up. A tolerance that names datums and no datum system of the document
-transfers without a datum system, states `unstated: members`, and reports
+given up. The attribute `datum_system` also takes a set of `DATUM_REFERENCE`
+instances (ISO 10303-47 §4.4.12). Each states the precedence of one datum, and
+its subtype `REFERENCED_MODIFIED_DATUM` adds a `limit_condition`: maximum
+material, least material, or regardless of feature size, which is no modifier. A
+reference to a `COMMON_DATUM` references the datums that the common datum relates
+to. CADIR decision: such a set is the datum system of its tolerance, with the
+stated precedences. The set does not read when one of its references or datums
+does not, or when two references have one precedence, which ISO 10303-47 gives no
+meaning. A `MODIFIED_GEOMETRIC_TOLERANCE` partial states a `limit_condition` of
+the tolerance itself. A tolerance that names datums and has no datum system that reads
+transfers without one, states `unstated: members`, and reports
 `pmi.datum-system-unresolved`. The defined-unit and defined-area-unit
 partials state their unit sizes and area shape, and a modifier aggregate its
 enumerators. CADIR decision: an enumerator of AP242 is the arm of its name, in

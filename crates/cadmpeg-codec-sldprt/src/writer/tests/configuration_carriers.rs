@@ -153,7 +153,23 @@ fn retained_utf16_document_envelope_uses_the_shared_recognizer_and_patcher() {
 
 #[test]
 fn semantic_writer_round_trips_active_configuration() {
-    let mut source = sldprt_with_keywords(br#"<Keywords><Configuration Name="Default"/><Configuration Name="Manufacturing &amp; QA"/></Keywords>"#);
+    for (stored, name) in [
+        ("Manufacturing &amp; QA", "Manufacturing & QA"),
+        ("Long&#9;part&#10;of two", "Long\tpart\nof two"),
+    ] {
+        round_trip_active_configuration(stored, name);
+    }
+}
+
+/// Makes the configuration `name`, `stored` in the Keywords text, active, and
+/// reads it back from the written part.
+fn round_trip_active_configuration(stored: &str, name: &str) {
+    let mut source = sldprt_with_keywords(
+        format!(
+            r#"<Keywords><Configuration Name="Default"/><Configuration Name="{stored}"/></Keywords>"#
+        )
+        .as_bytes(),
+    );
     source.extend(make_block(
         0x43,
         "Contents/SolidWorks",
@@ -185,7 +201,7 @@ fn semantic_writer_round_trips_active_configuration() {
     );
     assert_eq!(
         regenerated.ir().source.as_ref().unwrap().attributes["sw_configuration_name"],
-        "Manufacturing & QA"
+        name
     );
 }
 

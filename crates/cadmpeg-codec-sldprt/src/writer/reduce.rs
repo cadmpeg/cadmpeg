@@ -12,6 +12,7 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -427,8 +428,12 @@ fn note(code: SldprtLossCode, reason: &str, ids: &[String]) -> Option<LossNote> 
 /// A generated partition writes each carrier as an exact curve or surface
 /// record, which states no fit tolerance. A procedural cache or NURBS carrier of
 /// a written face or edge that states one approximates its construction within
-/// it; the tolerance is not written.
-pub(super) fn cache_tolerances_omitted(ir: &CadIr) -> Option<LossNote> {
+/// it; the tolerance is not written. `placed` holds the tolerances of the
+/// carriers whose constructions a body placement left out.
+pub(super) fn cache_tolerances_omitted(
+    ir: &CadIr,
+    placed: &HashMap<String, FitTolerance>,
+) -> Option<LossNote> {
     let procedural_surfaces = ir
         .geometry
         .procedural_surfaces
@@ -467,6 +472,7 @@ pub(super) fn cache_tolerances_omitted(ir: &CadIr) -> Option<LossNote> {
             }
             SurfaceGeometry::Solved(_) => None,
         };
+        let tolerance = tolerance.or_else(|| placed.get(surface.id.as_str()).copied());
         if let Some(tolerance) = tolerance {
             stated.push((surface.id.as_str(), tolerance.get()));
         }
@@ -475,10 +481,14 @@ pub(super) fn cache_tolerances_omitted(ir: &CadIr) -> Option<LossNote> {
         if !used_curves.contains(&curve.id) {
             continue;
         }
-        if let CurveGeometry::Procedural { construction, .. } = &curve.geometry {
-            if let Some(tolerance) = procedural_curves.get(construction).copied().flatten() {
-                stated.push((curve.id.as_str(), tolerance.get()));
+        let tolerance = match &curve.geometry {
+            CurveGeometry::Procedural { construction, .. } => {
+                procedural_curves.get(construction).copied().flatten()
             }
+            CurveGeometry::Solved(_) => placed.get(curve.id.as_str()).copied(),
+        };
+        if let Some(tolerance) = tolerance {
+            stated.push((curve.id.as_str(), tolerance.get()));
         }
     }
     let largest = stated

@@ -1,12 +1,57 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The vertex positions on the boundary of a face in a historical state.
+//! The edges and the vertex positions on the boundary of a face in a
+//! historical state.
 
-use super::topology_cache::FaceBoundaries;
-use super::topology_rows::KeyedRows;
-use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalPoint, AsmHistoricalTopology,
+use super::keyed_rows::KeyedRows;
+use super::{
+    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPoint,
+    AsmHistoricalRelation, AsmHistoricalTopology,
 };
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
+use std::collections::HashSet;
+
+/// The rows of one state that lead from a face over its loops and coedges to
+/// its boundary edges.
+pub(crate) struct FaceBoundaries<'a> {
+    pub(crate) face_loops: KeyedRows<'a, AsmHistoricalRelation>,
+    pub(crate) loop_coedges: KeyedRows<'a, AsmHistoricalRelation>,
+    pub(crate) coedges: KeyedRows<'a, AsmHistoricalCoedge>,
+}
+
+impl<'a> FaceBoundaries<'a> {
+    pub(crate) fn new(topology: &'a AsmHistoricalTopology) -> Self {
+        Self {
+            face_loops: KeyedRows::new(&topology.face_loops),
+            loop_coedges: KeyedRows::new(&topology.loop_coedges),
+            coedges: KeyedRows::new(&topology.coedge_topology),
+        }
+    }
+
+    /// The edge of each coedge in the loops of `face`, once per coedge. A row
+    /// that the state lacks gives no edge.
+    pub(crate) fn stated_edges(&self, face: i64) -> impl Iterator<Item = i64> + '_ {
+        self.face_loops
+            .members(face)
+            .unwrap_or_default()
+            .iter()
+            .flat_map(move |&loop_| self.loop_coedges.members(loop_).unwrap_or_default())
+            .filter_map(move |&coedge| self.coedges.get(coedge))
+            .map(|coedge| coedge.edge)
+    }
+
+    /// The boundary edges of `face`, or `None` where the state lacks or
+    /// repeats a row that leads to one of them.
+    pub(crate) fn complete_edges(&self, face: i64) -> Option<HashSet<i64, FastBuildHasher>> {
+        let mut edges = HashSet::default();
+        for &loop_ in &self.face_loops.sole(face)?.member_refs {
+            for &coedge in &self.loop_coedges.sole(loop_)?.member_refs {
+                edges.insert(self.coedges.sole(coedge)?.edge);
+            }
+        }
+        Some(edges)
+    }
+}
 
 /// The rows that lead from a face to the positions of its boundary vertices.
 /// Among rows that share a key the first one counts.
@@ -63,7 +108,7 @@ impl<'a> FacePoints<'a> {
 
     /// Give `visit` the edge of each coedge in the loops of `face`, or `None`
     /// for a row that the state lacks. The walk stops when `visit` gives `None`.
-    pub(super) fn visit_edges(
+    pub(crate) fn visit_edges(
         &self,
         face: i64,
         mut visit: impl FnMut(Option<i64>) -> Option<()>,

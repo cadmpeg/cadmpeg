@@ -818,16 +818,26 @@ pub(super) fn valid_component_pattern_occurrences(
 
 /// A joint motion's activation bytes sit where its layout places them: the
 /// lock byte before the first freedom code, and the suppression and light-bulb
-/// bytes after the last entry. A motion without freedoms stores no lock.
+/// bytes after the last entry, or before the first one in a version-2 record.
+/// A motion without freedoms stores no lock.
 pub(super) fn joint_activation_offsets_hold(
     motion: &records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
-    use crate::layout::{assembly_freedom_entry as entry, assembly_motion_suffix as suffix};
+    use crate::layout::{
+        assembly_freedom_entry as entry, assembly_motion_suffix as suffix,
+        assembly_motion_v2_state as v2_state,
+    };
     let Some(activation) = motion.activation else {
         return true;
     };
     let lock_to_code = u64_from_index(entry::CODE - entry::LOCKED);
-    let suppressed_to_light_bulb = u64_from_index(suffix::LIGHT_BULB - suffix::SUPPRESSED);
+    let [suppressed, light_bulb] = [activation.suppressed.offset, activation.light_bulb.offset];
+    let after_slots = suppressed
+        .checked_add(u64_from_index(suffix::LIGHT_BULB - suffix::SUPPRESSED))
+        == Some(light_bulb);
+    let before_slots = light_bulb
+        .checked_add(u64_from_index(v2_state::SUPPRESSED - v2_state::LIGHT_BULB))
+        == Some(suppressed);
     let code_to_entry_end = u64_from_index(entry::LEN - entry::CODE);
     let entries_hold = match (
         activation.locked,
@@ -842,20 +852,19 @@ pub(super) fn joint_activation_offsets_hold(
                 .offset
                 .checked_add(lock_to_code)
                 .is_some_and(|code| code <= first.offset)
-                && last
-                    .offset
-                    .checked_add(code_to_entry_end)
-                    .is_some_and(|entries_end| entries_end <= activation.suppressed.offset)
+                && if after_slots {
+                    last.offset
+                        .checked_add(code_to_entry_end)
+                        .is_some_and(|entries_end| entries_end <= suppressed)
+                } else {
+                    light_bulb
+                        .checked_add(u64_from_index(v2_state::LEN))
+                        .is_some_and(|slots| slots < locked.offset)
+                }
         }
         _ => false,
     };
-    entries_hold
-        && motion.freedoms.len() <= 3
-        && activation
-            .suppressed
-            .offset
-            .checked_add(suppressed_to_light_bulb)
-            == Some(activation.light_bulb.offset)
+    entries_hold && motion.freedoms.len() <= 3 && (after_slots || before_slots)
 }
 
 /// A joint motion holds one entry word, and one lane, for each freedom, or

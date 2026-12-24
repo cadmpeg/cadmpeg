@@ -14,7 +14,7 @@ use cadmpeg_ir::codec::write::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs, HelixNurbsError};
-use cadmpeg_ir::geometry::analytic::TorusSurface;
+use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, TorusSurface};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -28,6 +28,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
+use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 #[cfg(test)]
@@ -614,7 +615,7 @@ enum WrittenAnalyticSurface<'a> {
 #[derive(Clone, Copy)]
 struct WrittenSurface {
     reference: Ref,
-    chart: Option<geometry::WrittenChart>,
+    chart: Option<UnsignedChart>,
     /// The written record's natural normal is opposite the carrier's
     /// oriented normal.
     reversed_normal: bool,
@@ -877,7 +878,10 @@ pub(crate) struct Builder<'a> {
     angle_unit: Option<Ref>,
     ratio_unit: Option<Ref>,
     geometry_emission_depth: usize,
-    construction_supports: FastSet<&'a str>,
+    /// The carriers that no topology uses and that support no other carrier.
+    /// They depend on the document, not on what is written: a failed face must
+    /// never expose its full support as a root.
+    loose: LooseCarriers<'a>,
     construction_only: ownership::ConstructionOnly<'a>,
     approximations: approximation::Approximator<'a>,
 }
@@ -1473,18 +1477,20 @@ impl<'a> Builder<'a> {
                 .or_else(|| curves.key_of(id))
                 .or_else(|| points.key_of(id))
         };
-        let mut construction_supports = None;
+        let loose_carriers = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
+            let used = UsedCarriers::of(geom, WireCarriers::OfTheBody);
+            LooseCarriers::of(ctx, geom, &used)
+        };
+        let mut loose = None;
         let mut construction_only = None;
         if use_parallel_tables && context.resource_refusal().is_none() {
             enum OwnershipPart<'a> {
-                Supports(FastSet<&'a str>),
+                Loose(LooseCarriers<'a>),
                 Only(ownership::ConstructionOnly<'a>),
             }
             let forks = context.fork_each(2, &[0_u8, 1_u8], |fork_ctx, &task| {
                 if task == 0 {
-                    ownership::construction_supports(ir, fork_ctx, resolve_carrier)
-                        .ok()
-                        .map(OwnershipPart::Supports)
+                    loose_carriers(fork_ctx).ok().map(OwnershipPart::Loose)
                 } else {
                     ownership::ConstructionOnly::new(
                         ir,
@@ -1502,14 +1508,14 @@ impl<'a> Builder<'a> {
                     break;
                 }
                 match forked.value {
-                    OwnershipPart::Supports(s) => construction_supports = Some(s),
+                    OwnershipPart::Loose(carriers) => loose = Some(carriers),
                     OwnershipPart::Only(o) => construction_only = Some(o),
                 }
             }
         }
-        let construction_supports = match construction_supports {
-            Some(s) => s,
-            None => ownership::construction_supports(ir, context, resolve_carrier)?,
+        let loose = match loose {
+            Some(carriers) => carriers,
+            None => loose_carriers(context)?,
         };
         let construction_only = match construction_only {
             Some(o) => o,
@@ -1684,7 +1690,7 @@ impl<'a> Builder<'a> {
             angle_unit: None,
             ratio_unit: None,
             geometry_emission_depth: 0,
-            construction_supports,
+            loose,
             construction_only,
         };
         Ok(builder)
@@ -4238,53 +4244,9 @@ impl<'a> Builder<'a> {
     }
 
     fn emit_standalone_geometry(&mut self) -> Vec<Ref> {
-        // Ownership is a property of the source/model graph, not of successful
-        // emission. A failed face must never expose its full support as a root.
-        let owned_surfaces: FastSet<_> = self
-            .ir
-            .geometry
-            .faces
-            .iter()
-            .map(|face| face.surface.as_str())
-            .collect();
-        let owned_curves: FastSet<_> = self
-            .ir
-            .geometry
-            .edges
-            .iter()
-            .map(|edge| {
-                self.tables
-                    .edges
-                    .get(edge.id.as_str())
-                    .copied()
-                    .unwrap_or(edge)
-            })
-            .filter_map(|edge| edge.carrier.curve())
-            .map(cadmpeg_ir::ids::CurveId::as_str)
-            .chain(
-                self.ir
-                    .geometry
-                    .coedges
-                    .iter()
-                    .filter_map(|coedge| coedge.use_curve.as_ref())
-                    .map(|use_| use_.curve.as_str()),
-            )
-            .collect();
-        let owned_points: FastSet<_> = self
-            .ir
-            .geometry
-            .vertices
-            .iter()
-            .map(|vertex| vertex.point.as_str())
-            .collect();
         for surface in &self.ir.geometry.surfaces {
             if !self.surface_refs.contains_key(surface.id.as_str())
-                && (owned_surfaces.contains(surface.id.as_str())
-                    || ownership::is_support(
-                        surface.id.as_str(),
-                        surface.source_object.as_ref(),
-                        &self.construction_supports,
-                    ))
+                && !self.loose.contains(CarrierRef::Surface(&surface.id))
             {
                 self.unwritten_geometry_carriers
                     .insert(surface.id.as_str().to_owned());
@@ -4298,12 +4260,7 @@ impl<'a> Builder<'a> {
         ) {
             if !self.curve_refs.contains_key(curve.id.as_str())
                 && !self.point_loop_curves.contains(curve.id.as_str())
-                && (owned_curves.contains(curve.id.as_str())
-                    || ownership::is_support(
-                        curve.id.as_str(),
-                        curve.source_object.as_ref(),
-                        &self.construction_supports,
-                    ))
+                && !self.loose.contains(CarrierRef::Curve(&curve.id))
             {
                 self.unwritten_geometry_carriers
                     .insert(curve.id.as_str().to_owned());
@@ -4313,12 +4270,7 @@ impl<'a> Builder<'a> {
             if !self.point_refs.contains_key(point.id.as_str())
                 && !self.point_loop_points.contains(point.id.as_str())
                 && !self.boundary_points.contains(point.id.as_str())
-                && (owned_points.contains(point.id.as_str())
-                    || ownership::is_support(
-                        point.id.as_str(),
-                        point.source_object.as_ref(),
-                        &self.construction_supports,
-                    ))
+                && !self.loose.contains(CarrierRef::Point(&point.id))
             {
                 self.unwritten_geometry_carriers
                     .insert(point.id.as_str().to_owned());
@@ -4331,12 +4283,7 @@ impl<'a> Builder<'a> {
             .iter()
             .filter(|surface| {
                 !self.surface_refs.contains_key(surface.id.as_str())
-                    && !owned_surfaces.contains(surface.id.as_str())
-                    && !ownership::is_support(
-                        surface.id.as_str(),
-                        surface.source_object.as_ref(),
-                        &self.construction_supports,
-                    )
+                    && self.loose.contains(CarrierRef::Surface(&surface.id))
             })
             .map(|surface| surface.id.as_str().to_owned())
             .collect::<Vec<_>>();
@@ -4377,20 +4324,9 @@ impl<'a> Builder<'a> {
             .geometry
             .curves
             .iter()
-            .chain(
-                self.tables
-                    .extra_model_index
-                    .iter()
-                    .flat_map(|idx| idx.ir().geometry.curves.iter()),
-            )
             .filter(|curve| {
                 !self.curve_refs.contains_key(curve.id.as_str())
-                    && !owned_curves.contains(curve.id.as_str())
-                    && !ownership::is_support(
-                        curve.id.as_str(),
-                        curve.source_object.as_ref(),
-                        &self.construction_supports,
-                    )
+                    && self.loose.contains(CarrierRef::Curve(&curve.id))
             })
             .map(|curve| curve.id.as_str().to_owned())
             .collect::<Vec<_>>();
@@ -4423,12 +4359,7 @@ impl<'a> Builder<'a> {
             .iter()
             .filter(|point| {
                 !self.point_refs.contains_key(point.id.as_str())
-                    && !owned_points.contains(point.id.as_str())
-                    && !ownership::is_support(
-                        point.id.as_str(),
-                        point.source_object.as_ref(),
-                        &self.construction_supports,
-                    )
+                    && self.loose.contains(CarrierRef::Point(&point.id))
             })
             .map(|point| point.id.as_str())
             .collect::<Vec<_>>();
@@ -4735,7 +4666,7 @@ impl<'a> Builder<'a> {
         face_emit::emit_surface_with(self, key)
     }
 
-    fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {
+    fn surface_chart(&self, surface_id: &str) -> Option<UnsignedChart> {
         face_emit::EmitStore::surface_chart(self, surface_id)
     }
 
@@ -4744,7 +4675,7 @@ impl<'a> Builder<'a> {
         surface: Ref,
         ranges: [[f64; 2]; 2],
         same_sense: [bool; 2],
-        chart: Option<geometry::WrittenChart>,
+        chart: Option<UnsignedChart>,
     ) -> Ref {
         face_emit::emit_rectangular_trim_with(self, surface, ranges, same_sense, chart)
     }
@@ -5095,7 +5026,7 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         self.surface_refs.insert(id, written);
     }
 
-    fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart> {
+    fn surface_chart(&self, surface_id: &str) -> Option<UnsignedChart> {
         self.surface_refs
             .get(surface_id)
             .and_then(|surface| surface.chart)
@@ -5592,7 +5523,7 @@ impl Builder<'_> {
                 matches!(written, WrittenAnalyticSurface::Carrier(SolvedSurfaceGeometry::Cone(cone_surface))
                 if {
                     let ratio = cone_surface.ratio().get();
-                    ratio != 1.0 && geometry::written_half_angle(cone_surface) != 0.0
+                    ratio != 1.0 && cone_surface.principal_half_angle() != 0.0
                 })
             })
             .count();

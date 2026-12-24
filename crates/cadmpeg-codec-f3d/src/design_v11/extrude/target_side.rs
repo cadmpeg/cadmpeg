@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The places of the targets of an extrusion along its profile normal.
 
+use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -246,7 +247,8 @@ fn profile_plane(
         if !side_is_stated(Some(prologue), scope.byte_offset()) {
             return None;
         }
-        read.plane_face(scope, read.group(scope, DesignOperandRole::PROFILE)?)
+        read.face_plane(scope, read.group(scope, DesignOperandRole::PROFILE)?)
+            .map(|plane| point_and_normal(&plane))
     })
 }
 
@@ -285,12 +287,16 @@ fn limit_plane(group: &Group, source: &Source<'_>) -> Option<(Point3, Vector3)> 
                 .named_work_plane(source.scope, member.value)
                 .unwrap_or(source.scope);
             read.shares_profile_component(source.scope, owner)
-                .then(|| (plane.origin.get(), Vector3::from(plane.normal)))
+                .then(|| point_and_normal(&plane))
         }
         // The input state holds the bodies of the component of the extrusion.
-        None if read.shares_profile_component(source.scope, source.scope) => {
-            read.plane_face(source.scope, group)
-        }
+        None if read.shares_profile_component(source.scope, source.scope) => read
+            .face_plane(source.scope, group)
+            .map(|plane| point_and_normal(&plane)),
         None => None,
     }
+}
+
+fn point_and_normal(plane: &PlaneValue) -> (Point3, Vector3) {
+    (plane.origin.get(), Vector3::from(plane.normal))
 }

@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::io::{Cursor, Write};
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -727,6 +728,7 @@ struct FeatureWrite<'a> {
     suppressed: BTreeSet<FeatureId>,
     independent: Option<IndependentResults<'a>>,
     failed_at: &'a std::cell::Cell<usize>,
+    ctx: &'a DecodeContext<'a>,
     encoding: Encoding,
     exporter: Option<crate::StepExporter>,
 }
@@ -930,7 +932,7 @@ fn serialize_features(
                         "SolidCraft body counter is unavailable after a pattern that allocates bodies",
                     ));
                 }
-                let imported = super::stored::import(&super::stored::StoredRequest {
+                let imported = super::stored::import(write.ctx, &super::stored::StoredRequest {
                     ir,
                     scope: if independent.is_some() { item.feature.component.as_ref() } else { lowered.scope.as_ref() },
                     configuration: lowered.configuration.as_ref(),
@@ -1266,6 +1268,16 @@ fn serialize_features(
     })
 }
 
+/// The document and cut boundary of `ir`, under the default limits.
+#[cfg(test)]
+fn built_document(
+    ir: &CadIr,
+    encoding: Encoding,
+    step_exporter: Option<crate::StepExporter>,
+) -> Result<BuiltDocument, CodecError> {
+    crate::test_support::with_context(|ctx| build_document(ctx, ir, encoding, step_exporter))
+}
+
 /// The document of `ir`.
 #[cfg(test)]
 fn document(
@@ -1273,7 +1285,7 @@ fn document(
     encoding: Encoding,
     step_exporter: Option<crate::StepExporter>,
 ) -> Result<GeneratedDocument, CodecError> {
-    let built = build_document(ir, encoding, step_exporter)?;
+    let built = built_document(ir, encoding, step_exporter)?;
     Ok((
         built.document,
         built.blob,
@@ -1424,22 +1436,25 @@ fn assembly_imports(
     lowered.lineage.sketches.clear();
     for (component, product) in groups {
         let id = cadmpeg_core::decode::u64_from_index(records.len()) + 1;
-        let mut import = super::stored::import(&super::stored::StoredRequest {
-            ir: &final_state,
-            scope: Some(&product.id),
-            configuration: None,
-            feature_id: &import_id,
-            name: &format!("Import{id}"),
-            suppressed: false,
-            id,
-            bodies: &product.bodies,
-            tessellations: &[],
-            native_options: &BTreeMap::new(),
-            has_later_features: false,
-            body_counter: cadmpeg_core::decode::u64_from_index(body_components.len()),
-            encoding: write.encoding,
-            step_exporter: write.exporter,
-        })?;
+        let mut import = super::stored::import(
+            write.ctx,
+            &super::stored::StoredRequest {
+                ir: &final_state,
+                scope: Some(&product.id),
+                configuration: None,
+                feature_id: &import_id,
+                name: &format!("Import{id}"),
+                suppressed: false,
+                id,
+                bodies: &product.bodies,
+                tessellations: &[],
+                native_options: &BTreeMap::new(),
+                has_later_features: false,
+                body_counter: cadmpeg_core::decode::u64_from_index(body_components.len()),
+                encoding: write.encoding,
+                step_exporter: write.exporter,
+            },
+        )?;
         import.record["component"] = json!(component);
         imports.push(format!(
             "Import{id} (component {component}, {})",
@@ -1756,6 +1771,7 @@ fn independent_histories<'a>(
 
 /// The document and cut boundary of `ir`.
 fn build_document(
+    ctx: &DecodeContext<'_>,
     ir: &CadIr,
     encoding: Encoding,
     step_exporter: Option<crate::StepExporter>,
@@ -1929,6 +1945,7 @@ fn build_document(
         suppressed,
         independent,
         failed_at: &failed_at,
+        ctx,
         encoding,
         exporter: step_exporter,
     };
@@ -2480,8 +2497,26 @@ fn outcome_note(live: usize, imports: usize, cut: usize, stored_imports: usize) 
     }
 }
 
+/// The design of `encoding` that [`write`] generates from `ir` under the
+/// default limits.
+#[cfg(test)]
+fn exported(ir: &CadIr, encoding: Encoding, exporter: crate::StepExporter) -> ExportBody {
+    crate::test_support::with_context(|ctx| {
+        let input = EncodeInput::new(ir, None);
+        write(
+            ctx,
+            input,
+            encoding,
+            Consumption::NotConsumed,
+            Some(exporter),
+        )
+    })
+    .unwrap()
+}
+
 /// Generate a design of `encoding` from the model alone.
 pub(super) fn write(
+    ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     encoding: Encoding,
     consumption: Consumption,
@@ -2497,7 +2532,7 @@ pub(super) fn write(
         omissions,
         losses,
         lowering,
-    } = build_document(input.ir, encoding, step_exporter)?;
+    } = build_document(ctx, input.ir, encoding, step_exporter)?;
     let bytes = match encoding {
         Encoding::Json => {
             let mut out =
@@ -2837,13 +2872,11 @@ mod tests {
         use cadmpeg_ir::codec::{Codec, DecodeOptions};
         use std::io::Read;
         let ir = design::cube();
-        let body = write(
-            EncodeInput::new(&ir, None),
+        let body = exported(
+            &ir,
             Encoding::Container,
-            Consumption::NotConsumed,
-            Some(super::super::import::test_step_exporter),
-        )
-        .unwrap();
+            super::super::import::test_step_exporter,
+        );
         assert!(body
             .notes
             .iter()

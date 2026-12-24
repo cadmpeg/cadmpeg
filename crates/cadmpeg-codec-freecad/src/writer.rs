@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Seek, Write};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
+use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{edit_dropped, evaluation_stale, NativeDispositions};
 use cadmpeg_ir::native::NativeNamespace;
@@ -1297,13 +1298,13 @@ fn serialize_value(ctx: &DecodeContext<'_>, value: &ValueRecord) -> Result<Strin
         serialized.push(' ');
         serialized.push_str(name);
         serialized.push_str("=\"");
-        escape_xml(content, &mut serialized, true);
+        push_xml(&mut serialized, content, XmlPlace::Attribute);
         serialized.push('"');
     }
     match &value.text {
         Some(text) => {
             serialized.push('>');
-            escape_xml(text, &mut serialized, false);
+            push_xml(&mut serialized, text, XmlPlace::Content);
             serialized.push_str("</");
             serialized.push_str(&value.tag);
             serialized.push('>');
@@ -1311,22 +1312,6 @@ fn serialize_value(ctx: &DecodeContext<'_>, value: &ValueRecord) -> Result<Strin
         None => serialized.push_str("/>"),
     }
     Ok(serialized)
-}
-
-pub(crate) fn escape_xml(value: &str, output: &mut String, attribute: bool) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' if attribute => output.push_str("&quot;"),
-            '\'' if attribute => output.push_str("&apos;"),
-            '\t' => output.push_str("&#9;"),
-            '\n' => output.push_str("&#10;"),
-            '\r' => output.push_str("&#13;"),
-            other => output.push(other),
-        }
-    }
 }
 
 #[cfg(test)]
