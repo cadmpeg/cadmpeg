@@ -26,7 +26,6 @@ use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
 use crate::tree::{pose_below, InstanceTree};
 use crate::xref::{self, XrefTable};
-use crate::xref_compose::insertion_frame::InsertionFrames;
 use crate::xref_compose::own_path::OwnPlaced;
 
 /// The name that a merge message gives the member path `path`.
@@ -88,8 +87,7 @@ pub(super) fn merge_archive(
         failed: std::collections::BTreeSet::new(),
         unresolved: std::collections::BTreeSet::new(),
         external: Vec::new(),
-        operation_poses: poses.operations,
-        insertion_frames: poses.insertion_frames,
+        poses,
         scene_sources,
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
@@ -251,9 +249,8 @@ struct MergeSession<'r, 'a> {
     /// The losses that say that a document places designs outside it, with the
     /// path of the document. They stay where a reference stays unresolved.
     external: Vec<(String, LossNote)>,
-    operation_poses: std::collections::BTreeMap<String, crate::xref::operation_pose::OperationPose>,
-    /// The compact legacy placements of the merged documents.
-    insertion_frames: InsertionFrames,
+    /// What the pose passes read from the merged documents.
+    poses: super::session::MemberPoses,
     scene_sources: &'r mut crate::scene::Sources,
     operation_protected: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
     component_path_tables: Vec<(cadmpeg_ir::ids::OccurrenceId, XrefTable)>,
@@ -315,12 +312,13 @@ impl MergeSession<'_, '_> {
             &unplaced_members,
             &mut parent_report.losses,
         );
-        let frame_transforms = self.insertion_frames.transforms(&parent_ir.model);
+        let frame_transforms = self.poses.insertion_frames.transforms(&parent_ir.model);
         let posed = pose_passes::PosePasses {
             token: self.session.token,
             table,
             member_tables: &self.component_path_tables,
-            operation_poses: &self.operation_poses,
+            operation_poses: &self.poses.operations,
+            superseded: &self.poses.superseded,
             instance_scopes: self.instance_scopes,
             joints: &mut self.joints,
         }
@@ -330,7 +328,7 @@ impl MergeSession<'_, '_> {
             &mut self.operation_protected,
             &mut parent_report.losses,
         )?;
-        self.insertion_frames.charge(
+        self.poses.insertion_frames.charge(
             &parent_ir.model,
             &frame_transforms,
             &posed,
@@ -435,17 +433,8 @@ impl MergeSession<'_, '_> {
                     format!("{occurrence}@"),
                     (reference.relative_path.as_str().to_owned(), walk),
                 );
-                for (key, pose) in &component_poses.operations {
-                    let key = rescope(key, &occurrence).ok_or_else(|| {
-                        CodecError::malformed("invalid F3Z operation-pose identity")
-                    })?;
-                    self.operation_poses.insert(key, pose.clone());
-                }
-                self.insertion_frames.append(
-                    component_poses
-                        .insertion_frames
-                        .in_member(message_label, |id| rescope(id, &occurrence))?,
-                );
+                self.poses
+                    .merge(component_poses, message_label, &occurrence)?;
                 // A CAM record keeps the id that its archive member gave it.
                 crate::cam::project::merge_native(
                     self.session.token,
@@ -578,27 +567,22 @@ impl MergeSession<'_, '_> {
             path_name: &name,
             message: &name,
         };
-        let Some((mut component, component_poses, sources, joints, _)) =
+        let Some((mut component, mut component_poses, sources, joints, _)) =
             self.open_member(parent_ir, parent_report, parent_fidelity, &names)?
         else {
             return Ok(None);
         };
-        for (key, pose) in &component_poses.operations {
-            let key = rescope(key, scope)
-                .ok_or_else(|| CodecError::malformed("invalid F3Z operation-pose identity"))?;
-            self.operation_poses.insert(key, pose.clone());
-        }
         derive_source::charge_insertion_frames(
             self.ctx,
             self.session.token,
-            &component_poses
-                .insertion_frames
+            &std::mem::take(&mut component_poses.insertion_frames)
                 .in_member(&name, |id| Some(id.to_owned()))?,
             &mut component.ir,
             &joints,
-            &component_poses.operations,
+            (&component_poses.operations, &component_poses.superseded),
             &mut parent_report.losses,
         )?;
+        self.poses.merge(component_poses, &name, scope)?;
         let member = self.absorb_member(
             parent_ir,
             parent_report,

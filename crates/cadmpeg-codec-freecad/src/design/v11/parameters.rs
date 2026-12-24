@@ -65,7 +65,8 @@ enum List {
 /// Each parameter of `parameters` that one of `features` or a Body owns, in
 /// the scope of `definition`. `parameters` holds the parameters read from the
 /// document and the parameters joint records mint. `containers` maps a Body's
-/// feature to its container.
+/// feature to its container. The parameters of a stage of a `MultiTransform`,
+/// which is no feature, are those of the `MultiTransform`.
 pub(super) fn project(
     parameters: [&[StoredParameter]; 2],
     definition: &ProductDefinitionId,
@@ -97,6 +98,7 @@ pub(super) fn project(
         .iter()
         .map(|feature| &feature.id)
         .collect::<BTreeSet<_>>();
+    let stages = super::stage_owners(objects, properties, &features);
     let [model, minted] = parameters;
     let all = || model.iter().chain(minted);
     let owners = all()
@@ -104,9 +106,10 @@ pub(super) fn project(
             let owner = parameter.owner.as_ref()?;
             let owner = containers.get(owner).map_or_else(
                 || {
+                    let holder = holder(owner, &stages);
                     features
-                        .contains(owner)
-                        .then(|| ParameterOwner::Feature(owner.clone()))
+                        .contains(holder)
+                        .then(|| ParameterOwner::Feature(holder.clone()))
                 },
                 |container| Some(ParameterOwner::Container(container.clone())),
             )?;
@@ -127,7 +130,8 @@ pub(super) fn project(
             && !owners.contains_key(&parameter.id)
     }) {
         losses.push(FreecadLossCode::ParameterStageNotTransferred.note(format!(
-            "{}: composite pattern stage parameter is not stated in design",
+            "{}: no feature lists the pattern stage that holds the parameter; it is not stated \
+             in design",
             parameter.id
         )));
     }
@@ -143,15 +147,16 @@ pub(super) fn project(
             == Some(SHEET)
     };
     let catalog = Catalog::new(&by_id, objects, properties);
-    let mut lists = BTreeMap::<&FeatureId, BTreeSet<List>>::new();
+    let mut lists = BTreeMap::<&FeatureId, BTreeSet<(&FeatureId, List)>>::new();
     let listed = by_id
         .values()
         .filter_map(|parameter| {
             let list = list(parameter, &carriers)?;
+            let object = parameter.owner.as_ref()?;
             lists
-                .entry(parameter.owner.as_ref()?)
+                .entry(holder(object, &stages))
                 .or_default()
-                .insert(list);
+                .insert((object, list));
             Some(&parameter.id)
         })
         .collect::<BTreeSet<_>>();
@@ -181,8 +186,8 @@ pub(super) fn project(
         let one_list = parameter
             .owner
             .as_ref()
-            .and_then(|owner| lists.get(owner))
-            .is_some_and(|kinds| kinds.len() == 1);
+            .and_then(|owner| lists.get(holder(owner, &stages)))
+            .is_some_and(|lists| lists.len() == 1);
         let position = (one_list && listed.contains(&parameter.id)).then_some(parameter.position);
         let sheet = carrier == Some(SHEET);
         let context = Context {
@@ -222,7 +227,12 @@ pub(super) fn project(
             )
         } else {
             (
-                name(parameter, carrier == Some(CONSTRAINT_LIST)),
+                match parameter.owner.as_ref().and_then(|owner| stages.get(owner)) {
+                    Some(stage) => {
+                        NonBlankString::new(format!("{}.{}", stage.name, parameter.name))
+                    }
+                    None => name(parameter, carrier == Some(CONSTRAINT_LIST)),
+                },
                 None,
                 shadowed_name(parameter),
                 BTreeMap::default(),
@@ -249,6 +259,14 @@ pub(super) fn project(
     }
     projected.sort_by(|a, b| a.id.cmp(&b.id));
     projected
+}
+
+/// The feature that the parameters of the object `owner` are listed under.
+fn holder<'a>(
+    owner: &'a FeatureId,
+    stages: &'a BTreeMap<FeatureId, super::Stage<'_>>,
+) -> &'a FeatureId {
+    stages.get(owner).map_or(owner, |stage| &stage.owner)
 }
 
 /// The objects, properties, and parameters that a formula's paths name.
@@ -632,6 +650,7 @@ impl Lookup<'_, '_> {
             Some(StoredValue::Angle(_)) => (Kind::Quantity(Quantity::ANGLE), Python::Object),
             Some(StoredValue::Real(_)) => (Kind::Quantity(Quantity::REAL), Python::Unsettled),
             Some(StoredValue::Integer(_)) => (Kind::Quantity(Quantity::REAL), Python::Int),
+            Some(StoredValue::Boolean(_)) => (Kind::Boolean, Python::Int),
             Some(StoredValue::String(_)) => (Kind::Text, Python::Object),
             None => (Kind::Unknown, Python::Object),
         };
@@ -880,6 +899,10 @@ fn kind_and_value(value: Option<&StoredValue>) -> (Option<ValueKind>, Option<Par
             Some(ValueKind::Integer),
             Some(ParameterValue::Integer(*value)),
         ),
+        Some(StoredValue::Boolean(value)) => (
+            Some(ValueKind::Boolean),
+            Some(ParameterValue::Boolean(*value)),
+        ),
         Some(StoredValue::String(value)) => (
             Some(ValueKind::Text),
             Some(ParameterValue::Text(value.clone())),
@@ -981,7 +1004,10 @@ fn carrier_unit(value: &StoredValue, carrier: Option<&str>) -> Option<Unit> {
             Some(UnitSymbol::Deg.into())
         }
         StoredValue::Real(_) => Some(Unit::default()),
-        StoredValue::Angle(_) | StoredValue::Integer(_) | StoredValue::String(_) => None,
+        StoredValue::Angle(_)
+        | StoredValue::Integer(_)
+        | StoredValue::Boolean(_)
+        | StoredValue::String(_) => None,
     }
 }
 
@@ -1016,7 +1042,7 @@ fn stored_literal(value: &StoredValue, carrier: Option<&str>) -> Option<Node<Par
         StoredValue::Length(value) => value.get(),
         StoredValue::Angle(value) => value.get(),
         StoredValue::Real(value) => value.get(),
-        StoredValue::Integer(_) | StoredValue::String(_) => return None,
+        StoredValue::Integer(_) | StoredValue::Boolean(_) | StoredValue::String(_) => return None,
     };
     Node::stored(canonical, carrier_unit(value, carrier)?)
 }
@@ -1059,24 +1085,30 @@ fn translated(
             Reference::Path(path) => {
                 let named = match catalog.resolve(owner, path) {
                     Target::Parameter { id, value, .. } => {
+                        let operand = operand(id);
                         if value {
-                            operand(id).value()
+                            operand.value().ok_or("a value that is no quantity")
                         } else {
-                            Some(operand(id))
+                            Ok(operand)
                         }
                     }
-                    Target::Property(_) | Target::Outside => None,
+                    Target::Property(_) => Err("a property that no parameter holds"),
+                    Target::Outside => Err("in another document or a sub-object"),
                     // A bound expression states a name that reads nothing.
                     Target::Unresolved => {
                         if property(parameter, "expression_native_ref").is_none() {
                             continue;
                         }
-                        None
+                        Err(if path.indexed {
+                            "an indexed value"
+                        } else {
+                            "no single property of the document"
+                        })
                     }
                 };
                 match named {
-                    Some(operand) => operands.insert(path.span.clone(), operand),
-                    None => dropped.push(&text[path.span.clone()]),
+                    Ok(operand) => operands.insert(path.span.clone(), operand),
+                    Err(why) => dropped.push(format!("{} ({why})", &text[path.span.clone()])),
                 }
             }
             Reference::Range(range) => {
@@ -1095,7 +1127,7 @@ fn translated(
                     if let Some(id) = id {
                         operands.insert(span.clone(), operand(id));
                     } else if address.is_none() {
-                        dropped.push(&text[span.clone()]);
+                        dropped.push(format!("{} (no cell)", &text[span.clone()]));
                     }
                 }
                 let [from, to] = range.endpoints;
@@ -1103,7 +1135,10 @@ fn translated(
                     .range(owner, from, to)
                     .is_some_and(|mut members| members.any(|id| !ids.contains(&Some(id))))
                 {
-                    dropped.push(&text[range.spans[0].start..range.spans[1].end]);
+                    dropped.push(format!(
+                        "{} (cells between its endpoints)",
+                        &text[range.spans[0].start..range.spans[1].end]
+                    ));
                 }
             }
         }
@@ -1123,7 +1158,13 @@ fn translated(
         },
         options: &[],
     });
-    match operands.neutral(node, stated, assigned.as_ref()) {
+    let mut lookup = Lookup {
+        catalog,
+        values: context.values,
+        owner,
+        assumed: false,
+    };
+    match operands.neutral(node, &mut lookup, stated, assigned.as_ref()) {
         Some(tree) => Expression::Neutral(Neutral(tree)),
         None => operands.source(text),
     }

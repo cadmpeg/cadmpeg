@@ -591,3 +591,51 @@ fn an_operation_attribute_goes_before_the_closing_word() {
         Some(BooleanOp::Intersect)
     );
 }
+
+/// The reversal flag of a surface extrude turns its direction, as that of a
+/// boss does.
+#[test]
+fn a_surface_extrude_takes_the_end_and_the_reversal_of_its_end_spec() {
+    use crate::resolved_features::extrusion_start::StartCondition;
+    use crate::resolved_features::terminations::{EndSpec, Termination};
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Surface1" id="9"/></Keywords>"#,
+        &[("moExtruRefSurface_c", "Surface1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let spec = EndSpec {
+        outside: false,
+        start: Some(StartCondition::ProfilePlane),
+        termination: Some(Termination::ThroughAll),
+        reversed: Some(true),
+        travel: None,
+        start_offset: None,
+        start_face: None,
+        start_entity: None,
+        second: None,
+    };
+    let record = native.feature_histories[0].features[0].id.clone();
+    objects.end_specs.insert(record, spec);
+    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+    let feature = timeline_feature(&timeline, "Surface1");
+    let Operation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("expected extrude")
+    };
+    assert!(matches!(&extrude.span, Some(Span::Between { end, .. }) if **end == Limit::ThroughAll));
+    assert!(matches!(
+        &extrude.direction,
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true)),
+        })
+    ));
+    assert!(!unread(feature, &typed).contains("the side of a reversed cut"));
+}

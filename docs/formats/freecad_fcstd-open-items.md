@@ -96,9 +96,59 @@ reference list in both orders and a print of the page.
 
 **Question.** How does FreeCAD assign per-face materials when a provider's `ShapeAppearance` material list length differs from the number of mapped `Face` subelements?
 
-**Known.** `crates/cadmpeg-codec-freecad/src/gui.rs:3543,4064` retains the native material list, withholds the neutral face override, and emits `fcstd/appearance.topology-color-count-mismatch` when the counts differ.
+**Known.** A stored list of more than one record has one record per placed face. A list of six stands on a shape of five face records, one of which the shell uses at two locations. When the counts differ, the decoder retains the native list, withholds the neutral face override, and emits `fcstd/appearance.topology-color-count-mismatch` with both counts. A list of several records on a shape with no mapped face has the count 0. `DiffuseColor`, `LineColorArray`, and `PointColorArray` follow the same rule.
 
 **Need.** Saved objects (such as arrayed or patterned shapes) whose `ShapeAppearance` length is smaller or larger than the mapped face count, compared against the rendered per-face colors after reopen.
+
+## AP-4798. Image fields of a stored material
+
+**Question.** Which texture do the image and the image path of a material state, and how does it lie on a face?
+
+**Known.** A version-three material list stores an image string, an image-path string, and a UUID string for each material. A `PropertyMaterial` element stores the attributes `image`, `imagePath`, and `uuid`. The stored image strings and image paths are empty.
+
+**Need.** A saved object with a material that names an image, and its rendered faces.
+
+**Note.** A nonempty image field remains native and emits `fcstd/appearance.material-image-not-transferred`.
+
+## AP-4798A. Line patterns and size units
+
+**Question.** Which line pattern does each `DrawStyle` value state, and in which unit are `LineWidth` and `PointSize`?
+
+**Known.** `DrawStyle` is an `App::PropertyEnumeration` that stores an integer. The stored value is 0. `LineWidth` and `PointSize` are `App::PropertyFloatConstraint` values without a unit.
+
+**Need.** Saved objects with each `DrawStyle` value and with several line widths, and their rendered edges at a known view scale.
+
+**Note.** A nonzero `DrawStyle` remains native and emits `fcstd/appearance.line-style-not-transferred`.
+
+## AP-4798B. Overrides of single elements of a link
+
+**Question.** Which elements do `OverrideMaterialList`, `MaterialList`, and `OverrideColorList` of a link's view provider address?
+
+**Known.** The stored lists are empty. The `ColoredElements` property of the link is an `App::PropertyLinkSubHidden` without subelements. The link's `ShapeMaterial` applies when `OverrideMaterial` is true.
+
+**Need.** A saved link array with a material on one element, a saved link with a color on one face, and the rendered elements.
+
+**Note.** A true entry of `OverrideMaterialList` and a stored `OverrideColorList` remain native and emit `fcstd/appearance.link-override-not-transferred`. So does a true `OverrideMaterial` of an object other than an `App::Link`, such as a link group or an element of a link array.
+
+## AP-4798C. `DisplayModeBody` values
+
+**Question.** Which shape does a Body show for each `DisplayModeBody` value, and which materials do its faces take when its shape differs from that of its `Tip`?
+
+**Known.** The stored value is 0. A Body with one material can have a visible `Tip` with one material for each face. In the other producing versions the Body stores the list of the `Tip`, index by index.
+
+**Need.** One Body with colored `Tip` faces saved with each `DisplayModeBody` value, also with a `Tip` that divides the solid differently, and the rendered faces.
+
+**Note.** The decoder applies the `Tip`'s list only for the value 0 and equal faces, and charges `fcstd/appearance.tip-face-colors-assumed`. For another value the Body keeps its one material, and the decoder emits `fcstd/appearance.state-not-transferred`.
+
+## AP-4798D. Values of a physical material
+
+**Question.** Where does a document store the density and the other values of the material of an object?
+
+**Known.** The application property `ShapeMaterial` stores the UUID of a material and nothing else. The property `Material` of an assembly is an `App::PropertyLink` without a target.
+
+**Need.** A saved object with a material other than the default, one with a changed density, and an assembly whose `Material` names an object.
+
+**Note.** The decoder states no density and no mass. The UUID is the physical-material token of the shape appearance.
 
 ## REV-01. Midplane with a nonzero revolution Type
 
@@ -155,13 +205,51 @@ that identify the side of the travel.
 
 **Note.** Where both paths store the same expression text, the parameter takes it. Where the texts differ, the neutral projection reports a conflict and retains both native records. No sketch under `corpus/` stores both paths for one constraint.
 
-## EX-4065. Expression dependencies lacking source reference tokens
+## EX-02. Evaluation of formula functions and operators with no stored result
 
-**Question.** How should parameter dependencies resolve when an `ExpressionEngine` formula references a property (such as a `VarSet` member) without a matching source reference token?
+**Question.** Does each formula function and operator give the value that its neutral form gives, at every operand?
 
-**Known.** `crates/cadmpeg-codec-freecad/src/design/v11/parameters.rs:1242` keeps the source text, drops the structured dependency link, and emits `fcstd/parameter.dependency-dropped`.
+**Known.** Bound properties store the results of `+`, `-`, `*`, `/`, a sign, parentheses, `pi`, and `atan`, which the neutral forms give. The neutral forms of the other functions, `^`, the comparisons, and `? :` follow CADIR §5.13. The decoder tests each bound expression against the stored value.
 
-**Need.** A saved document with expressions referencing `VarSet` or dynamic properties, showing how FreeCAD stores the object and property target tokens in the expression tree.
+**Need.** A saved document that binds a property to each other function, to `^`, to each comparison, and to `? :`, with a negative operand, an operand halfway between two integers for `round`, and an operand with a unit for each rounding function.
+
+**Conflict.** None.
+
+**Note.** `==` and `!=` are exact in the neutral form. A stored result of two numbers that differ by a rounding error shows whether the source's comparison is exact.
+
+## EX-03. Formula constructs that stay source text
+
+**Question.** Which neutral expression has the value of `%`, `mod`, `count`, `stddev`, an aggregate of a range, and a comparison of a quantity with a plain number?
+
+**Known.** The grammar reads each construct, and the kind of its result is known. The sign of a remainder with a negative operand, the cells that an aggregate passes over, and the unit in which a plain number compares with a quantity have no stored result.
+
+**Need.** A saved document that binds a property to each construct, with each sign of the operands of `%` and `mod`, with an empty cell and a text cell in the range, and with a length and an angle against a plain number.
+
+**Conflict.** None.
+
+**Note.** Such an expression keeps the source's text and each reference that has a parameter.
+
+## EX-05. Configuration tables
+
+**Question.** Which cells does a configuration table bind for each row, and which stored values does each row give?
+
+**Known.** A configuration table is a dynamic `App::PropertyEnumeration` of a Body whose `.Enum` path is bound to a range of a sheet. The rows and columns that the sheet's cells read have no example. The decoder keeps the property and the binding native and emits `parameter.configuration-table-not-transferred`.
+
+**Need.** A document with a configuration table of at least two rows and two driven columns, saved once with each row active. The files must hold the enumeration, the `.Enum` binding, the bindings of the sheet's cells to the selected row, and a feature dimension that reads each column.
+
+**Conflict.** None.
+
+**Note.** CADIR §5.14 states an independent table selector as a parameter, and each value that it drives as an `if` expression.
+
+## EX-4065. References of a formula with no parameter
+
+**Question.** Which record holds the value of a formula reference to a `VarSet` member, an indexed constraint, a component of a vector property, or a property of another document?
+
+**Known.** The formula text states the reference. The decoder keeps the text, drops the dependency, and emits `parameter.dependency-dropped` with the reference and the reason. `Constraints[i]` occurs as the target path of a binding. The formula form of each of these references has no example.
+
+**Need.** A saved document with an `App::VarSet` that has a length, an angle, an integer, and a Boolean property, and one bound feature property for each of them. Formulas that read `Sketch.Constraints[0]`, `.x` of a vector property, and `Document#Object.Property`, with the second document. Each file must hold the stored result.
+
+**Conflict.** None.
 
 ## EX-4065A. Sketch constraints at positions that a curve does not store
 
@@ -210,6 +298,30 @@ that identify the side of the travel.
 **Known.** `crates/cadmpeg-codec-freecad/src/design/v11/omissions.rs:74` emits `fcstd/feature.output-not-stated` when a feature names output bodies that no design state identifies as its own.
 
 **Need.** Saved parametric documents containing sketches and features whose output bodies trigger `fcstd/feature.output-not-stated`, identifying whether those shapes represent standalone intermediate results, tip aliases, or non-body helpers.
+
+## PT-01. The extent that a pattern in Spacing mode stores
+
+**Question.** Does `Length` or `Angle` of a pattern in Spacing mode follow from `Offset` and
+`Occurrences`, or does it keep the value last set?
+
+**Known.** In Extent mode the stored `Offset` follows from `Length` and `Occurrences`
+(`freecad_fcstd.md` §10, `PartDesign::MultiTransform`). No committed file holds a pattern in Spacing mode. The decoder states the
+stored extent as a parameter with its stored value, and the layout does not name it.
+
+**Need.** A saved linear pattern and a saved polar pattern in Spacing mode whose `Length` and
+`Angle` were not set by hand, one of them with uneven `Spacings`.
+
+## PT-02. A MultiTransform stage with originals of its own
+
+**Question.** Does an object that a MultiTransform lists in `Transformations`, and that also has a
+nonempty `Originals`, make a shape of its own in the Body?
+
+**Known.** In recipes `0.21.2-F05a` and `1.0.2-F05b` each listed stage has an empty `Originals`. The
+Body's `Group` lists the stages, and its `Tip` is the MultiTransform. The decoder states each listed
+object as a stage only and not as a feature.
+
+**Need.** A saved Body with a pattern that has its own `Originals` and that a MultiTransform also
+lists.
 
 ## SM-01. Lengths, bend positions, and reliefs of a sheet-metal wall with no stored example
 

@@ -1113,14 +1113,27 @@ impl DesignMeshPlacement {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "form", rename_all = "snake_case")]
 pub(crate) enum DesignMeshBodyWords {
-    Plain { body_word: u32 },
-    Flagged { flagged_word: u32, body_word: u32 },
+    Plain {
+        body_word: u32,
+    },
+    Flagged {
+        flagged_word: u32,
+        body_word: u32,
+    },
+    /// The one-based position of the body in the order in which its
+    /// collection received its bodies.
+    Received {
+        ordinal: std::num::NonZeroU32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DesignMeshFaceGroup {
     pub(crate) key: u32,
     pub(crate) guid: String,
+    /// Whether no triangle selects the group.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) unused: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1625,8 +1638,10 @@ impl DesignMeshBody {
                 + u64_from_index(crate::layout::paramesh_mesh_body_join_prefix::BODY_WORD)
             || !matches!(
                 (&value.body_words, flag_byte_set),
-                (DesignMeshBodyWords::Plain { .. }, false)
-                    | (DesignMeshBodyWords::Flagged { .. }, true)
+                (
+                    DesignMeshBodyWords::Plain { .. } | DesignMeshBodyWords::Received { .. },
+                    false
+                ) | (DesignMeshBodyWords::Flagged { .. }, true)
             )
         {
             return Err("body_words must match the body layout".into());

@@ -892,8 +892,10 @@ pub(crate) fn logical_ledger(
                     ranges.push((
                         property.xml.start(),
                         property.xml.end(),
-                        if gui::has_registered_property_grammar(&property.name, &property.type_name)
-                        {
+                        if gui::property_value::has_registered_property_grammar(
+                            &property.name,
+                            &property.type_name,
+                        ) {
                             "typed"
                         } else {
                             "named_opaque"

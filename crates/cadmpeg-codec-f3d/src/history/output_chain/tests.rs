@@ -22,7 +22,7 @@ fn history_with_bodies(bodies: [&[i64]; 3]) -> AsmHistory {
                     )
                 },
                 Some(AsmHistoricalTopology {
-                    bodies: bodies.to_vec(),
+                    bodies: bodies.to_vec().into(),
                     ..AsmHistoricalTopology::default()
                 }),
                 Vec::new(),

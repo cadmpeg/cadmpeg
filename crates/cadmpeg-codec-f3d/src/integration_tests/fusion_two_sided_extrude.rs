@@ -89,6 +89,8 @@ fn a_distance_and_a_face_target_end_the_two_sides() {
     assert_eq!(surface["origin"]["z"], 0.0, "{face}");
     let word = crate::loss::F3dLossCode::FeatureExtrudeTargetWordAssumed.kind();
     assert!(!result.report().losses.iter().any(|loss| loss.code == word));
+    let far = &span["start"]["value"]["far"];
+    assert_eq!(far["value"], false, "{extrude}");
     let native = f3d_native(result.ir());
     let words = native
         .design_parameter_scopes

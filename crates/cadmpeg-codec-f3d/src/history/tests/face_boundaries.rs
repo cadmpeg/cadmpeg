@@ -20,7 +20,7 @@ fn the_deleted_faces_of_an_interval_are_absent_after_all_its_transitions() {
     let state = |state_id, previous, faces: &[i64]| {
         let mut state = crate::test_support::history::linked_state(state_id, previous);
         state.1 = Some(AsmHistoricalTopology {
-            faces: faces.to_vec(),
+            faces: faces.to_vec().into(),
             ..AsmHistoricalTopology::default()
         });
         state
@@ -86,7 +86,7 @@ fn direct_face_recipe_clauses_resolve_ordered_changed_intersections() {
         reference(30, &[2]),
     ];
     let topology = AsmHistoricalTopology {
-        faces: vec![1, 2, 3, 4, 5, 6],
+        faces: vec![1, 2, 3, 4, 5, 6].into(),
         ..AsmHistoricalTopology::default()
     };
 
@@ -594,8 +594,8 @@ fn state_change_chain_fixture() -> crate::history_records::AsmHistory {
                 transition: None,
             },
             Some(AsmHistoricalTopology {
-                faces: faces.to_vec(),
-                edges: edges.to_vec(),
+                faces: faces.to_vec().into(),
+                edges: edges.to_vec().into(),
                 ..Default::default()
             }),
             versions

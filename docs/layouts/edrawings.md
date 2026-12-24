@@ -7,9 +7,28 @@
 Source of truth: [`docs/formats/edrawings.md`](../../docs/formats/edrawings.md).
 Table source: `docs/layouts/edrawings.toml`.
 
-The wrapper of the `eModel` member, the fixed head of a shell record, and the
-range block of a shell have fixed offsets. The model stream is a tag grammar
-whose records have their own length rules.
+The optional 92-byte archive prefix and the wrapper of the `eModel` member have
+fixed offsets. The model stream is a tag grammar whose records follow
+version-driven length rules.
+
+## `archive_prefix`
+
+Spec §1.1 · layout: byte offsets · size: 92 B
+
+Fixed 92-byte prefix before `PK\x03\x04` on prefixed eDrawings archives.
+
+Parsed by:
+- `crates/cadmpeg-codec-edrawings/src/detect.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 7 | `magic` | `bytes[7]` | little | spec | \| Magic \| 7 bytes \| · value `[91, 1, 0, 0, 0, 190, 13]` |
+| 7 | 13 | `label` | `bytes[13]` | little | spec | \| Label \| 13 bytes \| · value `"2008+ archive"` |
+| 88 | 4 | `sentinel` | `u32` | little | spec | \| Sentinel \| 4 bytes \| · value `2147483647` |
+
+Unstated regions:
+
+- `20..88` (68 B): Reserved zero bytes.
 
 ## `wrapper`
 
@@ -68,63 +87,20 @@ Parsed by:
 | 2 | 12 | `min` | `f32[3]` | little | spec | the minimum corner `x y z` |
 | 14 | 12 | `max` | `f32[3]` | little | spec | the maximum corner `x y z` |
 
-## `shell_head`
+## `wrapper_bounds_precision`
 
-Spec §3.6 · layout: byte offsets · size: 11 B
-
-The fixed head of a shell record. The vertices follow at offset 11.
+Spec §2.1 · layout: byte offsets · size: 27 B
 
 Parsed by:
-- `crates/cadmpeg-codec-edrawings/src/hsf/walk.rs`
+- `crates/cadmpeg-codec-edrawings/src/stream.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `opcode` | `u8` | little | spec | \| `S`, `0x0e` \| 2 \| · value `83` |
-| 1 | 1 | `constant` | `u8` | little | spec | \| `S`, `0x0e` \| 2 \| · value `14` |
-| 2 | 4 | `id` | `u32` | little | spec | \| Id \| 4 \| |
-| 6 | 1 | `zero` | `u8` | little | spec | \| Zero \| 1 \| Constant. \| · value `0` |
-| 7 | 4 | `vertex_count` | `u32` | little | spec | \| N \| 4 \| |
-
-## `shell_face_list_head`
-
-Spec §3.6 · layout: byte offsets · size: 5 B
-
-Parsed by:
-- `crates/cadmpeg-codec-edrawings/src/hsf/walk.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `marker` | `u8` | little | spec | \| `0x01`, L \| 5 \| · value `1` |
-| 1 | 4 | `length` | `u32` | little | spec | \| `0x01`, L \| 5 \| |
-
-## `shell_normals_head`
-
-Spec §3.6 · layout: byte offsets · size: 7 B
-
-Parsed by:
-- `crates/cadmpeg-codec-edrawings/src/hsf/walk.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 3 | `marker` | `bytes[3]` | little | spec | \| `01 07 0C`, M \| 7 \| · value `[1, 7, 12]` |
-| 3 | 4 | `length` | `u32` | little | spec | \| `01 07 0C`, M \| 7 \| |
-
-## `shell_range_head`
-
-Spec §3.6.1 · layout: byte offsets · size: 24 B
-
-The range block without its K bytes. The K bytes follow at offset 24.
-
-Parsed by:
-- `crates/cadmpeg-codec-edrawings/src/hsf/walk.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `opcode` | `u8` | little | spec | `03` starts the range block · value `3` |
-| 1 | 2 | `head` | `bytes[2]` | little | spec | `03 01 02` · value `[1, 2]` |
-| 3 | 16 | `range` | `f32[4]` | little | spec | four `f32` `u0 v0 u1 v1` |
-| 19 | 1 | `marker` | `u8` | little | spec | the byte `08` · value `8` |
-| 20 | 4 | `length` | `u32` | little | spec | a `u32` K |
+| 0 | 1 | `tag` | `u8` | little | spec | Tag `0x42`, one precision byte, one flag byte · value `66` |
+| 1 | 1 | `precision` | `u8` | little | spec | one precision byte, one flag byte |
+| 2 | 1 | `flag` | `u8` | little | spec | one precision byte, one flag byte |
+| 3 | 12 | `min` | `f32[3]` | little | spec | the minimum corner `x y z` |
+| 15 | 12 | `max` | `f32[3]` | little | spec | the maximum corner `x y z` |
 
 ## Not tabulated
 

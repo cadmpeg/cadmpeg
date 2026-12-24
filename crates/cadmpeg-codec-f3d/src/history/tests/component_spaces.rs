@@ -174,8 +174,8 @@ fn extrude_history_identity_resolves_only_in_context_component_breps() {
 #[test]
 fn historical_recipe_join_unions_fragments_without_raw_selector_equality() {
     let mut topology = AsmHistoricalTopology {
-        faces: vec![10, 11, 12],
-        edges: vec![20],
+        faces: vec![10, 11, 12].into(),
+        edges: vec![20].into(),
         ..Default::default()
     };
     let tag = |entity_kind, entity_ref, selector, references: Vec<i64>| {
@@ -297,11 +297,11 @@ fn corner_recipe_intersects_vertex_sets_across_fragment_unions() {
         member_refs,
     };
     let topology = AsmHistoricalTopology {
-        faces: vec![10, 11, 12],
-        loops: vec![100, 101, 102],
-        coedges: vec![200, 201, 202],
-        edges: vec![20, 21, 22],
-        vertices: vec![1, 2, 3, 4, 5],
+        faces: vec![10, 11, 12].into(),
+        loops: vec![100, 101, 102].into(),
+        coedges: vec![200, 201, 202].into(),
+        edges: vec![20, 21, 22].into(),
+        vertices: vec![1, 2, 3, 4, 5].into(),
         face_loops: vec![
             relation(10, vec![100]),
             relation(11, vec![101]),

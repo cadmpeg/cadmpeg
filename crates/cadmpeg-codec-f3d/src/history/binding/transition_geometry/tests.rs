@@ -28,7 +28,7 @@ fn record(attribute: i64, carrier: i64) -> Record {
 #[test]
 fn transition_geometry_compares_updated_record_content() {
     let topology = AsmHistoricalTopology {
-        faces: vec![1],
+        faces: vec![1].into(),
         ..Default::default()
     };
     let older = BTreeMap::from([(1, 10)]);
@@ -100,14 +100,14 @@ fn free_edge_topology(extra_vertex: bool) -> AsmHistoricalTopology {
         vertices.push(11);
     }
     AsmHistoricalTopology {
-        bodies: vec![5],
-        regions: vec![5],
-        shells: vec![5],
-        faces: vec![1],
-        edges: vec![5],
-        vertices,
-        curves: vec![8],
-        points: vec![9, 10],
+        bodies: vec![5].into(),
+        regions: vec![5].into(),
+        shells: vec![5].into(),
+        faces: vec![1].into(),
+        edges: vec![5].into(),
+        vertices: vertices.into(),
+        curves: vec![8].into(),
+        points: vec![9, 10].into(),
         ..Default::default()
     }
 }
@@ -178,7 +178,7 @@ fn free_edge_versions(extra_vertex: bool) -> BTreeMap<i64, i64> {
 
 fn free_edge_unchanged(insert: bool, extra_vertex: bool, coedge: i64, carrier: i64) -> bool {
     let faces = AsmHistoricalTopology {
-        faces: vec![1],
+        faces: vec![1].into(),
         ..Default::default()
     };
     let with_edge = free_edge_topology(extra_vertex);
@@ -230,7 +230,7 @@ fn transition_geometry_refuses_geometric_change_beside_saved_free_edges() {
 #[test]
 fn transition_geometry_admits_a_timestamp_change_on_the_wrapped_snapshot_body() {
     let topology = AsmHistoricalTopology {
-        bodies: vec![5],
+        bodies: vec![5].into(),
         ..Default::default()
     };
     let older = BTreeMap::from([(5, 50), (7, 52), (9, 53)]);
