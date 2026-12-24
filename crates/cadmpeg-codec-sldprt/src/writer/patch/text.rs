@@ -2,9 +2,7 @@
 //! The `Keywords` text of an edited parameter expression.
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{
-    Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
-};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
@@ -37,7 +35,7 @@ impl Patcher<'_> {
         let spell = |reference: &ParameterRef| self.reference_text(parameter, reference);
         match expression {
             Expression::Neutral(Neutral(node)) => {
-                if let Some((value, unit)) = literal(node) {
+                if let Some((value, unit)) = node.as_literal() {
                     return literal_text(value, unit, stored)
                         .map(Text::Literal)
                         .ok_or_else(|| "SolidWorks text has no literal in its unit".into());
@@ -192,21 +190,6 @@ impl<'a> References<'a> {
                 })
                 .collect(),
         )
-    }
-}
-
-/// The signed number and unit of a literal node.
-fn literal<R>(node: &Node<R>) -> Option<(f64, &Unit)> {
-    match node {
-        Node::Number { value, unit } => Some((value.get(), unit)),
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand,
-        } => match operand.as_ref() {
-            Node::Number { value, unit } => Some((-value.get(), unit)),
-            _ => None,
-        },
-        _ => None,
     }
 }
 

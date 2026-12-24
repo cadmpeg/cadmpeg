@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::expr::{ExpressionToken, UnaryOp};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchConstraint};
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, Length, NonNegativeReal};
 
 use super::*;
 use crate::curve::CurveExpressionQuantity;
@@ -222,7 +223,7 @@ fn a_negative_stored_number_is_a_negated_literal() {
         **operand,
         Node::Number {
             value: NonNegativeReal::new(2.5).expect("magnitude"),
-            unit: single(UnitSymbol::Mm),
+            unit: UnitSymbol::Mm.into(),
         }
     );
 }
@@ -261,7 +262,7 @@ fn a_bracketed_unit_and_a_declared_unit_name_the_literal_unit() {
     );
     let projected = project_one(&declared(assignment(2, "span", "2", length(50.8)), "inch"));
     assert_eq!(neutral_text(&projected), "2[in]");
-    assert_eq!(projected.unit, Some(single(UnitSymbol::In)));
+    assert_eq!(projected.unit, Some(UnitSymbol::In.into()));
 }
 
 /// §5.12: the kind is the declared quantity, also where no value is read.
@@ -269,7 +270,7 @@ fn a_bracketed_unit_and_a_declared_unit_name_the_literal_unit() {
 fn a_relation_without_a_value_has_the_quantity_of_its_declared_unit() {
     let projected = project_one(&declared(assignment(1, "span", "x+1", None), "inch"));
     assert_eq!(projected.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
-    assert_eq!(projected.unit, Some(single(UnitSymbol::In)));
+    assert_eq!(projected.unit, Some(UnitSymbol::In.into()));
     assert_eq!(projected.value, None);
     let projected = project_one(&assignment(2, "count", "x+1", None));
     assert_eq!(projected.kind, None, "a relation with no unit and no value");
