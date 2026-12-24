@@ -1912,6 +1912,7 @@ mod body_tail_resolution;
 mod consumed_face_slots;
 mod copied_bodies;
 mod datum_elements;
+mod datum_face_blob;
 mod datum_faces;
 mod paged_bits;
 mod pattern_edge_source;
