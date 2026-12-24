@@ -666,7 +666,7 @@ impl Shape {
         second: [Self; 2],
         tolerance: &impl Tolerance,
     ) -> Option<Residual> {
-        let distance = |pair| match pair {
+        let distance = |pair: [Self; 2]| match pair {
             [Self::Point(first), Self::Point(second)] => Some((first - second).norm()),
             _ => None,
         };
