@@ -459,11 +459,118 @@ fn cluster_parse_many_spans_multiple_space_maps_and_tracks_free_lists() {
 
     let dup_cluster = vec![(0, map0.clone()), (0, map0.clone())];
     assert!(Cluster::parse_many(&bytes, &dup_cluster).is_none());
-    let wrong_cid = vec![(0, map0.clone()), (4, map3)];
-    assert!(Cluster::parse_many(&bytes, &wrong_cid).is_none());
     let mut bad_count = bytes.clone();
     bad_count[4..8].copy_from_slice(&2_u32.to_le_bytes());
     assert!(Cluster::parse_many(&bad_count, &maps).is_none());
     let dup_off_map = SpaceMap::parse(&space_map_bytes(&[(off_b, id_c3, 3, 0)], &[])).unwrap();
     assert!(Cluster::parse_many(&bytes, &[(0, map0), (3, dup_off_map)]).is_none());
+}
+
+#[test]
+fn cluster_zero_with_other_cluster_bits_keeps_cluster_and_refuses_duplicate_ids() {
+    use crate::test_support::{
+        cluster_table, decode, document, navigator_body, part_body, Object as TestObject,
+    };
+
+    let objects = [
+        TestObject {
+            id: 10,
+            form: 0,
+            flags: 0,
+            body: part_body("JMProtrusionFunction"),
+        },
+        TestObject {
+            id: 5000,
+            form: 1,
+            flags: 0,
+            body: navigator_body([1, 2, 3], &[10]),
+        },
+        TestObject {
+            id: 1,
+            form: 2,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        TestObject {
+            id: 2,
+            form: 2,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        TestObject {
+            id: 3,
+            form: 2,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        TestObject {
+            id: 99,
+            form: 2,
+            flags: 0,
+            body: vec![0; 8],
+        },
+    ];
+    let (mut cluster, mut map) = cluster_and_map(&objects);
+    let stride = 18_usize;
+    let other_id = (1_u32 << 13) | 0x63;
+    for i in 0..objects.len() {
+        let base = 12 + i * stride;
+        let id = u32::from_le_bytes(map[base + 6..base + 10].try_into().unwrap());
+        if id == 99 {
+            map[base + 6..base + 10].copy_from_slice(&other_id.to_le_bytes());
+            let off = usize::try_from(u32::from_le_bytes(
+                map[base + 2..base + 6].try_into().unwrap(),
+            ))
+            .unwrap();
+            cluster[off + 4..off + 8].copy_from_slice(&other_id.to_le_bytes());
+        }
+    }
+    let parsed_map = SpaceMap::parse(&map).unwrap();
+    let maps = [(0, parsed_map)];
+    let parsed_cluster = Cluster::parse_many(&cluster, &maps).unwrap();
+    assert!(parsed_cluster.object(other_id).is_some());
+
+    let types = type_table(
+        &[
+            "CLSID_JMPart",
+            "CLSID_JMFeatureNavigator",
+            "ReferencePlaneObject",
+        ],
+        &[],
+    );
+    let ok = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
+        ("PSMtypetable", types.clone()),
+    ]));
+    assert_eq!(ok.ir().design.features.len(), 1);
+    assert!(!ok
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.storage-unread"));
+
+    let (mut dup_cluster, mut dup_map) = cluster_and_map(&objects);
+    let first = 12 + 2 * stride;
+    let second = 12 + 3 * stride;
+    let id_a = u32::from_le_bytes(dup_map[first + 6..first + 10].try_into().unwrap());
+    dup_map[second + 6..second + 10].copy_from_slice(&id_a.to_le_bytes());
+    let off = usize::try_from(u32::from_le_bytes(
+        dup_map[second + 2..second + 6].try_into().unwrap(),
+    ))
+    .unwrap();
+    dup_cluster[off + 4..off + 8].copy_from_slice(&id_a.to_le_bytes());
+    let dup = decode(document(&[
+        ("PSMcluster0", dup_cluster),
+        ("PSMspacemap/0x00000000", dup_map),
+        ("PSMclustertable", cluster_table(&[0])),
+        ("PSMtypetable", types),
+    ]));
+    assert!(dup.ir().design.features.is_empty());
+    assert!(dup
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.storage-unread"));
 }

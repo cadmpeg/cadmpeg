@@ -245,6 +245,26 @@ pub(crate) fn slot(object: &Object<'_>, end: usize, after: usize) -> Result<u32,
         .ok_or_else(|| format!("the feature block has no slot {after} bytes after its name"))
 }
 
+/// The `u32` identifier of an optional slot `after` bytes past the function
+/// name ending at `end`. Returns `Ok(None)` when the record ends cleanly at or
+/// before the slot offset or stores `0`, and `Err` when the slot starts and is
+/// cut off or the offset overflows.
+pub(crate) fn optional_slot(
+    object: &Object<'_>,
+    end: usize,
+    after: usize,
+) -> Result<Option<u32>, String> {
+    let at = end
+        .checked_add(after)
+        .ok_or_else(|| format!("the feature block has no slot {after} bytes after its name"))?;
+    if at >= object.bytes.len() {
+        return Ok(None);
+    }
+    View::u32_le_at(object.bytes, at)
+        .map(|id| (id != 0).then_some(id))
+        .ok_or_else(|| format!("the slot {after} bytes after the feature name is truncated"))
+}
+
 /// The object `id` names and its class.
 pub(crate) fn named<'a>(
     cluster: &Cluster<'a>,
@@ -305,8 +325,10 @@ pub(crate) fn double_slot(
     real_at(&found, double_value::VALUE, what)
 }
 
-/// The value of a `Double Value Object` slot that may be empty. `None` where the
-/// slot names no object; `Err` where it names an object that does not read.
+/// The value of a `Double Value Object` slot that may be absent or empty.
+/// `Ok(None)` where the record ends cleanly at or before the slot or the slot
+/// names no object; `Err` where the slot starts and is cut off or names an
+/// object that does not read.
 pub(crate) fn optional_double_slot(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -315,10 +337,9 @@ pub(crate) fn optional_double_slot(
     after: usize,
     what: &str,
 ) -> Result<Option<f64>, String> {
-    let id = slot(object, end, after)?;
-    if id == 0 {
+    let Some(id) = optional_slot(object, end, after)? else {
         return Ok(None);
-    }
+    };
     let found = named_of_class(cluster, types, id, what, DOUBLE_CLASS)?;
     real_at(&found, double_value::VALUE, what).map(Some)
 }

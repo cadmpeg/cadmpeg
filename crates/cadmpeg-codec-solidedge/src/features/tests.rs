@@ -1284,6 +1284,141 @@ fn navigator_profile_set_tail_requires_matching_profile_set_object() {
 }
 
 #[test]
+fn read_navigator_skips_invalid_candidate_and_falls_back_to_legacy_chain() {
+    use crate::test_support::{
+        cluster_and_map, cluster_table, decode, document, navigator_body_sections, type_table,
+        NavigatorSection,
+    };
+
+    let bad_nav = navigator_body_sections(&[NavigatorSection {
+        kind: 1,
+        last: 10,
+        entries: &[(0, 1), (0, 2), (0, 3), (1, 10)],
+    }]);
+    let good_nav = navigator_body([1, 2, 3], &[10]);
+    let objects_next = [
+        Object {
+            id: 10,
+            form: 0,
+            flags: 0,
+            body: part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 5000,
+            form: 1,
+            flags: 0,
+            body: bad_nav.clone(),
+        },
+        Object {
+            id: 5001,
+            form: 1,
+            flags: 0,
+            body: good_nav,
+        },
+        Object {
+            id: 1,
+            form: 2,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 2,
+            form: 2,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 3,
+            form: 2,
+            flags: 0,
+            body: vec![0; 8],
+        },
+    ];
+    let (cluster, map) = cluster_and_map(&objects_next);
+    let types = type_table(
+        &[
+            "CLSID_JMPart",
+            "CLSID_JMFeatureNavigator",
+            "ReferencePlaneObject",
+        ],
+        &[],
+    );
+    let next = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
+        ("PSMtypetable", types),
+    ]));
+    assert_eq!(next.ir().design.features.len(), 1);
+    assert!(!next
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.storage-unread"));
+
+    let mut legacy_part = part_body("JMProtrusionFunction");
+    legacy_part.resize(legacy_part.len() + 60, 0);
+    let objects_legacy = [
+        Object {
+            id: 10,
+            form: 0,
+            flags: 0,
+            body: legacy_part,
+        },
+        Object {
+            id: 5000,
+            form: 1,
+            flags: 0,
+            body: bad_nav,
+        },
+        Object {
+            id: 1,
+            form: 2,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 2,
+            form: 2,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 3,
+            form: 2,
+            flags: 0,
+            body: vec![0; 8],
+        },
+    ];
+    let (cluster, map) = cluster_and_map(&objects_legacy);
+    let types = type_table(
+        &[
+            "PartObject",
+            "CLSID_JMFeatureNavigator",
+            "ReferencePlaneObject",
+        ],
+        &[],
+    );
+    let legacy = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
+        ("PSMtypetable", types),
+    ]));
+    assert_eq!(legacy.ir().design.features.len(), 1);
+    assert!(legacy
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.chain-assumed"));
+    assert!(!legacy
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.storage-unread"));
+}
+
+#[test]
 fn classes_without_readable_suppression_state_charge_suppression_unread() {
     for class in [
         "CLSID_JProfile",

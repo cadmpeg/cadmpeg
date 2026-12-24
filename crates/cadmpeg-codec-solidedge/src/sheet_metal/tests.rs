@@ -359,7 +359,7 @@ fn keyed_variable_table(entries: &[(u32, u32, u16, f64)]) -> Vec<u8> {
 #[test]
 fn keys_decode_independently_of_row_index() {
     assert_eq!(super::decode_key(0), None);
-    assert_eq!(super::decode_key(0x0100_0000), None);
+    assert_eq!(super::decode_key(0x0100_0000), Some(super::TableKey::Other));
     assert_eq!(super::decode_key(0x0100_0001), None);
     assert_eq!(
         super::decode_key(0x0100_0002),
@@ -373,6 +373,8 @@ fn keys_decode_independently_of_row_index() {
         super::decode_key(0x0300_0002),
         Some(super::TableKey::Physical(3))
     );
+    assert_eq!(super::decode_key(0x0200_0000), None);
+    assert_eq!(super::decode_key(0x0300_0000), None);
     assert_eq!(super::decode_key(0x0400_0002), None);
     assert_eq!(
         super::decode_key(0x0400_0000),
@@ -382,7 +384,50 @@ fn keys_decode_independently_of_row_index() {
         super::decode_key(0x0d00_0000),
         Some(super::TableKey::SheetMetal(13))
     );
-    assert_eq!(super::decode_key(0x0e00_0000), None);
+    assert_eq!(super::decode_key(0x0e00_0000), Some(super::TableKey::Other));
+    assert_eq!(super::decode_key(0xff00_0000), Some(super::TableKey::Other));
+}
+
+#[test]
+fn group_zero_unknown_ids_are_skipped_while_field_and_duplicate_checks_hold() {
+    use crate::test_support::{document_with_root, SHEET_METAL};
+    let base = vec![
+        ((1_u32 << 24) | 2, 2, 16, 7850.0),
+        (4_u32 << 24, 4, 1, 0.002),
+        (5_u32 << 24, 5, 1, 0.001),
+        (6_u32 << 24, 6, 1, 0.001),
+        (7_u32 << 24, 7, 1, 0.001),
+        (8_u32 << 24, 8, 58, 0.33),
+        (13_u32 << 24, 13, 58, 0.0),
+    ];
+    for extra in [
+        (1_u32 << 24, 1_u32, 1_u16, 1.0_f64),
+        (14_u32 << 24, 14_u32, 1_u16, 0.005_f64),
+        (255_u32 << 24, 255_u32, 58_u16, 0.5_f64),
+    ] {
+        let mut entries = base.clone();
+        entries.push(extra);
+        let table = keyed_variable_table(&entries);
+        assert_eq!(super::density(&table), Ok(Some(7850.0)));
+        let result = decode(document_with_root(
+            SHEET_METAL,
+            &[("PSMroots", Vec::new()), ("JSitesList", Vec::new())],
+            &[("CustomPropertyVariableInfo", table)],
+        ));
+        assert_eq!(result.ir().design.sheet_metal_rules.len(), 1);
+        assert!(!codes(&result).contains(&"sheet-metal.rule-unread".to_owned()));
+    }
+    let mut dup_entries = base.clone();
+    dup_entries.push((4_u32 << 24, 20, 1, 0.003));
+    assert!(super::density(&keyed_variable_table(&dup_entries)).is_err());
+
+    let mut bad_reserved = keyed_variable_table(&base);
+    bad_reserved[8 + 14..8 + 16].copy_from_slice(&1_u16.to_le_bytes());
+    assert!(super::density(&bad_reserved).is_err());
+
+    let mut zero_object = keyed_variable_table(&base);
+    zero_object[8 + 8..8 + 12].copy_from_slice(&0_u32.to_le_bytes());
+    assert!(super::density(&zero_object).is_err());
 }
 
 #[test]

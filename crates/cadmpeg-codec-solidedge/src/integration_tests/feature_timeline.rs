@@ -240,6 +240,77 @@ fn full_decode_with_valid_cluster_table_naming_missing_map_stays_error() {
 }
 
 #[test]
+fn unparseable_cluster_table_deviations_fall_back_to_space_map_zero() {
+    use test_support::{
+        cluster_and_map, cluster_table, document, navigator_body, part_body, type_table, Object,
+    };
+
+    let objects = [
+        Object {
+            id: 10,
+            form: 0,
+            flags: 0,
+            body: part_body("JMProtrusionFunction"),
+        },
+        Object {
+            id: 5000,
+            form: 1,
+            flags: 0,
+            body: navigator_body([1, 2, 3], &[10]),
+        },
+        Object {
+            id: 1,
+            form: 2,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 2,
+            form: 2,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 3,
+            form: 2,
+            flags: 0,
+            body: vec![0; 8],
+        },
+    ];
+    let (cluster, map) = cluster_and_map(&objects);
+    let types = type_table(
+        &[
+            "CLSID_JMPart",
+            "CLSID_JMFeatureNavigator",
+            "ReferencePlaneObject",
+        ],
+        &[],
+    );
+    for tweak in 0..3 {
+        let mut ct = cluster_table(&[0]);
+        match tweak {
+            0 => ct[16] = 2,
+            1 => ct[17..19].copy_from_slice(&1_u16.to_le_bytes()),
+            _ => ct.push(0),
+        }
+        let result = decode(document(&[
+            ("PSMcluster0", cluster.clone()),
+            ("PSMspacemap/0x00000000", map.clone()),
+            ("PSMclustertable", ct),
+            ("PSMtypetable", types.clone()),
+        ]));
+        assert_eq!(result.ir().design.features.len(), 1);
+        assert_eq!(
+            loss_codes(&result)
+                .iter()
+                .filter(|code| code.as_str() == "container.cluster-table-assumed")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn full_decode_reports_the_opaque_navigator_tail() {
     let classes = [
         "ReferencePlaneObject",

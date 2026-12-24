@@ -29,8 +29,8 @@ use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::design::names::CodecName;
 
 use crate::extents::{
-    axis_at, axis_length_at, double_slot, is, measure_slot, named, optional_double_slot, output,
-    profile_of_selection, real_at, slot, Profile, KIND_FINITE, MM_PER_M,
+    axis_at, axis_length_at, double_slot, is, measure_slot, named, optional_double_slot,
+    optional_slot, output, profile_of_selection, real_at, slot, Profile, KIND_FINITE, MM_PER_M,
 };
 use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::{helix_options, sweep_list_header};
@@ -415,7 +415,8 @@ enum TaperSide {
 }
 
 /// The taper side (§6.5): the value of the `Double Value Object` the field
-/// at 380 names. Identifier `0` names no object.
+/// at 380 names. An absent field or identifier `0` names no object; a cut-off
+/// field returns an error.
 fn taper_side(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -423,10 +424,9 @@ fn taper_side(
     end: usize,
 ) -> Result<Option<FiniteReal>, String> {
     let after = helix_options::TAPER_SIDE;
-    let id = slot(object, end, after)?;
-    if id == 0 {
+    let Some(_id) = optional_slot(object, end, after)? else {
         return Ok(None);
-    }
+    };
     let value = double_slot(cluster, types, object, end, after, "taper side")?;
     FiniteReal::new(value)
         .map(Some)
@@ -483,12 +483,6 @@ pub(crate) fn project(
     losses: &mut Vec<LossNote>,
 ) {
     let feature_indices = feature_indices(&ir.design.features);
-    let mut owner_sketches = BTreeMap::new();
-    for sketch in &ir.design.sketches {
-        owner_sketches
-            .entry(sketch.owner.clone())
-            .or_insert_with(|| sketch.id.clone());
-    }
     for (object_id, function, object, end) in part_functions(cluster, types, listed, |function| {
         matches!(function, HELIX_FUNCTION | HELIX_CUTOUT_FUNCTION)
     }) {
@@ -542,48 +536,41 @@ pub(crate) fn project(
                 }
             }
         };
-        let stored_profile = slot(&object, end, helix_options::PROFILE).ok();
-        let sketch = stored_profile
-            .and_then(|profile| crate::sketches::stated_sketch(ir, &id, profile, "helix").ok())
-            .or_else(|| owner_sketches.get(&id).cloned());
-        let read = match sketch {
-            Some(sketch) => {
-                let section = match stored_profile {
-                    Some(profile_id) => crate::sketches::profiles_selection(
-                        ir,
-                        cluster,
-                        types,
-                        &id,
-                        &[profile_id],
-                        false,
-                        "helix",
-                    ),
-                    None => crate::extents::profile_selection(&sketch),
-                };
-                section.map_err(HelixError::Unread).and_then(|section| {
-                    let profile = profile_of_selection(ir, &sketch, &section).ok_or_else(|| {
-                        HelixError::Unread("the profile is not a stated sketch".to_owned())
-                    })?;
-                    helix(
-                        cluster,
-                        types,
-                        &object,
-                        end,
-                        &profile,
-                        HelixMode {
-                            cut,
-                            thin_wall_present,
-                            section,
-                            selector,
-                            thin_wall,
-                        },
-                    )
-                })
-            }
-            None => Err(HelixError::Unread(
-                "the profile is not a stated sketch".to_owned(),
-            )),
-        };
+        let read = slot(&object, end, helix_options::PROFILE)
+            .map_err(|_| "the profile is not a stated sketch".to_owned())
+            .and_then(|profile_id| {
+                let sketch = crate::sketches::stated_sketch(ir, &id, profile_id, "helix")?;
+                let section = crate::sketches::profiles_selection(
+                    ir,
+                    cluster,
+                    types,
+                    &id,
+                    &[profile_id],
+                    false,
+                    "helix",
+                )?;
+                Ok((sketch, section))
+            })
+            .map_err(HelixError::Unread)
+            .and_then(|(sketch, section)| {
+                let profile = profile_of_selection(ir, &sketch, &section).ok_or_else(|| {
+                    HelixError::Unread("the profile is not a stated sketch".to_owned())
+                })?;
+                helix(
+                    cluster,
+                    types,
+                    &object,
+                    end,
+                    &profile,
+                    HelixMode {
+                        cut,
+                        thin_wall_present,
+                        section,
+                        selector,
+                        thin_wall,
+                    },
+                )
+            });
         let is_from_to = matches!(read, Err(HelixError::FromTo(_)));
         match read {
             Ok((operation, taper_side, hand_assumed, unread_thin_wall)) => {
