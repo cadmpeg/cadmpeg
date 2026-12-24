@@ -242,18 +242,7 @@ pub(crate) fn attach(
     let components = decode_local_components(scan, &native.design_component_naming_spaces)?;
     let implicit_roots = components
         .values()
-        .filter_map(|stream| {
-            stream
-                .root_component
-                .and_then(|root| stream.roots.get(&root))
-                .or_else(|| {
-                    if stream.roots.len() == 1 {
-                        stream.roots.values().next()
-                    } else {
-                        None
-                    }
-                })
-        })
+        .filter_map(StreamComponents::root)
         .map(|root| crate::record_ids::neutral_component_id(&root.context_uuid))
         .collect();
     let listed = sketch_owners::read(
@@ -768,28 +757,59 @@ fn read(
             }
         }
     }
+    // A record states these owners, so an input without a readable owner follows
+    // them as it follows a moved feature.
+    if features.iter().any(|feature| !feature.stated) {
+        for (index, feature) in features.iter().enumerate() {
+            let scope = &native.design_parameter_scopes[feature.scope];
+            let listed = feature
+                .sketch
+                .as_ref()
+                .is_some_and(|sketch| sources.listed.contains_key(sketch));
+            if (feature.stated || listed) && !component_context::is_joint(scope) {
+                moved.extend(feature.owner.clone().map(|owner| (index, owner)));
+            }
+        }
+    }
     if !moved.is_empty() {
         let inputs = inputs::read(native, sources.sketches, &features, parameters)?;
-        follow_consumed_inputs(&mut features, native, &inputs, moved, sources.listed);
+        follow_consumed_inputs(
+            &mut features,
+            native,
+            &inputs,
+            moved,
+            sources,
+            scope_histories,
+        );
     }
     Ok(features)
 }
 
-/// Moves the inputs a feature consumes to the definition its outputs moved
-/// it to, so that definition's history replays on its own.
+/// Moves the inputs a feature consumes to the definition that its outputs moved
+/// it to or that a record states, so that definition's history replays on its own.
 ///
 /// An input moves only when it produces and changes no body and every feature that
 /// consumes it already belongs to the new definition. The captured bodies of a
 /// base feature keep their component, and so do a joint, a rigid group, a scope
 /// that names its owner collection, and a sketch that a collection of another
-/// definition lists: the explicit collection reference outranks consumption.
+/// definition lists: the explicit collection reference outranks consumption. An
+/// input that names a component without a definition follows only a feature that
+/// names the same one, and an input of a body history does not follow a stated
+/// owner. A `CutPaste` without a readable owner keeps none.
 fn follow_consumed_inputs(
     features: &mut [Owned],
     native: &F3dNative,
     consumed: &[BTreeSet<usize>],
     mut moved: Vec<(usize, ProductDefinitionId)>,
-    listed: &BTreeMap<SketchId, ProductDefinitionId>,
+    sources: &Sources<'_>,
+    scope_histories: &HashMap<String, String>,
 ) {
+    let named = |row: &Owned| {
+        sources
+            .components
+            .get(&native.design_parameter_scopes[row.scope].id)
+            .filter(|stored| names_component(Some(stored)))
+    };
     if moved.is_empty() {
         return;
     }
@@ -810,11 +830,18 @@ fn follow_consumed_inputs(
                 || scope.kind() == DesignFeatureKind::BaseFeature
                 || crate::records::feature::derived_base::is_derived_base(scope)
                 || component_context::is_joint(scope)
+                || scope.kind_name() == "CutPaste"
+                || named(row).is_some_and(|stored| named(&features[feature]) != Some(stored))
+                || features[feature].stated && scope_histories.contains_key(&scope.id)
             {
                 continue;
             }
-            let elsewhere =
-                |sketch: &SketchId| listed.get(sketch).is_some_and(|holder| *holder != owner);
+            let elsewhere = |sketch: &SketchId| {
+                sources
+                    .listed
+                    .get(sketch)
+                    .is_some_and(|holder| *holder != owner)
+            };
             let all_consumers_moved = consumers[input]
                 .iter()
                 .all(|&consumer| features[consumer].owner.as_ref() == Some(&owner));
@@ -970,7 +997,7 @@ fn owned_by_position(native: &F3dNative, id: &str, record_index: u32) -> bool {
 /// The assumed owner of the scope `id`, which names no component.
 fn position_assumed(id: &str) -> LossNote {
     F3dLossCode::ScopeOwnerPositionAssumed.note(format!(
-        "Scope {id} names no owner collection of one component; its owner is assumed from the last component stored before it or from the bodies that it changes."
+        "Scope {id} names no owner collection of one component; its owner is assumed from the last component stored before it, from the bodies that it changes or from the features that consume it."
     ))
 }
 
@@ -1042,7 +1069,7 @@ fn unbound_owner(
             "A connector without an occurrence path is read in the definition of the design."
                 .to_owned()
         } else {
-            "Its feature leaves the component out, except a Sketch feature whose sketch a collection lists.".to_owned()
+            "Its feature leaves the component out, except a Sketch feature whose sketch a collection lists and an input that only features of a stored-frame group consume.".to_owned()
         };
         losses.push(F3dLossCode::ScopeOwnerUnresolved.note(format!(
             "Scope {id} product ownership unresolved: its owner collection names the component definition record {record}, which has no component naming space and no product definition. {reading}"

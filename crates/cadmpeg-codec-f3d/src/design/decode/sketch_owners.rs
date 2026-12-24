@@ -252,11 +252,7 @@ pub(crate) fn read(
 /// no record names one root component.
 fn design_root(stream: Option<&super::components::StreamComponents>) -> ProductDefinitionId {
     stream
-        .and_then(|stream| match stream.root_component {
-            Some(root) => stream.roots.get(&root),
-            None if stream.roots.len() == 1 => stream.roots.values().next(),
-            None => None,
-        })
+        .and_then(super::components::StreamComponents::root)
         .map_or_else(crate::ids::archive_product_definition_id, |root| {
             crate::record_ids::neutral_component_id(&root.context_uuid)
         })
