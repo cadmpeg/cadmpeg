@@ -3,7 +3,7 @@
 //! patch a retained F3D archive in place.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Cursor, Write};
+use std::io::Write;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -739,167 +739,123 @@ pub(crate) fn write_semantic(
         })
         .collect::<BTreeMap<_, _>>();
 
-    let mut archive = zip::ZipArchive::new(Cursor::new(source_image)).map_err(|error| {
-        CodecError::malformed(format_args!("retained F3D ZIP is invalid: {error}"))
-    })?;
-    let output = Cursor::new(Vec::new());
-    let mut zip = zip::ZipWriter::new(output);
     let mut patched_protein_appearances = BTreeSet::new();
-    for index in 0..archive.len() {
-        let entry = archive.by_index_raw(index).map_err(|error| {
-            CodecError::malformed(format_args!("invalid F3D ZIP entry: {error}"))
-        })?;
-        let name = entry
-            .name()
-            .map_err(|error| {
-                CodecError::malformed(format_args!("invalid ZIP entry name: {error}"))
-            })?
-            .into_owned();
-        let compression = entry.compression();
-        let options = crate::zip_write::file_options(compression);
-        let expanded = source
-            .scan
-            .rewrite_member(&name, &entry, ctx.per_expand_allowance())?;
-        if entry.is_dir() {
-            if !expanded.is_empty() {
-                return Err(CodecError::NotImplemented(format!(
-                    "ZIP directory {name} carries a payload"
-                )));
+    let patch_member =
+        |name: &str, bytes: &mut Vec<u8>, notes: &mut Vec<String>| -> Result<(), CodecError> {
+            parameter_edits.rewrite_index(name, bytes);
+            if let Some(cage) = user_knot_edits.remove(name) {
+                *bytes = crate::tsm::user_knots::rewrite(ctx, name, bytes, &cage)?;
             }
-            if compression == zip::CompressionMethod::ZSTD {
-                zip.raw_copy_file(entry).map_err(|error| {
-                    CodecError::malformed(format_args!("cannot copy ZIP directory {name}: {error}"))
-                })?;
-            } else {
-                zip.add_directory(name, options).map_err(|error| {
-                    CodecError::malformed(format_args!("cannot write F3D directory: {error}"))
-                })?;
+            if let Some(configuration) = configuration_edits.get(name) {
+                bytes.clone_from(configuration);
             }
-            continue;
-        }
-        drop(entry);
-        let mut bytes = expanded.to_vec();
-        parameter_edits.rewrite_index(&name, &mut bytes);
-        if let Some(cage) = user_knot_edits.remove(&name) {
-            bytes = crate::tsm::user_knots::rewrite(ctx, &name, &bytes, &cage)?;
-        }
-        if let Some(configuration) = configuration_edits.get(&name) {
-            bytes.clone_from(configuration);
-        }
-        if active_brep.is_some_and(|active| &name == active) {
-            patch_geometry(
-                &mut bytes,
-                &geometry::GeometryEdits {
-                    positions: &positions,
-                    lines: &lines,
-                    conics: &conics,
-                    degenerate_curves: &degenerate_curves,
-                    planes: &planes,
-                    spheres: &spheres,
-                    tori: &tori,
-                    cones: &cones,
-                    body_transforms: &body_transform_edits,
-                    entity_colors: &entity_color_edits,
-                    edge_ranges: &edge_range_edits,
-                    face_senses: &face_sense_edits,
-                    coedge_senses: &coedge_sense_edits,
-                    procedural_surface_edits: &extrusion_direction_edits,
-                    nurbs_surfaces: &nurbs_surface_edits,
-                    nurbs_curves: &nurbs_curve_edits,
-                    pcurves: &pcurve_edits,
-                    procedural_curve_edits: &procedural_curve_edits,
-                    procedural_surface_fits: &procedural_surface_fit_edits,
-                    creation_timestamps: &creation_timestamp_edits,
-                    edge_continuities: &edge_continuity_edits,
-                    vertex_ownerships: &vertex_ownership_edits,
-                    face_sidedness: &face_sidedness_edits,
-                    tolerant_edges: &tolerant_edge_edits,
-                    tolerant_vertices: &tolerant_vertex_edits,
-                },
-            )?;
-            patch_transform_hints(&mut bytes, &transform_hint_edits)?;
-            patch_tolerant_coedge_parameters(&mut bytes, &tolerant_coedge_edits)?;
-            patch_wire_topologies(&mut bytes, &wire_topology_edits)?;
-            patch_edge_ownerships(&mut bytes, &edge_ownership_edits)?;
-            patch_body_native_keys(&mut bytes, &body_native_key_edits.asm)?;
-            if let Some(edits) = history_state_edits.get(&name) {
-                patch_history_states(&mut bytes, edits)?;
-            }
-        } else {
-            if name.ends_with(".protein") && !protein_appearance_edits.is_empty() {
-                let protein = crate::materials::protein_source(ctx, &source.scan, &name)?;
-                let (patched_bytes, patched_guids) = crate::materials::patch_protein_source(
-                    &protein,
-                    &protein_appearance_edits,
-                    notes,
-                    ctx,
+            if active_brep.is_some_and(|active| name == active) {
+                patch_geometry(
+                    bytes,
+                    &geometry::GeometryEdits {
+                        positions: &positions,
+                        lines: &lines,
+                        conics: &conics,
+                        degenerate_curves: &degenerate_curves,
+                        planes: &planes,
+                        spheres: &spheres,
+                        tori: &tori,
+                        cones: &cones,
+                        body_transforms: &body_transform_edits,
+                        entity_colors: &entity_color_edits,
+                        edge_ranges: &edge_range_edits,
+                        face_senses: &face_sense_edits,
+                        coedge_senses: &coedge_sense_edits,
+                        procedural_surface_edits: &extrusion_direction_edits,
+                        nurbs_surfaces: &nurbs_surface_edits,
+                        nurbs_curves: &nurbs_curve_edits,
+                        pcurves: &pcurve_edits,
+                        procedural_curve_edits: &procedural_curve_edits,
+                        procedural_surface_fits: &procedural_surface_fit_edits,
+                        creation_timestamps: &creation_timestamp_edits,
+                        edge_continuities: &edge_continuity_edits,
+                        vertex_ownerships: &vertex_ownership_edits,
+                        face_sidedness: &face_sidedness_edits,
+                        tolerant_edges: &tolerant_edge_edits,
+                        tolerant_vertices: &tolerant_vertex_edits,
+                    },
                 )?;
-                bytes = patched_bytes;
-                patched_protein_appearances.extend(patched_guids);
+                patch_transform_hints(bytes, &transform_hint_edits)?;
+                patch_tolerant_coedge_parameters(bytes, &tolerant_coedge_edits)?;
+                patch_wire_topologies(bytes, &wire_topology_edits)?;
+                patch_edge_ownerships(bytes, &edge_ownership_edits)?;
+                patch_body_native_keys(bytes, &body_native_key_edits.asm)?;
+                if let Some(edits) = history_state_edits.get(name) {
+                    patch_history_states(bytes, edits)?;
+                }
+            } else {
+                if name.ends_with(".protein") && !protein_appearance_edits.is_empty() {
+                    let protein = crate::materials::protein_source(ctx, &source.scan, name)?;
+                    let (patched_bytes, patched_guids) = crate::materials::patch_protein_source(
+                        &protein,
+                        &protein_appearance_edits,
+                        notes,
+                        ctx,
+                    )?;
+                    *bytes = patched_bytes;
+                    patched_protein_appearances.extend(patched_guids);
+                }
+                if let Some(edits) = sketch_point_edits.get(name) {
+                    patch_sketch_points(bytes, edits)?;
+                }
+                if let Some(edits) = sketch_curve_edits.get(name) {
+                    patch_sketch_curves(bytes, edits)?;
+                }
+                if let Some(edits) = sketch_relation_edits.get(name) {
+                    patch_sketch_relations(bytes, edits)?;
+                }
+                if let Some(edits) = persistent_reference_edits.get(name) {
+                    patch_persistent_references(bytes, edits)?;
+                }
+                if let Some(edits) = construction_recipe_edits.get(name) {
+                    patch_construction_recipes(bytes, edits)?;
+                }
+                if let Some(edits) = body_member_edits.get(name) {
+                    patch_body_members(bytes, edits)?;
+                }
+                if let Some(edits) = body_visibility_edits.get(name) {
+                    patch_body_visibilities(bytes, edits)?;
+                }
+                if let Some(edits) = body_native_key_edits.design.get(name) {
+                    patch_design_body_keys(bytes, edits)?;
+                }
+                if let Some(edits) = entity_header_edits.get(name) {
+                    patch_entity_headers(bytes, edits)?;
+                }
+                if let Some(edits) = design_type_edits.get(name) {
+                    patch_design_types(bytes, edits)?;
+                }
+                if let Some(edits) = lost_edge_edits.get(name) {
+                    patch_lost_edge_references(bytes, edits)?;
+                }
+                if let Some(edits) = material_assignment_edits.get(name) {
+                    patch_material_assignments(bytes, edits)?;
+                }
+                if let Some(edits) = act_guid_edits.get(name) {
+                    patch_act_guids(bytes, edits)?;
+                }
+                if let Some(edits) = act_link_edits.get(name) {
+                    patch_act_links(bytes, edits)?;
+                }
+                if let Some(edits) = act_entity_edits.get(name) {
+                    patch_act_entities(bytes, edits)?;
+                }
             }
-            if let Some(edits) = sketch_point_edits.get(&name) {
-                patch_sketch_points(&mut bytes, edits)?;
-            }
-            if let Some(edits) = sketch_curve_edits.get(&name) {
-                patch_sketch_curves(&mut bytes, edits)?;
-            }
-            if let Some(edits) = sketch_relation_edits.get(&name) {
-                patch_sketch_relations(&mut bytes, edits)?;
-            }
-            if let Some(edits) = persistent_reference_edits.get(&name) {
-                patch_persistent_references(&mut bytes, edits)?;
-            }
-            if let Some(edits) = construction_recipe_edits.get(&name) {
-                patch_construction_recipes(&mut bytes, edits)?;
-            }
-            if let Some(edits) = body_member_edits.get(&name) {
-                patch_body_members(&mut bytes, edits)?;
-            }
-            if let Some(edits) = body_visibility_edits.get(&name) {
-                patch_body_visibilities(&mut bytes, edits)?;
-            }
-            if let Some(edits) = body_native_key_edits.design.get(&name) {
-                patch_design_body_keys(&mut bytes, edits)?;
-            }
-            if let Some(edits) = entity_header_edits.get(&name) {
-                patch_entity_headers(&mut bytes, edits)?;
-            }
-            if let Some(edits) = design_type_edits.get(&name) {
-                patch_design_types(&mut bytes, edits)?;
-            }
-            if let Some(edits) = lost_edge_edits.get(&name) {
-                patch_lost_edge_references(&mut bytes, edits)?;
-            }
-            if let Some(edits) = material_assignment_edits.get(&name) {
-                patch_material_assignments(&mut bytes, edits)?;
-            }
-            if let Some(edits) = act_guid_edits.get(&name) {
-                patch_act_guids(&mut bytes, edits)?;
-            }
-            if let Some(edits) = act_link_edits.get(&name) {
-                patch_act_links(&mut bytes, edits)?;
-            }
-            if let Some(edits) = act_entity_edits.get(&name) {
-                patch_act_entities(&mut bytes, edits)?;
-            }
-        }
-        parameter_edits.rewrite_bulk(&name, &mut bytes)?;
-        if compression == zip::CompressionMethod::ZSTD {
-            crate::zip_write::write_zstd_member(
-                &mut zip,
-                &mut archive,
-                index,
-                expanded,
-                &bytes,
-                notes,
-            )?;
-            continue;
-        }
-        zip.start_file(name, options).map_err(|error| {
-            CodecError::malformed(format_args!("cannot write F3D entry: {error}"))
-        })?;
-        zip.write_all(&bytes)?;
-    }
+            parameter_edits.rewrite_bulk(name, bytes)
+        };
+    let output = crate::zip_write::rewrite(
+        ctx,
+        source_image,
+        "F3D",
+        notes,
+        |name, entry| source.scan.rewrite_member(name, entry),
+        patch_member,
+    )?;
     if !user_knot_edits.is_empty() {
         return Err(CodecError::NotImplemented(
             "one or more edited T-spline surfaces have no writable TSM member".into(),
@@ -910,10 +866,6 @@ pub(crate) fn write_semantic(
             "one or more edited F3D appearances have no writable Protein carrier".into(),
         ));
     }
-    let output = zip
-        .finish()
-        .map_err(|error| CodecError::malformed(format_args!("cannot finish F3D ZIP: {error}")))?
-        .into_inner();
     parameter_edits.verify(ctx, token, &output, table_target, &mut table_losses)?;
     parameter_edits.stale_losses(target, &mut table_losses);
     if let Some(tables) = tables {

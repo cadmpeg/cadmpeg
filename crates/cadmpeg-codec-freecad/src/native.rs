@@ -9,6 +9,7 @@ pub(crate) mod joint;
 pub(crate) mod object_identity;
 
 use crate::attachment::MapModeIndex;
+use cadmpeg_container::MemberPath;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::units::FiniteVector;
 use frame::FiniteFrame;
@@ -97,6 +98,7 @@ pub(crate) fn payload_of(id: &str, is_payload: impl Fn(&str) -> bool) -> Option<
 mod tests {
 
     use super::{model_id, native_child_id, native_id};
+    use cadmpeg_container::MemberPath;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -3173,7 +3175,7 @@ struct ArchiveEntryName(String);
 impl TryFrom<String> for ArchiveEntryName {
     type Error = &'static str;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if is_safe_entry_name(&value) {
+        if MemberPath::of(&value) == MemberPath::File {
             Ok(Self(value))
         } else {
             Err("unsafe ZIP entry path")
@@ -3196,14 +3198,6 @@ impl TryFrom<Vec<String>> for EntryReferences {
             Err("entry reference identity is invalid".into())
         }
     }
-}
-
-/// Check the exact ZIP name used by source scans and retained entry records.
-pub(crate) fn is_safe_entry_name(name: &str) -> bool {
-    !name.contains('\\')
-        && !name
-            .split('/')
-            .any(|component| component.is_empty() || component == "." || component == "..")
 }
 
 impl<'a> EntryRecord<'a> {

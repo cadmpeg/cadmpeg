@@ -23,7 +23,6 @@ use cadmpeg_ir::native::NativeNamespace;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
 use serde::de::DeserializeOwned;
-use zip::write::SimpleFileOptions;
 
 use crate::native::{
     ArchiveSpan, ArchiveSpanRole, EntryEncoding, EntryFacts, ExtensionRecord, ObjectRecord,
@@ -169,9 +168,7 @@ fn write_seekable(
 
     {
         let mut archive = zip::ZipWriter::new(&mut *output);
-        let file_options = SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated)
-            .last_modified_time(zip::DateTime::default());
+        let file_options = cadmpeg_container::member_options(zip::CompressionMethod::Deflated);
         let write =
             |archive: &mut zip::ZipWriter<_>, name: &str, data: &[u8]| -> Result<(), CodecError> {
                 archive.start_file(name, file_options).map_err(|error| {

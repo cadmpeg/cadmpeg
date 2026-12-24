@@ -94,6 +94,10 @@ impl CodecBackend for StepCodec {
         })
     }
 
+    fn is_package_member(name: &str) -> bool {
+        archive::is_root_name(name)
+    }
+
     fn inspect_impl(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,

@@ -753,7 +753,7 @@ fn sketch_geometry_group_does_not_create_legacy_sketch_header() {
         &[(50, 0)],
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
         .unwrap();
@@ -876,7 +876,7 @@ fn a_legacy_sketch_header_does_not_depend_on_the_name_of_the_asset_folder() {
         &[(50, 0)],
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     for (name, bytes) in [("BulkStream", &bulk), ("MetaStream", &meta)] {
         zip.start_file(

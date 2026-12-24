@@ -66,7 +66,7 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
     );
     let mut source = zip::ZipArchive::new(Cursor::new(base)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
         let name = entry.name().unwrap().into_owned();

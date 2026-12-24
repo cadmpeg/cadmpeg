@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
 
+use cadmpeg_container::member_options;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -25,11 +26,12 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
 use serde_json::Value;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, System, ZipWriter};
+use zip::{CompressionMethod, ZipWriter};
 
 use crate::loss::SolidcraftLossCode;
 use crate::package::{Package, DOCUMENT_MEMBER, MARKER_MEMBER};
+
+use super::zip_error;
 
 /// The member prefix of the model cache.
 const CACHE_PREFIX: &str = "cache/";
@@ -174,18 +176,8 @@ fn patch(document: &mut Value, edits: &[Edit]) -> Result<(), CodecError> {
     Ok(())
 }
 
-fn options(method: CompressionMethod) -> SimpleFileOptions {
-    SimpleFileOptions::default()
-        .compression_method(method)
-        .system(System::Unix)
-}
-
 fn json_error(error: &serde_json::Error) -> CodecError {
     CodecError::malformed(format_args!("SolidCraft document: {error}"))
-}
-
-fn zip_error(error: &zip::result::ZipError) -> CodecError {
-    CodecError::malformed(format_args!("SolidCraft container: {error}"))
 }
 
 /// Write the edited design.
@@ -210,7 +202,7 @@ pub(super) fn write(
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         let mut dropped = 0_usize;
         let mut put = |name: &str, method, bytes: &[u8]| -> Result<(), CodecError> {
-            zip.start_file(name, options(method))
+            zip.start_file(name, member_options(method))
                 .map_err(|error| zip_error(&error))?;
             zip.write_all(bytes)?;
             Ok(())

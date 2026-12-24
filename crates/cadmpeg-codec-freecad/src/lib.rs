@@ -42,7 +42,6 @@ mod writer;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, Product, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -837,22 +836,11 @@ impl CodecBackend for FcstdCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         prefix: cadmpeg_core::decode::View<'_>,
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
-        let prefix = prefix.window();
-        if !prefix.starts_with(b"PK\x03\x04") {
-            if cadmpeg_container::ArchiveSnapshot::footer_lists(ctx, prefix, |name| {
-                name == "Document.xml"
-            })? {
-                return Ok(Confidence::Medium);
-            }
-            return Ok(Confidence::No);
-        }
-        if container::has_document_markers(ctx, prefix)? {
-            Ok(Confidence::High)
-        } else if contains(prefix, b"Document.xml") {
-            Ok(Confidence::Medium)
-        } else {
-            Ok(Confidence::Low)
-        }
+        container::confidence(ctx, prefix.window())
+    }
+
+    fn is_package_member(name: &str) -> bool {
+        container::is_document_member(name)
     }
 
     fn inspect_impl(

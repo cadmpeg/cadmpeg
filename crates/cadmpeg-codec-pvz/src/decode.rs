@@ -37,18 +37,18 @@ pub(crate) const MAX_OCCURRENCES: usize = 100_000;
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
     let package = Package::open(ctx, root)?;
     let structure_member = package.structure(ctx)?;
-    let classification = crate::dialect::classify(structure_member);
+    let (matched, dialect_loss) = crate::dialect::classify(structure_member);
     let mut losses: Vec<_> = package
         .recovery_loss()
         .into_iter()
-        .chain(classification.loss())
+        .chain(dialect_loss)
         .collect();
     let attributes = BTreeMap::from([(
         cadmpeg_core::nonblank_const!(ATTRIBUTE_STRUCTURE_MEMBER),
         package.structure_name().to_owned(),
     )]);
     let mut ir = CadIr::decoded(SourceMeta::classified(
-        DialectLayers::of(classification.into_matched()),
+        DialectLayers::of(matched),
         attributes,
     ));
     let mut geometry_transferred = false;

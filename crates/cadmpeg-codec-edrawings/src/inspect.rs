@@ -49,14 +49,14 @@ pub(crate) fn inspect<'a>(
     let losses = package
         .recovery_loss()
         .into_iter()
-        .chain(classification.loss())
+        .chain(classification.loss)
         .collect();
     let mut notes = vec![format!("{} members", package.member_count())];
     if let Ok(wrapper) = &wrapper {
         notes.push(describe(wrapper));
     }
     Ok(ContainerSummary::classified(
-        DialectLayers::of(classification.into_matched()),
+        DialectLayers::of(classification.matched),
         ContainerKind::Zip,
         entries,
         losses,

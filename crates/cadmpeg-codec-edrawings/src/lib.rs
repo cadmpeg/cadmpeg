@@ -73,6 +73,10 @@ impl CodecBackend for EdrawingsCodec {
         detect::confidence(ctx, prefix.window())
     }
 
+    fn is_package_member(name: &str) -> bool {
+        package::is_model_name(name)
+    }
+
     fn inspect_impl(
         &self,
         ctx: &DecodeContext<'_>,

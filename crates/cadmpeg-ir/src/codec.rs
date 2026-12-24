@@ -862,6 +862,13 @@ pub trait CodecBackend {
         prefix: View<'_>,
     ) -> Result<Confidence, CodecError>;
 
+    /// Whether `name` is the name of a ZIP member that tells a package of this
+    /// format from other ZIP packages. The default suits a format that is no ZIP
+    /// package, or that no single member name tells.
+    fn is_package_member(_name: &str) -> bool {
+        false
+    }
+
     /// Judge the whole source, after the registry proved that the detection
     /// prefix holds every byte of it. The default judges it as a prefix.
     fn detect_whole_impl(
@@ -954,6 +961,7 @@ mod sealed {
 ///     fn id(&self) -> FormatId { cadmpeg_ir::format_id!("rogue") }
 ///     fn native_token(&self) -> NativeToken { panic!("never runs") }
 ///     fn detect(&self, _: &DecodeContext<'_>, _: View<'_>) -> Result<Confidence, CodecError> { Ok(Confidence::No) }
+///     fn is_package_member(&self, _: &str) -> bool { false }
 ///     fn validate_native(&self, _: &DecodeContext<'_>, _: &cadmpeg_ir::CadIr, _: Option<&cadmpeg_ir::SourceFidelity>)
 ///         -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
 ///         Ok(Vec::new())
@@ -977,6 +985,10 @@ pub trait Codec: sealed::Sealed {
 
     /// Judge, from a leading byte prefix, whether this codec applies.
     fn detect(&self, ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError>;
+
+    /// Whether a ZIP member of this name tells a package of this format,
+    /// [`CodecBackend::is_package_member`].
+    fn is_package_member(&self, name: &str) -> bool;
 
     /// Judge the whole source, [`CodecBackend::detect_whole_impl`].
     fn detect_whole(
@@ -1054,6 +1066,10 @@ impl<C: CodecBackend + ?Sized> Codec for C {
 
     fn detect(&self, ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError> {
         self.detect_impl(ctx, prefix)
+    }
+
+    fn is_package_member(&self, name: &str) -> bool {
+        C::is_package_member(name)
     }
 
     fn detect_whole(

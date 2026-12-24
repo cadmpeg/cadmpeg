@@ -180,7 +180,7 @@ pub(super) fn read<'a>(
                         &studio_prefix(eid),
                         eid,
                         (
-                            crate::archive::cause_of(&error),
+                            Cause::Unreadable.of(&error),
                             OnshapeLossCode::AssemblyReferenceUnresolved,
                         ),
                         error.to_string(),

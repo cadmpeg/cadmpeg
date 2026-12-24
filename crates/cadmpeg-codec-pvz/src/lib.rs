@@ -70,6 +70,10 @@ impl CodecBackend for PvzCodec {
         detect::confidence(ctx, prefix.window())
     }
 
+    fn is_package_member(name: &str) -> bool {
+        package::is_structure_name(name)
+    }
+
     fn inspect_impl(
         &self,
         ctx: &DecodeContext<'_>,

@@ -1497,7 +1497,7 @@ fn write_path_protein_bounds_remain_local_constants() {
 fn oversized_nested_protein_entry_is_rejected_before_allocation() {
     let target = b"AssetData/InstanceProperties.bin";
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     zip.start_file(std::str::from_utf8(target).unwrap(), stored)
         .unwrap();
     zip.write_all(b"properties").unwrap();
@@ -1519,7 +1519,7 @@ const PROTEIN_PROPERTIES: &[u8] = b"AssetData/InstanceProperties.bin";
 /// A Protein package whose deflated property entry holds `payload`.
 fn deflated_protein(payload: &[u8]) -> Vec<u8> {
     let mut nested = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let deflated = crate::zip_write::file_options(CompressionMethod::Deflated);
+    let deflated = cadmpeg_container::member_options(CompressionMethod::Deflated);
     nested
         .start_file(std::str::from_utf8(PROTEIN_PROPERTIES).unwrap(), deflated)
         .unwrap();

@@ -840,7 +840,7 @@ fn write_archive<W: Write + Seek>(
     entries: &ArchiveEntries<'_>,
 ) -> Result<(), CodecError> {
     let mut archive = zip::ZipWriter::new(staged);
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     // A name ending in `/` is a directory entry.
     let mut entry = |name: String, bytes: &[u8]| -> Result<(), CodecError> {
         let created = if name.ends_with('/') {

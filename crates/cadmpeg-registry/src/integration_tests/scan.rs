@@ -171,3 +171,26 @@ fn scan_registry_prefixed_zip_detection_keeps_payload_unexpanded() {
     assert!(matches!(scan.stop_reason, Some(StopReason::Unsupported(_))));
     assert!(scan.census.is_none());
 }
+
+#[test]
+fn a_zip_scan_knows_a_format_by_the_name_of_one_member() {
+    for (compiled, name, format) in [
+        (cfg!(feature = "edrawings"), "eModel", "edrawings"),
+        (cfg!(feature = "solidcraft"), "document.json", "solidcraft"),
+        (cfg!(feature = "step"), "ISO-10303.p21", "step"),
+        (cfg!(feature = "usd"), "layers/root.usdc", "usd"),
+        (cfg!(feature = "f3d"), "Breps.BlobParts/a.smbh", "f3d"),
+        (true, "readme.txt", ""),
+    ] {
+        if !compiled {
+            continue;
+        }
+        let source = cadmpeg_test_support::zip_fixture::stored_archive(&[(name, b"payload")]);
+        let expected = (!format.is_empty()).then_some(format);
+        assert_eq!(
+            scan_with_defaults(&source).format.as_deref(),
+            expected,
+            "{name}"
+        );
+    }
+}

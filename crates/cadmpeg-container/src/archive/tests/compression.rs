@@ -133,7 +133,7 @@ fn a_payload_larger_than_one_read_is_reassembled_for_every_method() {
     }
 }
 
-/// `open_expanded` must not treat a SHORT read as end of stream, nor an error as one.
+/// An expansion must not treat a SHORT read as end of stream, nor an error as one.
 ///
 /// This drives the expansion loop directly instead of through a decoder, and that is the
 /// point. The obvious fixture -- a
@@ -150,31 +150,25 @@ fn a_payload_larger_than_one_read_is_reassembled_for_every_method() {
 /// and `0` only at end of stream, so the reader below is a conforming one that exercises
 /// exactly the contract.
 #[test]
-fn open_expanded_is_not_defeated_by_a_short_read_or_an_error() {
+fn an_expansion_is_not_defeated_by_a_short_read_or_an_error() {
     let plain = zip_fixture::zstd_golden_plaintext();
-    // Only the record matters here: it declares `plain`'s size and CRC-32.
-    let bytes = zip_fixture::archive(&[RawEntry::compressed(
-        "probe",
-        zip_fixture::DEFLATE,
-        &deflate(&plain),
-        &plain,
-    )]);
     let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).expect("root");
-    let snapshot = ArchiveSnapshot::new(&ctx, root).expect("archive snapshots");
-    let entry = snapshot.entry("probe").expect("record");
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&plain, &arena, &DecodePolicy::default()).expect("root");
+    let spec = ExpandSpec::Exact(cadmpeg_core::decode::u64_from_index(plain.len()));
 
     // Short reads must be reassembled in full.
     for step in [1_usize, 7, 4096] {
         let mut rest = plain.as_slice();
-        let view = ArchiveSnapshot::open_expanded(&ctx, entry, |chunk| {
+        let mut writer = ctx.begin_expand(spec).expect("the size fits the policy");
+        write_chunks(&mut writer, |chunk| {
             let n = step.min(chunk.len()).min(rest.len());
             chunk[..n].copy_from_slice(&rest[..n]);
             rest = &rest[n..];
             Ok(n)
         })
         .expect("expansion succeeds");
+        let view = writer.finalize().expect("the size is exact");
         assert_eq!(
             view.window(),
             plain.as_slice(),
@@ -184,7 +178,8 @@ fn open_expanded_is_not_defeated_by_a_short_read_or_an_error() {
 
     // A mid-stream error must propagate, not read as end of stream.
     let mut served = 0_usize;
-    let result = ArchiveSnapshot::open_expanded(&ctx, entry, |chunk| {
+    let mut writer = ctx.begin_expand(spec).expect("the size fits the policy");
+    let result = write_chunks(&mut writer, |chunk| {
         if served >= 4096 {
             return Err(CodecError::Malformed(
                 "planted mid-stream read error".into(),

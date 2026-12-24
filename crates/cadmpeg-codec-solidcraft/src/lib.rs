@@ -102,6 +102,10 @@ impl CodecBackend for SolidcraftCodec {
         detect::confidence(ctx, prefix.window())
     }
 
+    fn is_package_member(name: &str) -> bool {
+        package::is_design_member(name)
+    }
+
     fn inspect_impl(
         &self,
         ctx: &DecodeContext<'_>,

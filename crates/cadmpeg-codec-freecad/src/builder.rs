@@ -4,10 +4,10 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Write};
 
+use cadmpeg_container::{member_options, MemberPath};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
-use zip::write::SimpleFileOptions;
 
 use crate::FcstdCodec;
 
@@ -171,7 +171,7 @@ impl FcstdDocumentBuilder {
         bytes: Vec<u8>,
     ) -> Result<&mut Self, CodecError> {
         let name = name.into();
-        if !crate::native::is_safe_entry_name(&name) || name == "Document.xml" {
+        if MemberPath::of(&name) != MemberPath::File || name == "Document.xml" {
             return Err(CodecError::malformed(format_args!(
                 "invalid source-less FCStd side entry {name:?}"
             )));
@@ -209,9 +209,7 @@ impl FcstdDocumentBuilder {
         let mut cursor = Cursor::new(Vec::new());
         {
             let mut archive = zip::ZipWriter::new(&mut cursor);
-            let options = SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated)
-                .last_modified_time(zip::DateTime::default());
+            let options = member_options(zip::CompressionMethod::Deflated);
             archive
                 .start_file("Document.xml", options)
                 .map_err(|error| CodecError::Malformed(error.to_string()))?;
