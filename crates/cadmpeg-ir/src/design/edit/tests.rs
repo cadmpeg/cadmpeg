@@ -415,6 +415,32 @@ fn two_booleans_compare_only_for_equality() {
 }
 
 #[test]
+fn a_power_takes_each_whole_exponent_and_an_exact_root() {
+    for (text, expected) in [
+        ("100^0.5", 10.0),
+        ("(-3)^(100^0.5)", 59_049.0),
+        ("(-1)^4294967296", 1.0),
+        ("(-2)^(-3)", -0.125),
+        ("0^0", 1.0),
+    ] {
+        let Ok(Value::Number { value, quantity }) = value_of(text) else {
+            panic!("{text} has a value");
+        };
+        assert_eq!(
+            (value.get(), quantity),
+            (expected, Quantity::REAL),
+            "{text}"
+        );
+    }
+    for text in ["0^(-1)", "(-2)^0.5", "10^400"] {
+        assert!(
+            matches!(value_of(text), Err(EvalError::Domain(_))),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn a_deep_tree_evaluates_on_a_small_thread() {
     let mut node: Node<ParameterRef> = parse("1[mm]", &[], &[]).unwrap();
     for _ in 0..100_000 {
