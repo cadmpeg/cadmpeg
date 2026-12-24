@@ -122,6 +122,14 @@ that identify the side of the travel.
 
 **Need.** Saved sketches with a constraint at each of these positions, with stored geometry that identifies the point.
 
+## SK-01. Sketch conics with a normal along -Z
+
+**Question.** Do `AngleXU` and the stored bounds of a sketch conic with normal `-Z` give the points that the specification states, and does a `MajorAngle`, an `AxisAngle`, or a major-axis direction with this normal need the same reflection?
+
+**Known.** With normal `+Z`, the stored ends of each bounded conic are the vertices of the stored sketch shape. For normal `-Z` the decoder measures `AngleXU` from `-X` and reverses the bounds, and reads the other keys as sketch angles with `fcstd/sketch.conic-normal-assumed`.
+
+**Need.** A saved sketch with a bounded conic of each class and normal `-Z`, with its stored shape.
+
 ## EX-4065B. Sketch attachment modes without a mapped input role
 
 **Question.** Which semantic input roles correspond to sketch attachment modes such as `NormalToEdge` and `InertialCS` when a sketch links reference subelements?

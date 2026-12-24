@@ -33,6 +33,7 @@ mod sheet_metal;
 mod sheet_metal_walls;
 mod sketch_arc_normal;
 mod sketch_bspline;
+mod sketch_stored_geometry;
 mod unknown_key_sweep;
 mod unreadable_shapes;
 mod visibility;

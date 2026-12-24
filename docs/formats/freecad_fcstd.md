@@ -2268,7 +2268,10 @@ from `AngleXU` when present, else `AxisAngle`. The `gp_Ax2` reflection for norma
 only to `AngleXU`, the key that `GeomConic::getAngleXU` writes. No file under `corpus/` stores
 `MajorAngle`, `AxisAngle`, or a two-component major-axis direction with a normal `-Z`. The decoder
 reads these keys as sketch angles or directions, applies the normal only to the parameter
-interval, and charges `sketch.conic-normal-assumed` naming the key when the normal is `-Z`. Sketch endpoint positions 1 and 2 select the start and end of the
+interval, and charges `sketch.conic-normal-assumed` naming the key when the normal is `-Z`. In
+`corpus/freecad_fcstd/fixtures/sketch_conics.FCStd` the ends of the arcs of ellipse, hyperbola, and
+parabola, from `AngleXU` and the bounds with normal `+Z`, are the vertices of the stored sketch shape.
+No sketch under `corpus/` stores a normal `-Z`. Sketch endpoint positions 1 and 2 select the start and end of the
 counterclockwise interval. An absent `AngleXU` on a circular arc is zero; an ellipse, hyperbola,
 or parabola with no axis angle or direction stays a named native geometry record. An absent
 normal component takes its value in the default normal `(0, 0, 1)`. A normal component that is
