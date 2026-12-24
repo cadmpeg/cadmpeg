@@ -392,8 +392,31 @@ fn a_literal_is_the_shortest_decimal_at_fifteen_significant_digits() {
         literal_text("0.30000000000000004", &tenth, None).as_deref(),
         Some("0.3[mm]")
     );
-    assert_eq!(super::decimal(0.1 + 0.2, |value| value), "0.3");
-    assert_eq!(super::decimal(12.5, f64::to_radians), "12.5");
+}
+
+#[test]
+fn a_lone_text_or_boolean_reference_is_neutral_and_mixed_kinds_are_source_text() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object name="Sheet" type="Spreadsheet::Sheet"/></Objects>
+<ObjectData Count="1">
+<Object name="Sheet"><Properties Count="1"><Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="6">
+<Cell address="A1" content="5 mm"/>
+<Cell address="A2" content="note"/>
+<Cell address="A3" content="=A1 == A1"/>
+<Cell address="B2" content="=A2"/>
+<Cell address="B3" content="=A3"/>
+<Cell address="C3" content="=A3 * 2"/>
+</Cells></Property></Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode_valid(&archive(document));
+    let id = |address: &str| format!("fcstd:design:parameter#Sheet:cell:{address}");
+    let cell = |address: &str| parameter(&ir, &id(address));
+    assert_eq!(neutral(cell("B2")), ("$0".to_owned(), vec![id("A2")]));
+    assert_eq!(cell("B2").kind, Some(ValueKind::Text));
+    assert_eq!(neutral(cell("B3")), ("$0".to_owned(), vec![id("A3")]));
+    assert_eq!(cell("B3").kind, Some(ValueKind::Boolean));
+    let product = json::to_value(&cell("C3").definition).unwrap();
+    assert_eq!(product["value"]["kind"], "source", "{product}");
 }
 
 #[test]

@@ -28,7 +28,7 @@ pub(crate) fn resolve_operation_selections(
     read: &mut [ReadFeature],
     properties: &[PropertyRecord],
     occurrences: &[TopologyOccurrence],
-    cycle_affected: &BTreeSet<String>,
+    in_cycle: &BTreeSet<String>,
     intermediate: &HashSet<&str>,
 ) {
     if read
@@ -52,7 +52,7 @@ pub(crate) fn resolve_operation_selections(
         })
         .collect::<HashMap<_, _>>();
     let precedes = |owner: &str, target: &str| {
-        if cycle_affected.contains(owner) || cycle_affected.contains(target) {
+        if in_cycle.contains(owner) || in_cycle.contains(target) {
             return false;
         }
         let Some(owner_feature) = features_by_native.get(owner) else {

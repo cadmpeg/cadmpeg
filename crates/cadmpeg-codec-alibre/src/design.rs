@@ -47,7 +47,7 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::portable::Portable;
@@ -1023,35 +1023,14 @@ impl Projection<'_> {
             ParameterKind::Real => (ValueKind::Quantity(Quantity::REAL), None),
             ParameterKind::Integer(_) => (ValueKind::Integer, None),
         };
-        let unit = symbol
-            .map(|symbol| -> Result<Unit, CodecError> {
-                Ok(Unit(vec![UnitFactor {
-                    symbol,
-                    power: std::num::NonZeroI8::new(1).ok_or_else(|| invalid("unit power"))?,
-                }]))
-            })
-            .transpose()?;
-        let literal_unit = unit.clone().unwrap_or_else(|| Unit(Vec::new()));
+        let unit = symbol.map(Unit::from);
         let value = FiniteReal::new(parameter.value)
             .ok_or_else(|| invalid("a parameter value is not finite"))?;
         let definition = match equation {
             Some(expression) => expression,
-            None => match NonNegativeReal::new(parameter.value) {
-                Some(number) => Expression::Neutral(Neutral(Node::Number {
-                    value: number,
-                    unit: literal_unit,
-                })),
-                None => Expression::Source {
-                    dialect: cadmpeg_ir::design::expr::ExpressionDialect::Native(
-                        NonBlankString::new("alibre")
-                            .ok_or_else(|| invalid("the dialect name is blank"))?,
-                    ),
-                    tokens: vec![cadmpeg_ir::design::expr::ExpressionToken::Text(
-                        parameter.value.to_string(),
-                    )],
-                    unplaced: Vec::new(),
-                },
-            },
+            None => Node::stored(parameter.value, unit.clone().unwrap_or_default())
+                .map(|literal| Expression::Neutral(Neutral(literal)))
+                .ok_or_else(|| invalid("a parameter value is not finite"))?,
         };
         let owner = self
             .owners
