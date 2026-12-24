@@ -689,7 +689,10 @@ fn run_intersect(
     operation: DesignExtrudeOperation,
     named: &[&str],
     sweep: (TravelStart, bool, TravelSides),
-) -> (Option<PlanarProfileRef>, [bool; 13]) {
+) -> (
+    Option<PlanarProfileRef>,
+    crate::design::geometry::AssumedFlags,
+) {
     run_intersect_with_gaps(lines, before, after, operation, named, sweep, &[])
 }
 
@@ -703,7 +706,10 @@ fn run_intersect_with_gaps(
     named: &[&str],
     sweep: (TravelStart, bool, TravelSides),
     gaps: &[i64],
-) -> (Option<PlanarProfileRef>, [bool; 13]) {
+) -> (
+    Option<PlanarProfileRef>,
+    crate::design::geometry::AssumedFlags,
+) {
     use crate::design::geometry::ProfileGeometryWork;
     use crate::design::profile_select::ScopedExtrudeProfileResolution;
     use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};

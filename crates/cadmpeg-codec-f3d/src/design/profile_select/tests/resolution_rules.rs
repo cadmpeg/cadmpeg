@@ -202,6 +202,16 @@ fn multiloop_fallback_selects_smallest_profile() {
             resolved,
             ProfileRef::Planar(PlanarProfileRef::sketch_profiles(sk_id, vec![1]).unwrap())
         );
+        profile_work.finish_selection();
+        let codes: Vec<_> = profile_work
+            .losses()
+            .into_iter()
+            .map(|loss| loss.code)
+            .collect();
+        assert_eq!(
+            codes,
+            [crate::loss::F3dLossCode::FeatureProfileShortestLoopAssumed.kind()]
+        );
     });
 }
 
