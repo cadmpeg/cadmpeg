@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::expr::Expression;
 use super::ids::{ContainerId, ParameterProgramId};
 use super::options::NativeOptions;
-use super::units::{Unit, ValueKind};
+use super::units::{Quantity, Unit, ValueKind};
 use crate::design::ids::{FeatureId, ParameterId};
 use crate::ids::{AttributeId, Identity, ProductDefinitionId};
 use crate::pmi::LimitsAndFits;
@@ -128,6 +128,39 @@ pub struct DesignParameter {
         deserialize_with = "deserialize_native_ref"
     )]
     pub native_ref: Option<Identity>,
+}
+
+impl DesignParameter {
+    /// The parameter that a reference dimension of the feature `owner`
+    /// measures, with its measured `value` in the canonical unit of
+    /// `quantity` where the source stores one.
+    #[must_use]
+    pub fn driven(
+        id: ParameterId,
+        scope: ProductDefinitionId,
+        owner: FeatureId,
+        quantity: Quantity,
+        value: Option<FiniteReal>,
+    ) -> Self {
+        Self {
+            id,
+            scope,
+            owner: Some(ParameterOwner::Feature(owner)),
+            position: None,
+            name: None,
+            kind: Some(ValueKind::Quantity(quantity)),
+            unit: None,
+            definition: ParameterDefinition::Driven,
+            value: value.map(ParameterValue::Number),
+            display: None,
+            tolerance: None,
+            decimals: None,
+            comment: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        }
+    }
 }
 
 /// The record the source lists a parameter under.

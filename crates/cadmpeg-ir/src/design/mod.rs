@@ -36,7 +36,9 @@ pub mod refs;
 pub mod regions;
 pub mod scope;
 pub mod selection;
+pub mod sketch_measure;
 pub mod spreadsheet;
+pub mod stated_relation;
 pub mod units;
 pub mod walk;
 
