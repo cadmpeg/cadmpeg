@@ -1400,9 +1400,9 @@ impl Structure<'_, '_> {
         let mut product = ProductDefinition::new(pid.clone(), Storage::Embedded);
         product.kind = Some(ProductDefinitionKind::Part);
         let part = self.index.parts.get(&reference).copied();
-        let name = part
-            .and_then(|part| part.get("name"))
-            .and_then(Value::as_str);
+        let (name, placed_name) = part
+            .and_then(|part| self.index.part_name(part))
+            .map_or((None, false), |(name, placed)| (Some(name), placed));
         let (document, element) = self.index.studio_key(instance);
         let unique_name = name.is_some_and(|name| {
             self.index
@@ -1410,7 +1410,6 @@ impl Structure<'_, '_> {
                 .get(&(document.clone(), element.clone(), name.into()))
                 == Some(&1)
         });
-        product.label = name.filter(|s| !s.trim().is_empty()).map(str::to_owned);
         let eid = text(instance, "elementId").map_err(Error::Decode)?;
         let local_document = self.index.local_document(instance);
         let pinned = self
@@ -1431,25 +1430,32 @@ impl Structure<'_, '_> {
                 .get(&(prefix.to_owned(), part_id.to_owned()))
                 .and_then(Option::as_ref)
         });
-        let matched = if external_body.is_some() {
-            external_body
-        } else if local_document && pinned && default_configuration {
-            name.filter(|_| unique_name)
-                .and_then(|name| {
-                    self.bodies
-                        .get(&(eid.into(), name.into()))
-                        .and_then(Option::as_ref)
-                })
-                .or(if single_part { single_body } else { None })
-        } else {
-            None
-        };
+        let local_bodies =
+            external_body.is_none() && local_document && pinned && default_configuration;
+        let named_body = name
+            .filter(|_| local_bodies && unique_name)
+            .and_then(|name| self.bodies.get(&(eid.into(), name.into())))
+            .and_then(Option::as_ref);
+        let matched = external_body
+            .or(named_body)
+            .or(single_body.filter(|_| local_bodies && single_part));
+        // The name of the instances is the name of the part only where it selects a body.
+        let label =
+            name.filter(|name| !name.trim().is_empty() && (!placed_name || named_body.is_some()));
+        product.label = label.map(str::to_owned);
         let studio_key = if external_body.is_some() {
             fetched.unwrap_or(eid)
         } else {
             eid
         };
         if let Some(body) = matched {
+            if placed_name && named_body.is_some() {
+                self.report.push_coded(
+                    &native,
+                    OnshapeLossCode::AssemblyPartNameAssumed,
+                    "the part record states no name; the part takes the final body that carries the name of its instances without their number",
+                );
+            }
             // Spellings of one part reference that bind the same final body
             // place the definition that lists it first.
             if let Some((owner, representation)) = self.claimed.get(body) {
@@ -1469,8 +1475,7 @@ impl Structure<'_, '_> {
                         }
                         if body_count == 1 {
                             if studio_product.label.is_none() {
-                                studio_product.label =
-                                    name.filter(|s| !s.trim().is_empty()).map(str::to_owned);
+                                studio_product.label = label.map(str::to_owned);
                             }
                             self.claimed.insert(body.clone(), (studio_id.clone(), None));
                             return Ok((studio_id, None));
@@ -1479,7 +1484,7 @@ impl Structure<'_, '_> {
                             studio_product,
                             self.representation_names.entry(position).or_default(),
                             Some(part_id),
-                            name,
+                            label,
                             body,
                         )?;
                         studio_product

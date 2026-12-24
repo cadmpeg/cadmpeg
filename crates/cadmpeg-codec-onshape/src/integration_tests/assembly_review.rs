@@ -615,6 +615,66 @@ fn unique_part_names_bind_two_bodies_and_duplicate_names_stay_unbound() {
     }
 }
 #[test]
+fn one_nameless_part_takes_a_name_from_its_instances_only_where_it_selects_a_body() {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use std::io::Cursor;
+    for (placed, two_bodies, label) in [
+        ("left", true, Some("left")),
+        ("renamed", true, None),
+        ("left", false, Some("left")),
+        ("renamed", false, None),
+    ] {
+        let mut definition = definition();
+        definition["parts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("name");
+        let instances = definition["rootAssembly"]["instances"]
+            .as_array_mut()
+            .unwrap();
+        for (position, instance) in instances.iter_mut().enumerate() {
+            instance["name"] = json!(format!("{placed} <{}>", position + 1));
+        }
+        let mut bytes = bundle(definition);
+        if two_bodies {
+            bytes = crate::test_support::review::members(&bytes, |members| {
+                members.insert(
+                    "partstudios/studio/export.step".into(),
+                    crate::test_support::review::two_body_step(),
+                );
+            });
+        }
+        let result = crate::OnshapeCodec::new(names_from_step)
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .unwrap();
+        let (ir, report, _) = result.into_parts();
+        for occurrence in &ir.model.occurrences {
+            let prototype = ir
+                .model
+                .product_definitions
+                .iter()
+                .find(|product| product.id == occurrence.prototype)
+                .unwrap();
+            assert_eq!(prototype.label.as_deref(), label, "{placed} {two_bodies}");
+            assert_eq!(
+                prototype.bodies.len(),
+                usize::from(label.is_some() || !two_bodies),
+                "{placed} {two_bodies}"
+            );
+        }
+        let assumed = report
+            .losses
+            .iter()
+            .filter(|loss| loss.code.to_string() == "onshape/assembly.part-name-assumed")
+            .count();
+        assert_eq!(
+            assumed,
+            usize::from(label.is_some()),
+            "{placed} {two_bodies}"
+        );
+    }
+}
+#[test]
 fn single_part_and_single_unnamed_body_bind_without_a_name_claim() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use std::io::Cursor;

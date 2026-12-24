@@ -1088,7 +1088,13 @@ or empty names the bundle's own document, and is local. An empty
 `documentMicroversion` is an omitted one. Part and body names establish
 a binding when the name is unique in both the Part Studio's part list and
 its final bodies. A Part Studio with one part and one final body establishes
-a binding independently of the name. A microversion equal to the pinned
+a binding independently of the name. A part record can omit its name. The part
+then takes the name of its instances without the trailing instance number: an
+instance `Lid <2>` names the part `Lid`. All instances of the part must state the
+same part name, and the uniqueness rule applies to it. Where this name selects
+the final body, also in a Part Studio with one part, the decoder charges
+`assembly.part-name-assumed` (ONSHAPE-4550). A name that selects no body is not
+the label of the part. A microversion equal to the pinned
 document microversion names the same reference as an omitted or empty
 microversion, a `default` configuration names the same reference as an omitted
 or empty configuration, and an omitted `documentId` names the same reference

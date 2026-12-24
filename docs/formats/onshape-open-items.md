@@ -327,3 +327,15 @@ Need: Save one sheet with a right-angle flange, change only `flangeAlignment` be
 Conflict: The opposite face reading moves the flange by one sheet thickness.
 
 Note: The decoder reads `OUTER` as the outer face on the edge, `INNER` as the inner face on the edge, and `distance` at a right angle from the intersection of the outer faces. Each reading charges `sheet-metal.flange-placement-assumed`. Another angle states no height datum.
+
+## ONSHAPE-4550 — Part records without a name
+
+Question: Which stored field links a part record that omits `name` to a final body of the exported STEP file?
+
+Known: A part record states `partId`. A final body in STEP states a name and no part id. An instance states the part name and an instance number, as in `Lid <2>` (`onshape.md`, `Part identity and final geometry`).
+
+Need: Save an assembly with two parts of one Part Studio, rename one instance in the assembly to the name of the other part, and compare the instance names, the part records, and the STEP product names.
+
+Conflict: A renamed instance can state a name that is not the name of its part.
+
+Note: The decoder takes the part name from the instances when all instances of the part agree and the name is unique among the parts and the final bodies, and charges `assembly.part-name-assumed`.

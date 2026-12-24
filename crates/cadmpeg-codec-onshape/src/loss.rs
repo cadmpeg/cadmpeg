@@ -91,6 +91,7 @@ pub(super) enum OnshapeLossCode {
     ExternalMemberMissing,
     ExternalReferenceMismatch,
     AssemblyReferenceUnresolved,
+    AssemblyPartNameAssumed,
     AssemblyRecordUnsupported,
     AssemblyRecordRepeated,
     AssemblyInstancesMissing,
@@ -195,6 +196,7 @@ impl OnshapeLossCode {
             Self::ExternalMemberMissing => "external.member-missing",
             Self::ExternalReferenceMismatch => "external.reference-mismatch",
             Self::AssemblyReferenceUnresolved => "assembly.reference-unresolved",
+            Self::AssemblyPartNameAssumed => "assembly.part-name-assumed",
             Self::AssemblyRecordUnsupported => "assembly.record-unsupported",
             Self::AssemblyRecordRepeated => "assembly.record-repeated",
             Self::AssemblyInstancesMissing => "assembly.instances-missing",
@@ -243,6 +245,10 @@ mod tests {
 
     #[test]
     fn external_loss_codes_are_pinned() {
+        assert_eq!(
+            OnshapeLossCode::AssemblyPartNameAssumed.code(),
+            "assembly.part-name-assumed"
+        );
         assert_eq!(
             OnshapeLossCode::SketchFaceProducerUnresolved.code(),
             "history.sketch-face-producer-unresolved"
