@@ -16,6 +16,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::{MemberOrder, OrderedSelection, Selection, SetSelection};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle};
 
 use super::super::break_corner;
@@ -474,9 +475,8 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
                 let surface = context.surfaces.iter().find(|row| row.id == face.surface)?;
                 let geometry = surface.geometry.solved()?;
                 let near = |point: [f64; 3]| {
-                    let point = point.map(|metres| metres * 1000.0);
-                    let distance = super::super::sketch::surface_distance(geometry, point)?;
-                    Some(distance <= EPS_SETBACK)
+                    let point = Point3::from(point.map(|metres| metres * 1000.0));
+                    Some(geometry.signed_distance(point)?.abs() <= EPS_SETBACK)
                 };
                 near(end)?.then(|| near(start)).flatten()
             });

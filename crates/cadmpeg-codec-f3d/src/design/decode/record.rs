@@ -6,7 +6,8 @@ use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
+use cadmpeg_ir::unknown::part::at_offset::PartsAtOffset;
+use cadmpeg_ir::unknown::part::{Cause, GivenUpPart, GivenUpRecord, Part};
 use cadmpeg_ir::{SourceProvenance, StreamName};
 
 /// Whether `error` ends the session rather than one record: an I/O error or a
@@ -68,9 +69,7 @@ impl<'a> DesignRecord<'a> {
     }
 }
 
-/// The error of a give-up for `cause` with the text `message`: a malformed
-/// input for [`Cause::Unreadable`], and a form without a reading for
-/// [`Cause::Undecoded`], so the loss text states the cause the loss charges.
+/// The part kind of a Design record given up with its frame.
 pub(crate) const DESIGN_RECORD_PART: &str = "design-record";
 
 /// The frame of a Design record: bytes `start..end` of the archive stream
@@ -129,13 +128,12 @@ impl GivenUpFrame {
         (self.cause, &self.error)
     }
 
-    /// Gives the frame up as a `design-record` part that keeps its bytes.
-    /// The inflated stream bytes are retained in no other record.
-    pub(crate) fn give_up(
+    /// The frame as a `design-record` part that keeps its bytes. The inflated
+    /// stream bytes are retained in no other record.
+    fn part<'s>(
         self,
-        ctx: &DecodeContext<'_>,
-        scan: &ContainerScan<'_>,
-    ) -> Result<GivenUpPart, CodecError> {
+        scan: &'s ContainerScan<'_>,
+    ) -> Result<(Part<'s>, Cause, String), CodecError> {
         let bytes = scan
             .entry_bytes(&self.stream)?
             .get(self.start..self.end)
@@ -149,49 +147,23 @@ impl GivenUpFrame {
             [ArenaClass::Design],
         )
         .in_stream(stream);
-        ctx.give_up_part(
-            part,
-            self.cause,
-            crate::loss::give_up_error(self.cause, self.error),
-        )
+        Ok((part, self.cause, self.error))
     }
 }
 
-/// Gives up each frame in `frames` as a part. Frames that start at one
-/// offset of one stream are one part, whose stub id the stream and offset
-/// mint: the part spans the longest of them, its loss states the text of
-/// every frame in the order the passes gave them, and it is unreadable when
-/// any frame is.
+/// Gives up each frame in `frames` as a part, the frames that start at one
+/// offset of one stream as one.
 pub(crate) fn give_up_frames(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     frames: impl IntoIterator<Item = GivenUpFrame>,
 ) -> Result<Vec<GivenUpPart>, CodecError> {
-    let mut merged: Vec<GivenUpFrame> = Vec::new();
-    let mut at = std::collections::HashMap::new();
+    let mut parts = PartsAtOffset::default();
     for frame in frames {
-        match at.entry((frame.stream.clone(), frame.start)) {
-            std::collections::hash_map::Entry::Occupied(slot) => {
-                let kept: &mut GivenUpFrame = &mut merged[*slot.get()];
-                kept.end = kept.end.max(frame.end);
-                if frame.cause == Cause::Unreadable {
-                    kept.cause = Cause::Unreadable;
-                }
-                if !kept.error.contains(&frame.error) {
-                    kept.error.push_str("; ");
-                    kept.error.push_str(&frame.error);
-                }
-            }
-            std::collections::hash_map::Entry::Vacant(slot) => {
-                slot.insert(merged.len());
-                merged.push(frame);
-            }
-        }
+        let (part, cause, why) = frame.part(scan)?;
+        parts.push(part, cause, why)?;
     }
-    merged
-        .into_iter()
-        .map(|frame| frame.give_up(ctx, scan))
-        .collect()
+    parts.give_up(ctx)
 }
 
 /// Contains an error at one record the caller then gives up. An I/O error or

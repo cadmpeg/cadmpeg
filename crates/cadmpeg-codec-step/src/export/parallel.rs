@@ -8,6 +8,7 @@ use std::hash::BuildHasher;
 use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::approximation::{
     AheadKind, ApproximatorView, BatchCommitOutcome, ExactCurvePeek, SampledCurvePeek, SurfacePeek,
@@ -65,45 +66,13 @@ impl<'a> Builder<'a> {
             .iter()
             .filter_map(|meta| (meta.eligible && meta.is_closed()).then_some(meta.complete)?)
             .collect();
-        if closed_regions.len() >= 2 && workers > 1 {
-            let chunk_size = closed_regions.len().div_ceil(workers).max(1);
-            let chunks: Vec<_> = closed_regions.chunks(chunk_size).collect();
-            if chunks.len() > 1 {
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let results: Vec<std::sync::Mutex<Option<Vec<NonManifoldSplit<'a>>>>> = (0..chunks
-                    .len())
-                    .map(|_| std::sync::Mutex::new(None))
-                    .collect();
-                let run = || loop {
-                    let ci = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(chunk) = chunks.get(ci) else {
-                        break;
-                    };
-                    let out = chunk
-                        .iter()
-                        .map(|shells| collect_non_manifold_splits(&self.tables, shells))
-                        .collect();
-                    if let Ok(mut guard) = results[ci].lock() {
-                        *guard = Some(out);
-                    }
-                };
-                cadmpeg_core::parallelism::join_pool(chunks.len() - 1, &run, run);
-                for cell in results {
-                    if let Some(batch) = cell.into_inner().ok().flatten() {
-                        for split in batch {
-                            apply_non_manifold_split(&mut self.tables, split);
-                        }
-                    }
-                }
-            } else {
-                for shells in closed_regions {
-                    self.split_non_manifold_edges(shells);
-                }
-            }
-        } else {
-            for shells in closed_regions {
-                self.split_non_manifold_edges(shells);
-            }
+        let splits = Schedule::at_once(workers).map_chunks(
+            &closed_regions,
+            closed_regions.len().div_ceil(workers).max(1),
+            |shells| collect_non_manifold_splits(&self.tables, shells),
+        );
+        for split in splits {
+            apply_non_manifold_split(&mut self.tables, split);
         }
 
         let mut items = Vec::new();
@@ -1143,47 +1112,12 @@ fn mark_dense_owner(owners: &mut [u32], idx: u32, reg_idx: u32, self_contained: 
 fn classify_regions<'a>(builder: &Builder<'a>, regions: &[RegionItem<'a>]) -> Vec<RegionPlan<'a>> {
     let tables = &builder.tables;
     let workers = cadmpeg_core::parallelism();
-    let entries: Vec<(RegionPlan<'a>, RegionTouches<'a>, bool)> =
-        if workers > 1 && regions.len() >= 16 {
-            let chunk_size = regions.len().div_ceil(workers).max(4);
-            let chunks: Vec<_> = regions.chunks(chunk_size).collect();
-            if chunks.len() > 1 {
-                type ClassifySlot<'c> =
-                    std::sync::Mutex<Option<Vec<(RegionPlan<'c>, RegionTouches<'c>, bool)>>>;
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let results: Vec<ClassifySlot<'a>> = (0..chunks.len())
-                    .map(|_| std::sync::Mutex::new(None))
-                    .collect();
-                let run = || loop {
-                    let ci = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(chunk) = chunks.get(ci) else {
-                        break;
-                    };
-                    let out = chunk
-                        .iter()
-                        .map(|item| classify_single_region(tables, *item))
-                        .collect();
-                    if let Ok(mut guard) = results[ci].lock() {
-                        *guard = Some(out);
-                    }
-                };
-                cadmpeg_core::parallelism::join_pool(chunks.len() - 1, &run, run);
-                results
-                    .into_iter()
-                    .flat_map(|cell| cell.into_inner().ok().flatten().into_iter().flatten())
-                    .collect()
-            } else {
-                regions
-                    .iter()
-                    .map(|item| classify_single_region(tables, *item))
-                    .collect()
-            }
-        } else {
-            regions
-                .iter()
-                .map(|item| classify_single_region(tables, *item))
-                .collect()
-        };
+    let entries: Vec<(RegionPlan<'a>, RegionTouches<'a>, bool)> = Schedule::at_once(workers)
+        .when(regions.len() >= 16)
+        .map_chunks(regions, regions.len().div_ceil(workers).max(4), |item| {
+            classify_single_region(tables, *item)
+        })
+        .collect();
 
     let empty_owner = u32::MAX - 1;
     let mut shell_owners = vec![empty_owner; tables.shells.len()];

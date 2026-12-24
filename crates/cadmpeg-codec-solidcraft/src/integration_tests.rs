@@ -1050,6 +1050,37 @@ fn values_the_document_does_not_state_are_not_byte_exact() {
 }
 
 #[test]
+fn a_long_list_of_a_native_feature_is_named_in_a_loss() {
+    let edges: Vec<_> = (0..400).map(|edge| json!(format!("E{edge}"))).collect();
+    let document = json!({
+        "format": "solidcraft/57", "name": "Long", "units": "mm", "params": [],
+        "features": [{"id": 7, "name": "Rest1", "suppressed": false, "type": "rest",
+                      "edges": edges, "height": 2, "note": " ", "face": null}]
+    });
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let native = features(&bytes)[0]["definition"]["operation"]["value"].clone();
+    let options = native["native_options"].as_object().unwrap();
+    assert_eq!(
+        options.keys().collect::<Vec<_>>(),
+        ["solidcraft:height", "solidcraft:note"]
+    );
+    let result = SolidcraftCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .unwrap();
+    let omitted: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.to_string() == "solidcraft/history.native-value-omitted")
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(
+        omitted,
+        ["feature 7: edges have no native option and stay in the retained document"]
+    );
+}
+
+#[test]
 fn a_body_transfer_is_a_native_operation() {
     let identity = json!([
         [1.0, 0.0, 0.0, 0.0],
@@ -1162,6 +1193,7 @@ fn body_and_face_looks_colour_the_cached_body() {
 }
 
 mod joint_limits;
+mod joints;
 mod looks;
 mod occurrences;
 mod parameters;

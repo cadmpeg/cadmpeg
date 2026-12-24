@@ -209,7 +209,7 @@ impl<'a> Objects<'a> {
             body_moves: move_body_translations(histories, lanes),
             combines: combine_selections(histories, lanes).0,
             drafts: draft_operands_of(histories, lanes)?,
-            face_moves: move_face_directions(histories, lanes),
+            face_moves: move_face_directions(histories, lanes, part_version),
             hole_positions,
             hole_profiles,
             plane_frames,

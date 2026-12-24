@@ -35,13 +35,14 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::{
     edge_ranges::unstated_edge_ranges, target::ResolvedWrite, ArenaCoverage, ArenaDisposition,
     ArenaDispositions, Consumption, EncodeInput, ExportBody, NativeDispositions, WritePath,
 };
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
@@ -1732,14 +1733,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                         && (!has_binding || self.binding_path(&mesh.id).is_none()) =>
                 {
                     placement.hidden |= !self.display.is_shown(&mesh.id);
-                    let instance = OccurrencePath(
-                        path.iter()
-                            .map(|placed| PathStep {
-                                occurrence: StepRef::Occurrence(placed.id.clone()),
-                                configuration: None,
-                            })
-                            .collect(),
-                    );
+                    let instance = path.iter().map(|placed| placed.id.clone()).collect();
                     self.mesh(mesh, &name, None, &placement, None, Some(instance));
                     self.stack.pop();
                     self.occurrence_active.pop();
@@ -3098,46 +3092,20 @@ impl<'ir> Writer<'ir, '_> {
                     }
                 }
                 if jobs.len() >= 2 {
-                    type MeshSlot<'m> = std::sync::Mutex<
-                        Option<Vec<(&'m cadmpeg_ir::tessellation::TessellationId, text::Finished)>>,
-                    >;
                     let mm = self.millimetres_per_unit;
-                    let chunk_size = jobs.len().div_ceil(workers).max(1);
-                    let chunks: Vec<_> = jobs.chunks(chunk_size).collect();
-                    let next = std::sync::atomic::AtomicUsize::new(0);
-                    let results: Vec<MeshSlot<'ir>> = (0..chunks.len())
-                        .map(|_| std::sync::Mutex::new(None))
-                        .collect();
-                    let run = || loop {
-                        let ci = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(chunk) = chunks.get(ci) else {
-                            break;
-                        };
-                        let mut out = Vec::with_capacity(chunk.len());
-                        for &(depth, tess) in *chunk {
-                            if let Some(finished) =
+                    let formatted = Schedule::at_once(workers).map_chunks(
+                        &jobs,
+                        jobs.len().div_ceil(workers),
+                        |&(depth, tess)| {
+                            let finished =
                                 text::Emitter::properties_at_depth(depth, false, |em| {
                                     mesh_properties(em, mm, tess);
-                                })
-                            {
-                                out.push((&tess.id, finished));
-                            }
-                        }
-                        if let Ok(mut guard) = results[ci].lock() {
-                            *guard = Some(out);
-                        }
-                    };
-                    if chunks.len() > 1 {
-                        cadmpeg_core::parallelism::join_pool(chunks.len() - 1, &run, run);
-                    } else {
-                        run();
-                    }
-                    for cell in results {
-                        if let Some(items) = cell.into_inner().ok().flatten() {
-                            for (id, finished) in items {
-                                self.preformatted_meshes.entry(id).or_insert(finished);
-                            }
-                        }
+                                })?;
+                            Some((&tess.id, finished))
+                        },
+                    );
+                    for (id, finished) in formatted.flatten() {
+                        self.preformatted_meshes.entry(id).or_insert(finished);
                     }
                 }
             }
@@ -3285,8 +3253,8 @@ impl<'ir> Writer<'ir, '_> {
         }
         if unwritten.joints > 0 {
             losses.push(UsdLossCode::ExportJointNotWritten.note(format!(
-                "{} joints have no UsdPhysics joint type, or connect a body that is not a \
-                 written prim, and were not written",
+                "{} joints have no UsdPhysics joint type, connect a body that is not a written \
+                 prim, or are displaced by a parameter, and were not written",
                 unwritten.joints
             )));
         }

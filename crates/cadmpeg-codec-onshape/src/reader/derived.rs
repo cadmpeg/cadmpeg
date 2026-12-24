@@ -575,7 +575,10 @@ pub(super) fn map(
         let (ref_body_id, rescoped_entry): (
             cadmpeg_ir::ids::BodyId,
             Option<cadmpeg_ir::design::names::NameEntry>,
-        ) = super::assembly::rescope_home(session.ctx, &(body.id.clone(), entry), &rehome)?;
+        ) = cadmpeg_ir::codec::member::rescoped(session.ctx, &(body.id.clone(), entry), &|id| {
+            rehome.identity(id)
+        })
+        .map_err(Error::from)?;
         let (ref_topo_name, mut ref_native_name) = match rescoped_entry {
             Some(entry) => (entry.name, entry.native),
             None => (None, None),

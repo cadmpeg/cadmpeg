@@ -5742,7 +5742,12 @@ class-`200` side uses including at least one source-linked use. In a class-`79`
 table the sole unlinked side is an owned cylinder; an unlinked class-`29`
 side is an owned cylinder or extrusion. Unique same-feature cap rows with
 complete standard envelopes, one common held axis, and matching transverse
-corners define the ordered direction and distance. When these retained cap
+corners define the ordered direction and distance. A later feature can trim a
+retained cap, so that the transverse corners of the two caps differ. The cap
+stations still define the direction and distance when a source-linked
+nonvisible plane side lies inside both cap envelopes and reaches both
+stations. Without such a side, a class-`29` side that lies inside the caps
+proves only the direction. When these retained cap
 uses are present, an unlinked visible cylinder alone does not establish the
 original sweep extent.
 When a class-`29` table has one linked side and one unlinked cylinder, the
@@ -5895,14 +5900,18 @@ An agreeing native endpoint pair witnesses the complete projected circle
 pcurve with that interval.
 
 Two partial cylinder domains define a shared straight generator when their
-axis lines and radii agree and exactly one angular boundary of each domain
-contains both edge vertices. A direct eight-slot endpoint chart or a counted
+axis lines and radii agree, exactly one angular boundary of each domain
+contains both edge vertices, and the domains lie on opposite sides of that
+boundary. A direct eight-slot endpoint chart or a counted
 two-row chart supplies two complete parameter paths. At least one path has
 exactly constant `u` and distinct axial endpoints. Each full path stays inside
 its stored domain, maps to the same ordered vertex pair, and has angular
 travel within the angular tolerance and radius-scaled positional tolerance.
 The constant-`u` path fixes the line origin and the cylinder axis fixes its
 direction. The oriented edge interval spans its two vertices.
+A type-`1` boundary curve of a hole follows the same rule, but both of its
+paths can vary within the angular tolerance. The first path then fixes the
+line origin.
 
 A complete plane chart maps solved boundary vertices to cap parameters.
 For a two-circle loop, these parameters match both proved circle intervals,

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    ConstructionInput, FrameValue, InputReference, PostStep, Relation, ScalarDimension, Subject,
+    ConstructionInput, InputReference, PostStep, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ContainerId, SketchEntityId};
@@ -56,20 +56,6 @@ pub(super) struct SketchPlan {
 
 fn refuse(reason: impl Into<String>) -> CodecError {
     unsupported(format!("sketch: {}", reason.into()))
-}
-
-fn frame_transform(frame: &FrameValue) -> Result<Transform, CodecError> {
-    let origin = frame.origin.get();
-    let x = frame.x_axis.as_raw();
-    let y = frame.y_axis.as_raw();
-    let z = frame.z_axis.as_raw();
-    Transform::affine([
-        [x.x, y.x, z.x, origin.x],
-        [x.y, y.y, z.y, origin.y],
-        [x.z, y.z, z.z, origin.z],
-    ])
-    .filter(Transform::is_proper_rigid)
-    .ok_or_else(|| refuse("placement is not a proper rigid frame"))
 }
 
 fn xy_support(input: &ConstructionInput, owner: Option<&ContainerId>) -> bool {
@@ -157,7 +143,10 @@ fn sketch_frame(
     if !frame.is_orthonormal(&ir.tolerances) {
         return Err(refuse("plane frame is not orthonormal"));
     }
-    let desired = frame_transform(frame)?;
+    let desired = frame.to_transform();
+    if !desired.is_proper_rigid() {
+        return Err(refuse("placement is not a proper rigid frame"));
+    }
     if matches!(
         sketch.solve.state,
         Some(SolveState::Over | SolveState::Inconsistent | SolveState::Native(_))

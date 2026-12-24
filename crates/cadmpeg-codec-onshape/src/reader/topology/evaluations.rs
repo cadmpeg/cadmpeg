@@ -2,7 +2,6 @@
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::{decode::DecodeContext, json, CodecError};
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::UnitVector3;
@@ -50,8 +49,7 @@ impl Inputs<'_> {
             else {
                 continue;
             };
-            let changes_state = !decoded.definition.operation.cannot_change_state()
-                && !matches!(decoded.suppressed, Some(Dimension::Literal(true)));
+            let changes_state = !decoded.is_stateless();
             if self.indices.contains(&ordinal)
                 && !current.contains(&previous)
                 && !emitted.contains(&previous)
