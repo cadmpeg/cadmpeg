@@ -65,3 +65,48 @@ fn a_payload_v_direction_binds_when_only_direction_two_is_active() {
     assert!(distribution.symmetric.value);
     assert!(!distribution.total_extent.value);
 }
+
+#[test]
+fn a_block_without_a_direction_two_record_reads_when_direction_one_has_count_one() {
+    let (scope, _, _) = super::distribution_inputs();
+    let owners = [
+        owner(50, 0, 1.0),
+        owner(51, 1, 3.0),
+        owner(52, 2, 0.0),
+        owner(53, 3, 10.9),
+    ];
+    let construction = |payload: &[u8]| {
+        let mut bytes = super::spacing_direction_frame();
+        bytes.extend_from_slice(payload);
+        super::tested_rectangular_pattern_construction(
+            &bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+            &scope,
+            &owners,
+        )
+        .expect("rectangular-pattern construction")
+    };
+    for (distance_type, total_extent) in [(0, false), (1, true)] {
+        let payload = super::instance_references::payload_with_references(3, distance_type);
+        let pattern = construction(&payload);
+        assert_eq!(
+            pattern
+                .secondary_direction()
+                .expect("payload V direction")
+                .value,
+            crate::test_support::reals([0.0, 0.0, -3.0])
+        );
+        let distribution = pattern.distribution().expect("distribution block");
+        assert_eq!(distribution.total_extent.value, total_extent);
+    }
+
+    let payload = super::instance_references::payload_with_references(3, 1);
+    // The payload names another direction-one record.
+    let mut other_record = payload.clone();
+    other_record[123] = 21;
+    assert!(construction(&other_record).distribution().is_none());
+    // The payload states no V displacement.
+    let mut no_displacement = payload;
+    no_displacement[63..87].fill(0);
+    assert!(construction(&no_displacement).distribution().is_none());
+}

@@ -34825,6 +34825,42 @@ source = "spec"
 anchor = "the u32 Compute option, the u32 seed kind, and the distance-type byte without a zero run and without a sentinel"
 
 [[record]]
+name = "rectangular_pattern_instance_record"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A generated-instance record with plain references has 36 bytes"
+size = 36
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "the eleven-byte indexed header, ten zero bytes, the u32 instance key at offset 21, and a marked reference to the pattern payload at offset 25."
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "the eleven-byte indexed header, ten zero bytes, the u32 instance key at offset 21, and a marked reference to the pattern payload at offset 25."
+
+[[record.field]]
+name = "key"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "the eleven-byte indexed header, ten zero bytes, the u32 instance key at offset 21, and a marked reference to the pattern payload at offset 25."
+
+[[record.field]]
+name = "payload"
+offset = 25
+type = "bytes[11]"
+source = "spec"
+anchor = "the eleven-byte indexed header, ten zero bytes, the u32 instance key at offset 21, and a marked reference to the pattern payload at offset 25."
+
+[[record]]
 name = "rectangular_pattern_payload_suffix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs"
 kind = "byte"
