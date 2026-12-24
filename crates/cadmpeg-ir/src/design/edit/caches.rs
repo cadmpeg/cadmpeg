@@ -27,7 +27,7 @@ use crate::design::configuration::{
 };
 use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::evaluation::EvaluationStatus;
-use crate::design::expr::{print, Expression, ExpressionToken, Neutral, Node as ExprNode, UnaryOp};
+use crate::design::expr::{print, Expression, ExpressionToken, Neutral, Node as ExprNode};
 use crate::design::feature::FeatureDefinition;
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::parameter::{FitDeviations, ParameterDefinition, ParameterValue, Tolerance};
@@ -35,7 +35,6 @@ use crate::design::refs::{ConfigurationRef, Member};
 use crate::design::scope::DesignScope;
 use crate::design::units::ValueKind;
 use crate::ids::OccurrenceId;
-use crate::scalar::NonNegativeReal;
 use crate::CadIr;
 
 /// The outcome of one attempt to recompute a cache.
@@ -105,22 +104,8 @@ fn references(expression: &Expression) -> Result<Vec<ParameterRef>, EditError> {
 
 fn literal_node(literal: Literal) -> Result<ExprNode<ParameterRef>, String> {
     Ok(match literal {
-        Literal::Number { value, unit } => {
-            let magnitude = NonNegativeReal::new(value.get().abs())
-                .ok_or_else(|| "the value is not finite".to_owned())?;
-            let number = ExprNode::Number {
-                value: magnitude,
-                unit,
-            };
-            if value.get() < 0.0 {
-                ExprNode::Unary {
-                    op: UnaryOp::Negate,
-                    operand: Box::new(number),
-                }
-            } else {
-                number
-            }
-        }
+        Literal::Number { value, unit } => ExprNode::literal(value.get(), unit)
+            .ok_or_else(|| "the value is not finite".to_owned())?,
         Literal::Boolean(value) => ExprNode::Boolean(value),
         Literal::Text(text) => ExprNode::Text(text),
     })

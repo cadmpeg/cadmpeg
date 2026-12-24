@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::shared_frames::marked_record_reference;
-use crate::design::decode::property_block::PropertyBlock;
+use crate::bytes::property_block::PropertyBlock;
 use crate::layout::{split_body_extension as extension, split_body_scope_prefix as prefix};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};

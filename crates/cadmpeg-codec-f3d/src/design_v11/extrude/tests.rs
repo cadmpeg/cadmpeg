@@ -1087,6 +1087,7 @@ fn a_profile_that_the_states_show_has_an_exactness() {
         document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
             profile: Some(DesignSelectedProfile::Entities(vec![rim.clone()])),
             axis: None,
+            axis_sense: None,
             inferred,
         });
         let stated = document.stated();
@@ -1097,6 +1098,7 @@ fn a_profile_that_the_states_show_has_an_exactness() {
         document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
             profile: Some(DesignSelectedProfile::Sketch(sketch)),
             axis: None,
+            axis_sense: None,
             inferred,
         });
         assert!(document.stated().marks.is_empty());
@@ -1165,6 +1167,7 @@ fn a_profile_of_a_sketch_that_the_scope_does_not_hold_is_its_operands() {
     extrusion.swept_selection = Some(DesignSweptSelection {
         profile: Some(DesignSelectedProfile::Sketch(sketch)),
         axis: None,
+        axis_sense: None,
         inferred: false,
     });
     let stated = with(extrusion).stated();

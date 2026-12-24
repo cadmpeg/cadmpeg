@@ -1151,6 +1151,8 @@ pub(crate) enum SldprtLossCode {
     /// direction their record stores, reversed where their record's reverse
     /// byte is `1`.
     DesignRevolveSenseAssumed,
+    /// Revolves with a second angle and no end condition that are taken to turn both ways.
+    DesignRevolveSecondAngleAssumed,
     /// Typed reference planes whose frame comes from their mid-plane
     /// constraint: their origin and x axis are a frame the decoder
     /// constructs on the plane.
@@ -1585,6 +1587,7 @@ impl SldprtLossCode {
             Self::DesignRevolveProfileDiffers => "design.revolve-profile-differs",
             Self::DesignRevolveProfileUnchecked => "design.revolve-profile-unchecked",
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
+            Self::DesignRevolveSecondAngleAssumed => "design.revolve-second-angle-assumed",
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
             Self::DesignDatumSupportAssumed => "design.datum-support-assumed",
@@ -1974,6 +1977,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveSenseAssumed
+            | Self::DesignRevolveSecondAngleAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
             | Self::DesignDatumSupportAssumed
@@ -2200,6 +2204,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
+            | Self::DesignRevolveSecondAngleAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
             | Self::DesignDatumSupportAssumed
@@ -2947,6 +2952,7 @@ mod tests {
                 "design.revolve-profile-differs",
                 "design.revolve-profile-unchecked",
                 "design.revolve-sense-assumed",
+                "design.revolve-second-angle-assumed",
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
                 "design.datum-support-assumed",

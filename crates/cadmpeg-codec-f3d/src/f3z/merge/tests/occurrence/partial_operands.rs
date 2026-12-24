@@ -1,8 +1,8 @@
 use super::standalone_joint_model;
 use crate::decode::joint_descent::{rebind_joints, JointRebind, JointRows};
-use crate::design::assembly::operand_keys::KeyedChildren;
 use crate::f3z::merge::OccurrenceScope;
 use crate::records::feature::scope_joint::Operand;
+use crate::tree::operand_keys::KeyedChildren;
 use cadmpeg_ir::schema::rewrite::typed::TextReplacements;
 
 #[test]
