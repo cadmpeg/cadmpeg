@@ -762,6 +762,12 @@ pub(crate) enum F3dLossCode {
     EmbossScalarOwnerAssumed,
     /// A source member of a mesh operation reads as its whole mesh body.
     MeshSourceWholeBodyAssumed,
+    /// The kept side of a mesh trim follows the normal of a cutting plane that
+    /// is no work plane.
+    MeshCutSideAssumed,
+    /// The operation and the kept tools of a version-1 mesh combine read as
+    /// those of version 2.
+    MeshCombineVersionAssumed,
     /// A duplicate scope envelope that differs from the kept envelope in
     /// payload or history state was superseded by the primary-indexed
     /// envelope, or by the later envelope when the two differ only in their
@@ -1074,7 +1080,7 @@ pub(crate) enum F3dLossCode {
     /// The through-all control reading assumes independent side taper laws (DR-1197).
     FeatureExtrudeThroughAllControlsAssumed,
     /// A control field of a side whose value the specification does not settle is
-    /// assumed to keep the extent (DR-4208).
+    /// assumed to keep the extent (DR-4208, DR-4683).
     FeatureExtrudeSideControlAssumed,
     /// Bytes that spell a shape target and a through-all side are read as the
     /// through-all side (DR-4208A).
@@ -2189,6 +2195,8 @@ impl F3dLossCode {
             Self::EmbossDepthSignAssumed => "feature.emboss-depth-sign-assumed",
             Self::EmbossScalarOwnerAssumed => "feature.emboss-scalar-owner-assumed",
             Self::MeshSourceWholeBodyAssumed => "feature.mesh-source-whole-body-assumed",
+            Self::MeshCutSideAssumed => "feature.mesh-cut-side-assumed",
+            Self::MeshCombineVersionAssumed => "feature.mesh-combine-version-assumed",
             Self::AlignOperandsUnresolved => "feature.align-operands-unresolved",
             Self::AlignEnvelopeUnparsed => "feature.align-envelope-unparsed",
             Self::AlignConstructionUnparsed => "feature.align-construction-unparsed",
@@ -3266,6 +3274,8 @@ impl F3dLossCode {
             | Self::EmbossDepthSignAssumed
             | Self::EmbossScalarOwnerAssumed
             | Self::MeshSourceWholeBodyAssumed
+            | Self::MeshCutSideAssumed
+            | Self::MeshCombineVersionAssumed
             | Self::AlignOperandsUnresolved
             | Self::AlignEnvelopeUnparsed
             | Self::AlignConstructionUnparsed
@@ -4000,6 +4010,8 @@ impl F3dLossCode {
             | Self::EmbossDepthSignAssumed
             | Self::EmbossScalarOwnerAssumed
             | Self::MeshSourceWholeBodyAssumed
+            | Self::MeshCutSideAssumed
+            | Self::MeshCombineVersionAssumed
             | Self::AlignOperandsUnresolved
             | Self::AlignEnvelopeUnparsed
             | Self::AlignConstructionUnparsed
@@ -4918,6 +4930,8 @@ mod tests {
                 "feature.emboss-depth-sign-assumed",
                 "feature.emboss-scalar-owner-assumed",
                 "feature.mesh-source-whole-body-assumed",
+                "feature.mesh-cut-side-assumed",
+                "feature.mesh-combine-version-assumed",
                 "feature.scope-envelope-superseded",
                 "parameter.unprojected",
                 "parameter.trailer-flag-uninterpreted",
