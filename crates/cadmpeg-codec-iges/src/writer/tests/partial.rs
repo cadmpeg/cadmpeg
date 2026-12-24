@@ -78,24 +78,29 @@ fn a_complete_solid_is_still_a_manifold_solid() {
 /// document's loop do not meet.
 #[test]
 fn a_loop_whose_coedges_do_not_meet_is_written_with_a_loss() {
-    let invalid = |ir: &cadmpeg_ir::CadIr| {
+    let unchained = |ir: &cadmpeg_ir::CadIr| {
         let written = crate::writer::tests::synthesize(ir, IgesVersion::V5_3).expect("synthesis");
         assert_eq!(written.counts.get("186_manifold_solid_brep"), Some(&1));
-        let losses = written.losses.iter();
-        let invalid = losses.filter(|loss| loss.code.local_code() == "record.invalid");
-        invalid.map(|loss| loss.message.clone()).collect::<Vec<_>>()
+        let mut losses = written.losses;
+        losses.retain(|loss| loss.code.local_code() == "writer.face-loops-unchained");
+        losses
     };
     let mut ir = tetrahedron();
-    assert_eq!(invalid(&ir), Vec::<String>::new());
+    assert!(unchained(&ir).is_empty());
 
     let changed = &mut ir.geometry.loops[0];
     let mut coedges = changed.coedges().to_vec();
     coedges.swap(1, 2);
     changed.boundary = LoopBoundary::Ring(LoopRing::new(coedges, Vec::new()).expect("a ring"));
     let id = changed.id.as_str().to_owned();
-    let losses = invalid(&ir);
+    let losses = unchained(&ir);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
     assert!(
-        matches!(&losses[..], [loss] if loss.starts_with("1 loop(s)") && loss.ends_with(&id)),
-        "{losses:?}"
+        loss.message.starts_with("1 loop(s)") && loss.message.ends_with(&id),
+        "{}",
+        loss.message
     );
 }

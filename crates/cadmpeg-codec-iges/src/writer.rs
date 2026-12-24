@@ -3022,15 +3022,12 @@ fn report_unchained_loops(
         .map(String::as_str)
         .collect();
     if !unchained.is_empty() {
-        losses.push(record_invalid(
-            EntityKind::Loop,
-            format!(
-                "{} loop(s) are written with coedges that do not meet end to end, in the order \
-                 the document lists them: {}",
-                unchained.len(),
-                unchained.join(", ")
-            ),
-        ));
+        losses.push(IgesLossCode::WriterFaceLoopsUnchained.note(format!(
+            "{} loop(s) are written with coedges that do not meet end to end, in the order the \
+             document lists them: {}",
+            unchained.len(),
+            unchained.join(", ")
+        )));
     }
 }
 
