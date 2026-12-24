@@ -57,14 +57,8 @@ fn line_width(appearance: &Appearance) -> Option<f64> {
         .map(|(_, width)| width.get())
 }
 
-const NO_LINE_COLOR: (&str, &str) = (
-    r#"<PropertyColor value="437918463"/>"#,
-    "<!-- no stored value -->",
-);
-const NO_LINE_ARRAY: (&str, &str) = (
-    r#"<ColorList file="LineColorArray"/>"#,
-    "<!-- no stored value -->",
-);
+const NO_LINE_COLOR: (&str, &str) = (r#"name="LineColor""#, r#"name="OtherColor""#);
+const NO_LINE_ARRAY: (&str, &str) = (r#"name="LineColorArray""#, r#"name="OtherColorArray""#);
 
 #[test]
 fn a_line_material_gives_the_color_where_no_line_color_is_stored() {

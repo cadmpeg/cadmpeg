@@ -58,7 +58,8 @@ fn decode(document: &str, providers: &[(&str, &str)]) -> DecodeResult {
                 properties.matches("<Property name=").count()
             )
         })
-        .collect::<String>();
+        .collect::<Vec<_>>()
+        .concat();
     let gui = format!(
         r#"<Document SchemaVersion="1"><ViewProviderData Count="{}">{views}</ViewProviderData><Camera settings=""/></Document>"#,
         providers.len()
@@ -125,8 +126,8 @@ fn shown(decoded: &DecodeResult, path: &[&str]) -> bool {
         .unwrap()
 }
 
-fn rgb(red: u8, green: u8, blue: u8) -> Option<Color> {
-    Some(Color::from_rgba8(red, green, blue, 0xff))
+fn rgb(red: u8, green: u8, blue: u8) -> Color {
+    Color::from_rgba8(red, green, blue, 0xff)
 }
 
 #[test]
@@ -137,11 +138,11 @@ fn a_link_material_holds_over_the_faces_of_the_linked_shape() {
         &[("Original", &original), ("Link", BLUE_LINK)],
     );
     for face in [true, false] {
-        assert_eq!(color(&decoded, face, &["Link"]), rgb(0, 0, 0xff));
+        assert_eq!(color(&decoded, face, &["Link"]), Some(rgb(0, 0, 0xff)));
     }
     assert_eq!(
         color(&decoded, true, &["Part", "Original"]),
-        rgb(0, 0xff, 0)
+        Some(rgb(0, 0xff, 0))
     );
 }
 
@@ -149,15 +150,15 @@ fn a_link_material_holds_over_the_faces_of_the_linked_shape() {
 fn a_face_color_holds_over_the_color_of_the_shape() {
     let original = format!("{RED}{GREEN_FACES}");
     let decoded = decode(&document(true, true), &[("Original", &original)]);
-    assert_eq!(color(&decoded, true, &[]), rgb(0, 0xff, 0));
-    assert_eq!(color(&decoded, false, &[]), rgb(0xff, 0, 0));
+    assert_eq!(color(&decoded, true, &[]), Some(rgb(0, 0xff, 0)));
+    assert_eq!(color(&decoded, false, &[]), Some(rgb(0xff, 0, 0)));
 }
 
 #[test]
 fn a_face_without_its_own_color_takes_the_color_of_the_shape() {
     let decoded = decode(&document(true, true), &[("Original", RED)]);
     for path in [&[][..], &["Link"], &["Part", "Original"]] {
-        assert_eq!(color(&decoded, true, path), rgb(0xff, 0, 0));
+        assert_eq!(color(&decoded, true, path), Some(rgb(0xff, 0, 0)));
     }
 }
 

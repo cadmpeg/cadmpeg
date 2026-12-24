@@ -52,7 +52,7 @@ fn a_link_material_is_an_outer_binding_of_that_link_only() {
     };
     assert_eq!(binding.precedence, Some(AppearancePrecedence::Outer));
     let AppearanceTarget::Occurrence(target) = &binding.target.entity else {
-        unreachable!()
+        panic!("an occurrence: {:?}", binding.target);
     };
     let occurrence = model
         .occurrences
@@ -60,8 +60,11 @@ fn a_link_material_is_an_outer_binding_of_that_link_only() {
         .find(|occurrence| occurrence.id == *target)
         .unwrap();
     assert_eq!(
-        occurrence.native_ref.as_ref().map(|id| id.as_str()),
-        Some("fcstd:object#P01a")
+        occurrence
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some("fcstd:native:object#P01a")
     );
     let appearance = model
         .appearances
@@ -103,7 +106,7 @@ fn the_transparency_of_a_link_material_gives_its_opacity() {
         .iter()
         .find(|appearance| appearance.id == bindings[0].appearance)
         .unwrap();
-    assert_eq!(appearance.base_color.map(|color| color.a()), Some(0.75));
+    assert_eq!(appearance.base_color.map(Color::a), Some(0.75));
 }
 
 #[test]
