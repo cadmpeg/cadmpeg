@@ -650,19 +650,61 @@ enters the neutral parameter. Exact expression records remain native.
 
 An expression binding is retained independently from its target property's cached scalar. The
 neutral parameter carries the exact decoded expression, evaluated canonical value, scalar-property
-identity, expression-engine identity, and dependencies on other decoded parameters when qualified
-or same-owner identifiers resolve unambiguously. Unresolved symbols remain expression text and do
-not create fabricated parameter identities. A path of a bound expression that names no object and
-property also emits `parameter.dependency-dropped`.
+identity, expression-engine identity, and dependencies on other decoded parameters when qualified or
+same-owner identifiers resolve unambiguously. Unresolved symbols remain expression text and do not
+create fabricated parameter identities. A path of a bound expression that names no object and
+property also emits `parameter.dependency-dropped`. The loss names each reference that has no
+parameter and why: a property that no parameter holds, another document or a sub-object, an indexed
+value, no single property of the document, no cell, or the interior cells of a range.
+
+A formula is a neutral expression where each of its constructs has the neutral form of [CADIR
+§5.13](../cadir-v11.md) for the quantities of its operands: `+`, `-`, `*`, `/`, `^`, signs,
+parentheses, comparisons, `? :`, constants, unit words, `<<…>>` strings without an escape, `href`,
+and the functions `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`,
+`exp`, `log`, `log10`, `sqrt`, `cbrt`, `pow`, `abs`, `round`, `trunc`, `ceil`, `floor`, `hypot`,
+`cath`, `min`, `max`, `sum`, `average`, `and`, `or`, and `not`. A Boolean operand of arithmetic is 1
+or 0. The formula stays the source's text with `%`, `mod`, a range, `count`, `stddev`, a text
+function or a text sum, a vector, a comparison of two different quantities, or a neutral text of
+more than 65536 bytes. An `atan` of a quotient of two lengths can bind the
+`.AttachmentOffset.Rotation.Angle` of a sketch, and the stored angle is the arctangent in radians.
+
+An `App::PropertyBool` target of a design object takes a number as the Boolean rule below states: a
+`LeftHanded` bound to a cell stores `false` for the cell value `0` and `true` for `1`.
+
+CADIR decision: the decoder evaluates each neutral expression that an `ExpressionEngine` binds, with
+the stored values of the parameters that it reads and the formulas of the cells that it reads. The
+result agrees with the stored value within the document's linear tolerance for a length, within its
+angular tolerance for an angle, within 1e-9 of the larger magnitude for another number (1e-9
+absolute where both magnitudes are at most 1), and exactly for a Boolean and a text.
+`AttachmentOffset.Rotation.Angle` agrees modulo whole turns. Where the values disagree, or where the
+expression has no value, the parameter keeps its stored value, states the source's text as its
+expression, and emits `parameter.expression-disagrees`. An expression that reads a parameter without
+a value is not tested, and neither is a yaw, pitch, or roll of an `AttachmentOffset`, because the
+file stores the rotation as an axis and an angle.
 
 A parameter holds a binding when the binding's path names a scalar property of a design feature, a
-`Placement.Base` or `AttachmentOffset` component, a dimensional sketch constraint, or a length or
-angle property of a joint. CADIR decision: each other binding, such as the placement of an
-`App::Part` or a component of a vector property, stays in the native record, and its object emits
-`parameter.binding-unheld` with each such path and expression. Joint entries and a sketch's
-`AttachmentOffset` entries have their own loss codes. A CAM object that the process records read
-does not emit this loss: a process field or a process parameter holds each of its bindings, or
-`process.operand-not-transferred` names the binding. A job or step that they do not read emits it.
+`Placement.Base` or `AttachmentOffset` component, an `App::PropertyBool` of a design object, a
+dimensional sketch constraint, or a length or angle property of a joint. The `AttachmentOffset`
+components of any attached design object, such as
+a datum plane or a sketch, have parameters: `Base.x`, `.y`, and `.z`, and `Rotation.Yaw`, `.Pitch`,
+`.Roll`, and `.Angle`. The offset step of a component names its parameter. An `.Angle` has a step
+only where the stored axis is X, Y, or Z and no expression binds another rotation component. A
+component with no binding has no parameter, and its step holds the stored number. CADIR decision:
+each other binding, such as the placement of an `App::Part` or a component of a vector property,
+stays in the native record, and its object emits `parameter.binding-unheld` with each such path and
+expression. Joint entries and a sketch's `AttachmentOffset` entries have their own loss codes. A CAM
+object that the process records read does not emit this loss: a process field or a process parameter
+holds each of its bindings, or `process.operand-not-transferred` names the binding. A job or step
+that they do not read emits it.
+
+CADIR decision: an operation reads the parameter of an `App::PropertyBool` where its field takes a
+binding. A `Flip` step takes `Reversed` of a helix, a draft, a linear or polar pattern, and a hole,
+and `MapReversed` of an attachment, and it is present also where the property stores false. A hole
+drills against the profile's normal unless `Reversed` is true, so its step takes the complement. The
+sense of an extrusion along its profile normal takes `Reversed` or its complement, and `suppressed`
+takes `Suppressed`. Where the parameter has no place in the operation, such as `Midplane` of a Pad,
+the feature keeps the stored value and emits `feature.operand-not-transferred` with the property,
+its expression, and the parameter.
 
 A binding whose expression text is empty or blank
 emits `parameter.expression-empty`; the v11 parameter states the target property's stored value as
@@ -2985,13 +3027,21 @@ pitch/height/turn/growth/angle law, handedness, reversal, tolerance, and multipl
 policy. `Mode` is an `App::PropertyEnumeration` carrier with one direct `Integer`: indices `0`
 through `3` mean pitch-height-angle, pitch-turns-angle, height-turns-angle, and height-turns-growth.
 An absent `Mode` means index `0`. `LeftHanded`, `Reversed`, and `AllowMultiFace` are exact
-`App::PropertyBool` carriers with absent value `false`. `Tolerance` is an exact
+`App::PropertyBool` carriers with absent value `false`. CADIR decision: where an expression binds
+`LeftHanded`, the helix takes its hand from the derived text parameter `LeftHanded.hand`, whose
+expression is `if($0, "left", "right")` of the `LeftHanded` parameter. `Tolerance` is an exact
 `App::PropertyFloatConstraint` carrier with one direct `Float`; its absent value is `0.1`.
 `SubtractiveHelix` carries `Outside` as an exact `App::PropertyBool` with absent value `false`;
 `false` selects subtraction and `true` selects intersection. Additive helices always select Join,
 and their hidden `Outside` property has no operation effect. A present selector with another
 runtime type, without exactly one direct value, or with an unsupported value leaves the helix
 attributable and native. An absent or unresolved profile also leaves it native.
+
+Each value that the law of a helix states is a parameter: `Pitch` and `Height` of a Part helix,
+`Growth` and `Rotations` of a Part spiral, and those that `Mode` selects of `Pitch`, `Height`,
+`Turns`, and `Growth` of a PartDesign helix. `Turns` and `Rotations` are plain numbers. A PartDesign
+helix value that `Mode` does not select is a parameter only where an expression binds it. The radius
+of a Part helix or spiral and the cone angle are parameters in each case.
 
 Part projection-on-surface operations retain the complete ordered source-subelement property, one
 support face, normalized projection direction, all-shapes, faces-only, or edges-only result mode,

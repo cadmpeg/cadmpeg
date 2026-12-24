@@ -153,7 +153,7 @@ impl Fixture {
             [256, 257, 258, 259, 260, 261, 262, 263, 264]
         };
         let mut refs = vec![100, 103, 106, 109, 200];
-        let body = config.operation == 1 || config.operation == 2;
+        let body = matches!(config.operation, 1..=3);
         let mut groups = Vec::new();
         if body {
             groups.push((300_u32, config.body_role, 400_u32));

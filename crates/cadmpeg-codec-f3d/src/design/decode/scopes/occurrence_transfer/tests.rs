@@ -256,7 +256,7 @@ fn occurrence_transfer_intent_keeps_copy_placement_when_owner_join_fails() {
     let (bytes, scope) = fixture(false, false, 0);
     let records = IndexedRecordOffsets::build(&bytes);
     let mut incomplete_types = types();
-    incomplete_types.remove(&6);
+    incomplete_types.remove(6);
     assert!(exact_occurrence_transfer(&bytes, &records, &scope, &incomplete_types).is_none());
     let intent = occurrence_transfer_intent(&bytes, &records, &scope, &incomplete_types).unwrap();
     assert_eq!(intent.mode, DesignOccurrenceTransferMode::Copy);
@@ -331,7 +331,7 @@ fn occurrence_transfer_intent_keeps_cut_mode_and_target_after_source_owner_loss(
     let (bytes, scope) = fixture(true, false, 0);
     let records = IndexedRecordOffsets::build(&bytes);
     let mut incomplete_types = types();
-    incomplete_types.remove(&5);
+    incomplete_types.remove(5);
     assert!(exact_occurrence_transfer(&bytes, &records, &scope, &incomplete_types).is_none());
     let intent = occurrence_transfer_intent(&bytes, &records, &scope, &incomplete_types).unwrap();
     assert_eq!(intent.mode, DesignOccurrenceTransferMode::Reparent);
@@ -662,7 +662,7 @@ fn occurrence_transfer_requires_typed_context_and_collection_ownership() {
     let (bytes, scope) = fixture(false, false, 0);
     let records = IndexedRecordOffsets::build(&bytes);
     let mut incomplete = types();
-    incomplete.remove(&6);
+    incomplete.remove(6);
     assert!(exact_occurrence_transfer(&bytes, &records, &scope, &incomplete).is_none());
     let mut wrong_type = types();
     wrong_type.insert(8, (COMPONENT_TYPE, 0));

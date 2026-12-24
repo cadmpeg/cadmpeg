@@ -474,6 +474,18 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Note.** The decoder reports `feature.timeline-owner-competing` or `feature.timeline-owner-unpaired` for the respective cases.
 
+### DR-4777. Body with a null key in a head with keyed bodies
+
+**Question.** Which record states that a body of a history head is a working body of the modeling kernel and no body of the Design?
+
+**Known.** `f3d.md` "**States of a document.**" gives the reading: a body that stores a null ASM body key, that the current geometry omits, and that no body-map pair names, beside a body that stores a key. A timeline item can add such a body to its state, and no later item removes it.
+
+**Need.** Designs with such a body from direct modeling, from mesh items, from sheet bodies, and in a history with the bodies of several components, with the bodies that Fusion lists after each timeline item. A design in which a body stores a key in one state and a null key in the head.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the key in the head. The states omit the body, and the decoder reports `history.kernel-working-body-omitted`, or `history.state-body-omitted` where an earlier state stores a key for the body. A body with a null key that an earlier state holds and the head does not hold stays in the states.
+
 ### DR-4490. Timeline item of a consuming scope without one owner
 
 **Question.** Which timeline item consumes a body when each consuming scope that selects the body is no timeline item and no one known timeline item owns it?
@@ -3182,7 +3194,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Question.** Which timeline item ends a hidden body that a `Combine`, `SurfaceStitch`, or join `Extrude` selects, when the consumed run of that scope omits the body, no companion `RemoveBody` scope of it names the body, and no other timeline item is known to consume it?
 
-**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" gives the consumed runs of the `Extrude`, `Combine`, and `SurfaceStitch` scopes and the conditions that put the body outside the current model. A consumed run omits a body that its scope keeps. A `SurfaceStitch` keeps no input surface: its consumed run or a companion `RemoveBody` scope names each one. A `Loft`, `Revolve`, `BoxPrimitive`, or `DeleteFace` scope can store a consumed run, and the decoder does not read it.
+**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" gives the consumed runs of the `Extrude`, `Combine`, `SurfaceStitch`, solid primitive, `CoilPrimitive`, and `Pipe` scopes and the conditions that put the body outside the current model. A consumed run omits a body that its scope keeps. A `SurfaceStitch` keeps no input surface: its consumed run or a companion `RemoveBody` scope names each one. A `Loft`, `Revolve`, or `DeleteFace` scope can store a consumed run, and the decoder does not read it.
 
 **Need.** The consumed runs of the other scope families, and a design whose hidden body is omitted by every one of these runs, with the bodies that Fusion shows after each item.
 
@@ -4014,11 +4026,11 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 ### DR-329. Extrude second-side face control
 
-**Question.** What does the byte after the second-side extent of a distance-to-face Extrude control? Does the target word after the offset reference of a face target select between several places where the profile meets the target?
+**Question.** What does the byte after the second-side extent of a distance-to-face Extrude control? Which place of the target does the target word `0` select, and does the word have the meaning of the first side with a face target on the second side, for a body target, and in the typed-reference and shifted spellings?
 
-**Known.** A two-sided distance-to-face extent stores byte `0` or `1` after its second-side extent. The decoder retains the byte in the native extent, reads byte `1` with the face termination of byte `0`, and reports `feature.extrude-face-control-assumed`. The target word can be `0` or `1`. On a plane face, which the profile meets at one place, the side ends at that place with both values. On another target, the decoder reads both values as the selected target. The decoder retains the word of each target side in the native scope. It reports `feature.extrude-target-word-assumed` with the value for a nonzero word of a second side behind a distance or through-all first side, where the target is not one plane face. The neutral limit leaves unstated which of several places of the target ends the side.
+**Known.** A two-sided distance-to-face extent stores byte `0` or `1` after its second-side extent. The decoder retains the byte in the native extent, reads byte `1` with the face termination of byte `0`, and reports `feature.extrude-face-control-assumed`. In the plain current spelling, target word `1` ends the first side at the nearest place where the profile meets a face target, and `2` at the farthest. The decoder reads both words of the second side, and of a body target, in the same way. The shifted reference-aware form stores `0` in both target words. The decoder reads word `0`, and each other value than `2`, as the nearest place. It reads `1` and `2` in the typed-reference and legacy shifted spellings as in the plain spelling. It reports `feature.extrude-target-word-assumed` for these readings where the target is not one plane face. A target side whose extent has no known offset reference after it leaves the place unstated.
 
-**Need.** Distance-to-face Extrudes that differ only in the second-side control. Extrudes to a curved face that the profile meets twice, one that ends at the first place and one at the last, each with its target word.
+**Need.** Distance-to-face Extrudes that differ only in the second-side control. Extrudes with target word `0`, or in a typed-reference or shifted spelling, to a curved face that the profile meets twice, with the body that they make. Two-sided Extrudes whose second side ends at such a face, one at the nearest place and one at the farthest. An Extrude to a body and one through the same body.
 
 **Conflict.** None.
 

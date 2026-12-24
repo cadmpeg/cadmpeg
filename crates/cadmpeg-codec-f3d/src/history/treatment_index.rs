@@ -26,8 +26,9 @@ impl<'a> TreatmentIndex<'a> {
         result_boundaries: Arc<BoundaryEdges>,
         preceding_boundaries: Arc<BoundaryEdges>,
     ) -> Self {
+        let result_faces = result.faces.to_vec();
         let supports =
-            treatment_face_supports(&result.faces, result, preceding, &result_boundaries)
+            treatment_face_supports(&result_faces, result, preceding, &result_boundaries)
                 .into_iter()
                 .map(|(face, carrier, supports, _)| (face, (carrier, supports)))
                 .collect::<FastMap<_, _>>();

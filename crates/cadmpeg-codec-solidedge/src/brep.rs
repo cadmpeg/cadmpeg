@@ -1849,7 +1849,7 @@ pub(crate) fn project(
         ctx,
         &mut ir,
         losses,
-        |ordinal| {
+        |_, ordinal| {
             ProceduralSurfaceId::compose(
                 &cadmpeg_ir::identity_namespace!("solidedge", "brep", "torus-sheet"),
                 (u64::from(stream) << 32) | ordinal,

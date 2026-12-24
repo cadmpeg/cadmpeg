@@ -18,9 +18,9 @@ fn discard_projection_caches_retains_compact_mirror_plane_topology() {
     use cadmpeg_ir::math::{Point3, Vector3};
 
     let topology = AsmHistoricalTopology {
-        bodies: vec![99],
-        faces: vec![10],
-        surfaces: vec![20],
+        bodies: vec![99].into(),
+        faces: vec![10].into(),
+        surfaces: vec![20].into(),
         face_surfaces: vec![AsmHistoricalCarrierBinding {
             entity: 10,
             carrier: 20,
@@ -126,7 +126,7 @@ fn mirror_face_recipe_accepts_coincident_preceding_plane_faces() {
         }))
         .expect("face-recipe operand");
     let topology = AsmHistoricalTopology {
-        faces: vec![10, 11],
+        faces: vec![10, 11].into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 10,
@@ -201,9 +201,9 @@ fn mirror_coedge_plane_uses_unique_planar_face_in_radial_cycle() {
     use cadmpeg_ir::math::{Point3, Vector3};
 
     let topology = AsmHistoricalTopology {
-        faces: vec![10, 20],
-        loops: vec![11, 21],
-        coedges: vec![30, 31],
+        faces: vec![10, 20].into(),
+        loops: vec![11, 21].into(),
+        coedges: vec![30, 31].into(),
         face_loops: vec![
             AsmHistoricalRelation {
                 owner_ref: 10,
