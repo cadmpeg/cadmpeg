@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
 use super::ids::{SketchEntityId, SketchId};
-use super::ops::sketch::{EntityDefinition, EntityRole, Planar, PlanarCurve, SketchEntity};
+use super::ops::sketch::{
+    DefiningRole, EntityDefinition, EntityRole, Planar, PlanarCurve, SketchEntity,
+};
 use super::options::NativeOptions;
 use super::stated_relation::{CurvePoint, Place};
 use crate::math::point_grid::PointGrid;
@@ -30,6 +32,9 @@ pub struct CurvePoints<'a> {
     /// The first entity that has each id.
     by_id: HashMap<&'a SketchEntityId, usize>,
     standing: HashMap<At<'a>, &'a SketchEntityId>,
+    /// The points that the source names where the curve has no such point,
+    /// with their role on the curve.
+    named: HashMap<At<'a>, (FinitePoint2, DefiningRole)>,
     /// The points of curves where each point entity stands.
     stands: HashMap<&'a SketchEntityId, Vec<At<'a>>>,
     /// The points that relations name. `None` where the curve has no such
@@ -74,6 +79,7 @@ impl<'a> CurvePoints<'a> {
             entities,
             by_id,
             standing: HashMap::new(),
+            named: HashMap::new(),
             stands: HashMap::new(),
             located: HashMap::new(),
             minted: Vec::new(),
@@ -148,6 +154,19 @@ impl<'a> CurvePoints<'a> {
         Ok(ambiguous)
     }
 
+    /// States where the source has the point `point` of `curve`, a curve that
+    /// has no such point itself, and the role of that point on the curve. The
+    /// vertex that a parabola stores as its center is one.
+    pub fn name(
+        &mut self,
+        curve: &'a SketchEntityId,
+        point: CurvePoint,
+        position: FinitePoint2,
+        role: DefiningRole,
+    ) {
+        self.named.insert((curve, point), (position, role));
+    }
+
     /// Finds the entity that states each point that `places` name: the point
     /// entity that stands there, the entity itself where it is a point, or an
     /// entity to be minted at the position of the point.
@@ -192,7 +211,10 @@ impl<'a> CurvePoints<'a> {
                 position: *position,
             }));
         }
-        let position = geometry.evaluated_point(ctx, point)?;
+        let named = self.named.get(&(curve, point));
+        let position = geometry
+            .evaluated_point(ctx, point)?
+            .or_else(|| named.map(|(position, _)| *position));
         let entity = SketchEntityId::mint(format!("{curve}:{}", point.name()))
             .ok()
             .filter(|id| !self.contains(id));
@@ -251,7 +273,13 @@ impl<'a> CurvePoints<'a> {
                 id: SketchEntityId::clone(&located.entity),
                 sketch: sketch.clone(),
                 definition: EntityDefinition::Free(PlanarCurve::Point(located.position)),
-                roles: vec![role(*at)],
+                roles: vec![match self.named.get(at) {
+                    Some((_, role)) => EntityRole {
+                        of: at.0.clone(),
+                        role: role.clone(),
+                    },
+                    None => role(*at),
+                }],
                 construction: None,
                 centerline: None,
                 native: None,

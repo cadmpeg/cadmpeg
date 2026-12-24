@@ -27,9 +27,10 @@ use crate::test_support::round_trip::{
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_mesh_surface_smbh;
 use crate::test_support::smbh_surfaces_fixture::{
     synthetic_comp_spl_sur_smbh, synthetic_exact_spl_sur_smbh, synthetic_helix_surface_smbh,
-    synthetic_loft_spl_sur_smbh, synthetic_net_spl_sur_smbh, synthetic_off_spl_sur_smbh,
-    synthetic_profile_first_sweep_smbh, synthetic_rot_spl_sur_smbh, synthetic_ruled_spl_sur_smbh,
-    synthetic_sum_spl_sur_smbh, synthetic_t_spl_sur_smbh, synthetic_taper_spl_sur_smbh,
+    synthetic_helix_taper_spl_sur_smbh, synthetic_loft_spl_sur_smbh, synthetic_net_spl_sur_smbh,
+    synthetic_off_spl_sur_smbh, synthetic_profile_first_sweep_smbh, synthetic_rot_spl_sur_smbh,
+    synthetic_ruled_spl_sur_smbh, synthetic_sum_spl_sur_smbh, synthetic_t_spl_sur_smbh,
+    synthetic_taper_spl_sur_smbh,
 };
 use crate::test_support::tokens_fixture::{push_tagged_i64, t_dbl};
 use crate::test_support::zip_fixture::f3d_with_smbh;
@@ -906,6 +907,88 @@ fn generated_taper_surface_family_decodes_and_writes_source_less() {
                     ]
         ));
     }
+}
+
+#[test]
+fn taper_on_a_cacheless_helix_is_typed_and_writes_source_less() {
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::procedural_surfaces::{
+        ProceduralSurfaceDefinition, TaperSurfaceKind,
+    };
+
+    let assert_helix_taper = |ir: &cadmpeg_ir::document::CadIr| {
+        let ProceduralSurfaceDefinition::Taper(taper) =
+            ir.geometry.procedural_surfaces[0].definition()
+        else {
+            panic!("expected taper surface")
+        };
+        assert!(matches!(
+            taper.taper().to_raw(),
+            TaperSurfaceKind::Orthogonal { sense: true }
+        ));
+        assert_eq!(
+            taper
+                .revision_form()
+                .map(|form| form.to_raw().reference_endpoints),
+            Some([Some(0.5), Some(1.0)])
+        );
+        let curve = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| curve.id == *taper.reference())
+            .expect("taper reference curve");
+        let construction = curve
+            .geometry
+            .procedural_construction()
+            .expect("reference curve construction");
+        let helix = ir
+            .geometry
+            .procedural_curves
+            .iter()
+            .find(|procedural| procedural.id == *construction)
+            .expect("reference helix");
+        let ProceduralCurveDefinition::Helix(helix) = helix.definition() else {
+            panic!("expected helix reference")
+        };
+        assert_eq!(helix.angle_range().get(), [0.0, 6.0]);
+        assert_eq!(
+            *helix.center().as_raw(),
+            cadmpeg_ir::math::Point3::new(10.0, 20.0, 30.0)
+        );
+    };
+
+    let result = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_smbh(&synthetic_helix_taper_spl_sur_smbh())),
+            &DecodeOptions::default(),
+        )
+        .expect("helix taper decode");
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::F3dLossCode::SolvedRecordUntyped.kind()));
+    assert_helix_taper(result.ir());
+
+    let (mut source_less, _, _) = result.into_parts();
+    source_less.source = None;
+    source_less
+        .set_native_unknowns(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            "f3d",
+            &[],
+        )
+        .unwrap();
+    let mut encoded = Vec::new();
+    F3dCodec
+        .plan(EncodeInput::new(&source_less, None))
+        .and_then(|plan| plan.write_to(&mut encoded))
+        .expect("source-less helix taper encode");
+    let round_trip = F3dCodec
+        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
+        .expect("source-less helix taper round trip");
+    assert_helix_taper(round_trip.ir());
 }
 
 #[test]
