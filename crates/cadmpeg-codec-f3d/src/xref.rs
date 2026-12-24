@@ -834,12 +834,29 @@ fn legacy_carrier_kept_moved_pose(
         ) == kept
 }
 
+/// The one instance of `candidates`. Among several, the one that is not in
+/// `sourced`, the instances that a fixed frame with a source reference places.
+pub(crate) fn unique_instance<'a>(
+    candidates: impl Iterator<Item = &'a Occurrence>,
+    sourced: &std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
+) -> Option<&'a Occurrence> {
+    let (mut through, others) =
+        candidates.partition::<Vec<_>, _>(|occurrence| sourced.contains(&occurrence.id));
+    match (others.as_slice(), through.len()) {
+        ([occurrence], _) => Some(*occurrence),
+        ([], 1) => through.pop(),
+        _ => None,
+    }
+}
+
 /// Return the unique projected instance of one native external placement.
+/// Among several, the one that is not in `sourced`.
 pub(crate) fn unique_occurrence<'a>(
     reference: &XrefReference,
     occurrences: &'a [Occurrence],
+    sourced: &std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
 ) -> Option<&'a Occurrence> {
-    let mut matches = occurrences.iter().filter(|occurrence| {
+    let matches = occurrences.iter().filter(|occurrence| {
         is_document_definition(&occurrence.prototype)
             && occurrence
                 .native_ref
@@ -847,8 +864,7 @@ pub(crate) fn unique_occurrence<'a>(
                 .map(cadmpeg_ir::ids::Identity::as_str)
                 == Some(reference.id.as_str())
     });
-    let occurrence = matches.next()?;
-    matches.next().is_none().then_some(occurrence)
+    unique_instance(matches, sourced)
 }
 
 /// Expand container references through their occurrence records in the active

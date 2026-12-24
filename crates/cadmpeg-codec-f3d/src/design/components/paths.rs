@@ -165,9 +165,65 @@ pub(crate) fn mark_superseded(
     }
 }
 
+/// The occurrences that a fixed frame with a source reference places, itself or
+/// through an occurrence above them.
+pub(crate) fn sourced_instances(
+    native: &[DesignComponentOccurrence],
+    occurrences: &[Occurrence],
+    parents: &BTreeMap<OccurrenceId, OccurrenceId>,
+) -> BTreeSet<OccurrenceId> {
+    let sourced = native
+        .iter()
+        .filter(|carrier| carrier.has_fixed_source_record())
+        .map(|carrier| carrier.id.as_str())
+        .collect::<BTreeSet<_>>();
+    if sourced.is_empty() {
+        return BTreeSet::new();
+    }
+    let placed = occurrences
+        .iter()
+        .filter(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .is_some_and(|native| sourced.contains(native.as_str()))
+        })
+        .map(|occurrence| &occurrence.id)
+        .collect::<BTreeSet<_>>();
+    let mut through = BTreeMap::<&OccurrenceId, bool>::new();
+    for occurrence in occurrences {
+        let mut chain = Vec::new();
+        let mut current = Some(&occurrence.id);
+        let mut found = false;
+        while let Some(id) = current {
+            if let Some(known) = through.get(id) {
+                found = *known;
+                break;
+            }
+            chain.push(id);
+            found = placed.contains(id);
+            through.insert(id, found);
+            if found {
+                break;
+            }
+            current = parents.get(id);
+        }
+        through.extend(chain.into_iter().map(|id| (id, found)));
+    }
+    through
+        .into_iter()
+        .filter(|(_, found)| *found)
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+type InstancePaths = BTreeMap<(String, Vec<String>), Option<OccurrenceId>>;
+
 #[derive(Default)]
 pub(crate) struct LocalOccurrencePaths {
-    paths: BTreeMap<(String, Vec<String>), Option<OccurrenceId>>,
+    paths: InstancePaths,
+    /// The occurrences below a fixed frame with a source reference.
+    sourced: BTreeSet<OccurrenceId>,
     unplaced_external: Vec<String>,
     projected_occurrence_is_external: BTreeMap<OccurrenceId, bool>,
 }
@@ -232,11 +288,9 @@ impl LocalOccurrencePaths {
             .iter()
             .map(|occurrence| (&occurrence.id, occurrence))
             .collect::<BTreeMap<_, _>>();
-        let mut result = Self {
-            unplaced_external,
-            projected_occurrence_is_external,
-            ..Self::default()
-        };
+        let sourced = sourced_instances(native, occurrences, &parents);
+        let mut paths = InstancePaths::new();
+        let mut sourced_paths = InstancePaths::new();
         for leaf in occurrences {
             let mut keys = Vec::new();
             let mut current = leaf;
@@ -282,18 +336,36 @@ impl LocalOccurrencePaths {
             if keys.is_empty() {
                 continue;
             }
+            let paths = if sourced.contains(&leaf.id) {
+                &mut sourced_paths
+            } else {
+                &mut paths
+            };
             // An operand path starts at an occurrence of the component that
             // stores it, so every chain suffix ending at this leaf selects it.
             for start in 1..keys.len() {
-                result.insert(stream, keys[start..].to_vec(), &leaf.id);
+                Self::insert(paths, stream, keys[start..].to_vec(), &leaf.id);
             }
-            result.insert(stream, keys, &leaf.id);
+            Self::insert(paths, stream, keys, &leaf.id);
         }
-        result
+        for (path, id) in sourced_paths {
+            paths.entry(path).or_insert(id);
+        }
+        Self {
+            paths,
+            sourced,
+            unplaced_external,
+            projected_occurrence_is_external,
+        }
     }
 
-    fn insert(&mut self, stream: &str, keys: Vec<String>, id: &OccurrenceId) {
-        self.paths
+    /// The occurrences below a fixed frame with a source reference.
+    pub(crate) fn sourced(&self) -> &BTreeSet<OccurrenceId> {
+        &self.sourced
+    }
+
+    fn insert(paths: &mut InstancePaths, stream: &str, keys: Vec<String>, id: &OccurrenceId) {
+        paths
             .entry((stream.to_owned(), keys))
             .and_modify(|value| {
                 if value.as_ref() != Some(id) {
@@ -429,6 +501,7 @@ mod tests {
         let external = OccurrenceId::mint("f3d:model:occurrence#external").unwrap();
         let stream = "f3d:Design/BulkStream.dat";
         let paths = LocalOccurrencePaths {
+            sourced: BTreeSet::new(),
             unplaced_external: vec!["f3d:xref:reference#1".to_owned()],
             projected_occurrence_is_external: BTreeMap::from([(external.clone(), true)]),
             paths: BTreeMap::new(),

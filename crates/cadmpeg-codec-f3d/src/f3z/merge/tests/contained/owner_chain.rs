@@ -555,8 +555,12 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
     let sourced = sourced
         .with_source_record(std::num::NonZeroU64::new(90).unwrap())
         .unwrap();
+    let sourced_inner = inner
+        .clone()
+        .with_source_record(std::num::NonZeroU64::new(90).unwrap())
+        .unwrap();
     let carriers = [outer, inner, unbound, sourced];
-    let sources = crate::design::components::LocalComponentSources {
+    let mut sources = crate::design::components::LocalComponentSources {
         hidden_bodies: None,
         scopes: &[],
         occurrences: &carriers,
@@ -609,4 +613,29 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
             );
         }
     }
+
+    // A chain that leaves the containers of an owner that only a fixed frame
+    // with a source reference places is superseded by assumption.
+    let [outer, ..] = &carriers;
+    let sourced_owner = [outer.clone(), sourced_inner];
+    sources.occurrences = &sourced_owner;
+    let mut reference = with_owned(Vec::new(), vec![listed(&[9300])]);
+    let source = reference.placement_source.as_mut().unwrap();
+    STREAM.clone_into(&mut source.stream);
+    source.owner = Some(crate::records::xref::XrefLocalOwner {
+        target: 52,
+        type_guid: None,
+    });
+    let mut references = [reference];
+    let mut losses = Vec::new();
+    crate::xref_compose::superseded::mark(&mut references, &sources, &instance, &mut losses);
+    assert!(references[0].owned_poses[0].superseded);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::LocalOccurrenceCarrierAssumed.kind()
+    );
+    assert!(loss.message.contains("assumed to be superseded"));
 }

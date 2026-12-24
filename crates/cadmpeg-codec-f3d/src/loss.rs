@@ -229,10 +229,13 @@ pub(crate) enum F3dLossCode {
     /// as its occurrence name; the role of that name is assumed.
     LocalOccurrenceInstanceNameAssumed,
     /// A fixed local occurrence frame with a source reference competes with
-    /// frames of other forms for a role, closes an owner cycle, or stands in the
-    /// occurrence chain of a component path. The other frames and the path are
-    /// assumed to hold.
+    /// frames of other forms for an occurrence key, a role or an instance,
+    /// closes an owner cycle, or stands in the occurrence chain of a component
+    /// path. The other frames and the path are assumed to hold.
     LocalOccurrenceCarrierAssumed,
+    /// Fixed local occurrence frames are assumed to store a source reference
+    /// before their repeated component reference.
+    LocalOccurrenceSourceFrameAssumed,
     /// The component owner graph contains a cycle.
     LocalOccurrenceOwnerCycle,
     /// Repeated local instance trees exceed the decode limits.
@@ -1802,6 +1805,9 @@ impl F3dLossCode {
                 "assembly.local-occurrence-instance-name-assumed"
             }
             Self::LocalOccurrenceCarrierAssumed => "assembly.local-occurrence-carrier-assumed",
+            Self::LocalOccurrenceSourceFrameAssumed => {
+                "assembly.local-occurrence-source-frame-assumed"
+            }
             Self::ComponentBodyOwnerUnresolved => "assembly.component-body-owner-unresolved",
             Self::ComponentBodyOwnerRosterAssumed => "assembly.component-body-owner-roster-assumed",
             Self::LocalOccurrenceOwnerCycle => "assembly.local-occurrence-owner-cycle",
@@ -2942,6 +2948,7 @@ impl F3dLossCode {
             | Self::StoredFrameOccurrence
             | Self::LocalOccurrenceInstanceNameAssumed
             | Self::LocalOccurrenceCarrierAssumed
+            | Self::LocalOccurrenceSourceFrameAssumed
             | Self::LocalOccurrenceOwnerUnbound
             | Self::LocalOccurrenceOwnerCycle
             | Self::LocalOccurrenceExpansionLimit
@@ -4186,6 +4193,7 @@ impl F3dLossCode {
             | Self::SavedFreeEdgeBodyUnowned
             | Self::LocalOccurrenceSourceUnregistered
             | Self::LocalOccurrenceCarrierAssumed
+            | Self::LocalOccurrenceSourceFrameAssumed
             | Self::LocalOccurrenceTypeUnregistered
             | Self::LocalOccurrenceEnvelopeNative
             | Self::LocalComponentPathNative
@@ -4492,6 +4500,7 @@ mod tests {
                 "assembly.stored-frame-occurrence",
                 "assembly.local-occurrence-instance-name-assumed",
                 "assembly.local-occurrence-carrier-assumed",
+                "assembly.local-occurrence-source-frame-assumed",
                 "assembly.local-occurrence-owner-cycle",
                 "assembly.local-occurrence-expansion-limit",
                 "feature.occurrence-path-unresolved",

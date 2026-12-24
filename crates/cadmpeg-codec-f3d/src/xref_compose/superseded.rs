@@ -10,6 +10,7 @@ use crate::design::components::paths::{carriers_by_record, follow_chain, passes_
 use crate::design::components::LocalComponentSources;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
+use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::xref::XrefReference;
 
 /// Marks each own pose whose occurrence chain is the present chain of no
@@ -50,6 +51,11 @@ pub(crate) fn mark(
             Some((stream, definition.root_entity))
         })
         .collect::<BTreeSet<_>>();
+    let plain = sources
+        .occurrences
+        .iter()
+        .any(DesignComponentOccurrence::has_fixed_source_record)
+        .then(|| without_sourced_frames(sources));
     for reference in references {
         let Some(source) = &reference.placement_source else {
             continue;
@@ -86,6 +92,9 @@ pub(crate) fn mark(
             let owners = pose.owner_record_indices.iter().rev().copied();
             pose.superseded = follow_chain(owners, container, (stream, components), &carriers)
                 .is_some_and(|(holder, contained)| !contained || holder != owner.target);
+            let assumed_owner = plain
+                .as_ref()
+                .is_some_and(|plain| !at_root && !plain.contains(&(stream, owner.target)));
             if pose.superseded
                 && passes_sourced_frame(&pose.owner_record_indices, stream, &carriers)
             {
@@ -94,7 +103,49 @@ pub(crate) fn mark(
                     "component-path carrier {} of external occurrence carrier {} in {stream} is assumed to be current; its occurrence chain passes a fixed local component-occurrence frame with a source reference and is the present chain of no instance",
                     pose.carrier_record_index, source.carrier_record_index
                 )));
+            } else if pose.superseded && assumed_owner {
+                losses.push(F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
+                    "component-path carrier {} of external occurrence carrier {} in {stream} is assumed to be superseded; only fixed local component-occurrence frames with a source reference place the component that holds the external occurrence",
+                    pose.carrier_record_index, source.carrier_record_index
+                )));
             }
         }
     }
+}
+
+/// The components that the root component of each Design stream reaches without a
+/// fixed frame with a source reference, by stream and root entity.
+fn without_sourced_frames<'a>(sources: &LocalComponentSources<'a>) -> BTreeSet<(&'a str, u64)> {
+    let mut links = BTreeMap::<(&str, u64), Vec<u64>>::new();
+    for carrier in sources.occurrences {
+        let Some(stream) = native_stream(&carrier.id) else {
+            continue;
+        };
+        let target = sources
+            .components
+            .get(stream)
+            .and_then(|components| components.roots.get(&carrier.component_record_index));
+        if let Some(target) = target.filter(|_| !carrier.has_fixed_source_record()) {
+            links
+                .entry((stream, carrier.owner_entity))
+                .or_default()
+                .push(target.root_entity);
+        }
+    }
+    let mut pending = sources
+        .components
+        .iter()
+        .filter_map(|(stream, components)| {
+            let root = components.roots.get(&components.root_component?)?;
+            Some((stream.as_str(), root.root_entity))
+        })
+        .collect::<Vec<_>>();
+    let mut reached = BTreeSet::new();
+    while let Some(entity) = pending.pop() {
+        if reached.insert(entity) {
+            let below = links.get(&entity).into_iter().flatten();
+            pending.extend(below.map(|target| (entity.0, *target)));
+        }
+    }
+    reached
 }

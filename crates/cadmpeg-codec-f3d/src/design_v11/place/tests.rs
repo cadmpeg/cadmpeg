@@ -237,7 +237,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         &occurrences,
         OperandKeys::new(&[], &[], &[]),
     );
-    let spanned = BTreeSet::from([root]);
+    let spanned = BTreeSet::from([root.clone()]);
     let items = BTreeMap::from([
         (group_id.clone(), (stream.to_owned(), 10)),
         (cut_id.clone(), (stream.to_owned(), 30)),
@@ -305,6 +305,82 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         .get(&cut_id),
         Some(&occurrence_id)
     );
+
+    // A frame with a source reference places the owner of a second instance of
+    // the carrier. Both features keep the first one.
+    let frame = |record_index: u32| {
+        DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
+            id: format!("{stream}:design-component-occurrence#{record_index}"),
+            class_tag: "300".to_owned().try_into().unwrap(),
+            record_index,
+            byte_offset: u64::from(record_index),
+            component_record_index: 45,
+            component_guid: "11111111-2222-4333-8444-555555555555"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            occurrence_guid: "11111111-2222-4333-8444-666666666666"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            placement: DesignComponentOccurrencePlacement::Base,
+            owner_entity: 3,
+        })
+        .unwrap()
+    };
+    let source = std::num::NonZeroU64::new(90).unwrap();
+    for (outer, joined) in [
+        (frame(500), false),
+        (frame(500).with_source_record(source).unwrap(), true),
+    ] {
+        let native = |reference: &str| cadmpeg_ir::native::native_record_id(reference.to_owned());
+        let owner = ProductDefinitionId::mint("f3d:model:component#owner").unwrap();
+        let [mut holder, mut second] = [
+            Occurrence::new(
+                super::super::body::tests::occurrence("holder"),
+                owner.clone(),
+                None,
+            ),
+            Occurrence::new(
+                super::super::body::tests::occurrence("b"),
+                root.clone(),
+                None,
+            ),
+        ];
+        holder.native_ref = native(&outer.id);
+        second.native_ref = native(&carrier_id);
+        let mut definitions = definitions.to_vec();
+        definitions[0].occurrences.push(holder.id.clone());
+        let mut nested = ProductDefinition::new(owner.clone(), Storage::Embedded);
+        nested.occurrences.push(second.id.clone());
+        definitions.push(nested);
+        let occurrences = [occurrences[0].clone(), holder, second];
+        let places = super::super::joint::Places::new(
+            &definitions,
+            &occurrences,
+            OperandKeys::new(&[], &[], &[]),
+        );
+        records.design_component_occurrences.push(outer);
+        let mut features = initial.clone();
+        let containers = [container(vec![
+            Member::Feature(group_id.clone()),
+            Member::Feature(cut_id.clone()),
+        ])];
+        let moved = creations(
+            &mut features,
+            &containers,
+            &items,
+            &records,
+            &places,
+            &BTreeSet::from([spanned.first().unwrap().clone(), owner]),
+        );
+        records.design_component_occurrences.pop();
+        assert_eq!(moved.get(&cut_id), joined.then_some(&occurrence_id));
+        assert_eq!(
+            matches!(&features[0].definition.operation, FeatureOperation::Place(place) if place.occurrence == occurrence_id),
+            joined
+        );
+    }
 
     records.design_parameter_scopes[0]
         .occurrence_transfer_intent

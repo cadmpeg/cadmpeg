@@ -256,6 +256,14 @@ fn admitted_stream_occurrences(
         yield_to_registered(frames, typed_primary, &mut dropped)?;
         drop_repeated_occurrence_keys(frames, &mut dropped)?;
     }
+    if !sourced.is_empty() {
+        losses.push(
+            crate::loss::F3dLossCode::LocalOccurrenceSourceFrameAssumed.note(format!(
+                "{} fixed local component-occurrence frame(s) of {stream} are assumed to store a source reference before the repeated component reference, with the other fields of the frame without one (DR-83).",
+                sourced.len(),
+            )),
+        );
+    }
     occurrences.append(&mut sourced);
     occurrences.sort_by_key(DesignComponentOccurrence::byte_offset);
     // A readable frame projects even when its source registration
@@ -651,7 +659,17 @@ where
             "{} fixed local component-occurrence frame(s) with a source reference yield to a frame of another form that states the same occurrence key; the key is assumed to belong to the other frame: {ids}.",
             yielded.len(),
         )
-    })
+    })?;
+    if !yielded.is_empty() {
+        out.losses.push(
+            crate::loss::F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
+                "the occurrence key of {} fixed local component-occurrence frame(s) with a source reference is assumed to belong to the frame of another form that states it in {}.",
+                yielded.len(),
+                out.stream,
+            )),
+        );
+    }
+    Ok(())
 }
 
 /// Drop the admitted frames that the occurrence-placement type row does not
@@ -2597,6 +2615,22 @@ mod tests {
     /// with records 20, 21 and so on. The type row registers the records of
     /// `registered`.
     fn admitted(frames: &[&[u8]], registered: &[u64]) -> (Vec<u64>, Vec<String>) {
+        let admitted = admitted_frames(frames, registered);
+        (
+            admitted
+                .occurrences
+                .iter()
+                .map(super::DesignComponentOccurrence::byte_offset)
+                .collect(),
+            admitted
+                .given_up
+                .iter()
+                .map(|frame| frame.reason().1.to_owned())
+                .collect(),
+        )
+    }
+
+    fn admitted_frames(frames: &[&[u8]], registered: &[u64]) -> super::AdmittedOccurrences {
         let mut bytes = Vec::new();
         let mut primary = std::collections::BTreeSet::new();
         for (record, frame) in (20_u32..).zip(frames) {
@@ -2613,7 +2647,7 @@ mod tests {
             .copied()
             .filter(|(record, _)| registered.contains(record))
             .collect();
-        let admitted = crate::test_support::with_decode_context(|ctx| {
+        crate::test_support::with_decode_context(|ctx| {
             super::admitted_stream_occurrences(
                 ctx,
                 &bytes,
@@ -2624,20 +2658,30 @@ mod tests {
                 &typed,
             )
             .unwrap()
-        });
-        assert!(admitted.losses.is_empty(), "{:#?}", admitted.losses);
-        (
-            admitted
-                .occurrences
-                .iter()
-                .map(crate::records::feature::assembly_features::DesignComponentOccurrence::byte_offset)
-                .collect(),
-            admitted
-                .given_up
-                .iter()
-                .map(|frame| frame.reason().1.to_owned())
-                .collect(),
-        )
+        })
+    }
+
+    #[test]
+    fn a_sourced_frame_names_its_assumed_layout_and_the_key_that_it_yields() {
+        use crate::loss::F3dLossCode;
+        let plain = plain_fixed_frame(false);
+        let sourced = with_source_reference(plain_fixed_frame(true), 196);
+        let codes = |frames: &[&[u8]]| {
+            admitted_frames(frames, &[])
+                .losses
+                .into_iter()
+                .map(|loss| loss.code)
+                .collect::<Vec<_>>()
+        };
+        assert!(codes(&[&plain]).is_empty());
+        assert_eq!(
+            codes(&[&sourced]),
+            [F3dLossCode::LocalOccurrenceSourceFrameAssumed.kind()]
+        );
+        assert_eq!(
+            codes(&[&sourced, &plain]),
+            [F3dLossCode::LocalOccurrenceCarrierAssumed.kind()]
+        );
     }
 
     #[test]
@@ -2783,7 +2827,11 @@ mod tests {
                 )
                 .unwrap()
             });
-            (admitted.occurrences, admitted.losses)
+            let (frame, losses) = admitted.losses.into_iter().partition::<Vec<_>, _>(|loss| {
+                loss.code == crate::loss::F3dLossCode::LocalOccurrenceSourceFrameAssumed.kind()
+            });
+            assert_eq!(frame.len(), usize::from(located));
+            (admitted.occurrences, losses)
         };
 
         // The source type row lists the target: the occurrence projects.

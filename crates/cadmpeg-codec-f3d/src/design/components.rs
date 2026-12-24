@@ -315,6 +315,40 @@ fn world_in(
     )
 }
 
+/// The components with an instance that a fixed frame with a source reference
+/// places, itself or through an instance above it, and with an instance that no
+/// such frame places, by Design stream and component record.
+fn placed_by_both_forms<'a>(
+    occurrences: &BTreeMap<String, (Occurrence, Option<&'a DesignComponentOccurrence>)>,
+    parents: &BTreeMap<String, OccurrenceId>,
+) -> BTreeSet<(&'a str, u64)> {
+    let sourced = |key: &str| {
+        occurrences
+            .get(key)
+            .and_then(|(_, carrier)| *carrier)
+            .is_some_and(DesignComponentOccurrence::has_fixed_source_record)
+    };
+    if !occurrences.keys().any(|key| sourced(key)) {
+        return BTreeSet::new();
+    }
+    let mut placed = [BTreeSet::new(), BTreeSet::new()];
+    for (key, (_, carrier)) in occurrences {
+        let Some((stream, carrier)) =
+            carrier.and_then(|carrier| Some((crate::ids::native_stream(&carrier.id)?, carrier)))
+        else {
+            continue;
+        };
+        let through = std::iter::successors(Some(key.as_str()), |key| {
+            parents.get(*key).map(OccurrenceId::as_str)
+        })
+        .take(occurrences.len())
+        .any(sourced);
+        placed[usize::from(through)].insert((stream, carrier.component_record_index));
+    }
+    let [others, sourced] = placed;
+    others.intersection(&sourced).copied().collect()
+}
+
 /// Whether a world pose is the identity within the placement tolerances:
 /// unit entries of the linear block and millimetres of the translation.
 fn is_world_identity(transform: cadmpeg_ir::transform::Transform) -> bool {
@@ -704,6 +738,9 @@ struct PathInstance {
     record: u64,
     /// Records of the containing instances' carriers, innermost first.
     ancestors: Vec<u64>,
+    /// Whether a fixed frame with a source reference places the instance or one
+    /// that contains it.
+    sourced: bool,
 }
 
 impl PathInstance {
@@ -1422,6 +1459,7 @@ impl<'a> Projector<'a> {
                 continue;
             };
             let mut ancestors = Vec::new();
+            let mut sourced = carrier.has_fixed_source_record();
             let mut parent = self.parents.get(key.as_str());
             for _ in 0..=self.occurrences.len() {
                 let Some(above_key) = parent else {
@@ -1432,6 +1470,7 @@ impl<'a> Projector<'a> {
                 };
                 if let Some(above_carrier) = above_carrier {
                     ancestors.push(u64::from(above_carrier.record_index));
+                    sourced |= above_carrier.has_fixed_source_record();
                 }
                 parent = self.parents.get(above_key.as_str());
             }
@@ -1440,6 +1479,7 @@ impl<'a> Projector<'a> {
                 stream: stream.to_owned(),
                 record: u64::from(carrier.record_index),
                 ancestors,
+                sourced,
             });
         }
         let mut resolved = BTreeMap::<usize, Vec<&DesignComponentPath>>::new();
@@ -1525,7 +1565,7 @@ impl<'a> Projector<'a> {
                             && instance.closes(chain)
                     })
                 });
-            let matching = instances
+            let mut matching = instances
                 .iter()
                 .enumerate()
                 .filter(|(_, instance)| {
@@ -1541,6 +1581,9 @@ impl<'a> Projector<'a> {
                 })
                 .map(|(ordinal, _)| ordinal)
                 .collect::<Vec<_>>();
+            if matching.iter().any(|ordinal| !instances[*ordinal].sourced) {
+                matching.retain(|ordinal| !instances[*ordinal].sourced);
+            }
             let superseded = self
                 .superseded_paths
                 .contains(&(stream, path.carrier_record_index));
@@ -1998,6 +2041,7 @@ impl<'a> Projector<'a> {
                     && occurrence.name.is_some()
             })
             .count();
+        let both_forms = placed_by_both_forms(&self.occurrences, &self.parents);
         let mut occurrences = self.occurrences.into_values().collect::<Vec<_>>();
         occurrences.sort_by(|(left, left_carrier), (right, right_carrier)| {
             (
@@ -2093,6 +2137,16 @@ impl<'a> Projector<'a> {
             losses.push(F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
                 "in a cycle of the component owner graph, the link of each fixed local component-occurrence frame with a source reference is assumed not to hold: {}",
                 self.cut_sourced.join(", ")
+            )));
+        }
+        if !both_forms.is_empty() {
+            let components = both_forms
+                .iter()
+                .map(|(stream, record)| format!("{record} of {stream}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            losses.push(F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
+                "components with an occurrence that a fixed local component-occurrence frame with a source reference places, itself or through an occurrence above it, and one that no such frame places are assumed to have both occurrences; a path, copy, pattern, insert or external reference that fits several of them is assumed to name the one without such a frame: {components}"
             )));
         }
         if !self.kept_paths.is_empty() {
@@ -2777,8 +2831,15 @@ impl ComponentInserts {
     pub(crate) fn bind_external_paths(
         &mut self,
         references: &[crate::records::xref::XrefReference],
+        carriers: &[DesignComponentOccurrence],
+        definitions: &[ProductDefinition],
         projected: &[Occurrence],
     ) {
+        if self.occurrences.is_empty() {
+            return;
+        }
+        let parents = crate::tree::parent_ids(definitions, projected);
+        let sourced = paths::sourced_instances(carriers, projected, &parents);
         self.occurrences.retain(|scope, id| {
             let stream = crate::ids::native_stream(scope).unwrap_or(crate::ids::DEFAULT_STREAM);
             let Some(reference) = references.iter().find(|reference| {
@@ -2794,7 +2855,8 @@ impl ComponentInserts {
             }) else {
                 return true;
             };
-            let Some(occurrence) = crate::xref::unique_occurrence(reference, projected) else {
+            let Some(occurrence) = crate::xref::unique_occurrence(reference, projected, &sourced)
+            else {
                 return false;
             };
             *id = occurrence.id.clone();
@@ -4676,7 +4738,7 @@ mod tests {
             occurrence.id = crate::ids::nested_xref_occurrence_id(&parent, 0, 0);
             projected.push(occurrence);
             let mut inserts = super::ComponentInserts::decide(&scopes, &timelines, &references);
-            inserts.bind_external_paths(&references, &projected);
+            inserts.bind_external_paths(&references, &[], &[], &projected);
             let mut held = [scope.clone()];
             let timeline = std::collections::HashSet::from([scope.id.clone()]);
             let losses = super::placed::read(
@@ -4699,6 +4761,14 @@ mod tests {
                     std::slice::from_ref(&projected[0].id)
                 );
             } else {
+                for passed_over in 0..count {
+                    let one = crate::xref::unique_occurrence(
+                        &table.references[0],
+                        &projected,
+                        &BTreeSet::from([projected[passed_over].id.clone()]),
+                    );
+                    assert_eq!(one, Some(&projected[1 - passed_over]));
+                }
                 assert!(inserts.occurrence(&scope.id).is_none());
                 assert!(placed.occurrences.is_empty());
                 assert!(!placed.complete());

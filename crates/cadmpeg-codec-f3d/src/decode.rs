@@ -2617,6 +2617,8 @@ impl<'a> F3dDecodeSession<'a> {
             prereqs
                 .xref_table()
                 .map_or(&[], |table| table.references.as_slice()),
+            &prereqs.design_component_occurrences,
+            &self.ir.model.product_definitions,
             &self.ir.model.occurrences,
         );
         let (unresolved_definitions, unresolved_component_inserts) =

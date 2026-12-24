@@ -84,7 +84,9 @@ fn inserted(
     let construction = scope.component_insert_construction();
     let reference = crate::xref::component_insert_scope_reference(sources.references, scope);
     if let Some(reference) = reference {
-        if let Some(occurrence) = crate::xref::unique_occurrence(reference, sources.occurrences) {
+        if let Some(occurrence) =
+            crate::xref::unique_occurrence(reference, sources.occurrences, sources.paths.sourced())
+        {
             return Some(DesignPlacedOccurrences::joined(occurrence.id.clone()));
         }
         losses.push(
@@ -207,16 +209,14 @@ fn transferred(
     let (Some(copied), None) = (named.next(), named.next()) else {
         return None;
     };
-    let mut projected = sources.occurrences.iter().filter(|occurrence| {
+    let projected = sources.occurrences.iter().filter(|occurrence| {
         occurrence
             .native_ref
             .as_ref()
             .map(cadmpeg_ir::ids::Identity::as_str)
             == Some(copied.id.as_str())
     });
-    let (Some(output), None) = (projected.next(), projected.next()) else {
-        return None;
-    };
+    let output = crate::xref::unique_instance(projected, sources.paths.sourced())?;
     let placement = copied
         .transform()
         .map_or(SketchPlacementMatrix::IDENTITY, |frame| frame.value);
