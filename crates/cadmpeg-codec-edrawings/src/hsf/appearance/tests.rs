@@ -402,65 +402,86 @@ fn assembly_sub_colours_locked_occurrence_override_and_display_states_validate()
 
 #[test]
 fn texture_and_style_matching_requires_exact_names_and_whole_components() {
-    use super::{
-        find_image_for_texture, path_has_component_suffix, resolve_style_segment, TreeIndex,
+    use super::{find_image_for_texture, resolve_style_segment, Emitter, StyleMatch, TreeIndex};
+    use crate::hsf::tree::{SegmentId, SegmentTree};
+    use cadmpeg_core::decode::View;
+
+    let mut s = Stream::new();
+    s.open("config0").open("my_texturedefs").close();
+    s.open("part0").open("body0").close().close().close();
+    s.open("include library")
+        .open("shared")
+        .open("texturedefs")
+        .close()
+        .close()
+        .close();
+    s.raw(b"z");
+    let bytes = s.into_bytes();
+    let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
+    assert!(tree.stop.is_none());
+    let find_seg = |name: &str| {
+        (0..tree.segments.len())
+            .map(SegmentId)
+            .find(|&id| tree.segments[id.0].name == name)
+            .unwrap()
     };
-    use crate::hsf::tree::SegmentId;
-
-    assert!(path_has_component_suffix(
-        "include library/shared/texturedefs",
-        "shared/texturedefs"
-    ));
-    assert!(path_has_component_suffix(
-        "include library/shared/texturedefs",
-        "../texturedefs".trim_start_matches("../")
-    ));
-    assert!(!path_has_component_suffix(
-        "include library/shared/my_texturedefs",
-        "texturedefs"
-    ));
-    assert!(!path_has_component_suffix("texture10", "0"));
-
-    let mut seg_app = vec![SegmentAppearance::default(); 3];
-    seg_app[1]
+    let body0 = find_seg("body0");
+    let texdefs = find_seg("texturedefs");
+    let mut seg_app = vec![SegmentAppearance::default(); tree.segments.len()];
+    seg_app[body0.0]
         .texture_defs
         .push(("texture10".to_owned(), "img10".to_owned()));
-    seg_app[1].style_refs.push("../texturedefs".to_owned());
-    seg_app[2]
+    seg_app[body0.0]
+        .style_refs
+        .push("../texturedefs".to_owned());
+    seg_app[texdefs.0]
         .texture_defs
         .push(("tex".to_owned(), "img_tex".to_owned()));
-    let mut path_to_segment = std::collections::BTreeMap::new();
-    path_to_segment.insert("config0/my_texturedefs".to_owned(), SegmentId(0));
-    path_to_segment.insert(
-        "include library/shared/texturedefs".to_owned(),
-        SegmentId(2),
-    );
+    let mut style_candidates = std::collections::BTreeMap::new();
+    style_candidates.insert("texturedefs", vec![texdefs]);
+    let images = vec![super::ParsedImage {
+        offset: 1,
+        name: "img_tex".to_owned(),
+        compression: 2,
+        data: b"x",
+        alpha: None,
+        reopened_id: None,
+    }];
+    let mut global_images = std::collections::BTreeMap::new();
+    global_images.insert("img_tex".to_owned(), (0, false));
     let index = TreeIndex {
-        full_paths: vec![
-            "config0/my_texturedefs".to_owned(),
-            "config0/part0/body0".to_owned(),
-            "include library/shared/texturedefs".to_owned(),
-        ],
-        path_to_segment,
+        tree: &tree,
         seg_app,
         body_segments: Vec::new(),
         body_subs: Vec::new(),
-        states: Vec::new(),
-        images: std::collections::BTreeMap::new(),
-        texscale_overrides: 0,
+        images,
+        seg_images: std::collections::BTreeMap::new(),
+        global_images,
+        style_candidates,
     };
-    assert_eq!(find_image_for_texture(&index, SegmentId(1), "0"), None);
+    let mut emitter = Emitter {
+        appearance_cache: std::collections::BTreeMap::new(),
+        asset_cache: std::collections::BTreeMap::new(),
+        texture_notes: std::collections::BTreeMap::new(),
+        next_binding: 0,
+        next_asset: 0,
+        admitted: 0,
+    };
     assert_eq!(
-        resolve_style_segment(&index, "config0/part0/body0", "../texturedefs"),
-        Some(SegmentId(2))
+        find_image_for_texture(&index, body0, None, "0", &mut emitter),
+        None
     );
     assert_eq!(
-        find_image_for_texture(&index, SegmentId(1), "tex"),
-        Some("img_tex".to_owned())
+        resolve_style_segment(&index, body0, "../texturedefs"),
+        StyleMatch::Unique(texdefs)
     );
     assert_eq!(
-        resolve_style_segment(&index, "config0/part0/body0", "texturedefs"),
-        Some(SegmentId(2))
+        find_image_for_texture(&index, body0, None, "tex", &mut emitter),
+        Some(0)
+    );
+    assert_eq!(
+        resolve_style_segment(&index, body0, "texturedefs"),
+        StyleMatch::Unique(texdefs)
     );
 }
 
@@ -590,4 +611,646 @@ fn unreadable_materials_xml_reports_materials_unreadable_code() {
         .collect();
     assert!(codes.contains(&crate::loss::EdrawingsLossCode::AppearanceMaterialsUnreadable.kind()));
     assert!(!codes.contains(&crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind()));
+}
+
+fn decode_with_report(bytes: &[u8]) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let decoded = EdrawingsCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode succeeds");
+    (decoded.ir().clone(), decoded.report().losses.clone())
+}
+
+fn pstr(s: &mut Stream, text: &str) {
+    s.raw(&[u8::try_from(text.len()).unwrap()]);
+    s.raw(text.as_bytes());
+}
+
+fn image_record(s: &mut Stream, name: &str, bytes: &[u8]) {
+    s.raw(b"i");
+    s.raw(&[0; 12]);
+    s.raw(&163_u32.to_le_bytes());
+    pstr(s, name);
+    s.raw(&[2, 0, 0, 0, 2, 0, 0, 0, 2]);
+    s.raw(&u32::try_from(bytes.len()).unwrap().to_le_bytes());
+    s.raw(bytes);
+    s.raw(&[0x00, 0xff]);
+}
+
+fn texture_def(s: &mut Stream, tex_name: &str, img_name: &str) {
+    s.raw(&[b'V', 0x40, 0x00, b't']);
+    pstr(s, tex_name);
+    pstr(s, img_name);
+    s.raw(&[0x01, 0xc0, 0x02, 0x00, 0x01, 0x01]);
+}
+
+fn sample_jpeg(tag: u8) -> Vec<u8> {
+    vec![
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01, 0x00, 0x00,
+        0x01, 0x00, 0x01, 0x00, tag, 0xff, 0xd9,
+    ]
+}
+
+fn box_uv_tail() -> Vec<u8> {
+    let mut t = vec![27, 2];
+    for f in [0.0_f32, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0] {
+        t.extend_from_slice(&f.to_le_bytes());
+    }
+    t
+}
+
+fn emit_box_shells(s: &mut Stream, start_id: u32, tail: &[u8]) {
+    for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
+        let Item::Shell { points, strips } = item else {
+            continue;
+        };
+        s.shell_with_tail(
+            start_id + u32::try_from(idx).unwrap(),
+            &points,
+            &strips,
+            tail,
+        );
+    }
+}
+
+#[test]
+fn sub_segment_texture_and_material_property_override_body_with_texture() {
+    let jpg_a = sample_jpeg(1);
+    let jpg_b = sample_jpeg(2);
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("instance0").open("part");
+    s.open("/include library/shared/body0");
+    s.colour([200, 200, 200]);
+    texture_def(&mut s, "tex_a", "img_a");
+    texture_def(&mut s, "tex_b", "img_b");
+    image_record(&mut s, "img_a", &jpg_a);
+    image_record(&mut s, "img_b", &jpg_b);
+    s.material("diffuse texture=(tex_a)");
+    // Sub 0 keeps the same base colour but overrides texture to tex_b.
+    s.open("body0sub0");
+    s.colour([200, 200, 200]);
+    texture_def(&mut s, "tex_b", "img_b");
+    s.material("diffuse texture=(tex_b)");
+    for _ in 0..3 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    // Sub 1 keeps the same base colour and texture but adds a distinct gloss value.
+    s.open("body0sub1");
+    s.colour([200, 200, 200]);
+    s.raw(&[b'"', 1, 0x20]);
+    s.raw(&42.0_f32.to_le_bytes());
+    for _ in 0..3 {
+        s.shell_placeholder().slot();
+    }
+    s.close().close();
+    s.include("/include library/shared/body0");
+    s.close().close().close().close().close().close().close();
+    s.separator();
+    emit_box_shells(&mut s, 0, &box_uv_tail());
+    s.separator().trailer_and_end();
+
+    let ir = decode_bytes(&part_package(&s.into_bytes()));
+    assert_eq!(ir.model.assets.len(), 2);
+    let face_bindings: Vec<_> = ir
+        .model
+        .appearance_bindings
+        .iter()
+        .filter(|b| matches!(b.target.entity, AppearanceTarget::Face(_)))
+        .collect();
+    assert!(
+        face_bindings.len() >= 6,
+        "expected face bindings for both tex_b and gloss sub-segments, got {}",
+        face_bindings.len()
+    );
+    let has_gloss_binding = face_bindings.iter().any(|b| {
+        ir.model
+            .appearances
+            .iter()
+            .find(|a| a.id == b.appearance)
+            .is_some_and(|a| a.properties.iter().any(|(k, _)| k.as_str() == "gloss"))
+    });
+    assert!(has_gloss_binding, "sub1 gloss face binding missing");
+    let has_tex_b_binding = face_bindings.iter().any(|b| {
+        ir.model
+            .appearances
+            .iter()
+            .find(|a| a.id == b.appearance)
+            .is_some_and(|a| {
+                a.textures
+                    .iter()
+                    .any(|t| t.paths.iter().any(|p| p == "tex_b"))
+            })
+    });
+    assert!(has_tex_b_binding, "sub0 tex_b face binding missing");
+}
+
+#[test]
+fn display_state_overrides_do_not_collide_on_duplicate_leaf_names() {
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config0");
+    s.open("displaystates");
+    s.user_option("current=disp0");
+    s.open("disp0");
+    s.open("comp0")
+        .user_option("path=subassem0/assempart0,vis=on,color=0 1 0")
+        .close();
+    s.close();
+    s.open("disp1");
+    s.open("comp0")
+        .user_option("path=subassem1/assempart0,vis=on,color=1 1 0")
+        .close();
+    s.close().close();
+    s.open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("subassem0").open("assempart0").open("part");
+    s.open("/include library/shared/body0").colour([255, 0, 0]);
+    for _ in 0..6 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.include("/include library/shared/body0");
+    s.close().close().close();
+    s.open("subassem1").open("assempart0").open("part");
+    s.open("/include library/shared/body1").colour([0, 0, 255]);
+    for _ in 0..6 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.include("/include library/shared/body1");
+    s.close().close().close();
+    s.close().close().close().close().close();
+    s.separator();
+    emit_box_shells(&mut s, 0, &[]);
+    emit_box_shells(&mut s, 6, &[]);
+    s.separator().trailer_and_end();
+
+    let ir = decode_bytes(&part_package(&s.into_bytes()));
+    let occ_sub0_part = &ir.model.occurrences[1];
+    let occ_sub1_part = &ir.model.occurrences[3];
+    let sub1_green = ir.model.appearance_bindings.iter().any(|b| {
+        b.target.entity == AppearanceTarget::Occurrence(occ_sub1_part.id.clone())
+            && ir
+                .model
+                .appearances
+                .iter()
+                .find(|a| a.id == b.appearance)
+                .and_then(|a| a.base_color)
+                .is_some_and(|c| c.g() > 0.9 && c.r() < 0.1)
+    });
+    assert!(!sub1_green, "disp0 green leaked onto subassem1/assempart0");
+    let sub0_green = ir.model.appearance_bindings.iter().any(|b| {
+        b.target.entity == AppearanceTarget::Occurrence(occ_sub0_part.id.clone())
+            && ir
+                .model
+                .appearances
+                .iter()
+                .find(|a| a.id == b.appearance)
+                .and_then(|a| a.base_color)
+                .is_some_and(|c| c.g() > 0.9 && c.r() < 0.1)
+    });
+    assert!(sub0_green, "disp0 green missing on subassem0/assempart0");
+    let disp1 = ir
+        .design
+        .arrangements
+        .iter()
+        .find(|a| {
+            a.name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+                == Some("disp1")
+        })
+        .expect("disp1");
+    assert_eq!(disp1.appearances.len(), 1);
+    let last_step = disp1.appearances[0].path.0.last().unwrap();
+    assert_eq!(
+        last_step.occurrence,
+        cadmpeg_ir::design::selection::StepRef::Occurrence(occ_sub1_part.id.clone())
+    );
+}
+
+#[test]
+fn empty_image_payload_reports_texture_reduced_without_failing() {
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("instance0").open("part");
+    s.open("/include library/shared/body0");
+    texture_def(&mut s, "empty_tex", "empty_img");
+    image_record(&mut s, "empty_img", &[]);
+    s.material("diffuse texture=(empty_tex)");
+    for _ in 0..6 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.include("/include library/shared/body0");
+    s.close().close().close().close().close().close();
+    s.separator();
+    emit_box_shells(&mut s, 0, &box_uv_tail());
+    s.separator().trailer_and_end();
+
+    let (ir, losses) = decode_with_report(&part_package(&s.into_bytes()));
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert!(ir.model.assets.is_empty());
+    assert!(losses
+        .iter()
+        .any(|l| l.code == crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind()));
+}
+
+#[test]
+fn same_name_distinct_images_resolve_per_scope_and_global_conflict_reports_loss() {
+    let jpg_a = sample_jpeg(10);
+    let jpg_b = sample_jpeg(20);
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("assempart0").open("part");
+    s.open("/include library/shared/body0");
+    texture_def(&mut s, "tex0", "myimg");
+    image_record(&mut s, "myimg", &jpg_a);
+    s.material("diffuse texture=(tex0)");
+    for _ in 0..6 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.include("/include library/shared/body0");
+    s.close().close();
+    s.open("assempart1").open("part");
+    s.open("/include library/shared/body1");
+    texture_def(&mut s, "tex1", "myimg");
+    image_record(&mut s, "myimg", &jpg_b);
+    s.material("diffuse texture=(tex1)");
+    for _ in 0..6 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.include("/include library/shared/body1");
+    s.close().close();
+    s.close().close().close().close().close();
+    s.separator();
+    emit_box_shells(&mut s, 0, &box_uv_tail());
+    emit_box_shells(&mut s, 6, &box_uv_tail());
+    s.separator().trailer_and_end();
+
+    let ir = decode_bytes(&part_package(&s.into_bytes()));
+    assert_eq!(ir.model.assets.len(), 2);
+
+    // Conflicting global reopened images referenced without a local image report a loss.
+    let mut s2 = Stream::new();
+    s2.header(0).camera("default");
+    s2.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s2.open("instance0").open("part");
+    s2.open("/include library/shared/body0");
+    texture_def(&mut s2, "tex0", "shared_img");
+    s2.material("diffuse texture=(tex0)");
+    for _ in 0..6 {
+        s2.shell_placeholder().slot();
+    }
+    s2.close();
+    s2.include("/include library/shared/body0");
+    s2.close().close().close().close().close().close();
+    s2.separator();
+    emit_box_shells(&mut s2, 0, &box_uv_tail());
+    s2.separator();
+    s2.raw(b"s");
+    s2.raw(&100_u32.to_le_bytes());
+    image_record(&mut s2, "shared_img", &jpg_a);
+    s2.close();
+    s2.raw(b"s");
+    s2.raw(&101_u32.to_le_bytes());
+    image_record(&mut s2, "shared_img", &jpg_b);
+    s2.close();
+    s2.separator().trailer_and_end();
+
+    let (_, losses) = decode_with_report(&part_package(&s2.into_bytes()));
+    assert!(losses
+        .iter()
+        .any(|l| l.code == crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind()));
+}
+
+#[test]
+fn ambiguous_style_reference_reports_texture_reduced() {
+    let jpg = sample_jpeg(7);
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config0");
+    s.open("group_a").open("texturedefs");
+    texture_def(&mut s, "t", "img");
+    image_record(&mut s, "img", &jpg);
+    s.close().close();
+    s.open("group_b").open("texturedefs");
+    texture_def(&mut s, "t", "img");
+    image_record(&mut s, "img", &jpg);
+    s.close().close();
+    s.open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("instance0").open("part");
+    s.open("/include library/shared/body0");
+    s.style("../texturedefs");
+    s.material("diffuse texture=(t)");
+    for _ in 0..6 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.include("/include library/shared/body0");
+    s.close().close().close().close().close().close();
+    s.separator();
+    emit_box_shells(&mut s, 0, &box_uv_tail());
+    s.separator().trailer_and_end();
+
+    let (ir, losses) = decode_with_report(&part_package(&s.into_bytes()));
+    assert!(ir.model.assets.is_empty());
+    assert!(losses
+        .iter()
+        .any(|l| l.code == crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind()));
+}
+
+#[test]
+fn non_diffuse_material_channel_text_reports_texture_reduced() {
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("instance0").open("part");
+    s.open("/include library/shared/body0");
+    s.colour([128, 128, 128]);
+    // Mask 0x01, channels bits 1..=4 (specular, mirror, transmission, emission).
+    s.raw(&[b'"', 1, 0x1e]);
+    for name in ["spec_tex", "mir_tex", "tr_tex", "em_tex"] {
+        pstr(&mut s, name);
+    }
+    for _ in 0..6 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.include("/include library/shared/body0");
+    s.close().close().close().close().close().close().close();
+    s.separator();
+    emit_box_shells(&mut s, 0, &[]);
+    s.separator().trailer_and_end();
+
+    let (_, losses) = decode_with_report(&part_package(&s.into_bytes()));
+    let tex_loss = losses
+        .iter()
+        .find(|l| l.code == crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind());
+    assert!(
+        tex_loss.is_some(),
+        "expected texture-reduced loss for non-diffuse channel text, got {losses:?}"
+    );
+}
+
+#[test]
+fn single_instance_multi_body_applies_node_and_display_state_override() {
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config0");
+    s.open("displaystates");
+    s.user_option("current=disp0");
+    s.open("disp0");
+    s.open("comp0")
+        .user_option("path=instance0,vis=on,color=0 1 0")
+        .close();
+    s.close().close();
+    s.open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("instance0")
+        .user_option("defaultcolor=1 1 0")
+        .open("part");
+    s.open("/include library/shared/body0").colour([255, 0, 0]);
+    for _ in 0..6 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.open("/include library/shared/body1").colour([0, 0, 255]);
+    for _ in 0..6 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.include("/include library/shared/body0");
+    s.include("/include library/shared/body1");
+    s.close().close().close().close().close().close();
+    s.separator();
+    emit_box_shells(&mut s, 0, &[]);
+    emit_box_shells(&mut s, 6, &[]);
+    s.separator().trailer_and_end();
+
+    let ir = decode_bytes(&part_package(&s.into_bytes()));
+    assert_eq!(ir.geometry.bodies.len(), 2);
+    assert!(ir.model.occurrences.is_empty());
+    for body in &ir.geometry.bodies {
+        let binding = ir
+            .model
+            .appearance_bindings
+            .iter()
+            .find(|b| b.target.entity == AppearanceTarget::Body(body.id.clone()))
+            .expect("body binding");
+        let app = ir
+            .model
+            .appearances
+            .iter()
+            .find(|a| a.id == binding.appearance)
+            .unwrap();
+        let c = app.base_color.unwrap();
+        assert_near(c.r(), 0.0);
+        assert_near(c.g(), 1.0);
+        assert_near(c.b(), 0.0);
+    }
+}
+
+#[test]
+fn node_only_texture_override_binds_to_occurrence() {
+    let jpg = sample_jpeg(33);
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("assempart0");
+    texture_def(&mut s, "ntex", "nimg");
+    image_record(&mut s, "nimg", &jpg);
+    s.material("diffuse texture=(ntex)");
+    s.open("part");
+    s.open("/include library/shared/body0");
+    for _ in 0..6 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.include("/include library/shared/body0");
+    s.close().close();
+    s.open("assempart1").open("part");
+    s.include("/include library/shared/body0");
+    s.close().close();
+    s.close().close().close().close().close();
+    s.separator();
+    emit_box_shells(&mut s, 0, &box_uv_tail());
+    s.separator().trailer_and_end();
+
+    let ir = decode_bytes(&part_package(&s.into_bytes()));
+    assert_eq!(ir.model.assets.len(), 1);
+    let occ0 = &ir.model.occurrences[0];
+    let binding = ir
+        .model
+        .appearance_bindings
+        .iter()
+        .find(|b| b.target.entity == AppearanceTarget::Occurrence(occ0.id.clone()));
+    assert!(binding.is_some(), "node-only texture override was dropped");
+}
+
+#[test]
+fn shell_uv_skips_extended_entity_attrs_and_prefers_27_over_28() {
+    let mut attrs = vec![99, b'U', 0xff, 0xff];
+    attrs.extend_from_slice(&3_u32.to_le_bytes());
+    attrs.extend_from_slice(b"abc");
+    attrs.push(0x16);
+    attrs.extend_from_slice(&u16::MAX.to_le_bytes());
+    attrs.extend_from_slice(&2_u32.to_le_bytes());
+    attrs.extend_from_slice(&[b'x', 0, b'y', 0]);
+    attrs.push(0);
+    // Opaque attribute 28 precedes UV attribute 27.
+    attrs.extend_from_slice(&[28, 2]);
+    for f in [9.0_f32, 9.0, 9.0, 9.0] {
+        attrs.extend_from_slice(&f.to_le_bytes());
+    }
+    attrs.extend_from_slice(&[27, 2]);
+    for f in [0.1_f32, 0.2, 0.3, 0.4] {
+        attrs.extend_from_slice(&f.to_le_bytes());
+    }
+    attrs.push(0);
+
+    let uvs = parse_shell_uvs(&attrs, 2, (19, 10)).expect("uvs after extended 99 and 28");
+    assert_near(uvs[0][0], 0.1);
+    assert_near(uvs[0][1], 0.2);
+    assert_near(uvs[1][0], 0.3);
+    assert_near(uvs[1][1], 0.4);
+}
+
+#[test]
+fn inactive_config_skipped_and_colour_map_scoped_to_segment() {
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    // Inactive config0 carries an image and colour map.
+    s.open("config0");
+    s.raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00]);
+    s.open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("instance0").open("part");
+    s.open("/include library/shared/body0");
+    image_record(&mut s, "inactive_img", &sample_jpeg(99));
+    s.open("inactive_sub").colour([255, 0, 255]).close();
+    s.close();
+    s.include("/include library/shared/body0");
+    s.close().close().close().close().close().close().close();
+    // Active config1 has sibling segment setting a colour map and body0 using ColourByIndex(0).
+    s.open("config1");
+    s.open("palette_holder");
+    s.raw(&[0x0c, 0, 1, 0, 0, 0, 255, 0, 0]);
+    s.close();
+    s.open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("instance0").open("part");
+    s.open("/include library/shared/body0");
+    texture_def(&mut s, "t_bad", "inactive_img");
+    s.material("diffuse texture=(t_bad)");
+    s.raw(&[b'8', 1, 0]);
+    for _ in 0..6 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.include("/include library/shared/body0");
+    s.close().close().close().close().close().close().close();
+    s.separator();
+    emit_box_shells(&mut s, 0, &box_uv_tail());
+    s.separator().trailer_and_end();
+
+    let ir = decode_bytes(&part_package(&s.into_bytes()));
+    assert!(
+        ir.model.assets.is_empty(),
+        "inactive config image leaked into active model"
+    );
+    let body_has_red = ir.model.appearances.iter().any(|a| {
+        a.base_color
+            .is_some_and(|c| c.r() > 0.9 && c.g() < 0.1 && c.b() < 0.1)
+    });
+    assert!(
+        !body_has_red,
+        "sibling segment colour map leaked into body0"
+    );
+}
+
+#[test]
+fn colour_map_rejects_nonzero_format_and_truncated_bytes() {
+    use crate::hsf::tree::decode_colour_map;
+
+    assert_eq!(decode_colour_map(1, 1, &[255, 0, 0]), None);
+    assert_eq!(decode_colour_map(0, 2, &[255, 0, 0]), None);
+    assert_eq!(decode_colour_map(0, 1, &[1, 2, 3]), Some(vec![[1, 2, 3]]));
+}
+
+#[test]
+fn material_xml_duplicate_differing_entity_reports_override_dropped() {
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("instance0").open("part");
+    s.open("/include library/shared/body0");
+    for _ in 0..6 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.include("/include library/shared/body0");
+    s.close().close().close().close().close().close().close();
+    s.separator();
+    emit_box_shells(&mut s, 0, &[]);
+    s.separator().trailer_and_end();
+
+    let model = emodel_with("19.10", &[], &zlib_stored(&s.into_bytes()), &[]);
+    let xml = r#"<Materials>
+  <Entity name="shared/body0"><Material><MaterialProps Transparency="0"/></Material></Entity>
+  <Entity name="shared/body0"><Material><MaterialProps Transparency="0.5"/></Material></Entity>
+</Materials>"#;
+    let pkg = archive(&[
+        RawEntry::stored("eModel", &model),
+        RawEntry::stored("materials.xml", xml.as_bytes()),
+    ]);
+    let (_, losses) = decode_with_report(&pkg);
+    assert!(losses
+        .iter()
+        .any(|l| l.code == crate::loss::EdrawingsLossCode::AppearanceOverrideDropped.kind()));
 }

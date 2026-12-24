@@ -426,8 +426,8 @@ fn display_state_fallback_and_duplicate_segment_paths_resolve() {
     let (_, structure) = collect(s.bytes(), Grammar::new(19, 10));
     assert_eq!(structure.current_state.as_deref(), Some("disp1"));
     assert_eq!(structure.states[0].name.as_deref(), Some("Saved State"));
-    assert_eq!(structure.nodes[1].includes_path, "subassem0/assempart0");
-    assert_eq!(structure.nodes[3].includes_path, "subassem1/assempart0");
+    assert_eq!(structure.node_includes_path(1), "subassem0/assempart0");
+    assert_eq!(structure.node_includes_path(3), "subassem1/assempart0");
 }
 
 #[test]

@@ -6,7 +6,7 @@
 
 use std::f64::consts::TAU;
 
-use cadmpeg_core::convert::{f32_from_f64, f64_from_index, f64_from_u64};
+use cadmpeg_core::convert::{f32_from_f64, f64_from_index};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::drawings::{
     CurveSource, CurveVisibility, DrawingCurve, DrawingCurveGeometry, SheetSize,
@@ -16,6 +16,7 @@ use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2}
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector, UnitVector2};
 
+use super::super::mesh_decode::{dequantize_code, read_quantized_code};
 use super::super::shape::MILLIMETRES_PER_METRE;
 use super::super::tree::SegmentTree;
 use super::super::walk::{AxisQuantization, PolyPolyline, Record, Walker};
@@ -35,10 +36,6 @@ const MIN_SPAN_RAD: f64 = 1.0e-12;
 const POINT_EQ_TOL: f64 = 1.0e-12;
 /// Relative tolerance for testing collinearity of three circle/arc points.
 const COLLINEAR_TOLERANCE: f64 = 1.0e-12;
-/// Minimum bit width allowed for quantized poly-polyline unpacking.
-const LOWEST_QUANT_BITS: u8 = 2;
-/// Maximum bit width allowed for quantized poly-polyline unpacking.
-const HIGHEST_QUANT_BITS: u8 = 31;
 
 /// Row-vector 2D affine `[a, b, c, d, tx, ty]` in metres:
 /// `x' = x * a + y * c + tx`, `y' = x * b + y * d + ty`.
@@ -288,34 +285,9 @@ pub(super) fn decode_poly_polyline(
 
 /// Unpacks one quantized coordinate sample matching HSF 32-bit LE MSB-first packing.
 fn unpack_sample(bytes: &[u8], i: u64, width: u8, bits: u8, bounds: [f32; 2]) -> Option<f32> {
-    if !(LOWEST_QUANT_BITS..=HIGHEST_QUANT_BITS).contains(&bits) {
-        return None;
-    }
-    let max = (1_u64 << bits) - 1;
-    let code = if width == 3 && bits == 8 {
-        u64::from(*bytes.get(usize::try_from(i).ok()?)?)
-    } else {
-        let pos = i.checked_mul(u64::from(bits))?;
-        let at = usize::try_from((pos / 32) * 4).ok()?;
-        let offset = u32::try_from(pos % 32).ok()?;
-        let word = u64::from(View::u32_le_at(bytes, at)?);
-        if offset + u32::from(bits) <= 32 {
-            (word >> (32 - offset - u32::from(bits))) & max
-        } else {
-            let tail = offset + u32::from(bits) - 32;
-            let next = u64::from(View::u32_le_at(bytes, at + 4)?);
-            ((word << tail) | (next >> (32 - tail))) & max
-        }
-    };
+    let code = read_quantized_code(bytes, i, bits, width == 3)?;
     let [lo, hi] = bounds;
-    let value = if code == 0 {
-        lo
-    } else if code == max {
-        hi
-    } else {
-        let frac = f64_from_u64(code)? / f64_from_u64(max)?;
-        f32_from_f64(f64::from(lo) + (f64::from(hi) - f64::from(lo)) * frac)?
-    };
+    let value = f32_from_f64(dequantize_code(code, bits, f64::from(lo), f64::from(hi)))?;
     value.is_finite().then_some(value)
 }
 

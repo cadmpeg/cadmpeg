@@ -6,6 +6,7 @@
 //! `MaterialColor2` store RGB channels on the `0..=255` scale; `MaterialColor2`
 //! holds the displayed diffuse colour when both are present.
 
+use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -17,10 +18,12 @@ use cadmpeg_core::CodecError;
 pub(super) struct MaterialsXml {
     /// Entities keyed by exact `name` attribute.
     pub(super) entities: BTreeMap<String, XmlMaterial>,
+    /// Duplicate `<Entity>` entries whose contents differed from the first.
+    pub(super) duplicate_entities: usize,
 }
 
 /// One `<Entity>` material entry.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct XmlMaterial {
     /// `MaterialProps` `Ambient` factor.
     pub(super) ambient: Option<f64>,
@@ -63,7 +66,7 @@ pub(super) struct XmlMaterial {
 }
 
 /// One `<TextureProps>` entry.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct XmlTexture {
     /// Basename of `TextureFilename` when non-empty.
     pub(super) file_name: Option<String>,
@@ -129,6 +132,7 @@ pub(super) fn parse(
     }
     let mut table = MaterialsXml {
         entities: BTreeMap::new(),
+        duplicate_entities: 0,
     };
     for entity in root.children().filter(Node::is_element) {
         if entity.tag_name().name() != "Entity" {
@@ -147,10 +151,17 @@ pub(super) fn parse(
         else {
             continue;
         };
-        table
-            .entities
-            .entry(name.to_owned())
-            .or_insert_with(|| parse_material(material_node));
+        let mat = parse_material(material_node);
+        match table.entities.entry(name.to_owned()) {
+            Entry::Vacant(slot) => {
+                slot.insert(mat);
+            }
+            Entry::Occupied(existing) => {
+                if existing.get() != &mat {
+                    table.duplicate_entities += 1;
+                }
+            }
+        }
     }
     Ok((table, None))
 }
@@ -180,9 +191,8 @@ impl MaterialsXml {
 
 /// Extracts `shared/body...` from an absolute or relative library segment path.
 pub(super) fn shared_body_key(path: &str) -> Option<&str> {
-    if let Some(rest) = path.strip_prefix("shared/body") {
-        let len = path.len() - rest.len() - "shared/body".len();
-        return Some(&path[len..]);
+    if path.starts_with("shared/body") {
+        return Some(path);
     }
     path.find("/shared/body").map(|pos| &path[pos + 1..])
 }
@@ -367,5 +377,21 @@ mod tests {
         let (table, warning) = parse(&ctx, view).unwrap();
         assert!(table.entities.is_empty());
         assert!(warning.is_some());
+    }
+
+    #[test]
+    fn duplicate_differing_entity_is_counted() {
+        let xml = r#"<Materials>
+  <Entity name="shared/body0"><Material><MaterialProps Transparency="0"/></Material></Entity>
+  <Entity name="shared/body0"><Material><MaterialProps Transparency="0"/></Material></Entity>
+  <Entity name="shared/body0"><Material><MaterialProps Transparency="0.5"/></Material></Entity>
+</Materials>"#;
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, view) = DecodeContext::from_root_bytes(xml.as_bytes(), &arena, &policy).unwrap();
+        let (table, warning) = parse(&ctx, view).unwrap();
+        assert!(warning.is_none());
+        assert_eq!(table.duplicate_entities, 1);
+        assert_eq!(table.entities["shared/body0"].transparency, Some(0.0));
     }
 }

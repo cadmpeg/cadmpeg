@@ -21,6 +21,7 @@ mod materials_xml;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
@@ -30,11 +31,7 @@ use cadmpeg_ir::appearance::{
     TextureMap2d, TextureRef,
 };
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
-use cadmpeg_ir::design::configuration::{
-    Arrangement, ArrangementAppearance, ArrangementKind, InstanceAppearance, Overrides,
-};
-use cadmpeg_ir::design::ids::ArrangementId;
-use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::configuration::{ArrangementAppearance, InstanceAppearance};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{
@@ -44,10 +41,13 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, Length};
 use cadmpeg_ir::topology::Color;
 
-use super::structure::{canonical_include_path, Structure};
+use super::emit::NodeMatcher;
+use super::mesh_decode::{dequantize_code, read_quantized_code};
+use super::structure::{is_numbered, Component, Structure};
 use super::tree::{
-    for_each_option, image_media_type, latin1, ClaimedSide, RecordKind, SegmentId, SegmentTree,
-    SlotKind, Span,
+    decode_colour_map, for_each_option, image_media_type, latin1, parse_rgb_floats,
+    parse_unit_float, segment_path, ClaimedSide, RecordKind, SegmentId, SegmentTree, SlotKind,
+    Span,
 };
 use super::walk::{Image, Material, MaterialValue, Record, RenderingOptions, Texture, Walker};
 use crate::loss::EdrawingsLossCode;
@@ -57,16 +57,6 @@ use materials_xml::{MaterialsXml, XmlMaterial};
 const ADMIT_APPEARANCE: &str = "edrawings_appearance";
 /// Operation name for charging retained texture/mesh bytes.
 const RETAIN_APPEARANCE: &str = "edrawings_appearance_bytes";
-/// Prefix of library segment paths.
-const LIBRARY_PREFIX: &str = "/include library/";
-/// Prefix of relative library segment paths.
-const RELATIVE_PREFIX: &str = "../";
-/// Infix of library body segment paths.
-const BODY_INFIX: &str = "/shared/body";
-/// Display states container segment name.
-const DISPLAY_STATES_SEGMENT: &str = "displaystates";
-/// Child segment skipped when listing display-state components.
-const NAME_SEGMENT: &str = "name";
 /// Face geometry colour mask bit.
 const FACE_MASK: u32 = 0x1;
 /// Colour-lock selector bit covering faces in `R` attribute locks.
@@ -93,7 +83,7 @@ pub(super) struct PreparedBody {
     /// Resolved body-level appearance (diffuse colour, channels, XML, textures).
     pub(super) body_app: ResolvedAppearance,
     /// Mapping from shell placeholder slot id to group id (`1..`) for
-    /// sub-segments whose colour or texture differs from the body.
+    /// sub-segments whose resolved appearance differs from the body.
     pub(super) slot_groups: BTreeMap<u32, u32>,
     /// Per-group resolved appearance (index `0` is `body_app`).
     pub(super) group_apps: Vec<ResolvedAppearance>,
@@ -101,6 +91,8 @@ pub(super) struct PreparedBody {
     pub(super) group_textures: Vec<Option<AssetId>>,
     /// True when at least one sub-segment group differs in `base_color`.
     pub(super) has_diff_colours: bool,
+    /// True when at least one sub-segment group differs from `body_app`.
+    pub(super) has_diff_groups: bool,
     /// True when the body or any sub-segment carries a texture.
     pub(super) has_textures: bool,
 }
@@ -110,13 +102,13 @@ pub(super) struct PreparedBody {
 pub(super) struct AppearanceContext<'a> {
     xml: MaterialsXml,
     index: TreeIndex<'a>,
-    active_state_entries: BTreeMap<String, (Option<[f64; 3]>, Option<f64>)>,
+    active_state_entries: BTreeMap<usize, (Option<[f64; 3]>, Option<f64>)>,
     body_by_path: BTreeMap<String, usize>,
     body_resolved: BTreeMap<usize, ResolvedAppearance>,
     body_has_diff_subs: BTreeMap<usize, bool>,
     emitter: Emitter,
-    reduced_sub_faces: usize,
-    reduced_sub_bodies: usize,
+    pub(super) reduced_sub_faces: usize,
+    pub(super) reduced_sub_bodies: usize,
     dropped_overrides: usize,
 }
 
@@ -146,6 +138,26 @@ struct SegmentAppearance {
     texture_defs: Vec<(String, String)>,
     texture_uses: Vec<String>,
     style_refs: Vec<String>,
+    unsupported_channel_textures: Vec<&'static str>,
+}
+
+impl SegmentAppearance {
+    fn has_override_input(&self) -> bool {
+        self.face_colour.is_some()
+            || self.material.diffuse_rgb.is_some()
+            || self.material.specular_rgb.is_some()
+            || self.material.mirror_rgb.is_some()
+            || self.material.transmission_rgb.is_some()
+            || self.material.emission_rgb.is_some()
+            || self.material.gloss.is_some()
+            || self.material.index.is_some()
+            || self.default_colour.is_some()
+            || self.default_transmission.is_some()
+            || self.indexed_colour.is_some()
+            || !self.texture_defs.is_empty()
+            || !self.texture_uses.is_empty()
+            || !self.unsupported_channel_textures.is_empty()
+    }
 }
 
 /// Candidate layers fed into the single precedence function [`resolve_appearance`].
@@ -177,25 +189,21 @@ pub(super) struct ResolvedAppearance {
     has_transmission: bool,
 }
 
+fn appearances_differ(a: &ResolvedAppearance, b: &ResolvedAppearance) -> bool {
+    a.base_color != b.base_color
+        || a.name != b.name
+        || a.properties != b.properties
+        || a.textures != b.textures
+}
+
 struct SubSegmentInfo {
     segment: SegmentId,
     name: String,
     slots: Vec<u32>,
 }
 
-struct DisplayStateInfo {
-    config: Option<SegmentId>,
-    name: String,
-    entries: Vec<DisplayStateEntry>,
-}
-
-struct DisplayStateEntry {
-    path: String,
-    colour: Option<[f64; 3]>,
-    transmission: Option<f64>,
-}
-
 struct ParsedImage<'a> {
+    offset: usize,
     name: String,
     compression: u8,
     data: &'a [u8],
@@ -203,25 +211,41 @@ struct ParsedImage<'a> {
     reopened_id: Option<u32>,
 }
 
+impl ParsedImage<'_> {
+    fn same_content(&self, other: &Self) -> bool {
+        self.compression == other.compression
+            && self.data == other.data
+            && self.alpha == other.alpha
+    }
+}
+
+/// Result of resolving a style segment reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StyleMatch {
+    Unique(SegmentId),
+    Ambiguous,
+    None,
+}
+
 /// Indexed segment tree data for appearance resolution.
 struct TreeIndex<'a> {
-    full_paths: Vec<String>,
-    path_to_segment: BTreeMap<String, SegmentId>,
+    tree: &'a SegmentTree<'a>,
     seg_app: Vec<SegmentAppearance>,
     body_segments: Vec<Option<SegmentId>>,
     body_subs: Vec<Vec<SubSegmentInfo>>,
-    states: Vec<DisplayStateInfo>,
-    images: BTreeMap<String, ParsedImage<'a>>,
-    texscale_overrides: usize,
+    images: Vec<ParsedImage<'a>>,
+    seg_images: BTreeMap<SegmentId, Vec<usize>>,
+    global_images: BTreeMap<String, (usize, bool)>,
+    style_candidates: BTreeMap<&'a str, Vec<SegmentId>>,
 }
 
 /// Emitted appearance state holding deduplication caches.
 struct Emitter {
     appearance_cache: BTreeMap<String, AppearanceId>,
-    asset_cache: BTreeMap<String, AssetId>,
-    texture_notes: BTreeSet<String>,
+    asset_cache: BTreeMap<usize, AssetId>,
+    texture_notes: BTreeMap<String, usize>,
     next_binding: usize,
-    next_arrangement: usize,
+    next_asset: usize,
     admitted: u64,
 }
 
@@ -235,7 +259,9 @@ struct ResolvedTexture {
 #[derive(Clone, Copy)]
 pub(super) struct FinishInputs<'a> {
     pub(super) structure: &'a Structure,
+    pub(super) matcher: &'a NodeMatcher<'a>,
     pub(super) occurrences: &'a [EmittedOccurrence],
+    pub(super) single_node: Option<usize>,
     pub(super) root_definition: Option<&'a ProductDefinitionId>,
 }
 
@@ -245,36 +271,40 @@ impl<'a> AppearanceContext<'a> {
         ctx: &DecodeContext<'_>,
         tree: &'a SegmentTree<'a>,
         structure: &Structure,
+        matcher: &NodeMatcher<'_>,
         materials_xml: Option<View<'a>>,
         ir: &CadIr,
         losses: &mut Vec<LossNote>,
     ) -> Result<Self, CodecError> {
-        let xml =
-            match materials_xml {
-                Some(view) => {
-                    let (table, warning) = materials_xml::parse(ctx, view)?;
-                    if let Some(reason) = warning {
-                        losses.push(EdrawingsLossCode::AppearanceMaterialsUnreadable.note(
-                            format!("materials.xml could not be read and was ignored: {reason}"),
-                        ));
-                    }
-                    table
+        let xml = match materials_xml {
+            Some(view) => {
+                let (table, warning) = materials_xml::parse(ctx, view)?;
+                if let Some(reason) = warning {
+                    losses.push(
+                        EdrawingsLossCode::AppearanceMaterialsUnreadable.note(format!(
+                            "materials.xml could not be read and was ignored: {reason}"
+                        )),
+                    );
                 }
-                None => MaterialsXml::default(),
-            };
+                if table.duplicate_entities > 0 {
+                    losses.push(EdrawingsLossCode::AppearanceOverrideDropped.note(format!(
+                        "{} duplicate Entity entries in materials.xml differed from the first and were ignored",
+                        table.duplicate_entities
+                    )));
+                }
+                table
+            }
+            None => MaterialsXml::default(),
+        };
         let index = index_tree(tree, structure);
-        let active_state_entries: BTreeMap<String, (Option<[f64; 3]>, Option<f64>)> =
-            build_active_state_map(&index, structure)
-                .into_iter()
-                .map(|(k, v)| (k.to_owned(), v))
-                .collect();
+        let active_state_entries = build_active_state_map(structure, matcher);
         let body_by_path: BTreeMap<String, usize> = structure
             .bodies
             .iter()
             .enumerate()
             .map(|(i, b)| (b.path.clone(), i))
             .collect();
-        let dropped_overrides = index.texscale_overrides;
+        let dropped_overrides = structure.texscale_overrides + structure.inactive_config_overrides;
         Ok(Self {
             xml,
             index,
@@ -285,9 +315,9 @@ impl<'a> AppearanceContext<'a> {
             emitter: Emitter {
                 appearance_cache: BTreeMap::new(),
                 asset_cache: BTreeMap::new(),
-                texture_notes: BTreeSet::new(),
+                texture_notes: BTreeMap::new(),
                 next_binding: ir.model.appearance_bindings.len(),
-                next_arrangement: ir.design.arrangements.len(),
+                next_asset: ir.model.assets.len(),
                 admitted: u64_from_index(ir.entity_count()),
             },
             reduced_sub_faces: 0,
@@ -296,15 +326,42 @@ impl<'a> AppearanceContext<'a> {
         })
     }
 
+    /// Records a single occurrence of a texture note reason.
+    pub(super) fn record_texture_note(&mut self, reason: &str) {
+        self.emitter.record_texture_note_n(reason, 1);
+    }
+
+    /// Records `count` occurrences of a texture note reason.
+    pub(super) fn record_texture_note_n(&mut self, reason: &str, count: usize) {
+        self.emitter.record_texture_note_n(reason, count);
+    }
+
+    /// Drops assets appended since `prev_assets` when body building fails.
+    pub(super) fn rollback_assets_since(&mut self, prev_assets: usize, ir: &mut CadIr) {
+        if ir.model.assets.len() <= prev_assets {
+            return;
+        }
+        let removed: BTreeSet<AssetId> = ir
+            .model
+            .assets
+            .drain(prev_assets..)
+            .map(|asset| asset.id)
+            .collect();
+        self.emitter
+            .asset_cache
+            .retain(|_, id| !removed.contains(id));
+        self.emitter.admitted = u64_from_index(ir.entity_count());
+    }
+
     /// Resolves body-level and sub-segment appearances and textures for library
     /// body `library_index`, assigning a group id (`1..`) to each sub-segment
-    /// whose colour or texture differs from the body.
+    /// whose resolved appearance differs from the body.
     pub(super) fn prepare_body(
         &mut self,
         ctx: &DecodeContext<'_>,
         structure: &Structure,
         library_index: usize,
-        single_part: bool,
+        single_node: Option<usize>,
         ir: &mut CadIr,
         claimed: &mut ClaimedSide,
     ) -> Result<PreparedBody, CodecError> {
@@ -323,6 +380,7 @@ impl<'a> AppearanceContext<'a> {
                 group_apps: Vec::new(),
                 group_textures: Vec::new(),
                 has_diff_colours: false,
+                has_diff_groups: false,
                 has_textures: false,
             });
         };
@@ -333,46 +391,67 @@ impl<'a> AppearanceContext<'a> {
             .copied()
             .flatten();
         let body_app_rec = body_seg.and_then(|seg| self.index.seg_app.get(seg.0));
+        if let Some(app) = body_app_rec {
+            record_channel_texture_notes(app, &mut self.emitter);
+        }
         let body_xml = self.xml.body(&library.path);
         let body_tex = resolve_segment_textures(
             ctx,
             &self.index,
-            body_seg,
+            (body_seg, None),
             body_xml,
             ir,
             claimed,
             &mut self.emitter,
         )?;
+        let single_node_ref = single_node.and_then(|idx| structure.nodes.get(idx));
+        let display_state =
+            single_node.and_then(|idx| self.active_state_entries.get(&idx).copied());
+        let node_app = single_node_ref.and_then(|n| self.index.seg_app.get(n.seg_id.0));
+        let node_xml = single_node_ref.and_then(|n| {
+            (!self.xml.entities.is_empty())
+                .then(|| self.xml.node(&segment_path(self.index.tree, n.seg_id)))
+                .flatten()
+        });
+        let node_tex = if let Some(n) = single_node_ref {
+            resolve_segment_textures(
+                ctx,
+                &self.index,
+                (Some(n.seg_id), None),
+                node_xml,
+                ir,
+                claimed,
+                &mut self.emitter,
+            )?
+        } else {
+            Vec::new()
+        };
+        let effective_body_tex = if node_tex.is_empty() {
+            &body_tex
+        } else {
+            &node_tex
+        };
         let body_layers = LayerInputs {
             body: body_app_rec,
             body_xml,
-            display_state: if single_part {
-                single_node_display_state(&self.index, structure, &self.active_state_entries)
-            } else {
-                None
-            },
-            node: if single_part {
-                single_node_seg(&self.index, structure)
-            } else {
-                None
-            },
-            node_xml: if single_part {
-                single_node_xml(&self.index, structure, &self.xml)
-            } else {
-                None
-            },
+            display_state,
+            node: node_app,
+            node_xml,
             ..LayerInputs::default()
         };
         let body_app = resolve_appearance(
             body_layers,
-            body_tex.iter().map(|t| t.texture_ref.clone()).collect(),
+            effective_body_tex
+                .iter()
+                .map(|t| t.texture_ref.clone())
+                .collect(),
         );
-        let default_texture = body_tex.first().map(|t| t.asset_id.clone());
+        let default_texture = effective_body_tex.first().map(|t| t.asset_id.clone());
         let mut group_apps = vec![body_app.clone()];
         let mut group_textures = vec![default_texture.clone()];
         let mut slot_groups = BTreeMap::new();
         let mut has_diff_colours = false;
-        let mut has_textures = !body_tex.is_empty();
+        let mut has_textures = !effective_body_tex.is_empty();
         let mut any_diff_sub = false;
 
         let subs = self
@@ -385,45 +464,57 @@ impl<'a> AppearanceContext<'a> {
                 continue;
             }
             let sub_app = self.index.seg_app.get(sub.segment.0);
+            if let Some(app) = sub_app {
+                record_channel_texture_notes(app, &mut self.emitter);
+            }
             let sub_xml = self.xml.sub(&library.path, &sub.name);
             let sub_tex = resolve_segment_textures(
                 ctx,
                 &self.index,
-                Some(sub.segment),
+                (Some(sub.segment), body_seg),
                 sub_xml,
                 ir,
                 claimed,
                 &mut self.emitter,
             )?;
             let layers = LayerInputs {
+                display_state,
+                node: node_app,
+                node_xml,
                 sub: sub_app,
                 sub_xml,
                 body: body_app_rec,
                 body_xml,
                 ..LayerInputs::default()
             };
+            let effective_sub_tex = if !node_tex.is_empty() {
+                &node_tex
+            } else if !sub_tex.is_empty() {
+                &sub_tex
+            } else {
+                &body_tex
+            };
             let resolved = resolve_appearance(
                 layers,
-                if sub_tex.is_empty() {
-                    body_tex.iter().map(|t| t.texture_ref.clone()).collect()
-                } else {
-                    sub_tex.iter().map(|t| t.texture_ref.clone()).collect()
-                },
+                effective_sub_tex
+                    .iter()
+                    .map(|t| t.texture_ref.clone())
+                    .collect(),
             );
             let differs_colour = resolved.base_color != body_app.base_color;
-            let differs_tex = !sub_tex.is_empty() && body_tex.is_empty();
+            let differs = appearances_differ(&resolved, &body_app);
             if differs_colour {
                 has_diff_colours = true;
             }
-            if !sub_tex.is_empty() {
+            if !effective_sub_tex.is_empty() {
                 has_textures = true;
             }
-            if differs_colour || differs_tex {
+            if differs {
                 any_diff_sub = true;
                 let Ok(group_id) = u32::try_from(group_apps.len()) else {
                     continue;
                 };
-                let tex_id = sub_tex
+                let tex_id = effective_sub_tex
                     .first()
                     .map(|t| t.asset_id.clone())
                     .or_else(|| default_texture.clone());
@@ -442,17 +533,9 @@ impl<'a> AppearanceContext<'a> {
             group_apps,
             group_textures,
             has_diff_colours,
+            has_diff_groups: any_diff_sub,
             has_textures,
         })
-    }
-
-    /// Records sub-segment slots whose shell failed to decode so their colour
-    /// loss is reported.
-    pub(super) fn record_failed_sub_slots(&mut self, count: usize) {
-        if count > 0 {
-            self.reduced_sub_bodies += 1;
-            self.reduced_sub_faces += count;
-        }
     }
 
     /// Binds `body_id`'s appearance and sets colours and face bindings on the
@@ -483,7 +566,7 @@ impl<'a> AppearanceContext<'a> {
                 None,
             )?;
         }
-        if !prepared.has_diff_colours {
+        if !prepared.has_diff_groups {
             return Ok(());
         }
         let mut group_app_ids: Vec<Option<AppearanceId>> = vec![None; prepared.group_apps.len()];
@@ -497,12 +580,14 @@ impl<'a> AppearanceContext<'a> {
             let Some(group_app) = prepared.group_apps.get(g_idx) else {
                 continue;
             };
-            if group_app.base_color == body_app.base_color {
+            if !appearances_differ(group_app, body_app) {
                 continue;
             }
             let face_id: FaceId = match ir.geometry.faces.get_mut(face_start + offset) {
                 Some(face) => {
-                    face.color = group_app.base_color;
+                    if group_app.base_color != body_app.base_color {
+                        face.color = group_app.base_color;
+                    }
                     face.id.clone()
                 }
                 None => continue,
@@ -535,15 +620,26 @@ impl<'a> AppearanceContext<'a> {
     ) -> Result<(), CodecError> {
         let FinishInputs {
             structure,
+            matcher,
             occurrences,
+            single_node,
             root_definition,
         } = targets;
         if self.reduced_sub_faces > 0 {
             losses.push(EdrawingsLossCode::AppearanceFaceColourReduced.note(format!(
-                "{} face group colours in {} bodies could not be transferred because their \
+                "{} face group appearances in {} bodies could not be transferred because their \
                  shell failed to decode",
                 self.reduced_sub_faces, self.reduced_sub_bodies
             )));
+        }
+        if let Some(node_idx) = single_node {
+            if let Some(app) = structure
+                .nodes
+                .get(node_idx)
+                .and_then(|n| self.index.seg_app.get(n.seg_id.0))
+            {
+                record_channel_texture_notes(app, &mut self.emitter);
+            }
         }
         let occ_by_node: BTreeMap<usize, &EmittedOccurrence> = occurrences
             .iter()
@@ -555,27 +651,26 @@ impl<'a> AppearanceContext<'a> {
             };
             let node_seg = Some(node.seg_id);
             let node_app = self.index.seg_app.get(node.seg_id.0);
-            let node_xml = self
-                .index
-                .full_paths
-                .get(node.seg_id.0)
-                .and_then(|path| self.xml.node(path));
+            if let Some(app) = node_app {
+                record_channel_texture_notes(app, &mut self.emitter);
+            }
+            let node_xml = (!self.xml.entities.is_empty())
+                .then(|| self.xml.node(&segment_path(self.index.tree, node.seg_id)))
+                .flatten();
             let display_state = self
                 .active_state_entries
-                .get(node.includes_path.as_str())
-                .or_else(|| self.active_state_entries.get(node.segment.as_str()))
+                .get(&occ.node_index)
                 .copied()
                 .filter(|(rgb, tr)| rgb.is_some() || tr.is_some());
             if display_state.is_none()
-                && node_app.is_none_or(|a| {
-                    a.face_colour.is_none()
-                        && a.material.diffuse_rgb.is_none()
-                        && a.default_colour.is_none()
-                        && a.default_transmission.is_none()
-                        && a.material.transmission_rgb.is_none()
-                        && a.indexed_colour.is_none()
+                && node_app.is_none_or(|a| !a.has_override_input())
+                && node_xml.is_none_or(|x| {
+                    x.colour().is_none()
+                        && x.transparency.is_none()
+                        && x.material_name.is_none()
+                        && x.texture.is_none()
+                        && x.bump_texture_name.is_none()
                 })
-                && node_xml.is_none_or(|x| x.colour().is_none() && x.transparency.is_none())
             {
                 continue;
             }
@@ -591,7 +686,7 @@ impl<'a> AppearanceContext<'a> {
             let node_tex = resolve_segment_textures(
                 ctx,
                 &self.index,
-                node_seg,
+                (node_seg, None),
                 node_xml,
                 ir,
                 claimed,
@@ -618,6 +713,7 @@ impl<'a> AppearanceContext<'a> {
                     let has_diff_subs = self.body_has_diff_subs.get(&i).copied().unwrap_or(false);
                     self.body_resolved.get(&i).is_some_and(|body| {
                         body.base_color == resolved.base_color
+                            && body.name == resolved.name
                             && body.properties == resolved.properties
                             && resolved.textures.is_empty()
                             && !(resolved.locked && has_diff_subs)
@@ -645,7 +741,7 @@ impl<'a> AppearanceContext<'a> {
         self.dropped_overrides += emit_non_current_states(
             ctx,
             structure,
-            &self.index,
+            matcher,
             &occ_by_node,
             root_definition,
             ir,
@@ -658,7 +754,12 @@ impl<'a> AppearanceContext<'a> {
             )));
         }
         if !self.emitter.texture_notes.is_empty() {
-            let reasons: Vec<String> = self.emitter.texture_notes.iter().cloned().collect();
+            let reasons: Vec<String> = self
+                .emitter
+                .texture_notes
+                .iter()
+                .map(|(reason, count)| format!("{count} {reason}"))
+                .collect();
             losses.push(EdrawingsLossCode::AppearanceTextureReduced.note(reasons.join("; ")));
         }
         Ok(())
@@ -836,48 +937,112 @@ fn insert_rgb_props(
 
 fn index_tree<'a>(tree: &'a SegmentTree<'a>, structure: &Structure) -> TreeIndex<'a> {
     let mut index = TreeIndex {
-        full_paths: vec![String::new(); tree.segments.len()],
-        path_to_segment: BTreeMap::new(),
+        tree,
         seg_app: vec![SegmentAppearance::default(); tree.segments.len()],
         body_segments: vec![None; structure.bodies.len()],
         body_subs: (0..structure.bodies.len()).map(|_| Vec::new()).collect(),
-        states: Vec::new(),
-        images: BTreeMap::new(),
-        texscale_overrides: 0,
+        images: Vec::new(),
+        seg_images: BTreeMap::new(),
+        global_images: BTreeMap::new(),
+        style_candidates: BTreeMap::new(),
     };
-    let mut body_by_path: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut body_by_seg: BTreeMap<SegmentId, usize> = BTreeMap::new();
     for (i, body) in structure.bodies.iter().enumerate() {
-        body_by_path.entry(body.path.as_str()).or_insert(i);
+        body_by_seg.entry(body.seg_id).or_insert(i);
     }
     let mut visit = VisitState {
         tree,
-        header_include_path: structure.header_include_path.as_deref(),
-        body_by_path: &body_by_path,
-        path_stack: Vec::new(),
-        palette: Vec::new(),
+        active_config: structure.active_config,
+        body_by_seg: &body_by_seg,
+        palette: None,
         index: &mut index,
     };
-    visit_index(&mut visit, tree.root(), "", VisitScope::default());
+    visit_index(&mut visit, tree.root(), VisitScope::default());
 
-    // Collect images stored in reopened side-object scopes (`s`).
     for object in tree.reopened.values() {
         for record in &object.records {
             if let RecordKind::Image(span) = record.kind {
                 if let Some(image) = parse_image(tree, span, Some(object.id)) {
-                    index.images.entry(image.name.clone()).or_insert(image);
+                    index.insert_image(None, image);
                 }
             }
         }
     }
+
+    let mut needed_leaves: BTreeSet<&str> = BTreeSet::new();
+    for app in &index.seg_app {
+        for style in &app.style_refs {
+            if let Some(leaf) = style.trim_matches('/').rsplit('/').find(|s| !s.is_empty()) {
+                needed_leaves.insert(leaf);
+            }
+        }
+    }
+    if !needed_leaves.is_empty() {
+        let mut candidates: BTreeMap<&'a str, Vec<SegmentId>> = BTreeMap::new();
+        collect_style_candidates(
+            tree,
+            structure.active_config,
+            tree.root(),
+            &needed_leaves,
+            &mut candidates,
+        );
+        index.style_candidates = candidates;
+    }
     index
+}
+
+impl<'a> TreeIndex<'a> {
+    fn insert_image(&mut self, seg: Option<SegmentId>, image: ParsedImage<'a>) {
+        let idx = self.images.len();
+        let name = image.name.clone();
+        match self.global_images.get_mut(&name) {
+            Some((first_idx, conflict)) => {
+                if !self.images[*first_idx].same_content(&image) {
+                    *conflict = true;
+                }
+            }
+            None => {
+                self.global_images.insert(name, (idx, false));
+            }
+        }
+        self.images.push(image);
+        if let Some(seg_id) = seg {
+            self.seg_images.entry(seg_id).or_default().push(idx);
+        }
+    }
+}
+
+fn collect_style_candidates<'a>(
+    tree: &'a SegmentTree<'a>,
+    active_config: Option<SegmentId>,
+    seg_id: SegmentId,
+    needed: &BTreeSet<&str>,
+    out: &mut BTreeMap<&'a str, Vec<SegmentId>>,
+) {
+    let Some(segment) = tree.segment(seg_id) else {
+        return;
+    };
+    let is_root = seg_id == tree.root();
+    if !is_root
+        && segment.parent == Some(tree.root())
+        && is_numbered(&segment.name, "config")
+        && active_config != Some(seg_id)
+    {
+        return;
+    }
+    if !is_root && needed.contains(segment.name.as_str()) {
+        out.entry(segment.name.as_str()).or_default().push(seg_id);
+    }
+    for &child in &segment.children {
+        collect_style_candidates(tree, active_config, child, needed, out);
+    }
 }
 
 struct VisitState<'a, 't, 'b> {
     tree: &'a SegmentTree<'a>,
-    header_include_path: Option<&'b str>,
-    body_by_path: &'b BTreeMap<&'b str, usize>,
-    path_stack: Vec<&'a str>,
-    palette: Vec<[u8; 3]>,
+    active_config: Option<SegmentId>,
+    body_by_seg: &'b BTreeMap<SegmentId, usize>,
+    palette: Option<Rc<[[u8; 3]]>>,
     index: &'t mut TreeIndex<'a>,
 }
 
@@ -885,69 +1050,34 @@ struct VisitState<'a, 't, 'b> {
 struct VisitScope {
     enclosing_body: Option<usize>,
     enclosing_sub: Option<usize>,
-    enclosing_config: Option<SegmentId>,
-    enclosing_ds: Option<SegmentId>,
-    enclosing_state: Option<usize>,
-    is_display_state_comp: bool,
 }
 
-fn visit_index(
-    visit: &mut VisitState<'_, '_, '_>,
-    seg_id: SegmentId,
-    parent_path: &str,
-    scope: VisitScope,
-) {
+fn visit_index(visit: &mut VisitState<'_, '_, '_>, seg_id: SegmentId, scope: VisitScope) {
     let VisitScope {
         enclosing_body,
         enclosing_sub,
-        enclosing_config,
-        enclosing_ds,
-        enclosing_state,
-        is_display_state_comp,
     } = scope;
     let tree = visit.tree;
     let Some(segment) = tree.segment(seg_id) else {
         return;
     };
     let is_root = seg_id == tree.root();
-    let full_path = if is_root {
-        String::new()
-    } else if parent_path.is_empty() {
-        segment.name.clone()
-    } else {
-        format!("{parent_path}/{}", segment.name)
-    };
-    if !is_root {
-        if let Some(slot) = visit.index.full_paths.get_mut(seg_id.0) {
-            slot.clone_from(&full_path);
-        }
-        visit
-            .index
-            .path_to_segment
-            .entry(full_path.clone())
-            .or_insert(seg_id);
+    if !is_root
+        && segment.parent == Some(tree.root())
+        && is_numbered(&segment.name, "config")
+        && visit.active_config != Some(seg_id)
+    {
+        return;
     }
 
-    let config = if !is_root && segment.name.starts_with("config") && enclosing_config.is_none() {
-        Some(seg_id)
-    } else {
-        enclosing_config
-    };
-
-    let body = if !is_root
-        && (segment.name.starts_with(LIBRARY_PREFIX) || segment.name.starts_with(RELATIVE_PREFIX))
-        && segment.name.contains(BODY_INFIX)
-        && enclosing_body.is_none()
-    {
-        let canonical =
-            canonical_include_path(&segment.name, &visit.path_stack, visit.header_include_path);
-        if let Some(&b_idx) = visit.body_by_path.get(canonical.as_str()) {
+    let body = if !is_root && enclosing_body.is_none() {
+        if let Some(&b_idx) = visit.body_by_seg.get(&seg_id) {
             if let Some(slot) = visit.index.body_segments.get_mut(b_idx) {
                 *slot = slot.or(Some(seg_id));
             }
             Some(b_idx)
         } else {
-            enclosing_body
+            None
         }
     } else {
         enclosing_body
@@ -971,35 +1101,18 @@ fn visit_index(
         enclosing_sub
     };
 
-    let ds = if !is_root && segment.name == DISPLAY_STATES_SEGMENT {
-        Some(seg_id)
-    } else {
-        enclosing_ds
-    };
-    let state = if !is_root && enclosing_ds.is_some() && enclosing_state.is_none() {
-        let s_idx = visit.index.states.len();
-        visit.index.states.push(DisplayStateInfo {
-            config,
-            name: segment.name.clone(),
-            entries: Vec::new(),
-        });
-        Some(s_idx)
-    } else {
-        enclosing_state
-    };
-    let is_comp = is_display_state_comp
-        || (!is_root && enclosing_state.is_some() && segment.name != NAME_SEGMENT);
-
+    let mut saved_palette: Option<Option<Rc<[[u8; 3]]>>> = None;
     for record in &segment.records {
         match record.kind {
-            RecordKind::ColourMap { count, colours, .. } => {
-                visit.palette.clear();
-                let mut view = View::over_retained(colours);
-                for _ in 0..count {
-                    if let (Some(r), Some(g), Some(b)) = (view.u8(), view.u8(), view.u8()) {
-                        visit.palette.push([r, g, b]);
-                    }
+            RecordKind::ColourMap {
+                format,
+                count,
+                colours,
+            } => {
+                if saved_palette.is_none() {
+                    saved_palette = Some(visit.palette.clone());
                 }
+                visit.palette = decode_colour_map(format, count, colours).map(Rc::from);
             }
             RecordKind::Colour { mask, rgb } => {
                 if mask & FACE_MASK != 0 {
@@ -1010,9 +1123,12 @@ fn visit_index(
             }
             RecordKind::ColourByIndex { mask, index: ci } => {
                 if mask & FACE_MASK != 0 {
-                    if let Some(&rgb) = visit.palette.get(usize::from(ci)) {
-                        if let Some(app) = visit.index.seg_app.get_mut(seg_id.0) {
-                            app.indexed_colour = app.indexed_colour.or(Some(rgb_u8_to_f64(rgb)));
+                    if let Some(palette) = visit.palette.as_deref() {
+                        if let Some(&rgb) = palette.get(usize::from(ci)) {
+                            if let Some(app) = visit.index.seg_app.get_mut(seg_id.0) {
+                                app.indexed_colour =
+                                    app.indexed_colour.or(Some(rgb_u8_to_f64(rgb)));
+                            }
                         }
                     }
                 }
@@ -1043,7 +1159,7 @@ fn visit_index(
             }
             RecordKind::Image(span) => {
                 if let Some(img) = parse_image(tree, span, None) {
-                    visit.index.images.entry(img.name.clone()).or_insert(img);
+                    visit.index.insert_image(Some(seg_id), img);
                 }
             }
             RecordKind::Style { path, .. } => {
@@ -1052,7 +1168,18 @@ fn visit_index(
                 }
             }
             RecordKind::UserOption(_) | RecordKind::UserOptionWide(_) => {
-                handle_user_option(record.kind, seg_id, is_comp, state, visit.index);
+                if let Some(app) = visit.index.seg_app.get_mut(seg_id.0) {
+                    for_each_option(record.kind, |key, value, _| match key {
+                        "defaultcolor" => {
+                            app.default_colour = app.default_colour.or(parse_rgb_floats(value));
+                        }
+                        "defaulttransmission" => {
+                            app.default_transmission =
+                                app.default_transmission.or(parse_unit_float(value));
+                        }
+                        _ => {}
+                    });
+                }
             }
             RecordKind::Slot {
                 id,
@@ -1077,67 +1204,21 @@ fn visit_index(
     let next_scope = VisitScope {
         enclosing_body: body,
         enclosing_sub: sub,
-        enclosing_config: config,
-        enclosing_ds: ds,
-        enclosing_state: state,
-        is_display_state_comp: is_comp,
     };
-    if !is_root {
-        visit.path_stack.push(segment.name.as_str());
-    }
     for &child in &segment.children {
-        visit_index(visit, child, &full_path, next_scope);
+        visit_index(visit, child, next_scope);
     }
-    if !is_root {
-        visit.path_stack.pop();
+    if let Some(prev) = saved_palette {
+        visit.palette = prev;
     }
 }
 
-fn handle_user_option(
-    kind: RecordKind<'_>,
-    seg_id: SegmentId,
-    is_comp: bool,
-    state: Option<usize>,
-    index: &mut TreeIndex<'_>,
-) {
-    if is_comp {
-        if let Some(s_idx) = state {
-            let mut path = String::new();
-            let mut colour = None;
-            let mut transmission = None;
-            let mut has_texscale = false;
-            for_each_option(kind, |key, value, _| match key {
-                "path" => value.clone_into(&mut path),
-                "color" => colour = parse_rgb_floats(value),
-                "transmission" => transmission = parse_unit_float(value),
-                "texscaleu" | "texscalev" => has_texscale = true,
-                _ => {}
-            });
-            if has_texscale {
-                index.texscale_overrides += 1;
-            }
-            if !path.is_empty() && (colour.is_some() || transmission.is_some()) {
-                if let Some(st) = index.states.get_mut(s_idx) {
-                    st.entries.push(DisplayStateEntry {
-                        path,
-                        colour,
-                        transmission,
-                    });
-                }
-            }
-        }
-        return;
-    }
-    if let Some(app) = index.seg_app.get_mut(seg_id.0) {
-        for_each_option(kind, |key, value, _| match key {
-            "defaultcolor" => {
-                app.default_colour = app.default_colour.or(parse_rgb_floats(value));
-            }
-            "defaulttransmission" => {
-                app.default_transmission = app.default_transmission.or(parse_unit_float(value));
-            }
-            _ => {}
-        });
+fn record_channel_texture_notes(app: &SegmentAppearance, emitter: &mut Emitter) {
+    for &channel in &app.unsupported_channel_textures {
+        emitter.record_texture_note_n(
+            &format!("material {channel} channel texture or text values were not transferred"),
+            1,
+        );
     }
 }
 
@@ -1166,17 +1247,23 @@ fn apply_material_record(mat: &Material<'_>, app: &mut SegmentAppearance) {
             }
         }
     }
-    if let Some(MaterialValue::Rgb(rgb)) = mat.specular {
-        app.material.specular_rgb = app.material.specular_rgb.or(Some(rgb_u8_to_f64(rgb)));
-    }
-    if let Some(MaterialValue::Rgb(rgb)) = mat.mirror {
-        app.material.mirror_rgb = app.material.mirror_rgb.or(Some(rgb_u8_to_f64(rgb)));
-    }
-    if let Some(MaterialValue::Rgb(rgb)) = mat.transmission {
-        app.material.transmission_rgb = app.material.transmission_rgb.or(Some(rgb_u8_to_f64(rgb)));
-    }
-    if let Some(MaterialValue::Rgb(rgb)) = mat.emission {
-        app.material.emission_rgb = app.material.emission_rgb.or(Some(rgb_u8_to_f64(rgb)));
+    for (channel, value, slot) in [
+        ("specular", mat.specular, &mut app.material.specular_rgb),
+        ("mirror", mat.mirror, &mut app.material.mirror_rgb),
+        (
+            "transmission",
+            mat.transmission,
+            &mut app.material.transmission_rgb,
+        ),
+        ("emission", mat.emission, &mut app.material.emission_rgb),
+    ] {
+        match value {
+            Some(MaterialValue::Rgb(rgb)) => *slot = slot.or(Some(rgb_u8_to_f64(rgb))),
+            Some(MaterialValue::Text(bytes)) if !bytes.is_empty() => {
+                app.unsupported_channel_textures.push(channel);
+            }
+            Some(MaterialValue::Text(_)) | None => {}
+        }
     }
     if let Some(gloss) = mat.gloss {
         if gloss.is_finite() {
@@ -1284,6 +1371,7 @@ fn parse_image<'a>(
         return None;
     };
     Some(ParsedImage {
+        offset: span.start,
         name: latin1(name),
         compression,
         data,
@@ -1300,195 +1388,279 @@ fn rgb_u8_to_f64([r, g, b]: [u8; 3]) -> [f64; 3] {
     ]
 }
 
-fn parse_rgb_floats(value: &str) -> Option<[f64; 3]> {
-    let mut iter = value
-        .split_whitespace()
-        .map(|part| part.parse::<f64>().ok().filter(|v| v.is_finite()));
-    let (r, g, b) = (iter.next()??, iter.next()??, iter.next()??);
-    Some([r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)])
-}
-
-fn parse_unit_float(value: &str) -> Option<f64> {
-    value
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite())
-        .map(|v| v.clamp(0.0, 1.0))
-}
-
-fn build_active_state_map<'a>(
-    index: &'a TreeIndex<'a>,
+fn build_active_state_map(
     structure: &Structure,
-) -> BTreeMap<&'a str, (Option<[f64; 3]>, Option<f64>)> {
+    matcher: &NodeMatcher<'_>,
+) -> BTreeMap<usize, (Option<[f64; 3]>, Option<f64>)> {
     let mut map = BTreeMap::new();
-    for state in &index.states {
-        if Some(&state.name) != structure.current_state.as_ref() {
+    let Some(current) = structure.current_state.as_deref() else {
+        return map;
+    };
+    let Some(current_idx) = structure.states.iter().position(|s| s.segment == current) else {
+        return map;
+    };
+    for component in &structure.components {
+        if component.state != current_idx {
             continue;
         }
-        if structure.active_config.is_some()
-            && state.config.is_some()
-            && state.config != structure.active_config
-        {
+        if component.colour.is_none() && component.transmission.is_none() {
             continue;
         }
-        for entry in &state.entries {
-            let mut path = entry.path.as_str();
-            loop {
-                map.entry(path)
-                    .or_insert((entry.colour, entry.transmission));
-                let Some((_, suffix)) = path.split_once('/') else {
-                    break;
-                };
-                path = suffix;
-            }
+        if let Some(node_index) = matcher.resolve(&component.path) {
+            map.entry(node_index)
+                .or_insert((component.colour, component.transmission));
         }
     }
     map
 }
 
-fn single_node_display_state(
-    index: &TreeIndex<'_>,
-    structure: &Structure,
-    active_state: &BTreeMap<String, (Option<[f64; 3]>, Option<f64>)>,
-) -> Option<(Option<[f64; 3]>, Option<f64>)> {
-    let node = structure.nodes.first()?;
-    if let Some(&entry) = active_state.get(node.includes_path.as_str()) {
-        return Some(entry);
-    }
-    let path = index.full_paths.get(node.seg_id.0)?;
-    let leaf = path.rsplit('/').next().unwrap_or(path.as_str());
-    active_state.get(leaf).copied()
-}
-
-fn single_node_seg<'a>(
-    index: &'a TreeIndex<'a>,
-    structure: &Structure,
-) -> Option<&'a SegmentAppearance> {
-    let node = structure.nodes.first()?;
-    index.seg_app.get(node.seg_id.0)
-}
-
-fn single_node_xml<'a>(
-    index: &TreeIndex<'_>,
-    structure: &Structure,
-    xml: &'a MaterialsXml,
-) -> Option<&'a XmlMaterial> {
-    let node = structure.nodes.first()?;
-    let path = index.full_paths.get(node.seg_id.0)?;
-    xml.node(path)
-}
-
-/// Returns whether `path` equals `suffix` or ends with `/{suffix}` on a whole
-/// `/`-delimited path component boundary.
-fn path_has_component_suffix(path: &str, suffix: &str) -> bool {
-    let suffix = suffix.trim_matches('/');
-    if suffix.is_empty() {
-        return false;
-    }
-    path.strip_suffix(suffix)
-        .is_some_and(|head| head.is_empty() || head.ends_with('/'))
-}
-
-/// Resolves a style path relative to `owner_path` inside the segment tree.
-/// Matches exact normalized paths first, then whole-component relative suffixes
-/// across the mounted include-library root (never partial name suffixes).
-fn resolve_style_segment(
-    index: &TreeIndex<'_>,
-    owner_path: &str,
-    style_path: &str,
-) -> Option<SegmentId> {
-    if !style_path.starts_with('/') {
-        let direct = format!("{owner_path}/{style_path}");
-        if let Some(&seg) = index.path_to_segment.get(&direct) {
-            return Some(seg);
+fn match_suffix_components(tree: &SegmentTree<'_>, seg_id: SegmentId, components: &[&str]) -> bool {
+    let mut cursor = Some(seg_id);
+    for &expected in components.iter().rev() {
+        let Some(id) = cursor else {
+            return false;
+        };
+        if id == tree.root() {
+            return false;
         }
+        let Some(seg) = tree.segment(id) else {
+            return false;
+        };
+        if seg.name != expected {
+            return false;
+        }
+        cursor = seg.parent;
     }
-    let normalized = if style_path.starts_with('/') {
-        style_path.trim_matches('/').to_owned()
-    } else {
-        let mut parts: Vec<&str> = owner_path.split('/').filter(|s| !s.is_empty()).collect();
-        let mut leading_ups = 0_usize;
-        for piece in style_path.split('/') {
-            match piece {
-                "" | "." => {}
-                ".." => {
-                    if parts.pop().is_none() {
-                        leading_ups += 1;
+    true
+}
+
+fn walk_exact_path(
+    tree: &SegmentTree<'_>,
+    start: SegmentId,
+    components: &[&str],
+    allow_parent: bool,
+) -> StyleMatch {
+    let mut current = vec![start];
+    for &piece in components {
+        match piece {
+            "" | "." => {}
+            ".." if allow_parent => {
+                let mut next = Vec::new();
+                for id in current {
+                    if let Some(parent) = tree.segment(id).and_then(|s| s.parent) {
+                        if !next.contains(&parent) {
+                            next.push(parent);
+                        }
                     }
                 }
-                name => parts.push(name),
+                current = next;
+            }
+            ".." => return StyleMatch::None,
+            name => {
+                let mut next = Vec::new();
+                for id in current {
+                    for &child in tree.children(id) {
+                        if tree.segment(child).is_some_and(|s| s.name == name)
+                            && !next.contains(&child)
+                        {
+                            next.push(child);
+                        }
+                    }
+                }
+                current = next;
             }
         }
-        if leading_ups == 0 {
-            parts.join("/")
-        } else {
-            let mut rel = Vec::with_capacity(leading_ups + parts.len());
-            rel.resize(leading_ups, "..");
-            rel.extend(parts);
-            rel.join("/")
+        if current.is_empty() {
+            return StyleMatch::None;
         }
+    }
+    match current.as_slice() {
+        [] => StyleMatch::None,
+        [only] => StyleMatch::Unique(*only),
+        _ => StyleMatch::Ambiguous,
+    }
+}
+
+fn suffix_match_style(index: &TreeIndex<'_>, components: &[&str]) -> StyleMatch {
+    let Some(&leaf) = components.last() else {
+        return StyleMatch::None;
     };
-    if let Some(&seg) = index.path_to_segment.get(&normalized) {
-        return Some(seg);
-    }
-    // Literal relative segments stored under an ancestor segment match by
-    // whole `/`-delimited path components only.
-    let mut clean_style = style_path;
-    while let Some(rest) = clean_style.strip_prefix("../") {
-        clean_style = rest;
-    }
-    let clean_style = clean_style.trim_matches('/');
-    let mut clean_norm = normalized.as_str();
-    while let Some(rest) = clean_norm.strip_prefix("../") {
-        clean_norm = rest;
-    }
-    for candidate in [clean_style, clean_norm] {
-        if let Some(&seg) = index
-            .path_to_segment
-            .iter()
-            .find(|(path, _)| path_has_component_suffix(path, candidate))
-            .map(|(_, seg)| seg)
-        {
-            return Some(seg);
+    let Some(candidates) = index.style_candidates.get(leaf) else {
+        return StyleMatch::None;
+    };
+    let mut matched: Option<SegmentId> = None;
+    for &cand in candidates {
+        if match_suffix_components(index.tree, cand, components) {
+            if matched.is_some() {
+                return StyleMatch::Ambiguous;
+            }
+            matched = Some(cand);
         }
     }
-    None
+    matched.map_or(StyleMatch::None, StyleMatch::Unique)
+}
+
+/// Resolves a style path relative to `owner` using parent/child links and a
+/// leaf-name index, accepting only a unique match.
+fn resolve_style_segment(index: &TreeIndex<'_>, owner: SegmentId, style_path: &str) -> StyleMatch {
+    let is_abs = style_path.starts_with('/');
+    let raw_parts: Vec<&str> = style_path
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
+    if raw_parts.is_empty() {
+        return StyleMatch::None;
+    }
+    let exact = if is_abs {
+        walk_exact_path(index.tree, index.tree.root(), &raw_parts, false)
+    } else {
+        walk_exact_path(index.tree, owner, &raw_parts, true)
+    };
+    if exact != StyleMatch::None {
+        return exact;
+    }
+
+    let clean_parts: Vec<&str> = raw_parts
+        .iter()
+        .copied()
+        .skip_while(|p| *p == "..")
+        .collect();
+    if clean_parts.is_empty() {
+        return StyleMatch::None;
+    }
+    let norm_parts: Vec<&str> = if is_abs {
+        clean_parts.clone()
+    } else {
+        let mut stack = Vec::new();
+        let mut cursor = Some(owner);
+        while let Some(id) = cursor {
+            if id == index.tree.root() {
+                break;
+            }
+            let Some(seg) = index.tree.segment(id) else {
+                break;
+            };
+            stack.push(seg.name.as_str());
+            cursor = seg.parent;
+        }
+        stack.reverse();
+        for &piece in &raw_parts {
+            if piece == ".." {
+                stack.pop();
+            } else {
+                stack.push(piece);
+            }
+        }
+        stack
+    };
+    if !norm_parts.is_empty() && norm_parts != clean_parts {
+        let res = suffix_match_style(index, &norm_parts);
+        if res != StyleMatch::None {
+            return res;
+        }
+    }
+    // Exact match failed; try normalized relative suffix before bare suffix.
+    suffix_match_style(index, &clean_parts)
+}
+
+fn find_image_in_segment(
+    index: &TreeIndex<'_>,
+    seg_id: SegmentId,
+    img_name: &str,
+    emitter: &mut Emitter,
+) -> Option<usize> {
+    let list = index.seg_images.get(&seg_id)?;
+    let mut found: Option<usize> = None;
+    let mut conflicted = false;
+    for &idx in list {
+        if index.images[idx].name == img_name {
+            if let Some(first) = found {
+                if !index.images[first].same_content(&index.images[idx]) {
+                    conflicted = true;
+                }
+            } else {
+                found = Some(idx);
+            }
+        }
+    }
+    if conflicted {
+        emitter.record_texture_note_n(
+            "duplicate embedded images shared a name in one segment; the first was kept",
+            1,
+        );
+    }
+    found
+}
+
+fn find_image_global(
+    index: &TreeIndex<'_>,
+    img_name: &str,
+    emitter: &mut Emitter,
+) -> Option<usize> {
+    let &(idx, conflict) = index.global_images.get(img_name)?;
+    if conflict {
+        emitter.record_texture_note_n(
+            "duplicate embedded images shared a name; the first was kept",
+            1,
+        );
+    }
+    Some(idx)
 }
 
 fn find_image_for_texture(
     index: &TreeIndex<'_>,
     seg_id: SegmentId,
+    fallback_seg: Option<SegmentId>,
     tex_name: &str,
-) -> Option<String> {
-    let app = index.seg_app.get(seg_id.0)?;
-    for (name, img) in &app.texture_defs {
-        if name == tex_name {
-            return Some(img.clone());
+    emitter: &mut Emitter,
+) -> Option<usize> {
+    if let Some(app) = index.seg_app.get(seg_id.0) {
+        for (name, img) in &app.texture_defs {
+            if name == tex_name {
+                return find_image_in_segment(index, seg_id, img, emitter)
+                    .or_else(|| {
+                        fallback_seg
+                            .and_then(|parent| find_image_in_segment(index, parent, img, emitter))
+                    })
+                    .or_else(|| find_image_global(index, img, emitter));
+            }
         }
-    }
-    let owner_path = index.full_paths.get(seg_id.0).map_or("", String::as_str);
-    for style in &app.style_refs {
-        if let Some(target) = resolve_style_segment(index, owner_path, style) {
-            if let Some(target_app) = index.seg_app.get(target.0) {
-                for (name, img) in &target_app.texture_defs {
-                    if name == tex_name {
-                        return Some(img.clone());
+        for style in &app.style_refs {
+            match resolve_style_segment(index, seg_id, style) {
+                StyleMatch::Unique(target) => {
+                    if let Some(target_app) = index.seg_app.get(target.0) {
+                        for (name, img) in &target_app.texture_defs {
+                            if name == tex_name {
+                                return find_image_in_segment(index, target, img, emitter)
+                                    .or_else(|| find_image_in_segment(index, seg_id, img, emitter))
+                                    .or_else(|| find_image_global(index, img, emitter));
+                            }
+                        }
                     }
                 }
+                StyleMatch::Ambiguous => {
+                    emitter.record_texture_note_n(
+                        "style references matched more than one segment and were ignored",
+                        1,
+                    );
+                }
+                StyleMatch::None => {}
             }
         }
     }
-    index
-        .images
-        .contains_key(tex_name)
-        .then(|| tex_name.to_owned())
+    if let Some(parent_seg) = fallback_seg {
+        if let Some(idx) = find_image_for_texture(index, parent_seg, None, tex_name, emitter) {
+            return Some(idx);
+        }
+    }
+    find_image_in_segment(index, seg_id, tex_name, emitter)
+        .or_else(|| find_image_global(index, tex_name, emitter))
 }
 
 fn resolve_segment_textures(
     ctx: &DecodeContext<'_>,
     index: &TreeIndex<'_>,
-    seg: Option<SegmentId>,
+    (seg, fallback_seg): (Option<SegmentId>, Option<SegmentId>),
     xml: Option<&XmlMaterial>,
     ir: &mut CadIr,
     claimed: &mut ClaimedSide,
@@ -1510,19 +1682,18 @@ fn resolve_segment_textures(
     }
     let mut out = Vec::new();
     for tex_name in names {
-        let Some(img_name) = find_image_for_texture(index, seg_id, &tex_name) else {
-            emitter
-                .texture_notes
-                .insert("referenced texture image is not embedded".to_owned());
+        let Some(img_idx) = find_image_for_texture(index, seg_id, fallback_seg, &tex_name, emitter)
+        else {
+            emitter.record_texture_note_n("referenced texture images are not embedded", 1);
             continue;
         };
-        let Some(image) = index.images.get(&img_name) else {
-            emitter
-                .texture_notes
-                .insert("referenced texture image is not embedded".to_owned());
+        let Some(image) = index.images.get(img_idx) else {
+            emitter.record_texture_note_n("referenced texture images are not embedded", 1);
             continue;
         };
-        let asset_id = emitter.intern_image_asset(ctx, ir, image, claimed)?;
+        let Some(asset_id) = emitter.intern_image_asset(ctx, ir, image, claimed)? else {
+            continue;
+        };
         let mapping = build_texture_mapping(
             app.texture_matrix.as_ref(),
             xml.and_then(|x| x.texture.as_ref()),
@@ -1530,10 +1701,9 @@ fn resolve_segment_textures(
         );
         let bump = build_bump(xml, &mut emitter.texture_notes);
         if xml.is_some_and(XmlMaterial::has_unmapped_texture_controls) {
-            emitter.texture_notes.insert(
-                "3D planar projection, stencil, displacement, or mirror texture metadata has no \
-                 neutral field"
-                    .to_owned(),
+            emitter.record_texture_note_n(
+                "textures use 3D planar projection, stencil, displacement, or mirror metadata without a neutral field",
+                1,
             );
         }
         out.push(ResolvedTexture {
@@ -1552,15 +1722,15 @@ fn resolve_segment_textures(
     if out.is_empty() {
         if let Some(xml_tex) = xml.and_then(|x| x.texture.as_ref()) {
             if xml_tex.file_name.is_some() {
-                emitter.texture_notes.insert(
-                    "materials.xml names an external texture image that is not embedded".to_owned(),
+                emitter.record_texture_note_n(
+                    "materials.xml external texture images are not embedded",
+                    1,
                 );
             }
         }
         if xml.is_some_and(|x| x.bump_texture_name.is_some()) {
-            emitter.texture_notes.insert(
-                "materials.xml names an external bump texture that is not embedded".to_owned(),
-            );
+            emitter
+                .record_texture_note_n("materials.xml external bump textures are not embedded", 1);
         }
     }
     Ok(out)
@@ -1569,7 +1739,7 @@ fn resolve_segment_textures(
 fn build_texture_mapping(
     matrix: Option<&[f32; 12]>,
     xml_tex: Option<&materials_xml::XmlTexture>,
-    notes: &mut BTreeSet<String>,
+    notes: &mut BTreeMap<String, usize>,
 ) -> TextureMap2d {
     let mut mapping = TextureMap2d {
         map_channel: None,
@@ -1600,10 +1770,12 @@ fn build_texture_mapping(
         let v_scale = if det < 0.0 { -v_mag } else { v_mag };
         let rotation = r1.atan2(r0);
         if !planar || (u_scale > 0.0 && v_mag > 0.0 && dot.abs() > MATRIX_EPS * u_scale * v_mag) {
-            notes.insert(
-                "non-planar or sheared texture matrix cannot be represented exactly in 2D mapping"
-                    .to_owned(),
-            );
+            *notes
+                .entry(
+                    "non-planar or sheared texture matrices cannot be represented exactly in 2D mapping"
+                        .to_owned(),
+                )
+                .or_insert(0) += 1;
         }
         mapping.u_scale = FiniteReal::new(u_scale);
         mapping.v_scale = FiniteReal::new(v_scale);
@@ -1632,10 +1804,12 @@ fn build_texture_mapping(
     mapping
 }
 
-fn build_bump(xml: Option<&XmlMaterial>, notes: &mut BTreeSet<String>) -> Option<BumpMap> {
+fn build_bump(xml: Option<&XmlMaterial>, notes: &mut BTreeMap<String, usize>) -> Option<BumpMap> {
     let xml = xml?;
     xml.bump_texture_name.as_ref()?;
-    notes.insert("materials.xml bump texture is not embedded".to_owned());
+    *notes
+        .entry("materials.xml bump textures are not embedded".to_owned())
+        .or_insert(0) += 1;
     Some(BumpMap {
         normal_map: xml.bump_is_normal_map,
         depth: xml
@@ -1648,7 +1822,8 @@ fn build_bump(xml: Option<&XmlMaterial>, notes: &mut BTreeSet<String>) -> Option
 /// Decodes per-vertex `(u, v)` texture coordinates from shell attribute bytes.
 ///
 /// Supports opcode `3` (compressed parameters, quantized within `[min, max]`)
-/// and opcodes `27`/`28` (raw `f32` parameters).
+/// and opcodes `27`/`28` (raw `f32` parameters), preferring `3` and `27` over
+/// opaque attribute `28`.
 pub(super) fn parse_shell_uvs(
     attributes: &[u8],
     vertex_count: u32,
@@ -1656,6 +1831,7 @@ pub(super) fn parse_shell_uvs(
 ) -> Option<Vec<[f64; 2]>> {
     let mut view = View::over_retained(attributes);
     let count = usize::try_from(vertex_count).ok()?;
+    let mut fallback_28: Option<Vec<[f64; 2]>> = None;
     while let Some(opcode) = view.u8() {
         match opcode {
             0 => break,
@@ -1678,11 +1854,11 @@ pub(super) fn parse_shell_uvs(
             3 => {
                 let scheme = view.u8()?;
                 if scheme != 1 {
-                    return None;
+                    return fallback_28;
                 }
                 let width = if version < (11, 75) { 3_u8 } else { view.u8()? };
                 if !(1..=MAX_ATTR_WIDTH).contains(&width) {
-                    return None;
+                    return fallback_28;
                 }
                 let w = usize::from(width);
                 let mut bounds = Vec::with_capacity(w * 2);
@@ -1695,37 +1871,47 @@ pub(super) fn parse_shell_uvs(
                 if w < 2 {
                     continue;
                 }
-                return dequantize_uv(count, w, &bounds, bits, codes);
+                return dequantize_uv(count, w, &bounds, bits, codes).or(fallback_28);
             }
             27 | 28 => {
                 let width = view.u8()?;
                 if !(1..=MAX_ATTR_WIDTH).contains(&width) {
-                    return None;
+                    return fallback_28;
                 }
                 let w = usize::from(width);
                 let bytes = view.take(count.checked_mul(w.checked_mul(4)?)?)?;
                 if w < 2 {
                     continue;
                 }
-                let mut pv = View::over_retained(bytes);
-                let mut out = Vec::with_capacity(count);
-                for _ in 0..count {
-                    let u = f64::from(pv.f32_le()?);
-                    let v = f64::from(pv.f32_le()?);
-                    for _ in 2..w {
-                        pv.f32_le()?;
-                    }
-                    if !u.is_finite() || !v.is_finite() {
-                        return None;
-                    }
-                    out.push([u, v]);
+                let parsed = decode_raw_uvs(count, w, bytes);
+                if opcode == 27 {
+                    return parsed.or(fallback_28);
                 }
-                return Some(out);
+                if fallback_28.is_none() {
+                    fallback_28 = parsed;
+                }
             }
-            _ => return None,
+            _ => return fallback_28,
         }
     }
-    None
+    fallback_28
+}
+
+fn decode_raw_uvs(count: usize, width: usize, bytes: &[u8]) -> Option<Vec<[f64; 2]>> {
+    let mut pv = View::over_retained(bytes);
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let u = f64::from(pv.f32_le()?);
+        let v = f64::from(pv.f32_le()?);
+        for _ in 2..width {
+            pv.f32_le()?;
+        }
+        if !u.is_finite() || !v.is_finite() {
+            return None;
+        }
+        out.push([u, v]);
+    }
+    Some(out)
 }
 
 fn dequantize_uv(
@@ -1735,65 +1921,43 @@ fn dequantize_uv(
     bits: u8,
     codes: &[u8],
 ) -> Option<Vec<[f64; 2]>> {
-    if !(2..=31).contains(&bits) {
-        return None;
-    }
     let u0 = *bounds.first()?;
     let v0 = *bounds.get(1)?;
     let u1 = *bounds.get(width)?;
     let v1 = *bounds.get(width + 1)?;
-    let max_code = (1_u32 << u32::from(bits)) - 1;
-    let max_f = f64::from(max_code);
+    let byte_packed = width == 2;
     let mut out = Vec::with_capacity(vertex_count);
-    if bits == 8 && width == 2 {
-        if codes.len() < vertex_count.checked_mul(2)? {
-            return None;
-        }
-        for i in 0..vertex_count {
-            let cu = f64::from(*codes.get(i * 2)?);
-            let cv = f64::from(*codes.get(i * 2 + 1)?);
-            out.push([u0 + (u1 - u0) * (cu / max_f), v0 + (v1 - v0) * (cv / max_f)]);
-        }
-        return Some(out);
-    }
-    let mut wv = View::over_retained(codes);
-    let words: Vec<u32> = std::iter::from_fn(|| wv.u32_le()).collect();
-    let bits_u32 = u32::from(bits);
-    let read_code = |sample: usize| -> Option<u32> {
-        let bit_pos = u64_from_index(sample).checked_mul(u64::from(bits_u32))?;
-        let word_idx = usize::try_from(bit_pos / 32).ok()?;
-        let offset = u32::try_from(bit_pos % 32).ok()?;
-        let word = *words.get(word_idx)?;
-        if offset + bits_u32 <= 32 {
-            Some((word >> (32 - offset - bits_u32)) & max_code)
-        } else {
-            let tail = offset + bits_u32 - 32;
-            let next = *words.get(word_idx + 1)?;
-            Some(((word << tail) | (next >> (32 - tail))) & max_code)
-        }
-    };
     for i in 0..vertex_count {
-        let cu = f64::from(read_code(i * width)?);
-        let cv = f64::from(read_code(i * width + 1)?);
-        out.push([u0 + (u1 - u0) * (cu / max_f), v0 + (v1 - v0) * (cv / max_f)]);
+        let base = u64_from_index(i).checked_mul(u64_from_index(width))?;
+        let cu = read_quantized_code(codes, base, bits, byte_packed)?;
+        let cv = read_quantized_code(codes, base.checked_add(1)?, bits, byte_packed)?;
+        out.push([
+            dequantize_code(cu, bits, u0, u1),
+            dequantize_code(cv, bits, v0, v1),
+        ]);
     }
     Some(out)
 }
 
 fn skip_entity_attrs(view: &mut View<'_>) -> Option<()> {
     while let Some(op) = view.u8() {
-        match op {
+        let width = match op {
             0 => return Some(()),
-            b'U' => {
-                let len = usize::from(view.u16_le()?);
-                view.take(len)?;
-            }
-            0x16 => {
-                let count = usize::from(view.u16_le()?);
-                view.take(count.checked_mul(2)?)?;
-            }
+            b'U' => 1_usize,
+            0x16 => 2_usize,
             _ => return None,
-        }
+        };
+        let count = match view.u16_le()? {
+            u16::MAX => {
+                let raw = view.u32_le()?;
+                if raw > i32::MAX.cast_unsigned() {
+                    return None;
+                }
+                usize::try_from(raw).ok()?
+            }
+            n => usize::from(n),
+        };
+        view.take(count.checked_mul(width)?)?;
     }
     None
 }
@@ -1801,33 +1965,34 @@ fn skip_entity_attrs(view: &mut View<'_>) -> Option<()> {
 fn emit_non_current_states(
     ctx: &DecodeContext<'_>,
     structure: &Structure,
-    index: &TreeIndex<'_>,
+    matcher: &NodeMatcher<'_>,
     occ_by_node: &BTreeMap<usize, &EmittedOccurrence>,
     root_definition: Option<&ProductDefinitionId>,
     ir: &mut CadIr,
     emitter: &mut Emitter,
 ) -> Result<usize, CodecError> {
     let mut dropped = 0_usize;
-    let mut node_by_segment: BTreeMap<&str, usize> = BTreeMap::new();
-    for (i, node) in structure.nodes.iter().enumerate() {
-        node_by_segment.entry(node.segment.as_str()).or_insert(i);
-    }
-    for state in &index.states {
-        if state.entries.is_empty() || Some(&state.name) == structure.current_state.as_ref() {
+    let mut by_state: BTreeMap<usize, Vec<&Component>> = BTreeMap::new();
+    for component in &structure.components {
+        if component.colour.is_none() && component.transmission.is_none() {
             continue;
         }
-        let Some(root_def) = root_definition.filter(|_| {
-            structure.active_config.is_none()
-                || state.config.is_none()
-                || state.config == structure.active_config
-        }) else {
-            dropped += state.entries.len();
+        by_state.entry(component.state).or_default().push(component);
+    }
+    for (state_idx, state) in structure.states.iter().enumerate() {
+        if Some(&state.segment) == structure.current_state.as_ref() {
+            continue;
+        }
+        let Some(entries) = by_state.get(&state_idx) else {
+            continue;
+        };
+        let Some(root_def) = root_definition else {
+            dropped += entries.len();
             continue;
         };
         let mut appearances = Vec::new();
-        for entry in &state.entries {
-            let leaf = entry.path.rsplit('/').next().unwrap_or(entry.path.as_str());
-            let Some(&node_index) = node_by_segment.get(leaf) else {
+        for entry in entries {
+            let Some(node_index) = matcher.resolve(&entry.path) else {
                 dropped += 1;
                 continue;
             };
@@ -1865,7 +2030,7 @@ fn emit_non_current_states(
         if appearances.is_empty() {
             continue;
         }
-        let arr_id = crate::ids::arrangement(&state.name)?;
+        let arr_id = crate::ids::arrangement(&state.segment)?;
         if let Some(existing) = ir
             .design
             .arrangements
@@ -1873,52 +2038,14 @@ fn emit_non_current_states(
             .find(|a| a.id == arr_id && &a.scope == root_def)
         {
             existing.appearances.extend(appearances);
-            continue;
+            ctx.admit_entities(
+                u64_from_index(ir.entity_count()),
+                &mut emitter.admitted,
+                ADMIT_APPEARANCE,
+            )?;
+        } else {
+            dropped += appearances.len();
         }
-        if !ir.design.scopes.iter().any(|s| &s.definition == root_def) {
-            let spanned = ir.spanned_definitions(root_def);
-            let unproduced: BTreeSet<BodyId> = ir
-                .model
-                .product_definitions
-                .iter()
-                .filter(|definition| spanned.contains(definition.id.as_str()))
-                .flat_map(|definition| definition.bodies.iter().cloned())
-                .collect();
-            ir.design.scopes.push(DesignScope {
-                definition: root_def.clone(),
-                roots: Vec::new(),
-                active_configuration: None,
-                active_arrangements: BTreeSet::new(),
-                occurrences: BTreeMap::new(),
-                current: Vec::new(),
-                unproduced,
-                unstated: None,
-            });
-        }
-        let arr_id = ArrangementId::mint(format!(
-            "edrawings:model:arrangement#{}",
-            emitter.next_arrangement
-        ))
-        .map_err(CodecError::malformed)?;
-        emitter.next_arrangement += 1;
-        ir.design.arrangements.push(Arrangement {
-            id: arr_id,
-            scope: root_def.clone(),
-            name: NonBlankString::new(state.name.clone()),
-            kind: Some(ArrangementKind::Display),
-            configuration: None,
-            overrides: Overrides::default(),
-            appearances,
-            moves: Vec::new(),
-            nested: Vec::new(),
-            unstated: None,
-            native_ref: None,
-        });
-        ctx.admit_entities(
-            u64_from_index(ir.entity_count()),
-            &mut emitter.admitted,
-            ADMIT_APPEARANCE,
-        )?;
     }
     Ok(dropped)
 }
@@ -1949,33 +2076,43 @@ fn colour_key(c: Color) -> String {
 }
 
 impl Emitter {
+    fn record_texture_note_n(&mut self, reason: &str, count: usize) {
+        if count > 0 {
+            *self.texture_notes.entry(reason.to_owned()).or_insert(0) += count;
+        }
+    }
+
     fn intern_image_asset(
         &mut self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         image: &ParsedImage<'_>,
         claimed: &mut ClaimedSide,
-    ) -> Result<AssetId, CodecError> {
-        let key = format!("{}:{}:{}", image.name, image.compression, image.data.len());
+    ) -> Result<Option<AssetId>, CodecError> {
         if let Some(reopened_id) = image.reopened_id {
             claimed.objects.insert(reopened_id);
         }
-        if let Some(id) = self.asset_cache.get(&key) {
-            return Ok(id.clone());
+        if let Some(id) = self.asset_cache.get(&image.offset) {
+            return Ok(Some(id.clone()));
         }
+        let Some(data) = AssetData::new(image.data.to_vec()) else {
+            self.record_texture_note_n("embedded texture images have an empty payload", 1);
+            return Ok(None);
+        };
         let media_type = match image_media_type(image.data) {
             Some("image/jpeg") => {
                 match image.alpha {
                     None | Some((0, &[255])) => {}
                     Some((0, &[_])) => {
-                        self.texture_notes.insert(
-                            "JPEG texture carries a separate constant alpha plane".to_owned(),
+                        self.record_texture_note_n(
+                            "JPEG textures carry a separate constant alpha plane",
+                            1,
                         );
                     }
                     Some(_) => {
-                        self.texture_notes.insert(
-                            "JPEG texture carries a separate RLE alpha plane that is not merged"
-                                .to_owned(),
+                        self.record_texture_note_n(
+                            "JPEG textures carry a separate RLE alpha plane that is not merged",
+                            1,
                         );
                     }
                 }
@@ -1983,21 +2120,19 @@ impl Emitter {
             }
             Some(other) => other,
             None => {
-                self.texture_notes.insert(
-                    "uncompressed raw texture pixel buffer is stored without image encoding"
-                        .to_owned(),
+                self.record_texture_note_n(
+                    "uncompressed raw texture pixel buffers are stored without image encoding",
+                    1,
                 );
                 "application/octet-stream"
             }
         };
-        let Some(data) = AssetData::new(image.data.to_vec()) else {
-            return Err(CodecError::malformed("image asset payload is empty"));
-        };
         ctx.retain_bytes(u64_from_index(image.data.len()), RETAIN_APPEARANCE)?;
         let id = AssetId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
-            self.asset_cache.len(),
+            self.next_asset,
         );
+        self.next_asset += 1;
         let asset = Asset::try_new(
             id.clone(),
             (!image.name.is_empty()).then(|| image.name.clone()),
@@ -2012,8 +2147,8 @@ impl Emitter {
             &mut self.admitted,
             ADMIT_APPEARANCE,
         )?;
-        self.asset_cache.insert(key, id.clone());
-        Ok(id)
+        self.asset_cache.insert(image.offset, id.clone());
+        Ok(Some(id))
     }
 
     fn intern_appearance(

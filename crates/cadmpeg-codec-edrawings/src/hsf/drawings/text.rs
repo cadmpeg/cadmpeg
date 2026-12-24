@@ -77,22 +77,6 @@ pub(super) fn text_rotation(
     (f64::hypot(dx, dy) > MIN_DIRECTION_LEN).then(|| dy.atan2(dx))
 }
 
-/// Parses an RGB colour map (`0x0c`) payload when `format == 0`.
-pub(super) fn decode_colour_map(format: u8, count: u32, colours: &[u8]) -> Option<Vec<[u8; 3]>> {
-    if format != 0 {
-        return None;
-    }
-    let n = usize::try_from(count).ok()?;
-    if colours.len() < n * 3 {
-        return None;
-    }
-    let mut table = Vec::with_capacity(n);
-    for triple in colours[..n * 3].chunks_exact(3) {
-        table.push([triple[0], triple[1], triple[2]]);
-    }
-    Some(table)
-}
-
 /// Formats a `NamedStyle` (line or edge pattern) for attribute storage.
 pub(super) fn format_named_style(style: NamedStyle<'_>) -> String {
     match style {

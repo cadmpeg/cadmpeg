@@ -50,8 +50,10 @@ pub(crate) enum EdrawingsLossCode {
     GeometryDegenerateTriangles,
     /// An instance matrix holds a non-finite value; the identity replaced it.
     StructurePlacementInvalid,
-    /// Face group colours differ from their body colour and could not be
-    /// assigned to faces or a display mesh.
+    /// Face group appearances differ from their body appearance and could not
+    /// be assigned to faces or a display mesh, or differing colours were kept
+    /// on B-rep faces without per-triangle display-mesh colours because the
+    /// body also holds uncoloured triangles.
     AppearanceFaceColourReduced,
     /// Colour, transparency, or texture-scale overrides could not be
     /// transferred.
@@ -69,7 +71,8 @@ pub(crate) enum EdrawingsLossCode {
     AnnotationNotTransferred,
     /// A matrix on a sub-assembly was taken as the transform of its occurrence.
     StructureSubassemblyPlacementAssumed,
-    /// Display states other than the current one were not applied.
+    /// Display states other than the current one, untransferred fields, or
+    /// unmatched display-state components were not applied.
     StructureDisplayStatesDropped,
     /// An instance left no occurrence because none of its bodies was built.
     StructureOccurrenceDropped,

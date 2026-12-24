@@ -14,7 +14,8 @@ use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::shape::MILLIMETRES_PER_METRE;
 use super::tree::{
-    for_each_option, latin1, user_index_name, RecordKind, SegmentId, SegmentTree, SlotKind, Span,
+    for_each_option, latin1, parse_rgb_floats, parse_unit_float, user_index_name, RecordKind,
+    SegmentId, SegmentTree, SlotKind, Span,
 };
 
 /// Prefix of a library segment name.
@@ -82,9 +83,12 @@ pub(super) struct DisplayState {
     pub(super) has_untransferred_props: bool,
 }
 
-/// A library body: its canonical path and shell placeholder slots.
+/// A library body: its canonical path, defining segment id, and shell
+/// placeholder slots.
 #[derive(Debug, Default)]
 pub(super) struct LibraryBody {
+    /// Segment id of the first definition of this library body.
+    pub(super) seg_id: SegmentId,
     /// The canonicalized segment path.
     pub(super) path: String,
     /// Object ids of the shell placeholders, in stream order.
@@ -98,8 +102,8 @@ pub(super) struct Node {
     pub(super) seg_id: SegmentId,
     /// The segment name.
     pub(super) segment: String,
-    /// The `/`-joined node path from the enclosing `includes` segment.
-    pub(super) includes_path: String,
+    /// Parent node index within the enclosing `includes` subtree.
+    pub(super) includes_parent: Option<usize>,
     /// Index of the enclosing node.
     pub(super) parent: Option<usize>,
     /// Whether the node has a `part` child or a direct include: a placed instance.
@@ -142,6 +146,10 @@ pub(super) struct Component {
     pub(super) path: String,
     /// Whether the node is visible.
     pub(super) visible: bool,
+    /// Optional RGB colour override on `0..=1`.
+    pub(super) colour: Option<[f64; 3]>,
+    /// Optional transmission override on `0..=1` (`0` opaque, `1` transparent).
+    pub(super) transmission: Option<f64>,
 }
 
 /// Structural view extracted from a [`SegmentTree`].
@@ -163,8 +171,6 @@ pub(super) struct Structure {
     pub(super) active_config: Option<SegmentId>,
     /// Whether multiple configurations had no unique active marker.
     pub(super) configuration_ambiguous: bool,
-    /// Header include base path used to canonicalize relative body paths.
-    pub(super) header_include_path: Option<String>,
     /// Library bodies reachable from the active configuration (or root).
     pub(super) bodies: Vec<LibraryBody>,
     /// Tree nodes reachable from the active configuration (or root).
@@ -191,6 +197,11 @@ pub(super) struct Structure {
     /// Include records ignored because they sit outside node and `part`
     /// segments.
     pub(super) ignored_includes: usize,
+    /// Display-state records carrying `texscaleu` or `texscalev` overrides.
+    pub(super) texscale_overrides: usize,
+    /// Colour or transmission display-state overrides belonging to inactive
+    /// configurations.
+    pub(super) inactive_config_overrides: usize,
 }
 
 impl Default for Structure {
@@ -204,7 +215,6 @@ impl Default for Structure {
             configurations: Vec::new(),
             active_config: None,
             configuration_ambiguous: false,
-            header_include_path: None,
             bodies: Vec::new(),
             nodes: Vec::new(),
             document_slot: None,
@@ -217,7 +227,28 @@ impl Default for Structure {
             ignored_matrix_segments: BTreeSet::new(),
             duplicate_bodies: Vec::new(),
             ignored_includes: 0,
+            texscale_overrides: 0,
+            inactive_config_overrides: 0,
         }
+    }
+}
+
+impl Structure {
+    /// Reconstructs the `/`-joined path of node `index` relative to its
+    /// enclosing `includes` segment.
+    #[cfg(test)]
+    pub(super) fn node_includes_path(&self, index: usize) -> String {
+        let mut parts = Vec::new();
+        let mut cursor = Some(index);
+        while let Some(id) = cursor {
+            let Some(node) = self.nodes.get(id) else {
+                break;
+            };
+            parts.push(node.segment.as_str());
+            cursor = node.includes_parent;
+        }
+        parts.reverse();
+        parts.join("/")
     }
 }
 
@@ -402,8 +433,13 @@ impl Structure {
             header_build.is_some_and(|build| build.starts_with(EXCHANGE_WRITER_PREFIX));
 
         let root = tree.root();
-        let (configurations, active_config_seg, configuration_ambiguous) =
-            select_configurations(tree, root, header_configuration);
+        let (
+            configurations,
+            active_config_seg,
+            configuration_ambiguous,
+            inactive_texscale,
+            inactive_config_overrides,
+        ) = select_configurations(tree, root, header_configuration);
 
         let search_root = active_config_seg.unwrap_or(root);
         let model_views = find_model_views(tree, search_root);
@@ -424,14 +460,15 @@ impl Structure {
             active_config_seg,
             model_views,
             path_stack: Vec::new(),
-            node_stack: Vec::new(),
+            node_id_stack: Vec::new(),
             body_index: BTreeMap::new(),
             roles: vec![Role::Other; tree.segments.len()],
             structure: Self {
                 configurations,
                 active_config: active_config_seg,
                 configuration_ambiguous,
-                header_include_path,
+                texscale_overrides: inactive_texscale,
+                inactive_config_overrides,
                 ..Self::default()
             },
         };
@@ -461,15 +498,57 @@ impl Structure {
     }
 }
 
+/// Counts `texscaleu`/`texscalev` records and colour/transmission overrides
+/// inside an inactive configuration's `displaystates` subtree.
+fn count_ds_appearance_overrides(
+    tree: &SegmentTree<'_>,
+    seg_id: SegmentId,
+    is_comp: bool,
+    texscale: &mut usize,
+    overrides: &mut usize,
+) {
+    let Some(seg) = tree.segment(seg_id) else {
+        return;
+    };
+    if is_comp {
+        for record in &seg.records {
+            let mut has_path = false;
+            let mut has_appearance = false;
+            let mut has_texscale = false;
+            if for_each_option(record.kind, |key, value, _| match key {
+                "path" => has_path = !value.is_empty(),
+                "color" => has_appearance |= parse_rgb_floats(value).is_some(),
+                "transmission" => has_appearance |= parse_unit_float(value).is_some(),
+                "texscaleu" | "texscalev" => has_texscale = true,
+                _ => {}
+            }) {
+                if has_texscale {
+                    *texscale += 1;
+                }
+                if has_path && has_appearance {
+                    *overrides += 1;
+                }
+            }
+        }
+    }
+    for &child in &seg.children {
+        let Some(child_seg) = tree.segment(child) else {
+            continue;
+        };
+        let next_comp = is_comp || child_seg.name != NAME_SEGMENT;
+        count_ds_appearance_overrides(tree, child, next_comp, texscale, overrides);
+    }
+}
+
 /// Scans direct `configN` children of `root`, reads their visibility markers,
 /// names, and display-state counts, and picks the active configuration.
 fn select_configurations(
     tree: &SegmentTree<'_>,
     root: SegmentId,
     header_configuration: Option<&str>,
-) -> (Vec<ConfigInfo>, Option<SegmentId>, bool) {
+) -> (Vec<ConfigInfo>, Option<SegmentId>, bool, usize, usize) {
     let Some(root_seg) = tree.segment(root) else {
-        return (Vec::new(), None, false);
+        return (Vec::new(), None, false, 0, 0);
     };
     let mut entries: Vec<(SegmentId, bool, ConfigInfo)> = Vec::new();
     for &child in &root_seg.children {
@@ -538,7 +617,7 @@ fn select_configurations(
         ));
     }
     if entries.is_empty() {
-        return (Vec::new(), None, false);
+        return (Vec::new(), None, false, 0, 0);
     }
     let visible: Vec<usize> = entries
         .iter()
@@ -570,8 +649,40 @@ fn select_configurations(
     };
     let active_seg = entries[active_idx].0;
     entries[active_idx].2.active = true;
+    let mut inactive_texscale = 0_usize;
+    let mut inactive_overrides = 0_usize;
+    for &(seg_id, _, _) in &entries {
+        if seg_id == active_seg {
+            continue;
+        }
+        let Some(cfg_seg) = tree.segment(seg_id) else {
+            continue;
+        };
+        for &sub in &cfg_seg.children {
+            if tree
+                .segment(sub)
+                .is_some_and(|s| s.name == DISPLAY_STATES_SEGMENT)
+            {
+                for &state in tree.children(sub) {
+                    count_ds_appearance_overrides(
+                        tree,
+                        state,
+                        false,
+                        &mut inactive_texscale,
+                        &mut inactive_overrides,
+                    );
+                }
+            }
+        }
+    }
     let configs = entries.into_iter().map(|(_, _, info)| info).collect();
-    (configs, Some(active_seg), ambiguous)
+    (
+        configs,
+        Some(active_seg),
+        ambiguous,
+        inactive_texscale,
+        inactive_overrides,
+    )
 }
 
 /// Finds `sheet*/view*` segments under `root` whose `3dmodel/includes`
@@ -641,7 +752,7 @@ struct Extractor<'a, 't> {
     active_config_seg: Option<SegmentId>,
     model_views: BTreeSet<SegmentId>,
     path_stack: Vec<&'t str>,
-    node_stack: Vec<&'t str>,
+    node_id_stack: Vec<usize>,
     body_index: BTreeMap<String, usize>,
     roles: Vec<Role>,
     structure: Structure,
@@ -672,6 +783,7 @@ impl Extractor<'_, '_> {
                     let index = self.structure.bodies.len();
                     self.body_index.insert(canonical.clone(), index);
                     self.structure.bodies.push(LibraryBody {
+                        seg_id: id,
                         path: canonical,
                         ..LibraryBody::default()
                     });
@@ -684,29 +796,18 @@ impl Extractor<'_, '_> {
             self.structure.nodes.push(Node {
                 seg_id: id,
                 segment: name.to_owned(),
-                includes_path: name.to_owned(),
+                includes_parent: None,
                 parent: enclosing_node,
                 span,
                 ..Node::default()
             });
             Role::Node(index)
         } else if is_node_segment(name) {
-            let mut includes_path = String::new();
-            for ancestor in &self.node_stack {
-                if !includes_path.is_empty() {
-                    includes_path.push('/');
-                }
-                includes_path.push_str(ancestor);
-            }
-            if !includes_path.is_empty() {
-                includes_path.push('/');
-            }
-            includes_path.push_str(name);
             let index = self.structure.nodes.len();
             self.structure.nodes.push(Node {
                 seg_id: id,
                 segment: name.to_owned(),
-                includes_path,
+                includes_parent: self.node_id_stack.last().copied(),
                 parent: enclosing_node,
                 span,
                 ..Node::default()
@@ -740,6 +841,21 @@ impl Extractor<'_, '_> {
                 state,
                 path: String::new(),
                 visible: true,
+                colour: None,
+                transmission: None,
+            });
+            Role::Component(index)
+        } else if let (Role::Component(parent_comp), true) = (parent_role, name != NAME_SEGMENT) {
+            let Some(state) = self.structure.components.get(parent_comp).map(|c| c.state) else {
+                return Role::Other;
+            };
+            let index = self.structure.components.len();
+            self.structure.components.push(Component {
+                state,
+                path: String::new(),
+                visible: true,
+                colour: None,
+                transmission: None,
             });
             Role::Component(index)
         } else if name == INCLUDES_SEGMENT {
@@ -791,7 +907,7 @@ impl Extractor<'_, '_> {
             self.path_stack.push(segment.name.as_str());
         }
         let saved_node_stack = if role == Role::Includes {
-            Some(std::mem::take(&mut self.node_stack))
+            Some(std::mem::take(&mut self.node_id_stack))
         } else {
             None
         };
@@ -799,10 +915,12 @@ impl Extractor<'_, '_> {
         let is_drawing_3d = parent_is_model_view && segment.name == MODEL_3D_SEGMENT;
         let is_drawing_2d =
             drawing_2d || (parent_is_model_view && segment.name == MODEL_2D_SEGMENT);
-        let pushed_node = matches!(role, Role::Node(_)) && !is_model_view;
-        if pushed_node {
-            self.node_stack.push(segment.name.as_str());
-        }
+        let pushed_node = if let (false, Role::Node(index)) = (is_model_view, role) {
+            self.node_id_stack.push(index);
+            true
+        } else {
+            false
+        };
         let body = match role {
             Role::Body(index) => Some(index),
             _ => enclosing_body,
@@ -903,10 +1021,10 @@ impl Extractor<'_, '_> {
             self.visit(child, body, node, role, is_drawing_2d, is_model_view);
         }
         if pushed_node {
-            self.node_stack.pop();
+            self.node_id_stack.pop();
         }
         if let Some(previous) = saved_node_stack {
-            self.node_stack = previous;
+            self.node_id_stack = previous;
         }
         if pushed_path {
             self.path_stack.pop();
@@ -949,7 +1067,8 @@ impl Extractor<'_, '_> {
         enclosing_node: Option<usize>,
         kind: RecordKind<'_>,
     ) -> bool {
-        for_each_option(kind, |key, value, _| {
+        let mut has_texscale = false;
+        let matched = for_each_option(kind, |key, value, _| {
             if is_root || role == Role::Includes {
                 self.read_unit_option(is_root, key, value);
             }
@@ -1017,7 +1136,13 @@ impl Extractor<'_, '_> {
                         match key {
                             "path" => value.clone_into(&mut component.path),
                             "vis" => component.visible = value != "off",
-                            "color" | "transmission" => {}
+                            "color" => component.colour = parse_rgb_floats(value),
+                            "transmission" => component.transmission = parse_unit_float(value),
+                            "texscaleu" | "texscalev" => {
+                                has_texscale = true;
+                                untransferred = true;
+                                state_index = Some(component.state);
+                            }
                             _ => {
                                 untransferred = true;
                                 state_index = Some(component.state);
@@ -1034,7 +1159,11 @@ impl Extractor<'_, '_> {
                 }
                 _ => {}
             }
-        })
+        });
+        if has_texscale {
+            self.structure.texscale_overrides += 1;
+        }
+        matched
     }
 
     fn slot(
