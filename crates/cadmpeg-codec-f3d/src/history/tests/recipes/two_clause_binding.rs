@@ -37,7 +37,7 @@ fn topology(edges: [i64; 4]) -> AsmHistoricalTopology {
         selector: 1,
         token: NAMES[name].into(),
         token_integer: 0,
-        design_references: vec![i64::from(DESIGN_REFERENCE)],
+        design_references: vec![i64::from(DESIGN_REFERENCE)].into(),
         ordinal: 0,
     };
     let mut stored = edges.to_vec();
@@ -245,7 +245,7 @@ fn two_face_topology() -> AsmHistoricalTopology {
             selector: 1,
             token: token.into(),
             token_integer: 0,
-            design_references: vec![i64::from(DESIGN_REFERENCE)],
+            design_references: vec![i64::from(DESIGN_REFERENCE)].into(),
             ordinal: 0,
         })
         .to_vec()
@@ -296,7 +296,7 @@ fn an_extension_keeps_the_standard_edge_and_its_losses() {
                 selector: 1,
                 token: "3".into(),
                 token_integer: 0,
-                design_references: vec![i64::from(DESIGN_REFERENCE)],
+                design_references: vec![i64::from(DESIGN_REFERENCE)].into(),
                 ordinal: 0,
             });
         let bind = |kind: &DesignFeatureKind, tail: bool| {
@@ -460,7 +460,7 @@ fn an_executed_patch_keeps_the_edge_that_counting_design_references_selects() {
             selector: 1,
             token: token.into(),
             token_integer: 0,
-            design_references: vec![i64::from(reference)],
+            design_references: vec![i64::from(reference)].into(),
             ordinal: 0,
         },
     )

@@ -97,7 +97,7 @@ use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::spatial_sketches;
 use crate::loss::SldprtLossCode;
-use crate::resolved_features::profiles::BLOCK_PROFILE_SKETCH_KEY;
+use crate::resolved_features::profiles::{sketch_block_scale, BLOCK_PROFILE_SKETCH_KEY};
 use crate::resolved_features::transforms::Frame;
 use crate::resolved_features::RELATION_INSTANCE_ID_PREFIX;
 use cadmpeg_ir::report::loss::LossNote;
@@ -845,24 +845,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
             let normal = normal.get().unit()?;
             let u_axis = u_axis.get().unit()?;
             let transform = (*placement)?;
-            let mut normalized = transform.affine_rows();
-            let scale = cadmpeg_ir::math::Vector3::new(
-                normalized[0][0],
-                normalized[1][0],
-                normalized[2][0],
-            )
-            .norm();
-            if !scale.is_finite() || scale <= 0.0 {
-                return None;
-            }
-            for row in &mut normalized {
-                for value in &mut row[..3] {
-                    *value /= scale;
-                }
-            }
-            if !cadmpeg_ir::transform::Transform::affine(normalized)?.is_proper_rigid() {
-                return None;
-            }
+            let scale = sketch_block_scale(transform)?;
             let x = transform
                 .apply_vector(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))?
                 .unit()?;

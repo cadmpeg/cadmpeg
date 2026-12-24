@@ -114,6 +114,24 @@ fn record_invalid_names(report: &cadmpeg_ir::report::export::ExportReport, edge:
 }
 
 #[test]
+fn a_face_edge_on_an_arc_keeps_its_arc() {
+    use cadmpeg_test_support::arcs::{without_solved_forms, Arc, ArcCurve};
+
+    let unsolved = Arc::all()
+        .filter(|arc| arc.curve == ArcCurve::Trimmed)
+        .map(|arc| (arc, without_solved_forms(arc.segment())));
+    for (arc, ir) in Arc::all().map(|arc| (arc, arc.segment())).chain(unsolved) {
+        let (report, decoded) = write(&ir);
+        cadmpeg_measure::test_support::round_trip::measures_agree(
+            &format!("{arc:?}"),
+            &arc.ranged().segment(),
+            &decoded,
+        )
+        .unwrap_or_else(|error| panic!("{error:?}: {:#?}", report.losses));
+    }
+}
+
+#[test]
 fn an_open_edge_within_the_coincidence_allowance_takes_its_exact_range() {
     let ir = cube_with_unranged_edge(Point3::new(10.0, 0.005, 0.0));
     let edge = ir.geometry.edges[0].id.to_string();

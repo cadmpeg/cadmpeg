@@ -4,7 +4,7 @@ mod seam_turns;
 mod seamless_bands;
 
 use super::{
-    elliptic_arc, evaluate, hyperbolic_arc, nurbs_only, on_pole_circle, project,
+    elliptic_arc, evaluate, hyperbolic_arc, inverse, nurbs_only, on_pole_circle, project,
     projected_nurbs_pcurve, projected_pcurve, revolved, surface_domain, surface_point, traced,
     ParamMap, VertexGrid,
 };
@@ -12,6 +12,7 @@ use crate::brep::{
     AnalyticSurface, Brep, Catalog, EdgeRecord, FaceRecord, Form, Frame, LoopRecord,
     NurbsCurveRecord, NurbsSurfaceRecord, OrientedEdgeRecord, ShellRecord, SurfaceKind,
 };
+use cadmpeg_ir::math::portable::Portable;
 
 /// Distance within which an exact rational form reproduces its analytic
 /// point.
@@ -19,7 +20,7 @@ const EXACT: f64 = 1e-12;
 
 #[test]
 fn an_arc_parameter_maps_to_its_angle() {
-    let (arc, map) = elliptic_arc([0.0, 0.0], [2.0, 0.0], [0.0, 1.0], 0.3, 4.0);
+    let (arc, map) = elliptic_arc([0.0, 0.0], [2.0, 0.0], [0.0, 1.0], 0.3, 4.0).expect("arc");
     for theta in [0.3, 0.5, 1.0, 1.8, 2.5, 3.3, 4.0] {
         let point = evaluate(&arc, map.apply(theta)).expect("point");
         assert!((point[0] - 2.0 * theta.cos()).abs() < EXACT, "{theta}");
@@ -31,7 +32,8 @@ fn an_arc_parameter_maps_to_its_angle() {
 
 #[test]
 fn a_hyperbolic_parameter_maps_to_its_parameter() {
-    let (arc, map) = hyperbolic_arc([0.0; 3], [1.0, 0.0, 0.0], [0.0, 3.0, 0.0], -0.7, 1.2);
+    let (arc, map) =
+        hyperbolic_arc([0.0; 3], [1.0, 0.0, 0.0], [0.0, 3.0, 0.0], -0.7, 1.2).expect("arc");
     for t in [-0.7, -0.2, 0.0, 0.6, 1.2] {
         let point = evaluate(&arc, map.apply(t)).expect("point");
         assert!((point[0] - t.cosh()).abs() < EXACT, "{t}");
@@ -43,8 +45,9 @@ fn a_hyperbolic_parameter_maps_to_its_parameter() {
 fn a_revolved_arc_is_a_sphere() {
     let radius = 1.5;
     let (profile, latitude) =
-        elliptic_arc([0.0; 3], [radius, 0.0, 0.0], [0.0, 0.0, radius], -1.0, 1.4);
-    let (surface, longitude) = revolved(&profile, [0.0; 3], [0.0, 0.0, 1.0], -0.5, 5.0);
+        elliptic_arc([0.0; 3], [radius, 0.0, 0.0], [0.0, 0.0, radius], -1.0, 1.4).expect("arc");
+    let (surface, longitude) =
+        revolved(&profile, [0.0; 3], [0.0, 0.0, 1.0], -0.5, 5.0).expect("surface");
     for (u, v) in [
         (-0.5, -1.0),
         (0.0, 0.0),
@@ -85,14 +88,46 @@ fn a_traced_curve_is_within_its_tolerance() {
 
 #[test]
 fn a_point_projects_to_its_surface_parameters() {
-    let (profile, _) = elliptic_arc([0.0; 3], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0], -1.2, 1.2);
-    let (surface, _) = revolved(&profile, [0.0; 3], [0.0, 0.0, 1.0], 0.0, 3.0);
+    let (profile, _) =
+        elliptic_arc([0.0; 3], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0], -1.2, 1.2).expect("arc");
+    let (surface, _) = revolved(&profile, [0.0; 3], [0.0, 0.0, 1.0], 0.0, 3.0).expect("surface");
     let target = [0.7, 0.4];
     let point = surface_point(&surface, target).expect("point");
     let found = project(&surface, point, [0.5, 0.2]).expect("projection");
     let reached = surface_point(&surface, found).expect("point");
     for axis in 0..3 {
         assert!((reached[axis] - point[axis]).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn record_parameters_give_back_the_point_for_either_sign_of_a_radius() {
+    let half_angle = std::f64::consts::FRAC_PI_4;
+    let target = [0.7, 0.4];
+    for (kind, params, uv) in [
+        (SurfaceKind::Cone, vec![1.0, half_angle], target),
+        (SurfaceKind::Cone, vec![1.0, half_angle], [0.7, -3.0]),
+        (SurfaceKind::Cylinder, vec![-2.0], target),
+        (SurfaceKind::Sphere, vec![-2.0], target),
+        (SurfaceKind::Torus, vec![5.0, -2.0], target),
+    ] {
+        let surface = about_z(kind, params.clone());
+        let [u, v] = uv;
+        let (sin_u, cos_u) = u.portable_sin_cos();
+        let (radius, height) = match kind {
+            SurfaceKind::Cone => (params[0] + v * params[1].portable_tan(), v),
+            SurfaceKind::Cylinder => (params[0], v),
+            SurfaceKind::Sphere => (params[0] * v.portable_cos(), params[0] * v.portable_sin()),
+            _ => (
+                params[0] + params[1] * v.portable_cos(),
+                params[1] * v.portable_sin(),
+            ),
+        };
+        let point = [radius * cos_u, radius * sin_u, height];
+        let found = inverse(&surface, point, uv).expect("a point off the axis");
+        for axis in 0..2 {
+            assert!((found[axis] - uv[axis]).abs() < 1e-12, "{kind:?} {found:?}");
+        }
     }
 }
 
@@ -389,6 +424,7 @@ pub(super) fn ring(radius: f64, height: f64) -> NurbsCurveRecord<3> {
         0.0,
         std::f64::consts::TAU,
     )
+    .expect("arc")
     .0
 }
 
@@ -689,7 +725,8 @@ fn a_guide_a_period_outside_a_periodic_surface_projects_inside_its_domain() {
         [0.0, 0.0, 1.0],
         0.0,
         std::f64::consts::TAU,
-    );
+    )
+    .expect("surface");
     surface.u_form = Form::Periodic;
     let domain = surface_domain(&surface).expect("domain");
     let period = domain[0][1] - domain[0][0];
@@ -700,7 +737,8 @@ fn a_guide_a_period_outside_a_periodic_surface_projects_inside_its_domain() {
         [0.0, 1.0, 0.0],
         start,
         end,
-    );
+    )
+    .expect("arc");
     let range = [edge.knots[edge.order - 1], edge.knots[edge.points.len()]];
     let ends = [range[0], range[1]].map(|t| {
         let point = evaluate(&edge, t).expect("edge point");

@@ -292,3 +292,89 @@ fn preview_on_the_mesh_takes_priority_over_an_all_purpose_subset() {
             && loss.message.contains("/Looks/Grey")
     }));
 }
+
+/// Inside an instance, a preview binding in the same definition replaces an
+/// all-purpose binding below it, because each instance shows it. A preview
+/// binding above the instance applies to that instance only.
+#[test]
+fn a_preview_inside_the_prototype_takes_priority_in_every_instance() {
+    let scene = QUAD.strip_prefix("#usda 1.0\n").expect("a layer header");
+    let looks = &scene[scene.find("def Scope").expect("its materials")..];
+    // A path outside the referenced prim names nothing (usd.md §8.2).
+    let prototype = scene.replace("</Looks/", "</Proto/Looks/");
+    let instance = |prototype: &str, above: &str| {
+        decode(&format!(
+            "#usda 1.0\nclass \"Proto\"\n{{\n{prototype}}}\ndef Xform \"Asm\" (\n    prepend apiSchemas = [\"MaterialBindingAPI\"]\n)\n{{\n    {above}\n    def \"I\" (\n        instanceable = true\n        references = </Proto>\n    )\n    {{\n    }}\n}}\n{looks}"
+        ))
+    };
+    let red = [("Front".to_owned(), "Red".to_owned())];
+    assert_eq!(group_bindings(&instance(&prototype, "")), red);
+    let inside = prototype.replace(
+        "rel material:binding = </Proto/Looks/Grey>",
+        "rel material:binding:preview = </Proto/Looks/Grey>",
+    );
+    assert!(group_bindings(&instance(&inside, "")).is_empty());
+    let above = instance(&prototype, "rel material:binding:preview = </Looks/Grey>");
+    assert_eq!(group_bindings(&above), red);
+}
+
+/// A subset of a `BrepArray` whose material the reader does not read is named
+/// among the dropped bindings.
+#[test]
+fn a_brep_subset_names_the_material_that_does_not_transfer() {
+    let text = std::fs::read_to_string(format!(
+        "{}/tests/golden/fixtures/brep_array_box.usda",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("fixture")
+    .replace(
+        "rel material:binding = </Looks/Box_face_1_material>",
+        "rel material:binding = </Looks/Missing>",
+    );
+    let result = decode(&text);
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::UsdLossCode::MaterialNotTransferred.kind()
+            && loss.message.contains("material /Looks/Missing")
+    }));
+}
+
+/// A fallback `Mesh` of a `BrepArray` reports what the tessellation does not
+/// keep, as a `Mesh` prim with no `BrepArray` does.
+#[test]
+fn a_fallback_mesh_reports_what_it_drops() {
+    use crate::loss::UsdLossCode;
+    let text = std::fs::read_to_string(format!(
+        "{}/tests/golden/fixtures/brep_array_box.usda",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("fixture");
+    let scheme = "        uniform token subdivisionScheme = \"none\"\n";
+    let index = "            22, 21, 20, 23\n";
+    assert!(text.contains(scheme) && text.contains(index));
+    let changed = text
+        .replace(
+            scheme,
+            "        color3f[] primvars:displayColor = [(1, 0, 0)]\n        float[] primvars:wear = [1]\n",
+        )
+        .replace(index, "            22, 21, 20, 99\n");
+    let codes = |text: &str| {
+        let result = decode(text);
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        assert_eq!(result.ir().model.tessellations.len(), 1);
+        [
+            UsdLossCode::MeshSubdivisionNotApplied,
+            UsdLossCode::MeshFaceRejected,
+            UsdLossCode::MeshPrimvarNotTransferred,
+            UsdLossCode::DisplayColorNotTransferred,
+        ]
+        .map(|code| {
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == code.kind())
+        })
+    };
+    assert_eq!(codes(&text), [false; 4]);
+    assert_eq!(codes(&changed), [true; 4]);
+}

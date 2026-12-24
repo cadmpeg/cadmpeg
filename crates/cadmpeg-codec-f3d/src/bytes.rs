@@ -16,6 +16,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
+pub(crate) mod property_block;
 pub(crate) mod reference_fields;
 pub(crate) mod utf16;
 use utf16::Utf16View;

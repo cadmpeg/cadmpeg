@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the attribute row transfer.
 
-use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
 use cadmpeg_ir::attributes::AttributeValue;
@@ -131,7 +130,7 @@ fn facts(instances: Vec<AttributeInstance>, refused: &[u32]) -> AttributeFacts {
             .iter()
             .map(|xmt| AttributeUnresolved::InstanceRefused {
                 offset: 0,
-                xmt: Some(*xmt),
+                xmt: *xmt,
             })
             .collect(),
     }
@@ -143,14 +142,14 @@ fn a_list_of_classified_records_resolves() {
         vec![instance(40, 7, 41, true), instance(41, 7, 1, true)],
         &[],
     );
-    assert!(list_facts([(100, 7, 40)], &facts, &BTreeSet::new()).is_empty());
+    assert!(list_facts([(100, 7, 40)], &facts).is_empty());
 }
 
 #[test]
 fn a_list_that_reaches_a_refused_record_is_unresolved() {
     let facts = facts(vec![instance(40, 7, 41, true)], &[41]);
     assert_eq!(
-        list_facts([(100, 7, 40)], &facts, &BTreeSet::new()),
+        list_facts([(100, 7, 40)], &facts),
         [AttributeUnresolved::ListUnresolved {
             offset: 100,
             list_xmt: 40
@@ -161,7 +160,7 @@ fn a_list_that_reaches_a_refused_record_is_unresolved() {
 #[test]
 fn a_list_that_ends_at_an_unknown_record_resolves() {
     let facts = facts(vec![instance(40, 7, 41, true)], &[]);
-    assert!(list_facts([(100, 7, 40)], &facts, &BTreeSet::new()).is_empty());
+    assert!(list_facts([(100, 7, 40)], &facts).is_empty());
 }
 
 #[test]
@@ -171,7 +170,7 @@ fn an_owner_of_an_unclassified_record_is_unresolved() {
         &[],
     );
     assert_eq!(
-        list_facts([(100, 7, 40)], &facts, &BTreeSet::new()),
+        list_facts([(100, 7, 40)], &facts),
         [AttributeUnresolved::ListUnresolved {
             offset: 100,
             list_xmt: 40
