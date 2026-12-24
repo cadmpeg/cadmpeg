@@ -1011,12 +1011,13 @@ fn report_unparsed_parameter_owners(report: &mut DecodeBody, count: usize) {
 /// sinks the profile.
 fn states_operands(emboss: &cadmpeg_ir::design::ops::dressup::Emboss) -> bool {
     use cadmpeg_ir::design::ops::dressup::EmbossEffect;
-    use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks};
+    use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks};
 
-    let located = |pick: &Picked| {
-        pick.resolved.is_some() || !matches!(pick.target, PickTarget::Native { .. })
-    };
-    let named = |picks: &Picks| matches!(picks, Picks::Named(members) if members.as_slice().iter().all(located));
+    fn named<O: MemberOrder>(picks: &Picks<O>) -> bool {
+        matches!(picks, Picks::Named(members) if members.as_slice().iter().all(|pick| {
+            pick.resolved.is_some() || !matches!(pick.target, PickTarget::Native { .. })
+        }))
+    }
     named(&emboss.profile.picks)
         && emboss.face.as_ref().is_some_and(|face| named(&face.picks))
         && matches!(
