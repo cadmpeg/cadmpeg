@@ -2891,7 +2891,7 @@ role:
   with no faces or surfaces. The decoder does not parse this partition to
   compare curves at each decode; it uses the sketch-completeness losses as the
   coverage test. When the document emits at least one sketch and charges none
-  of `sketch.unread`, `sketch.empty-member-assumed`, or `feature.unlisted`, the
+  of `sketch.unread` or `feature.unlisted`, the
   decoder omits `SKETCH.P_B` from `partition.other-unread`. Otherwise it
   reports `SKETCH.P_B` as an unread sketch-curve cache.
 - `DESIGNREGIONS.P_B` carries `Type96` sheet bodies marked with
@@ -2899,7 +2899,7 @@ role:
   sketches and primary body faces. The decoder uses the same loss-based test
   rather than parsing this partition at each decode. When the document emits at
   least one sketch and charges none of `sketch.unread`,
-  `sketch.empty-member-assumed`, `feature.pattern-unread`, `feature.unlisted`,
+  `feature.pattern-unread`, `feature.unlisted`,
   or `feature.extent-unread`, the decoder omits `DESIGNREGIONS.P_B` from
   `partition.other-unread`. Otherwise it reports `DESIGNREGIONS.P_B` as an
   unread planar region cache.

@@ -935,16 +935,4 @@ fn partitions_that_are_not_primary_are_charged() {
     assert!(incomplete_notes[0].contains("PARASOLID/SKETCH.P_B"));
     assert!(incomplete_notes[0].contains("PARASOLID/DESIGNREGIONS.P_B"));
     assert!(incomplete_notes[0].contains("planar region cache"));
-
-    let with_assumed_empty = decode(profile_doc(
-        7,
-        8,
-        &[line, crate::test_support::Member2d::AssumedEmpty],
-    ));
-    assert_eq!(with_assumed_empty.ir().design.sketches.len(), 1);
-    assert!(!messages(&with_assumed_empty, "sketch.empty-member-assumed").is_empty());
-    let empty_notes = messages(&with_assumed_empty, code);
-    assert_eq!(empty_notes.len(), 1);
-    assert!(empty_notes[0].contains("PARASOLID/SKETCH.P_B"));
-    assert!(empty_notes[0].contains("PARASOLID/DESIGNREGIONS.P_B"));
 }

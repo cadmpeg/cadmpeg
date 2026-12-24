@@ -755,20 +755,20 @@ fn empty_combined_profile_side_keeps_the_stored_depth() {
     ));
     assert!(codes(&empty_profile).contains(&"feature.profile-side-assumed".to_owned()));
 
-    let assumed_empty = decode(crate::test_support::profile_run_document(
+    let repeated_member = decode(crate::test_support::profile_run_document(
         EXTRUDE,
         &[
             (xy(), vec![Member2d::Circle([0.0, 0.0, 0.01])]),
             (
                 xy(),
-                vec![Member2d::Circle([0.0, 0.0, 0.004]), Member2d::AssumedEmpty],
+                vec![Member2d::Circle([0.0, 0.0, 0.004]), Member2d::Repeat(0)],
             ),
         ],
         false,
         Slot::Empty,
         Slot::Dim(0.007),
     ));
-    assert!(codes(&assumed_empty).contains(&"feature.profile-side-assumed".to_owned()));
+    assert!(codes(&repeated_member).contains(&"feature.profile-side-assumed".to_owned()));
 }
 
 #[test]

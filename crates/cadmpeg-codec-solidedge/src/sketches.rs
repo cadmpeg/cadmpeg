@@ -828,8 +828,8 @@ pub(crate) fn profile_side_curves(
     Ok((profile.curves, profile.unread > 0))
 }
 
-/// Whether profile `id` reads with no unread or assumed-empty members, holds
-/// at least one non-point curve, and has known endpoints on every curve.
+/// Whether profile `id` reads with no unread members, holds at least one
+/// non-point boundary curve, and has known endpoints on every boundary curve.
 pub(crate) fn profile_is_closed_complete(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -838,11 +838,14 @@ pub(crate) fn profile_is_closed_complete(
     let Ok(profile) = read_profile(cluster, types, id) else {
         return false;
     };
-    if profile.unread > 0 || profile.assumed_empty > 0 {
+    if profile.unread > 0 {
         return false;
     }
     let mut has_curve = false;
-    for (_, curve) in &profile.curves {
+    for (key, curve) in &profile.curves {
+        if profile.construction.contains(key) {
+            continue;
+        }
         if !matches!(curve, PlanarCurve::Point(_)) {
             has_curve = true;
         }

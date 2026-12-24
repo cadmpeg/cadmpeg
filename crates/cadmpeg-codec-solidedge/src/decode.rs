@@ -375,7 +375,6 @@ fn unread_other_partitions(
     let sketches_present = !ir.design.sketches.is_empty();
     let sketch_cache_covered = sketches_present
         && !has_loss(SolidEdgeLossCode::SketchUnread)
-        && !has_loss(SolidEdgeLossCode::SketchEmptyMemberAssumed)
         && !has_loss(SolidEdgeLossCode::FeatureUnlisted);
     let regions_cache_covered = sketch_cache_covered
         && !has_loss(SolidEdgeLossCode::FeaturePatternUnread)
