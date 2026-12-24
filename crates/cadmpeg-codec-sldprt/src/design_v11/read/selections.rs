@@ -295,6 +295,13 @@ impl Read<'_> {
         exact.mirror_plane(&lane.id, &record.name)
     }
 
+    /// The `FACE_ID_2001` list of the fixed face of the flat pattern `record`.
+    pub(in crate::design_v11) fn flat_face(&self, record: &records::Feature) -> Option<&Vec<u32>> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let lane = self.lane(|lane| exact.flat_face(&lane.id, &record.name).is_some())?;
+        exact.flat_face(&lane.id, &record.name)
+    }
+
     /// The counted lists of references that the object of `record` holds, in
     /// stream order.
     pub(in crate::design_v11) fn reference_lists(
@@ -335,11 +342,8 @@ impl Read<'_> {
     }
 
     /// The `FACE_ID_2001` list of the one face of this part that the object
-    /// of the reference plane `record` refers to.
-    pub(in crate::design_v11) fn plane_reference_face(
-        &self,
-        record: &records::Feature,
-    ) -> Option<Vec<u32>> {
+    /// of `record` refers to.
+    pub(in crate::design_v11) fn object_face(&self, record: &records::Feature) -> Option<Vec<u32>> {
         let (lane, span) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
         exact.sole_face(&lane.id, &span)

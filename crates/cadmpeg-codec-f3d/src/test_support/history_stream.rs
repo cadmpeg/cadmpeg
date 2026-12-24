@@ -332,6 +332,16 @@ pub(crate) fn one_edge_update_after_idle_states_smbh(
     idle: usize,
     archive: impl FnOnce(&mut OneEdge),
 ) -> Vec<u8> {
+    let mut edge = OneEdge::default();
+    archive(&mut edge);
+    edge_revisions_smbh(idle, &[edge])
+}
+
+/// A model of one triangular face with a history whose first state inserts
+/// the model, whose next `idle` states change nothing, and whose later states
+/// each update the first edge. `archived` holds the edge before each update,
+/// the one of the head first.
+pub(crate) fn edge_revisions_smbh(idle: usize, archived: &[OneEdge]) -> Vec<u8> {
     let scale = DesignScale {
         states: 1,
         bodies: 1,
@@ -339,28 +349,29 @@ pub(crate) fn one_edge_update_after_idle_states_smbh(
         updates_per_state: 0,
     };
     let face = scale.body_base(0) + BODY_HEADER_RECORDS;
-    let mut edge = OneEdge {
-        attribute: -1,
-        parameter_end: 1.0,
-    };
-    archive(&mut edge);
-    let mut archived = edge_record_with(
-        edge.attribute,
-        face + FIRST_VERTEX,
-        face + FIRST_VERTEX + 1,
-        edge.parameter_end,
-    );
-    archived.pop();
+    let snapshot = archived
+        .iter()
+        .map(|edge| {
+            let mut record = edge_record_with(
+                edge.attribute,
+                face + FIRST_VERTEX,
+                face + FIRST_VERTEX + 1,
+                edge.parameter_end,
+            );
+            record.pop();
+            record
+        })
+        .collect::<Vec<_>>();
     let active = i64::try_from(scale.active_records()).unwrap();
     let board = |number, changes| vec![BulletinBoard { number, changes }];
-    let mut states = vec![board(
-        2,
-        vec![EntityChange::Update {
-            old: active,
-            new: face + FIRST_EDGE,
-        }],
-    )];
-    states.resize_with(idle + 1, Vec::new);
+    let mut states = (active..)
+        .take(archived.len())
+        .map(|old| {
+            let new = face + FIRST_EDGE;
+            board(2, vec![EntityChange::Update { old, new }])
+        })
+        .collect::<Vec<_>>();
+    states.resize_with(idle + archived.len(), Vec::new);
     states.push(board(
         1,
         (1..active)
@@ -368,11 +379,7 @@ pub(crate) fn one_edge_update_after_idle_states_smbh(
             .collect(),
     ));
     let mut smbh = scale.active_smbh();
-    HistoryPartition {
-        states,
-        snapshot: vec![archived],
-    }
-    .append_to(&mut smbh);
+    HistoryPartition { states, snapshot }.append_to(&mut smbh);
     smbh
 }
 
@@ -401,6 +408,16 @@ pub(crate) struct OneEdge {
     /// The attribute chain of the edge.
     pub(crate) attribute: i64,
     pub(crate) parameter_end: f64,
+}
+
+impl Default for OneEdge {
+    /// The edge of the model.
+    fn default() -> Self {
+        Self {
+            attribute: -1,
+            parameter_end: 1.0,
+        }
+    }
 }
 
 /// One sheet body of `faces` planar triangular faces, each in the face layout

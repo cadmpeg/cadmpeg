@@ -3400,8 +3400,9 @@ impl OwnedPathPose {
 
 /// Parse a component-path carrier whose path is the referenced design's root
 /// component (a cross-document element or legacy target element), this
-/// document's occurrence placement, and one or more of its local owners. A path
-/// without owners takes them from its closing occurrence chain.
+/// document's occurrence placement, and one or more of its local owners,
+/// with the placement before or after the owners. A path without owners takes
+/// them from its closing occurrence chain.
 pub(crate) fn owned_component_path_pose(
     body: &[u8],
     serializer_magic: Option<u32>,
@@ -3434,16 +3435,24 @@ pub(crate) fn owned_component_path_pose(
             (component, placement, owners)
         };
         let (_, role) = cross_document_target(component, ROOT_COMPONENT_TYPE_GUID)?;
-        let placement_record_index = typed_local_placement(placement)?;
-        if owners.is_empty() || placement_record_index == 0 || body.get(at) != Some(&0) {
+        if owners.is_empty() || body.get(at) != Some(&0) {
             return None;
         }
-        let owner_record_indices = owners
-            .iter()
-            .map(|(owner, _)| typed_local_placement(owner))
+        let locals = std::iter::once(placement)
+            .chain(owners.iter().map(|(owner, _)| owner))
+            .map(typed_local_placement)
             .collect::<Option<Vec<_>>>()?;
-        let ClosedPlacement { transform, .. } =
-            component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
+        let ClosedPlacement {
+            transform,
+            tail_offset,
+        } = component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
+        // The path lists the placement before or after its owners. The closing
+        // chain, outermost first and target last, tells the two orders apart; a
+        // chain of other elements leaves the placement-first reading.
+        let chain = closing_local_prefix(body, tail_offset)
+            .and_then(|chain| resolve_legacy_local_chain(&locals, Some(&chain)))
+            .or_else(|| resolve_legacy_local_chain(&locals, None));
+        let (placement_record_index, owner_record_indices) = chain?;
         return Some(OwnedPathPose {
             carrier_record_index: View::u64_le_at(body, 7)?,
             role: role.to_owned(),

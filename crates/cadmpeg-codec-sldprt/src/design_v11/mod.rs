@@ -385,16 +385,6 @@ pub(crate) fn project(
             skipped.count()
         )));
     }
-    for feature in timeline
-        .features
-        .iter()
-        .filter(|feature| sheet_metal::is_flat(feature))
-    {
-        losses.push(SldprtLossCode::DesignFlatPatternFixedUnread.note(format!(
-            "feature {}: the flat-pattern fixed face is not resolved.",
-            feature.id
-        )));
-    }
     for folder in &timeline.folders {
         if sheet_metal::folder_has_flat(&timeline, folder) {
             losses.push(SldprtLossCode::DesignFlatPatternFolderSplit.note(
@@ -691,6 +681,11 @@ pub(crate) fn project(
     );
     let mut sketches = typed.sketches;
     let names = typed.names;
+    let fixed = |feature: &Feature| {
+        let record = operands.record(feature)?;
+        operands.flat_face(record).cloned()
+    };
+    losses.extend(sheet_metal::fix_faces(&mut timeline, fixed, &names));
     let mut inferred = typed.inferred;
     let mut group = group(std::mem::take(&mut sketches.outside));
     if let Some((_, members)) = &mut group {
@@ -940,6 +935,7 @@ pub(crate) fn project(
             if !stale {
                 states::between::apply_radius_laws(
                     &mut timeline.features,
+                    &parameters,
                     &makers,
                     &ir.geometry,
                     &mut between.annotations,

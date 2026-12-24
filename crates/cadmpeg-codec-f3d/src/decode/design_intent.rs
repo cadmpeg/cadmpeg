@@ -64,7 +64,7 @@ use crate::records::{
         historical_context::AsmFaceBoundary,
     },
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Everything phase 2 reads.
 pub(super) struct DesignInputs<'a> {
@@ -409,7 +409,8 @@ pub(super) fn decode_scope_images(
     }) {
         return Ok(ProjectedImages::default());
     }
-    let decals = crate::design::decode::decal::decode_decal_images(scan, scopes)?;
+    let decals =
+        crate::design::decode::decal::decode_decal_images(scan, scopes, &prereqs.design_types)?;
     project_scope_images(
         &ScopeImages {
             ctx,
@@ -1140,7 +1141,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.design_dimension_annotation_frames = annotations;
     for (stream, count) in past_a_position {
         losses.push(F3dLossCode::DimensionFrameIntervalAssumed.note(format!(
-            "{count} annotated dimension frame(s) in {stream} are read after a parameter and a Position scope without ordered references (f3d-open-items.md DR-4471)."
+            "{count} annotated dimension frame(s) in {stream} are read across a Position scope without ordered references that stands between the frame and its parameter or parameter owner (f3d-open-items.md DR-4471)."
         )));
     }
     let typed_frames =
@@ -1677,7 +1678,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_parameter_scopes,
         &timeline_scopes,
     )?;
-    losses.extend(
+    let mut contradicted = HashSet::new();
+    let mut face_profile_losses =
         crate::design::profile_select::face_profile_sets::bind_extrude_face_profile_sets(
             &mut extrusions,
             &crate::design::profile_select::face_profile_sets::FaceProfileSetResolution {
@@ -1688,8 +1690,24 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 linear_tolerance: geometry.tolerances.linear.get(),
                 ctx,
             },
-        )?,
-    );
+            &mut contradicted,
+        )?;
+    crate::history::profile_own_faces::bind(
+        ctx,
+        &mut extrusions,
+        &mut crate::history::profile_own_faces::Inputs {
+            groups: &design.design_construction_operand_groups,
+            operands: &mut design.design_face_operands,
+            own_names: &mut own_names,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            contradicted: &contradicted,
+            linear_tolerance: geometry.tolerances.linear.get(),
+            angular_tolerance: geometry.tolerances.angular.get(),
+        },
+        &mut face_profile_losses,
+    )?;
+    losses.extend(face_profile_losses);
     crate::design::profile_select::absent_curves::bind_absent_profile_curves(
         scan,
         &mut extrusions,
@@ -1797,6 +1815,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             faces: &design.design_face_operands,
             bodies: &design.design_body_recipe_operands,
             sketches: &sketches.planar,
+            spatial_sketches: &sketches.spatial,
             entities: &sketches.entities,
             trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
@@ -1810,6 +1829,17 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.design_record_headers,
             &extrusions,
         )?,
+    );
+    crate::design::decode::operands::native_profiles::charge_native_profiles(
+        &extrusions,
+        &crate::design::decode::operands::native_profiles::MemberRecords {
+            groups: &design.design_construction_operand_groups,
+            faces: &design.design_face_operands,
+            curves: &design.design_profile_curve_selections,
+            entities: &design.design_entity_selection_operands,
+            placements: &design.design_sketch_placements,
+        },
+        &mut losses,
     );
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
@@ -2157,8 +2187,9 @@ fn extend_related_design_records(
             });
             let h_canvas = scope
                 .spawn(move || crate::design::decode::canvas::decode_canvas_images(scan, scopes));
-            let h_decal = scope
-                .spawn(move || crate::design::decode::decal::decode_decal_images(scan, scopes));
+            let h_decal = scope.spawn(move || {
+                crate::design::decode::decal::decode_decal_images(scan, scopes, types)
+            });
             let face_sources =
                 crate::design::decode::operands::face_sources::decode_face_source_groups(
                     ctx,
@@ -2206,6 +2237,7 @@ fn extend_related_design_records(
         design.design_decal_images = crate::design::decode::decal::decode_decal_images(
             scan,
             &design.design_parameter_scopes,
+            &prereqs.design_types,
         )?;
     }
     crate::design::decode::operands::fillets::disambiguate_fixed_fillet_parameters(
