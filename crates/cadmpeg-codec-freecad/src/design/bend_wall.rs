@@ -407,6 +407,7 @@ pub(super) fn settle(
             _ => None,
         })
         .collect::<Vec<_>>();
+    let bases = super::unfold::bases(properties, features);
     for feature in features {
         match &mut feature.operation {
             ReadOperation::BendWall(read) => {
@@ -433,8 +434,9 @@ pub(super) fn settle(
             }
             ReadOperation::Unfold(read) => {
                 let Ok(flat) = &read.flat else { continue };
-                let settled = super::unfold::placed(&feature.id, flat, &bodies)
-                    .and_then(|()| stored.settle_flat(&feature.object, flat));
+                let settled =
+                    super::unfold::placed(&feature.id, &feature.object, flat, &bodies, &bases)
+                        .and_then(|()| stored.settle_flat(&feature.object, flat));
                 if let Err(reason) = settled {
                     read.flat = Err(reason);
                 }

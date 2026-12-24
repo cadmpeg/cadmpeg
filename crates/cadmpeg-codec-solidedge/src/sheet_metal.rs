@@ -36,11 +36,12 @@ use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
 /// The stream that lists the document variables.
-const STREAM: &str = "CustomPropertyVariableInfo";
+pub(crate) const STREAM: &str = "CustomPropertyVariableInfo";
 /// The function of a sheet-metal base tab.
 const BASE_TAB_FUNCTION: &str = "JMBaseTabFunction";
 
 /// The variable indices of §15.1.
+const DENSITY: usize = 2;
 const THICKNESS: usize = 4;
 const BEND_RADIUS: usize = 5;
 const RELIEF_WIDTH: usize = 6;
@@ -67,6 +68,8 @@ const SLOTS: usize = BEND_METHOD + 1;
 
 /// The unit types of §15.1: length, density and unitless.
 const UNIT_TYPES: [u16; 3] = [1, 16, 58];
+/// The unit type of the density.
+const UNIT_DENSITY: u16 = 16;
 /// The integral bend-method codes the reader states as an integer.
 const METHOD_CODE_MAX: i32 = 255;
 /// The bend-method codes of §15.1.
@@ -149,6 +152,28 @@ fn variables(bytes: &[u8]) -> Result<Variables, String> {
         }
     }
     Ok(found)
+}
+
+/// The density that the variable table `bytes` lists, in kilograms per cubic
+/// metre.
+pub(crate) fn density(bytes: &[u8]) -> Result<Option<f64>, String> {
+    let Some(density) = variables(bytes)?[DENSITY] else {
+        return Ok(None);
+    };
+    let unit = bytes
+        .get(header::LEN..)
+        .unwrap_or_default()
+        .chunks_exact(record::LEN)
+        .find(|stored| {
+            View::u32_le_at(stored, record::INDEX).and_then(|index| usize::try_from(index).ok())
+                == Some(DENSITY)
+        })
+        .and_then(|stored| View::u16_le_at(stored, record::UNIT));
+    if unit == Some(UNIT_DENSITY) {
+        Ok(Some(density))
+    } else {
+        Err("the density record has another unit type".into())
+    }
 }
 
 fn millimetres(metres: f64) -> Option<Length> {

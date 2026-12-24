@@ -81,6 +81,10 @@ fn length(value: f64) -> Option<Length> {
 /// The dimension of a circular pattern that holds the angle between
 /// neighbouring instances.
 const CIRCULAR_STEP: &str = "D2";
+/// The dimensions of a circular pattern of two directions: the count and the
+/// angle between neighbouring instances of the first, then of the second,
+/// which turns against the first. Each count includes the seed.
+const CIRCULAR_ARMS: [[&str; 2]; 2] = [["D1", CIRCULAR_STEP], ["D4", "D5"]];
 
 fn count(value: f64) -> Option<u32> {
     truncate_f64_to_u32(value).filter(|count| *count > 0 && f64::from(*count) == value)
@@ -208,18 +212,9 @@ impl Reader<'_> {
             picks::named(seeds)
         } else if let Some(sources) = self.record.properties.get("Seeds") {
             let seeds = sources.split(',').map(str::trim).map(|source| {
-                let record = source.parse::<u32>().ok().and_then(|id| {
-                    let mut matching = context
-                        .read
-                        .histories
-                        .iter()
-                        .filter(|history| history.id == self.record.parent)
-                        .flat_map(|history| &history.features)
-                        .filter(|record| record.source_value() == Some(id));
-                    let first = matching.next()?;
-                    matching.next().is_none().then_some(first)
-                });
-                if let Some(record) = record {
+                let id = source.parse().ok();
+                if let Some(record) = id.and_then(|id| context.read.record_beside(self.record, id))
+                {
                     if let Some(pick) = result(record) {
                         return Some(pick);
                     }
@@ -469,6 +464,14 @@ impl Reader<'_> {
             Some(segment) => on_segment(axis, Relation::Coincident, segment, Some(false)),
             None => axis,
         };
+        if let Some(angular) = self.circular_arms() {
+            return PatternLayout::Circular(CircularLayout {
+                axis,
+                angular,
+                radial: None,
+                orientation: None,
+            });
+        }
         let dimensions = self.dimensions();
         let held = |holds: &dyn Fn(&str) -> bool| {
             let names = dimensions.iter().copied();
@@ -537,6 +540,27 @@ impl Reader<'_> {
             angular: run(spacing),
             radial: None,
             orientation: None,
+        })
+    }
+
+    /// The run of a circular pattern whose dimensions state two directions.
+    fn circular_arms(&mut self) -> Option<PatternRun<Angle>> {
+        let states = CIRCULAR_ARMS.iter().all(|[number, step]| {
+            let number = self.value(number, &ValueKind::Integer, count);
+            let step = self.value(step, &ANGLE, Angle::new);
+            number.is_some_and(|value| value.0.is_some())
+                && step.is_some_and(|value| value.0.is_some())
+        });
+        if !states {
+            return None;
+        }
+        let [first, second] = CIRCULAR_ARMS.map(|[number, step]| Spacing::Pitch {
+            count: self.count(number),
+            pitch: self.named_size(step, &ANGLE, Angle::new),
+        });
+        Some(PatternRun {
+            sides: Some(RunSides::Reverse(Box::new(second))),
+            ..run(first)
         })
     }
 
@@ -628,7 +652,8 @@ impl Reader<'_> {
 
     fn mirror(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
         let frame = one(&operands.planes);
-        let resolved = frame.and_then(|frame| datum::plane_value(frame, self.context.read.angular));
+        let resolved =
+            frame.and_then(|frame| datum::plane_value(frame, &self.context.read.tolerances));
         let datum = one(&operands.plane_sources)
             .or_else(|| self.walked_mirror_plane())
             .and_then(|record| self.context.features.get(&record.id))
@@ -656,7 +681,18 @@ impl Reader<'_> {
                 plane.resolved = resolved;
                 plane
             }
-            (None, None) => self.placed("the plane of a mirror", resolved),
+            (None, None) => {
+                let walked = self.context.read.mirror_plane(self.record);
+                let walked = walked.and_then(|entity| self.entity(entity));
+                match picks::named(std::iter::once(walked)) {
+                    Some(walked) => {
+                        let mut plane = picks::coincident(self.selection(walked));
+                        plane.resolved = resolved;
+                        plane
+                    }
+                    None => self.placed("the plane of a mirror", resolved),
+                }
+            }
         };
         PatternLayout::Mirror(MirrorLayout {
             plane,

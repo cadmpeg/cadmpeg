@@ -168,6 +168,27 @@ pub(crate) fn runs_against(
     reversed: bool,
     (linear_tolerance, angular_tolerance): (f64, f64),
 ) -> Option<bool> {
+    let mut points = Vec::new();
+    for entity_id in selected_revolve_profile_entities(profile, sketch)? {
+        let entity = sketch_entities
+            .iter()
+            .find(|entity| entity.id() == entity_id)?;
+        points.extend(placed_sample_points(sketch, entity)?);
+    }
+    runs_against_plane(
+        (axis_origin, direction),
+        sketch.frame.normal.get(),
+        points,
+        reversed,
+        (linear_tolerance, angular_tolerance),
+    )
+}
+
+/// The sample points of a curve of `sketch`, in model space.
+fn placed_sample_points(
+    sketch: &crate::design::sketches::Sketch,
+    entity: &crate::design::sketches::SketchEntity,
+) -> Option<Vec<Point3>> {
     let crate::design::sketches::SketchFrame {
         origin,
         normal,
@@ -175,27 +196,37 @@ pub(crate) fn runs_against(
     } = sketch.frame;
     let u_axis = u_axis.get().unit()?;
     let v_axis = normal.get().unit()?.cross(u_axis);
-    let mut points = Vec::new();
-    for entity_id in selected_revolve_profile_entities(profile, sketch)? {
-        let entity = sketch_entities
-            .iter()
-            .find(|entity| entity.id() == entity_id)?;
-        for point in revolve_profile_sample_points(&entity.geometry) {
-            points.push(
-                origin
-                    .get()
-                    .translated(u_axis, point.u)
-                    .translated(v_axis, point.v),
-            );
+    let placed = |point: cadmpeg_ir::math::Point2| {
+        origin
+            .get()
+            .translated(u_axis, point.u)
+            .translated(v_axis, point.v)
+    };
+    let points = revolve_profile_sample_points(&entity.geometry);
+    Some(points.into_iter().map(placed).collect())
+}
+
+/// Whether `axis` runs against the turn of a profile that lies on the side of
+/// the axis where most of `curves` lie. `None` when neither side has more
+/// curves or the axis is not parallel to the sketch plane.
+pub(crate) fn leans_against<'a>(
+    axis: (Point3, Vector3),
+    sketch: &crate::design::sketches::Sketch,
+    curves: impl IntoIterator<Item = &'a crate::design::sketches::SketchEntity>,
+    reversed: bool,
+    tolerances: (f64, f64),
+) -> Option<bool> {
+    let normal = sketch.frame.normal.get();
+    let (mut against, mut along) = (0_usize, 0_usize);
+    for curve in curves {
+        let points = placed_sample_points(sketch, curve)?;
+        match runs_against_plane(axis, normal, points, reversed, tolerances) {
+            Some(true) => against += 1,
+            Some(false) => along += 1,
+            None => {}
         }
     }
-    runs_against_plane(
-        (axis_origin, direction),
-        normal.get(),
-        points,
-        reversed,
-        (linear_tolerance, angular_tolerance),
-    )
+    (against != along).then_some(against > along)
 }
 
 /// Whether an axis runs against the direction in which a right-handed turn
@@ -316,8 +347,8 @@ pub(crate) fn face_axis(
                 .all(|axis| {
                     axis.is_some_and(|axis| {
                         crate::history_records::same_axis_line(
-                            (first.origin.get(), *first.direction.as_raw()),
-                            (axis.origin.get(), *axis.direction.as_raw()),
+                            (first.origin.get(), first.direction),
+                            (axis.origin.get(), axis.direction),
                         )
                     })
                 })
@@ -326,8 +357,8 @@ pub(crate) fn face_axis(
     match (entity_axis, recipe_axis) {
         (Some(entity), Some(recipe))
             if crate::history_records::same_axis_line(
-                (entity.origin.get(), *entity.direction.as_raw()),
-                (recipe.origin.get(), *recipe.direction.as_raw()),
+                (entity.origin.get(), entity.direction),
+                (recipe.origin.get(), recipe.direction),
             ) =>
         {
             Some(entity)
@@ -357,16 +388,8 @@ pub(super) fn analytic_surface_axis(
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
             (plane_surface.origin(), *plane_surface.frame().axis())
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) => {
-            (cylinder_surface.origin(), *cylinder_surface.frame().axis())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) => {
-            (cone_surface.origin(), *cone_surface.frame().axis())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface)) => {
-            (torus_surface.center(), *torus_surface.frame().axis())
-        }
-        _ => return None,
+        SurfaceGeometry::Solved(surface) => surface.revolution_axis()?,
+        SurfaceGeometry::Procedural { .. } => return None,
     };
     Some(AxisValue { origin, direction })
 }

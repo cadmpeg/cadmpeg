@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 
 use cadmpeg_core::decode::{DecodeContext, View as Bytes};
+use cadmpeg_core::graph::follow;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
@@ -33,7 +34,7 @@ use cadmpeg_ir::CadIr;
 use super::{
     neutral_drawing_id, role_of, scalar_property, source_links, vector_property, LinkTargets, Role,
 };
-use crate::annotation::hosts::{follow, Hosts};
+use crate::annotation::hosts::Hosts;
 use crate::annotation::{
     bool_property, enumeration_entry, enumeration_property, optional_scalar_property,
 };

@@ -37,6 +37,32 @@ fn a_missing_or_oversized_file_is_unavailable() {
 }
 
 #[test]
+fn a_reason_names_no_folder_of_the_user() {
+    let directory = tempfile::tempdir().expect("directory");
+    let nested = directory.path().join("parts");
+    std::fs::create_dir(&nested).expect("nested directory");
+    std::fs::write(directory.path().join("root.usda"), b"root").expect("root");
+    let source = Directory::beside(&directory.path().join("root.usda"));
+    let reasons = [
+        source.open(None, "absent.usda", 64).map(|_| ()),
+        source.locate(None, "absent.usda").map(|_| ()),
+        source.open(None, "root.usda", 3).map(|_| ()),
+        source.open(None, "parts", 64).map(|_| ()),
+    ];
+    let folder = directory
+        .path()
+        .file_name()
+        .expect("folder name")
+        .to_string_lossy()
+        .into_owned();
+    for reason in reasons {
+        let reason = reason.expect_err("the file is not available");
+        assert!(!reason.is_empty());
+        assert!(!reason.contains(&folder), "{reason}");
+    }
+}
+
+#[test]
 fn a_located_file_has_the_identity_that_opening_it_gives() {
     let directory = tempfile::tempdir().expect("directory");
     std::fs::write(directory.path().join("root.usda"), b"root").expect("root");

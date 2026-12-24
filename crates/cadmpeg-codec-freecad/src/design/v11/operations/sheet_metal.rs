@@ -17,7 +17,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::NonNegativeLength;
 
 use crate::design::sheet_metal::{ReadBaseWall, ReadFold, NEUTRAL_FACTOR};
@@ -28,7 +28,6 @@ use self::shown::{Fold, Sheet, Wall, WallPlace};
 use super::{
     pick, picked, Anchor, Angle, FeatureOperation, FrameValue, FreecadLossCode, Length, Limit,
     LossNote, Members, PickTarget, Picks, Selection, Span, Stating, SymmetricMeasure, Transform,
-    Vector3,
 };
 
 /// The distance in millimetres below which two ends of profile curves are one
@@ -109,7 +108,7 @@ fn contour_flange(
     let wall = Wall {
         start: in_space(frame, start.get()),
         end: in_space(frame, end.get()),
-        normal: Vector3::from(frame.z_axis),
+        normal: frame.z_axis,
         thickness: read.thickness.get(),
         radius: read.radius.get(),
         extent: match (read.mid_plane, read.reverse) {
@@ -183,7 +182,7 @@ fn bend(read: &ReadFold, stating: &Stating<'_>) -> Result<FeatureOperation, &'st
     let shown = result(stating)?.fold(&Fold {
         start: in_space(frame, start.get()),
         end: in_space(frame, end.get()),
-        normal: Vector3::from(frame.z_axis),
+        normal: frame.z_axis,
         angle: read.angle.get(),
         radius: read.radius.get(),
         neutral_factor: read.neutral_factor.get(),

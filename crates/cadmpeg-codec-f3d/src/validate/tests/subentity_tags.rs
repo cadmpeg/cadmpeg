@@ -18,6 +18,7 @@ fn order_findings(groups: &[(&str, u32)]) -> usize {
             selector: 1,
             token: cadmpeg_core::text::NonBlankString::new("8").expect("a nonblank token"),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![301],
             ordinal: *ordinal,
         })

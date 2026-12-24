@@ -778,7 +778,7 @@ pub(super) fn forward_normals(ir: &CadIr) -> Cow<'_, CadIr> {
     }
     for face in &mut restated.geometry.faces {
         if folded.contains(&face.surface) {
-            face.sense = super::placement::opposite(face.sense);
+            face.sense = face.sense.reversed();
         }
     }
     Cow::Owned(restated)

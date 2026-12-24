@@ -3,7 +3,6 @@
 
 use cadmpeg_asm::acis_header;
 use cadmpeg_asm::asm_header;
-use cadmpeg_asm::brep::given_up::WithheldRecord;
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, transfer_typed, AsmTransferRemainder};
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelHeader};
@@ -15,10 +14,9 @@ use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 
 use crate::detect::{classify, header_attributes, StreamKind};
 use crate::dialect::{dialect_loss, layers, terminator_line, Family, StreamEvidence, TextEvidence};
@@ -147,12 +145,12 @@ fn decode_binary(
         ));
     };
     let mut extensions = false;
-    let (payload, face_children) = if ctx.container_only() {
-        (None, BTreeMap::new())
+    let payload = if ctx.container_only() {
+        None
     } else {
         let (records, extended) = frame(stream.offset())?;
         extensions = extended;
-        let brep = decode_with_header(
+        Some(decode_with_header(
             ctx,
             &records,
             bytes,
@@ -160,8 +158,7 @@ fn decode_binary(
             "stream",
             cadmpeg_asm::asm_format!("sat"),
             purpose(ctx),
-        )?;
-        (Some(brep), standalone_face_children(&records))
+        )?)
     };
     let mut attributes = BTreeMap::new();
     source_header_attributes(&header.metadata, family, &mut attributes);
@@ -177,15 +174,7 @@ fn decode_binary(
         ctx,
         token,
         Sha256Digest::digest(bytes),
-        payload.map(|brep| {
-            (
-                brep,
-                Unprojected {
-                    whole_stream: false,
-                    face_children,
-                },
-            )
-        }),
+        payload.map(|brep| (brep, false)),
         (&header.metadata, attributes),
         None,
         layers(&evidence),
@@ -297,7 +286,6 @@ fn decode_text(
             });
         }
     }
-    let face_children = standalone_face_children(record_list);
     let payload = match records {
         Some(records) => Some(decode_with_header(
             ctx,
@@ -320,15 +308,7 @@ fn decode_text(
         ctx,
         token,
         Sha256Digest::digest(bytes),
-        payload.map(|brep| {
-            (
-                brep,
-                Unprojected {
-                    whole_stream,
-                    face_children,
-                },
-            )
-        }),
+        payload.map(|brep| (brep, whole_stream)),
         (&header, attributes),
         Some(branch),
         (matched, kernel),
@@ -483,7 +463,7 @@ fn build_result(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     decode_digest: Sha256Digest,
-    payload: Option<(AsmBrep, Unprojected)>,
+    payload: Option<(AsmBrep, bool)>,
     (header, attributes): (&KernelHeader, BTreeMap<String, String>),
     text_dialect: Option<sat::Terminator>,
     (matched, kernel): (DialectMatch, DialectMatch),
@@ -519,7 +499,7 @@ fn build_result(
         }
     }
 
-    let Some((mut brep, unprojected)) = payload else {
+    let Some((mut brep, whole_stream)) = payload else {
         return Ok(Decoded {
             ir,
             body: {
@@ -543,19 +523,21 @@ fn build_result(
             (SatLossCode::EdgeToleranceUnresolved,
                 "edge tolerance is not positive and finite; tolerance left unset; source record retained")
         } else if id.contains(":brep:shell#") {
-            given_up.push(unprojected.give_up(
-                ctx,
-                &record,
+            let part = Part::at(
+                FORMAT,
                 "shell",
-                "shell has no admissible members or owner; shell omitted from region references",
-            )?);
-            continue;
-        } else if id.contains(":brep:face#") {
-            given_up.push(unprojected.give_up(
+                record.offset(),
+                record.data().unwrap_or_default(),
+                [ArenaClass::Model],
+            );
+            given_up.push(give_up_record(
                 ctx,
-                &record,
-                "face",
-                "standalone source face has no shell owner required by the IR; face omitted",
+                part,
+                whole_stream,
+                Cause::Undecoded,
+                CodecError::malformed(
+                    "shell has no admissible members or owner; shell omitted from region references",
+                ),
             )?);
             continue;
         } else if id.contains(":brep:untyped-record#") {
@@ -586,7 +568,15 @@ fn build_result(
     };
     let withheld = withheld
         .iter()
-        .map(|record| unprojected.give_up_withheld(ctx, record))
+        .map(|record| {
+            give_up_record(
+                ctx,
+                record.part(FORMAT),
+                whole_stream,
+                record.cause,
+                record.error(),
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     for face in &unbounded_faces {
         losses.push(SatLossCode::TopologyFaceBoundaryUnstated.note(format!(
@@ -705,111 +695,21 @@ fn build_result(
     })
 }
 
-/// How a decode gives up the source records that no neutral topology holds.
-struct Unprojected {
-    /// Whether a retained record holds the whole stream.
+/// Gives up `part`, a source record that no neutral topology holds. A stream
+/// that a retained record holds whole keeps the part's bytes already.
+fn give_up_record(
+    ctx: &DecodeContext<'_>,
+    part: Part<'_>,
     whole_stream: bool,
-    /// The loops and coedges of each standalone face, by the face's offset.
-    face_children: BTreeMap<u64, Vec<Identity>>,
-}
-
-impl Unprojected {
-    /// Gives up `record`, a source record of `kind` that no neutral topology
-    /// holds, as a part over its bytes. The record conforms to the format,
-    /// and the IR has no place for it.
-    fn give_up(
-        &self,
-        ctx: &DecodeContext<'_>,
-        record: &cadmpeg_ir::unknown::UnknownRecord,
-        kind: &'static str,
-        why: &str,
-    ) -> Result<GivenUpPart, CodecError> {
-        let mut part = Part::at(
-            FORMAT,
-            kind,
-            record.offset(),
-            record.data().unwrap_or_default(),
-            [ArenaClass::Model],
-        )
-        .dropping(
-            self.face_children
-                .get(&record.offset())
-                .into_iter()
-                .flatten()
-                .cloned(),
-        );
-        if self.whole_stream {
-            part = part.digest_only();
-        }
-        ctx.give_up_part(part, Cause::Undecoded, CodecError::malformed(why))
-    }
-
-    /// Gives up `record`, a topology record the shared decode read and left
-    /// out, as a part over its bytes.
-    fn give_up_withheld(
-        &self,
-        ctx: &DecodeContext<'_>,
-        record: &WithheldRecord,
-    ) -> Result<GivenUpPart, CodecError> {
-        let mut part = record.part(FORMAT);
-        if self.whole_stream {
-            part = part.digest_only();
-        }
-        ctx.give_up_part(part, record.cause, record.error())
-    }
-}
-
-/// The loops and coedges of each standalone face of `records`, by the
-/// face's offset. No neutral topology holds them once the face is dropped.
-fn standalone_face_children(records: &[sab::Record]) -> BTreeMap<u64, Vec<Identity>> {
-    let mut children = BTreeMap::new();
-    let standalone = |record: &&sab::Record| record.head() == "face" && record.ref_at(5).is_none();
-    if !records.iter().any(|record| standalone(&record)) {
-        return children;
-    }
-    let by_index = records
-        .iter()
-        .filter_map(|record| Some((i64::try_from(record.index).ok()?, record)))
-        .collect::<HashMap<_, _>>();
-    let owned = |index: i64, heads: &[&str], slot: usize, owner: i64| {
-        by_index
-            .get(&index)
-            .copied()
-            .filter(|record| heads.contains(&record.head()) && record.ref_at(slot) == Some(owner))
+    cause: Cause,
+    error: CodecError,
+) -> Result<GivenUpPart, CodecError> {
+    let part = if whole_stream {
+        part.digest_only()
+    } else {
+        part
     };
-    let id = |index| cadmpeg_asm::brep::id(cadmpeg_asm::asm_format!("sat"), index);
-    for face in records.iter().filter(standalone) {
-        let Ok(face_index) = i64::try_from(face.index) else {
-            continue;
-        };
-        let mut dropped = Vec::new();
-        let mut seen = HashSet::new();
-        let mut next_loop = face.ref_at(4);
-        while let Some(loop_index) = next_loop {
-            let Some(lp) = owned(loop_index, &["loop"], 5, face_index) else {
-                break;
-            };
-            if !seen.insert(loop_index) {
-                break;
-            }
-            dropped.push(id(loop_index));
-            let mut next_coedge = lp.ref_at(4);
-            while let Some(coedge_index) = next_coedge {
-                let Some(coedge) = owned(coedge_index, &["coedge", "tcoedge"], 8, loop_index)
-                else {
-                    break;
-                };
-                if !seen.insert(coedge_index) {
-                    break;
-                }
-                dropped.push(id(coedge_index));
-                next_coedge = coedge.ref_at(3);
-            }
-            next_loop = lp.ref_at(3);
-        }
-        children.insert(cadmpeg_core::decode::u64_from_index(face.offset), dropped);
-    }
-    children
+    ctx.give_up_part(part, cause, error)
 }
 
 fn unmapped_support_chart_losses(ir: &CadIr) -> Vec<cadmpeg_ir::report::loss::LossNote> {

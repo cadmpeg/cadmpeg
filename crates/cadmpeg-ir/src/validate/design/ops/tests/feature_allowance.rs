@@ -40,12 +40,12 @@ fn k_factor() -> BendAllowance {
     ))
 }
 
-fn open_corner() -> Option<CornerSeamForm> {
-    Some(CornerSeamForm::Open {
+fn open_corner() -> CornerSeamForm {
+    CornerSeamForm::Open {
         gap: Some(Dimension::Literal(
             crate::scalar::NonNegativeLength::new(0.5).unwrap(),
         )),
-    })
+    }
 }
 
 #[test]
@@ -87,9 +87,9 @@ fn the_table_of_a_feature_allowance_is_checked() {
 
 #[test]
 fn a_flange_corner_joins_two_edges() {
-    assert_no_design_finding(&with(sheet(flange(&[1, 2], open_corner()))));
+    assert_no_design_finding(&with(sheet(flange(&[1, 2], Some(open_corner())))));
     assert_finding(
-        &with(sheet(flange(&[1], open_corner()))),
+        &with(sheet(flange(&[1], Some(open_corner())))),
         "a corner on fewer than two edges",
     );
 }

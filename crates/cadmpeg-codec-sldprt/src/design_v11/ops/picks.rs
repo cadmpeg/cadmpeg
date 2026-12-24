@@ -87,13 +87,9 @@ impl<'a> Reader<'a> {
 
     /// The one record of the feature with the number `source`, and that feature,
     /// where it precedes this one.
-    fn preceding(&self, source: u32) -> Option<(&'a records::Feature, &'a FeatureId)> {
+    pub(super) fn preceding(&self, source: u32) -> Option<(&'a records::Feature, &'a FeatureId)> {
         let context = self.context;
-        let records = context.read.histories.iter();
-        let mut matching = records
-            .flat_map(|history| &history.features)
-            .filter(|record| record.source_value() == Some(source));
-        let record = matching.next().filter(|_| matching.next().is_none())?;
+        let record = context.read.record_of_source(source)?;
         let feature = context.features.get(&record.id)?;
         context
             .precedes(feature, &self.feature.id)
@@ -120,6 +116,10 @@ impl<'a> Reader<'a> {
             WalkedEntity::Face(list) => return self.named_face(list),
             // The slot of the point is not joined; `sketch_point` finds it by its position.
             WalkedEntity::SketchPoint { .. } => return None,
+            WalkedEntity::Sketch(source) => {
+                let (record, _) = self.preceding(*source)?;
+                return Some(pick(PickTarget::Sketch(self.sketch_of(&record.id)?)));
+            }
             WalkedEntity::Body(list) => {
                 let list = list.as_ref()?;
                 let (_, feature) = self.preceding(*list.get(1)?)?;

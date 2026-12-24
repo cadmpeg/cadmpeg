@@ -202,6 +202,88 @@ fn an_object_whose_shape_does_not_agree_stays_native_in_its_body() {
     }
 }
 
+/// The recipe `file` with a pocket after its flat pattern, which the pocket
+/// names in the property `base`.
+fn with_pocket_on_flat(file: &str, base: &str) -> Vec<u8> {
+    rewrite_entry(&recipe(file), "Document.xml", |data| {
+        let mut text = std::str::from_utf8(data)
+            .expect("Document.xml is UTF-8")
+            .to_owned();
+        for (from, to) in [
+            (
+                "    </Objects>",
+                "<Object type=\"PartDesign::Pocket\" name=\"Pocket\" id=\"9001\"/></Objects>".to_owned(),
+            ),
+            (
+                "<Objects Count=\"15\"",
+                "<Objects Count=\"16\"".to_owned(),
+            ),
+            (
+                "<ObjectData Count=\"15\"",
+                "<ObjectData Count=\"16\"".to_owned(),
+            ),
+            ("<LinkList count=\"5\">", "<LinkList count=\"6\">".to_owned()),
+            (
+                "<Link value=\"FlatPattern\"/>",
+                "<Link value=\"FlatPattern\"/><Link value=\"Pocket\"/>".to_owned(),
+            ),
+            (
+                "    </ObjectData>",
+                format!(
+                    "<Object name=\"Pocket\"><Properties Count=\"1\">{base}</Properties></Object></ObjectData>"
+                ),
+            ),
+        ] {
+            assert_eq!(text.matches(from).count(), 1, "{from}");
+            text = text.replace(from, &to);
+        }
+        // The dependency records precede the objects and have their order.
+        let first = text.find("<Object type=").expect("Object");
+        text.insert_str(
+            first,
+            "<ObjectDeps Name=\"Pocket\" Count=\"1\"><Dep Name=\"FlatPattern\"/></ObjectDeps>",
+        );
+        let (start, rest) = text.split_once("<Property name=\"Tip\"").expect("Tip");
+        let rest = rest.replacen("value=\"CornerRelief\"", "value=\"Pocket\"", 1);
+        format!("{start}<Property name=\"Tip\"{rest}").into_bytes()
+    })
+}
+
+#[test]
+fn a_flat_pattern_that_a_later_feature_builds_on_stays_in_its_body() {
+    for base in [
+        "<Property name=\"BaseFeature\" type=\"App::PropertyLink\"><Link value=\"FlatPattern\"/></Property>",
+        "<Property name=\"baseObject\" type=\"App::PropertyLinkSub\"><LinkSub value=\"FlatPattern\" count=\"0\"></LinkSub></Property>",
+    ] {
+        let decoded = decode_bytes(with_pocket_on_flat("1.1.4-S05a", base));
+        let messages = decoded.messages(NATIVE_FLAT);
+        let [message] = messages.as_slice() else {
+            panic!("{base}: {messages:?}")
+        };
+        assert!(
+            message.contains("another feature of its Body builds on it"),
+            "{message}"
+        );
+        let mut body = None;
+        for container in &decoded.ir.design.containers {
+            if let Container::Ordered { kind, members, .. } = container {
+                assert_eq!(*kind, OrderedKind::Body, "{base}");
+                body = Some(members);
+            }
+        }
+        let body = body.expect("Body");
+        let position = |object: &str| {
+            body.iter()
+                .position(|member| {
+                    matches!(member, Member::Feature(id) if id.as_str().ends_with(&format!("#{object}")))
+                })
+                .unwrap_or_else(|| panic!("{base}: {object}: {body:?}"))
+        };
+        assert!(position("CornerRelief") < position("FlatPattern"), "{base}");
+        assert!(position("FlatPattern") < position("Pocket"), "{base}");
+    }
+}
+
 #[test]
 fn a_flat_pattern_is_a_result_beside_its_body() {
     for file in ["1.1.4-S05a", "1.1.4-S13d"] {

@@ -3,7 +3,7 @@
 //! `SMUnfold` that unfolds a sheet about one of its faces
 //! (`docs/formats/freecad_fcstd.md` §8).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
@@ -16,6 +16,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use super::bend::Bend;
 use super::bend_wall::{self, holds, StoredShapes, EPS_PERPENDICULAR, EPS_VERTEX_MM};
 use super::body::ReadBody;
+use super::feature::ReadFeature;
 use super::operand::{Links, ReadSelection, ReadTarget};
 use super::{property, ObjectRecord, PropertyRecord};
 
@@ -106,12 +107,43 @@ fn read_flat(
     }))
 }
 
-/// Whether the flat pattern `feature` is beside the folded history of a Body of
-/// `bodies`, which holds the feature it unfolds.
+/// Each feature that builds on the result of another object, with that object.
+/// A `PartDesign` feature names it in `BaseFeature`, and a feature of the
+/// `SheetMetal` add-on in `baseObject` too.
+pub(super) fn bases<'a>(
+    properties: &'a [PropertyRecord],
+    features: &[ReadFeature],
+) -> Vec<(FeatureId, &'a str)> {
+    let ids = features
+        .iter()
+        .map(|feature| (feature.object.as_str(), &feature.id))
+        .collect::<HashMap<_, _>>();
+    let mut bases = Vec::new();
+    for property in properties {
+        if !matches!(property.name.as_str(), "BaseFeature" | "baseObject") {
+            continue;
+        }
+        let Some(feature) = ids.get(property.owner.as_str()) else {
+            continue;
+        };
+        for link in property.links().iter().flatten() {
+            if let Some(base) = link.object() {
+                bases.push(((*feature).clone(), base));
+            }
+        }
+    }
+    bases
+}
+
+/// Whether the flat pattern `feature` of `object` is beside the folded history
+/// of a Body of `bodies`, which holds the feature it unfolds. It is a step of
+/// that history where another feature of the Body builds on it (`bases`).
 pub(super) fn placed(
     feature: &FeatureId,
+    object: &str,
     flat: &ReadFlat,
     bodies: &[ReadBody],
+    bases: &[(FeatureId, &str)],
 ) -> Result<(), &'static str> {
     let body = bodies
         .iter()
@@ -119,6 +151,12 @@ pub(super) fn placed(
         .ok_or("no Body holds it")?;
     if body.tip.as_ref() == Some(feature) {
         return Err("it is the Tip of its Body");
+    }
+    if bases
+        .iter()
+        .any(|(member, base)| *base == object && body.children.contains(member))
+    {
+        return Err("another feature of its Body builds on it");
     }
     flat.folded()
         .filter(|folded| body.children.contains(folded))
