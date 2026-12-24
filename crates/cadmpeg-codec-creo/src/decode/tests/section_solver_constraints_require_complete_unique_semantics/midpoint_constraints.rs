@@ -2,7 +2,7 @@
 
 use super::super::{declared_solver_rows, section_skamp_constraints, synchronize_skamp_count};
 use super::fixtures::base_definition;
-use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::coordinates::{resolved_section_coordinates, resolved_section_points};
 use crate::decode::sketch_transfer::loci::section_skamp_is_circular;
@@ -10,6 +10,7 @@ use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints
 use crate::feature::definitions::test_support::replace_points;
 use crate::feature::definitions::{ScalarLane, VariableType};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use std::collections::BTreeMap;
 
@@ -92,7 +93,7 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
         .0
         .kind,
         SectionRelationKind::Midpoint {
-            point: SectionLocus::Entity(
+            point: SketchLocus::Entity(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:14".to_string())
                     .expect("valid test fixture")
             ),
@@ -403,7 +404,7 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
         .0
         .kind,
         SectionRelationKind::Midpoint {
-            point: SectionLocus::Center(
+            point: SketchLocus::Center(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),
@@ -495,7 +496,7 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
         .0
         .kind,
         SectionRelationKind::Midpoint {
-            point: SectionLocus::End(
+            point: SketchLocus::End(
                 SketchEntityId::mint("creo:featdefs:sketch_entity#917:13".to_string())
                     .expect("valid test fixture")
             ),

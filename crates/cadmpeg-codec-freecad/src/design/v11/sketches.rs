@@ -10,7 +10,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::design::sketch_curve::SketchLocus;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameValue;
@@ -37,6 +36,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, PrincipalEntity,
     Selection,
 };
+use cadmpeg_ir::design::stated_relation::{CurvePoint, SketchLocus};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
@@ -2178,7 +2178,7 @@ impl CurvePoints {
         let mut by_locus = HashMap::new();
         let mut points = Vec::<HeldPoint>::new();
         for locus in loci {
-            let Some(role) = point_role(locus) else {
+            let Some(role) = locus.place().1.map(CurvePoint::role) else {
                 continue;
             };
             if by_locus.contains_key(locus) {
@@ -2210,7 +2210,7 @@ impl CurvePoints {
                 sketch: sketch.clone(),
                 definition: EntityDefinition::Free(PlanarCurve::Point(point.position)),
                 roles: vec![EntityRole {
-                    of: locus_curve(&point.locus).clone(),
+                    of: point.locus.entity().clone(),
                     role: point.role.clone(),
                 }],
                 construction: None,
@@ -2224,27 +2224,6 @@ impl CurvePoints {
     }
 }
 
-/// The role of the point `locus` names, where it names a start, an end, or
-/// a center.
-fn point_role(locus: &SketchLocus) -> Option<DefiningRole> {
-    match locus {
-        SketchLocus::Start(_) => Some(DefiningRole::Start),
-        SketchLocus::End(_) => Some(DefiningRole::End),
-        SketchLocus::Center(_) => Some(DefiningRole::Center),
-        SketchLocus::Entity(_) => None,
-    }
-}
-
-/// The curve a locus lies on.
-fn locus_curve(locus: &SketchLocus) -> &SketchEntityId {
-    match locus {
-        SketchLocus::Entity(id)
-        | SketchLocus::Start(id)
-        | SketchLocus::End(id)
-        | SketchLocus::Center(id) => id,
-    }
-}
-
 /// The point `locus` names: the point entity when the curve is a point,
 /// else a point minted at the closed-form position, where the curve has a
 /// point there and no entity holds the minted id.
@@ -2254,7 +2233,7 @@ fn hold(
     role: DefiningRole,
     entities: &HashMap<&SketchEntityId, &ReadEntity>,
 ) -> Result<Option<HeldPoint>, ResourceLimit> {
-    let curve_id = locus_curve(locus);
+    let curve_id = locus.entity();
     let Some(curve_entity) = entities.get(curve_id) else {
         return Ok(None);
     };

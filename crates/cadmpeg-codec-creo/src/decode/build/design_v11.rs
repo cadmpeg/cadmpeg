@@ -74,7 +74,15 @@ pub(super) fn project(
         definition,
         losses,
     )?;
-    sketches::project(ctx, carriers.sections(), &timeline, &owners, &names, ir)?;
+    sketches::project(
+        ctx,
+        carriers.sections(),
+        &timeline,
+        &owners,
+        &names,
+        ir,
+        losses,
+    )?;
     parameters::omit_measured_display(ir);
     project_scope(ctx, ir, definition, &timeline, &owners, &names)?;
     losses.extend(flange_loss_notes(
