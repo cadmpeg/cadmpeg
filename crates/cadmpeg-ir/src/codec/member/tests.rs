@@ -3,12 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
-use cadmpeg_core::{json, nonblank_literal};
+use cadmpeg_core::decode::{ArenaClass, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+use cadmpeg_core::{json, nonblank_literal, CodecError};
 use serde_json::Value;
 
 use super::rescoped;
 use crate::annotations::{AnnotationBuilder, StreamHandle};
+use crate::codec::loss::DecodeLossCode;
 use crate::codec::{DecodeBody, Decoded};
 use crate::design::names::{NameEntry, NativeName};
 use crate::design::refs::EntityRef;
@@ -16,7 +17,10 @@ use crate::document::CadIr;
 use crate::hash::digest::Sha256Digest;
 use crate::ids::{BodyId, ProductDefinitionId, UnknownId};
 use crate::report::decode::{DecodeTransfer, TransferOutcome};
+use crate::report::loss::LossNote;
 use crate::source_fidelity::{RetainedSourceRecord, SourceFidelity};
+use crate::unknown::part::{Cause, Part};
+use crate::{SourceProvenance, StreamName};
 
 const BODY: &str = "test:model:body#1";
 
@@ -150,6 +154,57 @@ fn a_component_brings_its_names_its_source_metadata_and_its_ledger() {
         .map(|entry| entry.target())
         .collect();
     assert_eq!(targets, [Some("test:part@model:body#1")]);
+}
+
+#[test]
+fn the_losses_of_a_component_name_its_records_and_its_streams() {
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(b"damaged", &arena, &DecodePolicy::default()).unwrap();
+    let mut component = decoded(b"component", "right");
+    let part = || Part::new("test", "record", root, [ArenaClass::Model]);
+    for part in [part(), part().in_stream(crate::stream_name!("model"))] {
+        let error = CodecError::malformed("damaged");
+        let given_up = ctx.give_up_part(part, Cause::Unreadable, error).unwrap();
+        let loss = given_up
+            .commit(&ctx, &mut component.ir, &mut component.source_fidelity)
+            .unwrap();
+        component.body.losses.push(loss);
+    }
+    let table = "a table of stream=\"model\" offset=3";
+    let place = SourceProvenance::in_stream("test", crate::stream_name!("model"), 3);
+    component.body.losses.push(
+        DecodeLossCode::NormalizeIncomplete
+            .note(table)
+            .with_provenance(place)
+            .with_entity(BODY),
+    );
+    let component = component
+        .rescoped(&ctx, &in_part, &|name| Some(format!("part@{name}")))
+        .unwrap();
+
+    let [in_root, in_model, plain] = component.body.losses.as_slice() else {
+        panic!("three losses: {:?}", component.body.losses);
+    };
+    for (loss, stream) in [(in_root, "part@"), (in_model, "part@model")] {
+        let (_, record) = loss.message.split_once(" record=").unwrap();
+        let (record, _) = record.split_once(": ").unwrap();
+        assert!(record.starts_with("test:part@"), "{record}");
+        let retained = component.source_fidelity.retained_record(record).unwrap();
+        assert_eq!(retained.stream(), stream);
+        let field = format!(" stream={stream:?} offset=0 ");
+        assert!(loss.message.contains(&field), "{}", loss.message);
+        assert_eq!(stream_of(loss), Some(stream));
+    }
+    assert_eq!(plain.message, table);
+    assert_eq!(stream_of(plain), Some("part@model"));
+    assert_eq!(plain.entity.as_deref(), Some("test:part@model:body#1"));
+}
+
+/// The source stream that the provenance of `loss` names.
+fn stream_of(loss: &LossNote) -> Option<&str> {
+    let provenance = loss.provenance.as_ref()?;
+    provenance.source_stream().map(StreamName::as_str)
 }
 
 #[test]

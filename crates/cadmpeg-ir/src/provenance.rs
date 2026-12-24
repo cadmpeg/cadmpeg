@@ -327,6 +327,11 @@ impl Provenance<SourceLocation> {
     pub const fn source_stream(&self) -> Option<&StreamName> {
         self.location.stream.as_ref()
     }
+
+    /// Names the container stream.
+    pub(crate) fn set_stream(&mut self, stream: StreamName) {
+        self.location.stream = Some(stream);
+    }
 }
 
 /// The source location of an annotated record.

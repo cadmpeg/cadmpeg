@@ -318,23 +318,47 @@ impl<'a> Index<'a> {
         let [document, element, _, state, configuration] = self.reference(row);
         [document, element, state, configuration]
     }
-    /// The key of the part record of `instance`, whose own key is
-    /// `reference`. A record that names no document state is the record of
-    /// each version.
-    pub(super) fn recorded(&self, instance: &Value, mut reference: ReferenceKey) -> ReferenceKey {
-        if !self.parts.contains_key(&reference) && self.microversion(instance).is_none() {
-            reference[3].clear();
-        }
-        reference
+    /// The part record of `instance`, whose own key is `reference`.
+    pub(super) fn part(&self, instance: &Value, reference: ReferenceKey) -> Option<&'a Value> {
+        self.recorded(&self.parts, instance, reference, 3)
     }
-    /// The subassembly definition of `instance` with its position. A record
-    /// that names no document state is the record of each version.
+    /// The subassembly definition of `instance` with its position.
     pub(super) fn subassembly(&self, instance: &Value) -> Option<(usize, &'a Value)> {
-        let mut key = self.definition_key(instance);
-        if !self.subassemblies.contains_key(&key) && self.microversion(instance).is_none() {
-            key[2].clear();
+        self.recorded(
+            &self.subassemblies,
+            instance,
+            self.definition_key(instance),
+            2,
+        )
+    }
+    /// The record in `records` of `instance`, whose own key is `key` with the
+    /// state of its document at `state`. A record that names no document
+    /// state is the record of each version. An instance of another document
+    /// that names no state has the one record that differs in the state
+    /// alone.
+    fn recorded<const N: usize, T: Copy>(
+        &self,
+        records: &BTreeMap<[String; N], T>,
+        instance: &Value,
+        mut key: [String; N],
+        state: usize,
+    ) -> Option<T> {
+        if let Some(record) = records.get(&key) {
+            return Some(*record);
         }
-        self.subassemblies.get(&key).copied()
+        if self.microversion(instance).is_some() || self.local_document(instance) {
+            return None;
+        }
+        if !key[state].is_empty() {
+            key[state].clear();
+            return records.get(&key).copied();
+        }
+        let mut others = records
+            .range(&key..)
+            .take_while(|(other, _)| other[..state] == key[..state])
+            .filter(|(other, _)| other[state + 1..] == key[state + 1..])
+            .map(|(_, record)| *record);
+        others.next().filter(|_| others.next().is_none())
     }
 }
 

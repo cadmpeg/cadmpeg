@@ -17,6 +17,7 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
+use crate::codec::member::Moved;
 use crate::document::CadIr;
 use crate::hash::digest::Sha256Digest;
 use crate::ids::{Identity, UnknownId};
@@ -338,6 +339,40 @@ pub fn map_give_up(
         }
     }
     Ok(())
+}
+
+/// Gives the source stream that `loss` names, in its provenance and in the
+/// text of a give-up, the name that `stream` states for it, as when a decoder
+/// moves the records of a component file into the document that places the
+/// file. The root stream has the empty name, as it has for a retained record.
+///
+/// # Errors
+///
+/// [`CodecError::Malformed`] where `stream` states an empty name.
+pub fn rescope_stream(loss: &mut LossNote, stream: Moved<'_>) -> Result<(), CodecError> {
+    let Some(provenance) = &mut loss.provenance else {
+        return Ok(());
+    };
+    let old = provenance.source_stream().map_or("", StreamName::as_str);
+    let Some(new) = stream(old) else {
+        return Ok(());
+    };
+    let new = StreamName::try_from(new).map_err(CodecError::malformed)?;
+    if loss.give_up.is_some() {
+        restate_stream(&mut loss.message, old, &new);
+    }
+    provenance.set_stream(new);
+    Ok(())
+}
+
+/// Restates the `stream=` field of the give-up text `text` from `old` to
+/// `new`.
+fn restate_stream(text: &mut String, old: &str, new: &StreamName) {
+    let field = |stream: &str| format!(" stream={stream:?} offset=");
+    let old = field(old);
+    if let Some(at) = text.find(&old) {
+        text.replace_range(at..at + old.len(), &field(new.as_str()));
+    }
 }
 
 /// The text that names the ids of `ids` at the head of its message, and
@@ -813,16 +848,11 @@ impl GivenUpPart {
         if gives_up(&loss.code) {
             restate_record(&mut head, stub.id.as_str(), id.as_str());
         }
-        let old_field = format!(
-            " stream={:?} offset=",
-            stream.as_ref().map_or("", StreamName::as_str)
+        restate_stream(
+            &mut head,
+            stream.as_ref().map_or("", StreamName::as_str),
+            &nested,
         );
-        if let Some(at) = head.find(&old_field) {
-            head.replace_range(
-                at..at + old_field.len(),
-                &format!(" stream={:?} offset=", nested.as_str()),
-            );
-        }
         loss.message = message(&head, tail.as_ref());
         if let Some(GiveUpIds::Charge { named, .. }) = loss.give_up.as_deref_mut() {
             *named = Identity::from(id.clone());

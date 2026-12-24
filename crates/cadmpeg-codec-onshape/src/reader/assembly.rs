@@ -1183,14 +1183,13 @@ impl Structure<'_, '_> {
     ) -> Result<(ProductDefinitionId, Option<RepresentationRef>), Error> {
         let reference = self.index.reference(instance);
         let native = key(&reference);
-        let reference = self.index.recorded(instance, reference);
         let pid = product_id(&format!("part:{native}"))?;
         if self.products.contains_key(&pid) {
             return Ok((pid, None));
         }
         let mut product = ProductDefinition::new(pid.clone(), Storage::Embedded);
         product.kind = Some(ProductDefinitionKind::Part);
-        let part = self.index.parts.get(&reference).copied();
+        let part = self.index.part(instance, reference);
         let name = part
             .and_then(|part| part.get("name"))
             .and_then(Value::as_str);

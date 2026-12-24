@@ -623,6 +623,43 @@ fn instances_of_two_versions_of_a_part_place_two_definitions() {
 }
 
 #[test]
+fn an_instance_of_another_document_without_a_state_takes_the_one_record_of_its_element() {
+    for (versions, label) in [(&["v1"][..], Some("unit cube")), (&["v1", "v2"], None)] {
+        let mut definition = definition();
+        let remote = |mut row: serde_json::Value| {
+            row["documentId"] = json!("remote");
+            row
+        };
+        let of_versions = |row: serde_json::Value| {
+            let rows = versions.iter().map(|version| {
+                let mut row = remote(row.clone());
+                row["versionId"] = json!(version);
+                row
+            });
+            rows.collect::<serde_json::Value>()
+        };
+        let nested = json!({"elementId":"nested","instances":[remote(part("child"))]});
+        definition["parts"] = of_versions(definition["parts"][0].clone());
+        definition["subAssemblies"] = of_versions(nested);
+        definition["rootAssembly"]["instances"] = json!([
+            remote(part("first")),
+            remote(json!({"id":"second","type":"Assembly","elementId":"nested"}))
+        ]);
+        let (model, _) = read(definition);
+        let model = &model.ir.model;
+        let label_of = |name: &str| {
+            let placed = |o: &&cadmpeg_ir::products::Occurrence| o.name.as_deref() == Some(name);
+            let prototype = &model.occurrences.iter().find(placed)?.prototype;
+            let mut definitions = model.product_definitions.iter();
+            let definition = definitions.find(|part| part.id == *prototype)?;
+            definition.label.as_deref()
+        };
+        assert_eq!(label_of("first"), label, "{versions:?}");
+        assert_eq!(label_of("child"), label, "{versions:?}");
+    }
+}
+
+#[test]
 fn omitted_or_empty_instance_microversion_binds_the_entrys() {
     let entry = json!({"documentId":"remote","elementId":"studio","microversionId":"m","configuration":"YT0xO2I9Mg==","fetched":"external/0"});
     for stated in [None, Some("")] {

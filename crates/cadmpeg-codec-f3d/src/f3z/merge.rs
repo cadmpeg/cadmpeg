@@ -763,6 +763,9 @@ impl MergeSession<'_, '_> {
             )?;
         }
         for loss in &mut component_report.losses {
+            cadmpeg_ir::unknown::part::rescope_stream(loss, &|stream| {
+                Some(rescope_stream(stream, occurrence))
+            })?;
             loss.message = format!(
                 "xref {}: {}",
                 names.message,
@@ -2163,9 +2166,14 @@ fn rescope_fidelity(
     occurrence: &str,
 ) -> Result<SourceFidelity, CodecError> {
     fidelity.rescope(&|id| rescope(id, occurrence), &|stream| {
-        Some(format!("f3d:{occurrence}@{stream}"))
+        Some(rescope_stream(stream, occurrence))
     })?;
     Ok(fidelity)
+}
+
+/// The name of the stream `stream` of the member merged at `occurrence`.
+fn rescope_stream(stream: &str, occurrence: &str) -> String {
+    format!("f3d:{occurrence}@{stream}")
 }
 
 fn occurrence_key(reference: &XrefReference) -> String {

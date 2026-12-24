@@ -201,6 +201,7 @@ impl MemberKeys {
             return Ok(());
         }
         for loss in losses.iter_mut() {
+            cadmpeg_ir::unknown::part::rescope_stream(loss, &|stream| self.map(stream))?;
             if let Some(message) = self.rekey_text(&loss.message) {
                 loss.message = message;
             }

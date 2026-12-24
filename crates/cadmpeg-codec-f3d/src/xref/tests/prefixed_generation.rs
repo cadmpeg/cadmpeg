@@ -12,6 +12,7 @@ use crate::test_support::component_insert_fixture::unbound_matrix_insert;
 use crate::test_support::{
     local_reference, lp_ascii, lp_utf16, typed_cross_document_reference, typed_local_reference,
 };
+use cadmpeg_test_support::losses::given_up_stream;
 
 const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
 const MATRIX: [[f64; 4]; 4] = [
@@ -888,6 +889,8 @@ fn a_derive_source_with_a_given_up_part_of_a_scope_is_merged_with_its_losses() {
         unreadable[0].message.starts_with("xref root.f3d: "),
         "{unreadable:?}"
     );
+    let stream = given_up_stream(unreadable[0], decoded.source_fidelity());
+    assert!(crate::ids::member_key(stream).is_some(), "{stream}");
     // The derive names the merged document, not an external one beside it.
     assert!(decoded
         .ir()

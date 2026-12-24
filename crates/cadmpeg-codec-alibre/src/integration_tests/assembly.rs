@@ -6,7 +6,7 @@
 //! radius 10 and height 15 (z 0..15), each at the origin of its own file.
 
 use cadmpeg_test_support::decode::with_companions;
-use cadmpeg_test_support::losses::loss_kinds;
+use cadmpeg_test_support::losses::{given_up_stream, loss_kinds};
 use std::cell::Cell;
 use std::io::Cursor;
 
@@ -671,6 +671,10 @@ fn a_component_brings_its_digest_and_its_new_ids_into_what_it_gives_up() {
     for id in dropped.split(", ") {
         assert!(id.starts_with(&format!("alibre:{key}@")), "{id}");
     }
+    assert_eq!(
+        given_up_stream(charge, result.source_fidelity()),
+        format!("alibre:{key}@SAB_DATA")
+    );
     assert_eq!(
         result.source_fidelity().file_digests,
         [

@@ -1103,7 +1103,9 @@ reference's `documentVersion` supplies none. A reference to another document
 without a stated or supplied microversion names the state `documentVersion`:
 two instances that state two versions place two product definitions, and each
 external document states its version. A `parts` or `subAssemblies` record
-without both fields is the record of each version.
+without both fields is the record of each version. A reference to another
+document that names no state resolves against the one record that differs from
+it in the state alone, and against none where several do.
 
 A part that binds no final body charges `assembly.reference-unresolved`, and
 its definition leaves its members unstated. For a part of the bundle's own

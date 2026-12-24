@@ -111,7 +111,8 @@ fn rescoped_native(record: &NativeRecord, identity: Moved<'_>) -> Result<NativeR
 impl Decoded {
     /// This decode with `identity` applied to every identity that its
     /// records, its source metadata, its losses, and its transfer ledger
-    /// hold, and `stream` to every stream name of its source metadata.
+    /// hold, and `stream` to every stream name of its source metadata and its
+    /// losses.
     ///
     /// # Errors
     ///
@@ -144,9 +145,15 @@ impl Decoded {
         }
         self.source_fidelity.rescope(identity, stream)?;
         for loss in &mut self.body.losses {
+            if let Some(entity) = &mut loss.entity {
+                if let Some(moved) = identity(entity) {
+                    *entity = moved;
+                }
+            }
             crate::unknown::part::rescope_give_up(loss, |id| {
                 Ok(identity(id).unwrap_or_else(|| id.to_owned()))
             })?;
+            crate::unknown::part::rescope_stream(loss, stream)?;
         }
         for entry in &mut self.body.transfer_ledger.entries {
             *entry = rescoped(ctx, entry, identity)?;
