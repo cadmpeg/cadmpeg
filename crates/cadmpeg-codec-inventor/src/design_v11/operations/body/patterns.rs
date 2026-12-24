@@ -16,10 +16,9 @@ use cadmpeg_ir::design::ops::{
         Spacing,
     },
 };
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
 
 use super::super::{selections, swept, Projected};
 
@@ -27,20 +26,11 @@ fn plane(origin: FinitePoint3, normal: NonzeroVector3) -> Projected<Construction
     let normal = swept::direction(normal)?
         .resolved
         .ok_or("the mirror normal is absent")?;
-    let n = normal.as_raw();
-    let basis = if n.x.abs() <= n.y.abs() && n.x.abs() <= n.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if n.y.abs() <= n.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
     Ok(Construction {
         resolved: Some(PlaneValue {
             origin,
             normal,
-            x_axis: UnitVector3::normalized(n.cross(basis))
-                .ok_or("the mirror frame is degenerate")?,
+            x_axis: ReferenceRule::INVENTOR_MIRROR.direction(normal),
         }),
         inputs: Vec::new(),
         after: Vec::new(),

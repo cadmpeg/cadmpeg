@@ -1207,6 +1207,224 @@ fn wave_streaming_parallel_matches_serial_under_mid_wave_budget_and_duplicate_wa
 }
 
 #[test]
+fn a_step_past_walked_states_restates_an_equal_record_with_another_revision() {
+    use crate::design_v11::states::steps::Change;
+
+    // The head and the states before it hold equal edges in two revisions.
+    let bytes =
+        crate::test_support::history_stream::one_edge_update_after_idle_states_smbh(40, |_| {});
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    // The steps go from the head to the oldest state, then to the others.
+    let mut targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
+    targets[1..].rotate_right(1);
+    let run = |workers: usize| {
+        read_targets(
+            &bytes,
+            &current_bodies,
+            &wanted,
+            &targets,
+            workers,
+            MAX_STATE_WORK,
+        )
+    };
+    let serial = run(1);
+    let steps = serial.0.as_ref().expect("history read");
+    assert_eq!(steps.changes.len(), targets.len() - 1);
+    let Change::Stepped(delta, _) = &steps.changes[0] else {
+        panic!("the step into the oldest state fails");
+    };
+    assert_eq!(delta.records.edges.len(), 1);
+    assert!(delta.removed.is_empty());
+    for workers in [2, 4, 8] {
+        assert_eq!(run(workers), serial);
+    }
+}
+
+#[test]
+fn a_step_from_the_head_that_the_steps_go_back_to_restates_an_equal_record() {
+    use crate::design_v11::states::steps::Change;
+
+    // The head and the states before it hold equal edges in two revisions.
+    let bytes =
+        crate::test_support::history_stream::one_edge_update_after_idle_states_smbh(40, |_| {});
+    let (current_bodies, mut wanted) = head_bodies_and_states(&bytes);
+    let head = wanted.pop_last().expect("the head state");
+    // The steps go from the head to the state before it, back to the head,
+    // and then to the others.
+    let mut targets = vec![Some(head.clone())];
+    targets.extend(wanted.iter().rev().cloned().map(Some));
+    targets.insert(2, Some(head));
+    let run = |workers: usize| {
+        read_targets(
+            &bytes,
+            &current_bodies,
+            &wanted,
+            &targets,
+            workers,
+            MAX_STATE_WORK,
+        )
+    };
+    let serial = run(1);
+    let steps = serial.0.as_ref().expect("history read");
+    assert_eq!(steps.changes.len(), targets.len() - 1);
+    for change in &steps.changes[..3] {
+        let Change::Stepped(delta, _) = change else {
+            panic!("a step from or into the head fails");
+        };
+        assert_eq!(delta.records.edges.len(), 1);
+        assert!(delta.removed.is_empty());
+    }
+    for workers in [2, 4, 8] {
+        assert_eq!(run(workers), serial);
+    }
+}
+
+#[test]
+fn a_timeline_that_returns_to_a_state_steps_alike_with_any_number_of_workers() {
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 40,
+        bodies: 40,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    // The states A, C, B, C for the stored order A, B, C.
+    let mut targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
+    let again = targets[12].clone();
+    targets.insert(11, again);
+    let run = |workers: usize| {
+        read_targets(
+            &bytes,
+            &current_bodies,
+            &wanted,
+            &targets,
+            workers,
+            MAX_STATE_WORK,
+        )
+    };
+    let serial = run(1);
+    let steps = serial.0.as_ref().expect("history read");
+    assert_eq!(steps.changes.len(), targets.len() - 1);
+    for workers in [2, 4, 8] {
+        assert_eq!(run(workers), serial);
+    }
+}
+
+#[test]
+fn each_want_of_one_state_is_stepped_into_in_any_order_of_its_consumed_bodies() {
+    use crate::design_v11::states::steps::Change;
+
+    const KEYS: [u64; 3] = [3, 4, 5];
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 40,
+        bodies: 40,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let keys = BTreeSet::from(KEYS);
+    let read = |current: &BTreeSet<cadmpeg_ir::ids::BodyId>,
+                wanted: &BTreeSet<Want>,
+                sink: &mut dyn super::Sink,
+                workers: usize| {
+        crate::test_support::with_decode_policy(&DecodePolicy::default(), |ctx| {
+            StateReader::new(Tolerances::default(), MAX_STATE_WORK)
+                .read_with_workers(
+                    ctx,
+                    &blob(&bytes),
+                    &HeadBodies {
+                        prefix: "",
+                        current,
+                        keys: &keys,
+                        ordinal_keys: true,
+                        unnamed: false,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    wanted,
+                    sink,
+                    workers,
+                )
+                .expect("no ceiling")
+                .expect("history read")
+        })
+    };
+    let head = read(
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &mut Collected::default(),
+        1,
+    );
+    assert_eq!(head.head_consumed.len(), KEYS.len());
+    let states = super::state_ids(&blob(&bytes))
+        .expect("state headers")
+        .into_keys()
+        .rev()
+        .collect::<Vec<_>>();
+    // Each consumed body is older than this state.
+    let shared = states[states.len() / 2];
+    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current = crate::design_v11::states::steps::Current::new(&current_topology);
+    let names = std::collections::HashSet::new();
+
+    for order in [
+        [3, 4, 5],
+        [3, 5, 4],
+        [4, 3, 5],
+        [4, 5, 3],
+        [5, 3, 4],
+        [5, 4, 3],
+    ] {
+        let targets = states
+            .iter()
+            .flat_map(|&state| {
+                let kept = match state.cmp(&shared) {
+                    std::cmp::Ordering::Greater => 0..=0,
+                    std::cmp::Ordering::Equal => 1..=KEYS.len(),
+                    std::cmp::Ordering::Less => KEYS.len()..=KEYS.len(),
+                };
+                kept.map(move |kept| Want {
+                    state,
+                    consumed: order[..kept].iter().copied().collect(),
+                })
+            })
+            .collect::<Vec<_>>();
+        let wanted = targets.iter().skip(1).cloned().collect::<BTreeSet<_>>();
+        let steps = |workers: usize| {
+            let mut stepper = crate::design_v11::states::steps::Stepper::new(
+                targets.iter().cloned().map(Some).collect(),
+                false,
+                &current,
+                &names,
+                "",
+            );
+            read(&head.head_unnamed, &wanted, &mut stepper, workers);
+            stepper.finish()
+        };
+        let serial = steps(1);
+        assert_eq!(serial.changes.len(), targets.len() - 1);
+        let first = targets
+            .iter()
+            .position(|target| target.state == shared)
+            .expect("the shared state");
+        for (at, key) in order.iter().enumerate().skip(1) {
+            let Change::Stepped(delta, _) = &serial.changes[first + at - 1] else {
+                panic!("a step into the shared state fails");
+            };
+            assert!(delta.removed.is_empty());
+            let added = delta.records.bodies.iter().map(|body| &body.id);
+            assert!(added.eq([&head.head_consumed[key]]));
+        }
+        for workers in [2, 4, 8] {
+            assert!(
+                steps(workers) == serial,
+                "{workers} workers, consumed bodies {order:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn read_with_workers_matches_serial_across_multi_segment_parallel_threshold() {
     let scale = crate::test_support::history_stream::DesignScale {
         states: 64,

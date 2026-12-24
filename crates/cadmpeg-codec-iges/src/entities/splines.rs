@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Piecewise parametric spline projection.
 
+use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::{entry_transform, source_object, DeclaredInterval, WireProjectionOutcome};
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -13,12 +14,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{
     nurbs::{KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis},
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{Edge, IncreasingParameterInterval, Point, Vertex};
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeSet;
@@ -159,14 +159,12 @@ fn patch_bezier(coefficients: &[f64], u_width: f64, v_width: f64) -> [[f64; 4]; 
     result
 }
 
-fn add_edge(
-    ir: &mut CadIr,
+fn stage_edge(
+    ctx: &DecodeContext<'_>,
     entry: &DirectoryEntry,
     nurbs: NurbsCurve,
     parameter_range: [FiniteReal; 2],
-    sequences: &mut super::geometry::SourceSequences,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<EdgeId>, CodecError> {
+) -> Result<Option<FreeEdge>, CodecError> {
     let Some(parameter_range) =
         IncreasingParameterInterval::between(parameter_range[0], parameter_range[1])
     else {
@@ -185,62 +183,19 @@ fn add_edge(
     else {
         return Ok(None);
     };
-    let stem = crate::ids::Stem::directory(entry.sequence);
-    let start_point = crate::ids::point(&stem.tail(crate::ids::Word::Start));
-    sequences.record_point(&start_point, &stem);
-    let end_point = crate::ids::point(&stem.tail(crate::ids::Word::End));
-    sequences.record_point(&end_point, &stem);
-    let start_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::Start));
-    let end_vertex = crate::ids::vertex(&stem.tail(crate::ids::Word::End));
-    let curve = crate::ids::curve(&stem);
-    let edge = crate::ids::edge(&stem);
-
-    ctx.charge_entities(2, "iges_geometry_splines")?;
-    ir.geometry.points.extend([
-        Point::new(start_point.clone(), start, None),
-        Point::new(end_point.clone(), end, None),
-    ]);
-
-    ctx.charge_entities(2, "iges_geometry_splines")?;
-    ir.geometry.vertices.extend([
-        Vertex {
-            id: start_vertex.clone(),
-            point: start_point,
+    FreeEdge::stage(
+        ctx,
+        "iges_geometry_splines",
+        entry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        FreeSpan {
+            start,
+            end: Some(end),
+            parameter_range: Some(parameter_range.endpoints()),
             tolerance: None,
         },
-        Vertex {
-            id: end_vertex.clone(),
-            point: end_point,
-            tolerance: None,
-        },
-    ]);
-    sequences.record_curve(&curve, entry.sequence);
-
-    ctx.charge_entities(1, "iges_geometry_splines")?;
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-        source_object: Some(match source_object(entry) {
-            Ok(source) => source,
-            Err(error) => {
-                super::non_resource_error(error)?;
-                return Ok(None);
-            }
-        }),
-    });
-
-    ctx.charge_entities(1, "iges_geometry_splines")?;
-    ir.geometry.edges.push(Edge {
-        id: edge.clone(),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::Bounded(curve, parameter_range.into()),
-        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-            start_vertex,
-            end_vertex,
-        )),
-        tolerance: None,
-    });
-    Ok(Some(edge))
+    )
+    .map(Some)
 }
 
 pub(super) fn project(
@@ -621,13 +576,11 @@ pub(super) fn project(
                 continue;
             }
         };
-        let Some(edge) = add_edge(
-            ir,
+        let Some(staged) = stage_edge(
+            ctx,
             entry,
             nurbs,
             [breakpoints[0], breakpoints[segment_count]],
-            sequences,
-            ctx,
         )?
         else {
             super::push_geometry_loss(
@@ -639,7 +592,7 @@ pub(super) fn project(
             continue;
         };
 
-        wire_edges.push(edge);
+        wire_edges.push(staged.push(ir, sequences));
         for reason in [
             claim_inconsistent.then_some(
                 "spline type, continuity, or dimensionality claim is unusable or inconsistent",

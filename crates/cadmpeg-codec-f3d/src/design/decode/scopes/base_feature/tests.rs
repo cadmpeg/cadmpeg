@@ -284,7 +284,11 @@ fn timeline_object_names_its_scope_after_the_counted_references() {
     assert_eq!(owners.keys().copied().collect::<Vec<_>>(), [51]);
     let (construction, losses) =
         owned_body_runs(&bytes, &scope, owners[&51][0]).expect("owned two-body scope");
-    assert!(losses.is_empty());
+    // The object stores no removal key and no moved bodies.
+    assert_eq!(
+        losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>(),
+        [F3dLossCode::FeaturePasteSourcesUnresolved.kind()]
+    );
     assert_eq!(construction.timeline_owner(), Some(50));
     assert_eq!(
         construction.body_entity_suffixes().collect::<Vec<_>>(),
@@ -659,7 +663,7 @@ fn a_timeline_object_registered_twice_is_one_owner() {
     assert_eq!(owners[&51].len(), 1);
     assert_eq!(
         owned_with_losses(&bytes, &scope, &owners[&51], &PasteNodes::default()).1,
-        []
+        [F3dLossCode::FeaturePasteSourcesUnresolved.kind()]
     );
 }
 
@@ -780,7 +784,7 @@ fn a_paste_owned_scope_keeps_its_bodies_when_its_guid_pairs_do_not_read() {
         cut_tail.extend(owner_paired_header());
         assert_eq!(
             owned_construction(PASTE_OBJECT, &cut_tail, &trailer, &source_nodes()).1,
-            [],
+            [F3dLossCode::FeaturePasteSourcesUnresolved.kind()],
             "{trailer:?}"
         );
     }

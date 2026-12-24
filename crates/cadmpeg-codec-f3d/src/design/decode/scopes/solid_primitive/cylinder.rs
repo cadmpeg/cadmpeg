@@ -5,7 +5,7 @@ use super::{
     extrude_operation_at, fixed_guid_end, marked_record_reference, TYPE_GUID_OWNER,
     TYPE_GUID_PLACEMENT, TYPE_GUID_SUPPORT_FACE,
 };
-use crate::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
+use crate::bytes::{take_matrix_rows, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::prefixed_cylinder_header as prefixed;
 use crate::layout::shifted_cylinder_primitive_352_frame as compact;
 use crate::layout::shifted_cylinder_primitive_502_frame as expanded;
@@ -205,10 +205,7 @@ fn read_rigid_frame(
 ) -> Option<Located<SketchPlacementMatrix>> {
     let offset = frame.start().checked_add(matrix)?;
     let mut matrix_view = frame.child(offset, frame.start().checked_add(matrix_end)?)?;
-    let mut rows = [[0.0; 4]; 4];
-    for value in rows.iter_mut().flatten() {
-        *value = matrix_view.f64_le()?;
-    }
+    let rows = take_matrix_rows(&mut matrix_view)?;
     let [row_x, row_y, row_z, _] = rows;
     if !Transform::affine([row_x, row_y, row_z])?.is_proper_rigid() {
         return None;

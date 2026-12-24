@@ -7,7 +7,6 @@
 //! is turned (see [`topology::resolve`]); coedge senses and pcurve ranges
 //! follow that traversal.
 
-use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,9 +27,10 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
-    ParameterInterval, PcurveUse, Point, Region, Sense, Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
+    LoopRing, ParameterInterval, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
@@ -274,8 +274,8 @@ impl Writer<'_, '_, '_, '_> {
         let charts = self.write_curves(&used_edges)?;
         let used_vertices = self.write_edges(&used_edges, &charts)?;
         self.write_vertices(&used_vertices)?;
-        let faces = self.write_faces(&carriers)?;
-        self.write_shells(&faces, first)
+        self.write_faces(&carriers)?;
+        self.write_shells(first)
     }
 
     /// The neutral carrier of every face with a loop, written to the surface
@@ -732,15 +732,9 @@ impl Writer<'_, '_, '_, '_> {
         Ok(())
     }
 
-    /// Writes loops, coedges, pcurves, and faces. Returns, per face record,
-    /// the neutral faces of its regions.
-    fn write_faces(
-        &mut self,
-        carriers: &[Option<FaceCarrier>],
-    ) -> Result<Vec<Vec<FaceId>>, CodecError> {
-        let mut faces = Vec::new();
-        let mut radial: BTreeMap<EdgeId, Vec<CoedgeId>> = BTreeMap::new();
-        let mut written: BTreeMap<CoedgeId, usize> = BTreeMap::new();
+    /// Writes loops, coedges, pcurves, and faces.
+    fn write_faces(&mut self, carriers: &[Option<FaceCarrier>]) -> Result<(), CodecError> {
+        let first_coedge = self.sink.geometry.coedges.len();
         let mut open_loops = 0;
         let mut mismatched = 0;
         let mut gauged = 0;
@@ -769,7 +763,6 @@ impl Writer<'_, '_, '_, '_> {
                     .map(|region| region.loops.clone())
                     .collect()
             };
-            let mut ids = Vec::new();
             for (region_index, members) in regions.iter().enumerate() {
                 let face_id = self.ids.face(Ids::pair(index, region_index));
                 let mut loop_ids = Vec::new();
@@ -845,7 +838,6 @@ impl Writer<'_, '_, '_, '_> {
                             }
                         }
                         self.ctx.charge_entities(1, "pvz exact coedge")?;
-                        written.insert(coedge_id.clone(), self.sink.geometry.coedges.len());
                         self.sink.geometry.coedges.push(Coedge {
                             id: coedge_id.clone(),
                             owner_loop: loop_id.clone(),
@@ -860,7 +852,6 @@ impl Writer<'_, '_, '_, '_> {
                             use_curve: None,
                         });
                         self.located(&coedge_id, source.offset, "0x11");
-                        radial.entry(edge_id).or_default().push(coedge_id.clone());
                         ring.push(coedge_id);
                     }
                     let boundary = LoopRing::new(ring, Vec::new()).map_err(|error| {
@@ -918,21 +909,9 @@ impl Writer<'_, '_, '_, '_> {
                         .field_exactness(&face_id, "tolerance", Exactness::Derived)
                         .map_err(annotation_error)?;
                 }
-                ids.push(face_id);
-            }
-            faces.push(ids);
-        }
-        for ring in radial.values() {
-            for (position, id) in ring.iter().enumerate() {
-                let next = ring[(position + 1) % ring.len()].clone();
-                if let Some(coedge) = written
-                    .get(id)
-                    .and_then(|index| self.sink.geometry.coedges.get_mut(*index))
-                {
-                    coedge.radial_next = next;
-                }
             }
         }
+        radial_rings::link(&mut self.sink.geometry.coedges[first_coedge..]);
         self.tally.add(
             PvzLossCode::ExactLoopOpen,
             open_loops + self.topology.split_junctions,
@@ -948,7 +927,7 @@ impl Writer<'_, '_, '_, '_> {
             PvzLossCode::ExactTopologyWorkExhausted,
             self.topology.work_exhausted,
         );
-        Ok(faces)
+        Ok(())
     }
 
     /// Largest distance, in millimetres and with [`RESIDUAL_MARGIN`], from
@@ -1017,47 +996,29 @@ impl Writer<'_, '_, '_, '_> {
         })
     }
 
-    /// Groups neutral faces into shells by shared edges and writes shells,
-    /// regions, and the body.
-    fn write_shells(
-        &mut self,
-        faces: &[Vec<FaceId>],
-        first: Arenas,
-    ) -> Result<Vec<BodyId>, CodecError> {
-        let flat: Vec<FaceId> = faces.iter().flatten().cloned().collect();
-        let position: BTreeMap<&FaceId, usize> = flat
+    /// Groups the neutral faces into shells by shared edges and writes shells,
+    /// regions, and the body. A shell is closed where it uses an edge and each
+    /// edge it uses, other than a singular one, has two uses.
+    fn write_shells(&mut self, first: Arenas) -> Result<Vec<BodyId>, CodecError> {
+        let geometry = &self.sink.geometry;
+        let faces = &geometry.faces[first.faces..];
+        let loops = &geometry.loops[first.loops..];
+        let coedges = &geometry.coedges[first.coedges..];
+        let shell_of_face = connected_faces(faces, loops, coedges, &[], Join::Edge);
+        let face_shells: BTreeMap<&FaceId, usize> = faces
             .iter()
-            .enumerate()
-            .map(|(index, id)| (id, index))
+            .map(|face| &face.id)
+            .zip(shell_of_face.iter().copied())
             .collect();
-        let mut parent: Vec<usize> = (0..flat.len()).collect();
-        let loop_face: BTreeMap<LoopId, usize> = self.sink.geometry.loops[first.loops..]
+        let loop_shells: BTreeMap<&LoopId, usize> = loops
             .iter()
-            .filter_map(|loop_| Some((loop_.id.clone(), *position.get(&loop_.face)?)))
+            .filter_map(|loop_| Some((&loop_.id, *face_shells.get(&loop_.face)?)))
             .collect();
-        let mut edge_faces: BTreeMap<EdgeId, Vec<usize>> = BTreeMap::new();
-        for coedge in &self.sink.geometry.coedges[first.coedges..] {
-            if let Some(face) = loop_face.get(&coedge.owner_loop) {
-                edge_faces
-                    .entry(coedge.edge.clone())
-                    .or_default()
-                    .push(*face);
+        let mut uses: BTreeMap<&EdgeId, (usize, usize)> = BTreeMap::new();
+        for coedge in coedges {
+            if let Some(&shell) = loop_shells.get(&coedge.owner_loop) {
+                uses.entry(&coedge.edge).or_insert((shell, 0)).1 += 1;
             }
-        }
-        for list in edge_faces.values() {
-            for pair in list.windows(2) {
-                disjoint_set::union_to_least(&mut parent, pair[0], pair[1]);
-            }
-        }
-        let mut shell_of_root: BTreeMap<usize, usize> = BTreeMap::new();
-        let mut members: Vec<Vec<usize>> = Vec::new();
-        for face in 0..flat.len() {
-            let root = disjoint_set::root(&mut parent, face);
-            let shell = *shell_of_root.entry(root).or_insert_with(|| {
-                members.push(Vec::new());
-                members.len() - 1
-            });
-            members[shell].push(face);
         }
         let singular: BTreeSet<EdgeId> = self
             .topology
@@ -1065,35 +1026,22 @@ impl Writer<'_, '_, '_, '_> {
             .iter()
             .map(|edge| self.ids.edge(*edge))
             .collect();
-        let mut shell_of_face: Vec<usize> = flat.iter().map(|_| 0).collect();
-        for (shell, list) in members.iter().enumerate() {
-            for face in list {
-                shell_of_face[*face] = shell;
-            }
+        let mut closed = vec![None; faces.len()];
+        closed.truncate(shell_of_face.iter().max().map_or(0, |last| last + 1));
+        for (edge, (shell, uses)) in uses {
+            let closed = closed[shell].get_or_insert(true);
+            *closed &= uses == 2 || singular.contains(edge);
         }
-        let mut edge_count: Vec<usize> = members.iter().map(|_| 0).collect();
-        let mut open: Vec<bool> = members.iter().map(|_| false).collect();
-        for (edge, uses) in &edge_faces {
-            let shells: BTreeSet<usize> = uses.iter().map(|face| shell_of_face[*face]).collect();
-            for shell in &shells {
-                edge_count[*shell] += 1;
-                if !singular.contains(edge) && (uses.len() != 2 || shells.len() != 1) {
-                    open[*shell] = true;
-                }
-            }
-        }
-        let closed: Vec<bool> = (0..members.len())
-            .map(|shell| edge_count[shell] > 0 && !open[shell])
-            .collect();
         let solid = self.ids.body();
-        let sheet = if closed.contains(&true) {
+        let sheet = if closed.contains(&Some(true)) {
             self.ids.sheet_body()
         } else {
             self.ids.body()
         };
         let mut regions: [Vec<RegionId>; 2] = [Vec::new(), Vec::new()];
-        for (shell, _) in members.iter().enumerate() {
-            let body = if closed[shell] { &solid } else { &sheet };
+        for (shell, closed) in closed.into_iter().enumerate() {
+            let closed = closed == Some(true);
+            let body = if closed { &solid } else { &sheet };
             let shell_id = self.ids.shell(shell);
             let region_id = self.ids.region(shell);
             self.ctx.charge_entities(2, "pvz exact shell")?;
@@ -1108,17 +1056,13 @@ impl Writer<'_, '_, '_, '_> {
                 vec![shell_id],
             ));
             self.derived(&region_id);
-            regions[usize::from(!closed[shell])].push(region_id);
+            regions[usize::from(!closed)].push(region_id);
         }
-        let face_shell: BTreeMap<FaceId, ShellId> = flat
-            .iter()
-            .zip(&shell_of_face)
-            .map(|(face, shell)| (face.clone(), self.ids.shell(*shell)))
-            .collect();
-        for face in &mut self.sink.geometry.faces[first.faces..] {
-            if let Some(shell) = face_shell.get(&face.id) {
-                face.shell = shell.clone();
-            }
+        for (face, shell) in self.sink.geometry.faces[first.faces..]
+            .iter_mut()
+            .zip(shell_of_face)
+        {
+            face.shell = self.ids.shell(shell);
         }
         let [solid_regions, sheet_regions] = regions;
         let mut bodies = Vec::new();
