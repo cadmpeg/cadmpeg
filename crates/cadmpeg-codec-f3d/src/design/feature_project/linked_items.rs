@@ -10,8 +10,10 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 /// The records of the scopes that the document links to `item` and that are
 /// features of their own, in stored order: each scope of the kind of the item
-/// that changes a history state, and where the item stores no history state,
-/// each scope of the kind of the item that stores none either.
+/// that changes a history state, and where neither the item nor a scope that it
+/// links stores a history state, each scope of the kind of the item. The state
+/// of a linked scope is that of an item without one, and the other linked
+/// scopes are parts of the item then.
 pub(super) fn followers(
     item: &DesignParameterScope,
     scopes_by_record: &HashMap<u32, &DesignParameterScope>,
@@ -19,16 +21,23 @@ pub(super) fn followers(
     if places_linked_scopes_itself(&item.kind()) {
         return Vec::new();
     }
+    let linked = item
+        .linked_scopes
+        .iter()
+        .filter(|record| **record != item.record_index)
+        .filter_map(|record| scopes_by_record.get(record).copied())
+        .collect::<Vec<_>>();
+    let stateless = linked
+        .iter()
+        .all(|scope| scope.history_state_id().is_none());
     let follows = |scope: &DesignParameterScope| match item.history_state_id() {
         Some(_) => scope
             .history_state_id()
             .is_some_and(|state| scope.previous_history_state_id() != Some(state)),
-        None => scope.history_state_id().is_none() && edits_bodies(&item.kind()),
+        None => stateless && edits_bodies(&item.kind()),
     };
-    item.linked_scopes
-        .iter()
-        .filter(|record| **record != item.record_index)
-        .filter_map(|record| scopes_by_record.get(record))
+    linked
+        .into_iter()
         .filter(|scope| scope.kind() == item.kind() && follows(scope))
         .map(|scope| scope.record_index)
         .collect()

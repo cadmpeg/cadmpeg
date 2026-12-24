@@ -196,6 +196,31 @@ fn a_linked_scope_without_a_state_follows_an_item_without_one() {
 }
 
 #[test]
+fn linked_scopes_are_parts_where_one_of_them_gives_the_state_of_the_item() {
+    // The kind and the states of the linked scope 12. The item 10 and the
+    // linked scope 11 store no state.
+    for (kind, states, expected) in [
+        (DesignFeatureKind::Extrude, None, &[10, 11, 12, 20][..]),
+        (DesignFeatureKind::Extrude, Some((3, 4)), &[10, 20]),
+        (DesignFeatureKind::RemoveBody, Some((3, 4)), &[10, 20]),
+        (DesignFeatureKind::RemoveBody, None, &[10, 11, 20]),
+    ] {
+        let scopes = [
+            item(None, &[11, 12]),
+            stated(DesignFeatureKind::Extrude, 11, None),
+            stated(kind.clone(), 12, states),
+            stated(DesignFeatureKind::Extrude, 20, Some((4, 5))),
+        ];
+        let (documents, _) = documents(&scopes, &[timeline(STREAM, 0, &[10, 20])], &[]);
+        assert_eq!(
+            records(&documents[""].features, &scopes),
+            expected,
+            "{kind} {states:?}"
+        );
+    }
+}
+
+#[test]
 fn scopes_of_an_item_that_change_one_history_out_of_order_are_parts_of_it() {
     // The states of the item 10 and of the linked scopes 11 and 12, the
     // history that each changes, and the scopes that stay features.
