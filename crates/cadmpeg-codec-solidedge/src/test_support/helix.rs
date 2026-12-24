@@ -86,6 +86,9 @@ pub(crate) fn helix_document(
     }
     if let Some(values) = spec.thin_wall_options {
         body.resize(end + 720, 0);
+        for (at, word) in [(624, 0x8000_0010_u32), (628, 5_u32), (632, 0x8000_0000_u32)] {
+            body[end + at..end + at + 4].copy_from_slice(&word.to_le_bytes());
+        }
         for (index, (after, value)) in [636, 656, 676, 696, 716]
             .into_iter()
             .zip(values)
@@ -138,6 +141,11 @@ pub(crate) fn helix_document(
     }
     if let Some(after) = spec.unread_slot {
         body.resize(body.len().max(end + after + 4), 0);
+        if (636..=716).contains(&after) {
+            for (at, word) in [(624, 0x8000_0010_u32), (628, 5_u32), (632, 0x8000_0000_u32)] {
+                body[end + at..end + at + 4].copy_from_slice(&word.to_le_bytes());
+            }
+        }
         body[end + after..end + after + 4].copy_from_slice(&u32::MAX.to_le_bytes());
     }
     feature_with_groups(body, extra, &EXTENT_CLASSES)

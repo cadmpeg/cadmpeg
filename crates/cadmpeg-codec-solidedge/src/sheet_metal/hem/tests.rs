@@ -301,9 +301,28 @@ fn a_missing_side_marks_the_hem_incomplete_and_reports_the_slot() {
         .report()
         .losses
         .iter()
-        .any(|loss| loss.message.contains("side code does not read")));
+        .any(|loss| loss.message.contains("side slot names no object")));
     assert_eq!(
         result.ir().design.features[0].unstated,
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
+}
+
+#[test]
+fn unreadable_loop_sweep_reports_the_underlying_slot_error() {
+    let result = decode(
+        &Operand::Edge(EdgeSpec::default()),
+        &[
+            (96, Slot::Double(211.0)),
+            (208, Slot::Double(0.006)),
+            (236, Slot::Double(0.017)),
+            (264, Slot::Double(0.0025)),
+            (292, Slot::Double(0.019)),
+        ],
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("sweep slot names no object")));
 }
