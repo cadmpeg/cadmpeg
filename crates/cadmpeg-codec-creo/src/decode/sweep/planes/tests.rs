@@ -429,7 +429,7 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
 }
 
 #[test]
-fn trimmed_perpendicular_sides_prove_only_travel_direction() {
+fn perpendicular_sides_prove_a_length_only_when_they_join_the_caps() {
     use crate::surface::{PlaneEnvelope, PlaneEnvelopeRecord, SurfaceKind};
     let row = |id| surface_row(id, SurfaceKind::Plane, 7, 0);
     let envelope = |id, corners, equal| PlaneEnvelopeRecord {
@@ -559,6 +559,7 @@ fn trimmed_perpendicular_sides_prove_only_travel_direction() {
     assert!(generated_cap_plane_extent(&scan, &ir, &sources, 7)
         .expect("admitted")
         .is_none());
+    // Nonvisible sides that reach both cap stations prove the length too.
     for mut side in std::mem::take(&mut scan.planes.envelopes) {
         if let PlaneEnvelope::Standard { corners_3d, .. } = &mut side.envelope {
             corners_3d[0][2] = Some(-6.0);
@@ -571,6 +572,9 @@ fn trimmed_perpendicular_sides_prove_only_travel_direction() {
         .extend(std::mem::take(&mut scan.surfaces.rows));
     assert_eq!(
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
-        Some((None, [0.0, 0.0, 1.0]))
+        Some((
+            Some(ExtrudeExtent::OneSided(NonZeroLength::new(13.0).unwrap())),
+            [0.0, 0.0, 1.0]
+        ))
     );
 }

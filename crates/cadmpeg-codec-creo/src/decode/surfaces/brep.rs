@@ -56,6 +56,7 @@ use super::{fc05_cap_pair_model_frame, fc05_model_frame, NativeSurfaceNamespaces
 mod cone_generator;
 mod cylinder_intersection;
 mod fillet_intersection;
+mod fitted_curve;
 mod regions;
 mod sampled_curve;
 
