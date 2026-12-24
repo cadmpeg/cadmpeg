@@ -32,6 +32,7 @@ mod loss;
 mod merge;
 mod parameter_stream;
 mod part21;
+mod radius_law;
 mod selections;
 
 use cadmpeg_container::compound::CompoundPrefixProbe;
