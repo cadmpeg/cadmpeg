@@ -17,41 +17,23 @@ use super::super::rolling_ball_patch::fit_bezier_lanes;
 const RULED_FIT_ERROR_MM: f64 = 0.0005;
 const DEGREE: u32 = 5;
 
-pub(super) struct Ruled {
+pub(in crate::families::freeform) struct Ruled {
     guides: [SolvedCurveGeometry; 2],
     pub(super) bounds: [[f64; 2]; 2],
-    origin_at_first: bool,
+    guide_v: [f64; 2],
     offset: f64,
 }
 
 impl Ruled {
-    pub(super) fn new(guide: &A5GuideCurve, v_limits: [f64; 2]) -> Option<Self> {
+    /// The surface through both guides, linear in V, with the first guide at
+    /// `guide_v[0]` and the second at `guide_v[1]`.
+    pub(super) fn new(guide: &A5GuideCurve, guide_v: [f64; 2]) -> Option<Self> {
         let knots = guide.knots();
         let bounds = [
             [*knots.first()?, *knots.last()?],
             [f64::NEG_INFINITY, f64::INFINITY],
         ];
-        let points = guide
-            .sites
-            .iter()
-            .map(|s| {
-                let [x, y, z] = s.point.get();
-                let [ref_x, ref_y, ref_z] = s.reference_point.get();
-                [x, y, z, ref_x, ref_y, ref_z]
-            })
-            .collect::<Vec<_>>();
-        let first = guide
-            .sites
-            .iter()
-            .map(|s| s.first_derivative.get())
-            .collect::<Vec<_>>();
-        let second = guide
-            .sites
-            .iter()
-            .map(|s| s.second_derivative.get())
-            .collect::<Vec<_>>();
-        let (knots, poles) =
-            crate::nurbs::quintic_jet_bspline(guide.degree, &knots, &points, &first, &second)?;
+        let (knots, poles) = guide.bspline()?;
         let build = |i| {
             NurbsCurve::from_lanes(
                 DEGREE,
@@ -71,18 +53,18 @@ impl Ruled {
         Some(Self {
             guides: [build(0)?, build(3)?].map(SolvedCurveGeometry::Nurbs),
             bounds,
-            origin_at_first: super::near(v_limits[0], 0.0) && v_limits[1] > 0.0,
+            guide_v,
             offset: 0.0,
         })
     }
 
     pub(super) fn offset(
         guide: &A5GuideCurve,
-        support_v_limits: [f64; 2],
+        guide_v: [f64; 2],
         bounds: [[f64; 2]; 2],
         distance: f64,
     ) -> Option<Self> {
-        let mut chart = Self::new(guide, support_v_limits)?;
+        let mut chart = Self::new(guide, guide_v)?;
         chart.bounds[1] = bounds[1];
         chart.offset = distance;
         (chart.bounds[0][0] < chart.bounds[0][1]).then_some(chart)
@@ -97,9 +79,9 @@ impl Ruled {
         let p = evaluate(&self.guides[0])?;
         let q = evaluate(&self.guides[1])?;
         let rail = q.vector_from(p);
-        let direction = UnitVector3::normalized_by_largest_component(rail)?;
-        let origin = if self.origin_at_first { p } else { q };
-        let point = origin.translated(*direction.as_raw(), v);
+        let [from, to] = self.guide_v;
+        let weight = (v - from) / (to - from);
+        let point = p.translated(rail, weight);
         if self.offset == 0.0 {
             return Some(point);
         }
@@ -110,19 +92,12 @@ impl Ruled {
         };
         let p_tangent = tangent(&self.guides[0])?;
         let q_tangent = tangent(&self.guides[1])?;
-        let along = *direction.as_raw();
-        // The discarded derivative of the normalization is parallel to the ruling.
-        let origin_tangent = if self.origin_at_first {
-            p_tangent
-        } else {
-            q_tangent
-        };
-        let du = origin_tangent + (q_tangent - p_tangent).scale(v / rail.dot(along));
-        let normal = UnitVector3::normalized_by_largest_component(du.cross(along))?;
+        let du = p_tangent + (q_tangent - p_tangent).scale(weight);
+        let normal = UnitVector3::normalized_by_largest_component(du.cross(rail))?;
         Some(point.translated(*normal.as_raw(), self.offset))
     }
 
-    pub(super) fn fit(&self, [u, v]: [[f64; 2]; 2]) -> Option<NurbsSurface> {
+    pub(in crate::families::freeform) fn fit(&self, [u, v]: [[f64; 2]; 2]) -> Option<NurbsSurface> {
         if self.offset != 0.0 {
             let SolvedCurveGeometry::Nurbs(guide) = &self.guides[0] else {
                 return None;
@@ -155,7 +130,7 @@ impl Ruled {
     }
 }
 
-pub(super) fn bridge(bytes: &[u8]) -> Option<([AllocationReference; 2], [[f64; 2]; 2])> {
+pub(super) fn bridge(bytes: &[u8]) -> Option<[AllocationReference; 2]> {
     if bytes.first() != Some(&0x82) {
         return None;
     }
@@ -168,8 +143,9 @@ pub(super) fn bridge(bytes: &[u8]) -> Option<([AllocationReference; 2], [[f64; 2
     }
     UnitVector3::new(Vector3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?))?;
     let mut range = || IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?]);
-    let bounds = [range()?.endpoints(), range()?.endpoints()];
-    (view.remaining() == 0).then_some(([guide, profile], bounds))
+    range()?;
+    range()?;
+    (view.remaining() == 0).then_some([guide, profile])
 }
 
 #[cfg(test)]
@@ -180,10 +156,27 @@ mod tests {
     use crate::wire::records::consolidated_records;
 
     #[test]
+    fn a_ruled_chart_passes_through_its_guides_at_their_v_values() {
+        let bytes = a5_guide_curve_stream();
+        let records = consolidated_records(&bytes);
+        let guide = a5_guide_curves_from_records(&bytes, &[], &records)
+            .pop()
+            .expect("synthetic guide");
+        let chart = Ruled::new(&guide, [-3.0, -1.0]).expect("ruled chart");
+        for (v, expected) in [
+            (-3.0, Point3::new(0.0, 0.0, 0.0)),
+            (-1.0, Point3::new(1.0, 0.0, 0.0)),
+            (1.0, Point3::new(2.0, 0.0, 0.0)),
+        ] {
+            assert!(chart.point(0.0, v).expect("ruled point").distance(expected) <= 1e-12);
+        }
+    }
+
+    #[test]
     fn offset_ruled_chart_retains_guide_knots_beyond_result_range() {
         let bytes = a5_guide_curve_stream();
         let records = consolidated_records(&bytes);
-        let guide = a5_guide_curves_from_records(&bytes, &records)
+        let guide = a5_guide_curves_from_records(&bytes, &[], &records)
             .pop()
             .expect("synthetic guide");
         let result_bounds = [[0.25, 0.75], [0.0, 1.0]];

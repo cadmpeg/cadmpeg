@@ -1,57 +1,72 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Native-namespace tests over synthetic CATPart streams.
+//! Relation expressions of `Formula` entities.
 
 #![allow(clippy::doc_markdown)]
 
+use cadmpeg_test_support::wire;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::test_formula::{
-    standard_catpart_with_opened_parser_version_relation_expression,
-    standard_catpart_with_parser_version_relation_expression,
-    standard_catpart_with_relation_expression, standard_catpart_with_relation_expression_signature,
-    standard_catpart_with_unprefixed_parser_version_relation_expression,
-};
+use crate::native::{CatiaNative, CatiaRelationTypeInput, CatiaRelationTypeSignature};
+use crate::test_support::test_formula::standard_catpart_with_relation_expression;
 use crate::CatiaCodec;
 
+const TYPED: &str = "(#1_ : #In LENGTH) : LENGTH";
+
+fn signature(source: &str) -> Option<CatiaRelationTypeSignature> {
+    let native = CatiaNative::decode(&standard_catpart_with_relation_expression("#1_ ", source));
+    native.entity_records[0]
+        .relation_expression
+        .as_ref()
+        .expect("the text properties")
+        .signature()
+}
+
+fn input(parameter: &str, input_type: &str) -> CatiaRelationTypeInput {
+    CatiaRelationTypeInput {
+        parameter: parameter.to_string(),
+        input_type: input_type.to_string(),
+    }
+}
+
 #[test]
-fn native_namespace_types_and_validates_complete_relation_expressions() {
-    let native =
-        crate::native::CatiaNative::decode(&standard_catpart_with_relation_expression("param"));
+fn a_formula_entity_holds_its_source_text_and_its_type_signature() {
+    let native = CatiaNative::decode(&standard_catpart_with_relation_expression(
+        "#1_ -2mm", TYPED,
+    ));
     let expression = native.entity_records[0]
-        .relation_expression()
-        .expect("complete relation expression");
-    let crate::native::CatiaRelationExpressionFraming::PlaceholderState {
-        placeholder,
-        state_role,
-    } = &expression.framing
-    else {
-        panic!("placeholder-state framing")
-    };
-    assert_eq!(placeholder.value, "#1_ ");
-    assert_eq!(state_role.value, "opened");
-    assert_eq!(expression.expression.value, "#1_ /2-2mm");
-    assert_eq!(expression.parameter_role.value, "param");
+        .relation_expression
+        .as_ref()
+        .expect("the text properties");
+    assert_eq!(expression.expression.value, "#1_ -2mm");
+    assert_eq!(expression.type_signature.value, TYPED);
     assert_eq!(
-        expression.type_signature.value,
-        "(#1_ : #In LENGTH) : LENGTH"
+        expression.signature(),
+        Some(CatiaRelationTypeSignature {
+            inputs: vec![input("#1_", "LENGTH")],
+            outputs: Vec::new(),
+            result_type: "LENGTH".to_string(),
+        })
     );
-    let signature = expression.signature().expect("typed signature");
-    assert_eq!(
-        signature.inputs,
-        [crate::native::CatiaRelationTypeInput {
-            parameter: "#1_".to_string(),
-            input_type: "LENGTH".to_string(),
-        }]
-    );
-    assert_eq!(signature.result_type, "LENGTH");
-    assert_eq!(expression.function_role.value, "RelationExpFct");
+    let entries = &native.catalogs[0].entries;
+    for text in [&expression.expression, &expression.type_signature] {
+        let entry = entries
+            .iter()
+            .find(|entry| entry.id == text.entry)
+            .expect("the selected entry");
+        assert_eq!(entry.value, text.value);
+    }
+
+    let mut namespace = cadmpeg_ir::NativeNamespace::default();
+    native.store(&mut namespace).expect("store the expression");
+    assert_eq!(CatiaNative::load(&namespace).expect("load it"), native);
 
     let mut malformed = native;
     malformed.entity_records[0]
-        .relation_expression_mut()
-        .expect("complete relation expression")
+        .relation_expression
+        .as_mut()
+        .expect("the text properties")
         .expression
         .value = "changed".to_string();
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
@@ -59,427 +74,124 @@ fn native_namespace_types_and_validates_complete_relation_expressions() {
         .store(&mut namespace)
         .expect("store malformed relation expression");
     assert!(matches!(
-        crate::native::CatiaNative::load(&namespace),
+        CatiaNative::load(&namespace),
         Err(cadmpeg_ir::NativeConvertError::InvalidOwner(_))
     ));
 }
 
 #[test]
-fn parser_version_relation_expression_retains_its_distinct_framing() {
-    let native = crate::native::CatiaNative::decode(
-        &standard_catpart_with_parser_version_relation_expression("Boolean", "ParserVersion"),
-    );
-    let expression = native.entity_records[0]
-        .relation_expression()
-        .expect("parser-version relation expression");
-
-    let crate::native::CatiaRelationExpressionFraming::BooleanParserVersion {
-        prefix_role,
-        parser_version_role,
-    } = &expression.framing
-    else {
-        panic!("parser-version framing")
-    };
-    assert_eq!(prefix_role.value, "Boolean");
-    assert_eq!(
-        expression.expression.value,
-        "log(min(100,max(20*#1_,#2_)/#2_))/log(100)/2"
-    );
-    assert_eq!(parser_version_role.value, "ParserVersion");
-    assert_eq!(expression.parameter_role.value, "param");
-    let signature = expression.signature().expect("typed signature");
-    assert_eq!(
-        signature
-            .inputs
-            .iter()
-            .map(|input| (input.parameter.as_str(), input.input_type.as_str()))
-            .collect::<Vec<_>>(),
-        [("#1_", "LENGTH"), ("#2_", "LENGTH")]
-    );
-    assert_eq!(signature.result_type, "Real");
+fn a_relation_expression_needs_its_class_and_both_properties() {
+    for name in ["Formula", "body", "param"] {
+        let mut file = standard_catpart_with_relation_expression("#1_ ", TYPED);
+        let at = file
+            .windows(name.len())
+            .position(|bytes| bytes == name.as_bytes())
+            .expect("catalog name");
+        file[at] = b'x';
+        let native = CatiaNative::decode(&file);
+        assert!(
+            native.entity_records[0].relation_expression.is_none(),
+            "{name}"
+        );
+    }
 }
 
 #[test]
-fn opened_parser_version_relation_expression_retains_its_distinct_framing() {
-    let native = crate::native::CatiaNative::decode(
-        &standard_catpart_with_opened_parser_version_relation_expression(
-            "Boolean",
-            "ParserVersion",
-            "opened",
+fn an_expression_that_no_relation_applies_names_no_parameter() {
+    let decoded = CatiaCodec
+        .decode(
+            &mut Cursor::new(standard_catpart_with_relation_expression("#1_ ", TYPED)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode one relation expression");
+
+    assert!(decoded.ir().design.parameters.is_empty());
+    for (key, count) in [
+        (crate::coverage::DECODED_RELATION_EXPRESSION_COUNT, 1),
+        (crate::coverage::DECODED_TYPED_RELATION_EXPRESSION_COUNT, 1),
+        (
+            crate::coverage::DECODED_REFERENCED_RELATION_EXPRESSION_COUNT,
+            0,
         ),
-    );
-    let expression = native.entity_records[0]
-        .relation_expression()
-        .expect("opened parser-version relation expression");
-
-    let crate::native::CatiaRelationExpressionFraming::OpenedBooleanParserVersion {
-        prefix_role,
-        parser_version_role,
-        state_role,
-    } = &expression.framing
-    else {
-        panic!("opened parser-version framing")
-    };
-    assert_eq!(prefix_role.value, "Boolean");
-    assert_eq!(parser_version_role.value, "ParserVersion");
-    assert_eq!(state_role.value, "opened");
-    assert_eq!(
-        expression.expression.value,
-        "log(min(100,max(20*#1_,#2_)/#2_))/log(100)/2"
-    );
-    assert_eq!(expression.parameter_role.value, "param");
-    assert!(expression.signature().is_some());
-}
-
-#[test]
-fn opened_parser_version_relation_expression_requires_every_exact_role() {
-    for (prefix_role, parser_version_role, state_role) in [
-        ("Real", "ParserVersion", "opened"),
-        ("Boolean", "ParserRevision", "opened"),
-        ("Boolean", "ParserVersion", "closed"),
+        (
+            crate::coverage::UNRESOLVED_UNREFERENCED_RELATION_EXPRESSION_COUNT,
+            1,
+        ),
+        (crate::coverage::DECODED_FORMULA_RELATION_COUNT, 0),
+        (crate::coverage::TRANSFERRED_PARAMETER_COUNT, 0),
     ] {
-        let native = crate::native::CatiaNative::decode(
-            &standard_catpart_with_opened_parser_version_relation_expression(
-                prefix_role,
-                parser_version_role,
-                state_role,
-            ),
+        assert_eq!(
+            wire::coverage_count(decoded.report(), key.as_str()),
+            count,
+            "{}",
+            key.as_str()
         );
-
-        assert!(native.entity_records[0].relation_expression().is_none());
     }
 }
 
 #[test]
-fn decode_retains_an_opened_parser_version_expression_without_formula_incidence() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(
-                standard_catpart_with_opened_parser_version_relation_expression(
-                    "Boolean",
-                    "ParserVersion",
-                    "opened",
-                ),
-            ),
-            &DecodeOptions::default(),
-        )
-        .expect("decode opened parser-version expression");
-
-    assert!(decoded.ir().design.parameters.is_empty());
-    crate::test_support::assert_coverage_counts(
-        decoded.report(),
-        &[
-            (
-                crate::coverage::DECODED_RELATION_EXPRESSION_COUNT.as_str(),
-                1,
-            ),
-            (
-                crate::coverage::DECODED_OPENED_BOOLEAN_PARSER_VERSION_RELATION_EXPRESSION_COUNT
-                    .as_str(),
-                1,
-            ),
-            (
-                crate::coverage::DECODED_TYPED_RELATION_EXPRESSION_COUNT.as_str(),
-                1,
-            ),
-            (
-                crate::coverage::DECODED_REFERENCED_RELATION_EXPRESSION_COUNT.as_str(),
-                0,
-            ),
-            (
-                crate::coverage::UNRESOLVED_UNREFERENCED_RELATION_EXPRESSION_COUNT.as_str(),
-                1,
-            ),
-            (crate::coverage::DECODED_FORMULA_RELATION_COUNT.as_str(), 0),
-            (crate::coverage::TRANSFERRED_PARAMETER_COUNT.as_str(), 0),
-        ],
-    );
-}
-
-#[test]
-fn unprefixed_parser_version_relation_expression_retains_its_distinct_framing() {
-    let native = crate::native::CatiaNative::decode(
-        &standard_catpart_with_unprefixed_parser_version_relation_expression("ParserVersion"),
-    );
-    let expression = native.entity_records[0]
-        .relation_expression()
-        .expect("unprefixed parser-version relation expression");
-
-    let crate::native::CatiaRelationExpressionFraming::ParserVersion {
-        parser_version_role,
-    } = &expression.framing
-    else {
-        panic!("unprefixed parser-version framing")
-    };
-    assert_eq!(expression.expression.value, "360.0*1 deg/#1_");
-    assert_eq!(parser_version_role.value, "ParserVersion");
-    assert_eq!(expression.parameter_role.value, "param");
-    let signature = expression.signature().expect("typed signature");
+fn a_signature_keeps_its_typed_inputs_in_order() {
+    let typed = signature("(#1_ :  #In LENGTH,#2_ :  #In ANGLE) : Real\n").expect("two inputs");
     assert_eq!(
-        signature.inputs,
-        [crate::native::CatiaRelationTypeInput {
-            parameter: "#1_".to_string(),
-            input_type: "Integer".to_string(),
-        }]
+        typed.inputs,
+        [input("#1_", "LENGTH"), input("#2_", "ANGLE")]
     );
-    assert_eq!(signature.result_type, "ANGLE");
+    assert_eq!(typed.result_type, "Real");
+
+    let constant = signature("() : LENGTH").expect("no inputs");
+    assert!(constant.inputs.is_empty());
+    assert_eq!(constant.result_type, "LENGTH");
 }
 
 #[test]
-fn unprefixed_parser_version_relation_expression_requires_the_exact_version_role() {
-    let native = crate::native::CatiaNative::decode(
-        &standard_catpart_with_unprefixed_parser_version_relation_expression("ParserRevision"),
-    );
-
-    assert!(native.entity_records[0].relation_expression().is_none());
-}
-
-#[test]
-fn decode_retains_an_unprefixed_parser_version_expression_without_formula_incidence() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(
-                standard_catpart_with_unprefixed_parser_version_relation_expression(
-                    "ParserVersion",
-                ),
-            ),
-            &DecodeOptions::default(),
-        )
-        .expect("decode unprefixed parser-version expression");
-
-    assert!(decoded.ir().design.parameters.is_empty());
-    crate::test_support::assert_coverage_counts(
-        decoded.report(),
-        &[
-            (
-                crate::coverage::DECODED_RELATION_EXPRESSION_COUNT.as_str(),
-                1,
-            ),
-            (
-                crate::coverage::DECODED_PARSER_VERSION_RELATION_EXPRESSION_COUNT.as_str(),
-                1,
-            ),
-            (
-                crate::coverage::DECODED_TYPED_RELATION_EXPRESSION_COUNT.as_str(),
-                1,
-            ),
-            (
-                crate::coverage::DECODED_REFERENCED_RELATION_EXPRESSION_COUNT.as_str(),
-                0,
-            ),
-            (
-                crate::coverage::UNRESOLVED_UNREFERENCED_RELATION_EXPRESSION_COUNT.as_str(),
-                1,
-            ),
-            (crate::coverage::DECODED_FORMULA_RELATION_COUNT.as_str(), 0),
-            (crate::coverage::TRANSFERRED_PARAMETER_COUNT.as_str(), 0),
-        ],
-    );
-}
-
-#[test]
-fn parser_version_relation_expression_requires_both_exact_framing_roles() {
-    for (prefix_role, parser_version_role) in
-        [("Real", "ParserVersion"), ("Boolean", "ParserRevision")]
-    {
-        let native = crate::native::CatiaNative::decode(
-            &standard_catpart_with_parser_version_relation_expression(
-                prefix_role,
-                parser_version_role,
-            ),
-        );
-
-        assert!(native.entity_records[0].relation_expression().is_none());
-    }
-}
-
-#[test]
-fn decode_retains_a_parser_version_expression_without_fabricating_formula_incidence() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_parser_version_relation_expression(
-                "Boolean",
-                "ParserVersion",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode parser-version expression");
-
-    assert!(decoded.ir().design.parameters.is_empty());
-    crate::test_support::assert_coverage_counts(
-        decoded.report(),
-        &[
-            (
-                crate::coverage::DECODED_RELATION_EXPRESSION_COUNT.as_str(),
-                1,
-            ),
-            (crate::coverage::DECODED_FORMULA_RELATION_COUNT.as_str(), 0),
-            (crate::coverage::TRANSFERRED_PARAMETER_COUNT.as_str(), 0),
-        ],
-    );
-}
-
-#[test]
-fn relation_expression_signature_preserves_ordered_typed_inputs() {
-    let native =
-        crate::native::CatiaNative::decode(&standard_catpart_with_relation_expression_signature(
-            "param",
-            "#1_ ",
-            "(#1_ :  #In LENGTH,#2_ :  #In ANGLE) : Real",
-        ));
-    let signature = native.entity_records[0]
-        .relation_expression()
-        .and_then(super::super::CatiaRelationExpression::signature)
-        .expect("multi-input signature");
-
-    assert_eq!(
-        signature.inputs,
-        [
-            crate::native::CatiaRelationTypeInput {
-                parameter: "#1_".to_string(),
-                input_type: "LENGTH".to_string(),
-            },
-            crate::native::CatiaRelationTypeInput {
-                parameter: "#2_".to_string(),
-                input_type: "ANGLE".to_string(),
-            },
-        ]
-    );
-    assert_eq!(signature.result_type, "Real");
-}
-
-#[test]
-fn relation_expression_signature_accepts_an_empty_input_list_with_an_empty_placeholder() {
-    let native = crate::native::CatiaNative::decode(
-        &standard_catpart_with_relation_expression_signature("param", "", "() : LENGTH"),
-    );
-    let signature = native.entity_records[0]
-        .relation_expression()
-        .and_then(super::super::CatiaRelationExpression::signature)
-        .expect("zero-input signature");
-
-    assert!(signature.inputs.is_empty());
-    assert_eq!(signature.result_type, "LENGTH");
-
-    let nonempty_placeholder = crate::native::CatiaNative::decode(
-        &standard_catpart_with_relation_expression_signature("param", "#1_ ", "() : LENGTH"),
-    );
-    assert!(nonempty_placeholder.entity_records[0]
-        .relation_expression()
-        .expect("relation expression")
-        .signature()
-        .is_none());
-}
-
-/// Whether the relation expression with `body` and `signature` has no typed
-/// signature.
-#[track_caller]
-fn signature_is_refused(body: &str, signature: &str) -> bool {
-    let native = crate::native::CatiaNative::decode(
-        &standard_catpart_with_relation_expression_signature("param", body, signature),
-    );
-    native.entity_records[0]
-        .relation_expression()
-        .expect("relation expression")
-        .signature()
-        .is_none()
-}
-
-#[test]
-fn relation_expression_signature_requires_exact_outer_whitespace() {
-    for signature in [
+fn a_signature_has_exact_outer_whitespace() {
+    for source in [
         "( ) : LENGTH",
         "() :  LENGTH",
         "() : LENGTH ",
         "() : LENGTH\n\n",
     ] {
-        assert!(signature_is_refused("", signature), "{signature:?}");
+        assert_eq!(signature(source), None, "{source:?}");
     }
 }
 
 #[test]
-fn native_validates_relation_signature_outer_whitespace() {
-    let native = crate::native::CatiaNative::decode(
-        &standard_catpart_with_relation_expression_signature("param", "", "( ) : LENGTH"),
-    );
-    assert!(native.entity_records[0]
-        .relation_expression()
-        .expect("relation expression")
-        .signature()
-        .is_none());
-
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store whitespace signature");
-    let loaded = crate::native::CatiaNative::load(&namespace).expect("load whitespace signature");
-    assert!(loaded.entity_records[0]
-        .relation_expression()
-        .expect("relation expression")
-        .signature()
-        .is_none());
-}
-
-#[test]
-fn relation_expression_signature_rejects_duplicate_inputs() {
-    assert!(signature_is_refused(
-        "#1_ ",
-        "(#1_ : #In LENGTH,#1_ : #In ANGLE) : Real"
-    ));
-}
-
-#[test]
-fn relation_expression_signature_requires_canonical_parameter_symbols() {
-    for parameter in ["value", "#_", "#1", "#1_ /2", "#１_"] {
-        let signature = format!("({parameter} : #In LENGTH) : Real");
-        assert!(signature_is_refused(parameter, &signature), "{parameter}");
+fn a_signature_names_each_input_once_by_a_canonical_symbol() {
+    assert_eq!(signature("(#1_ : #In LENGTH,#1_ : #In ANGLE) : Real"), None);
+    for symbol in ["value", "#_", "#1", "#1_ /2", "#１_"] {
+        assert_eq!(
+            signature(&format!("({symbol} : #In LENGTH) : Real")),
+            None,
+            "{symbol}"
+        );
     }
 }
 
 #[test]
-fn native_validates_relation_signature_parameter_symbols() {
-    let native =
-        crate::native::CatiaNative::decode(&standard_catpart_with_relation_expression_signature(
-            "param",
-            "#1_ ",
-            "(#1_ : #In LENGTH) : Real",
-        ));
-    let expected = native.entity_records[0]
-        .relation_expression()
-        .cloned()
-        .expect("relation expression");
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store relation signature");
-    let loaded = crate::native::CatiaNative::load(&namespace).expect("load relation signature");
+fn a_signature_can_name_outputs_beside_its_inputs() {
     assert_eq!(
-        loaded.entity_records[0].relation_expression(),
-        Some(&expected)
+        signature("(#3_ :  #Out LENGTH,#1_ :  #In LENGTH,#2_ :  #In Real) : VoidType\n"),
+        Some(CatiaRelationTypeSignature {
+            inputs: vec![input("#1_", "LENGTH"), input("#2_", "Real")],
+            outputs: vec![input("#3_", "LENGTH")],
+            result_type: "VoidType".to_string(),
+        })
     );
+    assert_eq!(
+        signature("(#1_ : #Out LENGTH,#1_ : #In LENGTH) : VoidType"),
+        None
+    );
+    assert_eq!(signature("(#1_ : #Over LENGTH) : VoidType"), None);
 }
 
 #[test]
-fn relation_expression_requires_every_exact_role() {
-    let native =
-        crate::native::CatiaNative::decode(&standard_catpart_with_relation_expression("parameter"));
-
-    assert!(native.entity_records[0].relation_expression().is_none());
-}
-
-#[test]
-fn relation_expression_signature_requires_the_selected_placeholder() {
-    let mut file = standard_catpart_with_relation_expression("param");
-    let signature = file
-        .windows("(#1_ : #In LENGTH) : LENGTH".len())
-        .position(|bytes| bytes == b"(#1_ : #In LENGTH) : LENGTH")
-        .expect("relation type signature");
-    file[signature + 2] = b'2';
-
-    let native = crate::native::CatiaNative::decode(&file);
-    assert!(native.entity_records[0]
-        .relation_expression()
-        .expect("complete relation expression")
-        .signature()
-        .is_none());
+fn a_comment_holds_no_symbol() {
+    let symbols = |source| {
+        crate::native::relation_symbols(source)
+            .into_iter()
+            .map(|(_, symbol)| symbol)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(symbols("/* \"#1_ */ #2_ = \"/*\" + #3_"), ["#2_", "#3_"]);
+    assert_eq!(symbols("#1_ /* é #2_"), ["#1_"]);
 }
