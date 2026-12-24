@@ -3907,7 +3907,7 @@ struct FeatureStates<'s, 'a> {
     feature: &'s FeatureId,
 }
 
-impl<'p, 's> AnchoredStates<'p> for FeatureStates<'s, '_> {
+impl<'s> AnchoredStates<'_> for FeatureStates<'s, '_> {
     type Position = PosKey;
     /// An index of [`ScopeStates::configurations`].
     type Configuration = usize;
