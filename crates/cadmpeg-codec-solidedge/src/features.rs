@@ -1503,13 +1503,20 @@ pub(crate) fn charge_legacy_operands(losses: &mut Vec<LossNote>) {
 /// A document with feature objects and no navigator adds
 /// `feature.navigator-absent`; one with no feature objects, such as an
 /// assembly, adds nothing. Features state their family and no operands.
+/// Space maps opened for `PSMcluster0`: one stream when `PSMclustertable` is
+/// absent, or the table-assigned maps when it is present.
+enum ClusterMaps {
+    Single(SpaceMap),
+    Many(Vec<(u32, SpaceMap)>),
+}
+
 /// Open every space map assigned to `PSMcluster0` by `PSMclustertable`, or the
 /// single cluster-0 space map when `PSMclustertable` is absent.
 fn open_cluster_maps<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &DocStreams<'_, 'a>,
     losses: &mut Vec<LossNote>,
-) -> Result<Option<Vec<(u32, SpaceMap)>>, CodecError> {
+) -> Result<Option<ClusterMaps>, CodecError> {
     let Some(table) = snapshot.stream(CLUSTER_TABLE_STREAM) else {
         let Some(entry) = snapshot.stream(SPACE_MAP_STREAM) else {
             losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
@@ -1535,7 +1542,7 @@ fn open_cluster_maps<'a>(
             ));
             return Ok(None);
         };
-        return Ok(Some(vec![(0, map)]));
+        return Ok(Some(ClusterMaps::Single(map)));
     };
     let table = match snapshot.open(ctx, table) {
         Ok(table) => table,
@@ -1589,7 +1596,7 @@ fn open_cluster_maps<'a>(
         };
         maps.push((id, map));
     }
-    Ok(Some(maps))
+    Ok(Some(ClusterMaps::Many(maps)))
 }
 
 pub(crate) fn project<'a>(
@@ -1634,7 +1641,11 @@ pub(crate) fn project<'a>(
             types.finite_relations()
         )));
     }
-    let Some(cluster) = Cluster::parse_many(cluster.window(), &maps) else {
+    let cluster = match &maps {
+        ClusterMaps::Single(map) => Cluster::parse(cluster.window(), map),
+        ClusterMaps::Many(maps) => Cluster::parse_many(cluster.window(), maps),
+    };
+    let Some(cluster) = cluster else {
         losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
             "the PSM cluster does not match its space map; the feature order is not transferred",
         ));
