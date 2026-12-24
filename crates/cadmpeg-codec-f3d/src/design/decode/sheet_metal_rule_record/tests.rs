@@ -12,7 +12,8 @@ fn values(rule: Rule, allowance_version: u32) -> Option<RuleValues> {
     let records = IndexedRecordOffsets::build(&bytes);
     let frame = |index: u32| {
         let start = *records.offsets(index).first()?;
-        View::over_retained(&bytes).child(start, bytes.len())
+        let end = records.next_offset(start + 1).unwrap_or(bytes.len());
+        View::over_retained(&bytes).child(start, end)
     };
     let types = HashMap::from([(61, (ALLOWANCE_GUID, allowance_version))]);
     read(frame(60).unwrap(), rule.version, &types, frame)
@@ -27,6 +28,20 @@ fn a_rule_states_its_second_entry_as_radius_and_its_k_factor() {
         assert_eq!(values.k_factor.unwrap().value.get(), 0.3);
         assert_eq!(values.assumed, version == 0);
     }
+}
+
+#[test]
+fn a_rule_that_closes_states_its_name() {
+    for version in [0, 1] {
+        let named = Rule {
+            name: Some("Steel (Convert)"),
+            ..Rule::new(version)
+        };
+        let values = values(named, 0).unwrap();
+        assert_eq!(values.name.as_deref(), Some("Steel (Convert)"));
+        assert_eq!(values.k_factor.unwrap().value.get(), 0.3);
+    }
+    assert!(values(Rule::new(1), 0).unwrap().name.is_none());
 }
 
 #[test]
@@ -190,13 +205,14 @@ fn inline_tail_body() -> Vec<u8> {
 }
 
 #[test]
-fn a_version_one_rule_with_an_inline_tail_states_its_radius() {
+fn a_version_one_rule_with_an_inline_tail_states_its_radius_and_name() {
     let bytes = inline_tail_body();
     let types = HashMap::from([(30, (SETTINGS_GUID, 3)), (31, (SETTINGS_GUID, 3))]);
     let values = read(View::over_retained(&bytes), 1, &types, |_| None).unwrap();
     assert_eq!(values.bend_radius.unwrap().value.get(), 0.5);
     assert_eq!(values.thickness.unwrap().value.get(), 0.125);
     assert!(values.k_factor.is_none());
+    assert_eq!(values.name.as_deref(), Some("Alloy (mm)"));
     assert!(!values.assumed);
 }
 
