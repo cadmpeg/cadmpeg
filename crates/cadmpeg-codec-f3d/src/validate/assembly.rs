@@ -123,7 +123,7 @@ pub(super) fn rigid_group_members_link(
     scope: &records::feature::scope::DesignParameterScope,
     alignment: &records::feature::assembly::DesignAssemblyAlignment,
     rigid_as_built: bool,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     if rigid_as_built && alignment.form.is_some() {
         let Some(layout) = records::feature::scope_layout::RigidGroupLayout::for_scope(scope)
@@ -152,7 +152,7 @@ pub(super) fn as_built_operand_frame_link(
     scope: &records::feature::scope::DesignParameterScope,
     path: &records::feature::assembly::DesignAssemblyOperandPath,
     frame: &records::feature::assembly::DesignAssemblyOperandFrame,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     use crate::layout::assembly_wide_operand_path_locator as wide_locator;
     let locator = path.link().locator_byte_offset;
@@ -216,7 +216,7 @@ pub(super) fn as_built_operand_frame_link(
 pub(super) fn as_built_locator_layout(
     scope: &records::feature::scope::DesignParameterScope,
     path: &records::feature::assembly::DesignAssemblyOperandPath,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<design::assembly::RigidGroupLocatorLayout> {
     let link = path.link();
     let registered = stream_types
@@ -238,7 +238,7 @@ pub(super) fn valid_assembly_operand_path_link(
     scope: &records::feature::scope::DesignParameterScope,
     path: &records::feature::assembly::DesignAssemblyOperandPath,
     locator_marker_offset: usize,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
     let link = &path.link();
     let Ok(locator_marker_offset) = u64::try_from(locator_marker_offset) else {
@@ -361,7 +361,7 @@ pub(super) fn valid_assembly_operand_path_link(
 /// record is a version-4 typed path record.
 fn typed_path_record_count(
     path: &records::feature::assembly::DesignAssemblyOperandPath,
-    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<u32> {
     let identities = path.identity_guids().len();
     if identities <= 4 {

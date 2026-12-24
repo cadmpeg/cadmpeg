@@ -148,7 +148,7 @@ fn an_unassigned_only_record_is_charged_as_the_record_of_direction_two() {
             &records,
             &scope,
             &construction,
-            &std::collections::HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
         );
         if let Some(loss) = &loss {
             assert_eq!(

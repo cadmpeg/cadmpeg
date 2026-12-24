@@ -53,7 +53,7 @@ fn a_payload_can_omit_the_reference_of_the_seed_instance() {
             &scope,
             &construction,
             &[direction],
-            &std::collections::HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
         )
     };
     let keys = keys_without_seed();
