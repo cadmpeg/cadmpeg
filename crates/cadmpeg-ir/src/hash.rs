@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Content hashing helpers shared by codecs.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, Spool};
 use cadmpeg_core::CodecError;
@@ -21,29 +21,6 @@ pub mod digest;
 pub mod finite_json;
 
 use finite_json::CanonicalJsonError;
-
-/// Borrowed unique owners. Repeated construction references have no owner.
-pub(crate) struct ProceduralOwners<'a, T>(HashMap<&'a str, Option<&'a T>>);
-
-impl<'a, T> ProceduralOwners<'a, T> {
-    pub(crate) fn get(&self, construction: &str) -> Option<&'a T> {
-        self.0.get(construction).copied().flatten()
-    }
-}
-
-/// Index owners by construction; a repeated construction keeps no owner.
-pub(crate) fn procedural_owners<'a, T>(
-    owners: impl IntoIterator<Item = (&'a str, &'a T)>,
-) -> ProceduralOwners<'a, T> {
-    let mut table = HashMap::new();
-    for (key, owner) in owners {
-        table
-            .entry(key)
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(owner));
-    }
-    ProceduralOwners(table)
-}
 
 /// Returns the SHA-256 digest of `bytes`.
 #[must_use]

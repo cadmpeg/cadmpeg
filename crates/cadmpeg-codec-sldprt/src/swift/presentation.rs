@@ -2,7 +2,7 @@
 //! paths, and the semantic annotations they depict.
 
 use cadmpeg_ir::design::options::NativeOptions;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::View;
@@ -15,6 +15,7 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::brep::PersistentFaceIdentity;
+use crate::carchive::declaration::{declarations, Declaration};
 use crate::loss::SldprtLossCode;
 
 use super::{decode_rendered_utf16, short_class, suppressed, tolerance_kind, Entity};
@@ -22,11 +23,10 @@ use crate::layout::named_object_header as named_header;
 use crate::layout::swift_feature_reference as feature_reference;
 use crate::layout::swift_gtol_display_head as gtol_head;
 
-const HEAD_CLASSES: [&[u8]; 3] = [b"moSwiftSchema_c", b"moNodeName_c", b"moDetailFolder_c"];
-const GTOL_CLASS: &[u8] = b"moDisplayGtol_c";
-const DATUM_TAG_CLASS: &[u8] = b"moDisplayDatumTag_c";
-const FEATURE_REFERENCE_CLASS: &[u8] = b"moSwiftFR_c";
-const CLASS_DECLARATION: u16 = 0xffff;
+const HEAD_CLASSES: [&str; 3] = ["moSwiftSchema_c", "moNodeName_c", "moDetailFolder_c"];
+const GTOL_CLASS: &str = "moDisplayGtol_c";
+const DATUM_TAG_CLASS: &str = "moDisplayDatumTag_c";
+const FEATURE_REFERENCE_CLASS: &str = "moSwiftFR_c";
 const OBJECT_TAG: u16 = 0x8000;
 const NAME_TAG: u16 = 0x8003;
 const NO_OBJECT_ID: u32 = u32::MAX;
@@ -126,6 +126,7 @@ pub(super) fn parse(archive: &[u8]) -> Archive {
     let Some(gtol) = declaration(archive, GTOL_CLASS, 0) else {
         return Archive::default();
     };
+    let gtol = gtol.offset;
     if !head_declares_only(archive, gtol) {
         return Archive::unframed();
     }
@@ -146,7 +147,9 @@ pub(super) fn parse(archive: &[u8]) -> Archive {
     let references = faces::identity_references(archive);
     let mut ends: Vec<Option<usize>> = starts.iter().skip(1).copied().map(Some).collect();
     let last = starts.last().copied().unwrap_or(gtol);
-    ends.push(declaration(archive, DATUM_TAG_CLASS, last).and_then(|start| start.checked_sub(2)));
+    ends.push(
+        declaration(archive, DATUM_TAG_CLASS, last).and_then(|tag| tag.offset.checked_sub(2)),
+    );
     let mut parsed = Archive {
         names,
         ..Archive::default()
@@ -311,53 +314,20 @@ fn display_path<'a>(paths: impl Iterator<Item = &'a Path>) -> FeaturePath {
     }
 }
 
-/// Offset of the first declaration of `class` at or after `from`.
-fn declaration(archive: &[u8], class: &[u8], from: usize) -> Option<usize> {
-    let length = u16::try_from(class.len()).ok()?;
-    (from..archive.len()).find(|&offset| {
-        View::u16_le_at(archive, offset) == Some(CLASS_DECLARATION)
-            && offset
-                .checked_add(4)
-                .and_then(|at| View::u16_le_at(archive, at))
-                == Some(length)
-            && offset
-                .checked_add(6)
-                .and_then(|at| archive.get(at..at.checked_add(class.len())?))
-                == Some(class)
-    })
+/// The first declaration of `class` at or after `from`.
+fn declaration<'a>(archive: &'a [u8], class: &str, from: usize) -> Option<Declaration<'a>> {
+    declarations(archive)
+        .skip_while(|declaration| declaration.offset < from)
+        .find(|declaration| declaration.name == class)
 }
 
 /// Whether the class declarations before `end` are exactly the archive head.
 fn head_declares_only(archive: &[u8], end: usize) -> bool {
-    let mut declared = Vec::new();
-    let mut next = 0;
-    for offset in 0..end {
-        if offset < next {
-            continue;
-        }
-        if let Some(class) = declared_class(archive, offset) {
-            declared.push(class);
-            next = offset
-                .checked_add(6)
-                .and_then(|at| at.checked_add(class.len()))
-                .unwrap_or(end);
-        }
-    }
-    declared == HEAD_CLASSES
-}
-
-fn declared_class(archive: &[u8], offset: usize) -> Option<&[u8]> {
-    if View::u16_le_at(archive, offset)? != CLASS_DECLARATION {
-        return None;
-    }
-    let length = usize::from(View::u16_le_at(archive, offset.checked_add(4)?)?);
-    let start = offset.checked_add(6)?;
-    let class = archive.get(start..start.checked_add(length)?)?;
-    let identifier = class.first().is_some_and(u8::is_ascii_alphabetic)
-        && class
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
-    (length >= 3 && identifier).then_some(class)
+    declarations(archive)
+        .take_while(|declaration| declaration.offset < end)
+        .filter(Declaration::is_distinct)
+        .map(|declaration| declaration.name)
+        .eq(HEAD_CLASSES)
 }
 
 /// Offsets of the tagged `moDisplayGtol_c` objects after its declaration.
@@ -415,21 +385,17 @@ fn feature_paths(archive: &[u8], names: &HashMap<u32, Option<String>>) -> Vec<Pa
     let Some(declaration) = declaration(archive, FEATURE_REFERENCE_CLASS, 0) else {
         return Vec::new();
     };
-    let Some(declared_len) = FEATURE_REFERENCE_CLASS.len().checked_add(6) else {
-        return Vec::new();
-    };
     let reader = PathReader {
         archive,
         names,
         declaration,
-        declared_len,
     };
     let mut tags = BTreeSet::new();
     for offset in 0..archive.len() {
         let Some(tag) = offset
             .checked_add(2)
             .and_then(|at| View::u16_le_at(archive, at))
-            .filter(|tag| tag & OBJECT_TAG != 0 && *tag != CLASS_DECLARATION)
+            .filter(|tag| tag & OBJECT_TAG != 0 && *tag != u16::MAX)
         else {
             continue;
         };
@@ -482,8 +448,7 @@ fn feature_paths(archive: &[u8], names: &HashMap<u32, Option<String>>) -> Vec<Pa
 struct PathReader<'a> {
     archive: &'a [u8],
     names: &'a HashMap<u32, Option<String>>,
-    declaration: usize,
-    declared_len: usize,
+    declaration: Declaration<'a>,
 }
 
 impl PathReader<'_> {
@@ -495,9 +460,9 @@ impl PathReader<'_> {
         let mut cursor = offset.checked_add(2)?;
         let mut features = Vec::new();
         for _ in 0..count {
-            let object = if cursor == self.declaration {
-                cursor
-                    .checked_add(self.declared_len)?
+            let object = if cursor == self.declaration.offset {
+                self.declaration
+                    .body()
                     .checked_sub(feature_reference::OBJECT_ID)?
             } else if tag.is_some() && View::u16_le_at(self.archive, cursor) == tag {
                 cursor
@@ -675,9 +640,11 @@ fn face_index(
     index
 }
 
+/// Gives each tolerance of `systems` its datum system. A tolerance is marked
+/// where it has no references, because it names a datum that does not transfer.
 fn apply_datum_systems(
     projected: &mut Vec<PmiAnnotation>,
-    systems: Vec<(PmiId, Vec<DatumReference>)>,
+    systems: Vec<(PmiId, Option<Vec<DatumReference>>)>,
 ) -> Result<(), CodecError> {
     let mut positions = HashMap::new();
     for (index, annotation) in projected.iter().enumerate() {
@@ -689,11 +656,20 @@ fn apply_datum_systems(
         if positions.contains_key(&system) {
             continue;
         }
-        let Some(PmiDefinition::GeometricTolerance { datum_system, .. }) = positions
+        let Some(annotation) = positions
             .get(&tolerance)
             .and_then(|&index| projected.get_mut(index))
-            .map(|annotation| &mut annotation.definition)
         else {
+            continue;
+        };
+        let PmiDefinition::GeometricTolerance { datum_system, .. } = &mut annotation.definition
+        else {
+            continue;
+        };
+        annotation.unstated = references
+            .is_none()
+            .then_some(cadmpeg_ir::topology::Unstated::Members);
+        let Some(references) = references else {
             continue;
         };
         *datum_system = Some(system.clone());
@@ -720,6 +696,8 @@ struct Tolerance<'a> {
     kind: &'a GeometricToleranceKind,
     magnitude: Option<f64>,
     datum_system: Option<&'a PmiId>,
+    /// The stored references of the tolerance do not all read.
+    datums_unread: bool,
     faces: BTreeSet<&'a FaceId>,
 }
 
@@ -729,6 +707,8 @@ struct SemanticIndex<'a> {
     sources: Vec<(&'a str, BTreeSet<&'a str>)>,
     tolerances: Vec<Tolerance<'a>>,
     datums: HashMap<&'a str, Vec<&'a PmiId>>,
+    /// The identifiers of the datums that do not transfer.
+    unread_datums: HashSet<&'a str>,
     systems: HashMap<&'a PmiId, Vec<&'a PmiId>>,
 }
 
@@ -785,6 +765,7 @@ impl<'a> SemanticIndex<'a> {
                     kind: tolerance,
                     magnitude: magnitude.map(|magnitude| magnitude.get().value.get()),
                     datum_system: datum_system.as_ref(),
+                    datums_unread: annotation.unstated.is_some(),
                     faces: annotation
                         .targets
                         .iter()
@@ -814,12 +795,22 @@ impl<'a> SemanticIndex<'a> {
                 _ => {}
             }
         }
+        let unread_datums = root
+            .annotations
+            .entities
+            .iter()
+            .filter(|entity| short_class(&entity.class) == "GdtDatum")
+            .filter_map(|entity| entity.strings.get("DatumIdentifier"))
+            .map(String::as_str)
+            .filter(|identifier| !identifier.trim().is_empty() && !datums.contains_key(identifier))
+            .collect();
         Self {
             features_by_attribute,
             features_by_name,
             sources,
             tolerances,
             datums,
+            unread_datums,
             systems,
         }
     }
@@ -993,12 +984,14 @@ impl<'a> SemanticIndex<'a> {
     /// when each characteristic occurs once, and a composite profile's upper
     /// and lower tiers pair with its two rows in order. A row whose datum
     /// compartments disagree with an existing datum system withholds the
-    /// display's datum systems.
+    /// display's datum systems. A row that names a datum that does not transfer
+    /// gives its tolerance no references. For a tolerance whose stored references
+    /// do not all read, each label of the row must name a datum.
     fn row_datum_systems(
         &self,
         display: &GtolDisplay,
         depicted: &[PmiId],
-    ) -> Vec<(PmiId, Vec<DatumReference>)> {
+    ) -> Vec<(PmiId, Option<Vec<DatumReference>>)> {
         let mut by_id = HashMap::new();
         for tolerance in &self.tolerances {
             by_id.entry(tolerance.id).or_insert(tolerance);
@@ -1012,6 +1005,16 @@ impl<'a> SemanticIndex<'a> {
         };
         let mut systems = Vec::new();
         for (row, tolerance) in pairs {
+            if row.labels.iter().any(|(label, _)| {
+                self.unread_datums.contains(label.as_str())
+                    || (tolerance.datums_unread && !self.datums.contains_key(label.as_str()))
+            }) {
+                if tolerance.datum_system.is_some() {
+                    return Vec::new();
+                }
+                systems.push((tolerance.id.clone(), None));
+                continue;
+            }
             let mut datums = Vec::new();
             for (label, modified) in &row.labels {
                 let Some(ids) = self.datums.get(label.as_str()) else {
@@ -1036,7 +1039,7 @@ impl<'a> SemanticIndex<'a> {
                     let Some(references) = datum_references(&datums) else {
                         return Vec::new();
                     };
-                    systems.push((tolerance.id.clone(), references));
+                    systems.push((tolerance.id.clone(), Some(references)));
                 }
             }
         }

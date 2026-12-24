@@ -7,7 +7,7 @@ use cadmpeg_test_support::edit;
 use super::emit::{emit_attributes, emit_edges, CurveSenseRefs};
 use super::geometry::{
     analytic_procedural_surface, classify_body_kinds, collapsed_edges,
-    edge_pcurve_parameter_ranges, faced_body_kind, is_asm_stream_delimiter, is_known_record_head,
+    edge_pcurve_parameter_ranges, is_asm_stream_delimiter, is_known_record_head,
     pcurve_ranges_on_domain, point_vector, rational_four_arc_circle, straight_parameter_scale,
 };
 use super::records::{self, BodyNativeKey};
@@ -1496,44 +1496,6 @@ fn a_non_finite_attribute_double_is_refused() {
     assert_eq!(
         error.to_string(),
         "malformed container: attribute record 1 (real-st-attrib) holds a non-finite number"
-    );
-}
-
-#[test]
-fn faced_body_kind_closes_on_balanced_uses_of_extended_edges() {
-    use cadmpeg_ir::topology::BodyKind;
-    use cadmpeg_ir::topology::Sense::{Forward, Reversed};
-
-    let shared = EdgeId::from(id(FORMAT, 1));
-    let touching = EdgeId::from(id(FORMAT, 2));
-    let apex = EdgeId::from(id(FORMAT, 3));
-    let no_collapsed = |_: &EdgeId| false;
-    let only_apex = |edge: &EdgeId| *edge == apex;
-
-    let non_manifold = [
-        (&shared, Forward),
-        (&shared, Reversed),
-        (&touching, Forward),
-        (&touching, Reversed),
-        (&touching, Forward),
-        (&touching, Reversed),
-    ];
-    assert_eq!(faced_body_kind(non_manifold, no_collapsed), BodyKind::Solid);
-    assert_eq!(
-        faced_body_kind(non_manifold[..5].iter().copied(), no_collapsed),
-        BodyKind::Sheet
-    );
-    assert_eq!(
-        faced_body_kind([(&shared, Forward), (&shared, Forward)], no_collapsed),
-        BodyKind::Sheet
-    );
-
-    let apex_loop = [(&shared, Forward), (&shared, Reversed), (&apex, Forward)];
-    assert_eq!(faced_body_kind(apex_loop, no_collapsed), BodyKind::Sheet);
-    assert_eq!(faced_body_kind(apex_loop, only_apex), BodyKind::Solid);
-    assert_eq!(
-        faced_body_kind([(&apex, Forward)], only_apex),
-        BodyKind::Sheet
     );
 }
 

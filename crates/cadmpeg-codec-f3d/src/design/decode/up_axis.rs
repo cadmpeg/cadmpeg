@@ -5,18 +5,20 @@
 //! direction and the up direction, and stores the same pair a second time
 //! later in the record. A Z-up document stores `(0, 1, 0)` and `(0, 0, 1)`; a
 //! Y-up document stores `(0, 0, -1)` and `(0, 1, 0)`. The second vector of the
-//! pair is the up axis. The unit-system reference and the two reference slots
-//! between the pairs have several widths, so the pairs move with them.
+//! pair is the up axis. A viewport list, a client-type name list, the
+//! unit-system reference and the reference slots between the pairs have
+//! several widths, so the pairs move with them.
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::up_axis::UpAxis;
 
-use crate::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
+use crate::bytes::{
+    local_reference_target, lp_utf16_bounded_view_no_control, TYPED_LOCAL_REFERENCE_LEN,
+};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{asset_settings_registration, AssetSettingsRegistration};
-use crate::layout::asset_settings_v18 as long_form;
 use crate::layout::base_feature_asset_settings as settings;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
@@ -28,16 +30,23 @@ const RECORD_INDEX: u32 = 0;
 const PLAIN_REFERENCE_LEN: usize = 11;
 /// The scene scale `AssetSettings` stores.
 pub(crate) const SCENE_SCALE_VALUE: [f64; 3] = [1.8; 3];
-/// Byte length of the zero run between the two slots of the 494-byte form.
+/// Byte length of the separator of the 494-byte form: the flag byte and five
+/// zero bytes.
 const WIDE_SEPARATOR_LEN: usize = settings::LIGHTING - settings::NAMED_VIEWS - PLAIN_REFERENCE_LEN;
-/// Byte length of the long run between the two slots: a zero byte, a plain
-/// reference, a zero `u32`, and a second plain reference.
-const LONG_SEPARATOR_LEN: usize = long_form::LIGHTING - long_form::ZERO_E;
-/// Byte length of the widest form: a typed unit-system reference, two typed
-/// slots, and one separator byte.
-const WIDEST_FORM_LEN: usize =
-    settings::TEMPLATE.len() + 3 * (TYPED_LOCAL_REFERENCE_LEN - PLAIN_REFERENCE_LEN) + 1
-        - WIDE_SEPARATOR_LEN;
+/// Offset of the u32 count of the viewport list, which ends at the
+/// unit-system reference.
+const VIEWPORT_COUNT: usize = settings::UNIT_SYSTEM - 4;
+/// Byte length of one viewport: the `i32` values left, top, right, bottom.
+const VIEWPORT_LEN: usize = 16;
+/// Offset of the field after a plain unit-system reference in the 494-byte
+/// form.
+const UNIT_SYSTEM_END: usize = settings::UNIT_SYSTEM + PLAIN_REFERENCE_LEN;
+/// Offset of the u32 count of the client-type name list in the 494-byte form.
+const CLIENT_TYPE_COUNT: usize = settings::ZERO_D;
+/// The most code units of one client-type name.
+const CLIENT_TYPE_UNITS: usize = 256;
+/// The most bytes of one record that the reader examines.
+const RECORD_WINDOW: usize = 0x1_0000;
 /// The stored (front, up) pair of a Z-up document.
 pub(crate) const Z_UP_PAIR: ([f64; 3], [f64; 3]) = ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
 /// The stored (front, up) pair of a Y-up document.
@@ -111,38 +120,79 @@ fn reference_widths(record: &[u8], at: usize, nullable: bool) -> impl Iterator<I
     .flatten()
 }
 
+/// The width of the null or plain reference at `at`.
+fn untyped_slot_width(record: &[u8], at: usize) -> Option<usize> {
+    if record.get(at) == Some(&0) {
+        return Some(1);
+    }
+    local_reference_target(record, at, false).map(|_| PLAIN_REFERENCE_LEN)
+}
+
 /// The width of each separator form that fits at `at` between the two
-/// reference slots: one byte `0` or `1`, and, where `wide`, the six zero
-/// bytes of the 494-byte form and the long run.
+/// reference slots. Each form starts with a flag byte `0` or `1`: the flag
+/// alone, and, where `wide`, the flag and the five zero bytes of the 494-byte
+/// form, and the long run.
 fn separator_widths(record: &[u8], at: usize, wide: bool) -> impl Iterator<Item = usize> {
+    let flag = matches!(record.get(at), Some(0 | 1));
+    let zeros = || {
+        let start = at.checked_add(1)?;
+        let run = record.get(start..at.checked_add(WIDE_SEPARATOR_LEN)?)?;
+        run.iter()
+            .all(|byte| *byte == 0)
+            .then_some(WIDE_SEPARATOR_LEN)
+    };
     [
-        matches!(record.get(at), Some(0 | 1)).then_some(1),
-        (wide
-            && at
-                .checked_add(WIDE_SEPARATOR_LEN)
-                .and_then(|end| record.get(at..end))
-                .is_some_and(|run| run.iter().all(|byte| *byte == 0)))
-        .then_some(WIDE_SEPARATOR_LEN),
-        (wide && long_separator(record, at)).then_some(LONG_SEPARATOR_LEN),
+        flag.then_some(1),
+        (flag && wide).then(zeros).flatten(),
+        (flag && wide)
+            .then(|| long_separator_width(record, at))
+            .flatten(),
     ]
     .into_iter()
     .flatten()
 }
 
-/// Whether the long run starts at `at`.
-fn long_separator(record: &[u8], at: usize) -> bool {
-    let plain = |offset: usize| {
-        at.checked_add(offset)
-            .and_then(|start| local_reference_target(record, start, false))
-            .is_some()
-    };
-    record.get(at) == Some(&0)
-        && plain(long_form::SETTINGS_REFERENCE - long_form::ZERO_E)
-        && at
-            .checked_add(long_form::ZERO_F - long_form::ZERO_E)
-            .and_then(|word| View::u32_le_at(record, word))
-            == Some(0)
-        && plain(long_form::SETTINGS_REFERENCE_B - long_form::ZERO_E)
+/// The width of the long run whose flag byte is at `at`: the flag, a null or
+/// plain reference, a zero `u32`, and a second null or plain reference.
+fn long_separator_width(record: &[u8], at: usize) -> Option<usize> {
+    let first = at.checked_add(1)?;
+    let word = first.checked_add(untyped_slot_width(record, first)?)?;
+    (View::u32_le_at(record, word)? == 0).then_some(())?;
+    let second = word.checked_add(4)?;
+    second
+        .checked_add(untyped_slot_width(record, second)?)?
+        .checked_sub(at)
+}
+
+/// The offset of the unit-system reference of an `AssetSettings` record: the
+/// end of its viewport list. A list with a viewport whose sides are out of
+/// order is no list, and the reference is then at the offset of an empty one.
+pub(crate) fn unit_system_at(record: &[u8]) -> usize {
+    viewport_list_end(record).unwrap_or(settings::UNIT_SYSTEM)
+}
+
+fn viewport_list_end(record: &[u8]) -> Option<usize> {
+    let count = usize::try_from(View::u32_le_at(record, VIEWPORT_COUNT)?).ok()?;
+    let end = settings::UNIT_SYSTEM.checked_add(count.checked_mul(VIEWPORT_LEN)?)?;
+    let viewports = record.get(settings::UNIT_SYSTEM..end)?;
+    viewports
+        .chunks_exact(VIEWPORT_LEN)
+        .all(|viewport| {
+            let side = |at| View::i32_le_at(viewport, at);
+            side(0) <= side(8) && side(4) <= side(12)
+        })
+        .then_some(end)
+}
+
+/// The byte length of the names of the client-type name list whose u32 count
+/// is at `at`, or `None` where a counted name is not stored.
+fn client_type_names_len(record: &[u8], at: usize) -> Option<usize> {
+    let names = at.checked_add(4)?;
+    let mut end = names;
+    for _ in 0..View::u32_le_at(record, at)? {
+        (_, end) = lp_utf16_bounded_view_no_control(record, end, 1..=CLIENT_TYPE_UNITS)?;
+    }
+    end.checked_sub(names)
 }
 
 /// The stored form that `pair` is.
@@ -173,24 +223,28 @@ fn fixed_offset_pairs(record: &[u8]) -> Option<(Pair, Pair)> {
 /// The two stored pairs of the record whose header starts at `at`, when the
 /// record holds the `AssetSettings` key and one choice of reference, slot,
 /// and separator forms puts the scene scale before the scene radius. The
-/// six-zero separator and the long run belong to the form with three plain
-/// references. Where that choice states no axis, the offsets of the 494-byte
+/// six-byte separator and the long run belong to the forms without a typed
+/// reference. Where that choice states no axis, the offsets of the 494-byte
 /// form supply two pairs that state one.
 fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
     let rest = bytes.get(at..)?;
-    let record = rest.get(..WIDEST_FORM_LEN).unwrap_or(rest);
+    let record = rest.get(..RECORD_WINDOW).unwrap_or(rest);
     let key_end = settings::KEY.checked_add(settings::KEY_VALUE.len())?;
     (record.get(settings::KEY..key_end)? == settings::KEY_VALUE).then_some(())?;
-    let mut closed = reference_widths(record, settings::UNIT_SYSTEM, false).flat_map(|unit| {
-        let shift = unit - PLAIN_REFERENCE_LEN;
-        let first_slot = settings::NAMED_VIEWS + shift;
+    let unit_at = unit_system_at(record);
+    let mut closed = reference_widths(record, unit_at, true).flat_map(|unit| {
+        let unit_end = unit_at + unit;
+        let front = unit_end + (settings::FRONT_A - UNIT_SYSTEM_END);
+        let names = client_type_names_len(record, unit_end + (CLIENT_TYPE_COUNT - UNIT_SYSTEM_END))
+            .unwrap_or(0);
+        let first_slot = unit_end + names + (settings::NAMED_VIEWS - UNIT_SYSTEM_END);
         reference_widths(record, first_slot, true).flat_map(move |first| {
             let separator = first_slot + first;
-            let plain = unit == PLAIN_REFERENCE_LEN && first == PLAIN_REFERENCE_LEN;
-            separator_widths(record, separator, plain).flat_map(move |gap| {
+            let untyped = unit != TYPED_LOCAL_REFERENCE_LEN && first != TYPED_LOCAL_REFERENCE_LEN;
+            separator_widths(record, separator, untyped).flat_map(move |gap| {
                 let second_slot = separator + gap;
                 reference_widths(record, second_slot, true).filter_map(move |second| {
-                    (gap == 1 || second == PLAIN_REFERENCE_LEN).then_some(())?;
+                    (gap == 1 || second != TYPED_LOCAL_REFERENCE_LEN).then_some(())?;
                     let centre = second_slot + second;
                     let scale = View::f64s_le_at(
                         record,
@@ -198,7 +252,7 @@ fn pairs(bytes: &[u8], at: usize) -> Option<(Pair, Pair)> {
                     )?;
                     same(scale, SCENE_SCALE_VALUE).then_some(())?;
                     Some((
-                        pair_at(record, settings::FRONT_A + shift)?,
+                        pair_at(record, front)?,
                         pair_at(
                             record,
                             centre + (settings::FRONT_B - settings::SCENE_CENTRE),

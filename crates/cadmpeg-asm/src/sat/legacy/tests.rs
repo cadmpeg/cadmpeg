@@ -2,6 +2,7 @@
 //! Legacy field positions and coordinate conversion.
 
 use crate::brep::{decode_with_header, AsmBrep, DecodePurpose};
+use crate::nurbs::support_chart::{plane_record_chart, NativeChart};
 use crate::sab::Token;
 use crate::sat::TextStream;
 use cadmpeg_core::decode::DecodeContext;
@@ -174,6 +175,23 @@ fn legacy_topology_and_analytic_carriers_use_their_declared_grammar() {
         })
         .unwrap();
     }
+}
+
+#[test]
+fn a_plane_without_a_chart_axis_takes_one_of_unit_length() {
+    let source = b"102 0 1 0\nplane-surface -1 0 0 0 0.48 0.6 0.64#\nEnd-of-ACIS-data\n";
+    crate::test_support::with_service_context(source, |ctx| {
+        let parsed = crate::sat::parse(ctx, source).unwrap();
+        let plane = &parsed.records[0];
+        let Some(NativeChart::Plane { reverse_v, scale }) =
+            plane_record_chart(plane.head(), &plane.tokens)
+        else {
+            panic!("the plane has a chart");
+        };
+        assert!(!reverse_v);
+        assert!((scale - 1.0).abs() < 1.0e-15);
+    })
+    .unwrap();
 }
 
 #[test]

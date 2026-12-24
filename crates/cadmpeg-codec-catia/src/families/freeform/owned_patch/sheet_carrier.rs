@@ -20,6 +20,7 @@ use crate::families::b2::records::{
     b2_plane_carriers_from_records, b2_plane_geometry, b2_sphere_geometry, b2_torus_geometry,
     cylinder_range_origin, B2Cone, B2Sphere, B2Torus,
 };
+use crate::families::offset_record::OffsetRecord;
 use crate::layout::{
     sheet_plane_explicit_v_a0_payload as explicit_v_a0,
     sheet_plane_implicit_v_payload as implicit_v_a0,
@@ -419,55 +420,22 @@ fn tensor_bounds(surface: &NurbsSurface) -> Option<[[f64; 2]; 2]> {
     ])
 }
 
-pub(super) struct OffsetBridge {
-    pub(super) result: AllocationReference,
-    pub(super) support: AllocationReference,
-    pub(super) distance: f64,
-    pub(super) kind: u8,
-    pub(super) bounds: [[f64; 2]; 2],
-}
-
-pub(super) fn offset_bridge(bytes: &[u8]) -> Option<OffsetBridge> {
-    let mut at = 0;
-    let result = allocation_reference(bytes, &mut at)?;
-    let support = allocation_reference(bytes, &mut at)?;
-    let mut view = View::over_retained(bytes.get(at..)?);
-    let distance = view.f64_le()?;
-    let kind = if view.remaining() == 34 {
-        u8::try_from(view.u16_le()?.checked_mul(4)?.checked_add(1)?).ok()?
-    } else {
-        view.u8()?
-    };
-    let mut range = || IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?]);
-    let bounds = [range()?.endpoints(), range()?.endpoints()];
-    (distance.is_finite() && view.is_empty()).then_some(OffsetBridge {
-        result,
-        support,
-        distance,
-        kind,
-        bounds,
-    })
-}
-
+/// The support and the distance of a class-`31` offset whose limits contain
+/// `bounds`.
 pub(super) fn offset_cache(
     bytes: &[u8],
     bounds: [[f64; 2]; 2],
 ) -> Option<(AllocationReference, f64)> {
-    let mut at = 0;
-    let base = allocation_reference(bytes, &mut at)?;
-    let mut view = View::over_retained(bytes.get(at..)?);
-    let distance = view.f64_le()?;
-    let lower = [view.f64_le()?, view.f64_le()?];
-    let upper = [view.f64_le()?, view.f64_le()?];
-    for (axis, [lo, hi]) in bounds.into_iter().enumerate() {
-        let cache = IncreasingParameterInterval::new([lower[axis], upper[axis]])?;
-        if (lo < cache.lower() && !near(lo, cache.lower()))
-            || (hi > cache.upper() && !near(hi, cache.upper()))
-        {
-            return None;
-        }
-    }
-    (distance.is_finite() && view.remaining() == 0).then_some((base, distance))
+    let cache = OffsetRecord::read(0x31, bytes)?;
+    let scalars = cache.scalars?;
+    scalars
+        .bounds()
+        .into_iter()
+        .zip(bounds)
+        .all(|([lower, upper], [lo, hi])| {
+            (lo >= lower || near(lo, lower)) && (hi <= upper || near(hi, upper))
+        })
+        .then_some((cache.support, scalars.distance.get()))
 }
 
 pub(super) struct SpatialPlane {
@@ -1538,29 +1506,6 @@ mod tests {
                 assert!(pt.distance(expected) < 1e-12);
             }
         }
-    }
-
-    #[test]
-    fn offset_bridge_accepts_compact_and_wide_kind_tails() {
-        let mut wide = vec![0x05, 0x05];
-        wide.extend(4.0_f64.to_le_bytes());
-        wide.extend(2_u16.to_le_bytes());
-        for value in [-1.0_f64, 1.0, -2.0, 2.0] {
-            wide.extend(value.to_le_bytes());
-        }
-        let parsed = offset_bridge(&wide).expect("wide kind offset bridge");
-        assert_eq!(parsed.kind, 0x09);
-        assert_eq!(parsed.distance, 4.0);
-        assert_eq!(parsed.bounds, [[-1.0, 1.0], [-2.0, 2.0]]);
-
-        let mut compact = vec![0x05, 0x05];
-        compact.extend(4.0_f64.to_le_bytes());
-        compact.push(0x15);
-        for value in [-1.0_f64, 1.0, -2.0, 2.0] {
-            compact.extend(value.to_le_bytes());
-        }
-        let parsed = offset_bridge(&compact).expect("compact kind offset bridge");
-        assert_eq!(parsed.kind, 0x15);
     }
 
     #[test]

@@ -149,6 +149,42 @@ impl Transform {
         ProperRigidTransform::new(Self::affine(rows)?)
     }
 
+    /// The right-handed rigid transform and the uniform scale, applied before
+    /// it, that this transform states with a rounding of at most `tolerance`,
+    /// measured by [`Similarity::deviation`].
+    ///
+    /// A transform that is [proper rigid](Self::is_proper_rigid) is returned
+    /// as it is, with the scale one. A mirrored map has neither.
+    #[must_use]
+    pub fn scaled_rigid(self, tolerance: f64) -> Option<(ProperRigidTransform, PositiveReal)> {
+        if let Some(rigid) = ProperRigidTransform::new(self) {
+            return Some((rigid, PositiveReal::ONE));
+        }
+        let scale = self.similarity(tolerance)?.scale;
+        let mut rows = self.rows;
+        for row in &mut rows {
+            for value in &mut row[..3] {
+                *value /= scale.get();
+            }
+        }
+        // The fit limits the deviation of the quotient.
+        let rigid = Self::affine(rows)?.nearest_rigid(f64::INFINITY)?;
+        Some((rigid, scale))
+    }
+
+    /// The placement of a component that this transform states with a rounding
+    /// of at most `tolerance`, measured by [`Similarity::deviation`].
+    ///
+    /// A rounded rigid placement becomes its
+    /// [nearest rigid transform](Self::nearest_rigid). A placement that
+    /// mirrors or scales uniformly is returned as it is. One that shears,
+    /// scales unequally or has no volume is none.
+    #[must_use]
+    pub fn component_placement(self, tolerance: f64) -> Option<Self> {
+        self.similarity(tolerance)?;
+        Some(self.nearest_rigid(tolerance).map_or(self, Self::from))
+    }
+
     /// The Gram matrix of the linear part divided by `2^exponent`, which puts
     /// its largest coefficient in `[0.5, 1)`, and that exponent. A zero linear
     /// part has none.

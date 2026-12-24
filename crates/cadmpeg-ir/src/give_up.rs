@@ -31,6 +31,7 @@ use crate::design::refs::{EntityRef, Member, RecordRef};
 use crate::document::{ArenaHome, ArenaName, CadIr, Topology};
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::index::identities::FastBuildHasher;
+use crate::native_refs;
 use crate::products::RepresentationContent;
 use crate::report::loss::LossNote;
 use crate::schema::{ArenaRecord, EntitySchema};
@@ -38,7 +39,6 @@ use crate::source_fidelity::SourceFidelity;
 use crate::topology::Coedge;
 use crate::unknown::part::GivenUpPart;
 
-mod native_refs;
 mod restate;
 pub(crate) mod stand_in;
 
@@ -677,7 +677,7 @@ fn typed_targets<T: EntitySchema>(
             Ok(())
         })
         .ok()?;
-    native_refs::visit(entity, &mut |target: &str| {
+    native_refs::of_record(entity, &mut |target: &str| {
         if target != entity.identity() {
             name(target);
         }
@@ -1434,12 +1434,15 @@ fn close_rings(ir: &mut CadIr, arena: &Arena, ids: &BTreeSet<String>) {
     else {
         return;
     };
-    let removed = ids
+    let removed: Vec<_> = ids
         .iter()
         .flat_map(|id| records(&ir.geometry.coedges, id))
-        .map(|coedge| (coedge.id.as_str().to_owned(), coedge.radial_next.clone()))
+        .map(|coedge| (coedge.id.clone(), coedge.radial_next.clone()))
         .collect();
-    crate::topology::close_radial_rings(&mut ir.geometry.coedges, &removed);
+    crate::topology::radial_rings::close(
+        &mut ir.geometry.coedges,
+        removed.iter().map(|(id, next)| (id.as_str(), next)),
+    );
 }
 
 /// Closes the radial ring of each edge past its coedges of `lost`, which `ir`

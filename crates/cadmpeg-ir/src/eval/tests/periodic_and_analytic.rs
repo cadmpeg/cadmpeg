@@ -900,6 +900,77 @@ fn analytic_parameters_are_finite_where_their_quotients_overflow() {
 }
 
 #[test]
+fn analytic_surface_uv_accepts_finite_nonzero_carrier_scales() {
+    use crate::eval::admission::EvaluationAdmission;
+    use crate::eval::analytic_surface_parameters;
+    use crate::eval::decode::surface_point;
+
+    let tiny = 1e-200;
+    let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+        crate::geometry::analytic::ConeSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+            tiny,
+            std::f64::consts::FRAC_PI_6,
+        )
+        .expect("valid ConeSurface fixture"),
+    ));
+    let cone_point = surface_point(EvaluationAdmission::Standard, &cone, 0.5, 1.0)
+        .expect("cone point")
+        .get();
+    let cone_uv = analytic_surface_parameters(&cone, cone_point).expect("cone parameters");
+    assert!((cone_uv.u - 0.5).abs() < 1.0e-12);
+    assert_eq!(cone_uv.v, 1.0);
+
+    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+        crate::geometry::analytic::SphereSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            -tiny,
+        )
+        .expect("valid SphereSurface fixture"),
+    ));
+    let sphere_point = surface_point(EvaluationAdmission::Standard, &sphere, 0.5, 0.25)
+        .expect("sphere point")
+        .get();
+    let sphere_uv = analytic_surface_parameters(&sphere, sphere_point).expect("sphere parameters");
+    assert!((sphere_uv.u - 0.5).abs() < 1.0e-12);
+    assert!((sphere_uv.v - 0.25).abs() < 1.0e-12);
+}
+
+#[test]
+fn sphere_parameters_give_back_the_point_for_either_sign_of_the_radius() {
+    use crate::eval::analytic_surface_parameters_solved;
+
+    let sphere = |radius: f64| {
+        SolvedSurfaceGeometry::Sphere(
+            crate::geometry::analytic::SphereSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+            )
+            .unwrap(),
+        )
+    };
+    let point = Point3::new(1.2, 0.0, 1.6);
+    let latitude = 0.8_f64.asin();
+    for (radius, u, v) in [
+        (2.0, 0.0, latitude),
+        (-2.0, std::f64::consts::PI, -latitude),
+    ] {
+        let parameters = analytic_surface_parameters_solved(&sphere(radius), point)
+            .unwrap()
+            .get();
+        assert!((parameters.u - u).abs() < 1.0e-12);
+        assert!((parameters.v - v).abs() < 1.0e-12);
+    }
+}
+
+#[test]
 fn a_subset_whose_support_parameter_overflows_reports_the_support_evaluation() {
     use crate::eval::EvaluationFailure;
     use crate::geometry::ProceduralSurface;

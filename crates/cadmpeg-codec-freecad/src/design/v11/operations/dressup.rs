@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::construction::{InputRole, PlaneValue, PostStep, Relation, Subject};
+use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Chamfer, ChamferSet, ChamferSize, Draft, DraftAngle, DraftSet, FaceMeeting,
     Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
@@ -243,43 +243,24 @@ pub(super) fn draft(
         value: None,
         reversed: None,
     };
-    let neutral_resolved = read.neutral_plane.and_then(|(origin, normal)| {
-        Some(PlaneValue {
-            origin,
-            normal,
-            x_axis: super::across(normal)?,
-        })
-    });
     let neutral = Construction::<kinds::Plane> {
         inputs: vec![input(Relation::Coincident, &read.neutral)],
         after: Vec::new(),
         solution: None,
         mode: None,
-        resolved: neutral_resolved,
+        resolved: read
+            .neutral_plane
+            .map(|(origin, normal)| super::plane(origin, normal)),
         resolved_in: BTreeMap::new(),
     };
     let (relation, source) = match &read.pull_source {
         ReadPullSource::NeutralPlane => (Relation::Perpendicular, &read.neutral),
         ReadPullSource::Link(selection) => (Relation::Parallel, selection),
     };
-    let pull = Construction::<kinds::Direction> {
-        inputs: vec![input(relation, source)],
-        after: if read.reversed {
-            vec![PostStep::Flip(stating.flag("Reversed", true))]
-        } else {
-            Vec::new()
-        },
-        solution: None,
-        mode: None,
-        resolved: read.pull.map(|direction| {
-            if read.reversed {
-                direction.reversed()
-            } else {
-                direction
-            }
-        }),
-        resolved_in: BTreeMap::new(),
-    };
+    let mut pull = Construction::<kinds::Direction>::new(vec![input(relation, source)], read.pull);
+    if read.reversed {
+        pull = pull.flipped(stating.flag("Reversed", true));
+    }
     let mut dropped = Vec::new();
     let faces = faces(&read.faces, stating, &mut dropped);
     stating.note(&dropped, losses);

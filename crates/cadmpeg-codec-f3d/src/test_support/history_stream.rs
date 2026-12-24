@@ -376,6 +376,26 @@ pub(crate) fn one_edge_update_after_idle_states_smbh(
     smbh
 }
 
+/// Gives the head state of the history of `smbh` the identity `0`, and the
+/// preamble the identity of the state before it.
+pub(crate) fn unnumber_head(smbh: &mut [u8]) {
+    fn values(smbh: &[u8], name: &[u8]) -> usize {
+        smbh.windows(name.len())
+            .position(|window| window == name)
+            .expect("the record name")
+            + name.len()
+    }
+    const LONG: usize = 1 + size_of::<i64>();
+    let preamble = values(smbh, b"\x0d\x0ehistory_stream");
+    let head = values(smbh, b"\x0d\x0bdelta_state");
+    let stored: [u8; 8] = smbh[head + 1..head + LONG].try_into().expect("eight bytes");
+    let before = (i64::from_le_bytes(stored) - 1).to_le_bytes();
+    for at in [preamble, preamble + LONG] {
+        smbh[at + 1..at + LONG].copy_from_slice(&before);
+    }
+    smbh[head + 1..head + LONG].fill(0);
+}
+
 /// The fields of an archived edge that a fixture changes.
 pub(crate) struct OneEdge {
     /// The attribute chain of the edge.

@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::graph::{keyed_cycles, Cycles};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::draft::CommitSession;
@@ -612,78 +613,38 @@ fn collect_tree(
 /// reader gives up each Boolean on a cycle, and drops each Boolean that uses
 /// one with the operand that reaches it.
 fn refuse_cycles(exchange: &Exchange, items: &BTreeMap<u64, Item>) -> BTreeSet<u64> {
-    let operands_of = |id: u64| match items.get(&id).map(|item| &item.shape) {
-        Some(Shape::Boolean { operands, .. }) => Some(*operands),
+    let booleans = items.iter().filter_map(|(&id, item)| match item.shape {
+        Shape::Boolean { operands, .. } => Some((id, operands)),
         _ => None,
-    };
-    let mut finished = BTreeSet::new();
-    let mut on_path = BTreeSet::new();
+    });
+    let Cycles { sets, dependents } = keyed_cycles(booleans);
     let mut refused = BTreeSet::new();
-    let mut cycles = BTreeMap::new();
-    let mut dependents = BTreeMap::new();
-    for &start in items.keys() {
-        let Some(pair) = operands_of(start) else {
+    for cycle in sets {
+        let members = cycle
+            .iter()
+            .map(|member| format!("#{member}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        for id in cycle {
+            refused.insert(id);
+            exchange.lost().give_up(
+                id,
+                Cause::Unreadable,
+                format!(
+                    "BOOLEAN_RESULT #{id} lies on an operand cycle of {members}; \
+                     a Boolean tree is acyclic (ISO 10303-42 §6.4.6)"
+                ),
+            );
+        }
+    }
+    refused.extend(&dependents);
+    for id in dependents {
+        let Some(Shape::Boolean { operands, .. }) = items.get(&id).map(|item| &item.shape) else {
             continue;
         };
-        if finished.contains(&start) {
-            continue;
+        if let Some(needs) = operands.iter().find(|operand| refused.contains(operand)) {
+            exchange.lost().drop_with(id, *needs);
         }
-        let mut path = vec![(start, pair, 0_usize)];
-        on_path.insert(start);
-        while let Some(top) = path.last_mut() {
-            let (id, pair) = (top.0, top.1);
-            let Some(&operand) = pair.get(top.2) else {
-                path.pop();
-                on_path.remove(&id);
-                finished.insert(id);
-                if !refused.contains(&id) {
-                    if let Some(needs) = pair.into_iter().find(|operand| refused.contains(operand))
-                    {
-                        refused.insert(id);
-                        dependents.insert(id, needs);
-                    }
-                }
-                continue;
-            };
-            top.2 += 1;
-            let Some(next) = operands_of(operand) else {
-                continue;
-            };
-            if finished.contains(&operand) {
-                continue;
-            }
-            if on_path.contains(&operand) {
-                let entry = path
-                    .iter()
-                    .rposition(|&(member, ..)| member == operand)
-                    .unwrap_or_default();
-                let cycle: Vec<u64> = path[entry..].iter().map(|&(member, ..)| member).collect();
-                let chain = cycle
-                    .iter()
-                    .chain(std::iter::once(&operand))
-                    .map(|member| format!("#{member}"))
-                    .collect::<Vec<_>>()
-                    .join(" -> ");
-                for &member in &cycle {
-                    cycles.entry(member).or_insert_with(|| {
-                        format!(
-                            "BOOLEAN_RESULT #{member} lies on the operand cycle {chain}; \
-                             a Boolean tree is acyclic (ISO 10303-42 §6.4.6)"
-                        )
-                    });
-                }
-                refused.extend(cycle);
-                continue;
-            }
-            path.push((operand, next, 0));
-            on_path.insert(operand);
-        }
-    }
-    for (id, message) in cycles {
-        exchange.lost().give_up(id, Cause::Unreadable, message);
-    }
-    for (id, needs) in dependents {
-        exchange.lost().drop_with(id, needs);
     }
     refused
 }

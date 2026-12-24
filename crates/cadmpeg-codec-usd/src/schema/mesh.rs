@@ -508,9 +508,9 @@ fn mesh_colors(
         Interpolation::FaceVarying => corner,
     };
     let value = |vertex, face, corner| {
-        let [r, g, b] = color
-            .as_ref()
-            .map_or([0.5; 3], |v| v.values[sample(ci, vertex, face, corner)]);
+        let [r, g, b] = color.as_ref().map_or(crate::color::UNSTATED, |v| {
+            v.values[sample(ci, vertex, face, corner)]
+        });
         let [a] = opacity
             .as_ref()
             .map_or([1.0], |v| v.values[sample(oi, vertex, face, corner)]);
@@ -579,7 +579,7 @@ pub(crate) fn display_color(prim: &Prim<'_>, issues: &mut Issues) -> (Option<[f6
         (color, opacity) => {
             let [r, g, b] = match color.as_deref() {
                 Some([r, g, b]) => [*r, *g, *b],
-                _ => [0.5, 0.5, 0.5],
+                _ => crate::color::UNSTATED,
             };
             let a = opacity
                 .as_deref()

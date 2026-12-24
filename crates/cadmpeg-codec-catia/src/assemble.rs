@@ -5,8 +5,8 @@
 //! loss accounting, neutral-model admissibility, source metadata, generic
 //! vector/range helpers, and the metadata/geometry/container report builders.
 
-use cadmpeg_core::collections::unique_values;
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
+use cadmpeg_core::decode::unique_index;
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::dialect::DialectMatch;
@@ -78,6 +78,36 @@ pub(crate) fn annotate(
         &tag,
         exactness,
     )
+}
+
+/// Removes the topology and the pcurves of a trial that the route does not
+/// keep. The carriers that the trial added differ by route.
+pub(crate) fn clear_trial_topology(ir: &mut CadIr) {
+    ir.geometry.bodies.clear();
+    ir.geometry.regions.clear();
+    ir.geometry.shells.clear();
+    ir.geometry.faces.clear();
+    ir.geometry.loops.clear();
+    ir.geometry.coedges.clear();
+    ir.geometry.edges.clear();
+    ir.geometry.pcurves.clear();
+}
+
+/// One give-up for each face, undecoded for `cause` under `code`.
+pub(crate) fn give_up_faces<F: Into<cadmpeg_ir::ids::Identity>>(
+    faces: impl IntoIterator<Item = F>,
+    code: CatiaLossCode,
+    cause: &'static str,
+) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> {
+    let code = code.kind();
+    faces.into_iter().map(move |face| {
+        cadmpeg_ir::unknown::part::GivenUpRecord::new(
+            face,
+            cadmpeg_ir::unknown::part::Cause::Undecoded,
+            format_args!("{code}: {cause}"),
+        )
+        .loss()
+    })
 }
 
 /// Judge one candidate neutral model after canonicalizing arena order.
@@ -278,7 +308,7 @@ fn curve_construction_reads(definition: &ProceduralCurveDefinition) -> Option<Ve
 fn unique_owners<'a, K: Eq + std::hash::Hash>(
     carriers: impl IntoIterator<Item = (Option<K>, Carrier<'a>)>,
 ) -> HashMap<K, Option<Carrier<'a>>> {
-    unique_values(
+    unique_index(
         carriers
             .into_iter()
             .filter_map(|(construction, carrier)| Some((construction?, carrier))),

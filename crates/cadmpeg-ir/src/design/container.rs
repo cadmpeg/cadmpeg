@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::construction::{kinds, Construction};
 use super::ids::ContainerId;
-use super::refs::Member;
+use super::refs::{Member, Position};
 
 /// A container of features: an ordered history that builds one cumulative
 /// state, or an unordered set whose members each have their own result.
@@ -115,6 +115,23 @@ impl Container {
             }
         }
     }
+
+    /// The position at the rollback of an ordered container (§5.3). `None` for
+    /// a container with no order, for an unstated rollback, and for a rollback
+    /// that names no member.
+    #[must_use]
+    pub fn rollback_position(&self) -> Option<Position> {
+        let Self::Ordered {
+            id,
+            members,
+            rollback: Some(rollback),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        Some(Position::after_members(id, rollback.built(members)?))
+    }
 }
 
 /// What an ordered container is.
@@ -195,6 +212,24 @@ pub enum Rollback {
     Before(Member),
 }
 
+impl Rollback {
+    /// The members that the source builds, of the `members` of the rollback's
+    /// container. `None` where the rollback names none of them.
+    #[must_use]
+    pub fn built<'a>(&self, members: &'a [Member]) -> Option<&'a [Member]> {
+        match self {
+            Self::End => Some(members),
+            Self::Before(next) => {
+                let end = members.iter().position(|member| member == next)?;
+                Some(&members[..end])
+            }
+        }
+    }
+}
+
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_placement<T>, T, "placement");
 cadmpeg_core::named_optional_field!(deserialize_rollback<T>, T, "rollback");
+
+#[cfg(test)]
+mod tests;

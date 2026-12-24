@@ -49,6 +49,18 @@ macro_rules! required {
     };
 }
 
+/// The value of an option, or the return of the reason it leaves a sheet-metal
+/// object native.
+macro_rules! stated {
+    ($value:expr, $reason:expr) => {
+        match $value {
+            Some(value) => value,
+            None => return Ok(Err($reason)),
+        }
+    };
+}
+
+mod bend;
 mod bend_wall;
 mod binder;
 mod body;
@@ -56,6 +68,7 @@ pub(crate) mod cell_content;
 mod chamfer_side;
 pub(crate) mod clone;
 mod combine;
+mod corner_relief;
 mod curve;
 mod datum;
 mod dressup;
@@ -84,6 +97,7 @@ mod sketch_curve;
 mod stored;
 mod stored_shape;
 mod surface;
+mod unfold;
 pub(crate) mod v11;
 
 pub(crate) use stored::FileParameters;
@@ -127,7 +141,15 @@ pub(crate) struct Transfer {
     pub(crate) features: Vec<ReadFeature>,
     /// The losses of the features, the sketch elements, and the sketch
     /// constraints that are kept native, in that order.
-    pub(crate) native_losses: Vec<LossNote>,
+    pub(crate) native_losses: Vec<NativeLoss>,
+}
+
+/// The loss of a record kept native.
+pub(crate) struct NativeLoss {
+    /// The feature whose native kind the loss is for, where nothing else
+    /// than that kind causes it.
+    pub(crate) feature: Option<FeatureId>,
+    pub(crate) note: LossNote,
 }
 
 pub(crate) fn transfer(
@@ -242,7 +264,7 @@ pub(crate) fn transfer(
         objects,
         &properties_by_owner,
         payloads,
-        &ir.geometry.bodies,
+        &ir.geometry,
         ProfileFeatureOrder {
             feature_ids: &feature_ids,
             ordinals: &feature_ordinals,
@@ -441,10 +463,24 @@ pub(crate) fn transfer(
     };
     let mut native_losses = features
         .iter()
-        .filter_map(|feature| feature.native_loss(cycle_affected.contains(&feature.object)))
+        .filter_map(|feature| {
+            let cyclic = cycle_affected.contains(&feature.object);
+            Some(NativeLoss {
+                feature: (!cyclic).then(|| feature.id.clone()),
+                note: feature.native_loss(cyclic)?,
+            })
+        })
         .collect::<Vec<_>>();
-    native_losses.extend(sketch_losses.entities);
-    native_losses.extend(sketch_losses.constraints);
+    native_losses.extend(
+        sketch_losses
+            .entities
+            .into_iter()
+            .chain(sketch_losses.constraints)
+            .map(|note| NativeLoss {
+                feature: None,
+                note,
+            }),
+    );
     Ok(Transfer {
         cycle_affected,
         losses,
@@ -524,6 +560,12 @@ fn read_operation(
         )?)),
         _ if bend_wall::is_bend_wall(object, owned) => {
             Some(Read::BendWall(bend_wall::read(ctx, owned, links)?))
+        }
+        _ if corner_relief::is_corner_relief(object, owned) => {
+            Some(Read::CornerRelief(corner_relief::read(ctx, owned, links)?))
+        }
+        _ if unfold::is_unfold(object, owned) => {
+            Some(Read::Unfold(unfold::read(ctx, owned, links)?))
         }
         kind if is_body(kind) => {
             body::read(id, owned, links.feature_ids, parent_map).map(Read::Body)
@@ -3936,7 +3978,7 @@ fn preceding_profile_feature_dependencies<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&'a str, Vec<&'a PropertyRecord>>,
     payloads: &[ShapePayloadMeta],
-    bodies: &[cadmpeg_ir::topology::Body],
+    geometry: &cadmpeg_ir::document::Topology,
     feature_order: ProfileFeatureOrder<'a>,
     cycle_affected: &BTreeSet<String>,
     attachment_owners: &HashSet<&str>,
@@ -3945,7 +3987,7 @@ fn preceding_profile_feature_dependencies<'a>(
     struct WireProfileOutput {
         roots: Option<usize>,
         bodies: usize,
-        all_wires: bool,
+        all_curves: bool,
     }
 
     let mut payload_states = payloads
@@ -3953,7 +3995,7 @@ fn preceding_profile_feature_dependencies<'a>(
         .map(|payload| WireProfileOutput {
             roots: payload.root_count,
             bodies: 0,
-            all_wires: true,
+            all_curves: true,
         })
         .collect::<Vec<_>>();
     let mut payload_by_property = HashMap::<&str, Option<usize>>::with_capacity(payloads.len());
@@ -3978,7 +4020,8 @@ fn preceding_profile_feature_dependencies<'a>(
             }
         }
     }
-    for body in bodies {
+    let point_bodies = geometry.point_bodies();
+    for body in &geometry.bodies {
         let body_id = body.id.as_str();
         let Some(separator) = body_id.rfind(':') else {
             continue;
@@ -3989,7 +4032,8 @@ fn preceding_profile_feature_dependencies<'a>(
         };
         let state = &mut payload_states[*index];
         state.bodies += 1;
-        state.all_wires &= body.kind == cadmpeg_ir::topology::BodyKind::Wire;
+        state.all_curves &=
+            body.kind == cadmpeg_ir::topology::BodyKind::Wire && !point_bodies.contains(&body.id);
     }
 
     let mut shape_property_by_owner = HashMap::with_capacity(properties_by_owner.len());
@@ -4029,7 +4073,7 @@ fn preceding_profile_feature_dependencies<'a>(
         let Some(root_count) = state.roots else {
             continue;
         };
-        if root_count > 0 && state.bodies == root_count && state.all_wires {
+        if root_count > 0 && state.bodies == root_count && state.all_curves {
             wire_features.insert(object.id().as_str(), feature.clone());
         }
     }

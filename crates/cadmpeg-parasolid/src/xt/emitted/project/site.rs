@@ -10,7 +10,7 @@ use cadmpeg_core::CodecError;
 
 use super::{EmittedProjectionHost, ProjectedBrep, ProjectedSink};
 use crate::xt::emitted::replay_solves::{
-    CompactInputKey, ReplaySolves, SupportEndpointKey, SurfaceDigestScope,
+    CompactInputKey, KeySink, ReplaySolves, SupportEndpointKey, SurfaceDigestScope,
 };
 use crate::xt::identity::XtScopeRole;
 use cadmpeg_ir::annotations::AnnotationBuilder;
@@ -128,7 +128,6 @@ fn orient_edges_along_fitted_curves(
     )],
 ) {
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::topology::Sense;
     let points: HashMap<_, _> = brep
         .points
         .iter()
@@ -169,10 +168,7 @@ fn orient_edges_along_fitted_curves(
     }
     for coedge in &mut brep.coedges {
         if reversed.contains(&coedge.edge) {
-            coedge.sense = match coedge.sense {
-                Sense::Forward => Sense::Reversed,
-                Sense::Reversed => Sense::Forward,
-            };
+            coedge.sense = coedge.sense.reversed();
         }
     }
 }
@@ -181,8 +177,9 @@ fn orient_edges_along_fitted_curves(
 // resource-cap: MAX_FIT_WORKERS = N
 const MAX_FIT_WORKERS: usize = 16;
 
-/// Refine every degree-one surface-intersection chart onto the exact
-/// intersection of its two supports. A refinement replaces the chart when
+/// Refine every degree-one surface-intersection chart, and every copy of one
+/// in [`ProjectedBrep::bounded_charts`], onto the exact intersection of its two
+/// supports. A refinement replaces the chart when
 /// its ends and chord error lie within the chart's stored fit tolerance; the
 /// chart's parameterization is unchanged, and its construction states the
 /// refined chord error, at least the linear resolution, as the cache's fit
@@ -258,15 +255,30 @@ pub fn refine_intersection_charts(
     };
     let mut charts = Vec::new();
     for (index, curve) in brep.curves.iter().enumerate() {
-        let CurveGeometry::Procedural {
-            construction,
-            cache: Some(SolvedCurveGeometry::Nurbs(stored)),
-        } = &curve.geometry
-        else {
-            continue;
-        };
-        let Some(&(sides, tolerance)) = targets.get(construction) else {
-            continue;
+        let (stored, sides, tolerance) = match &curve.geometry {
+            CurveGeometry::Procedural {
+                construction,
+                cache: Some(SolvedCurveGeometry::Nurbs(stored)),
+            } => {
+                let Some(&(sides, tolerance)) = targets.get(construction) else {
+                    continue;
+                };
+                (stored, sides, tolerance)
+            }
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(stored)) => {
+                let Some(chart) = brep.bounded_charts.get(&curve.id) else {
+                    continue;
+                };
+                let [first, second] = &chart.supports;
+                let (Some(first), Some(second)) = (side_of(first), side_of(second)) else {
+                    continue;
+                };
+                if chart.fit_tolerance <= REFINED_CHORD_TOLERANCE_MM {
+                    continue;
+                }
+                (stored, [first, second], chart.fit_tolerance)
+            }
+            _ => continue,
         };
         if stored.degree() != 1 {
             continue;
@@ -503,15 +515,21 @@ pub fn refine_intersection_charts(
     let mut out = Vec::with_capacity(kept.len());
     for (index, solved) in kept {
         let curve = &mut brep.curves[index];
-        if let CurveGeometry::Procedural {
-            construction,
-            cache,
-        } = &mut curve.geometry
-        {
-            *cache = Some(SolvedCurveGeometry::Nurbs(solved.curve.clone()));
-            let tolerance = solved.chord_error_mm.max(REFINED_CHORD_TOLERANCE_MM);
-            tolerances.insert(construction.clone(), tolerance);
-            out.push((curve.id.clone(), tolerance));
+        let tolerance = solved.chord_error_mm.max(REFINED_CHORD_TOLERANCE_MM);
+        match &mut curve.geometry {
+            CurveGeometry::Procedural {
+                construction,
+                cache,
+            } => {
+                *cache = Some(SolvedCurveGeometry::Nurbs(solved.curve.clone()));
+                tolerances.insert(construction.clone(), tolerance);
+                out.push((curve.id.clone(), tolerance));
+            }
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
+                *nurbs = solved.curve.clone();
+                out.push((curve.id.clone(), tolerance));
+            }
+            CurveGeometry::Solved(_) => {}
         }
     }
     for procedural in &mut brep.procedural_curves {
@@ -613,11 +631,7 @@ fn keeps_vertices(
 ) -> Result<bool, CodecError> {
     use super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    let CurveGeometry::Procedural {
-        cache: Some(cache @ SolvedCurveGeometry::Nurbs(stored_nurbs)),
-        ..
-    } = stored
-    else {
+    let Some(cache @ SolvedCurveGeometry::Nurbs(stored_nurbs)) = stored.solved() else {
         return Ok(true);
     };
     let (Some(stored_domain), Some(refined_domain)) = (
@@ -763,11 +777,7 @@ pub(crate) fn restate_refined_chart_edges(
         let Some(&geometry) = curves.get(curve) else {
             continue;
         };
-        let CurveGeometry::Procedural {
-            cache: Some(SolvedCurveGeometry::Nurbs(nurbs)),
-            ..
-        } = geometry
-        else {
+        let Some(SolvedCurveGeometry::Nurbs(nurbs)) = geometry.solved() else {
             continue;
         };
         let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
@@ -1003,7 +1013,7 @@ fn restate_refined_chart_pcurves(
 ) -> Result<(), CodecError> {
     use super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM;
     use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::geometry::SolvedCurveGeometry;
     type PcurveRestatement = (
         usize,
         f64,
@@ -1051,11 +1061,7 @@ fn restate_refined_chart_pcurves(
         let Some(&geometry) = curves.get(curve) else {
             continue;
         };
-        let CurveGeometry::Procedural {
-            cache: Some(SolvedCurveGeometry::Nurbs(nurbs)),
-            ..
-        } = geometry
-        else {
+        let Some(SolvedCurveGeometry::Nurbs(nurbs)) = geometry.solved() else {
             continue;
         };
         let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
@@ -2008,6 +2014,59 @@ pub enum BlendCacheIssue {
         /// Why no cache is solved.
         why: BlendUnsolved,
     },
+}
+
+impl std::fmt::Display for BlendUnsolved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SupportUnresolved(side) => write!(
+                f,
+                "support {side} is not a solved surface or a linear sweep that a face carries"
+            ),
+            Self::NoSpine => f.write_str("the blend states no spine curve"),
+            Self::NoCache => f.write_str("no section solve converges"),
+            Self::RollingFit { sections, rolling } => {
+                write!(f, "{sections}; rolling-ball fit: {rolling}")
+            }
+            Self::VerticesOffSpine => {
+                f.write_str("the face's vertices do not invert onto the spine")
+            }
+            Self::Missed { miss, allowed } => write!(
+                f,
+                "its cache misses a face vertex by {miss} mm, more than the {allowed} mm a \
+                 quarter of the radius allows"
+            ),
+        }
+    }
+}
+
+impl std::fmt::Display for BlendCacheIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Approximate {
+                face,
+                radius,
+                miss,
+                at_vertex,
+                allowed,
+            } => write!(
+                f,
+                "{face}: the cache of the rolling-ball blend of radius {radius} mm misses {} by \
+                 {miss} mm, more than the {allowed} mm boundary check tolerance; the face keeps \
+                 the cache and its procedural construction.",
+                if *at_vertex {
+                    "a face vertex"
+                } else {
+                    "a point sampled on the face's edges"
+                }
+            ),
+            Self::Unsolved { face, radius, why } => write!(
+                f,
+                "{face}: the rolling-ball blend of radius {radius} mm has no solved cache and \
+                 keeps its construction alone; section solve: {why}"
+            ),
+        }
+    }
 }
 
 /// The caches one completion sets and what it states about the faces.
@@ -4662,6 +4721,7 @@ pub fn complete_boundaries(
         pcurves: take(&mut model.pcurves),
         procedural_curves: take(&mut model.procedural_curves),
         procedural_surfaces: take(&mut model.procedural_surfaces),
+        bounded_charts: take(&mut decode.bounded_charts),
         ..ProjectedBrep::default()
     };
     let stored_spines = stored_spine_charts(&brep);
@@ -5063,6 +5123,24 @@ mod tests {
     use crate::xt::emitted::replay_solves::StateBaseline;
     use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy, ResourceLimits};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn an_unsolved_blend_states_why_neither_solve_gives_a_cache() {
+        let issue = BlendCacheIssue::Unsolved {
+            face: cadmpeg_ir::ids::FaceId::mint("test:model:face#1").unwrap(),
+            radius: 2.0,
+            why: BlendUnsolved::RollingFit {
+                sections: Box::new(BlendUnsolved::NoCache),
+                rolling: "the spine is a point".to_owned(),
+            },
+        };
+        assert_eq!(
+            issue.to_string(),
+            "test:model:face#1: the rolling-ball blend of radius 2 mm has no solved cache and \
+             keeps its construction alone; section solve: no section solve converges; \
+             rolling-ball fit: the spine is a point"
+        );
+    }
 
     #[test]
     fn ordered_fits_at_positive_step_preserves_serial_charge_and_refusal_order_with_interleaved_hits(

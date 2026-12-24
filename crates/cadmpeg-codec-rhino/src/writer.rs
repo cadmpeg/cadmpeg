@@ -4,6 +4,7 @@
 use crate::mesh::FaceIndexWidth;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::convert::Infallible;
 use std::io::{Seek, SeekFrom, Write};
 
 mod convert;
@@ -24,10 +25,15 @@ use cadmpeg_core::parallelism::{Ordered, Schedule};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::edge_ranges::{open_edge_ranges, EdgeRangePlan};
 use cadmpeg_ir::codec::write::{record_invalid, value_unwritable};
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::LoopBoundaryRole;
+use cadmpeg_ir::tessellation::MeshProperty;
+use cadmpeg_ir::topology::reversal::reverse_uses;
+use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
+use cadmpeg_ir::topology::{Loop, LoopBoundaryRole, PcurveUse};
 use sha2::{Digest, Sha256};
 
 use crate::chunks::{MAGIC, TCODE_ENDOFFILE, TCODE_SHORT};
@@ -809,11 +815,21 @@ fn brep_pieces(
         return Ok((vec![piece], findings));
     };
     let index = TopologyIndex::new(&ir);
-    let components = face_components(&ir);
+    let components = disjoint_set::groups(&connected_faces(
+        &geometry.faces,
+        &geometry.loops,
+        &geometry.coedges,
+        &geometry.edges,
+        Join::Edge,
+    ));
     let single = components.len() == 1;
     let pieces = components
         .into_iter()
-        .map(|faces| {
+        .map(|component| {
+            let faces: Vec<_> = component
+                .iter()
+                .map(|&face| &geometry.faces[face])
+                .collect();
             let identity = if single {
                 scope.identity.clone()
             } else {
@@ -1058,50 +1074,6 @@ fn edges_only_of(ir: &CadIr, faces: &BTreeSet<String>) -> BTreeSet<String> {
         .filter(|(_, only)| *only)
         .map(|(edge, _)| edge.to_owned())
         .collect()
-}
-
-/// The faces of `ir`, in sets joined through shared edges, each set in
-/// arena order.
-fn face_components(ir: &CadIr) -> Vec<Vec<&cadmpeg_ir::topology::Face>> {
-    use std::collections::HashMap;
-
-    let geometry = &ir.geometry;
-    let loops = geometry
-        .loops
-        .iter()
-        .map(|loop_| (loop_.id.as_str(), loop_))
-        .collect::<HashMap<_, _>>();
-    let coedges = geometry
-        .coedges
-        .iter()
-        .map(|coedge| (coedge.id.as_str(), coedge))
-        .collect::<HashMap<_, _>>();
-    let mut parent = (0..geometry.faces.len()).collect::<Vec<_>>();
-    let mut first_face = HashMap::<&str, usize>::new();
-    for (index, face) in geometry.faces.iter().enumerate() {
-        let edges = face
-            .loops
-            .stated()
-            .filter_map(|id| loops.get(id.as_str()))
-            .flat_map(|loop_| loop_.coedges())
-            .filter_map(|id| coedges.get(id.as_str()))
-            .map(|coedge| coedge.edge.as_str());
-        for edge in edges {
-            let other = *first_face.entry(edge).or_insert(index);
-            cadmpeg_ir::disjoint_set::union_to_least(&mut parent, index, other);
-        }
-    }
-    let mut components = Vec::<Vec<&cadmpeg_ir::topology::Face>>::new();
-    let mut slots = HashMap::<usize, usize>::new();
-    for (index, face) in geometry.faces.iter().enumerate() {
-        let key = cadmpeg_ir::disjoint_set::root(&mut parent, index);
-        let slot = *slots.entry(key).or_insert_with(|| {
-            components.push(Vec::new());
-            components.len() - 1
-        });
-        components[slot].push(face);
-    }
-    components
 }
 
 /// The Brep object record of `scope`, the validation losses of its geometry,
@@ -1375,12 +1347,9 @@ fn placed_brep(
     }
     if orientation < 0.0 {
         for face in &mut geometry.faces {
-            face.sense = match face.sense {
-                cadmpeg_ir::topology::Sense::Forward => cadmpeg_ir::topology::Sense::Reversed,
-                cadmpeg_ir::topology::Sense::Reversed => cadmpeg_ir::topology::Sense::Forward,
-            };
+            face.sense = face.sense.reversed();
         }
-        reverse_loops(geometry)?;
+        reverse_loops(geometry);
     }
     let loss = value_unwritable(
         "Rhino",
@@ -1391,101 +1360,48 @@ fn placed_brep(
     Ok((placed, loss))
 }
 
-/// Reverses each loop of `geometry`: the ring order, each coedge's sense, and
-/// each coedge's pcurve uses, which keep their pcurve interval in the other
-/// direction. A reflection turns a loop the other way about its face's
-/// oriented normal. A use whose interval is not derivable is dropped with its
-/// pcurve: a plane face takes the trim from its edge, and a NURBS face then
-/// refuses the coedge.
-fn reverse_loops(geometry: &mut cadmpeg_ir::document::Topology) -> Result<(), CodecError> {
+/// Turns each loop of `geometry` the other way. A reflection turns a loop the
+/// other way about its face's oriented normal. A coedge's use whose interval is
+/// not derivable is dropped with its pcurve: a plane face takes the trim from
+/// its edge, and a NURBS face then refuses the coedge.
+fn reverse_loops(geometry: &mut cadmpeg_ir::document::Topology) {
     let edge_ranges = geometry
         .edges
         .iter()
         .filter_map(|edge| Some((edge.id.as_str(), edge.param_range()?.get())))
-        .collect::<std::collections::HashMap<_, _>>();
+        .collect::<HashMap<_, _>>();
     let pcurves = geometry
         .pcurves
         .iter()
         .map(|pcurve| (pcurve.id.as_str(), pcurve))
-        .collect::<std::collections::HashMap<_, _>>();
-    let uses = geometry
-        .coedges
-        .iter()
-        .map(|coedge| {
-            let edge_range = edge_ranges.get(coedge.edge.as_str()).copied();
-            coedge
-                .pcurves
-                .iter()
-                .filter_map(|use_| {
-                    let Some(pcurve) = pcurves.get(use_.pcurve.as_str()) else {
-                        return Some(use_.clone());
-                    };
-                    let [start, end] = convert::use_interval(use_, pcurve, edge_range).ok()?;
-                    let range =
-                        cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-                            end, start,
-                        ])
-                        .ok()?;
-                    Some(cadmpeg_ir::topology::PcurveUse {
-                        parameter_range: Some(range),
-                        ..use_.clone()
-                    })
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    for (coedge, uses) in geometry.coedges.iter_mut().zip(uses) {
-        coedge.sense = match coedge.sense {
-            cadmpeg_ir::topology::Sense::Forward => cadmpeg_ir::topology::Sense::Reversed,
-            cadmpeg_ir::topology::Sense::Reversed => cadmpeg_ir::topology::Sense::Forward,
-        };
-        coedge.pcurves = uses;
+        .collect::<HashMap<_, _>>();
+    let interval = |use_: &PcurveUse, edge_range: Option<[f64; 2]>| {
+        let pcurve = pcurves.get(use_.pcurve.as_str())?;
+        DirectedParameterRange::new(convert::use_interval(use_, pcurve, edge_range).ok()?).ok()
+    };
+    for coedge in &mut geometry.coedges {
+        let edge_range = edge_ranges.get(coedge.edge.as_str()).copied();
+        coedge.sense = coedge.sense.reversed();
+        coedge
+            .pcurves
+            .retain(|use_| interval(use_, edge_range).is_some());
+        let Ok(()) = reverse_uses(&mut coedge.pcurves, |use_| {
+            Ok::<_, Infallible>(interval(use_, edge_range))
+        });
+    }
+    for loop_ in &mut geometry.loops {
+        let Ok(()) = loop_
+            .boundary
+            .reverse(|use_| Ok::<_, Infallible>(interval(use_, None)));
     }
     let used = geometry
         .coedges
         .iter()
-        .flat_map(|coedge| coedge.pcurves.iter().map(|use_| use_.pcurve.clone()))
-        .chain(geometry.loops.iter().flat_map(|loop_| {
-            loop_
-                .anchored_vertex_uses()
-                .iter()
-                .flat_map(|vertex| vertex.pcurves.iter().map(|use_| use_.pcurve.clone()))
-                .chain(
-                    loop_
-                        .singular_vertex()
-                        .into_iter()
-                        .flat_map(|(_, uses)| uses.iter().map(|use_| use_.pcurve.clone())),
-                )
-        }))
+        .flat_map(|coedge| &coedge.pcurves)
+        .chain(geometry.loops.iter().flat_map(Loop::vertex_pcurves))
+        .map(|use_| use_.pcurve.clone())
         .collect::<BTreeSet<_>>();
     geometry.pcurves.retain(|pcurve| used.contains(&pcurve.id));
-    for loop_ in &mut geometry.loops {
-        let old = loop_.coedges().to_vec();
-        if old.is_empty() {
-            continue;
-        }
-        let vertex_uses = loop_
-            .anchored_vertex_uses()
-            .iter()
-            .map(|vertex| {
-                let position = old.iter().position(|id| *id == vertex.after);
-                cadmpeg_ir::topology::AnchoredVertexUse {
-                    after: position.map_or_else(
-                        || vertex.after.clone(),
-                        |position| old[(position + 1) % old.len()].clone(),
-                    ),
-                    ..vertex.clone()
-                }
-            })
-            .rev()
-            .collect();
-        let mut coedges = old;
-        coedges.reverse();
-        loop_.replace_ring(coedges, vertex_uses).map_err(|error| {
-            CodecError::malformed(format_args!("loop {}: {error}", loop_.id.as_str()))
-        })?;
-    }
-    Ok(())
 }
 
 /// The curve object record of the joined curve `curve`: one NURBS curve over
@@ -1539,7 +1455,6 @@ fn prepare_write(
     schedule: Schedule,
 ) -> Result<WritePlan, CodecError> {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::topology::BodyKind;
 
     let mut losses = Vec::new();
     let angular = if ir.tolerances.angular.get() > std::f64::consts::PI {
@@ -1567,18 +1482,20 @@ fn prepare_write(
     let compounds = convert::CompoundIndex::new(ir);
     let components = compounds.components(topology_curves.iter().copied().collect::<Vec<_>>());
     topology_curves.extend(components);
-    let general = geometry
-        .bodies
-        .iter()
-        .filter(|body| body.kind == BodyKind::General)
-        .map(|body| (body, general_scope(ir, body)))
-        .collect::<Vec<_>>();
-    for (_, scope) in &general {
+    let mut materials = materials::MaterialPlan::prepare(ir)?;
+    let mut point_bodies = point_scopes(ir);
+    // One point object has one material.
+    point_bodies.retain(|scope| {
+        !scope
+            .vertices
+            .iter()
+            .any(|vertex| materials.binds_point(&vertex.point))
+    });
+    for scope in &point_bodies {
         held.extend(scope.held.iter().copied());
-        topology_points.extend(scope.points.iter().copied());
+        topology_points.extend(scope.vertices.iter().map(|vertex| vertex.point.as_str()));
     }
 
-    let mut materials = materials::MaterialPlan::prepare(ir)?;
     let mut product_plan = product::ProductPlan::prepare(ir);
     let mut records = Records {
         file: std::io::Cursor::new(Vec::new()),
@@ -1591,18 +1508,11 @@ fn prepare_write(
     let mut brep_styles = Vec::with_capacity(breps.len());
     for scope in &breps {
         let body = &scope.ir.geometry.bodies[0];
-        let body_id = body.id.as_str();
-        let owner_def = product_plan.body_owner(body_id);
+        let owner = product_plan.body_owner(body.id.as_str());
         let faces = scope.ir.geometry.faces.iter().collect::<Vec<_>>();
-        let (mut style, face_styles) = materials.brep_style(
-            &scope.identity,
-            body_id,
-            owner_def,
-            body.color,
-            body.visible,
-            &faces,
-        )?;
-        style.idef_member = product_plan.is_idef_body(body_id);
+        let (mut style, face_styles) =
+            materials.brep_style(&scope.identity, body, owner, &faces)?;
+        style.idef_member = product_plan.is_idef_body(body.id.as_str());
         brep_styles.push((style, face_styles));
     }
     let brep_inputs = breps.iter().zip(&brep_styles).collect::<Vec<_>>();
@@ -1775,12 +1685,7 @@ fn prepare_write(
     for point in geometry.points.iter().filter(|point| {
         !topology_points.contains(point.id.as_str()) && !is_support(point.source_object.as_ref())
     }) {
-        let style = materials.object_style(
-            &materials::TargetKey::Point(point.id.as_str().to_owned()),
-            None,
-            None,
-            None,
-        );
+        let style = materials.object_style(&point.id, None, None);
         let built = point_record(point.position().get(), point.id.as_str(), None, style);
         if let Some(record) = records.admit(point.id.as_str(), built)? {
             records.file.write_all(&record)?;
@@ -1792,18 +1697,22 @@ fn prepare_write(
         .points
         .iter()
         .rev()
-        .take(if general.is_empty() { 0 } else { usize::MAX })
+        .take(if point_bodies.is_empty() {
+            0
+        } else {
+            usize::MAX
+        })
         .map(|p| (&p.id, p))
         .collect::<std::collections::HashMap<_, _>>();
-    for (body, scope) in &general {
+    for scope in &point_bodies {
+        let body = scope.body;
         let mut style = materials.object_style(
-            &materials::TargetKey::Body(body.id.as_str().to_owned()),
+            &body.id,
             product_plan.body_owner(body.id.as_str()),
-            body.color,
             body.visible,
         );
         style.idef_member = product_plan.is_idef_body(body.id.as_str());
-        let built = point_group(&points_by_id, body, scope).and_then(|group| {
+        let built = point_group(&points_by_id, scope).and_then(|group| {
             let name = written_name(body.name.as_deref());
             let bbox = product::BBox::from_points(group.points.iter().copied());
             let record = if let [point] = group.points.as_slice() {
@@ -1862,12 +1771,7 @@ fn prepare_write(
         let Some(curve) = free_by_id.get(id).copied() else {
             continue;
         };
-        let style = materials.object_style(
-            &materials::TargetKey::Curve(id.to_owned()),
-            None,
-            None,
-            None,
-        );
+        let style = materials.object_style(&curve.id, None, None);
         match joined_curve_record(ctx, &compounds, curve, style) {
             Ok(record) => {
                 records.file.write_all(&record)?;
@@ -1889,12 +1793,7 @@ fn prepare_write(
         .copied()
         .filter(|curve| !covered.contains(curve.id.as_str()))
     {
-        let style = materials.object_style(
-            &materials::TargetKey::Curve(curve.id.as_str().to_owned()),
-            None,
-            None,
-            None,
-        );
+        let style = materials.object_style(&curve.id, None, None);
         let built = WritableObjectCurve::try_new(curve)
             .and_then(|writable| writable.payload())
             .and_then(|(class, payload)| {
@@ -1919,12 +1818,7 @@ fn prepare_write(
         .iter()
         .filter(|surface| !topology_surfaces.contains(surface.id.as_str()))
     {
-        let style = materials.object_style(
-            &materials::TargetKey::Surface(surface.id.as_str().to_owned()),
-            None,
-            None,
-            None,
-        );
+        let style = materials.object_style(&surface.id, None, None);
         let built = WritableFaceSurface::try_new(surface)
             .and_then(WritableFaceSurface::payload)
             .and_then(|(class, payload)| {
@@ -1949,25 +1843,18 @@ fn prepare_write(
         .iter()
         .filter(|mesh| !withheld.contains(mesh.id.as_str()))
     {
-        let (own_name, own_color, own_visible) = match &mesh.of {
-            cadmpeg_ir::tessellation::Meshed::Definition {
-                name,
-                color,
-                visible,
-                ..
-            } => (
+        let (own_name, own_visible) = match &mesh.of {
+            cadmpeg_ir::tessellation::Meshed::Definition { name, visible, .. } => (
                 name.as_ref()
                     .map(cadmpeg_core::text::NonBlankString::as_str),
-                *color,
                 *visible,
             ),
-            _ => (None, None, None),
+            _ => (None, None),
         };
         let written_mesh_name = written_name(own_name);
         let mut style = materials.object_style(
-            &materials::TargetKey::Tessellation(mesh.id.as_str().to_owned()),
+            &mesh.id,
             product_plan.mesh_owner(mesh.id.as_str()),
-            own_color,
             own_visible,
         );
         style.idef_member = product_plan.is_idef_mesh(mesh.id.as_str());
@@ -2033,12 +1920,8 @@ fn prepare_write(
         };
         let style = if let Some(body) = body {
             let body_id = body.id.as_str();
-            let mut style = materials.object_style(
-                &materials::TargetKey::Body(body_id.to_owned()),
-                product_plan.body_owner(body_id),
-                body.color,
-                body.visible,
-            );
+            let mut style =
+                materials.object_style(&body.id, product_plan.body_owner(body_id), body.visible);
             style.idef_member = product_plan.is_idef_body(body_id);
             style
         } else {
@@ -3818,7 +3701,8 @@ struct MeshAdmission {
 
 /// Admits a mesh whose counts and values 3DM holds. A channel the archive
 /// cannot state, and the strips, feature edges, corner normals, triangle
-/// groups, and texture assignments, are written without and named.
+/// groups, texture assignments, and texture coordinates, are written without
+/// and named.
 fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmission, CodecError> {
     let vertex_count = mesh.vertices().len();
     if vertex_count == 0
@@ -3844,21 +3728,8 @@ fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmis
             mesh.id
         )));
     }
-    let mut omitted = [
-        (!mesh.strip_lengths().is_empty(), "strips"),
-        (!mesh.feature_edges().is_empty(), "feature edges"),
-        (!mesh.per_corner_normals().is_empty(), "corner normals"),
-        (!mesh.triangle_groups().is_empty(), "triangle groups"),
-        (
-            !mesh.texture_assignments().is_empty(),
-            "texture assignments",
-        ),
-    ]
-    .into_iter()
-    .filter(|(present, _)| *present)
-    .map(|(_, values)| values.to_owned())
-    .collect::<Vec<_>>();
     let mut channels = BTreeSet::new();
+    let mut unheld_channels = Vec::new();
     for channel in mesh.channels() {
         let expected = match channel.kind() {
             CHANNEL_UV => Some(8),
@@ -3873,7 +3744,7 @@ fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmis
                 && channels.insert(channel.kind().to_owned())
         });
         if !admitted {
-            omitted.push(format!("channel {}", channel.kind()));
+            unheld_channels.push(format!("channel {}", channel.kind()));
         }
     }
     let mut vertex_colors = Vec::new();
@@ -3891,8 +3762,23 @@ fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmis
                     unit_color_channel(1.0 - color.a())?,
                 ]);
             }
-        } else {
-            omitted.push("colors".to_owned());
+        }
+    }
+    let mut omitted = Vec::new();
+    for property in mesh.stated_properties() {
+        match property {
+            MeshProperty::Strips => omitted.push("strips".to_owned()),
+            MeshProperty::FeatureEdges
+            | MeshProperty::CornerNormals
+            | MeshProperty::TriangleGroups
+            | MeshProperty::TextureAssignments
+            | MeshProperty::TextureCoordinates => omitted.push(property.name().to_owned()),
+            MeshProperty::Channels => omitted.append(&mut unheld_channels),
+            MeshProperty::Colors if vertex_colors.is_empty() => {
+                omitted.push(property.name().to_owned());
+            }
+            MeshProperty::Colors | MeshProperty::ChordalDeflection | MeshProperty::SourceObject => {
+            }
         }
     }
     Ok(MeshAdmission {
@@ -3902,58 +3788,80 @@ fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmis
     })
 }
 
-/// The records a General body holds, which the writer writes as one point
-/// object of its free vertices.
-struct GeneralScope<'a> {
+/// A body that the writer writes as one point object of its free vertices.
+struct PointScope<'a> {
+    body: &'a cadmpeg_ir::topology::Body,
     /// Each topology record of the body.
     held: BTreeSet<&'a str>,
-    /// Each point its vertices use.
-    points: BTreeSet<&'a str>,
+    /// Its free vertices, in arena order.
     vertices: Vec<&'a cadmpeg_ir::topology::Vertex>,
 }
 
-/// The regions, shells, and free vertices of the General body `body`.
-fn general_scope<'a>(ir: &'a CadIr, body: &'a cadmpeg_ir::topology::Body) -> GeneralScope<'a> {
+/// Each General body and each body of points alone, with the regions, shells,
+/// and free vertices it holds.
+fn point_scopes(ir: &CadIr) -> Vec<PointScope<'_>> {
+    use std::collections::HashMap;
+
     let geometry = &ir.geometry;
-    let mut held = BTreeSet::from([body.id.as_str()]);
-    let regions = geometry
-        .regions
+    let points = geometry.point_bodies();
+    let mut scopes = geometry
+        .bodies
         .iter()
-        .filter(|region| region.body == body.id)
+        .filter(|body| {
+            body.kind == cadmpeg_ir::topology::BodyKind::General || points.contains(&body.id)
+        })
+        .map(|body| PointScope {
+            body,
+            held: BTreeSet::from([body.id.as_str()]),
+            vertices: Vec::new(),
+        })
         .collect::<Vec<_>>();
-    held.extend(regions.iter().map(|region| region.id.as_str()));
-    let stated = regions
+    if scopes.is_empty() {
+        return scopes;
+    }
+    let by_body = scopes
         .iter()
-        .flat_map(|region| region.stated_shells().map(move |id| (&region.id, id)))
-        .collect::<BTreeSet<_>>();
-    let shells = geometry
-        .shells
-        .iter()
-        .filter(|shell| stated.contains(&(&shell.region, &shell.id)))
-        .collect::<Vec<_>>();
-    held.extend(shells.iter().map(|shell| shell.id.as_str()));
-    let free = shells
-        .iter()
-        .flat_map(|shell| shell.free_vertices().map(cadmpeg_ir::ids::VertexId::as_str))
-        .collect::<BTreeSet<_>>();
-    let vertices = geometry
+        .enumerate()
+        .map(|(scope, held)| (&held.body.id, scope))
+        .collect::<HashMap<_, _>>();
+    let mut by_shell = HashMap::new();
+    for region in &geometry.regions {
+        if let Some(&scope) = by_body.get(&region.body) {
+            scopes[scope].held.insert(region.id.as_str());
+            by_shell.extend(
+                region
+                    .stated_shells()
+                    .map(|shell| ((&region.id, shell), scope)),
+            );
+        }
+    }
+    let mut free = vec![BTreeSet::<usize>::new(); scopes.len()];
+    let places = geometry
         .vertices
         .iter()
-        .filter(|vertex| free.contains(vertex.id.as_str()))
-        .collect::<Vec<_>>();
-    held.extend(vertices.iter().map(|vertex| vertex.id.as_str()));
-    GeneralScope {
-        held,
-        points: vertices
-            .iter()
-            .map(|vertex| vertex.point.as_str())
-            .collect(),
-        vertices,
+        .enumerate()
+        .map(|(place, vertex)| (&vertex.id, place))
+        .collect::<HashMap<_, _>>();
+    for shell in &geometry.shells {
+        if let Some(&scope) = by_shell.get(&(&shell.region, &shell.id)) {
+            scopes[scope].held.insert(shell.id.as_str());
+            free[scope].extend(shell.free_vertices().filter_map(|id| places.get(id)));
+        }
     }
+    for (scope, free) in scopes.iter_mut().zip(free) {
+        scope.vertices = free
+            .into_iter()
+            .map(|place| &geometry.vertices[place])
+            .collect();
+        scope
+            .held
+            .extend(scope.vertices.iter().map(|vertex| vertex.id.as_str()));
+    }
+    scopes
 }
 
-/// The points of a General body's free vertices, placed by the body
-/// placement, and the vertices whose tolerance 3DM does not hold.
+/// The points of a body's free vertices, placed by the body placement,
+/// and the vertices whose tolerance 3DM does not hold.
 struct PointGroup {
     points: Vec<cadmpeg_ir::math::Point3>,
     tolerant_vertices: Vec<String>,
@@ -3961,9 +3869,9 @@ struct PointGroup {
 
 fn point_group(
     by_id: &std::collections::HashMap<&cadmpeg_ir::ids::PointId, &cadmpeg_ir::topology::Point>,
-    body: &cadmpeg_ir::topology::Body,
-    scope: &GeneralScope<'_>,
+    scope: &PointScope<'_>,
 ) -> Result<PointGroup, CodecError> {
+    let body = scope.body;
     let mut points = Vec::new();
     for vertex in &scope.vertices {
         let point = by_id
