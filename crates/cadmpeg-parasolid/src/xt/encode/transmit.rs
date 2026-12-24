@@ -26,7 +26,7 @@ use crate::xt::carrier::geometry_work::{
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
+use cadmpeg_ir::geometry::nurbs::arc::{parabola_poles, RationalArc};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::surface_payloads::{
     AxisRevolutionSurfaceConstruction, BlendSurfacePayload, LinearSweepSurfaceConstruction,
@@ -261,36 +261,6 @@ fn harmonic_pcurve_axes(geometry: &PcurveGeometry) -> Option<([f64; 2], [[f64; 2
         )),
         _ => None,
     }
-}
-
-/// The three poles of the parabola `vertex + t² / (4 focal) x + t y` over the
-/// parameter extent `[first, last]` as one non-rational quadratic Bézier
-/// segment. A polynomial of degree two in `t` is its own Bézier form over any
-/// interval, so the segment keeps the parabola parameter.
-fn parabola_poles(
-    vertex: [f64; 2],
-    [x_axis, y_axis]: [[f64; 2]; 2],
-    focal: f64,
-    [first, last]: [f64; 2],
-) -> [[f64; 2]; 3] {
-    let point = |t: f64| {
-        let axial = t * t / (4.0 * focal);
-        [
-            vertex[0] + axial * x_axis[0] + t * y_axis[0],
-            vertex[1] + axial * x_axis[1] + t * y_axis[1],
-        ]
-    };
-    let half = 0.5 * (last - first);
-    let slope = first / (2.0 * focal);
-    let start = point(first);
-    [
-        start,
-        [
-            start[0] + half * (slope * x_axis[0] + y_axis[0]),
-            start[1] + half * (slope * x_axis[1] + y_axis[1]),
-        ],
-        point(last),
-    ]
 }
 
 impl PcurveCarrier {
@@ -1547,11 +1517,12 @@ fn build_pcurve_carrier(
             let vertex = parabola.vertex().as_raw();
             let x_axis = parabola.x_axis().as_raw();
             let y_axis = parabola.y_axis().as_raw();
+            let along = 0.25 / parabola.focal_distance().get();
             let mut poles = Vec::with_capacity(6);
             for ir_point in parabola_poles(
                 [vertex.u, vertex.v],
-                [[x_axis.u, x_axis.v], [y_axis.u, y_axis.v]],
-                parabola.focal_distance().get(),
+                [along * x_axis.u, along * x_axis.v],
+                [0.5 * y_axis.u, 0.5 * y_axis.v],
                 extent,
             ) {
                 poles.extend(serialized_pcurve_uv(unit_class, sources.profile, ir_point));

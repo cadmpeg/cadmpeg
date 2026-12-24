@@ -2186,7 +2186,7 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
             (reference, None, false)
         } else if let Some(solved) = solved.filter(|solved| geometry::surface_is_supported(solved))
         {
-            let basis = geometry::emitted_basis(solved);
+            let basis = solved.unplaced();
             // A rational net states an elliptical cone exactly; STEP has no
             // analytic surface for one.
             let mut net = None;

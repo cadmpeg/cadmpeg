@@ -18,7 +18,6 @@ mod assembly;
 mod bind;
 mod constraints;
 mod expr;
-mod fit;
 mod make;
 pub(crate) mod names;
 mod operations;

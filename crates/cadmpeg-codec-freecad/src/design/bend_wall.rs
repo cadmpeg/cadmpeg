@@ -792,7 +792,7 @@ impl<'a> StoredShapes<'a> {
     fn outward_normal(&self, id: &str) -> Option<Vector3> {
         let face = self.faces.get(id)?;
         let surface = self.surfaces.get(face.surface.as_str())?;
-        let shown = placed::surface(surface)?;
+        let shown = surface.geometry.solved()?.flattened()?;
         let SolvedSurfaceGeometry::Plane(plane) = shown.as_ref() else {
             return None;
         };

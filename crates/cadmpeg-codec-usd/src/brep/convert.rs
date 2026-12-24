@@ -14,7 +14,7 @@ use super::{
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
 use cadmpeg_core::parallelism::{Ordered, Schedule};
-use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
+use cadmpeg_ir::geometry::nurbs::arc::{parabola_poles, RationalArc};
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::reflected_knots;
@@ -220,24 +220,16 @@ pub(crate) fn analytic_curve(
         )?,
         CurveKind::Parabola => {
             let focal = param(0)?;
-            let at = |t: f64| {
-                add(
-                    origin,
-                    add(
-                        scaled(x_axis, focal * t * t),
-                        scaled(y_axis, 2.0 * focal * t),
-                    ),
-                )
-            };
-            let tangent = add(
-                scaled(x_axis, 2.0 * focal * start),
-                scaled(y_axis, 2.0 * focal),
+            let poles = parabola_poles(
+                origin,
+                scaled(x_axis, focal),
+                scaled(y_axis, focal),
+                [start, end],
             );
-            let middle = add(at(start), scaled(tangent, (end - start) / 2.0));
             (
                 NurbsCurveRecord {
                     order: 3,
-                    points: vec![at(start), middle, at(end)],
+                    points: poles.to_vec(),
                     weights: vec![1.0, 1.0, 1.0],
                     knots: vec![start, start, start, end, end, end],
                     form: Form::Open,

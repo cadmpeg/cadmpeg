@@ -59,7 +59,6 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::placement;
 use cadmpeg_ir::geometry::{
     blends::BlendRadiusLaw, procedural_curves::ProceduralCurveDefinition,
     procedural_surfaces::ProceduralSurfaceDefinition, CurveGeometry, SolvedCurveGeometry,
@@ -824,7 +823,7 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
         .enumerate()
         .filter_map(|(index, surface)| match &surface.geometry {
             SurfaceGeometry::Solved(solved @ SolvedSurfaceGeometry::Transformed(_)) => {
-                placed_surface_chain(solved).map(|written| (index, written, None))
+                Some((index, solved.flattened()?.into_owned(), None))
             }
             SurfaceGeometry::Solved(_) => None,
             SurfaceGeometry::Procedural {
@@ -832,7 +831,10 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
                 cache: Some(cache),
             } => Some((
                 index,
-                placed_surface_chain(cache).unwrap_or_else(|| cache.clone()),
+                cache
+                    .flattened()
+                    .unwrap_or(Cow::Borrowed(cache))
+                    .into_owned(),
                 Some(describe::procedural_surface_kind(ir, construction)),
             )),
             SurfaceGeometry::Procedural { cache: None, .. } => None,
@@ -854,9 +856,12 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
         .iter()
         .enumerate()
         .filter_map(|(index, curve)| match &curve.geometry {
-            CurveGeometry::Solved(solved @ SolvedCurveGeometry::Transformed(_)) => {
-                placed_curve_chain(solved).map(|written| Ok((index, written, None, Vec::new())))
-            }
+            CurveGeometry::Solved(solved @ SolvedCurveGeometry::Transformed(_)) => Some(Ok((
+                index,
+                solved.flattened()?.into_owned(),
+                None,
+                Vec::new(),
+            ))),
             CurveGeometry::Solved(_) => None,
             CurveGeometry::Procedural { cache: Some(_), .. }
                 if chart(&chart_index, &curve.geometry, BlendSupports::Refused).is_some() =>
@@ -867,7 +872,10 @@ fn reduced_model(ir: &CadIr) -> Result<Reduction<'_>, ResourceLimit> {
                 construction,
                 cache: Some(cache),
             } => {
-                let written = placed_curve_chain(cache).unwrap_or_else(|| cache.clone());
+                let written = cache
+                    .flattened()
+                    .unwrap_or(Cow::Borrowed(cache))
+                    .into_owned();
                 let dropped = match intervals.dropped(&curve.id, &written) {
                     Ok(dropped) => dropped,
                     Err(limit) => return Some(Err(limit)),
@@ -1412,38 +1420,6 @@ fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<Omitted
         .curves
         .retain(|curve| !omitted_curves.contains(&curve.id));
     (Cow::Owned(owned), omitted)
-}
-
-/// The leaf basis of a placed surface chain with the composed placement
-/// applied, or `None` when `geometry` is not placed or a placement does not
-/// keep the basis parameterization.
-fn placed_surface_chain(geometry: &SolvedSurfaceGeometry) -> Option<SolvedSurfaceGeometry> {
-    let mut placements = Vec::new();
-    let mut current = geometry;
-    while let SolvedSurfaceGeometry::Transformed(placed) = current {
-        placements.push(placed.transform());
-        current = placed.basis();
-    }
-    if placements.is_empty() {
-        return None;
-    }
-    placement::placed_surface(placement::composed(&placements)?, current)
-}
-
-/// The leaf basis of a placed curve chain with the composed placement applied,
-/// or `None` when `geometry` is not placed or a placement does not keep the
-/// basis parameterization.
-fn placed_curve_chain(geometry: &SolvedCurveGeometry) -> Option<SolvedCurveGeometry> {
-    let mut placements = Vec::new();
-    let mut current = geometry;
-    while let SolvedCurveGeometry::Transformed(placed) = current {
-        placements.push(placed.transform());
-        current = placed.basis();
-    }
-    if placements.is_empty() {
-        return None;
-    }
-    placement::placed_curve(placement::composed(&placements)?, current)
 }
 
 mod opaque;

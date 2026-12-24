@@ -1005,37 +1005,6 @@ fn quarter_arcs_evaluate_a_skew_harmonic_curve_at_the_mapped_angle() {
     }
 }
 
-#[test]
-fn a_parabola_segment_keeps_the_parabola_parameter() {
-    use super::parabola_poles;
-
-    let vertex = [0.5, -1.0];
-    let axes = [[0.6, 0.8], [-0.8, 0.6]];
-    let focal = 0.75;
-    let extent = [-1.25, 2.5];
-    let poles: Vec<([f64; 2], f64)> = parabola_poles(vertex, axes, focal, extent)
-        .into_iter()
-        .map(|pole| (pole, 1.0))
-        .collect();
-    let knots = [
-        extent[0], extent[0], extent[0], extent[1], extent[1], extent[1],
-    ];
-    for step in 0..=8_u8 {
-        let t = extent[0] + (extent[1] - extent[0]) * f64::from(step) / 8.0;
-        let axial = t * t / (4.0 * focal);
-        let expected = [
-            vertex[0] + axial * axes[0][0] + t * axes[1][0],
-            vertex[1] + axial * axes[0][1] + t * axes[1][1],
-        ];
-        let point = written_pcurve_uv(2, &knots, &poles, false, t);
-        assert!(
-            (point.u - expected[0]).abs() <= CIRCLE_UV_TOLERANCE
-                && (point.v - expected[1]).abs() <= CIRCLE_UV_TOLERANCE,
-            "t {t}: {point:?} != {expected:?}"
-        );
-    }
-}
-
 /// The unit cube with one rolling-ball blend of signed radius `radius` on its
 /// first two plane surfaces about its first curve, the second support offset
 /// on the reversed side, and `supports` replacing the support pair when given.
