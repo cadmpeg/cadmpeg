@@ -34,6 +34,7 @@ mod fillet_set_laws;
 mod flange_heights;
 mod fold_line_angles;
 mod full_native;
+mod fusion_base_feature_names;
 mod fusion_body_to_component;
 mod fusion_boundary_fill;
 mod fusion_box_primitives;

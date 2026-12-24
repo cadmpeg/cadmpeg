@@ -2043,6 +2043,18 @@ sha256 = "91a715c10e540447c4064098ecf0d50e60b920f2c891dceec96b86e6a48c4677"
 notes = "CC0 Fusion API save. New-body Boundary Fill between two overlapping boxes; the kept cell is the part of the tall box above the wide box, and both tools stay."
 
 [[file]]
+filename = "f3d/base_feature_two_named_bodies.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "f0ba70aa84d0037a73b98ae4378a93971516415db6502208d3434811e03fe234"
+notes = "CC0 Fusion API save. One Base Feature with the box bodies K, 40 x 30 x 10 mm, and L, 10 x 10 x 10 mm."
+
+[[file]]
 filename = "f3d/boundary_fill_two_cells.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
