@@ -18,6 +18,9 @@ use cadmpeg_ir::math::planar::line_projection_parameter;
 
 use std::f64::consts::TAU;
 
+/// Members of a ring, each with the piece numbers that it counts.
+type CountedMembers = Vec<(SketchEntityUse, [u32; 2])>;
+
 /// Angular tolerance in radians for treating an arc span as a full circle.
 const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
 
@@ -348,7 +351,7 @@ pub(in crate::design) fn members_of_lengthened_lines(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<(SketchEntityUse, [u32; 2])>>, CodecError> {
+) -> Result<Option<CountedMembers>, CodecError> {
     if !ring
         .len()
         .checked_mul(ring.len())
