@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The walk over datums (§6.2).
 
-use cadmpeg_core::CodecError;
-
 use crate::design::ops::datum::{Datum, DatumElement};
 
-use super::{Visit, Walk};
-
-normalize_fields! {
+walk_fields! {
     struct Datum { element, link, native_options, source_settings }
     enum DatumElement {
         Points(f0),

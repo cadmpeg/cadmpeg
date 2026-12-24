@@ -1,38 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The walk over surfacing, wireframe, forms, and meshes (§6.6).
 
-use cadmpeg_core::CodecError;
-
 use crate::design::ops::surface::{
     BoundaryFill, BridgeEnd, CircleMode, CombineOperand, CurveDefinition, CurveFeature,
     CurveOffset, EquationCoordinates, Extend, ExtendLimit, FaceReference, Form, Healing,
     ImplicitSection, ImplicitSweep, Knit, LineLength, LineMode, MeshFeature, MeshKind, Patch,
-    PatchBounds, PatchEdge, SplineCurve, SplinePoint, TextCurve, TextPlacement, Unsew, UnsewFaces,
+    PatchBounds, PatchEdge, ReduceTarget, SplineCurve, SplinePoint, TextCurve, TextPlacement,
+    Unsew, UnsewFaces,
 };
 
-use super::{Visit, Walk};
-
-normalize_fields! {
+walk_fields! {
     struct BoundaryFill {
+        cap_planar,
+        merge,
         tools,
         cells,
-        regions: _,
-        cap_planar: _,
-        merge: _,
-        tools_after: _,
         boolean,
         native_options,
         source_settings,
+        regions: _,
+        tools_after: _,
     }
-    struct BridgeEnd { curve, at, continuity: _, tension: _, reversed: _ }
+    struct BridgeEnd { tension, reversed, curve, at, continuity: _ }
     enum CircleMode {
         ThreeGuides { guides },
-        TwoGuidesRadius { guides, radius },
+        TwoGuidesRadius { guides, radius => "CircleMode::TwoGuidesRadius.radius" },
         CenterAngles { center, reference, from: _, angles },
-        CenterRadius { center, radius },
+        CenterRadius { center, radius => "CircleMode::CenterRadius.radius" },
         TangentTwoGuides { passing, limit, surface },
-        TangentGuideRadius { passing, surface, radius, trim: _ },
-        TangentLimitRadius { limit, surface, radius, angles },
+        TangentGuideRadius {
+            trim,
+            passing,
+            surface,
+            radius => "CircleMode::TangentGuideRadius.radius",
+        },
+        TangentLimitRadius {
+            limit,
+            surface,
+            radius => "CircleMode::TangentLimitRadius.radius",
+            angles,
+        },
         Native(_),
     }
     struct CombineOperand { curve, direction }
@@ -44,26 +51,28 @@ normalize_fields! {
         Bridge { ends },
         Text(f0),
         Constructed(f0),
-        Corner { arc, trim: _ },
-        Polygon { placement, sides: _, circumradius: _ },
+        Corner { trim, arc },
+        Polygon {
+            sides => "CurveDefinition::Polygon.sides",
+            circumradius => "CurveDefinition::Polygon.circumradius",
+            placement,
+        },
         Point(f0),
         Equation { frame, coordinates },
-        Combined { first, second, nearest: _ },
-        Offset { curve, support, offset, measure: _, corner: _, smoothing: _ },
-        Smoothed {
+        Combined { nearest, first, second },
+        Offset {
             curve,
-            max_deviation: _,
-            tangency_threshold: _,
-            curvature_ratio: _,
-            continuity: _,
+            support,
+            offset => "CurveDefinition::Offset.offset",
+            measure: _,
+            corner: _,
+            smoothing: _,
         },
+        Smoothed { max_deviation, tangency_threshold, curvature_ratio, curve, continuity: _ },
         Native(_),
     }
     struct CurveFeature { definition, native_options, source_settings }
-    enum CurveOffset {
-        Law(f0),
-        Through(f0),
-    }
+    enum CurveOffset { Law(f0), Through(f0) }
     enum EquationCoordinates {
         Cartesian { x, y, z },
         Cylindrical { r, theta, z },
@@ -73,13 +82,13 @@ normalize_fields! {
     struct Extend { edges, limit, method: _, output, native_options, source_settings }
     enum ExtendLimit {
         UpTo(f0),
-        Distance(_),
+        Distance(f0),
         Natural,
         Native(_),
     }
-    enum FaceReference { Faces(f0), Adjacent { alternate: _ } }
+    enum FaceReference { Faces(f0), Adjacent { alternate } }
     struct Form { cage: _, native_options, source_settings }
-    struct Healing { objective: _, tangency: _, tangency_objective: _, frozen }
+    struct Healing { objective, tangency, tangency_objective, frozen }
     enum ImplicitSection {
         Line { mode, lengths },
         Circle(f0),
@@ -97,9 +106,9 @@ normalize_fields! {
         source_settings,
     }
     struct Knit {
+        tolerance,
+        simplify,
         elements,
-        tolerance: _,
-        simplify: _,
         healing,
         federation,
         output,
@@ -125,33 +134,23 @@ normalize_fields! {
     enum MeshKind {
         PlaneCut { plane, cut: _, fill: _ },
         Combine { tools, op: _ },
-        Section { sketch: _ },
-        Reduce { target: _ },
+        Reduce { target },
+        Remesh { edge_length, shape },
+        Smooth { smoothness },
+        Section { sketch },
         Repair,
-        Remesh { edge_length: _, shape: _ },
-        Smooth { smoothness: _ },
         Remove,
         ReverseNormals,
         Convert { method: _ },
         Native(_),
     }
-    struct Patch {
-        bounds,
-        passing,
-        planar: _,
-        simplified: _,
-        output,
-        native_options,
-        source_settings,
-    }
-    enum PatchBounds {
-        Profile(f0),
-        Loops { outer, inner },
-    }
+    struct Patch { planar, simplified, bounds, passing, output, native_options, source_settings }
+    enum PatchBounds { Profile(f0), Loops { outer, inner } }
     struct PatchEdge { curve, condition }
-    struct SplineCurve { points, closed: _, support }
-    struct SplinePoint { point, tangent, tension: _ }
-    struct TextCurve { text: _, placement }
+    enum ReduceTarget { Deviation(f0), Proportion(f0), FaceCount(f0) }
+    struct SplineCurve { closed, points, support }
+    struct SplinePoint { tension, point, tangent }
+    struct TextCurve { text, placement => "TextCurve.placement" }
     enum TextPlacement { Plane(f0), OnCurve { path }, OnFace { faces, path } }
     struct Unsew { edges, native_options, source_settings }
     struct UnsewFaces { faces, native_options, source_settings }

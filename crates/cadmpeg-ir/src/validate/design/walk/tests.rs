@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Equivalence tests verifying that `wire_walk` matches the legacy JSON
-//! serialization + `pending.pop()` walk byte-for-byte in exact finding order.
+//! The native keys and sketch regions that the walk reaches, against those of
+//! a design's whole serialized form.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use cadmpeg_core::text::NonBlankString;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::walk_design;
 use crate::design::configuration::{
     Arrangement, ArrangementKind, DesignConfiguration, FeatureStateOverride, MaterialOverride,
     MaterialRef, Overrides, ParameterOverride,
@@ -51,7 +51,9 @@ use crate::report::Severity;
 use crate::scalar::Length;
 use crate::units::FinitePoint2;
 use crate::units::FinitePoint3;
-use crate::validate::design::ops::{options, sketches};
+use crate::validate::design::index::DesignIndex;
+use crate::validate::design::ops::check_native_keys;
+use crate::validate::design::ops::sketches::check_region_pick;
 use crate::validate::design::records::DesignRecords;
 
 fn id<T: DeserializeOwned>(raw: &str) -> T {
@@ -112,7 +114,7 @@ fn measure_region(sketch: &str, ent: &str) -> Measure {
     }
 }
 
-fn legacy_json_checks(
+fn json_checks(
     design: &Design,
     index: &DesignRecords<'_>,
 ) -> Vec<(Check, Severity, Option<String>, String)> {
@@ -122,7 +124,6 @@ fn legacy_json_checks(
     .unwrap();
 
     let mut findings = Vec::new();
-    // Legacy check_native_keys
     let mut pending = vec![(&wire, "design")];
     while let Some((value, owner)) = pending.pop() {
         match value {
@@ -153,7 +154,6 @@ fn legacy_json_checks(
         }
     }
 
-    // Legacy tagged(wire, "sketch_region") -> check_regions
     let mut found = Vec::new();
     let mut pending = vec![&wire];
     while let Some(value) = pending.pop() {
@@ -217,7 +217,7 @@ fn legacy_json_checks(
 }
 
 #[test]
-fn wire_walk_matches_legacy_json_walk_identically() {
+fn walk_reaches_each_native_key_and_region_of_the_json() {
     let mut ir = crate::document::CadIr::empty();
     let def_id: ProductDefinitionId = id("def1");
     let fid: FeatureId = id("f1");
@@ -613,22 +613,33 @@ fn wire_walk_matches_legacy_json_walk_identically() {
             native_ref: None,
         });
 
-    let records = DesignRecords::new(&ir);
-    let legacy = legacy_json_checks(&ir.design, &records);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let index = DesignIndex::with_records(Arc::new(DesignRecords::new(&ir)));
+    let mut expected = json_checks(&ir.design, &index.records);
 
-    let walked = walk_design(&ir.design);
-    let mut typed_findings = Vec::new();
-    options::check_native_keys(&walked.native_keys, &mut typed_findings);
-    sketches::check_regions(&records, &walked.sketch_regions, &mut typed_findings);
-    let typed: Vec<(Check, Severity, Option<String>, String)> = typed_findings
+    let (held, _) = crate::validate::design::collect(&ctx, &ir, &index).unwrap();
+    let mut findings = Vec::new();
+    check_native_keys(&held, &mut findings);
+    for selection in held.iter().flat_map(|record| &record.selections) {
+        for pick in selection.picks() {
+            check_region_pick(&index.records, &pick.target, &mut findings);
+        }
+    }
+    let mut walked: Vec<(Check, Severity, Option<String>, String)> = findings
         .into_iter()
         .map(|f| (f.check, f.severity, f.entity, f.message))
         .collect();
+    let by_text = |(_, _, entity, message): &(Check, Severity, Option<String>, String)| {
+        (entity.clone(), message.clone())
+    };
+    expected.sort_by_key(by_text);
+    walked.sort_by_key(by_text);
 
-    assert_eq!(typed, legacy);
+    assert_eq!(walked, expected);
     assert!(
-        typed.len() >= 20,
+        walked.len() >= 20,
         "expected rich coverage of both native_keys and sketch_regions, got {}",
-        typed.len()
+        walked.len()
     );
+    ctx.finish_session().unwrap();
 }

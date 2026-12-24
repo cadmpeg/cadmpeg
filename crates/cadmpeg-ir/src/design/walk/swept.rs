@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The walk over swept solids and the loft (§6.3).
 
-use cadmpeg_core::CodecError;
-
 use crate::design::ops::swept::{
     AreaStation, CenterlineAt, Connector, Correspondence, Extrude, ExtrudeDirection, ExtrudeDraft,
     ExtrudeOrigin, Guide, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixStart,
@@ -13,9 +11,7 @@ use crate::design::ops::swept::{
     Twist,
 };
 
-use super::{Collect, Walk};
-
-collect_fields! {
+walk_fields! {
     struct AreaStation {
         driving => "AreaStation.driving",
         at => "AreaStation.at",
@@ -111,107 +107,46 @@ collect_fields! {
     enum PointCondition { TangentToPlane { weight, plane }, Tangent { weight }, Sharp }
     struct PointSection { point, condition }
     struct Primitive { shape, placement, output, native_options, source_settings }
-}
-
-impl Walk for PrimitiveShape {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Box { size } => size
-                .iter()
-                .try_for_each(|size| into.operand(size.as_ref(), "PrimitiveShape::Box.size")),
-            Self::Cylinder {
-                radius,
-                height,
-                angle,
-            } => {
-                into.operand(radius.as_ref(), "PrimitiveShape::Cylinder.radius")?;
-                into.operand(height.as_ref(), "PrimitiveShape::Cylinder.height")?;
-                angle.walk(into)?;
-                Ok(())
-            }
-            Self::Cone {
-                radii,
-                height,
-                angle,
-            } => {
-                for radii in radii {
-                    into.operand(radii.as_ref(), "PrimitiveShape::Cone.radii")?;
-                }
-                into.operand(height.as_ref(), "PrimitiveShape::Cone.height")?;
-                angle.walk(into)?;
-                Ok(())
-            }
-            Self::Sphere {
-                radius,
-                latitudes,
-                longitude,
-            } => {
-                into.operand(radius.as_ref(), "PrimitiveShape::Sphere.radius")?;
-                latitudes.iter().flatten().try_for_each(|entry| {
-                    into.operand(entry.as_ref(), "PrimitiveShape::Sphere.latitudes")
-                })?;
-                longitude.walk(into)?;
-                Ok(())
-            }
-            Self::Torus {
-                radii,
-                latitudes,
-                longitude,
-            } => {
-                for radii in radii {
-                    into.operand(radii.as_ref(), "PrimitiveShape::Torus.radii")?;
-                }
-                latitudes.iter().flatten().try_for_each(|entry| {
-                    into.operand(entry.as_ref(), "PrimitiveShape::Torus.latitudes")
-                })?;
-                longitude.walk(into)?;
-                Ok(())
-            }
-            Self::Ellipsoid {
-                radii,
-                latitudes,
-                longitude,
-            } => {
-                for radii in radii {
-                    into.operand(radii.as_ref(), "PrimitiveShape::Ellipsoid.radii")?;
-                }
-                latitudes.iter().flatten().try_for_each(|entry| {
-                    into.operand(entry.as_ref(), "PrimitiveShape::Ellipsoid.latitudes")
-                })?;
-                longitude.walk(into)?;
-                Ok(())
-            }
-            Self::Prism {
-                sides,
-                circumradius,
-                height,
-            } => {
-                into.operand(sides.as_ref(), "PrimitiveShape::Prism.sides")?;
-                into.operand(circumradius.as_ref(), "PrimitiveShape::Prism.circumradius")?;
-                into.operand(height.as_ref(), "PrimitiveShape::Prism.height")?;
-                Ok(())
-            }
-            Self::Wedge { y, base, top } => {
-                for y in y {
-                    into.operand(y.as_ref(), "PrimitiveShape::Wedge.y")?;
-                }
-                for base in base {
-                    into.operand(base.as_ref(), "PrimitiveShape::Wedge.base")?;
-                }
-                for top in top {
-                    into.operand(top.as_ref(), "PrimitiveShape::Wedge.top")?;
-                }
-                Ok(())
-            }
-            Self::Plane { size } => size
-                .iter()
-                .try_for_each(|entry| into.operand(entry.as_ref(), "PrimitiveShape::Plane.size")),
-            Self::Native(_) => Ok(()),
-        }
+    enum PrimitiveShape {
+        Box { size => ["PrimitiveShape::Box.size"] },
+        Cylinder {
+            radius => "PrimitiveShape::Cylinder.radius",
+            height => "PrimitiveShape::Cylinder.height",
+            angle,
+        },
+        Cone {
+            radii => ["PrimitiveShape::Cone.radii"],
+            height => "PrimitiveShape::Cone.height",
+            angle,
+        },
+        Sphere {
+            radius => "PrimitiveShape::Sphere.radius",
+            latitudes => ["PrimitiveShape::Sphere.latitudes"],
+            longitude,
+        },
+        Torus {
+            radii => ["PrimitiveShape::Torus.radii"],
+            latitudes => ["PrimitiveShape::Torus.latitudes"],
+            longitude,
+        },
+        Ellipsoid {
+            radii => ["PrimitiveShape::Ellipsoid.radii"],
+            latitudes => ["PrimitiveShape::Ellipsoid.latitudes"],
+            longitude,
+        },
+        Prism {
+            sides => "PrimitiveShape::Prism.sides",
+            circumradius => "PrimitiveShape::Prism.circumradius",
+            height => "PrimitiveShape::Prism.height",
+        },
+        Wedge {
+            y => ["PrimitiveShape::Wedge.y"],
+            base => ["PrimitiveShape::Wedge.base"],
+            top => ["PrimitiveShape::Wedge.top"],
+        },
+        Plane { size => ["PrimitiveShape::Plane.size"] },
+        Native(_),
     }
-}
-
-collect_fields! {
     struct ProfileFit { outer, inner, outer_join: _, inner_join: _ }
     enum ProfilePlacement { Positioned(f0), InPlace }
     struct ProfilePosition { angle, swap_axes, origin, direction }
