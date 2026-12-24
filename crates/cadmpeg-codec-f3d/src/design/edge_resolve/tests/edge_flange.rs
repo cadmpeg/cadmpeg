@@ -6,7 +6,9 @@ use crate::design::edge_resolve::edge_flange_edges;
 use crate::design::edge_resolve::group_edges::{self, GroupEdges};
 use crate::loss::F3dLossCode;
 use crate::records::identity::Located;
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignGroupSelection,
+};
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::report::loss::LossNote;
@@ -48,20 +50,49 @@ fn member(
     operand
 }
 
-/// The members 10 and 11 of the group 2.
-fn two_member_group() -> DesignConstructionOperandGroup {
+/// The group 2 with `members`.
+fn group_of(members: &[u32]) -> DesignConstructionOperandGroup {
     let mut group = group(2, 10);
     group
         .try_set_members(
-            [10, 11]
-                .map(|value| Located {
+            members
+                .iter()
+                .map(|&value| Located {
                     value,
                     offset: u64::from(value) * 11,
                 })
-                .to_vec(),
+                .collect(),
         )
         .unwrap();
     group
+}
+
+/// The members 10 and 11 of the group 2.
+fn two_member_group() -> DesignConstructionOperandGroup {
+    group_of(&[10, 11])
+}
+
+/// The selection that `group` states for `edges`.
+fn bound(
+    mut group: DesignConstructionOperandGroup,
+    edges: GroupEdges,
+    operands: &[DesignEdgeOperand],
+) -> DesignGroupSelection {
+    let selected = HashMap::from([(group.id.clone(), edges)]);
+    group_edges::bind(
+        std::slice::from_mut(&mut group),
+        &group_edges::BindInputs {
+            scopes: &[],
+            histories: &[],
+            scope_histories: &HashMap::new(),
+            selected: &selected,
+            operands,
+            identities: &[],
+            equal_radius_blend_groups: &HashSet::new(),
+        },
+        &mut Vec::new(),
+    );
+    group.selected.unwrap()
 }
 
 fn select(
@@ -190,8 +221,7 @@ fn a_member_that_nothing_settles_is_unresolved_beside_the_edge_of_the_other() {
 
 #[test]
 fn an_edge_that_the_group_assigns_stays_with_its_member_beside_an_unresolved_one() {
-    let mut group = two_member_group();
-    let group_id = group.id.clone();
+    let group = two_member_group();
     // The two edge sets of the first member share the edge 20.
     let mut first = member(10, 17, 0, Some(&[20, 21]));
     let mut second_set = first.recipe_reference_contexts[0].clone();
@@ -201,20 +231,27 @@ fn an_edge_that_the_group_assigns_stays_with_its_member_beside_an_unresolved_one
     let (edges, losses) = select(&group, &operands);
     assert_eq!((&edges, losses), (&without(&[20], 11), Vec::new()));
 
-    group_edges::bind(
-        std::slice::from_mut(&mut group),
-        &group_edges::BindInputs {
-            scopes: &[],
-            histories: &[],
-            scope_histories: &HashMap::new(),
-            selected: &HashMap::from([(group_id, edges)]),
-            operands: &operands,
-            identities: &[],
-            equal_radius_blend_groups: &HashSet::new(),
-        },
-        &mut Vec::new(),
-    );
-    let selected = group.selected.unwrap();
+    let selected = bound(group, edges, &operands);
     assert_eq!(selected.member_slots, [Some(20), None]);
     assert!(selected.slots.is_empty());
+}
+
+#[test]
+fn a_common_deleted_edge_set_pairs_no_edge_with_a_member() {
+    let group = group_of(&[10, 11, 12]);
+    // Two members delete the same two edges, and the third changes none.
+    let operands = [
+        recipe_edge_operand(10, &[20, 21], &[20, 21]),
+        recipe_edge_operand(11, &[20, 21], &[20, 21]),
+        recipe_edge_operand(12, &[], &[]),
+    ];
+    let (edges, losses) = select(&group, &operands);
+    assert_eq!(
+        (&edges, losses),
+        (&GroupEdges::state(7, [20, 21]), Vec::new())
+    );
+
+    let selected = bound(group, edges, &operands);
+    assert_eq!(selected.slots, [20, 21]);
+    assert_eq!(selected.member_slots, [None, None, None]);
 }

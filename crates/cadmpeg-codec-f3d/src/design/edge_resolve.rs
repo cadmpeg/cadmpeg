@@ -262,7 +262,9 @@ fn sole_group_operand<'a>(
 }
 
 /// Name the members that contribute no edge to a `selection` with fewer edges
-/// than members. Members that share one edge all contribute it.
+/// than members. Members that share one edge all contribute it. A set that is
+/// neither the assignment of the member evidence nor made of edges that members
+/// state alone shows no member for its edges, and stays as it is.
 fn name_unsettled_members(
     group: &DesignConstructionOperandGroup,
     operands: &[DesignEdgeOperand],
@@ -290,14 +292,31 @@ fn name_unsettled_members(
     let assigned = unique_edge_group_assignment(&members, ctx)?
         .is_some_and(|edges| edges.as_slice() == slots.as_slice());
     let stream = native_stream(&group.id);
-    for operand in members {
-        let identified = identity_operands.iter().any(|identity| {
+    let identities = |record_index: u32| {
+        identity_operands.iter().filter(move |identity| {
             native_stream(&identity.id) == stream
                 && identity.scope_record_index == group.scope_record_index
                 && identity.group_record_index == group.record_index
-                && identity.record_index() == operand.record_index()
-                && (identity.resolved_edge_slot.is_some()
-                    || !identity.resolved_edge_slots.is_empty())
+                && identity.record_index() == record_index
+        })
+    };
+    if !assigned {
+        let own = members
+            .iter()
+            .flat_map(|operand| {
+                resolved_edge_operand(operand).into_iter().chain(
+                    identities(operand.record_index())
+                        .filter_map(|identity| identity.resolved_edge_slot),
+                )
+            })
+            .collect::<HashSet<_>>();
+        if !slots.iter().all(|slot| own.contains(slot)) {
+            return Ok(selection);
+        }
+    }
+    for operand in members {
+        let identified = identities(operand.record_index()).any(|identity| {
+            identity.resolved_edge_slot.is_some() || !identity.resolved_edge_slots.is_empty()
         });
         if identified || resolved_edge_operand(operand).is_some() {
             continue;

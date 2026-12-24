@@ -615,7 +615,7 @@ pub(crate) fn bind(
                     ));
                 }
                 let member_order_assumed = assumed.is_some();
-                let assigned = if whole || has_member_conflict {
+                let assigned = if whole || has_member_conflict || is_treatment {
                     None
                 } else {
                     assigned_member_slots(group, &members, slots, unresolved, operands)
