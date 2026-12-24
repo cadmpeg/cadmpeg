@@ -12,9 +12,10 @@ fn integer(value: u32) -> NativeOption {
     NativeOption::Integer(Dimension::Literal(i64::from(value)))
 }
 
-/// The refinement selector, the declared operand count and each read operand
-/// of `tessellation` as options of the native operation. CADIR v11 has no
-/// operation that tessellates B-rep bodies, so the operation stays native.
+/// The quad flag, the refinement selector, the declared operand count and each
+/// read operand of `tessellation` as options of the native operation. CADIR v11
+/// has no operation that tessellates B-rep bodies, so the operation stays
+/// native.
 ///
 /// An `operand:N` option is a list of the record number of operand `N`, then
 /// the record numbers of its construction-operand group and of the mesh body
@@ -28,6 +29,12 @@ pub(super) fn options(tessellation: &DesignMeshTessellation) -> NativeOptions {
             options.insert(key, option);
         }
     };
+    if let Some(quads) = tessellation.quads {
+        put(
+            "quads".to_owned(),
+            NativeOption::Bool(Dimension::Literal(quads)),
+        );
+    }
     if let Some(refinement) = tessellation.refinement {
         put("refinement".to_owned(), integer(u32::from(refinement)));
     }
@@ -72,10 +79,15 @@ mod tests {
                     body: None,
                 }),
             ],
+            quads: Some(true),
             refinement: Some(3),
             deviations: Vec::new(),
         };
         let options = options(&tessellation);
+        assert_eq!(
+            options[&key("quads")],
+            NativeOption::Bool(Dimension::Literal(true))
+        );
         assert_eq!(options[&key("refinement")], integer(3));
         assert_eq!(options[&key("operand_count")], integer(2));
         assert_eq!(
@@ -86,7 +98,7 @@ mod tests {
             options[&key("operand:1")],
             NativeOption::List(vec![integer(20)])
         );
-        assert_eq!(options.len(), 4);
+        assert_eq!(options.len(), 5);
     }
 
     #[test]
@@ -95,6 +107,7 @@ mod tests {
             owners: [None; 4],
             operand_count: None,
             operands: vec![None],
+            quads: None,
             refinement: None,
             deviations: Vec::new(),
         };

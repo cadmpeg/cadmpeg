@@ -19,7 +19,7 @@ type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::evaluation::StateBase;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NameKind, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::body::{
@@ -65,6 +65,7 @@ use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::history::face_resolution::historical_brep_source;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
+use crate::records::feature::datum_input::{DesignDatumEntity, DesignDatumEntityKind};
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
@@ -581,6 +582,8 @@ fn walk_feature_in_scope(
         datum_element: false,
         assumed_datum: std::cell::Cell::new(false),
         assumed_datum_face: std::cell::Cell::new(false),
+        assumed_datum_input: std::cell::Cell::new(false),
+        ranked_datum_input: std::cell::Cell::new(false),
         offset_parent: OffsetParentState::Unchanged,
         linear_tolerance: env.linear_tolerance,
         angular_tolerance: env.angular_tolerance,
@@ -609,6 +612,7 @@ fn walk_feature_in_scope(
             feature.id
         )));
     }
+    walker.note_datum_inputs(losses);
     if walker.unstored > 0 {
         losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
             "feature {}: {} picks resolve to entities of a state that the document does not store at the anchor of their selection; the picks keep their native references and state no resolved entities",
@@ -788,6 +792,8 @@ fn resolve_inner(
             datum_element: false,
             assumed_datum: std::cell::Cell::new(false),
             assumed_datum_face: std::cell::Cell::new(false),
+            assumed_datum_input: std::cell::Cell::new(false),
+            ranked_datum_input: std::cell::Cell::new(false),
             offset_parent: OffsetParentState::Unchanged,
             linear_tolerance,
             angular_tolerance,
@@ -816,6 +822,7 @@ fn resolve_inner(
                 feature.id
             )));
         }
+        walker.note_datum_inputs(losses);
         if walker.unstored > 0 {
             losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
                 "feature {}: {} picks resolve to entities of a state that the document does not store at the anchor of their selection; the picks keep their native references and state no resolved entities",
@@ -1622,6 +1629,9 @@ type SiblingDerivationCandidates<'a> = (Vec<DerivationSlot<'a>>, &'a [u32]);
 
 /// Resolved ASM historical slots indexed by `(stream, scope_record, operand_record)`.
 struct OperandSlots<'a> {
+    /// The entity that each datum input names in agreement with the stored
+    /// geometry of its datum.
+    datum_inputs: HashMap<OperandKey<'a>, &'a DesignDatumEntity>,
     datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
     /// Every body operand whose design link and agreeing face clauses name two
@@ -2133,7 +2143,21 @@ impl<'a> OperandSlots<'a> {
                     )?,
                 ))
             }));
+        let datum_inputs = records
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| Some((native_stream(&scope.id)?, scope)))
+            .flat_map(|(stream, scope)| {
+                scope.datum_inputs.iter().filter_map(move |input| {
+                    Some((
+                        (stream, scope.record_index, input.record_index),
+                        input.entity.as_ref()?,
+                    ))
+                })
+            })
+            .collect();
         Self {
+            datum_inputs,
             datum_face_candidates,
             bodies,
             disputed_bodies,
@@ -4320,6 +4344,8 @@ struct FeatureWalker<'a, 'b> {
     datum_element: bool,
     assumed_datum: std::cell::Cell<bool>,
     assumed_datum_face: std::cell::Cell<bool>,
+    assumed_datum_input: std::cell::Cell<bool>,
+    ranked_datum_input: std::cell::Cell<bool>,
     offset_parent: OffsetParentState,
     linear_tolerance: f64,
     angular_tolerance: f64,
@@ -4491,9 +4517,19 @@ impl FeatureWalker<'_, '_> {
         expected: ExpectedKind,
         asm_slot_direct: bool,
     ) -> Option<(Vec<EntityRef>, Exactness)> {
+        if let Some(found) = self
+            .datum_element
+            .then(|| self.resolve_datum_input(stored, pick, false))
+            .flatten()
+        {
+            return Some(found);
+        }
         if let Some(found) = self.resolve_pick_entity_slots(stored, pick, expected, asm_slot_direct)
         {
             return Some(found);
+        }
+        if self.datum_element {
+            return self.resolve_datum_input(stored, pick, true);
         }
         if expected != ExpectedKind::Body
             || asm_slot_direct
@@ -4519,6 +4555,75 @@ impl FeatureWalker<'_, '_> {
         let body = body_identity::bound(body, &self.states.pool, stored)?;
         self.assumed_identity.set(true);
         Some((vec![EntityRef::Body(body)], Exactness::Inferred))
+    }
+
+    /// The entity that the datum input of `pick` names in agreement with the
+    /// stored geometry of its datum, where every stored input state holds it
+    /// and `ranked` states whether other named entities agree or cannot be
+    /// compared with that geometry.
+    fn resolve_datum_input(
+        &self,
+        stored: &[&LiveState],
+        pick: &Picked,
+        ranked: bool,
+    ) -> Option<(Vec<EntityRef>, Exactness)> {
+        if pick.resolved.is_some()
+            || pick.context.is_some()
+            || pick.target != (PickTarget::Native { within: None })
+        {
+            return None;
+        }
+        let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
+            return None;
+        };
+        let &[value] = values.as_slice() else {
+            return None;
+        };
+        let record = u32::try_from(value).ok()?;
+        let held = self
+            .slots
+            .datum_inputs
+            .get(&(self.stream, self.scope_record_index, record))
+            .filter(|held| held.ranked == ranked)?;
+        let entity = self.states.match_slot(
+            stored,
+            self.prefix,
+            held.brep_source.as_deref(),
+            match held.kind {
+                DesignDatumEntityKind::Edge => EntityKind::Edge,
+                DesignDatumEntityKind::Face => EntityKind::Face,
+                DesignDatumEntityKind::Vertex => EntityKind::Vertex,
+            },
+            held.slot,
+        )?;
+        if ranked {
+            self.ranked_datum_input.set(true);
+        } else {
+            self.assumed_datum_input.set(true);
+        }
+        Some((vec![entity], Exactness::Inferred))
+    }
+
+    /// Charges the readings of datum inputs that agree with the stored
+    /// geometry of the datum.
+    fn note_datum_inputs(&self, losses: &mut Vec<LossNote>) {
+        for (read, reading) in [
+            (
+                &self.assumed_datum_input,
+                "a datum input is assumed to select the one entity of the input state that carries the names of its topology recipe and agrees with the stored geometry of the datum",
+            ),
+            (
+                &self.ranked_datum_input,
+                "several entities of the input state carry the names of the topology recipe of a datum input and agree with the stored geometry of the datum or cannot be compared with it; the input is assumed to select the one that agrees and whose neighbours carry the most names of the recipe",
+            ),
+        ] {
+            if read.get() {
+                losses.push(
+                    F3dLossCode::FeatureDatumRecipeAssumed
+                        .note(format!("feature {}: {reading}", self.feature)),
+                );
+            }
+        }
     }
 
     fn resolve_pick_entity_slots(
@@ -6083,6 +6188,10 @@ impl FeatureWalker<'_, '_> {
                 self.selection("bodies", &mut delete.bodies, ExpectedKind::Body);
                 self.native_options(&mut delete.native_options);
             }
+            FeatureOperation::ReverseBodies(reverse) => {
+                self.selection("bodies", &mut reverse.bodies, ExpectedKind::Body);
+                self.native_options(&mut reverse.native_options);
+            }
             FeatureOperation::DeleteFaces(delete) => {
                 self.selection("faces", &mut delete.faces, ExpectedKind::Face);
                 self.native_options(&mut delete.native_options);
@@ -6232,6 +6341,14 @@ impl FeatureWalker<'_, '_> {
                 self.spine_limits("limits", &mut sweep.limits);
                 self.native_options(&mut sweep.native_options);
             }
+            FeatureOperation::Stored {
+                origin: StoredOrigin::Linked(link),
+                ..
+            } => {
+                if let Some(source) = &mut link.source {
+                    self.copied_bodies("origin.source", source);
+                }
+            }
             FeatureOperation::Extract(extract) => {
                 self.copied_bodies("source", &mut extract.source);
                 self.native_options(&mut extract.native_options);
@@ -6300,6 +6417,10 @@ impl FeatureWalker<'_, '_> {
                         fixed: Some(fixed), ..
                     } => {
                         self.selection("kind.fixed", fixed, ExpectedKind::Face);
+                    }
+                    SheetMetalKind::Convert(convert) => {
+                        self.selection("kind.value.body", &mut convert.body, ExpectedKind::Body);
+                        self.selection("kind.value.fixed", &mut convert.fixed, ExpectedKind::Face);
                     }
                     _ => {}
                 }
