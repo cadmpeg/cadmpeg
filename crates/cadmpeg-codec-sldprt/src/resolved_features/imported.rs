@@ -104,7 +104,7 @@ pub(crate) fn recover(
     version: Option<u32>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    use super::scalars::{FeatureObjectNames, FeatureObjectStarts};
+    use super::scalars::FeatureObjects;
     use crate::layout::mfc_new_class_header;
     use cadmpeg_core::decode::u64_from_index;
 
@@ -127,8 +127,12 @@ pub(crate) fn recover(
             continue;
         }
         for lane in lanes {
-            let names = FeatureObjectNames::new(&lane.names);
-            let Some(name) = names.of(feature).filter(|name| name.value == feature.name) else {
+            let objects = FeatureObjects::new(histories, lane);
+            let Some(name) = objects
+                .names()
+                .of(feature)
+                .filter(|name| name.value == feature.name)
+            else {
                 continue;
             };
             let direct = lane.classes.iter().any(|class| {
@@ -138,22 +142,20 @@ pub(crate) fn recover(
                         .checked_add(u64_from_index(mfc_new_class_header::LEN + class.name.len()))
                         == Some(name.offset)
             });
-            let Some(offset) = usize::try_from(name.offset).ok() else {
+            let Some(span) = objects.span(feature) else {
                 continue;
             };
             if !(direct
                 || base
-                    && super::operations::repeated_class_token(&lane.native_payload, offset)
+                    && super::operations::repeated_class_token(&lane.native_payload, span.start)
                         .is_some_and(super::is_class_token))
             {
                 continue;
             }
-            let end = FeatureObjectStarts::new(histories, &names)
-                .end(name.offset, lane.native_payload.len());
             let reading = crate::carchive::recover_base_body(
                 ctx,
-                &lane.native_payload[..end],
-                offset,
+                &lane.native_payload[..span.end],
+                span.start,
                 &feature.name,
                 version,
             )?;

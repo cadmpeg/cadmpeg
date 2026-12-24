@@ -108,36 +108,6 @@ fn every_curve_arrangement_joins_collinear_runs_and_t_junctions() {
 }
 
 #[test]
-fn node_index_matches_linear_arrangement_node_order() {
-    let tol = 1.0e-5;
-    let pts = [
-        Point2::new(0.0, 0.0),
-        Point2::new(4.0e-5, 0.0),
-        Point2::new(4.0e-5 - 0.5e-5, 0.2e-5),
-        Point2::new(-1.0e-6, 1.0e-6),
-        Point2::new(0.2e-5, -0.3e-5),
-        Point2::new(10.0, -20.0),
-        Point2::new(10.0 + 0.9e-5, -20.0),
-        Point2::new(10.0 + 1.5e-5, -20.0),
-        Point2::new(10.0 + 0.4e-5, -20.0),
-        Point2::new(-4.0e-5, -4.0e-5),
-        Point2::new(-4.0e-5 + 0.6e-5, -4.0e-5 + 0.6e-5),
-    ];
-    let mut linear = Vec::new();
-    let mut indexed = super::super::NodeIndex::new(tol);
-    for pt in pts {
-        let a = super::super::arrangement_node(&mut linear, pt, tol);
-        let b = indexed.insert_or_get(pt, tol);
-        assert_eq!(a, b);
-    }
-    assert_eq!(indexed.nodes.len(), linear.len());
-    for (a, b) in indexed.nodes.iter().zip(linear.iter()) {
-        assert_eq!(a.u.to_bits(), b.u.to_bits());
-        assert_eq!(a.v.to_bits(), b.v.to_bits());
-    }
-}
-
-#[test]
 fn sweep_candidate_pairs_matches_brute_force_overlapping_order() {
     let boxes = vec![
         Some([Point2::new(0.0, 0.0), Point2::new(2.0, 2.0)]),

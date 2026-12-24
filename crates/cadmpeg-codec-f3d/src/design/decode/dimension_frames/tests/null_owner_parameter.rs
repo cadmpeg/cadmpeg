@@ -202,7 +202,9 @@ fn read(between: &[u8]) -> Reading {
         };
         (
             super::super::decode_dimension_locus_groups(&inputs, &entities).unwrap(),
-            super::super::decode_dimension_annotation_frames(&inputs, &entities).unwrap(),
+            super::super::decode_dimension_annotation_frames(&inputs, &entities)
+                .unwrap()
+                .0,
         )
     });
     crate::design::dimensions::remove_dimension_frame_relations(&mut relations, &[], &groups, &[]);
@@ -217,8 +219,8 @@ fn read(between: &[u8]) -> Reading {
         recipes: &[],
         stream_lengths: &stream_lengths,
     };
-    let assumed = companions_past_a_parameter(&companions, &inputs);
     let bound = bind_parameter_companion_payloads(companions.to_vec(), &inputs);
+    let assumed = companions_past_a_parameter(&bound, &inputs);
     Reading {
         group_companions: groups
             .iter()

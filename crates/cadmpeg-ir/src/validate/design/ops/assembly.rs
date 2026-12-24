@@ -8,9 +8,7 @@ use super::picks::{self, Class};
 use super::{body, error, Site};
 use crate::design::construction::FrameAxis;
 use crate::design::container::Container;
-use crate::design::feature::{
-    boolean_field, BooleanField, Driver, Feature, FeatureOperation, OperationFamily,
-};
+use crate::design::feature::{BooleanField, Driver, Feature, FeatureOperation, OperationFamily};
 use crate::design::ops::assembly::{
     AssemblyContext, ComponentPattern, ContextEffect, MirrorComponents, Namer, Place, PlaceSet,
     PlacementBase, RigidGroup,
@@ -32,8 +30,8 @@ use crate::report::check::Finding;
 use crate::scalar::{Angle, Length};
 
 use super::super::constructions::input_selections;
-use super::super::dimensions::Bound;
 use super::super::records::{DesignRecords, MemberKey};
+use crate::design::dimension::Bound;
 use crate::validate::products::definitions::last_prototype;
 
 /// The definition whose `occurrences` lists an occurrence (§8.1).
@@ -738,7 +736,7 @@ pub(super) fn check_mirror(
 
 /// Part 10 (§6.7): a definition that states `assembly` "is no `Place`,
 /// `PlaceSet`, `Joint`, `RigidGroup`, `ComponentPattern`, `MirrorComponents`,
-/// `Stored`, `DeleteBodies`, `TransformBodies`, `Flex`, `Graft`, `Knit`, or
+/// `Stored`, `DeleteBodies`, `ReverseBodies`, `TransformBodies`, `Flex`, `Graft`, `Knit`, or
 /// `Mesh`, and no `Unresolved` whose `family` names one of these; it is no
 /// `Split` in `Mutual` mode and no `SheetMetal` `Convert`; every
 /// `Boolean::Apply.targets` and `Targets` in it, and its
@@ -766,10 +764,7 @@ pub(super) fn check_assembly_feature(
             crate::rule!("design.definition-states-assembly-states-body-operand", "a definition that states assembly states a body operand of its own, {operand}; assembly.participants states what the feature changes"),
         );
     }
-    if matches!(
-        boolean_field(operation),
-        BooleanField::Stated(Boolean::NewBody)
-    ) {
+    if matches!(operation.boolean(), BooleanField::Stated(Boolean::NewBody)) {
         error(
             findings,
             site.entity,
@@ -940,6 +935,11 @@ fn excluded_operation(operation: &FeatureOperation) -> Option<&'static str> {
             family: Family::DeleteBodies,
             ..
         } => Some("DeleteBodies"),
+        Op::ReverseBodies(_)
+        | Op::Unresolved {
+            family: Family::ReverseBodies,
+            ..
+        } => Some("ReverseBodies"),
         Op::TransformBodies(_)
         | Op::Unresolved {
             family: Family::TransformBodies,
@@ -979,7 +979,7 @@ fn excluded_operation(operation: &FeatureOperation) -> Option<&'static str> {
 /// requires `None` in an assembly feature.
 fn stated_body_operand(operation: &FeatureOperation) -> Option<&'static str> {
     if matches!(
-        boolean_field(operation),
+        operation.boolean(),
         BooleanField::Stated(Boolean::Apply {
             targets: Some(_),
             ..

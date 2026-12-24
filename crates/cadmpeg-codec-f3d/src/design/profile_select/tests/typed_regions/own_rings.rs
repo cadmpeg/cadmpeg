@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::super::own_rings::resolve_group;
+use super::super::super::own_rings::{resolve_group, Coincident};
 use super::*;
 use crate::design::profiles::PlanarProfileRef;
 
@@ -92,6 +92,18 @@ fn read_group(
     first: &[Ring],
     further: &[Vec<Ring>],
 ) -> Option<usize> {
+    read_group_with(outline, hole, extra, (first, further), Coincident::Refused).0
+}
+
+/// [`read_group`] with a reading of coincident curves, and whether the reading
+/// depends on the flags of such curves.
+fn read_group_with(
+    outline: [Shape; 4],
+    hole: Option<Shape>,
+    extra: &[(Shape, u32)],
+    (first, further): (&[Ring], &[Vec<Ring>]),
+    coincident: Coincident,
+) -> (Option<usize>, bool) {
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
     let mut shapes = (1u64..)
@@ -169,13 +181,14 @@ fn read_group(
             ctx,
         }
         .scoped(&[]);
-        resolve_group(&group(), &resolution, scoped)
+        resolve_group(&group(), &resolution, scoped, coincident)
     })
     .unwrap();
-    own.map(|profile| match profile {
+    let regions = own.map(|profile| match profile {
         PlanarProfileRef::SketchRegions { regions, .. } => regions.iter().count(),
         other => panic!("sketch regions: {other:?}"),
-    })
+    });
+    (regions, work.coincident_direction_assumed())
 }
 
 const WHOLE_SIDES: [(u64, [u32; 3]); 4] = [
@@ -328,4 +341,31 @@ fn further_regions_state_the_area_when_they_name_every_curve_of_the_first_region
         Some(2)
     );
     assert_eq!(read_group(SIDES, None, &shapes, &first, &[left]), None);
+}
+
+#[test]
+fn a_curve_along_a_side_of_the_ring_names_its_own_piece() {
+    let longer = Shape::Line((-4.0, 0.0), (26.0, 0.0));
+    let shapes = [(longer, OLDER)];
+    for (fields, regions) in [
+        ([0, 2, 3], Some(1)),
+        ([1, 2, 3], Some(1)),
+        ([0, 1, 3], None),
+        ([0, 1, 1], None),
+    ] {
+        let mut ring = WHOLE_SIDES.to_vec();
+        ring.push((5, fields));
+        let first = [ring];
+        let read = |coincident| read_group_with(SIDES, None, &shapes, (&first, &[]), coincident);
+        assert_eq!(
+            read(Coincident::Assumed),
+            (regions, regions.is_some()),
+            "fields {fields:?}"
+        );
+        assert_eq!(
+            read(Coincident::Refused),
+            (None, false),
+            "fields {fields:?}"
+        );
+    }
 }

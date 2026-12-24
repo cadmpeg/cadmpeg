@@ -5,7 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::options::{Boolean, NativeOption, NativeOptions, SolidOutput, Targets};
+use cadmpeg_ir::design::ops::body::ReverseBodies;
+use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput, Targets};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::document::CadIr;
@@ -353,15 +354,11 @@ fn a_browser_node_confirms_one_of_two_disputed_bodies() {
             feature(
                 crate::record_ids::neutral_feature_id(&consumer).as_str(),
                 Some(&consumer.id),
-                FeatureOperation::Native {
-                    kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
-                    marker: None,
-                    native_options: NativeOptions::from([(
-                        cadmpeg_ir::codec_name!("f3d:bodies"),
-                        NativeOption::Selection(crate::design_v11::read::record(21)),
-                    )]),
+                FeatureOperation::ReverseBodies(Box::new(ReverseBodies {
+                    bodies: crate::design_v11::read::record(21),
+                    native_options: NativeOptions::new(),
                     source_settings: NativeOptions::new(),
-                },
+                })),
             ),
         ];
         let (mut ir, scope_def) = base_ir(
@@ -395,20 +392,15 @@ fn a_browser_node_confirms_one_of_two_disputed_bodies() {
             &mut losses,
         )
         .unwrap();
-        let FeatureOperation::Native { native_options, .. } =
+        let FeatureOperation::ReverseBodies(reverse) =
             &ir.design.features.last().unwrap().definition.operation
         else {
-            panic!("expected a native operation");
-        };
-        let NativeOption::Selection(bodies) =
-            &native_options[&cadmpeg_ir::codec_name!("f3d:bodies")]
-        else {
-            panic!("expected a body selection");
+            panic!("expected a reversal of bodies");
         };
         let assumed = losses
             .iter()
             .any(|loss| loss.code == F3dLossCode::FeatureBodyDesignLinkAssumed.kind());
-        (picks(bodies)[0].resolved.clone(), assumed)
+        (picks(&reverse.bodies)[0].resolved.clone(), assumed)
     };
     assert_eq!(run(5, 6, true), (Some(body_ref(5)), false));
     assert_eq!(run(6, 5, true), (Some(body_ref(6)), true));

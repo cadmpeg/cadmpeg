@@ -566,7 +566,7 @@ impl StreamRemovals<'_> {
                 .get(frame.start..frame.member_end)
                 .filter(|members| indexed_header_selects(members, ordinal, frame.entity_id))
                 .and_then(|members| {
-                    let (owner, inline) = super::scopes::occurrence_transfer::owner_reference(
+                    let (owner, inline) = super::scopes::component_context::paired_owner_reference(
                         self.bytes.get(..frame.end)?,
                         frame.member_end,
                         u32::try_from(frame.entity_id).ok()?,

@@ -609,8 +609,8 @@ fn mesh_channel_bytes_cannot_impersonate_nested_chunk_framing() {
     );
 }
 
-#[test]
-fn free_vertex_body_preserves_point_cloud_grouping() {
+/// A hidden body with a name and a color that holds two points and no more.
+fn point_cloud_body(kind: cadmpeg_ir::topology::BodyKind) -> CadIr {
     let mut ir = CadIr::empty();
     let body_id: cadmpeg_ir::ids::BodyId =
         "cadir:model:body#cloud".try_into().expect("valid identity");
@@ -630,7 +630,7 @@ fn free_vertex_body_preserves_point_cloud_grouping() {
     ];
     ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
         id: body_id.clone(),
-        kind: cadmpeg_ir::topology::BodyKind::General,
+        kind,
         transform: None,
         name: Some("survey points".into()),
         color: Some(
@@ -672,30 +672,84 @@ fn free_vertex_body_preserves_point_cloud_grouping() {
             None,
         ));
     }
-    let mut bytes = Vec::new();
-    RhinoCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                RhinoArchiveVersion::V8.descriptor().id.as_str(),
-            )),
-        )
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .expect("required invariant");
-    let decoded = RhinoCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("required invariant");
-    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert_eq!(decoded.ir().geometry.vertices.len(), 2);
-    assert_eq!(decoded.ir().geometry.points.len(), 2);
+    ir
+}
+
+#[test]
+fn a_body_of_points_is_written_as_one_point_cloud() {
+    for kind in [
+        cadmpeg_ir::topology::BodyKind::General,
+        cadmpeg_ir::topology::BodyKind::Wire,
+    ] {
+        let ir = point_cloud_body(kind);
+        let (decoded, losses) = super::written(&ir);
+        assert!(losses.is_empty(), "{kind:?}: {losses:?}");
+        let [body] = decoded.geometry.bodies.as_slice() else {
+            panic!("{kind:?}: one body is written");
+        };
+        assert_eq!(body.kind, cadmpeg_ir::topology::BodyKind::Wire);
+        assert_eq!(body.name.as_deref(), Some("survey points"));
+        assert_eq!(body.color, ir.geometry.bodies[0].color);
+        assert_eq!(body.visible, Some(false));
+        assert_eq!(decoded.geometry.vertices.len(), 2);
+        assert_eq!(decoded.geometry.points.len(), 2);
+    }
+}
+
+#[test]
+fn a_point_with_an_appearance_of_its_own_is_written_as_its_own_object() {
+    let mut ir = point_cloud_body(cadmpeg_ir::topology::BodyKind::Wire);
+    let red = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0).expect("valid color");
+    let appearance = cadmpeg_ir::ids::AppearanceId::mint("cadir:model:appearance#red")
+        .expect("identity grammar");
+    ir.model
+        .appearances
+        .push(cadmpeg_ir::appearance::Appearance {
+            id: appearance.clone(),
+            name: Some("Red".to_owned()),
+            asset_guid: None,
+            library_id: None,
+            visual_guid: None,
+            physical_token: None,
+            schema: None,
+            category: None,
+            base_color: Some(red),
+            properties: std::collections::BTreeMap::new(),
+            textures: Vec::new(),
+        });
+    ir.model
+        .appearance_bindings
+        .push(cadmpeg_ir::appearance::AppearanceBinding {
+            id: cadmpeg_ir::ids::AppearanceBindingId::mint("cadir:model:appearance-binding#point")
+                .expect("identity grammar"),
+            target: cadmpeg_ir::references::InstanceTarget {
+                entity: cadmpeg_ir::appearance::AppearanceTarget::Point(
+                    ir.geometry.points[0].id.clone(),
+                ),
+                path: None,
+                state: None,
+            },
+            appearance,
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: std::collections::BTreeMap::new(),
+            native_ref: None,
+        });
+    let (decoded, losses) = super::written(&ir);
+    let colors = decoded
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.color)
+        .collect::<Vec<_>>();
+    let of_the_default_layer =
+        cadmpeg_ir::topology::Color::new(0.0, 0.0, 0.0, 1.0).expect("valid color");
     assert_eq!(
-        decoded.ir().geometry.bodies[0].name.as_deref(),
-        Some("survey points")
+        colors,
+        [Some(red), Some(of_the_default_layer)],
+        "{losses:?}"
     );
-    assert_eq!(
-        decoded.ir().geometry.bodies[0].color,
-        ir.geometry.bodies[0].color
-    );
-    assert_eq!(decoded.ir().geometry.bodies[0].visible, Some(false));
 }
 
 #[test]
