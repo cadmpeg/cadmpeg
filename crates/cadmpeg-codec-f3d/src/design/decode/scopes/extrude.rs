@@ -4,6 +4,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 mod compact_through_all;
+pub(crate) mod place_words;
 pub(crate) mod side_controls;
 pub(crate) mod through_all;
 pub(crate) mod walls;

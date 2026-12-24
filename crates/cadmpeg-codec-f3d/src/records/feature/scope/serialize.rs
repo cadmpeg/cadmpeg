@@ -124,6 +124,10 @@ impl Serialize for DesignParameterScope {
                 extrude.extrude_side_controls.as_ref()
             );
             emit_opt!(
+                "extrude_target_words",
+                extrude.extrude_target_words.as_ref()
+            );
+            emit_opt!(
                 "fixed_extrude_parameters",
                 extrude.fixed_extrude_parameters.as_ref()
             );

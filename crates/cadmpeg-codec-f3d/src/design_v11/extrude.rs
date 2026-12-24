@@ -35,7 +35,8 @@ use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudeOperation, DesignExtrudePrologue,
-    DesignExtrudeSideControls, DesignExtrudeStart, DesignExtrudeWallLocation, DesignExtrudeWalls,
+    DesignExtrudeSideControls, DesignExtrudeStart, DesignExtrudeTargetWords,
+    DesignExtrudeWallLocation, DesignExtrudeWalls,
 };
 use crate::records::feature::fixed_parameters::{
     DesignFixedExtrudeDistance, DesignFixedExtrudeScalar,
@@ -267,6 +268,7 @@ pub(super) fn extrude(
     let sign = if reversed == Some(true) { -1.0 } else { 1.0 };
     let origin = origin(prologue, &measures, &faces, sign, source, losses);
     assumptions(prologue, source, losses);
+    second_target_word(prologue, stored.extrude_target_words, source, losses);
     walls_behind_opaque_word(prologue, stored.extrude_walls.as_ref(), source, losses);
     if let Some(controls) = stored.extrude_side_controls {
         side_controls(controls, prologue, source, &mut native_options, losses);
@@ -1238,6 +1240,34 @@ fn assumptions(prologue: DesignExtrudePrologue, source: &Source<'_>, losses: &mu
         losses.push(F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed.note(format!(
             "Extrude {feature} reads the stored blind distance with an unspecified word at offset {} (DR-819).",
             word.byte_offset
+        )));
+    }
+}
+
+/// Charge the nonzero target word of a second side that ends at a face behind a
+/// distance or through-all first side.
+fn second_target_word(
+    prologue: DesignExtrudePrologue,
+    words: Option<DesignExtrudeTargetWords>,
+    source: &Source<'_>,
+    losses: &mut Vec<LossNote>,
+) {
+    let Some(word) = words.and_then(|words| words.second) else {
+        return;
+    };
+    if word != 0
+        && matches!(
+            prologue.extent(),
+            Some(
+                DesignExtrudeExtent::TwoSidedDistanceToFace
+                    | DesignExtrudeExtent::TwoSidedDistanceToFaceControlOne
+                    | DesignExtrudeExtent::TwoSidedThroughAllToFace
+            )
+        )
+    {
+        losses.push(F3dLossCode::FeatureExtrudeTargetWordAssumed.note(format!(
+            "Extrude {} assumes that target word {word} of the second side ends the side at the selected target as word 0 does (DR-329).",
+            source.feature
         )));
     }
 }

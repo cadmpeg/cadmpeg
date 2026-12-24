@@ -155,6 +155,18 @@ fn reference_aware_two_sided_extents_keep_side_specific_references() {
             value.and_then(DesignExtrudePrologue::extent),
             read.then_some(DesignExtrudeExtent::TwoSidedDistanceToFace)
         );
+        let words = value.and_then(|value| {
+            super::super::place_words::exact_extrude_target_words(
+                &worded,
+                value,
+                false,
+                &references,
+            )
+        });
+        assert_eq!(
+            words.and_then(|words| words.second),
+            read.then_some(u32::from(word))
+        );
     }
     let face_first = |target_option: u32, second: u32| {
         let mut bytes = make(28, 1);
