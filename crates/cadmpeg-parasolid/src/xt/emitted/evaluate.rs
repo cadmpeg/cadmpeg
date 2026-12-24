@@ -102,7 +102,8 @@ fn surface_inverse_key(
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
 ) -> Option<super::replay_solves::CompactInputKey> {
-    let mut key = super::replay_solves::CompactInputKey::default();
+    use super::replay_solves::{CompactInputKey, KeySink};
+    let mut key = CompactInputKey::default();
     key.add([point.x.to_bits(), point.y.to_bits(), point.z.to_bits()].into_iter())?;
     match seed {
         Some(seed) => key.add([1, seed.u.to_bits(), seed.v.to_bits()].into_iter())?,
@@ -1288,6 +1289,7 @@ impl HoistedFoot {
                 axis,
                 reference,
                 transverse,
+                radius,
                 ..
             } => {
                 if let (Some(x), Some(y), Some(z)) = (
@@ -1295,9 +1297,10 @@ impl HoistedFoot {
                     plain_dot6(base, transverse, point),
                     plain_dot6(base, axis, point),
                 ) {
+                    let side = 1.0_f64.copysign(radius);
                     let r_xy = x.portable_hypot(y);
-                    let u = y.portable_atan2(x);
-                    let v = z.portable_atan2(r_xy);
+                    let u = (side * y).portable_atan2(side * x);
+                    let v = (side * z).portable_atan2(r_xy);
                     if u.is_finite() && v.is_finite() && r_xy.is_finite() {
                         (u, v)
                     } else {

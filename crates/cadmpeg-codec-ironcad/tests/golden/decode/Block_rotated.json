@@ -1582,7 +1582,120 @@
           "name": "document preview"
         }
       ],
-      "attributes": [],
+      "attributes": [
+        {
+          "id": "ironcad:model:attribute#0-0",
+          "name": "EndTaper",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#0-4",
+          "name": "PartVolume",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.00010000000000000002
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#0-5",
+          "name": "SizeboxHeight",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.02
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#0-6",
+          "name": "SizeboxLength",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.1
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#0-7",
+          "name": "SizeboxWidth",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.05
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#0-8",
+          "name": "StartTaper",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "ironcad:model:attribute#0-9",
+          "name": "ModelGUID",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "ironcad:model:product-definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "{C125F453-E4A1-4E82-B3A7-9E6991FAD437}"
+            }
+          ]
+        }
+      ],
       "colliders": [],
       "declared_measures": [],
       "drawings": [],
@@ -1637,15 +1750,7 @@
           "bodies": [
             "ironcad:brep:body#2"
           ],
-          "bom_properties": {
-            "EndTaper": "0",
-            "ModelGUID": "{C125F453-E4A1-4E82-B3A7-9E6991FAD437}",
-            "PartVolume": "0.00010000000000000002",
-            "SizeboxHeight": "0.02",
-            "SizeboxLength": "0.1",
-            "SizeboxWidth": "0.05",
-            "StartTaper": "0"
-          },
+          "bom_properties": {},
           "id": "ironcad:model:product-definition#0",
           "instance_bodies": [],
           "kind": "part",
@@ -1978,7 +2083,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "2a11fa1b8903e45cb06c5d10daa6bd88622064a74a3fc38041e99fd22383da45",
+    "content_digest": "2f385f004c112dc4197d2cf1fe4350be127a0472d6bec0270a3bdf0a8f4ac03b",
     "decode_digest": "11916661d1cc9e07fb6574249ad89d01ccb4015c094dc03f3fc8b0b80c5779e8",
     "file_digests": {},
     "retained_records": {

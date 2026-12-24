@@ -576,7 +576,7 @@ fn an_older_entry_states_the_role_that_the_role_string_omits() {
     assert!(charged(&design, BodyRoleAssumed));
     let unrelated = read(2, 8);
     assert!(!charged(&unrelated, BodyConstruction));
-    assert!(!charged(&unrelated, BodyRoleAssumed));
+    assert!(charged(&unrelated, BodyRoleAssumed));
     assert!(unrelated.ir().geometry.bodies[0].visible.is_none());
 }
 
@@ -667,7 +667,7 @@ fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
         .iter()
         .filter(|loss| {
             loss.message
-                .contains("unsupported Parasolid partition header")
+                .contains("unsupported Parasolid schema SCH_999_14006 in partition header")
         })
         .collect();
     let [given_up] = header.as_slice() else {
@@ -1305,6 +1305,76 @@ fn broken_shell_edge_chain_keeps_read_members_and_marks_partial() {
 }
 
 #[test]
+fn acorn_shell_vertex_keeps_only_shell_owned_vertices() {
+    let result = decode_partition(test_support::general_acorn_and_wire_partition(
+        test_support::AcornVertexCase::SharedBodyList,
+    ));
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(
+        ir.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::General
+    );
+    assert_eq!(ir.geometry.shells.len(), 3);
+    assert_eq!(ir.geometry.vertices.len(), 4);
+    assert_eq!(ir.geometry.edges.len(), 1);
+    assert_eq!(
+        ir.geometry.shells[0].free_vertices().collect::<Vec<_>>(),
+        [&ir.geometry.vertices[0].id]
+    );
+    assert_eq!(
+        ir.geometry.shells[1].free_vertices().collect::<Vec<_>>(),
+        [&ir.geometry.vertices[1].id]
+    );
+    assert_eq!(ir.geometry.shells[2].free_vertices().count(), 0);
+    assert_eq!(
+        ir.geometry.shells[2].wire_edges().collect::<Vec<_>>(),
+        [&ir.geometry.edges[0].id]
+    );
+    for (vertex, expected) in [
+        (
+            &ir.geometry.vertices[0],
+            cadmpeg_ir::math::Point3::new(0.0, 3.0, 0.0),
+        ),
+        (
+            &ir.geometry.vertices[1],
+            cadmpeg_ir::math::Point3::new(0.0, 4.0, 0.0),
+        ),
+    ] {
+        let point = ir
+            .geometry
+            .points
+            .iter()
+            .find(|point| point.id == vertex.point)
+            .expect("free vertex point");
+        assert!(point.position().get().distance(expected) < 1.0e-9);
+    }
+    assert!(ir
+        .geometry
+        .shells
+        .iter()
+        .all(|shell| shell.unstated.is_none()));
+    assert_geometry_valid(ir);
+}
+
+#[test]
+fn free_vertex_referenced_by_edge_is_still_refused() {
+    for case in [
+        test_support::AcornVertexCase::ShellOwnedEdgeVertex,
+        test_support::AcornVertexCase::BodyOwnedEdgeVertex,
+    ] {
+        let result = decode_partition(test_support::general_acorn_and_wire_partition(case));
+        assert!(result.ir().geometry.bodies.is_empty());
+        assert!(result.report().losses.iter().any(|loss| {
+            loss.code.local_code() == "record.undecoded"
+                && loss
+                    .message
+                    .contains("free vertex is also referenced by an edge")
+        }));
+    }
+}
+
+#[test]
 fn a_part_without_body_storage_decodes_with_an_explicit_absence_message() {
     let bytes = test_support::document(&[]);
     let result = test_support::decode(bytes);
@@ -1471,4 +1541,272 @@ fn a_construction_partition_does_not_change_the_design_partition() {
     assert!(charged(&result, PrimaryStateAssumed));
     assert!(charged(&result, BodyConstruction));
     assert_geometry_valid(result.ir());
+}
+
+fn plain_transmit(partition: &[u8]) -> Vec<u8> {
+    let old_desc = b": TRANSMIT FILE (partition)";
+    let new_desc = b": TRANSMIT FILE created by modeller version 999";
+    let mut prefix = b"PS".to_vec();
+    prefix.extend_from_slice(&u32::try_from(old_desc.len()).unwrap().to_be_bytes());
+    prefix.extend_from_slice(old_desc);
+    assert!(partition.starts_with(&prefix));
+    let mut bytes = b"**PART1;\nFORMAT=binary;\nGUISE=transmit;\nKEY=STREAM0;\nFILE=STREAM0.X_B;\n**END_OF_HEADER****\nPS".to_vec();
+    bytes.extend_from_slice(&u32::try_from(new_desc.len()).unwrap().to_be_bytes());
+    bytes.extend_from_slice(new_desc);
+    bytes.extend_from_slice(&partition[prefix.len()..]);
+    bytes
+}
+
+#[test]
+fn a_plain_transmit_supplies_body_role_name_and_display_state_without_delta_loss() {
+    use crate::loss::SolidEdgeLossCode::{
+        BodiesPending, BodyConstruction, BodyNameAssumed, PrimaryStateAssumed,
+    };
+    let design = plain_transmit(&test_support::role_partition_with_identifier(
+        "MONIKER/BODY_ID_ATTRIB",
+        "SE 1.0.0.1 Type86",
+        Some(7.0),
+    ));
+    let result = test_support::decode(test_support::document(&[
+        ("PARASOLID/STREAM0.X_B", design.clone()),
+        (
+            "PartsLiteData",
+            test_support::body_entry(0x0030_0803, 1, 7, "Body_A"),
+        ),
+    ]));
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert_eq!(result.ir().geometry.bodies[0].visible, Some(true));
+    assert_eq!(
+        result.ir().geometry.bodies[0].name.as_deref(),
+        Some("Body_A")
+    );
+    assert!(!charged(&result, BodiesPending));
+    assert!(!charged(&result, PrimaryStateAssumed));
+    assert!(!charged(&result, BodyConstruction));
+    assert!(charged(&result, BodyNameAssumed));
+    assert_geometry_valid(result.ir());
+
+    let construction = plain_transmit(&test_support::role_partition_with_identifier(
+        "MONIKER/BODY_ID_ATTRIB",
+        "SE 1.0.0.1 Type96",
+        Some(8.0),
+    ));
+    let result = test_support::decode(test_support::document(&[(
+        "PARASOLID/STREAM0.X_B",
+        construction,
+    )]));
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert!(charged(&result, BodyConstruction));
+    assert!(!charged(&result, PrimaryStateAssumed));
+    assert_geometry_valid(result.ir());
+
+    let with_delta = test_support::decode(test_support::document(&[
+        ("PARASOLID/STREAM0.X_B", design),
+        ("PARASOLID/STREAM0.D_B", Vec::new()),
+    ]));
+    assert_eq!(with_delta.ir().geometry.bodies.len(), 1);
+    let delta_note = with_delta
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == PrimaryStateAssumed.note("").code)
+        .expect("delta loss");
+    assert!(
+        delta_note
+            .message
+            .contains("primary transmit stream has an unexpected paired delta stream"),
+        "{}",
+        delta_note.message
+    );
+}
+
+#[test]
+fn partition_is_admitted_over_transmit_sharing_its_index_in_either_order() {
+    use crate::loss::SolidEdgeLossCode::{PartitionOtherUnread, PrimaryStateAssumed};
+    let transmit = plain_transmit(&test_support::sphere_partition());
+    let orders = [
+        vec![
+            ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+            ("PARASOLID/STREAM0.X_B", transmit.clone()),
+        ],
+        vec![
+            ("PARASOLID/STREAM0.X_B", transmit),
+            ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+        ],
+    ];
+    for streams in orders {
+        let result = test_support::decode(test_support::document(&streams));
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        let unread: Vec<_> = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == PartitionOtherUnread.note("").code)
+            .collect();
+        assert_eq!(unread.len(), 1);
+        assert!(
+            unread[0].message.contains("STREAM0.X_B"),
+            "{}",
+            unread[0].message
+        );
+        assert!(
+            !unread[0].message.contains("STREAM0.P_B"),
+            "{}",
+            unread[0].message
+        );
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                loss.code == PrimaryStateAssumed.note("").code
+                    && loss.message.contains("STREAM0.P_B")
+                    && loss.message.contains("STREAM0.X_B")
+                    && loss
+                        .message
+                        .contains("assumed to hold the current body state")
+            }),
+            "{:?}",
+            result.report().losses
+        );
+    }
+}
+
+#[test]
+fn sole_roleless_body_targets_all_while_multibody_roleless_stays_construction() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::options::Targets;
+    use test_support::{
+        cluster_and_map, document, navigator_body, part_body, part_body_with_profile,
+        profile_group, type_table, Member2d, Object, ProfileFrame, DRESSUP_CLASSES,
+    };
+
+    let xy = ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let mut protrusion = part_body("JMProtrusionFunction");
+    protrusion[0..4].copy_from_slice(&0_u32.to_le_bytes());
+    let mut hole = part_body_with_profile("JMHoleFunction", 68, 101);
+    hole[0..4].copy_from_slice(&0_u32.to_le_bytes());
+    let end = hole.len() - 72;
+    hole.resize(end + 272, 0);
+    hole[end + 96..end + 100].copy_from_slice(&400_u32.to_le_bytes());
+    hole[end + 208..end + 212].copy_from_slice(&401_u32.to_le_bytes());
+    hole[end + 236..end + 240].copy_from_slice(&402_u32.to_le_bytes());
+    let mut prop = vec![0_u8; 72];
+    prop[4..12].copy_from_slice(&0.010_f64.to_le_bytes());
+    let mut objects = vec![
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 2,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 3,
+            form: 0,
+            flags: 0,
+            body: vec![0; 8],
+        },
+        Object {
+            id: 9,
+            form: 1,
+            flags: 0,
+            body: protrusion,
+        },
+        Object {
+            id: 10,
+            form: 1,
+            flags: 0,
+            body: hole,
+        },
+        Object {
+            id: 400,
+            form: 18,
+            flags: 0,
+            body: prop,
+        },
+        Object {
+            id: 401,
+            form: 14,
+            flags: 0,
+            body: 16.0_f64.to_le_bytes().to_vec(),
+        },
+        Object {
+            id: 402,
+            form: 14,
+            flags: 0,
+            body: 1.0_f64.to_le_bytes().to_vec(),
+        },
+        Object {
+            id: 5000,
+            form: 4,
+            flags: 0,
+            body: navigator_body([1, 2, 3], &[9, 10]),
+        },
+    ];
+    objects.extend(profile_group(
+        100,
+        &xy,
+        1,
+        200,
+        &[Member2d::Hole([0.0, 0.0])],
+    ));
+    let (cluster, map) = cluster_and_map(&objects);
+    let types = type_table(&DRESSUP_CLASSES, &[]);
+    let sole = test_support::decode(document(&[
+        ("PSMcluster0", cluster.clone()),
+        ("PSMspacemap/0x00000000", map.clone()),
+        ("PSMclustertable", test_support::cluster_table(&[0])),
+        ("PSMtypetable", types.clone()),
+        ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+    ]));
+    assert_eq!(sole.ir().geometry.bodies.len(), 1);
+    let hole_op = sole
+        .ir()
+        .design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Hole(hole) => Some(hole),
+            _ => None,
+        })
+        .expect("expected hole feature");
+    assert_eq!(hole_op.targets, Some(Targets::All));
+    assert!(sole.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "body.role-assumed" && loss.message.contains("sole-body checks")
+    }));
+
+    let multi = test_support::decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", test_support::cluster_table(&[0])),
+        ("PSMtypetable", types),
+        (
+            "PARASOLID/STREAM0.P_B",
+            test_support::two_sphere_bodies_partition(),
+        ),
+    ]));
+    assert_eq!(multi.ir().geometry.bodies.len(), 2);
+    let multi_hole = multi
+        .ir()
+        .design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Hole(hole) => Some(hole),
+            _ => None,
+        })
+        .expect("expected hole feature in multi-body partition");
+    assert_ne!(multi_hole.targets, Some(Targets::All));
+    assert!(multi.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "body.role-assumed"
+            && loss.message.contains("treated as a construction body")
+    }));
 }

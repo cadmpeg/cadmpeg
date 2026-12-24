@@ -1042,7 +1042,7 @@ fn historical_points_on_profile_boundaries_are_ambiguous() {
 fn historical_selection_preserves_first_member_region_order() {
     let region = |outer| SketchProfileRegion::loops(outer, Vec::new()).unwrap();
     assert_eq!(
-        crate::design::profile_select::ordered_unique_profile_selections([
+        crate::design::profile_select::ordered_unique_profile_selections(&[
             Some(
                 crate::design::profile_select::ResolvedProfileSelection::Regions(vec![region(3,)]),
             ),
@@ -1065,7 +1065,7 @@ fn historical_selection_preserves_first_member_region_order() {
         )
     );
     assert_eq!(
-        crate::design::profile_select::ordered_unique_profile_selections([
+        crate::design::profile_select::ordered_unique_profile_selections(&[
             Some(
                 crate::design::profile_select::ResolvedProfileSelection::Regions(vec![region(3,)]),
             ),

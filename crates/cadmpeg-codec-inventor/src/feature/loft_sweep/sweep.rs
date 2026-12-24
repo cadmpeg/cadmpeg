@@ -98,9 +98,7 @@ pub(crate) fn operands<'a>(
     }
     let result = property(slots[15]).ok_or(NativeReason::ResultCollection)?;
     if result.identity.type_id.as_str() != type_id_string(crate::feature::OBJECT_COLLECTION_TYPE)
-        || !matches!(&result.kind, PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::ObjectCollection, items,
-    } if items.references().len() == 1 && items.references()[0].index() != 0)
+        || result.sole_result().is_none()
     {
         return Err(NativeReason::ResultCollection);
     }
@@ -110,22 +108,17 @@ pub(crate) fn operands<'a>(
         }
     }
     let operation = property(slots[2]).ok_or(NativeReason::Slot(2))?;
-    let op = match operation.kind {
-        PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PartOperation,
-            type_value: 5,
-            value,
-        } if operation.identity.type_id.as_str()
-            == type_id_string(crate::feature::PART_OPERATION_TYPE) =>
-        {
-            match value {
-                1 => BodyBoolean::NewBody,
-                2 => BodyBoolean::Cut,
-                3 => BodyBoolean::Join,
-                _ => return Err(NativeReason::Operation),
-            }
-        }
-        _ => return Err(NativeReason::Slot(2)),
+    let code = operation
+        .part_operation()
+        .filter(|_| {
+            operation.identity.type_id.as_str()
+                == type_id_string(crate::feature::PART_OPERATION_TYPE)
+        })
+        .ok_or(NativeReason::Slot(2))?;
+    // The face proof has no intersect case.
+    let op = match BodyBoolean::from_code(code) {
+        Some(op @ (BodyBoolean::NewBody | BodyBoolean::Cut | BodyBoolean::Join)) => op,
+        Some(BodyBoolean::Intersect) | None => return Err(NativeReason::Operation),
     };
     let extent = property(slots[4]).ok_or(NativeReason::Slot(4))?;
     let extent_type = crate::feature::extent_type_value(source.save_version_major);
@@ -191,13 +184,9 @@ pub(crate) fn operands<'a>(
     if boundary.identity.type_id.as_str() != type_id_string(crate::feature::BOUNDARY_PATCH_TYPE) {
         return Err(NativeReason::SectionSelection);
     }
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::BoundaryPatch,
-        items,
-    } = &boundary.kind
-    else {
-        return Err(NativeReason::SectionSelection);
-    };
+    let items = boundary
+        .listed(PmDcFeatureReferenceFamily::BoundaryPatch)
+        .ok_or(NativeReason::SectionSelection)?;
     let [selection] = items.references() else {
         return Err(NativeReason::SectionSelection);
     };

@@ -6,6 +6,7 @@ use crate::native::CatiaNative;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition, PmiTarget};
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::Exactness;
 
 const VALUE_TOLERANCE: f64 = 1.0e-12;
@@ -1651,7 +1652,13 @@ fn an_unsupported_later_datum_keeps_the_main_value_and_independently_closed_seco
                 magnitude,
                 datum_system,
                 ..
-            } => Some((stated(magnitude.as_ref()).expect("magnitude"), datum_system)),
+            } => {
+                assert_eq!(
+                    p.unstated,
+                    datum_system.is_none().then_some(Unstated::Members)
+                );
+                Some((stated(magnitude.as_ref()).expect("magnitude"), datum_system))
+            }
             _ => None,
         })
         .collect::<Vec<_>>();
