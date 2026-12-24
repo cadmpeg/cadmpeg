@@ -165,23 +165,21 @@ impl PlanarCurve {
 }
 
 /// The first or the last pole of `spline`, where the spline is open and ends
-/// there: the knots at that end have full multiplicity.
+/// there: the knots at that end have the full multiplicity and no more.
 fn end_pole(spline: &PcurveNurbs, index: usize) -> Option<FinitePoint2> {
     let knots = spline.knots().as_slice();
     let poles = spline.pole_rows();
-    let (outermost, domain) = if index == 0 {
-        (knots.first(), usize::try_from(spline.degree()).ok()?)
+    let (pole, outermost, domain, inner) = if index == 0 {
+        let degree = usize::try_from(spline.degree()).ok()?;
+        (0, knots.first(), degree, degree.checked_add(1)?)
     } else {
-        (knots.last(), poles.count())
+        let last = poles.count().checked_sub(1)?;
+        (last, knots.last(), poles.count(), last)
     };
-    if spline.periodic() || outermost != knots.get(domain) {
+    let clamped = outermost == knots.get(domain) && outermost != knots.get(inner);
+    if spline.periodic() || !clamped {
         return None;
     }
-    let pole = if index == 0 {
-        0
-    } else {
-        poles.count().checked_sub(1)?
-    };
     poles.point_at(pole)
 }
 

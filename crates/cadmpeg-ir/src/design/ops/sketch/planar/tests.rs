@@ -156,6 +156,17 @@ fn a_spline_clamped_at_one_end_keeps_that_pole() {
 }
 
 #[test]
+fn a_spline_with_a_knot_too_many_starts_past_its_outer_pole() {
+    let ctx = service_decode_context();
+    let curve = spline(vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0], None, false);
+    assert_eq!(curve.ends(), None);
+    assert_eq!(
+        curve.evaluated_ends(&ctx).unwrap(),
+        Some([at(2.0, 4.0), at(8.0, 0.0)])
+    );
+}
+
+#[test]
 fn a_periodic_spline_closes_and_names_its_seam() {
     let ctx = service_decode_context();
     let curve = spline((0..7).map(f64::from).collect(), None, true);
