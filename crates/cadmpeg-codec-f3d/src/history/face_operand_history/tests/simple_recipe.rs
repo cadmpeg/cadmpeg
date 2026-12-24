@@ -255,7 +255,7 @@ fn member_of_a_moved_pair(candidates: &[i64]) -> (Vec<i64>, Vec<LossKind>) {
     let mut members = group.members().to_vec();
     members.push(Located {
         value: 22,
-        ..members[0]
+        offset: members[0].offset + 11,
     });
     group.try_set_members(members).unwrap();
     let mut operand = face_operand_21(1, &[0, -1]);
