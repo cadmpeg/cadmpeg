@@ -449,13 +449,11 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         reader.unread("the body form of an extrude");
         output.body = None;
     }
-    if termination.is_some() {
-        let travel = sketch
-            .as_ref()
-            .zip(direction.as_ref())
-            .and_then(|(sketch, direction)| reader.first_travel(sketch, direction));
-        reader.offset_limits(&mut span, travel, &mut native_options);
-    }
+    let travel = sketch
+        .as_ref()
+        .zip(direction.as_ref())
+        .and_then(|(sketch, direction)| reader.first_travel(sketch, direction));
+    reader.offset_limits(&mut span, travel, &mut native_options);
     let drafted = record.parameters.contains_key("D3") && !depth_is_sole;
     // The walls that a cut leaves bound the removed volume, and a cut outside its profile leaves
     // the volume that the profile sweeps.
@@ -1172,8 +1170,6 @@ impl Reader<'_> {
                             cadmpeg_ir::codec_name!("sldprt:face_offset"),
                             NativeOption::Length(offset),
                         );
-                        self.out.extrudes.offset_sense.push(self.feature.id.clone());
-                        self.unread("the sense of an extrude's offset from its face");
                     } else {
                         self.unread("the offset of an extrude from its face");
                     }
