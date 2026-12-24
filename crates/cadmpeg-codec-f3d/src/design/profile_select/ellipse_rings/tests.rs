@@ -41,18 +41,14 @@ fn rectangle() -> Vec<SketchGeometry> {
         .collect()
 }
 
-/// An open spline that starts at `start`. The curves that it joins branch, and
-/// a branched component with a spline has no profile loop.
-fn open_spline(start: (f64, f64)) -> SketchGeometry {
-    let (u, v) = start;
+/// A spline from `start` to `end` with the middle pole `pole`. Between two
+/// vertices of a loop it divides the loop, and a component that branches there
+/// and holds a spline has no profile loop.
+fn dividing_spline(start: (f64, f64), pole: (f64, f64), end: (f64, f64)) -> SketchGeometry {
     let spline = PcurveNurbs::from_lanes(
         2,
         vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        vec![
-            Point2::new(u, v),
-            Point2::new(u + 10.0, v - 10.0),
-            Point2::new(u + 20.0, v),
-        ],
+        [start, pole, end].map(|(u, v)| Point2::new(u, v)).to_vec(),
         None::<Vec<f64>>,
         false,
     )
@@ -229,7 +225,7 @@ fn an_elliptical_arc_and_its_chord_are_a_region_without_a_profile_loop() {
         Fixture::new(vec![
             ellipse(Some([0.0, PI])),
             line((-10.0, 0.0), (end, 0.0)),
-            open_spline((10.0, 0.0)),
+            dividing_spline((10.0, 0.0), (0.0, -10.0), (-10.0, 0.0)),
         ])
     };
     let fixture = with_chord_end(10.0);
@@ -254,7 +250,7 @@ fn an_ellipse_is_a_hole_of_a_rectangle() {
     let mut geometry = rectangle();
     geometry.push(ellipse(None));
     let by_loops = Fixture::new(geometry.clone());
-    geometry.push(open_spline((20.0, -8.0)));
+    geometry.push(dividing_spline((20.0, -8.0), (40.0, 0.0), (20.0, 8.0)));
     let by_rings = Fixture::new(geometry);
     assert_eq!(by_rings.sketch.profiles.len(), 1);
     for flag in [false, true] {
