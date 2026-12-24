@@ -260,13 +260,22 @@ fn validation_accepts_only_the_class_397_symmetric_extent_frame() {
         decal::DesignRecordHeader,
         feature::{
             extrude::{
-                DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue,
-                DesignExtrudeStart,
+                DesignExtrudeDistanceTail, DesignExtrudeExtent, DesignExtrudeMeasurement,
+                DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
             },
             scope::{DesignExtrudeScope, DesignFeatureKind, DesignParameterScope},
         },
         identity::ReferenceRun,
     };
+
+    fn tail(measurement_offset: u64) -> DesignExtrudeDistanceTail {
+        DesignExtrudeDistanceTail {
+            target_option: 0,
+            target_option_offset: 135,
+            measurement: DesignExtrudeMeasurement::EachSide,
+            measurement_offset,
+        }
+    }
 
     let stream = "f3d:Design/BulkStream.dat";
     let scope_id = format!("{stream}:design-parameter-scope#0");
@@ -295,6 +304,7 @@ fn validation_accepts_only_the_class_397_symmetric_extent_frame() {
                     side_extent_discriminators: [1, 1],
                     side_extent_discriminator_offsets: [126, 139],
                     extent: Some(DesignExtrudeExtent::SymmetricDistance),
+                    distance_tail: None,
                     direction_face_extend_offsets: [31, 35],
                     direction_reversed: false,
                     direction_reversed_offset: 39,
@@ -326,6 +336,15 @@ fn validation_accepts_only_the_class_397_symmetric_extent_frame() {
                 && finding.message == "Fusion Design parameter scope has an invalid paired frame"
         })
     };
+    assert!(!has_invalid_frame(&ir));
+
+    let mut measured = scope.clone();
+    if let Some(DesignExtrudePrologue::LegacyShifted { distance_tail, .. }) =
+        measured.extrude_prologue_mut()
+    {
+        *distance_tail = Some(tail(151));
+    }
+    f3d_native_mut(&mut ir).design_parameter_scopes[0] = measured;
     assert!(!has_invalid_frame(&ir));
 
     let mutations: &[fn(&mut DesignParameterScope)] = &[
@@ -363,6 +382,13 @@ fn validation_accepts_only_the_class_397_symmetric_extent_frame() {
                 scope.extrude_prologue_mut()
             {
                 *extent = Some(DesignExtrudeExtent::TwoSidedDistance);
+            }
+        },
+        |scope| {
+            if let Some(DesignExtrudePrologue::LegacyShifted { distance_tail, .. }) =
+                scope.extrude_prologue_mut()
+            {
+                *distance_tail = Some(tail(152));
             }
         },
     ];
