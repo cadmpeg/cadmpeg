@@ -45,6 +45,7 @@ use crate::psm::{Cluster, Object, TypeTable};
 pub(crate) mod current_members;
 pub(crate) mod loft_guides;
 mod pattern_profile;
+mod relations;
 
 /// The class of a feature stored as a part function.
 const PART_CLASS: &str = "CLSID_JMPart";
@@ -547,7 +548,9 @@ struct Profile {
     /// The curves with the identifier of their member.
     curves: Vec<(u32, PlanarCurve)>,
     /// Members that are keypoints, constraints, dimensions or other items.
-    unstated: usize,
+    relations: Vec<u32>,
+    /// Unmatched entries from the second member table kept as unread.
+    extra_unread: Vec<u32>,
     /// Members that name a curve whose values do not read.
     unread: usize,
     /// Entries that hold [`ASSUMED_EMPTY_MEMBER`].
@@ -621,7 +624,8 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
     let mut profile = Profile {
         frame,
         curves: Vec::new(),
-        unstated: 0,
+        relations: Vec::new(),
+        extra_unread: Vec::new(),
         unread: 0,
         assumed_empty: 0,
         deleted: 0,
@@ -673,7 +677,7 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
                 }
                 profile.curves.push((member_id, curve));
             }
-            Member::Keypoint | Member::Other => profile.unstated += 1,
+            Member::Keypoint | Member::Other => profile.relations.push(member_id),
             Member::Unread => profile.unread += 1,
         }
     }
@@ -690,7 +694,7 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
                 profile.current.insert(member_id);
                 profile.curves.push((member_id, curve));
             }
-            _ => profile.unstated += 1,
+            _ => profile.extra_unread.push(member_id),
         }
     }
     Ok(profile)
@@ -870,6 +874,15 @@ fn profile_words(
         .collect()
 }
 
+struct PendingSketch {
+    profile: u32,
+    pattern: bool,
+    curve_members: Vec<u32>,
+    cw_arcs: BTreeSet<u32>,
+    members: Vec<u32>,
+    extra_unread: Vec<u32>,
+}
+
 /// State the profile of each listed feature as a design sketch owned by that
 /// feature. A profile that does not read adds `sketch.unread`; constraints
 /// and dimensions add one `sketch.relations-unread` note naming their count.
@@ -891,7 +904,7 @@ pub(crate) fn project(
     let mut claimed = BTreeSet::new();
     let mut sketches = Vec::new();
     let mut curves = Vec::new();
-    let mut unstated = 0_usize;
+    let mut contexts: Vec<PendingSketch> = Vec::new();
     let standalone =
         |entry: &&Listed| matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
     let loose: BTreeSet<u32> = listed
@@ -1063,9 +1076,6 @@ pub(crate) fn project(
                     profile.assumed_empty
                 )));
             }
-            unstated = unstated
-                .checked_add(profile.unstated)
-                .ok_or_else(|| CodecError::malformed("sketch member count overflows"))?;
             ctx.charge_entities(1, "project Solid Edge sketch")?;
             let mut native_options = BTreeMap::new();
             if let Some(plane) = profile.plane_reference {
@@ -1107,8 +1117,14 @@ pub(crate) fn project(
                 source_settings: BTreeMap::new(),
                 native_ref: None,
             });
+            let mut cw_arcs = BTreeSet::new();
+            let mut curve_members = Vec::new();
             for (member_id, curve) in profile.curves {
                 ctx.charge_entities(1, "project Solid Edge sketch entity")?;
+                if clockwise_member(cluster, types, member_id) {
+                    cw_arcs.insert(member_id);
+                }
+                curve_members.push(member_id);
                 curves.push(ListedCurve {
                     profile: profile_id,
                     member: member_id,
@@ -1116,13 +1132,15 @@ pub(crate) fn project(
                     curve,
                 });
             }
+            contexts.push(PendingSketch {
+                profile: profile_id,
+                pattern: profile.pattern_sources.is_some(),
+                curve_members,
+                cw_arcs,
+                members: profile.relations,
+                extra_unread: profile.extra_unread,
+            });
         }
-    }
-    if unstated > 0 {
-        losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
-            "{unstated} profile member(s) are keypoints, constraints, dimensions or other items that are \
-             not read; the sketches state their curves only"
-        )));
     }
     sketches.sort_by(|a, b| a.id.cmp(&b.id));
     let (mut entities, shared) = sketch_entities(curves);
@@ -1134,9 +1152,59 @@ pub(crate) fn project(
             )),
         );
     }
+    let entity_lookup: BTreeMap<SketchEntityId, PlanarCurve> = entities
+        .iter()
+        .filter_map(|entity| Some((entity.id.clone(), entity.definition.solved_curve()?.clone())))
+        .collect();
+    let mut shared_members = BTreeSet::new();
+    let mut seen_members = BTreeSet::new();
+    for pending in &contexts {
+        if pending.pattern {
+            continue;
+        }
+        for &member_id in &pending.curve_members {
+            if !seen_members.insert(member_id) {
+                shared_members.insert(member_id);
+            }
+        }
+    }
+    let relation_contexts: Vec<relations::SketchContext> = contexts
+        .into_iter()
+        .map(|pending| {
+            let curves = pending
+                .curve_members
+                .into_iter()
+                .filter_map(|member_id| {
+                    let id = entity_id(
+                        pending.profile,
+                        member_id,
+                        pending.pattern || shared_members.contains(&member_id),
+                    );
+                    let curve = entity_lookup.get(&id)?.clone();
+                    Some((member_id, (id, curve)))
+                })
+                .collect();
+            relations::SketchContext {
+                profile: pending.profile,
+                sketch: sketch_id(pending.profile),
+                curves,
+                cw_arcs: pending.cw_arcs,
+                members: pending.members,
+                extra_unread: pending.extra_unread,
+            }
+        })
+        .collect();
+    let projected = relations::project(ctx, cluster, types, &relation_contexts)?;
+    for (class, count) in projected.unread {
+        losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
+            "{count} profile member(s) of class {class} are not read"
+        )));
+    }
+    entities.extend(projected.entities);
     entities.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design.sketches.extend(sketches);
     ir.design.sketch_entities.extend(entities);
+    ir.design.sketch_constraints.extend(projected.constraints);
     Ok(())
 }
 

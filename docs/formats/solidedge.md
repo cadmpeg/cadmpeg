@@ -695,8 +695,8 @@ No weight field is known. Each readable spline is read as polynomial with
 `sketch.polynomial-assumed`.
 
 A member of class `CLSID_JKeyPoint2d` joins two curves and stores no
-coordinate. Members of other classes are constraints, dimensions and other
-profile items.
+coordinate (§5.5). Members of other classes are constraints, dimensions and
+other profile items.
 
 ### 5.3 Feature profile
 
@@ -873,6 +873,64 @@ the pattern profile, its identifier is the integer native option
 frame that does not read, adds `sketch.unread`. The two bytes before the
 entries, the values in the entries and the fields after the frame are not
 read.
+
+### 5.5 Profile constraints and dimensions
+
+A profile member list holds curve objects alongside keypoint, constraint and
+dimension objects. Each keypoint selector names a point of a curve in its
+stored coordinates: `0x1` selects the stored start, `0x2` selects the stored
+end, `0x4` selects the centre (or the point itself for `CLSID_JHole2d`), and
+`0x20` selects the midpoint of a line, arc or bounded elliptical arc. For a
+clockwise arc or elliptical arc (direction `0`, §5.2), `0x1` maps to the
+canonical counterclockwise end and `0x2` maps to the canonical start.
+
+A `CLSID_JKeyPoint2d` object has 46 bytes:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the second curve |
+| 34 | `u32` keypoint selector on the first curve |
+| 42 | `u32` keypoint selector on the second curve |
+
+A `CLSID_JPointOn2d` object has 34 bytes:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the curve whose keypoint lies on the other curve |
+| 12 | `u32` identifier of the host curve |
+| 30 | `u32` keypoint selector on the curve at offset 8 |
+
+A `CLSID_JAlignHz2d` or `CLSID_JAlignVt2d` object has 74 bytes and aligns two
+keypoints along the sketch x or y direction:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` `0` |
+| 12 | `u32` identifier of the first curve |
+| 16 | `u32` identifier of the second curve |
+| 46 | `u32` keypoint selector on the first curve |
+| 54 | `u32` keypoint selector on the second curve |
+| 58 | `f64` reference direction x |
+| 66 | `f64` reference direction y |
+
+When the reference direction is a unit vector parallel to the sketch x axis,
+`CLSID_JAlignHz2d` states horizontal alignment of the two keypoints and
+`CLSID_JAlignVt2d` states vertical alignment.
+
+A `CLSID_JIntersect2d` object has 38 bytes and places a keypoint at the
+intersection of two curves:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the curve that holds the keypoint |
+| 12 | `u32` identifier of the first intersecting curve |
+| 16 | `u32` identifier of the second intersecting curve |
+| 34 | `u32` keypoint selector on the curve at offset 8 |
+
+Each unread profile member is counted by class in `sketch.relations-unread`.
+A member whose operand is not a stated curve of the same sketch, or whose
+selector or reference direction is outside the settled values, stays unread.
 
 ## 6. Feature extents
 

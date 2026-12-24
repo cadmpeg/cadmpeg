@@ -555,3 +555,32 @@ with a draft angle. Save an intersection curve between selected faces of two
 surfaces in place of all their faces, and one whose intersection has two
 separate runs. Sweep a protrusion along one run and along part of a run.
 Compare the slots, the proxy records and the construction bodies.
+
+### DR-9970. Sketch constraint selector bits and unread profile member classes
+
+**Question.** Which points do keypoint selector bits `0x8`, `0x40`, `0x80` and
+`0x200` select, what do non-zero alignment reference words and rotated
+reference directions mean, and how are `CLSID_JSymmetric2d`,
+`CLSID_JColinear2d`, `CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`,
+`CLSID_JPattern2d` and `CLSID_JPatternCns2d` structured?
+
+**Known.** Section 5.5 defines selector bits `0x1`, `0x2`, `0x4` and `0x20` for
+`CLSID_JKeyPoint2d` (46 bytes), `CLSID_JPointOn2d` (34 bytes),
+`CLSID_JAlignHz2d` (74 bytes), `CLSID_JAlignVt2d` (74 bytes) and
+`CLSID_JIntersect2d` (38 bytes). Selector bit `0x200` occurs on
+`CLSID_JBspCurve2d` paired with an index word at offset 30. Selector bits
+`0x40` and `0x80` occur with `CLSID_JMTopologyProxy` and circular arcs.
+Selector bit `0x8` occurs on circular entities in alignment records.
+`CLSID_JSymmetric2d` (26 bytes) stores an axis identifier at offset 8 and two
+operand identifiers at offsets 12 and 16. `CLSID_JColinear2d` (22 bytes) stores
+two operand identifiers at offsets 8 and 12. `CLSID_JChamferCns2d` (54 bytes)
+stores three curve identifiers at offsets 8, 12 and 16 and two `f64` distances
+at offsets 32 and 40.
+
+**Need.** Save a base sketch with one spline, one circle, one arc, two lines
+and a mirror axis. Save one variant per change: attach a line end to a spline
+interior point; attach a line end to a circle quadrant point; rotate the
+sketch coordinate system and place a horizontal constraint; place a collinear
+constraint between two sketch lines; place a symmetric constraint about a
+sketch line; place a chamfer constraint between two lines. Compare the changed
+selector words, reference direction vectors and operand identifiers.

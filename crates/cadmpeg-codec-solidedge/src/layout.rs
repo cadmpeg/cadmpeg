@@ -299,6 +299,74 @@ pub(crate) mod elliptical_arc_2d {
     pub(crate) const END_ANGLE: usize = 59;
 }
 
+/// Byte offsets for the `keypoint_2d` record.
+///
+/// Spec §5.5. Record length 46 B.
+pub(crate) mod keypoint_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 46;
+    /// Offset of `first` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const FIRST: usize = 8;
+    /// Offset of `second` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SECOND: usize = 12;
+    /// Offset of `first_selector` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const FIRST_SELECTOR: usize = 34;
+    /// Offset of `second_selector` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SECOND_SELECTOR: usize = 42;
+}
+
+/// Byte offsets for the `point_on_2d` record.
+///
+/// Spec §5.5. Record length 34 B.
+pub(crate) mod point_on_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 34;
+    /// Offset of `point_owner` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const POINT_OWNER: usize = 8;
+    /// Offset of `curve` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const CURVE: usize = 12;
+    /// Offset of `point_selector` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const POINT_SELECTOR: usize = 30;
+}
+
+/// Byte offsets for the `align_2d` record.
+///
+/// Spec §5.5. Record length 74 B.
+pub(crate) mod align_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 74;
+    /// Offset of `ref_word` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const REF_WORD: usize = 8;
+    /// Offset of `first` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const FIRST: usize = 12;
+    /// Offset of `second` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SECOND: usize = 16;
+    /// Offset of `first_selector` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const FIRST_SELECTOR: usize = 46;
+    /// Offset of `second_selector` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SECOND_SELECTOR: usize = 54;
+    /// Offset of `dir_x` (`f64`, little-endian). Spec §5.5.
+    pub(crate) const DIR_X: usize = 58;
+    /// Offset of `dir_y` (`f64`, little-endian). Spec §5.5.
+    pub(crate) const DIR_Y: usize = 66;
+}
+
+/// Byte offsets for the `intersect_2d` record.
+///
+/// Spec §5.5. Record length 38 B.
+pub(crate) mod intersect_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 38;
+    /// Offset of `target` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const TARGET: usize = 8;
+    /// Offset of `first_curve` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const FIRST_CURVE: usize = 12;
+    /// Offset of `second_curve` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SECOND_CURVE: usize = 16;
+    /// Offset of `target_selector` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const TARGET_SELECTOR: usize = 34;
+}
+
 /// Byte offsets for the `double_value` record.
 ///
 /// Spec §6.1. Record length 16 B.
