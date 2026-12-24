@@ -28,7 +28,7 @@ use cadmpeg_ir::CadIr;
 use crate::report::{BodyMeasures, MeasureReport, ShellRole};
 use crate::select::Selection;
 use crate::session::cut::BodyReads;
-use crate::session::{MeasureError, MeasureInput, MeasureOptions, Measurer};
+use crate::session::{MeasureError, MeasureInput, MeasureOptions, MeasureSession};
 use crate::value::{Point, Quantity, Scalar};
 
 /// Why a declared measure has no measured counterpart.
@@ -196,6 +196,26 @@ pub fn declared_findings(
     ir: &CadIr,
     options: MeasureOptions,
 ) -> Result<Vec<Finding>, CodecError> {
+    declared_findings_inner(ctx, ir, None, options)
+}
+
+/// [`declared_findings`] reusing a prebuilt [`cadmpeg_ir::index::ModelIndex`]
+/// for `ir` instead of constructing a second index.
+pub fn declared_findings_with_index<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    index: &cadmpeg_ir::index::ModelIndex<'ir>,
+    options: MeasureOptions,
+) -> Result<Vec<Finding>, CodecError> {
+    declared_findings_inner(ctx, ir, Some(index), options)
+}
+
+fn declared_findings_inner<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    index: Option<&cadmpeg_ir::index::ModelIndex<'ir>>,
+    options: MeasureOptions,
+) -> Result<Vec<Finding>, CodecError> {
     if ir.model.declared_measures.is_empty() {
         return Ok(Vec::new());
     }
@@ -219,8 +239,12 @@ pub fn declared_findings(
             fidelity: None,
             geometry_transferred: true,
         };
+        let measurer = match index {
+            Some(index) => MeasureSession::with_index(input, options, index),
+            None => MeasureSession::new(input, options),
+        };
         Some(
-            Measurer::new(input, options)
+            measurer
                 .measure_reading(ctx, &selection, Some(&reads))
                 .map_err(|error| match error {
                     MeasureError::Codec(error) => error,
