@@ -25,7 +25,7 @@ const SHARED: i32 = 7;
 /// recipe carries the shared name, and the own name of `own`.
 fn simple_recipe_faces(
     kind: DesignFeatureKind,
-    deleted: i64,
+    deleted: &[i64],
     own: Option<i64>,
 ) -> (Vec<i64>, Vec<LossKind>) {
     let tag = |face: i64, token: String, reference: i64| AsmHistoricalPersistentSubentityTag {
@@ -51,17 +51,19 @@ fn simple_recipe_faces(
         }
     }
     let mut result = previous.clone();
-    result.faces.retain(|face| *face != deleted);
-    result.face_loops.retain(|row| row.owner_ref != deleted);
-    result
-        .loop_coedges
-        .retain(|row| row.owner_ref != deleted + 100);
-    result
-        .coedge_topology
-        .retain(|row| row.owner_loop != deleted + 100);
-    result
-        .persistent_subentity_tags
-        .retain(|tag| tag.entity_ref != deleted);
+    for face in deleted {
+        result.faces.retain(|kept| kept != face);
+        result.face_loops.retain(|row| row.owner_ref != *face);
+        result
+            .loop_coedges
+            .retain(|row| row.owner_ref != face + 100);
+        result
+            .coedge_topology
+            .retain(|row| row.owner_loop != face + 100);
+        result
+            .persistent_subentity_tags
+            .retain(|tag| tag.entity_ref != *face);
+    }
     let state = |state_id: i64| {
         delta_state(
             format!("f3d:test:state#{state_id}"),
@@ -126,34 +128,46 @@ fn simple_recipe_faces(
 }
 
 #[test]
-fn a_delete_face_selects_the_deleted_face_that_carries_every_name() {
-    let case = |deleted, own| simple_recipe_faces(DesignFeatureKind::DeleteFace, deleted, own);
-    assert_eq!(case(101, Some(101)), (vec![101], vec![]));
-    assert_eq!(case(100, Some(101)), (vec![], vec![]));
-    assert_eq!(
-        case(100, None),
-        (
-            vec![100],
-            vec![F3dLossCode::FeatureDeleteFaceKeptCandidateDropped.kind()]
-        )
-    );
-    assert_eq!(case(102, None), (vec![], vec![]));
+fn a_delete_face_selects_the_deleted_faces_before_the_faces_that_carry_every_name() {
+    let case =
+        |deleted: &[i64], own| simple_recipe_faces(DesignFeatureKind::DeleteFace, deleted, own);
+    let dropped = || vec![F3dLossCode::FeatureDeleteFaceKeptCandidateDropped.kind()];
+    assert_eq!(case(&[101], Some(101)), (vec![101], vec![]));
+    assert_eq!(case(&[100, 101], Some(101)), (vec![101], vec![]));
+    assert_eq!(case(&[100, 101, 103], None), (vec![100, 101, 103], vec![]));
+    // The names of the recipe do not exclude the kept faces.
+    assert_eq!(case(&[100], None), (vec![100], dropped()));
+    assert_eq!(case(&[100, 101], None), (vec![100, 101], dropped()));
+    // The one face that carries every name is kept.
+    assert_eq!(case(&[100], Some(101)), (vec![100], dropped()));
+    assert_eq!(case(&[100, 103], Some(101)), (vec![100, 103], dropped()));
+    assert_eq!(case(&[102], None), (vec![], vec![]));
 }
 
 #[test]
 fn an_offset_selects_the_one_changed_face_that_carries_every_name() {
-    let case = |deleted, own| simple_recipe_faces(DesignFeatureKind::OffsetFaces, deleted, own).0;
-    // The deletion of face 100 also changes face 101.
-    assert_eq!(case(100, Some(101)), [101]);
-    assert_eq!(case(100, Some(100)), [100]);
-    assert_eq!(case(102, None), [101]);
-    assert!(case(100, None).is_empty());
-    assert!(case(100, Some(103)).is_empty());
+    let case = |own| simple_recipe_faces(DesignFeatureKind::OffsetFaces, &[100], own);
+    // Each case also changes face 101.
+    assert_eq!(case(Some(101)), (vec![101], vec![]));
+    assert_eq!(case(Some(100)), (vec![100], vec![]));
+    assert_eq!(case(Some(103)), (vec![], vec![]));
+}
+
+#[test]
+fn an_offset_charges_changed_faces_that_the_names_do_not_single_out() {
+    let case =
+        |deleted: &[i64], own| simple_recipe_faces(DesignFeatureKind::OffsetFaces, deleted, own);
+    let assumed = || vec![F3dLossCode::FeatureOffsetFacesCandidatesAssumed.kind()];
+    // Two changed faces carry every name.
+    assert_eq!(case(&[100], None), (vec![100, 101], assumed()));
+    // No live face carries the second name.
+    assert_eq!(case(&[102], Some(104)), (vec![101], assumed()));
+    assert_eq!(case(&[100], Some(104)), (vec![100, 101], assumed()));
 }
 
 #[test]
 fn another_feature_keeps_the_complete_face_set_of_the_recipe() {
-    let (faces, losses) = simple_recipe_faces(DesignFeatureKind::Shell, 100, Some(101));
+    let (faces, losses) = simple_recipe_faces(DesignFeatureKind::Shell, &[100], Some(101));
     assert_eq!(faces, [100, 101, 103]);
     assert!(losses.is_empty(), "{losses:?}");
 }
