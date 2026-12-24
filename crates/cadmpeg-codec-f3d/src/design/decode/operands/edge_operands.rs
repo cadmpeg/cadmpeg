@@ -128,6 +128,11 @@ pub(crate) fn decode_edge_operands(
                 member_indices.insert(input.record_index());
             }
         }
+        if let Some(construction) = scope.hole_construction() {
+            for location in &construction.locations {
+                member_indices.extend(location.edge.as_ref().map(|edge| edge.record_index));
+            }
+        }
         if let Some(cut) = scope.rip_operation().and_then(|rip| rip.cut.as_ref()) {
             member_indices.extend(cut.points.iter().map(|point| point.selection));
         }
