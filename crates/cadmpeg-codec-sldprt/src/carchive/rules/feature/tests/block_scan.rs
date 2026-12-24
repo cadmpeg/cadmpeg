@@ -1,7 +1,7 @@
 //! What a scan of a block takes as an object, and the map indices of the bytes a rule passes.
 
 use super::super::{
-    blob_around_next, compbody, next_object_within, pmark_range, shell, wordarray, BLOB_MARK,
+    blob_around_next, compbody, next_object_within, objat, pmark_range, shell, wordarray, BLOB_MARK,
 };
 use super::{solid_body_folder_feature, LIST};
 use crate::carchive::reader::{Reader, Stop, V};
@@ -266,4 +266,19 @@ fn a_shell_whose_face_list_stands_after_its_mark_record_is_read_as_a_block() {
             "shell: face list after the mark record".to_owned()
         ))
     );
+}
+
+/// An i32 `-1`, a u16 `0`, a u16 `1` and a class tag hold the bytes of a
+/// declaration with a name of one byte. The object starts at the tag.
+#[test]
+fn a_marker_before_one_letter_opens_no_object() {
+    let bytes = [0xff, 0xff, 0xff, 0xff, 0, 0, 1, 0, 0x4a, 0x80, 0, 0];
+    with_known(&bytes, &[(0x4a, "moNodeName_c")], 13000, |reader| {
+        let opens = (0..bytes.len())
+            .filter(|&at| objat(reader, at))
+            .collect::<Vec<_>>();
+        assert_eq!(opens, [8]);
+    });
+    let named = inline_declaration("moA");
+    assert!(with_known(&named, &[], 13000, |reader| objat(reader, 0)));
 }

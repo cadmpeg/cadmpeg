@@ -311,7 +311,10 @@ struct Builder<'s, 'l, 'c, 'a> {
     /// Material prims written as physical materials.
     physical_materials: BTreeSet<String>,
     colliders: BTreeSet<cadmpeg_ir::ids::ColliderId>,
-    assets: BTreeSet<cadmpeg_ir::assets::AssetId>,
+    /// The asset of each image, by the identity of its file.
+    assets: BTreeMap<String, cadmpeg_ir::assets::AssetId>,
+    /// The images so far by the name that their asset identities hold.
+    asset_names: BTreeMap<String, usize>,
     /// Definitions that own a body.
     bodied: BTreeSet<String>,
     /// Definitions whose geometry is a mesh.
@@ -356,7 +359,8 @@ pub(crate) fn build<'a>(
         appearances: BTreeSet::new(),
         physical_materials: BTreeSet::new(),
         colliders: BTreeSet::new(),
-        assets: BTreeSet::new(),
+        assets: BTreeMap::new(),
+        asset_names: BTreeMap::new(),
         bodied: BTreeSet::new(),
         meshed: BTreeSet::new(),
         pending_joints: Vec::new(),
@@ -1352,8 +1356,21 @@ impl Builder<'_, '_, '_, '_> {
                     texture.file.clone()
                 }
             };
-            let asset = crate::ids::asset(&identity);
-            if self.assets.insert(asset.clone()) {
+            let known = self.assets.get(&identity).cloned();
+            let asset = known.clone().unwrap_or_else(|| {
+                // The identity of a file is its place on this machine, and
+                // reports state asset identities.
+                let name = match &resource {
+                    Resource::Embedded { name, .. } => format!("[{name}]"),
+                    Resource::Located(_) | Resource::Unlocated => texture.file.clone(),
+                };
+                let count = self.asset_names.entry(name.clone()).or_default();
+                let asset = crate::ids::asset(&name, *count);
+                *count += 1;
+                self.assets.insert(identity.clone(), asset.clone());
+                asset
+            });
+            if known.is_none() {
                 let content = match resource {
                     Resource::Embedded { package, name, .. } => {
                         let bytes = package.snapshot.open(self.ctx, &name)?.window().to_vec();

@@ -40,8 +40,6 @@ pub(crate) enum AlibreLossCode {
     EdgeToleranceUnresolved,
     /// A shell has no admissible member or owner.
     TopologyShellUnprojected,
-    /// A standalone source face has no shell owner required by the IR.
-    TopologyFaceOwnerUnprojected,
     /// A face states no loop on an unbounded surface, which no face covers whole.
     TopologyFaceBoundaryUnstated,
     /// A framed record has no leading source-name component.
@@ -157,7 +155,6 @@ impl AlibreLossCode {
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
             Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
             Self::TopologyShellUnprojected => "topology.shell-unprojected",
-            Self::TopologyFaceOwnerUnprojected => "topology.face-owner-unprojected",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::SourceRecordNameUnresolved => "source.record-name-unresolved",
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
@@ -225,7 +222,6 @@ impl AlibreLossCode {
             | Self::VertexToleranceUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::TopologyShellUnprojected
-            | Self::TopologyFaceOwnerUnprojected
             | Self::TopologyFaceBoundaryUnstated
             | Self::SourceRecordNameUnresolved
             | Self::SourceRecordExtensionsUnprojected
@@ -288,7 +284,6 @@ impl AlibreLossCode {
             | Self::VertexToleranceUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::TopologyShellUnprojected
-            | Self::TopologyFaceOwnerUnprojected
             | Self::HeaderScaleUnverified => LossTaxonomy::GeometryNotTransferred,
             Self::SourceDialectUnverified | Self::AssemblyMemberDialectUnverified => {
                 LossTaxonomy::SourceDialectUnverified
@@ -382,7 +377,6 @@ mod tests {
                 "vertex.tolerance-unresolved",
                 "edge.tolerance-unresolved",
                 "topology.shell-unprojected",
-                "topology.face-owner-unprojected",
                 "topology.face-boundary-unstated",
                 "source.record-name-unresolved",
                 "source.record-extensions-unprojected",

@@ -14,6 +14,7 @@ use super::{
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::draft::{CommitSession, DraftError, ModelDraft};
 use cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance;
@@ -33,8 +34,10 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Region, Sense, Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, Loop, PcurveUse,
+    Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3, COINCIDENCE_TOLERANCE};
 use cadmpeg_ir::unknown::part::Cause;
@@ -3244,7 +3247,6 @@ fn build_one(
     let mut used_e = BTreeSet::<(u64, u64)>::new();
     let mut used_shells = BTreeSet::new();
     let mut used_faces = BTreeSet::new();
-    let mut radial = BTreeMap::<EdgeId, Vec<usize>>::new();
     let mut poly_edges = BTreeMap::<(u64, EdgeId), (u64, u64)>::new();
     let mut curves = Vec::new();
     let mut poly_points = BTreeSet::<(u64, u64)>::new();
@@ -3601,7 +3603,6 @@ fn build_one(
                             pcurves: Vec::new(),
                             use_curve: None,
                         });
-                        radial.entry(edge_id).or_default().push(coedges.len() - 1);
                         typed.insert(loop_step);
                     }
                     let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new())
@@ -3816,16 +3817,6 @@ fn build_one(
                         pcurves: pcurve_uses,
                         use_curve: None,
                     });
-                    radial
-                        .entry(scoped_edge_id(
-                            o.edge,
-                            id,
-                            shell_step,
-                            scope_edges,
-                            scope_root,
-                        ))
-                        .or_default()
-                        .push(coedges.len() - 1);
                     used_e.insert((shell_step, o.edge));
                     for vertex in [edge.vertices().0, edge.vertices().1] {
                         used_v.insert((shell_step, vertex));
@@ -3889,37 +3880,31 @@ fn build_one(
             face_ids.push(fid);
             typed.insert(face_step);
         }
-        let mut component_edge_vertices = BTreeMap::new();
+        let mut component_edges = Vec::new();
+        let mut component_edge = |id, start, end| {
+            component_edges.push(Edge {
+                id,
+                carrier: EdgeCarrier::Free,
+                ends: Some(EdgeEnds::new(start, end)),
+                tolerance: None,
+            });
+        };
         for (_, edge_id) in used_e.range((shell_step, 0)..=(shell_step, u64::MAX)) {
             let Some(edge) = edefs.get(edge_id) else {
                 continue;
             };
             let (start, end) = edge.curve_vertices();
-            component_edge_vertices.insert(
-                scoped_edge_id(*edge_id, id, shell_step, scope_edges, scope_root)
-                    .as_str()
-                    .to_owned(),
-                (
-                    scoped_vertex_id(start, id, shell_step, scope_edges, scope_root)
-                        .as_str()
-                        .to_owned(),
-                    scoped_vertex_id(end, id, shell_step, scope_edges, scope_root)
-                        .as_str()
-                        .to_owned(),
-                ),
+            component_edge(
+                scoped_edge_id(*edge_id, id, shell_step, scope_edges, scope_root),
+                scoped_vertex_id(start, id, shell_step, scope_edges, scope_root),
+                scoped_vertex_id(end, id, shell_step, scope_edges, scope_root),
             );
         }
         for (edge_id, (start, end)) in &shell_poly_edges {
-            component_edge_vertices.insert(
-                edge_id.as_str().to_owned(),
-                (
-                    scoped_poly_vertex_id(*start, id, shell_step, scope_edges, scope_root)
-                        .as_str()
-                        .to_owned(),
-                    scoped_poly_vertex_id(*end, id, shell_step, scope_edges, scope_root)
-                        .as_str()
-                        .to_owned(),
-                ),
+            component_edge(
+                EdgeId::clone(edge_id),
+                scoped_poly_vertex_id(*start, id, shell_step, scope_edges, scope_root),
+                scoped_poly_vertex_id(*end, id, shell_step, scope_edges, scope_root),
             );
         }
         let (component_loops, component_coedges) = if repeats_face {
@@ -3932,13 +3917,15 @@ fn build_one(
                 .range((shell_step, 0)..=(shell_step, u64::MAX))
                 .map(|&(_, face_step)| face_step),
         );
-        let components = connected_face_components(
-            &face_ids,
+        // A shell of this model is a connected set of faces. A STEP shell
+        // record can hold several.
+        let components = disjoint_set::groups(&connected_faces(
+            &faces[first_face..],
             component_loops,
             component_coedges,
-            &component_edge_vertices,
-            ctx,
-        )?;
+            &component_edges,
+            Join::EdgeOrVertex,
+        ));
         if components.len() > 1 {
             let note = StepLossCode::ShellDisconnectedFaces.note(format!(
                     "source {shell_type} #{shell_step} contains {} disconnected face components across {} faces",
@@ -4077,12 +4064,7 @@ fn build_one(
         });
         typed.insert(point_id);
     }
-    for indices in radial.values() {
-        for (position, &index) in indices.iter().enumerate() {
-            coedges[index].radial_next =
-                coedges[indices[(position + 1) % indices.len()]].id.clone();
-        }
-    }
+    radial_rings::link(&mut coedges);
     let mut edge_by_id = BTreeMap::<&EdgeId, &Edge>::new();
     for edge in &edges {
         edge_by_id.insert(&edge.id, edge);
@@ -4180,100 +4162,6 @@ fn build_one(
         built.shell_sources.insert(shell_step);
     }
     Ok(built)
-}
-
-/// Partition a source shell into connected IR shells before committing it.
-///
-/// STEP shell records can contain several disconnected face components. The
-/// IR shell invariant is stricter: every face must be reachable through a
-/// shared edge or vertex. Keep the source body and region, but split only the
-/// shell boundary so every decoded face remains available without weakening
-/// validation.
-fn connected_face_components(
-    face_ids: &[FaceId],
-    loops: &[Loop],
-    coedges: &[Coedge],
-    edge_vertices: &BTreeMap<String, (String, String)>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Vec<Vec<usize>>, CodecError> {
-    let mut neighbors = ctx.alloc_filled(
-        face_ids.len(),
-        BTreeSet::new(),
-        "STEP connected-face neighbors",
-    )?;
-    let mut face_indices = BTreeMap::new();
-    for (index, face) in face_ids.iter().enumerate() {
-        face_indices.insert(face.as_str(), index);
-    }
-    let mut coedge_edges = BTreeMap::new();
-    for coedge in coedges {
-        coedge_edges.insert(coedge.id.as_str(), coedge.edge.as_str());
-    }
-    let mut faces_by_edge = BTreeMap::<&str, BTreeSet<usize>>::new();
-    let mut faces_by_vertex = BTreeMap::<&str, BTreeSet<usize>>::new();
-    for loop_ in loops {
-        let Some(&face_index) = face_indices.get(loop_.face.as_str()) else {
-            continue;
-        };
-        for coedge_id in loop_.coedges() {
-            let Some(edge_id) = coedge_edges.get(coedge_id.as_str()) else {
-                continue;
-            };
-            insert_connected_face_group(&mut faces_by_edge, edge_id, face_index);
-            if let Some((start, end)) = edge_vertices.get(*edge_id) {
-                insert_connected_face_group(&mut faces_by_vertex, start, face_index);
-                insert_connected_face_group(&mut faces_by_vertex, end, face_index);
-            }
-        }
-        for vertex in loop_.vertices() {
-            insert_connected_face_group(&mut faces_by_vertex, vertex.as_str(), face_index);
-        }
-    }
-
-    for group in faces_by_edge.values().chain(faces_by_vertex.values()) {
-        let mut members = group.iter().copied();
-        let Some(first) = members.next() else {
-            continue;
-        };
-        // A spanning star preserves the group's component membership without
-        // constructing every ordered pair of adjacent faces.
-        for other in members {
-            neighbors[first].insert(other);
-            neighbors[other].insert(first);
-        }
-    }
-    let mut reached = ctx.alloc_filled(face_ids.len(), false, "STEP connected-face reached")?;
-    let mut components = Vec::new();
-    for start in 0..face_ids.len() {
-        if reached[start] {
-            continue;
-        }
-        reached[start] = true;
-        let mut component = Vec::new();
-        let mut pending = Vec::new();
-        pending.push(start);
-        while let Some(face) = pending.pop() {
-            component.push(face);
-            for &neighbor in &neighbors[face] {
-                if !reached[neighbor] {
-                    reached[neighbor] = true;
-                    pending.push(neighbor);
-                }
-            }
-        }
-        component.sort_unstable_by(Ord::cmp);
-        components.push(component);
-    }
-    Ok(components)
-}
-
-fn insert_connected_face_group<'a>(
-    groups: &mut BTreeMap<&'a str, BTreeSet<usize>>,
-    key: &'a str,
-    face: usize,
-) {
-    let group = groups.entry(key).or_default();
-    group.insert(face);
 }
 
 /// The tail of the id of each face that root `root` mints from its shell

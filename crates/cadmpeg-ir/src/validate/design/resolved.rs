@@ -83,6 +83,23 @@ macro_rules! declare_arenas {
             records
         }
 
+        /// Reserves exact arena capacity in `into` for every record in `records`.
+        fn reserve_arenas(into: &mut Topology, records: &[Located<'_>]) {
+            #[derive(Default)]
+            struct Counts {
+                $($field: usize,)*
+            }
+            let mut counts = Counts::default();
+            for located in records {
+                match located.arena {
+                    $(Arena::$arena => counts.$field += 1,)*
+                }
+            }
+            $(if counts.$field > 0 {
+                into.$field.reserve_exact(counts.$field);
+            })*
+        }
+
         impl Located<'_> {
             /// Appends a copy of the record to its arena of `into`.
             fn copy_into(self, into: &mut Topology) {

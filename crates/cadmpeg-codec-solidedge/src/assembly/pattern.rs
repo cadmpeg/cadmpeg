@@ -324,8 +324,6 @@ fn read_pattern(
 
 /// The role byte of a copy's reference (§9.2).
 const COPY_ROLE: u8 = 0x40;
-/// The class of an occurrence.
-const REFERENCE_CLASS: &str = "CLSID_JAsmReference";
 
 /// The reference objects that are not occurrences (§9.14): the references with
 /// the copy role that no copy object, the first of its index in its pattern,
@@ -379,7 +377,9 @@ pub(super) fn stale_references(cluster: &Cluster<'_>, types: &TypeTable) -> BTre
     cluster
         .objects()
         .filter(|object| {
-            types.class_name(object.form, object.flags) == Some(REFERENCE_CLASS)
+            types
+                .class_name(object.form, object.flags)
+                .is_some_and(|name| super::REFERENCE_CLASSES.contains(&name))
                 && object.bytes.get(assembly_reference::ROLE) == Some(&COPY_ROLE)
                 && !live.contains(&object.id)
                 && (complete || repeated.contains(&object.id))

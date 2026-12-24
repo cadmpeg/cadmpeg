@@ -171,3 +171,25 @@ that identify the side of the travel.
 **Need.** Saved base walls and folds that differ in one of these settings.
 
 **Conflict.** None.
+
+## SM-04. Outlines, offsets, and angles of a sheet-metal corner relief with no stored example
+
+**Question.** What do the `ReliefSketch` values `Circle-Scaled`, `Square-Scaled`, `Weld`, `Weld-Scaled`, and `Sketch` cut, in which directions do `XOffset` and `YOffset` move the relief, and where is its centre at a corner other than a convex one of 90 degrees?
+
+**Known.** `ReliefSketch` stores the labels `Circle`, `Circle-Scaled`, `Square`, `Square-Scaled`, `Weld`, `Weld-Scaled`, and `Sketch`. Stored shapes establish `Circle` and `Square` at a convex corner of 90 degrees between two bends of 90 degrees, with `XOffset` and `YOffset` zero. `SizeRatio` is stored beside them; no stored example shows its effect.
+
+**Need.** Saved corner reliefs with each other label, with one nonzero offset, and at corners of other angles.
+
+**Conflict.** None.
+
+---
+
+## SM-05. Options of a sheet-metal flat pattern with no stored example
+
+**Question.** Which bend length do `KFactorStandard` `din` and a `MaterialSheet` give, and what does `GenerateBendCuts` cut?
+
+**Known.** Stored flat patterns have `KFactorStandard` `ansi`, `MaterialSheet` `_manual`, and `GenerateBendCuts` false. With these values the developed length of a bend is `a (r + KFactor t)`.
+
+**Need.** Saved flat patterns with each option set, with the folded shape beside the flat shape.
+
+**Conflict.** None.

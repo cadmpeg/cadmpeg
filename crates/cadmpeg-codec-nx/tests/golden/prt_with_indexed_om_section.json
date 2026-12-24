@@ -85,7 +85,7 @@
         "bodies": [
           {
             "id": "nx:derived:point-body#0",
-            "kind": "general"
+            "kind": "wire"
           }
         ],
         "coedges": [],
