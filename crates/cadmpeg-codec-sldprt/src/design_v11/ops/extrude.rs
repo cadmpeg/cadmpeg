@@ -167,8 +167,8 @@ impl Losses {
         }
         if !self.operation_assumed.is_empty() {
             notes.push(SldprtLossCode::DesignExtrudeOperationAssumed.note(format!(
-                "{} extrudes subtract on form code 1 of their moICE_c object, which objects \
-                 that add material also store: {}",
+                "{} extrudes subtract on form code 1 or 5 of their moICE_c object, which \
+                 objects that add material can also store: {}",
                 self.operation_assumed.len(),
                 listed(self.operation_assumed.iter().map(|id| id.as_str().to_owned())),
             )));
