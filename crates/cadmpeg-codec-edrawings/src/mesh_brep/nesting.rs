@@ -27,8 +27,6 @@ const RAY_DIRECTIONS: [V3; 3] = [
 pub(super) struct Component {
     /// A triangle of the component.
     pub(super) first: u32,
-    #[cfg(test)]
-    pub(super) triangles: usize,
     /// Every half-edge has a twin.
     pub(super) closed: bool,
     /// Signed volume in cubic millimetres.
@@ -124,8 +122,6 @@ pub(super) fn components(mesh: &Mesh, twin: &[u32]) -> Result<Nesting, MeshBrepE
             *slot = to_u32(list.len())?;
             list.push(Component {
                 first: to_u32(t)?,
-                #[cfg(test)]
-                triangles: 0,
                 closed: true,
                 volume: 0.0,
                 area: 0.0,
@@ -145,10 +141,6 @@ pub(super) fn components(mesh: &Mesh, twin: &[u32]) -> Result<Nesting, MeshBrepE
                 .slot(to_usize(super::geom::corner(mesh.tris.slot(first)?, 0)?)?)?
         };
         let component = list.slot_mut(index)?;
-        #[cfg(test)]
-        {
-            component.triangles += 1;
-        }
         component.area += *mesh.area.slot(t)?;
         let [a, b, c] = tri;
         let (pa, pb, pc) = (

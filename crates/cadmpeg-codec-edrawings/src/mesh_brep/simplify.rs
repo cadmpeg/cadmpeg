@@ -138,16 +138,33 @@ fn simplify_ring(
 }
 
 /// Keep the chain vertices that stray more than the tolerance from the
-/// segment joining the chain's retained neighbours.
-fn douglas_peucker(
+/// segment joining the chain's retained neighbours. Bounds point-segment
+/// evaluations per chain so lopsided splits keep every remaining interior
+/// vertex instead of turning quadratic.
+pub(super) fn douglas_peucker(
     mesh: &Mesh,
     chain: &[u32],
     keep: &mut [bool],
     stack: &mut Vec<(usize, usize)>,
 ) -> Result<(), MeshBrepError> {
+    let mut budget = chain
+        .len()
+        .checked_mul(64)
+        .ok_or(MeshBrepError::Internal("simplify budget overflow"))?;
     stack.clear();
     stack.push((0_usize, chain.len() - 1));
     while let Some((low, high)) = stack.pop() {
+        if high <= low + 1 {
+            continue;
+        }
+        let interior = high - (low + 1);
+        if interior > budget {
+            for index in low + 1..high {
+                *keep.slot_mut(to_usize(*chain.slot(index)?)?)? = true;
+            }
+            continue;
+        }
+        budget -= interior;
         let a = *mesh.pos.slot(to_usize(*chain.slot(low)?)?)?;
         let b = *mesh.pos.slot(to_usize(*chain.slot(high)?)?)?;
         let mut worst = None;

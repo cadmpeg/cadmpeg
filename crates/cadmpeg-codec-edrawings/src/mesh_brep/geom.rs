@@ -42,17 +42,35 @@ impl FastHasher {
 
 impl Hasher for FastHasher {
     fn finish(&self) -> u64 {
-        self.0
+        let mut h = self.0;
+        h ^= h >> 33;
+        // wrapping-exception: modular 64-bit hash finalizer is defined modulo 2^64
+        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        h ^= h >> 33;
+        // wrapping-exception: modular 64-bit hash finalizer is defined modulo 2^64
+        h = h.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+        h ^= h >> 33;
+        h
     }
 
     fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            if let Ok(word) = <[u8; 8]>::try_from(chunk) {
+                self.mix(u64::from_ne_bytes(word));
+            }
+        }
+        for &byte in chunks.remainder() {
             self.mix(u64::from(byte));
         }
     }
 
     fn write_u32(&mut self, value: u32) {
         self.mix(u64::from(value));
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.mix(value);
     }
 
     fn write_i64(&mut self, value: i64) {

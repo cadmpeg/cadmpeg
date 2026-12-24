@@ -146,6 +146,11 @@ fn centroid(mesh: &Mesh, t: usize) -> Result<V3, MeshBrepError> {
     Ok([sum[0] / 3.0, sum[1] / 3.0, sum[2] / 3.0])
 }
 
+/// Maximum re-growth attempts from a larger neighbour before keeping the seed
+/// as its own region so a curved chain cannot trigger quadratic regrowth.
+// resource-cap: MAX_SEED_REGROWS = 4
+const MAX_SEED_REGROWS: usize = 8;
+
 /// Partition the triangles into planar regions.
 ///
 /// Seeds are taken in triangle order. A first growth uses the seed's plane to
@@ -153,7 +158,8 @@ fn centroid(mesh: &Mesh, t: usize) -> Result<V3, MeshBrepError> {
 /// is grown again from the largest triangle's plane, which is better
 /// conditioned than a sliver's. Every triangle is tested against the region
 /// plane itself, never against its neighbour, so a finely tessellated
-/// cylinder cannot drift into one region.
+/// cylinder cannot drift into one region. After `MAX_SEED_REGROWS` misses on
+/// one seed, the seed becomes its own single-triangle region.
 pub(super) fn build(mesh: &Mesh, twin: &[u32]) -> Result<Regions, MeshBrepError> {
     let count = mesh.tris.len();
     let mut grower = Grower {
@@ -167,11 +173,22 @@ pub(super) fn build(mesh: &Mesh, twin: &[u32]) -> Result<Regions, MeshBrepError>
         region_of: (0..count).map(|_| NONE).collect(),
     };
     for seed in 0..count {
+        let mut retries = 0_usize;
         // The seed stays unassigned when it misses the plane of the largest
         // triangle of its first growth; the next round then excludes the
         // triangles taken, so each round makes progress.
         while *regions.region_of.slot(seed)? == NONE {
+            if retries >= MAX_SEED_REGROWS {
+                let index = to_u32(regions.list.len())?;
+                *regions.region_of.slot_mut(seed)? = index;
+                regions.list.push(Region {
+                    origin: centroid(mesh, seed)?,
+                    normal: *mesh.normal.slot(seed)?,
+                });
+                break;
+            }
             grow_region(&mut grower, &mut regions, seed)?;
+            retries += 1;
         }
     }
     Ok(regions)

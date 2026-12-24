@@ -1307,7 +1307,9 @@ fn nesting_ray_budget_stops_box_tree_and_uses_bbox_fallback() {
     let inner = generous
         .components
         .iter()
-        .position(|c| c.triangles == 12)
+        .enumerate()
+        .min_by(|(_, a), (_, b)| a.volume.abs().total_cmp(&b.volume.abs()))
+        .map(|(i, _)| i)
         .unwrap();
     assert_eq!(generous.components[inner].depth, 0);
     assert_eq!(generous.components[inner].parent, None);
@@ -1318,4 +1320,113 @@ fn nesting_ray_budget_stops_box_tree_and_uses_bbox_fallback() {
     limited.nest_with_budget(&mesh, 5).unwrap();
     assert_eq!(limited.components[inner].depth, 1);
     assert!(limited.components[inner].parent.is_some());
+}
+
+#[test]
+fn fast_hasher_spreads_power_of_two_spaced_cells() {
+    use std::hash::{BuildHasher, Hasher};
+    let builder = super::geom::FastBuildHasher;
+    let table_size = 65_536_usize;
+    for case in [[1_i64, 0, 0], [0, 0, 1]] {
+        let mut counts = vec![0_usize; table_size];
+        for i in 0..32_768_i64 {
+            let mut hasher = builder.build_hasher();
+            for axis in case {
+                hasher.write_i64(axis * i * 65_536);
+            }
+            let slot = usize::try_from(hasher.finish() & 65_535).unwrap();
+            counts[slot] += 1;
+        }
+        let occupied = counts.iter().filter(|&&c| c > 0).count();
+        let max_bucket = counts.iter().copied().max().unwrap_or(0);
+        assert!(
+            occupied > 20_000 && max_bucket <= 16,
+            "poor low-bit spread for {case:?}: occupied={occupied}/{table_size}, max_bucket={max_bucket}"
+        );
+    }
+}
+
+#[test]
+fn regions_build_handles_curved_growing_strip_without_quadratic_regrows() {
+    // Chain of K triangles connected across shared edges: triangle 0 lies flat
+    // at z = 0 with tight angular slack, while triangles 1..K have small
+    // altitude (loose slack) and increasing area, tilted along the chain axis
+    // by 0.003 rad within |z| <= 0.0009 mm. Triangle 0 claims the whole chain
+    // in its first growth, then each largest triangle rejects all earlier
+    // triangles and claims only itself.
+    let k = 600_usize;
+    let mut positions: Positions = Vec::new();
+    let mut triangles: Triangles = Vec::new();
+    // Large flat anchor triangle 0 along x = [0, 0.3], y = [0, 10].
+    positions.push([0.0, 0.0, 0.0]);
+    positions.push([0.0, 10.0, 0.0]);
+    positions.push([0.3, 0.0, 0.0]);
+    triangles.push([0, 2, 1]);
+    // Connect a strip of thin triangles along x, keeping |z| <= 0.0009 mm.
+    let mut prev_a = 1_u32;
+    let mut prev_b = 2_u32;
+    for i in 1..=k {
+        let i_f = f64::from(u32::try_from(i).unwrap());
+        let x = 0.3 + i_f * 0.3;
+        let len = 10.0 + i_f * 0.01;
+        let z_a = if i % 2 == 1 { 0.000_9 } else { 0.0 };
+        let z_b = if i % 2 == 1 { 0.0 } else { 0.000_9 };
+        let a = index(positions.len());
+        positions.push([x, len, z_a]);
+        let b = index(positions.len());
+        positions.push([x + 0.3, 0.0, z_b]);
+        triangles.push([prev_a, prev_b, a]);
+        triangles.push([a, prev_b, b]);
+        prev_a = a;
+        prev_b = b;
+    }
+    let welded = weld::weld(&positions, &triangles, 1.0e-6).unwrap();
+    let mesh = super::mesh::Mesh::build(welded, &triangles, None).unwrap();
+    let adj = super::adjacency::build(&mesh.tris).unwrap();
+    let t0 = std::time::Instant::now();
+    let regions = super::regions::build(&mesh, &adj.twin).unwrap();
+    let elapsed = t0.elapsed();
+    assert!(!regions.list.is_empty());
+    // Every triangle must be assigned to a region and stay intact.
+    assert!(regions.region_of.iter().all(|&r| r != super::geom::NONE));
+    assert!(
+        elapsed < std::time::Duration::from_millis(50),
+        "regions::build took {elapsed:?} on {k}-segment strip ({} regions)",
+        regions.list.len()
+    );
+}
+
+#[test]
+fn douglas_peucker_handles_worst_case_sawtooth_chain_in_bounded_time() {
+    let n = 4_000_usize;
+    let mut positions: Positions = Vec::with_capacity(n);
+    for i in 0..n {
+        let i_f = f64::from(u32::try_from(i).unwrap());
+        let y = if i % 2 == 0 { 100.0 - 0.01 * i_f } else { 0.0 };
+        positions.push([i_f, y, 0.0]);
+    }
+    let chain: Vec<u32> = (0..n).map(index).collect();
+    let mut keep = vec![false; n];
+    keep[0] = true;
+    keep[n - 1] = true;
+    let mesh = super::mesh::Mesh {
+        pos: positions,
+        tris: Vec::new(),
+        groups: Vec::new(),
+        normal: Vec::new(),
+        area: Vec::new(),
+        min_cos: Vec::new(),
+        dropped: 0,
+        signed_volume: 0.0,
+    };
+    let mut stack = Vec::new();
+    let t0 = std::time::Instant::now();
+    super::simplify::douglas_peucker(&mesh, &chain, &mut keep, &mut stack).unwrap();
+    let elapsed = t0.elapsed();
+    // Every vertex on the alternating sawtooth exceeds tolerance and stays kept.
+    assert!(keep.iter().all(|&k| k));
+    assert!(
+        elapsed < std::time::Duration::from_millis(50),
+        "douglas_peucker took {elapsed:?} on {n}-point sawtooth"
+    );
 }

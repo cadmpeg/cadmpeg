@@ -197,7 +197,13 @@ fn round(
             cells.dedup();
             gathered.clear();
             for &cell in &cells {
-                gathered.extend(grid.iter_cell(cell));
+                for vertex in grid.iter_cell(cell) {
+                    if budget == 0 {
+                        return Ok(None);
+                    }
+                    budget -= 1;
+                    gathered.push(vertex);
+                }
             }
             &gathered
         };
