@@ -1248,6 +1248,26 @@ pub(crate) mod thicken_scope_prologue {
     pub(crate) const PROLOGUE_MARKER: usize = 20;
 }
 
+/// Byte offsets for the `mirror_settings_prefix` record.
+///
+/// Spec §Assembly operands. Record length 44 B.
+///
+/// ```text
+/// Offsets are relative to the record's indexed header. Further fields follow the prefix.
+/// ```
+pub(crate) mod mirror_settings_prefix {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 44;
+    /// Offset of `zero_run_10` (`bytes[10]`). Spec §Assembly operands.
+    pub(crate) const ZERO_RUN_10: usize = 11;
+    /// Offset of `combine` (`u8`). Spec §Assembly operands.
+    pub(crate) const COMBINE: usize = 21;
+    /// Offset of `stitch_tolerance_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const STITCH_TOLERANCE_REFERENCE: usize = 22;
+    /// Offset of `plane_group_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const PLANE_GROUP_REFERENCE: usize = 33;
+}
+
 /// Byte offsets for the `design_mirror_scope_class441_count_owner` record.
 ///
 /// Spec §3.1. Record length 99 B.

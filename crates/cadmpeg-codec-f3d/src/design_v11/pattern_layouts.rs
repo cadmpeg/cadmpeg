@@ -38,6 +38,7 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 const SEEDS: &str = "the seeds";
 const MIRROR_PLANE: &str = "the mirror plane";
 const STITCH_TOLERANCE: &str = "the stitch tolerance";
+const COMBINE: &str = "whether each mirrored body merges with its seed";
 
 pub(super) fn pattern(
     seeds: PatternSeeds,
@@ -223,7 +224,7 @@ pub(super) fn mirror(
         .and_then(|stored| stored.seed_feature_scope_record_index.as_ref())
         .and_then(|reference| source.read.scope(scope, reference.value))
         .and_then(|seed| source.read.feature(seed));
-    let seeds = match (feature, stored) {
+    let mut seeds = match (feature, stored) {
         (Some(feature), _) => PatternSeeds::Features {
             features: source.selection(vec![feature], SEEDS),
             method: None,
@@ -239,6 +240,14 @@ pub(super) fn mirror(
         }
         (None, None) => read_seeds(source)?,
     };
+    if let PatternSeeds::Bodies { join, .. } = &mut seeds {
+        *join = stored
+            .and_then(|stored| stored.combine)
+            .map(|combine| combine.value);
+        if join.is_none() {
+            source.unstated(COMBINE);
+        }
+    }
     let layout = match stored {
         Some(stored) => reflection(stored, source),
         None => {
