@@ -79,13 +79,14 @@ fn curve_geometry_for_sheet_pcurve(
         }
         PcurveGeometry::Parabola(parabola_pcurve) => {
             let vertex = parabola_pcurve.vertex();
-            let x_axis = parabola_pcurve.x_axis();
+            let x_axis = parabola_pcurve.x_axis().get();
+            let length = x_axis.u.hypot(x_axis.v);
             let focal_distance = parabola_pcurve.focal_distance();
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
                 cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
                     point(vertex.get()),
                     Vector3::new(0.0, 0.0, 1.0),
-                    vector(x_axis.get()),
+                    vector(Point2::new(x_axis.u / length, x_axis.v / length)),
                     focal_distance.get(),
                 )
                 .unwrap(),
