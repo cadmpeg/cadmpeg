@@ -4486,6 +4486,18 @@ sha256 = "5874c995b700371272736f52049b5b9e65e5a85691ef3d3fd5e4b5d379cba524"
 notes = "CC0 Fusion API save. An open chain of three lines on XY, (0, 0) to (10, 0) to (10, 10) to (40, 10) mm, extruded New Body one side 5 mm as a 1 mm thin wall at Side1. 250 mm³, x 0..40, y -1..10 mm."
 
 [[file]]
+filename = "f3d/component_only_body_removed.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "61d37c98cc306728f74609dda3be0b58f077379d93722a77a6fbab6ed55b1a0b"
+notes = "CC0 Fusion API save. Component C holds one extruded box, and a Remove deletes that body. C has one occurrence and no body."
+
+[[file]]
 filename = "f3d/component_insert_moved_by_joint.f3z"
 format = "f3d"
 dialect = "f3d:f3z-multi-document"

@@ -228,6 +228,8 @@ Built through the Fusion API in Fusion `2706.1.17` for the Combine setting of a 
 
 ### Removed bodies
 
+Built through the Fusion API in Fusion `2706.1.17` (`component_only_body_removed.f3d`). Component `C` holds one box, extruded by `10 mm`. A `Remove` deletes the box, so that `C:1` stays in the design without a body.
+
 Built through the Fusion API in Fusion `2704.1.53` for body selections of a removed body (`mirror_remove.f3d`):
 
 | Timeline step | Bodies | Volume (mm³) | Faces |
