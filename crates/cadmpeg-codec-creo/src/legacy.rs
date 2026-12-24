@@ -44,32 +44,34 @@ pub(crate) fn value_index<'a, K: LegacyCode>(
 
 /// Objects of one persistence graph by offset and by parent and name.
 pub(crate) struct ObjectTree<'a> {
-    by_offset: BTreeMap<usize, &'a ObjectRecord>,
+    by_offset: BTreeMap<usize, Option<&'a ObjectRecord>>,
     children: BTreeMap<(Option<usize>, &'a str), Vec<&'a ObjectRecord>>,
 }
 
 impl<'a> ObjectTree<'a> {
-    /// Indexes `objects`. Two objects at one offset give no tree.
-    pub(crate) fn new(objects: impl IntoIterator<Item = &'a ObjectRecord>) -> Option<Self> {
+    /// Indexes `objects`. An offset that two objects share names neither.
+    pub(crate) fn new(objects: impl IntoIterator<Item = &'a ObjectRecord>) -> Self {
         let mut by_offset = BTreeMap::new();
         let mut children = BTreeMap::<_, Vec<_>>::new();
         for object in objects {
-            if by_offset.insert(object.offset, object).is_some() {
-                return None;
-            }
+            crate::insert_unique(&mut by_offset, object.offset, object);
             children
                 .entry((object.parent, object.name.as_str()))
                 .or_default()
                 .push(object);
         }
-        Some(Self {
+        Self {
             by_offset,
             children,
-        })
+        }
+    }
+
+    pub(crate) fn has_shared_offset(&self) -> bool {
+        self.by_offset.values().any(Option::is_none)
     }
 
     pub(crate) fn object(&self, offset: usize) -> Option<&'a ObjectRecord> {
-        self.by_offset.get(&offset).copied()
+        self.by_offset.get(&offset).copied().flatten()
     }
 
     /// The objects `name` under `parent`; roots have no parent.
@@ -114,14 +116,13 @@ impl<'a> ObjectTree<'a> {
             return None;
         };
         array.payload.is_complete().then_some(())?;
-        let mut rows: Vec<&ObjectRecord> = Vec::new();
+        let mut offsets = BTreeSet::new();
+        let mut rows = Vec::new();
         for element_id in elements {
             let element = self.object(object_node_offset(element_id)?)?;
             if element.parent != Some(array.offset)
                 || element.name != array.name
-                || rows
-                    .last()
-                    .is_some_and(|last| last.offset >= element.offset)
+                || !offsets.insert(element.offset)
             {
                 return None;
             }
@@ -935,7 +936,7 @@ impl Persistence {
             self.objects
                 .iter()
                 .filter(|object| object.name == "unit_arr"),
-        )?;
+        );
         let mut arrays = self
             .objects
             .iter()

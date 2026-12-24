@@ -2167,6 +2167,7 @@ pub(crate) fn read_linetype_style(
     mut taper: impl FnMut([f64; 2]),
 ) -> Result<LinetypeStyle, FramingError> {
     let mut style = LinetypeStyle::default();
+    // An unknown or out-of-order item has no known width, so it ends the scan.
     let mut item = if minor >= 1 { reader.u8()? } else { 0 };
     if item == 1 {
         style.line_cap = reader.u8()?;

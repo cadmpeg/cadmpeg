@@ -200,7 +200,10 @@ struct Index<'a> {
 
 impl<'a> Index<'a> {
     fn build(persistence: &'a Persistence) -> Option<Self> {
-        let objects = legacy::ObjectTree::new(&persistence.objects)?;
+        let objects = legacy::ObjectTree::new(&persistence.objects);
+        if objects.has_shared_offset() {
+            return None;
+        }
 
         let integers = &persistence.integer_values.rows;
         let reals = &persistence.real_values.rows;

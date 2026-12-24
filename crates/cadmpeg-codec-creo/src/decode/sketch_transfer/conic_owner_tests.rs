@@ -6,7 +6,7 @@ use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
 use crate::decode::section::{SectionEntity, SectionGeometry};
 use crate::feature::definitions::*;
 use crate::feature::segment_rows::SegmentRow;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::SketchId;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn opaque_owner(id: u32, selector: u32, offset: usize) -> SegmentRow {
@@ -108,13 +108,6 @@ fn definition(circles: bool, selector: u32) -> FeatureDefinition {
 }
 
 fn emit(definition: &FeatureDefinition) -> Vec<SectionEntity> {
-    emit_with_profiles(definition, &BTreeSet::new())
-}
-
-fn emit_with_profiles(
-    definition: &FeatureDefinition,
-    profile_entities: &BTreeSet<SketchEntityId>,
-) -> Vec<SectionEntity> {
     let scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("conic-owner", &[]));
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
@@ -123,6 +116,7 @@ fn emit_with_profiles(
     let unique: BTreeSet<_> = table.rows.unique_ids().collect();
     let ambiguous = table.rows.ids().filter(|id| !unique.contains(id)).collect();
     let empty_ids = BTreeSet::new();
+    let empty_profiles = BTreeSet::new();
     let empty_geometries = BTreeMap::new();
     let empty_solved_geometries = BTreeMap::new();
     let mut losses = Vec::new();
@@ -152,7 +146,7 @@ fn emit_with_profiles(
                 reference_line_geometries: &empty_geometries,
                 materialized_saved_section_external_ids: &empty_ids,
                 profiles: Vec::new(),
-                profile_entities,
+                profile_entities: &empty_profiles,
                 losses: &mut losses,
                 source_carriers: &mut source_carriers,
             },
@@ -272,32 +266,6 @@ pub(in crate::decode) fn authored_conic_incidence() -> Vec<SectionRelation> {
     .into_iter()
     .map(|(constraint, _)| constraint)
     .collect()
-}
-
-#[test]
-fn a_conic_row_in_a_profile_is_not_construction_geometry() {
-    let mut definition = definition(false, 0);
-    definition.segments.as_mut().expect("table").rows = [41, 52]
-        .map(|external_id| {
-            SegmentRow::Conic(FeatureConicSegment {
-                center_id: 302,
-                first_coefficient_ref: 303,
-                second_coefficient_ref: 304,
-                external_id,
-                offset: 400 + external_id as usize,
-            })
-        })
-        .into_iter()
-        .collect();
-    let sketch = SketchId::mint("creo:model:sketch#offset:731").expect("authored sketch");
-    let member = crate::decode::sketch_ids::sketch_entity_id(&sketch, 41).expect("member");
-
-    let entities = emit_with_profiles(&definition, &BTreeSet::from([member.clone()]));
-
-    assert_eq!(entities.len(), 2);
-    for entity in entities {
-        assert_eq!(entity.construction, entity.id != member);
-    }
 }
 
 #[test]

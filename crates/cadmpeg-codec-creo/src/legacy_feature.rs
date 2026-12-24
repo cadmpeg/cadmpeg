@@ -54,7 +54,10 @@ impl<'a> Index<'a> {
                     | "feat_type_ptr"
                     | "dim_dat_ptr"
             )
-        }))?;
+        }));
+        if objects.has_shared_offset() {
+            return None;
+        }
         let mut integers = BTreeMap::new();
         value_index(
             persistence.integer_values.rows.iter().filter(|record| {

@@ -1330,7 +1330,6 @@ pub(crate) fn check_invertible_affine(transform: Transform) -> Result<(), Invers
 }
 
 /// Parses a packed major-1 instance-reference payload.
-
 pub(crate) fn parse_reference(
     data: &[u8],
     range: Range<usize>,

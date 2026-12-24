@@ -124,7 +124,7 @@ type RealFieldIndex<'a> = BTreeMap<(usize, &'a str), Option<&'a RealRecord>>;
 
 /// Decode the surface portions of one legacy persistence object graph.
 pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, CodecError> {
-    let Some(objects) = ObjectTree::new(persistence.objects.iter().filter(|object| {
+    let objects = ObjectTree::new(persistence.objects.iter().filter(|object| {
         matches!(
             object.name.as_str(),
             "Sld_VisGeom"
@@ -134,9 +134,7 @@ pub(crate) fn scan(persistence: &Persistence) -> Result<LegacyGeometryScan, Code
                 | "srf_array"
                 | "crv_array"
         ) || object.name.starts_with(PRIMITIVE_PREFIX)
-    })) else {
-        return Ok(LegacyGeometryScan::default());
-    };
+    }));
     let mut integer_fields = BTreeMap::new();
     value_index(
         persistence.integer_values.rows.iter().filter(|record| {
@@ -1459,6 +1457,19 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
             .extend(std::iter::repeat_n(unrelated, 3));
         let actual = scan(&persistence);
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn a_shared_offset_withholds_only_what_it_touches() {
+        let mut persistence = cylinder_persistence(false);
+        let expected = scan(&persistence);
+        let mut doubled = persistence.objects[0].clone();
+        doubled.name = "inactive_geom".into();
+        doubled.parent = Some(9000);
+        doubled.offset = 9001;
+        persistence.objects.extend([doubled.clone(), doubled]);
+
+        assert_eq!(scan(&persistence), expected);
     }
 
     #[test]
