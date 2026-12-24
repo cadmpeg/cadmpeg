@@ -10061,27 +10061,6 @@ source = "spec"
 anchor = "`0x01` at offset 25"
 
 [[record]]
-name = "counted_cylinder_reference"
-kind = "byte"
-section = "3.1"
-anchor = "counted Cylinder reference"
-size = 15
-
-[[record.field]]
-name = "count"
-offset = 0
-type = "u32"
-source = "spec"
-anchor = "The count is u32 `1`"
-
-[[record.field]]
-name = "reference"
-offset = 4
-type = "bytes[11]"
-source = "spec"
-anchor = "followed by one marked reference"
-
-[[record]]
 name = "typed_cylinder_prefix"
 kind = "byte"
 section = "3.1"

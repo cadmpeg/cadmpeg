@@ -164,6 +164,9 @@ pub(crate) enum F3dLossCode {
     /// A cylinder primitive has no unique checked solved placement.
     CylinderPlacementUnbound,
     CylinderLocalFrameAssumed,
+    /// A CylinderPrimitive scope whose runs of created, consumed, and target
+    /// bodies do not read.
+    CylinderBodiesUnparsed,
     SpherePrefixFramingAssumed,
     SpherePlacementFlagsAssumed,
     SphereLocalMatrixFramingAssumed,
@@ -596,6 +599,9 @@ pub(crate) enum F3dLossCode {
     /// direction of the axis is assumed.
     FeatureRevolveAxisSenseAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
+    /// A Mirror's origin plane, not found as an origin of the Mirror's own component,
+    /// is read in the frame of that component.
+    FeatureMirrorOriginPlaneFrameAssumed,
     /// A circular pattern assumes equal spacing and, on a partial turn or a
     /// suppressed full turn with a 130-byte axis record, a separator byte that
     /// does not reverse the direction of travel. It also assumes the order of
@@ -1871,6 +1877,7 @@ impl F3dLossCode {
             Self::WorkPlaneInputRolesUnchecked => "work-plane.input-roles-unchecked",
             Self::CylinderPlacementUnbound => "feature.cylinder-placement-unbound",
             Self::CylinderLocalFrameAssumed => "feature.cylinder-local-frame-assumed",
+            Self::CylinderBodiesUnparsed => "feature.cylinder-bodies-unparsed",
             Self::SpherePrefixFramingAssumed => "feature.sphere-prefix-framing-assumed",
             Self::SpherePlacementFlagsAssumed => "feature.sphere-placement-flags-assumed",
             Self::SphereLocalMatrixFramingAssumed => "feature.sphere-local-matrix-framing-assumed",
@@ -2113,6 +2120,9 @@ impl F3dLossCode {
                 "feature.pattern-feature-seed-substituted"
             }
             Self::FeatureMirrorPlaneWorkPlaneAssumed => "feature.mirror-plane-work-plane-assumed",
+            Self::FeatureMirrorOriginPlaneFrameAssumed => {
+                "feature.mirror-origin-plane-frame-assumed"
+            }
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
             Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
             Self::FeatureCircularPatternControlsAssumed => {
@@ -3065,6 +3075,7 @@ impl F3dLossCode {
             | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
+            | Self::CylinderBodiesUnparsed
             | Self::SpherePrefixFramingAssumed
             | Self::SpherePlacementFlagsAssumed
             | Self::SphereLocalMatrixFramingAssumed
@@ -3218,6 +3229,7 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerUnpaired
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
+            | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -3939,6 +3951,7 @@ impl F3dLossCode {
             | Self::FeatureTimelineOwnerUnpaired
             | Self::FeaturePatternFeatureSeedSubstituted
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
+            | Self::FeatureMirrorOriginPlaneFrameAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -3983,6 +3996,7 @@ impl F3dLossCode {
             | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
+            | Self::CylinderBodiesUnparsed
             | Self::SpherePrefixFramingAssumed
             | Self::SpherePlacementFlagsAssumed
             | Self::SphereLocalMatrixFramingAssumed
@@ -4681,6 +4695,7 @@ mod tests {
                 "work-plane.input-roles-unchecked",
                 "feature.cylinder-placement-unbound",
                 "feature.cylinder-local-frame-assumed",
+                "feature.cylinder-bodies-unparsed",
                 "feature.sphere-prefix-framing-assumed",
                 "feature.sphere-placement-flags-assumed",
                 "feature.sphere-local-matrix-framing-assumed",
@@ -4873,6 +4888,7 @@ mod tests {
                 "feature.revolve-plane-work-plane-assumed",
                 "feature.revolve-axis-sense-assumed",
                 "feature.mirror-plane-work-plane-assumed",
+                "feature.mirror-origin-plane-frame-assumed",
                 "feature.circular-pattern-controls-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
                 "feature.rectangular-pattern-distance-form-assumed",

@@ -565,6 +565,17 @@ Placed through the Fusion UI in Fusion `2706.1.17`; the dialog `Length` is `Dist
 | `join_box.f3d` | top face of a `40 × 30 × 10` block, `10 × 8 × 5`, join | block `z 0..15` | `12400` |
 | `box_edited.f3d` | root `XY`, `30 × 20 × 10`, then `DistanceX 24`, `DistanceY 36`, `DistanceZ 12` | `x −6..30, y 0..24, z 0..12` | `10368` |
 
+### Cylinder primitives
+
+Placed through the Fusion UI in Fusion `2706.1.17`. The block is `40 × 30 × 10 mm` with a corner at the origin. Every fixture yields `1 body`. The dialog offers no target selection for a join; Fusion selects the targets of `cyl_join_two.f3d`.
+
+| File | Cylinder | Base centre (mm) and direction | Volume (mm³) |
+| --- | --- | --- | ---: |
+| `cyl_offset_plane.f3d` | plane `7 mm` above `XY`, `D 8`, `H 12`, new body | `(10, 5, 7)`, `+z` | `603.1858` |
+| `cyl_cut.f3d` | top face of the block, `D 8`, `H -6`, cut | `(20, 15, 10)`, `-z` | `11698.4071` |
+| `cyl_on_face_sketch.f3d` | side face `x = 40` of the block, `D 6`, `H 8`, join | `(40, 14, 5)`, `+x` | `12226.1947` |
+| `cyl_join_two.f3d` | root `XY`, `D 16`, `H 10`, join of two `20 × 30 × 10` blocks at `x 0..20` and `30..50` | `(25, 15, 0)`, `+z` | `13488.6682` |
+
 ## Pattern fixtures
 
 ### Rectangular patterns

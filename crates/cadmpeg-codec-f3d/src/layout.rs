@@ -2928,18 +2928,6 @@ pub(crate) mod prefixed_cylinder_header {
     pub(crate) const FORM_MARKER: usize = 25;
 }
 
-/// Byte offsets for the `counted_cylinder_reference` record.
-///
-/// Spec §3.1. Record length 15 B.
-pub(crate) mod counted_cylinder_reference {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 15;
-    /// Offset of `count` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const COUNT: usize = 0;
-    /// Offset of `reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const REFERENCE: usize = 4;
-}
-
 /// Byte offsets for the `typed_cylinder_prefix` record.
 ///
 /// Spec §3.1. Record length 506 B.

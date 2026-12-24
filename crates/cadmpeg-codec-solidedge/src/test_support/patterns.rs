@@ -168,6 +168,7 @@ fn assemble_with_classes(
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", super::cluster_table(&[0])),
         ("PSMtypetable", type_table(classes, &[])),
     ])
 }
@@ -322,6 +323,34 @@ pub(crate) const FIRST_COPY: u32 = 30;
 /// The copy list of the first mirror of [`mirror_of_mirror_document`].
 const COPY_LIST: u32 = 15;
 
+/// Build a mirror copy-list group following the §8.3 result-group grammar:
+/// `[count, 1, 1, 1]`, counted `OccFor<seed_id>\0` names, and a form-3 part list.
+pub(crate) fn mirror_copy_list_body(entries: &[(u32, u32)]) -> Vec<u8> {
+    let mut list = vec![0_u8; 48];
+    list[32..36].copy_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
+    for word in [36, 40, 44] {
+        list[word..word + 4].copy_from_slice(&1_u32.to_le_bytes());
+    }
+    for (index, &(seed_id, _)) in entries.iter().enumerate() {
+        let name = format!("OccFor{seed_id}\0");
+        list.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+        list.extend_from_slice(name.as_bytes());
+        list.extend_from_slice(&1_u32.to_le_bytes());
+        if index + 1 < entries.len() {
+            list.extend_from_slice(&1_u32.to_le_bytes());
+        }
+    }
+    list.push(3);
+    list.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
+    list.resize(list.len() + entries.len().div_ceil(8), 0);
+    for &(_, copy_id) in entries {
+        list.extend_from_slice(&copy_id.to_le_bytes());
+        list.push(4);
+        list.push(0);
+    }
+    list
+}
+
 /// The body of a mirror group with `seeds` about [`PLANE`], which names the
 /// copy list `copies`.
 fn mirror_body(seeds: &[u32], copies: u32) -> Vec<u8> {
@@ -330,6 +359,14 @@ fn mirror_body(seeds: &[u32], copies: u32) -> Vec<u8> {
     put_words(&mut group, 92, &[u32::try_from(seeds.len()).unwrap()]);
     put_words(&mut group, 96, seeds);
     put_words(&mut group, 106 + shift, &[copies]);
+    let name = b"JMMirrorCopyFunction\0";
+    put_words(
+        &mut group,
+        232 + shift,
+        &[u32::try_from(name.len()).unwrap()],
+    );
+    let name_at = 236 + shift - 8;
+    group[name_at..name_at + name.len()].copy_from_slice(name);
     put_words(&mut group, 325 + shift, &[PLANE]);
     group
 }
@@ -345,10 +382,12 @@ pub(crate) fn mirror_of_mirror_document(
     listed: &[u32],
 ) -> Vec<u8> {
     let copies = (FIRST_COPY..).take(first_seeds.len()).collect::<Vec<_>>();
-    let mut list = vec![0_u8; 164 + 37 * copies.len() - 8];
-    for (index, &copy) in copies.iter().enumerate() {
-        put_words(&mut list, 58 + 22 * copies.len() + 15 * index, &[copy]);
-    }
+    let entries: Vec<(u32, u32)> = first_seeds
+        .iter()
+        .copied()
+        .zip(copies.iter().copied())
+        .collect();
+    let list = mirror_copy_list_body(&entries);
     let mut plane = vec![0; 61 - 8];
     put_reals(&mut plane, 13, &[0.02, 0.0, 0.0]);
     put_reals(&mut plane, 37, &[1.0, 0.0, 0.0]);
