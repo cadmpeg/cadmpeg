@@ -577,3 +577,11 @@ a flattened state, each with one geometry edit between saves, and export both
 folded and flattened states. Also save a document that contains both
 `STREAM<n>.P_B` and `STREAM<n>.X_B` for one index `<n>` and compare both body
 graphs against the exported solid.
+
+### DR-4517. Compound edge monikers and moniker-to-face resolution
+
+**Question.** How do moniker tags `0x43` and `0x46`, `0x42` record counts that differ from the stated edge count, and the `MONIKER/MONIKER_DATA_ATTRIB` and `SolidEdge/MNKR_ATTR_CID` Parasolid attributes map topology-proxy edge picks to persistent face identities?
+
+**Known.** Section 7.6 defines the `0x42` edge moniker record and its relation to `MONIKER/GUID_TABLE_ATTRIB` and `MONIKER/MONIKER_DATA_ATTRIB` in the primary Parasolid partition. A proxy can hold `0x43` or `0x46` moniker records beside `0x42` records, or hold a different number of `0x42` records than geometry records; in those cases the decoder leaves the pick's native name unset. In the primary Parasolid partition, `MONIKER/GUID_TABLE_ATTRIB` maps integer indices to GUID strings attached to the body, and `MONIKER/MONIKER_DATA_ATTRIB` attaches three-field records whose first and second fields hold integer `(guid_index, face_index)` values on surviving faces and whose third field is null; a merged face can carry more than one attribute. `SolidEdge/MNKR_ATTR_CID` and `SDL/TYSA_BLEND_ID` also appear on faces with feature-object integer values. The partition reader currently reads only `MONIKER/BODY_ID_ATTRIB` and does not expose moniker attributes or delta-state evaluations (`STREAM<n>.D_B`) to feature projection, so input-anchored dressup picks remain native picks with witness geometry and without `resolved` entities.
+
+**Need.** Save a part with a round on a chain of tangent arcs and spline edges, a chamfer whose edge removes an entire adjacent face, and a later cut that splits a surviving face, then compare the proxy `0x42`/`0x43`/`0x46` records, the `MONIKER/*` and `SolidEdge/MNKR_ATTR_CID` attributes on every face, and the `STREAM<n>.D_B` delta stream.
