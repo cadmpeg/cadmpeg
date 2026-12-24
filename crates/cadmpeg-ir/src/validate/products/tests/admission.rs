@@ -25,9 +25,8 @@ fn definition(id: &str, occurrences: &[&str]) -> ProductDefinition {
 fn findings(ir: &CadIr) -> Vec<Finding> {
     let mut ir = ir.clone();
     crate::examples::add_document_root(&mut ir);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut findings = Vec::new();
-    super::super::check_products(&ctx, &ir, &mut findings).unwrap();
+    super::super::check_products(&ir, &mut findings);
     findings
 }
 
@@ -134,11 +133,13 @@ fn a_definition_does_not_place_itself() {
                 "an occurrence places the root definition".into()
             ),
             (
-                Some("test:model:product#root".into()),
+                Some("test:model:product#part".into()),
                 "product definition is the prototype of an occurrence it owns, directly or transitively".into()
             )
         ]
     );
+
+    assert_eq!(findings(&ir)[1].related, ["test:model:product#root"]);
 
     let mut ir = assembly();
     ir.model.product_definitions[1]
