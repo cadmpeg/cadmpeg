@@ -3660,7 +3660,8 @@ pub(crate) fn face_colors(ir: &CadIr) -> HashMap<cadmpeg_ir::ids::FaceId, Color>
 
 /// The face colours, and the face appearance bindings the colours do not
 /// hold: one whose appearance is missing or states no base colour, or whose
-/// colour differs from one the face already states.
+/// colour differs from one the face already states. A binding in a stored
+/// state is in neither.
 pub(super) fn face_colors_and_unwritten_bindings(
     ir: &CadIr,
 ) -> (HashMap<cadmpeg_ir::ids::FaceId, Color>, Vec<String>) {
@@ -3678,6 +3679,9 @@ pub(super) fn face_colors_and_unwritten_bindings(
         .collect::<HashMap<_, _>>();
     let mut unwritten = Vec::new();
     for binding in &ir.model.appearance_bindings {
+        if binding.target.state.is_some() {
+            continue;
+        }
         let AppearanceTarget::Face(face) = &binding.target.entity else {
             continue;
         };

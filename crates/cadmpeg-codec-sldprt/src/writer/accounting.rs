@@ -75,6 +75,21 @@ pub(super) fn losses(ir: &CadIr, regenerated_brep: bool) -> Vec<LossNote> {
             SldprtLossCode::WriterSphereSeamCurvesOmitted,
             "degenerate sphere-seam curve",
         );
+        charge(
+            ir.model
+                .appearance_bindings
+                .iter()
+                .filter(|binding| {
+                    binding.target.state.is_some()
+                        && matches!(
+                            binding.target.entity,
+                            AppearanceTarget::Face(_) | AppearanceTarget::Body(_)
+                        )
+                })
+                .count(),
+            SldprtLossCode::WriterAppearanceBindingsOmitted,
+            "appearance binding to a face or body of a stored state",
+        );
     }
     charge(
         ir.model

@@ -215,6 +215,13 @@ impl CadIr {
             })
             .collect();
         let leaving = self.reached_only_by(&leaving)?;
+        let listings = self.listings_of(exchanges.iter().flat_map(|exchange| {
+            let incoming = exchange.incoming.iter();
+            incoming
+                .flat_map(|(_, state)| &state.records().bodies)
+                .chain(&exchange.outgoing.records.bodies)
+                .map(|body| &body.id)
+        }));
         let moves = outgoing.as_ref().map_or_else(Vec::new, |outgoing| {
             self.prepare_model_moves(scope, outgoing, &exchanges)
         });
@@ -239,6 +246,7 @@ impl CadIr {
         for exchange in exchanges {
             self.install(scope, scope_at, exchange);
         }
+        self.keep_stored_owners(scope, &listings);
         if let Some(outgoing) = &outgoing {
             self.exchange_scope_constructions(scope, outgoing, configuration)?;
         }

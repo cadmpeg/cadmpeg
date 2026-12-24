@@ -6,8 +6,10 @@ use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::{
     appearance::{Appearance, AppearanceBinding, AppearanceTarget},
     codec::write::{target::TargetRequest, EncodeInput, Encoder},
+    design::refs::{Evaluated, Position, StateRef},
     geometry::{CurveGeometry, SolvedCurveGeometry},
     math::Point3,
+    references::InstanceTarget,
     topology::Color,
     CadIr,
 };
@@ -100,6 +102,52 @@ fn edge_and_vertex_appearance_bindings_have_counted_export_loss() {
             "1 appearance binding to a target other than a face or body record(s)",
         );
     }
+}
+
+#[test]
+fn appearance_bindings_in_a_stored_state_have_counted_export_loss_and_colour_no_face() {
+    let mut ir = cube();
+    let appearance = appearance(Some("moVisualProperties_c"));
+    let state = StateRef {
+        configuration: Some("test:model:configuration#other".try_into().unwrap()),
+        of: Evaluated::State(Position::Start(
+            "test:model:container#timeline".try_into().unwrap(),
+        )),
+    };
+    for (key, target) in [
+        AppearanceTarget::Face(ir.geometry.faces[0].id.clone()),
+        AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        ir.model.appearance_bindings.push(AppearanceBinding {
+            id: format!("test:model:appearance-binding#{key}")
+                .try_into()
+                .unwrap(),
+            target: InstanceTarget {
+                state: Some(state.clone()),
+                ..InstanceTarget::new(target)
+            },
+            appearance: appearance.id.clone(),
+            precedence: None,
+            source_entity_id: None,
+            visible: None,
+            channels: std::collections::BTreeMap::default(),
+            native_ref: None,
+        });
+    }
+    ir.model.appearances.push(appearance);
+
+    assert_eq!(
+        crate::writer::face_colors(&ir),
+        std::collections::HashMap::new()
+    );
+    assert_loss(
+        &ir,
+        SldprtLossCode::WriterAppearanceBindingsOmitted,
+        "2 appearance binding to a face or body of a stored state record(s)",
+    );
 }
 
 #[test]

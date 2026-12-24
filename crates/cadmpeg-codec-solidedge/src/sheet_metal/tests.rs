@@ -351,3 +351,16 @@ fn keys_follow_the_low_group_only_for_indices_2_and_3() {
     assert_eq!(super::expected_key(0xFF), Some(0xFF00_0000));
     assert_eq!(super::expected_key(0x100), None);
 }
+
+#[test]
+fn a_rule_beside_a_read_timeline_leaves_the_scope_unmarked() {
+    let result = base_tab(0.002, 2.0, Some(variable_table(12, &records(0.0))));
+    let design = &result.ir().design;
+    assert_eq!(design.sheet_metal_rules.len(), 1);
+    let [scope] = design.scopes.as_slice() else {
+        panic!("the part has one design scope");
+    };
+    assert_eq!(scope.roots.len(), 1);
+    assert_eq!(scope.current.len(), 1);
+    assert_eq!(scope.unstated, None);
+}

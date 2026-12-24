@@ -98,7 +98,6 @@ pub(crate) fn decode(
                 &mut body.losses,
             )?;
         }
-        sheet_metal::complete_scope(&mut ir);
         let displays = match member.stream(parts_lite::STREAM) {
             Some(entry) => match member.open(ctx, entry) {
                 Ok(stream) => {
@@ -237,6 +236,7 @@ pub(crate) fn decode(
                 )?;
             }
         }
+        sheet_metal::complete_scope(&mut ir);
         let mut layers = dialect::layers();
         for message in cadmpeg_parasolid::push_extras(
             &mut layers,
