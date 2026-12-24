@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The instances and coordinates of a `Scale` layout or stage.
+//! The instances and coordinates of a layout or stage.
 
-use super::{assert_finding, assert_no_finding_containing, linear_stage, pattern, skipped, with};
+use super::{
+    assert_finding, assert_no_finding_containing, feature, linear, linear_stage, named, pattern,
+    pick, skipped, with,
+};
 use crate::design::dimension::Dimension;
-use crate::design::ops::shared::{CompositeStage, Locus, PatternLayout, ScaleLayout};
+use crate::design::ops::shared::{
+    ChainLayout, ChainLinks, CompositeStage, Locus, PatternLayout, ScaleLayout,
+};
+use crate::design::selection::PickTarget;
 use crate::scalar::PositiveReal;
 
 /// §6.5: a `Scale` layout's instance i and a `Composite` `Scale` stage's
@@ -75,4 +81,33 @@ fn a_composite_scale_stage_divides_the_instances_before_it() {
         )),
         "a Scale layout's count is below 2",
     );
+}
+
+/// §6.5: a `Follow` takes its indices from the followed pattern, so an index
+/// outside that pattern's run names no instance.
+#[test]
+fn a_followed_pattern_states_the_range_of_its_followers_indices() {
+    let following = |index| {
+        let follow =
+            PatternLayout::Follow(named(vec![pick(PickTarget::Feature(feature("fillet")))]));
+        let mut ir = with(pattern(follow, vec![skipped(vec![index])]));
+        ir.design.features[1].definition.operation = pattern(linear(None, 3), Vec::new());
+        ir
+    };
+    let outside = "lies outside a run's coordinate range";
+    assert_no_finding_containing(&following(2), outside);
+    assert_finding(&following(3), outside);
+}
+
+#[test]
+fn a_chain_index_has_one_coordinate() {
+    let chain = || {
+        PatternLayout::Chain(ChainLayout {
+            path: named(Vec::new()),
+            links: ChainLinks::Connected(Vec::new()),
+        })
+    };
+    let counted = "other than one coordinate per run";
+    assert_finding(&with(pattern(chain(), vec![skipped(vec![1, 1])])), counted);
+    assert_no_finding_containing(&with(pattern(chain(), vec![skipped(vec![7])])), counted);
 }
