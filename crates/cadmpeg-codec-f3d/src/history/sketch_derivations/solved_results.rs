@@ -740,8 +740,8 @@ mod tests {
         result: SketchGeometry,
     ) -> ResultPick {
         let faces = [
-            (BOTTOM, HashSet::from([100])),
-            (FRONT, HashSet::from([100])),
+            (BOTTOM, HashSet::from_iter([100])),
+            (FRONT, HashSet::from_iter([100])),
         ]
         .into_iter()
         .collect();
@@ -919,7 +919,7 @@ mod tests {
         results.truncate(1);
         results.push(line([0.0, 0.0], [0.0, 10.0]));
         let mut faces = boundaries();
-        faces.insert(FRONT, HashSet::from([100, 108, 103]));
+        faces.insert(FRONT, HashSet::from_iter([100, 108, 103]));
         let pick = |topology: &AsmHistoricalTopology| {
             SolvedResults::new(&ground(), &results).unwrap().face(
                 &[vec![FRONT]],
@@ -948,7 +948,7 @@ mod tests {
     #[test]
     fn a_face_with_no_edge_is_not_a_source() {
         let mut faces = boundaries();
-        faces.insert(99, HashSet::new());
+        faces.insert(99, HashSet::default());
         let found = SolvedResults::new(&ground(), &square()).unwrap().face(
             &[vec![BOTTOM, 99]],
             &[BOTTOM, 99],

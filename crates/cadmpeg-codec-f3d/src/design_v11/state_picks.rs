@@ -5295,7 +5295,7 @@ impl FeatureWalker<'_, '_> {
             };
             pick.resolved = Some(vec![EntityRef::Body(body)]);
             new_marks.push(Mark {
-                feature: self.feature.clone(),
+                owner: MarkOwner::Feature(self.feature.clone()),
                 field: format!("value.{at}.picks.value.{index}.resolved"),
                 exactness: Exactness::Inferred,
             });
