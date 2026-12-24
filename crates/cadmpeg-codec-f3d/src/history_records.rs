@@ -399,16 +399,16 @@ pub(crate) struct AsmHistoricalTopology {
     pub(crate) face_envelopes: AsmHistoricalEnvelopeCache,
     #[serde(skip)]
     pub(crate) edge_envelopes: AsmHistoricalEnvelopeCache,
-    pub(crate) bodies: Vec<i64>,
-    pub(crate) regions: Vec<i64>,
-    pub(crate) shells: Vec<i64>,
-    pub(crate) faces: Vec<i64>,
-    pub(crate) loops: Vec<i64>,
-    pub(crate) coedges: Vec<i64>,
-    pub(crate) edges: Vec<i64>,
-    pub(crate) vertices: Vec<i64>,
-    pub(crate) points: Vec<i64>,
-    pub(crate) surfaces: Vec<i64>,
+    pub(crate) bodies: PagedSlots,
+    pub(crate) regions: PagedSlots,
+    pub(crate) shells: PagedSlots,
+    pub(crate) faces: PagedSlots,
+    pub(crate) loops: PagedSlots,
+    pub(crate) coedges: PagedSlots,
+    pub(crate) edges: PagedSlots,
+    pub(crate) vertices: PagedSlots,
+    pub(crate) points: PagedSlots,
+    pub(crate) surfaces: PagedSlots,
     /// Characteristic radii of analytic or constant-radius blend carriers.
     #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
     pub(crate) surface_radii: SharedVec<AsmHistoricalSurfaceRadius>,
@@ -424,11 +424,11 @@ pub(crate) struct AsmHistoricalTopology {
     /// Model-space axes of axis-bearing analytic surface carriers in this state.
     #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
     pub(crate) surface_axes: SharedVec<AsmHistoricalSurfaceAxis>,
-    pub(crate) curves: Vec<i64>,
+    pub(crate) curves: PagedSlots,
     /// Model-space axes of axis-bearing curve carriers in this state.
     #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
     pub(crate) curve_axes: SharedVec<AsmHistoricalCurveAxis>,
-    pub(crate) pcurves: Vec<i64>,
+    pub(crate) pcurves: PagedSlots,
     /// Persistent tag groups attached to face and edge revisions in this state.
     #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
     pub(crate) persistent_subentity_tags: SharedVec<AsmHistoricalPersistentSubentityTag>,
@@ -487,21 +487,67 @@ const SORTED_UNKNOWN: u8 = 0;
 const SORTED_NO: u8 = 1;
 const SORTED_YES: u8 = 2;
 
+pub(crate) const PAGE_TARGET: usize = 256;
+pub(crate) const PAGE_MAX: usize = 512;
+pub(crate) const PAGE_MIN: usize = 64;
+
+/// Sorted slot sequence backed by persistent copy-on-write pages.
+pub(crate) type PagedSlots = SharedVec<i64>;
+
+pub(crate) fn chunk_vec_into_pages<T>(mut data: Vec<T>) -> Vec<Arc<Vec<T>>> {
+    if data.is_empty() {
+        return Vec::new();
+    }
+    if data.len() <= PAGE_MAX {
+        return vec![Arc::new(data)];
+    }
+    let chunks = data.len().div_ceil(PAGE_TARGET);
+    let mut pages = Vec::new();
+    drop(pages.try_reserve(chunks));
+    let mut remaining_chunks = chunks;
+    while remaining_chunks > 1 {
+        let size = data.len() / remaining_chunks;
+        let at = data.len() - size;
+        pages.push(Arc::new(data.split_off(at)));
+        remaining_chunks -= 1;
+    }
+    if !data.is_empty() {
+        pages.push(Arc::new(data));
+    }
+    pages.reverse();
+    pages
+}
+
+fn rebuild_page_prefix<T>(pages: &[Arc<Vec<T>>]) -> (Vec<usize>, usize) {
+    if pages.is_empty() {
+        return (Vec::new(), 0);
+    }
+    let mut prefix = Vec::new();
+    drop(prefix.try_reserve(pages.len() + 1));
+    let mut total = 0usize;
+    prefix.push(0);
+    for page in pages {
+        total += page.len();
+        prefix.push(total);
+    }
+    (prefix, total)
+}
 struct SharedVecInner<T> {
-    data: Vec<T>,
+    /// Non-empty contiguous pages. Empty sequence has `pages.is_empty() && len == 0`.
+    pages: Vec<Arc<Vec<T>>>,
+    /// Prefix sum of page lengths (`prefix[0] == 0`, `prefix[pages.len()] == len`)
+    /// when non-empty.
+    prefix: Vec<usize>,
+    len: usize,
     sorted: std::sync::atomic::AtomicU8,
 }
 
-impl<T: std::fmt::Debug> std::fmt::Debug for SharedVecInner<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.data.fmt(f)
-    }
-}
-
-impl<T: Clone> Clone for SharedVecInner<T> {
+impl<T> Clone for SharedVecInner<T> {
     fn clone(&self) -> Self {
         Self {
-            data: self.data.clone(),
+            pages: self.pages.clone(),
+            prefix: self.prefix.clone(),
+            len: self.len,
             sorted: std::sync::atomic::AtomicU8::new(
                 self.sorted.load(std::sync::atomic::Ordering::Relaxed),
             ),
@@ -509,35 +555,159 @@ impl<T: Clone> Clone for SharedVecInner<T> {
     }
 }
 
-/// Reference-counted copy-on-write list shared across historical snapshots.
+impl<T: std::fmt::Debug> std::fmt::Debug for SharedVecInner<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries(self.pages.iter().flat_map(|page| page.iter()))
+            .finish()
+    }
+}
+
+/// Persistent block-chunked copy-on-write list shared across historical snapshots.
 #[derive(Debug)]
 pub(crate) struct SharedVec<T>(std::sync::Arc<SharedVecInner<T>>);
 
+/// Iterator over elements of a [`SharedVec`].
+pub(crate) struct SharedVecIter<'a, T> {
+    pages: std::slice::Iter<'a, Arc<Vec<T>>>,
+    front: std::slice::Iter<'a, T>,
+    back: std::slice::Iter<'a, T>,
+    remaining: usize,
+}
+
+impl<T> Clone for SharedVecIter<'_, T> {
+    fn clone(&self) -> Self {
+        Self {
+            pages: self.pages.clone(),
+            front: self.front.clone(),
+            back: self.back.clone(),
+            remaining: self.remaining,
+        }
+    }
+}
+
+impl<'a, T> Iterator for SharedVecIter<'a, T> {
+    type Item = &'a T;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(item) = self.front.next() {
+                self.remaining -= 1;
+                return Some(item);
+            }
+            if let Some(page) = self.pages.next() {
+                self.front = page.iter();
+            } else {
+                let item = self.back.next()?;
+                self.remaining -= 1;
+                return Some(item);
+            }
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+
+impl<T> DoubleEndedIterator for SharedVecIter<'_, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(item) = self.back.next_back() {
+                self.remaining -= 1;
+                return Some(item);
+            }
+            if let Some(page) = self.pages.next_back() {
+                self.back = page.iter();
+            } else {
+                let item = self.front.next_back()?;
+                self.remaining -= 1;
+                return Some(item);
+            }
+        }
+    }
+}
+
+impl<T> ExactSizeIterator for SharedVecIter<'_, T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.remaining
+    }
+}
+
+impl<T> std::iter::FusedIterator for SharedVecIter<'_, T> {}
+
 impl<T> SharedVec<T> {
     #[inline]
-    fn new_inner(data: Vec<T>) -> Self {
+    fn empty() -> Self {
         Self(std::sync::Arc::new(SharedVecInner {
-            data,
-            sorted: std::sync::atomic::AtomicU8::new(SORTED_UNKNOWN),
+            pages: Vec::new(),
+            prefix: Vec::new(),
+            len: 0,
+            sorted: std::sync::atomic::AtomicU8::new(SORTED_YES),
         }))
+    }
+
+    #[inline]
+    fn from_pages_inner(pages: Vec<Arc<Vec<T>>>, sorted: u8) -> Self {
+        let (prefix, len) = rebuild_page_prefix(&pages);
+        let sorted = if len == 0 { SORTED_YES } else { sorted };
+        Self(std::sync::Arc::new(SharedVecInner {
+            pages,
+            prefix,
+            len,
+            sorted: std::sync::atomic::AtomicU8::new(sorted),
+        }))
+    }
+
+    #[inline]
+    fn new_inner(data: Vec<T>) -> Self {
+        if data.is_empty() {
+            return Self::empty();
+        }
+        Self::from_pages_inner(chunk_vec_into_pages(data), SORTED_UNKNOWN)
     }
 }
 
 impl<T> Clone for SharedVec<T> {
+    #[inline]
     fn clone(&self) -> Self {
         Self(std::sync::Arc::clone(&self.0))
     }
 }
 
 impl<T> Default for SharedVec<T> {
+    #[inline]
     fn default() -> Self {
-        Self::new_inner(Vec::new())
+        Self::empty()
     }
 }
 
 impl<T: PartialEq> PartialEq for SharedVec<T> {
     fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.0.data == other.0.data
+        if std::sync::Arc::ptr_eq(&self.0, &other.0) {
+            return true;
+        }
+        if self.0.len != other.0.len {
+            return false;
+        }
+        if self.0.len == 0 {
+            return true;
+        }
+        if self.0.pages.len() == other.0.pages.len()
+            && self.0.prefix.iter().eq(other.0.prefix.iter())
+        {
+            return self
+                .0
+                .pages
+                .iter()
+                .zip(&other.0.pages)
+                .all(|(a, b)| std::sync::Arc::ptr_eq(a, b) || a.as_slice() == b.as_slice());
+        }
+        self.iter().eq(other.iter())
     }
 }
 
@@ -545,26 +715,49 @@ impl<T: Eq> Eq for SharedVec<T> {}
 
 impl<T: PartialEq> PartialEq<Vec<T>> for SharedVec<T> {
     fn eq(&self, other: &Vec<T>) -> bool {
-        self.0.data.as_slice() == other.as_slice()
+        self.0.len == other.len() && self.iter().eq(other.iter())
     }
 }
 
 impl<T: PartialEq> PartialEq<SharedVec<T>> for Vec<T> {
     fn eq(&self, other: &SharedVec<T>) -> bool {
-        self.as_slice() == other.0.data.as_slice()
+        self.len() == other.0.len && self.iter().eq(other.iter())
     }
 }
 
 impl<T: PartialEq> PartialEq<[T]> for SharedVec<T> {
     fn eq(&self, other: &[T]) -> bool {
-        self.0.data.as_slice() == other
+        self.0.len == other.len() && self.iter().eq(other.iter())
+    }
+}
+
+impl<T: PartialEq> PartialEq<SharedVec<T>> for [T] {
+    fn eq(&self, other: &SharedVec<T>) -> bool {
+        self.len() == other.0.len && self.iter().eq(other.iter())
+    }
+}
+
+impl<T: PartialEq, const N: usize> PartialEq<[T; N]> for SharedVec<T> {
+    fn eq(&self, other: &[T; N]) -> bool {
+        self.len() == N && self.iter().eq(other.iter())
+    }
+}
+
+impl<T: PartialEq> PartialEq<&[T]> for SharedVec<T> {
+    fn eq(&self, other: &&[T]) -> bool {
+        self.0.len == other.len() && self.iter().eq(other.iter())
     }
 }
 
 impl<T> SharedVec<T> {
     #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.0.len
+    }
+
+    #[inline]
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.data.is_empty()
+        self.0.len == 0
     }
 
     #[inline]
@@ -578,48 +771,503 @@ impl<T> SharedVec<T> {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 
+    #[cfg(test)]
     #[inline]
-    pub(crate) fn as_slice(&self) -> &[T] {
-        self.0.data.as_slice()
+    pub(crate) fn as_ptr(&self) -> *const T {
+        self.0
+            .pages
+            .first()
+            .map_or(std::ptr::null(), |p| p.as_ptr())
     }
 
     #[inline]
-    pub(crate) fn get_mut_unique(&mut self) -> Option<&mut Vec<T>> {
-        let inner = std::sync::Arc::get_mut(&mut self.0)?;
-        inner
-            .sorted
-            .store(SORTED_UNKNOWN, std::sync::atomic::Ordering::Relaxed);
-        Some(&mut inner.data)
+    pub(crate) fn pages(&self) -> &[Arc<Vec<T>>] {
+        &self.0.pages
     }
 
     #[inline]
-    pub(crate) fn replace_vec(&mut self, data: Vec<T>) {
-        self.0 = std::sync::Arc::new(SharedVecInner {
-            data,
-            sorted: std::sync::atomic::AtomicU8::new(SORTED_UNKNOWN),
-        });
+    pub(crate) fn page_prefix(&self) -> &[usize] {
+        &self.0.prefix
     }
-}
 
-impl<T: Clone> SharedVec<T> {
-    /// Holds the rows alone, with capacity for `total` rows where the
-    /// allocation succeeds.
-    pub(crate) fn reserve_total(&mut self, total: usize) {
-        let held = self.0.data.len();
-        let missing = total.max(held) - held;
-        if let Some(inner) = std::sync::Arc::get_mut(&mut self.0) {
-            drop(inner.data.try_reserve(missing));
-            return;
+    #[inline]
+    pub(crate) fn first(&self) -> Option<&T> {
+        self.0.pages.first()?.first()
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, index: usize) -> Option<&T> {
+        if index >= self.0.len {
+            return None;
         }
-        let mut data = Vec::new();
-        if data.try_reserve_exact(self.0.data.len().max(total)).is_ok() {
-            data.extend_from_slice(&self.0.data);
-            let sorted = self.0.sorted.load(std::sync::atomic::Ordering::Relaxed);
+        let pages = &self.0.pages;
+        if pages.len() == 1 {
+            return pages[0].get(index);
+        }
+        let page_idx = self.0.prefix.partition_point(|&end| end <= index) - 1;
+        pages[page_idx].get(index - self.0.prefix[page_idx])
+    }
+
+    #[inline]
+    pub(crate) fn iter(&self) -> SharedVecIter<'_, T> {
+        SharedVecIter {
+            pages: self.0.pages.iter(),
+            front: [].iter(),
+            back: [].iter(),
+            remaining: self.0.len,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn contains(&self, value: &T) -> bool
+    where
+        T: PartialEq,
+    {
+        self.iter().any(|item| item == value)
+    }
+
+    #[inline]
+    pub(crate) fn is_sorted_by_key<K: Ord>(&self, mut key: impl FnMut(&T) -> K) -> bool {
+        let mut previous: Option<K> = None;
+        for page in &self.0.pages {
+            for item in page.iter() {
+                let current = key(item);
+                if previous.as_ref().is_some_and(|prev| *prev > current) {
+                    return false;
+                }
+                previous = Some(current);
+            }
+        }
+        true
+    }
+
+    #[inline]
+    pub(crate) fn partition_point(&self, mut pred: impl FnMut(&T) -> bool) -> usize {
+        let pages = &self.0.pages;
+        if pages.is_empty() {
+            return 0;
+        }
+        if pages.len() == 1 {
+            return pages[0].partition_point(pred);
+        }
+        let page_idx = pages.partition_point(|page| page.last().is_some_and(&mut pred));
+        if page_idx == pages.len() {
+            return self.0.len;
+        }
+        self.0.prefix[page_idx] + pages[page_idx].partition_point(pred)
+    }
+
+    #[inline]
+    pub(crate) fn binary_search(&self, target: &T) -> Result<usize, usize>
+    where
+        T: Ord,
+    {
+        let pages = &self.0.pages;
+        if pages.is_empty() {
+            return Err(0);
+        }
+        if pages.len() == 1 {
+            return pages[0].binary_search(target);
+        }
+        let page_idx = pages.partition_point(|page| page.last().is_some_and(|last| last < target));
+        if page_idx == pages.len() {
+            return Err(self.0.len);
+        }
+        let base = self.0.prefix[page_idx];
+        match pages[page_idx].binary_search(target) {
+            Ok(offset) => Ok(base + offset),
+            Err(offset) => Err(base + offset),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn binary_search_by_key<K: Ord>(
+        &self,
+        key: &K,
+        mut f: impl FnMut(&T) -> K,
+    ) -> Result<usize, usize> {
+        let pages = &self.0.pages;
+        if pages.is_empty() {
+            return Err(0);
+        }
+        if pages.len() == 1 {
+            return pages[0].binary_search_by_key(key, f);
+        }
+        let page_idx = pages.partition_point(|page| page.last().is_some_and(|last| f(last) < *key));
+        if page_idx == pages.len() {
+            return Err(self.0.len);
+        }
+        let base = self.0.prefix[page_idx];
+        match pages[page_idx].binary_search_by_key(key, f) {
+            Ok(offset) => Ok(base + offset),
+            Err(offset) => Err(base + offset),
+        }
+    }
+
+    /// Take ownership of the page vector when uniquely owned, or clone the
+    /// outer `Vec<Arc<Vec<T>>>` (cheap refcount bumps, zero element copies).
+    #[inline]
+    pub(crate) fn take_pages_for_edit(&mut self) -> Vec<Arc<Vec<T>>> {
+        if let Some(inner) = std::sync::Arc::get_mut(&mut self.0) {
+            inner.len = 0;
+            inner.prefix.clear();
+            inner
+                .sorted
+                .store(SORTED_UNKNOWN, std::sync::atomic::Ordering::Relaxed);
+            std::mem::take(&mut inner.pages)
+        } else {
+            self.0.pages.clone()
+        }
+    }
+
+    /// Commit updated non-empty pages back into `self`, reusing the outer
+    /// allocation when uniquely owned.
+    #[inline]
+    pub(crate) fn commit_pages(&mut self, pages: Vec<Arc<Vec<T>>>) {
+        let (prefix, len) = rebuild_page_prefix(&pages);
+        let sorted = if len == 0 { SORTED_YES } else { SORTED_UNKNOWN };
+        if let Some(inner) = std::sync::Arc::get_mut(&mut self.0) {
+            inner.pages = pages;
+            inner.prefix = prefix;
+            inner.len = len;
+            inner
+                .sorted
+                .store(sorted, std::sync::atomic::Ordering::Relaxed);
+        } else {
             self.0 = std::sync::Arc::new(SharedVecInner {
-                data,
+                pages,
+                prefix,
+                len,
                 sorted: std::sync::atomic::AtomicU8::new(sorted),
             });
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn last_mut(&mut self) -> Option<&mut T>
+    where
+        T: Clone,
+    {
+        if self.0.len == 0 {
+            return None;
+        }
+        let inner = std::sync::Arc::make_mut(&mut self.0);
+        inner
+            .sorted
+            .store(SORTED_UNKNOWN, std::sync::atomic::Ordering::Relaxed);
+        inner
+            .pages
+            .last_mut()
+            .and_then(|page| std::sync::Arc::make_mut(page).last_mut())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn truncate(&mut self, len: usize)
+    where
+        T: Clone,
+    {
+        if len >= self.0.len {
+            return;
+        }
+        let mut data = self.to_vec();
+        data.truncate(len);
+        self.commit_pages(chunk_vec_into_pages(data));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dedup(&mut self)
+    where
+        T: PartialEq + Clone,
+    {
+        let mut data = self.to_vec();
+        data.dedup();
+        self.commit_pages(chunk_vec_into_pages(data));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn append(&mut self, other: &mut Self)
+    where
+        T: Clone,
+    {
+        if other.is_empty() {
+            return;
+        }
+        let mut data = self.to_vec();
+        data.extend(other.iter().cloned());
+        other.clear();
+        self.commit_pages(chunk_vec_into_pages(data));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sort_unstable_by_key<K: Ord>(&mut self, f: impl FnMut(&T) -> K)
+    where
+        T: Clone,
+    {
+        if self.0.len <= 1 {
+            return;
+        }
+        let mut data = self.to_vec();
+        data.sort_unstable_by_key(f);
+        self.commit_pages(chunk_vec_into_pages(data));
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        *self = Self::empty();
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, value: T)
+    where
+        T: Clone,
+    {
+        if self.0.len == 0 {
+            self.commit_pages(vec![Arc::new(vec![value])]);
+            return;
+        }
+        let mut pages = self.take_pages_for_edit();
+        if let Some(last) = pages.last_mut() {
+            if last.len() < PAGE_MAX {
+                std::sync::Arc::make_mut(last).push(value);
+            } else {
+                pages.push(Arc::new(vec![value]));
+            }
+        } else {
+            pages.push(Arc::new(vec![value]));
+        }
+        self.commit_pages(pages);
+    }
+
+    pub(crate) fn extend_from_slice(&mut self, rows: &[T])
+    where
+        T: Clone,
+    {
+        if rows.is_empty() {
+            return;
+        }
+        let mut pages = self.take_pages_for_edit();
+        let mut rest = rows;
+        if let Some(last) = pages.last_mut() {
+            if last.len() < PAGE_TARGET {
+                let room = PAGE_TARGET - last.len();
+                let take = room.min(rest.len());
+                std::sync::Arc::make_mut(last).extend_from_slice(&rest[..take]);
+                rest = &rest[take..];
+            }
+        }
+        while !rest.is_empty() {
+            let take = PAGE_TARGET.min(rest.len());
+            pages.push(Arc::new(rest[..take].to_vec()));
+            rest = &rest[take..];
+        }
+        self.commit_pages(pages);
+    }
+
+    pub(crate) fn extend(&mut self, iter: impl IntoIterator<Item = T>)
+    where
+        T: Clone,
+    {
+        let mut pages = self.take_pages_for_edit();
+        let mut changed = false;
+        let mut current = Vec::new();
+        for item in iter {
+            changed = true;
+            if let Some(last) = pages.last_mut() {
+                if current.is_empty() && last.len() < PAGE_TARGET {
+                    std::sync::Arc::make_mut(last).push(item);
+                    continue;
+                }
+            }
+            current.push(item);
+            if current.len() == PAGE_TARGET {
+                pages.push(Arc::new(std::mem::take(&mut current)));
+            }
+        }
+        if !current.is_empty() {
+            pages.push(Arc::new(current));
+        }
+        if changed || self.0.len == 0 {
+            self.commit_pages(pages);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert(&mut self, index: usize, value: T)
+    where
+        T: Clone,
+    {
+        let mut data = self.to_vec();
+        data.insert(index, value);
+        self.commit_pages(chunk_vec_into_pages(data));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn remove(&mut self, index: usize) -> T
+    where
+        T: Clone,
+    {
+        let mut data = self.to_vec();
+        let removed = data.remove(index);
+        self.commit_pages(chunk_vec_into_pages(data));
+        removed
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pop(&mut self) -> Option<T>
+    where
+        T: Clone,
+    {
+        if self.0.len == 0 {
+            return None;
+        }
+        let mut pages = self.take_pages_for_edit();
+        let value = pages
+            .last_mut()
+            .and_then(|page| std::sync::Arc::make_mut(page).pop());
+        if pages.last().is_some_and(|page| page.is_empty()) {
+            pages.pop();
+        }
+        self.commit_pages(pages);
+        value
+    }
+
+    #[cfg(test)]
+    pub(crate) fn retain(&mut self, mut f: impl FnMut(&T) -> bool)
+    where
+        T: Clone,
+    {
+        if self.0.len == 0 {
+            return;
+        }
+        let mut data = self.to_vec();
+        let old_len = data.len();
+        data.retain(|item| f(item));
+        if data.len() != old_len {
+            self.commit_pages(chunk_vec_into_pages(data));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn iter_mut(&mut self) -> SharedVecIterMut<'_, T>
+    where
+        T: Clone,
+    {
+        let inner = std::sync::Arc::make_mut(&mut self.0);
+        inner
+            .sorted
+            .store(SORTED_UNKNOWN, std::sync::atomic::Ordering::Relaxed);
+        SharedVecIterMut {
+            pages: inner.pages.iter_mut(),
+            front: [].iter_mut(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reverse(&mut self)
+    where
+        T: Clone,
+    {
+        let mut data = self.to_vec();
+        data.reverse();
+        self.commit_pages(chunk_vec_into_pages(data));
+    }
+
+    #[inline]
+    pub(crate) fn to_vec(&self) -> Vec<T>
+    where
+        T: Clone,
+    {
+        let mut out = Vec::new();
+        drop(out.try_reserve(self.0.len));
+        for page in &self.0.pages {
+            out.extend_from_slice(page);
+        }
+        out
+    }
+
+    pub(crate) fn sort_unstable(&mut self)
+    where
+        T: Ord + Clone,
+    {
+        if self.0.len <= 1 {
+            return;
+        }
+        let mut data = self.to_vec();
+        data.sort_unstable();
+        self.commit_pages(chunk_vec_into_pages(data));
+    }
+
+    pub(crate) fn sort_by_key<K: Ord>(&mut self, f: impl FnMut(&T) -> K)
+    where
+        T: Clone,
+    {
+        if self.0.len <= 1 {
+            return;
+        }
+        let mut data = self.to_vec();
+        data.sort_by_key(f);
+        self.commit_pages(chunk_vec_into_pages(data));
+    }
+
+    /// Holds the rows alone when the sequence is a single page, avoiding
+    /// whole-table flattening on multi-page sequences.
+    pub(crate) fn reserve_total(&mut self, total: usize) {
+        if total > PAGE_MAX || self.0.pages.len() > 1 {
+            return;
+        }
+        if let Some(inner) = std::sync::Arc::get_mut(&mut self.0) {
+            if let Some(page) = inner.pages.first_mut() {
+                if let Some(vec) = std::sync::Arc::get_mut(page) {
+                    let missing = total.max(vec.len()) - vec.len();
+                    drop(vec.try_reserve(missing));
+                }
+            }
+        }
+    }
+}
+
+impl SharedVec<i64> {
+    #[inline]
+    pub(crate) fn has_adjacent_equal(&self) -> bool {
+        let mut prev: Option<i64> = None;
+        for page in &self.0.pages {
+            for &value in page.iter() {
+                if prev == Some(value) {
+                    return true;
+                }
+                prev = Some(value);
+            }
+        }
+        false
+    }
+
+    #[inline]
+    pub(crate) fn is_strictly_sorted(&self) -> bool {
+        let mut prev: Option<i64> = None;
+        for page in &self.0.pages {
+            for &value in page.iter() {
+                if prev.is_some_and(|p| p >= value) {
+                    return false;
+                }
+                prev = Some(value);
+            }
+        }
+        true
+    }
+
+    #[inline]
+    pub(crate) fn has_descending_adjacent(&self) -> bool {
+        let mut prev: Option<i64> = None;
+        for page in &self.0.pages {
+            for &value in page.iter() {
+                if prev.is_some_and(|p| p > value) {
+                    return true;
+                }
+                prev = Some(value);
+            }
+        }
+        false
     }
 }
 
@@ -632,7 +1280,7 @@ impl<T: AsmHistoricalRow> SharedVec<T> {
             SORTED_YES => true,
             SORTED_NO => false,
             _ => {
-                let sorted = self.0.data.is_sorted_by_key(T::key);
+                let sorted = self.is_sorted_by_key(T::key);
                 self.0.sorted.store(
                     if sorted { SORTED_YES } else { SORTED_NO },
                     std::sync::atomic::Ordering::Relaxed,
@@ -643,27 +1291,49 @@ impl<T: AsmHistoricalRow> SharedVec<T> {
     }
 }
 
-impl<T> std::ops::Deref for SharedVec<T> {
-    type Target = Vec<T>;
-
+impl AsmHistoricalRow for i64 {
     #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.0.data
+    fn key(&self) -> i64 {
+        *self
     }
 }
 
-impl<T: Clone> std::ops::DerefMut for SharedVec<T> {
+impl<T> std::ops::Index<usize> for SharedVec<T> {
+    type Output = T;
+
     #[inline]
-    fn deref_mut(&mut self) -> &mut Self::Target {
+    fn index(&self, index: usize) -> &Self::Output {
+        assert!(index < self.0.len, "SharedVec index out of bounds");
+        let pages = &self.0.pages;
+        let page_idx = if pages.len() == 1 {
+            0
+        } else {
+            self.0.prefix.partition_point(|&end| end <= index) - 1
+        };
+        &pages[page_idx][index - self.0.prefix[page_idx]]
+    }
+}
+
+impl<T: Clone> std::ops::IndexMut<usize> for SharedVec<T> {
+    #[inline]
+    fn index_mut(&mut self, index: usize) -> &mut Self::Output {
         let inner = std::sync::Arc::make_mut(&mut self.0);
+        assert!(index < inner.len, "SharedVec index out of bounds");
         inner
             .sorted
             .store(SORTED_UNKNOWN, std::sync::atomic::Ordering::Relaxed);
-        &mut inner.data
+        let page_idx = if inner.pages.len() == 1 {
+            0
+        } else {
+            inner.prefix.partition_point(|&end| end <= index) - 1
+        };
+        let offset = index - inner.prefix[page_idx];
+        &mut std::sync::Arc::make_mut(&mut inner.pages[page_idx])[offset]
     }
 }
 
 impl<T> From<Vec<T>> for SharedVec<T> {
+    #[inline]
     fn from(rows: Vec<T>) -> Self {
         Self::new_inner(rows)
     }
@@ -674,41 +1344,86 @@ impl<T: Clone> IntoIterator for SharedVec<T> {
     type IntoIter = std::vec::IntoIter<T>;
 
     fn into_iter(self) -> Self::IntoIter {
-        std::sync::Arc::unwrap_or_clone(self.0).data.into_iter()
+        let inner = std::sync::Arc::unwrap_or_clone(self.0);
+        let mut out = Vec::new();
+        drop(out.try_reserve(inner.len));
+        for page in inner.pages {
+            match std::sync::Arc::try_unwrap(page) {
+                Ok(mut vec) => out.append(&mut vec),
+                Err(shared) => out.extend_from_slice(&shared),
+            }
+        }
+        out.into_iter()
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct SharedVecIterMut<'a, T: Clone> {
+    pages: std::slice::IterMut<'a, Arc<Vec<T>>>,
+    front: std::slice::IterMut<'a, T>,
+}
+
+#[cfg(test)]
+impl<'a, T: Clone> Iterator for SharedVecIterMut<'a, T> {
+    type Item = &'a mut T;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(item) = self.front.next() {
+                return Some(item);
+            }
+            let page = self.pages.next()?;
+            self.front = std::sync::Arc::make_mut(page).iter_mut();
+        }
+    }
+}
+
+#[cfg(test)]
+impl<'a, T: Clone> IntoIterator for &'a mut SharedVec<T> {
+    type Item = &'a mut T;
+    type IntoIter = SharedVecIterMut<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+
+impl<T: Clone> Extend<T> for SharedVec<T> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
+        SharedVec::extend(self, iter);
     }
 }
 
 impl<'a, T> IntoIterator for &'a SharedVec<T> {
     type Item = &'a T;
-    type IntoIter = std::slice::Iter<'a, T>;
+    type IntoIter = SharedVecIter<'a, T>;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
-        self.0.data.iter()
-    }
-}
-
-impl<'a, T: Clone> IntoIterator for &'a mut SharedVec<T> {
-    type Item = &'a mut T;
-    type IntoIter = std::slice::IterMut<'a, T>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        let inner = std::sync::Arc::make_mut(&mut self.0);
-        inner
-            .sorted
-            .store(SORTED_UNKNOWN, std::sync::atomic::Ordering::Relaxed);
-        inner.data.iter_mut()
+        self.iter()
     }
 }
 
 impl<T> FromIterator<T> for SharedVec<T> {
     fn from_iter<I: IntoIterator<Item = T>>(rows: I) -> Self {
-        Self::new_inner(rows.into_iter().collect())
+        let mut pages = Vec::new();
+        let mut current = Vec::new();
+        for item in rows {
+            current.push(item);
+            if current.len() == PAGE_TARGET {
+                pages.push(Arc::new(std::mem::take(&mut current)));
+            }
+        }
+        if !current.is_empty() {
+            pages.push(Arc::new(current));
+        }
+        Self::from_pages_inner(pages, SORTED_UNKNOWN)
     }
 }
 
 impl<T: Serialize> Serialize for SharedVec<T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.data.serialize(serializer)
+        serializer.collect_seq(self.iter())
     }
 }
 
@@ -1302,7 +2017,10 @@ pub(crate) struct AsmHistoricalRelation {
 }
 
 /// The members of the only row of `rows` that `owner` holds.
-pub(crate) fn sole_relation_members(rows: &[AsmHistoricalRelation], owner: i64) -> Option<&[i64]> {
+pub(crate) fn sole_relation_members(
+    rows: &SharedVec<AsmHistoricalRelation>,
+    owner: i64,
+) -> Option<&[i64]> {
     let mut rows = rows.iter().filter(|row| row.owner_ref == owner);
     let row = rows.next()?;
     rows.next().is_none().then_some(row.member_refs.as_slice())
@@ -1908,8 +2626,8 @@ mod tests {
 
     fn plane_face(forward: bool) -> AsmHistoricalTopology {
         AsmHistoricalTopology {
-            faces: vec![7],
-            surfaces: vec![70],
+            faces: vec![7].into(),
+            surfaces: vec![70].into(),
             face_surfaces: vec![AsmHistoricalCarrierBinding {
                 entity: 7,
                 carrier: 70,

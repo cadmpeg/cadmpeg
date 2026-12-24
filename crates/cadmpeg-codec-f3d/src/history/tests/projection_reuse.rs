@@ -41,8 +41,8 @@ fn history_state_queries_reuse_indexes_and_reject_duplicate_states() {
 }
 fn boundary(vertex: i64, edge: i64) -> AsmHistoricalTopology {
     AsmHistoricalTopology {
-        faces: vec![10],
-        vertices: vec![vertex],
+        faces: vec![10].into(),
+        vertices: vec![vertex].into(),
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![20],

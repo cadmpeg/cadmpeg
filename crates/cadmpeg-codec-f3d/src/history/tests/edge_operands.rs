@@ -71,7 +71,7 @@ fn sole_transition_deletion_does_not_supply_operand_identity() {
     let previous = state(
         1,
         AsmHistoricalTopology {
-            edges: vec![17, 99],
+            edges: vec![17, 99].into(),
             ..AsmHistoricalTopology::default()
         },
         None,
@@ -79,7 +79,7 @@ fn sole_transition_deletion_does_not_supply_operand_identity() {
     let current = state(
         2,
         AsmHistoricalTopology {
-            edges: vec![99],
+            edges: vec![99].into(),
             ..AsmHistoricalTopology::default()
         },
         Some(1),
@@ -160,7 +160,7 @@ fn a_rebind_that_stops_before_the_transition_clears_its_deleted_edges() {
                 transition: None,
             },
             Some(AsmHistoricalTopology {
-                edges: vec![17],
+                edges: vec![17].into(),
                 ..AsmHistoricalTopology::default()
             }),
             Vec::new(),
@@ -249,10 +249,10 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
                 member_refs,
             };
             let mut topology = AsmHistoricalTopology {
-                faces: vec![10, 20],
-                loops: vec![100, 200],
-                edges: vec![30, 31, 32],
-                coedges: vec![300, 301, 302, 303],
+                faces: vec![10, 20].into(),
+                loops: vec![100, 200].into(),
+                edges: vec![30, 31, 32].into(),
+                coedges: vec![300, 301, 302, 303].into(),
                 face_loops: vec![relation(10, vec![100]), relation(20, vec![200])].into(),
                 loop_coedges: vec![relation(100, vec![300, 301]), relation(200, vec![302, 303])]
                     .into(),
@@ -487,7 +487,7 @@ fn first_side_faces_share_the_operand_edge(
             let coedges = (0..4)
                 .map(|ordinal| face_loop * 10 + ordinal)
                 .collect::<Vec<_>>();
-            topology.coedges.extend(&coedges);
+            topology.coedges.extend(coedges.iter().copied());
             topology
                 .loop_coedges
                 .push(relation(face_loop, coedges.clone()));
@@ -510,7 +510,7 @@ fn first_side_faces_share_the_operand_edge(
         let mut edges = rows.iter().map(|row| row.2).collect::<Vec<_>>();
         edges.sort_unstable();
         edges.dedup();
-        topology.edges = edges;
+        topology.edges = edges.into();
         topology.faces.sort_unstable();
         topology.loops.sort_unstable();
         topology.coedges.sort_unstable();
@@ -633,10 +633,10 @@ fn side_one_support_faces_prove_an_edge_on_the_candidate_face_boundaries_and_inf
         member_refs,
     };
     let mut topology = AsmHistoricalTopology {
-        faces: vec![10, 20],
-        loops: vec![100, 200],
-        edges: vec![30, 31, 32],
-        coedges: vec![300, 301, 302, 303],
+        faces: vec![10, 20].into(),
+        loops: vec![100, 200].into(),
+        edges: vec![30, 31, 32].into(),
+        coedges: vec![300, 301, 302, 303].into(),
         face_loops: vec![relation(10, vec![100]), relation(20, vec![200])].into(),
         loop_coedges: vec![relation(100, vec![300, 301]), relation(200, vec![302, 303])].into(),
         ..Default::default()
@@ -882,8 +882,8 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
         ordinal: 0,
     };
     let sibling_topology = || AsmHistoricalTopology {
-        faces: vec![10, 20],
-        edges: vec![30, 31, 32],
+        faces: vec![10, 20].into(),
+        edges: vec![30, 31, 32].into(),
         face_loops: vec![
             AsmHistoricalRelation {
                 owner_ref: 10,

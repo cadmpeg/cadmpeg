@@ -2,7 +2,7 @@
 //! Component paths whose closing occurrence chain the component structure
 //! does not contain.
 
-use super::super::super::paths::{current_pose, superseded_paths};
+use super::super::super::paths::{current_pose, superseded_paths, superseded_poses};
 use super::*;
 
 const MODULE: u64 = 100;
@@ -128,6 +128,33 @@ fn a_chain_that_cannot_be_followed_leaves_the_listed_elements_to_decide() {
         &projection,
         F3dLossCode::LocalOccurrencePathChainUnresolved
     ));
+}
+
+#[test]
+fn a_two_element_path_gives_no_pose_only_without_a_record_of_the_present_chain() {
+    let (mut carriers, components) = fixture(1);
+    let position = carriers
+        .iter()
+        .position(|carrier| u64::from(carrier.record_index) == LEAF)
+        .unwrap();
+    let older = chained(900, LEAF, &[LEAF], old_pose());
+    let present = chained(900, LEAF, &[MODULE, SUB_MODULE, LEAF], old_pose());
+    let second = chained(901, LEAF, &[MODULE, SUB_MODULE, LEAF], new_pose());
+    carriers[position].current_pose = Some(crate::records::xref::XrefCurrentPose {
+        carrier_record_index: 900,
+        frame_bytes: older.frame_bytes.clone(),
+        transform: Some(old_pose().try_into().unwrap()),
+        superseded: false,
+    });
+    let id = carriers[position].id.clone();
+    for (paths, expected) in [
+        (vec![older.clone()], BTreeSet::from([id])),
+        (vec![present], BTreeSet::new()),
+        (vec![older, second], BTreeSet::new()),
+        (vec![], BTreeSet::new()),
+    ] {
+        assert_eq!(superseded_poses(&paths, &carriers, &components), expected);
+    }
 }
 
 fn with_root_instances(

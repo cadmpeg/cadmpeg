@@ -592,7 +592,7 @@ fn decoded_origin_group(
         token,
         &mut ir,
         &mut joints,
-        &BTreeSet::new(),
+        (&BTreeSet::new(), &BTreeSet::new()),
         &BTreeMap::new(),
         &mut losses,
     )

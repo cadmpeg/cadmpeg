@@ -268,9 +268,9 @@ fn selection_identity(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record: u32,
 ) -> Option<Located<u64>> {
-    if stream_types.get(&u64::from(record)) != Some(&(DIRECTION_SELECTION_TYPE_GUID, 1))
-        || stream_types.get(&u64::from(record.checked_add(3)?))
-            != Some(&(TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0))
+    if stream_types.get(u64::from(record)) != Some((DIRECTION_SELECTION_TYPE_GUID, 1))
+        || stream_types.get(u64::from(record.checked_add(3)?))
+            != Some((TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0))
     {
         return None;
     }
@@ -824,7 +824,7 @@ fn exact_rectangular_pattern_distribution(
     for body in 0..bodies {
         let target = form.reference(bytes, references_at + body * reference_len)?;
         let is_browser_node = stream_types
-            .get(&u64::from(target))
+            .get(u64::from(target))
             .is_some_and(|(type_guid, _)| {
                 type_guid.eq_ignore_ascii_case(crate::records::presentation::BROWSER_NODE_TYPE_GUID)
             });

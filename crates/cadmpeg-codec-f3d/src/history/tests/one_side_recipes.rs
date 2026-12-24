@@ -22,7 +22,7 @@ const FACES: [i64; 2] = [10, 20];
 /// vertex, end vertex)` list.
 fn topology(edges: &[(i64, &[i64], i64, i64)]) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology {
-        faces: FACES.to_vec(),
+        faces: FACES.to_vec().into(),
         persistent_subentity_tags: FACES
             .into_iter()
             .zip(["first", "second"])

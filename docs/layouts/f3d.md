@@ -14615,6 +14615,7 @@ Offsets are relative to the indexed header with compact local references. Null a
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
+- `crates/cadmpeg-codec-f3d/src/records/feature/sheet_metal/edge.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -14634,6 +14635,45 @@ Parsed by:
 Unstated regions:
 
 - `0..11` (11 B): Indexed record header.
+
+## `edge_flange_full_edge_wrapper`
+
+Spec §3.1 · layout: byte offsets · size: 73 B
+
+Offsets are relative to the indexed header with compact local references. An inline-type reference width shifts the following fields.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
+- `crates/cadmpeg-codec-f3d/src/records/feature/sheet_metal/edge.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The full-edge wrapper has the same type and version |
+| 11 | 13 | `zero_prefix` | `bytes[13]` | little | spec | The full-edge wrapper has the same type and version |
+| 24 | 4 | `member_count` | `u32` | little | spec | The full-edge wrapper has the same type and version · value `1` |
+| 28 | 4 | `control` | `u32` | little | spec | The full-edge wrapper has the same type and version · value `0` |
+| 32 | 11 | `main_group` | `bytes[11]` | little | spec | The full-edge wrapper has the same type and version |
+| 43 | 4 | `null_bounds` | `bytes[4]` | little | spec | The full-edge wrapper has the same type and version |
+| 47 | 3 | `padding` | `bytes[3]` | little | spec | The full-edge wrapper has the same type and version |
+| 50 | 11 | `nested` | `bytes[11]` | little | spec | The full-edge wrapper has the same type and version |
+| 61 | 1 | `closing_zero` | `u8` | little | spec | The full-edge wrapper has the same type and version · value `0` |
+| 62 | 11 | `owner_scope` | `bytes[11]` | little | spec | The full-edge wrapper has the same type and version |
+
+## `edge_flange_v7_prefix`
+
+Spec §3.1 · layout: byte offsets · size: not stated
+
+Offsets are relative to the primary indexed header of the scope. Extension byte `1` inserts a zero u32 before the miter flag.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/edge_flange.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The prefix of a version-7 `EdgeFlange` scope |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | The prefix of a version-7 `EdgeFlange` scope |
+| 20 | 1 | `extension` | `u8` | little | spec | The prefix of a version-7 `EdgeFlange` scope |
+| 21 | 1 | `mitered` | `u8` | little | spec | The prefix of a version-7 `EdgeFlange` scope |
 
 ## `sheet_metal_contour_short_prefix`
 

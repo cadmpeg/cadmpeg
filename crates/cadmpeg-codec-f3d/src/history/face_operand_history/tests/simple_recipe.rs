@@ -189,7 +189,7 @@ fn member_of_a_moved_pair(candidates: &[i64]) -> (Vec<i64>, Vec<LossKind>) {
     let topology = |carrier: i64, heights: [f64; 3]| {
         let faces = [10, 20, 30];
         AsmHistoricalTopology {
-            faces: faces.to_vec(),
+            faces: faces.to_vec().into(),
             face_surfaces: faces
                 .map(|face| AsmHistoricalCarrierBinding {
                     entity: face,

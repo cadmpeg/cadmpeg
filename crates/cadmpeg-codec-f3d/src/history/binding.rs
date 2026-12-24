@@ -1045,12 +1045,32 @@ fn is_container_or_wire(record: &Record) -> bool {
     )
 }
 
+const RECORD_KIND_COUNT: usize = 11;
+
+#[inline]
+fn record_kind_index(head: &str) -> Option<usize> {
+    match head {
+        "face" => Some(0),
+        "shell" => Some(1),
+        "lump" => Some(2),
+        "region" => Some(3),
+        "body" => Some(4),
+        "edge" => Some(5),
+        "tedge" => Some(6),
+        "vertex" => Some(7),
+        "tvertex" => Some(8),
+        "subshell" => Some(9),
+        "wire" => Some(10),
+        _ => None,
+    }
+}
+
 /// Live indexes contain borrowed archive records. Only changed slots update them.
 struct Live<'a> {
     records: Vec<Option<&'a Record>>,
     revisions: Vec<i64>,
     count: usize,
-    kinds: FastMap<&'a str, CompactSet>,
+    kinds: [CompactSet; RECORD_KIND_COUNT],
     attributes: FastMap<SlotId, SmallList<SlotId>>,
     has_attribute: Vec<u64>,
     incoming: Vec<SmallList<SlotId>>,
@@ -1076,7 +1096,7 @@ impl<'a> Live<'a> {
             records,
             revisions,
             count: 0,
-            kinds: FastMap::default(),
+            kinds: std::array::from_fn(|_| CompactSet::default()),
             attributes: FastMap::default(),
             has_attribute,
             incoming,
@@ -1169,8 +1189,8 @@ impl<'a> Live<'a> {
             return;
         };
         self.count -= 1;
-        if let Some(slots) = self.kinds.get_mut(record.head()) {
-            slots.remove(id);
+        if let Some(kind_idx) = record_kind_index(record.head()) {
+            self.kinds[kind_idx].remove(id);
         }
         if is_container_or_wire(record) {
             self.containers_and_wires.remove(id);
@@ -1251,7 +1271,9 @@ impl<'a> Live<'a> {
         self.records[id.idx()] = Some(record);
         self.revisions[id.idx()] = revision;
         self.count += 1;
-        self.kinds.entry(record.head()).or_default().insert(id);
+        if let Some(kind_idx) = record_kind_index(record.head()) {
+            self.kinds[kind_idx].insert(id);
+        }
         if is_container_or_wire(record) {
             self.containers_and_wires.insert(id);
         }
@@ -1293,7 +1315,7 @@ impl<'a> Live<'a> {
     }
 
     fn kind(&self, kind: &str) -> &[SlotId] {
-        self.kinds.get(kind).map_or(&[], CompactSet::items)
+        record_kind_index(kind).map_or(&[], |idx| self.kinds[idx].items())
     }
 
     fn valid_changes(&self, changed: &[SlotId], interner: &SlotInterner) -> bool {

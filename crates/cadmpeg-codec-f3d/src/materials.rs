@@ -738,6 +738,7 @@ struct ScannedDesignBulkStream {
     body_appearances: BodyAppearances,
     occurrence_appearances: occurrences::OccurrenceAppearances,
     presentations: Vec<BodyPresentation>,
+    names_without_material: Vec<(u64, Option<String>)>,
 }
 
 /// Decode `.protein` assets and Design and ACT assignments without resolved
@@ -1131,6 +1132,32 @@ pub(crate) fn bind_with_body_bindings<'a>(
             &mut body_presentation_names,
         );
     }
+    let mut named_bodies = BTreeSet::new();
+    for (stream, body_map) in bulkstreams.iter().zip(&body_maps) {
+        for presentation in &stream.presentations {
+            let entity = (stream.stream.clone(), presentation.entity_suffix);
+            if body_presentation_names.contains_key(&entity) {
+                named_bodies.extend(appearance_body(stream, body_map, &body_index, entity.1)?);
+            }
+        }
+    }
+    let mut assumed_names = 0_usize;
+    for (stream, body_map) in bulkstreams.iter().zip(&body_maps) {
+        for (entity_suffix, name) in &stream.names_without_material {
+            if appearance_body(stream, body_map, &body_index, *entity_suffix)?
+                .is_none_or(|body| named_bodies.contains(&body))
+            {
+                continue;
+            }
+            assumed_names += usize::from(name.is_some());
+            body_presentation_names.insert((stream.stream.clone(), *entity_suffix), name.clone());
+        }
+    }
+    if assumed_names != 0 {
+        losses.push(F3dLossCode::BodyDisplayNameAssumed.note(format!(
+            "{assumed_names} body or bodies take their display name from a body-presentation record whose material members are not read, or whose scene node neither its position nor a browser node joins to the body; the text after the scene-node reference of the record is assumed to be the name (DR-4237D)."
+        )));
+    }
     let mut material_appearances = Vec::new();
     let mut stored_appearances = BTreeSet::new();
     let mut occurrence_appearances = occurrences::OccurrenceAppearances::default();
@@ -1365,12 +1392,20 @@ fn scan_one_design_bulkstream(
         bytes,
         &metadata,
     )?;
+    let names_without_material = crate::design::decode::presentation::scan_names_without_material(
+        scan,
+        stream_name,
+        bytes,
+        &metadata,
+        &presentations,
+    )?;
     Ok(Some(ScannedDesignBulkStream {
         stream: stream_name.to_owned(),
         body_map,
         body_appearances,
         occurrence_appearances,
         presentations,
+        names_without_material,
     }))
 }
 

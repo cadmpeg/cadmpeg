@@ -650,6 +650,7 @@ impl Lookup<'_, '_> {
             Some(StoredValue::Angle(_)) => (Kind::Quantity(Quantity::ANGLE), Python::Object),
             Some(StoredValue::Real(_)) => (Kind::Quantity(Quantity::REAL), Python::Unsettled),
             Some(StoredValue::Integer(_)) => (Kind::Quantity(Quantity::REAL), Python::Int),
+            Some(StoredValue::Boolean(_)) => (Kind::Boolean, Python::Int),
             Some(StoredValue::String(_)) => (Kind::Text, Python::Object),
             None => (Kind::Unknown, Python::Object),
         };
@@ -898,6 +899,10 @@ fn kind_and_value(value: Option<&StoredValue>) -> (Option<ValueKind>, Option<Par
             Some(ValueKind::Integer),
             Some(ParameterValue::Integer(*value)),
         ),
+        Some(StoredValue::Boolean(value)) => (
+            Some(ValueKind::Boolean),
+            Some(ParameterValue::Boolean(*value)),
+        ),
         Some(StoredValue::String(value)) => (
             Some(ValueKind::Text),
             Some(ParameterValue::Text(value.clone())),
@@ -999,7 +1004,10 @@ fn carrier_unit(value: &StoredValue, carrier: Option<&str>) -> Option<Unit> {
             Some(UnitSymbol::Deg.into())
         }
         StoredValue::Real(_) => Some(Unit::default()),
-        StoredValue::Angle(_) | StoredValue::Integer(_) | StoredValue::String(_) => None,
+        StoredValue::Angle(_)
+        | StoredValue::Integer(_)
+        | StoredValue::Boolean(_)
+        | StoredValue::String(_) => None,
     }
 }
 
@@ -1034,7 +1042,7 @@ fn stored_literal(value: &StoredValue, carrier: Option<&str>) -> Option<Node<Par
         StoredValue::Length(value) => value.get(),
         StoredValue::Angle(value) => value.get(),
         StoredValue::Real(value) => value.get(),
-        StoredValue::Integer(_) | StoredValue::String(_) => return None,
+        StoredValue::Integer(_) | StoredValue::Boolean(_) | StoredValue::String(_) => return None,
     };
     Node::stored(canonical, carrier_unit(value, carrier)?)
 }
@@ -1077,24 +1085,30 @@ fn translated(
             Reference::Path(path) => {
                 let named = match catalog.resolve(owner, path) {
                     Target::Parameter { id, value, .. } => {
+                        let operand = operand(id);
                         if value {
-                            operand(id).value()
+                            operand.value().ok_or("a value that is no quantity")
                         } else {
-                            Some(operand(id))
+                            Ok(operand)
                         }
                     }
-                    Target::Property(_) | Target::Outside => None,
+                    Target::Property(_) => Err("a property that no parameter holds"),
+                    Target::Outside => Err("in another document or a sub-object"),
                     // A bound expression states a name that reads nothing.
                     Target::Unresolved => {
                         if property(parameter, "expression_native_ref").is_none() {
                             continue;
                         }
-                        None
+                        Err(if path.indexed {
+                            "an indexed value"
+                        } else {
+                            "no single property of the document"
+                        })
                     }
                 };
                 match named {
-                    Some(operand) => operands.insert(path.span.clone(), operand),
-                    None => dropped.push(&text[path.span.clone()]),
+                    Ok(operand) => operands.insert(path.span.clone(), operand),
+                    Err(why) => dropped.push(format!("{} ({why})", &text[path.span.clone()])),
                 }
             }
             Reference::Range(range) => {
@@ -1113,7 +1127,7 @@ fn translated(
                     if let Some(id) = id {
                         operands.insert(span.clone(), operand(id));
                     } else if address.is_none() {
-                        dropped.push(&text[span.clone()]);
+                        dropped.push(format!("{} (no cell)", &text[span.clone()]));
                     }
                 }
                 let [from, to] = range.endpoints;
@@ -1121,7 +1135,10 @@ fn translated(
                     .range(owner, from, to)
                     .is_some_and(|mut members| members.any(|id| !ids.contains(&Some(id))))
                 {
-                    dropped.push(&text[range.spans[0].start..range.spans[1].end]);
+                    dropped.push(format!(
+                        "{} (cells between its endpoints)",
+                        &text[range.spans[0].start..range.spans[1].end]
+                    ));
                 }
             }
         }
@@ -1141,7 +1158,13 @@ fn translated(
         },
         options: &[],
     });
-    match operands.neutral(node, stated, assigned.as_ref()) {
+    let mut lookup = Lookup {
+        catalog,
+        values: context.values,
+        owner,
+        assumed: false,
+    };
+    match operands.neutral(node, &mut lookup, stated, assigned.as_ref()) {
         Some(tree) => Expression::Neutral(Neutral(tree)),
         None => operands.source(text),
     }

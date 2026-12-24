@@ -41,7 +41,7 @@ const ADDITIONAL_TAIL_TYPE_GUID: &str = crate::records::body_ownership::roster::
 pub(crate) fn registered(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
     scope.kind() == DesignFeatureKind::Assemble
         && types
-            .get(&u64::from(scope.record_index))
+            .get(u64::from(scope.record_index))
             .is_some_and(|(guid, version)| {
                 matches!(version, 3..=5) && guid.eq_ignore_ascii_case(TYPE_GUID)
             })
@@ -91,8 +91,8 @@ pub(crate) fn assumed_tail_state(
         return Vec::new();
     };
     let version = types
-        .get(&u64::from(scope.record_index))
-        .map(|(_, version)| *version);
+        .get(u64::from(scope.record_index))
+        .map(|(_, version)| version);
     let subject = format!(
         "Design Assemble scope {} at {}",
         scope.record_index,
@@ -245,8 +245,8 @@ pub(crate) fn relation_only(
     registered(scope, types)
         && !alignment.paths_place_occurrences
         && (types
-            .get(&u64::from(scope.record_index))
-            .is_some_and(|(_, version)| *version == 3)
+            .get(u64::from(scope.record_index))
+            .is_some_and(|(_, version)| version == 3)
             || !legacy_five)
 }
 
@@ -267,7 +267,7 @@ impl VersionLayout {
         if !registered(scope, types) {
             return None;
         }
-        Some(match types.get(&u64::from(scope.record_index))?.1 {
+        Some(match types.get(u64::from(scope.record_index))?.1 {
             3 => Self {
                 joint_versions: &[3, 4, 5],
                 prologue_zeros: 0,
@@ -310,8 +310,8 @@ impl VersionLayout {
     ) -> Option<[Option<Self>; 2]> {
         let layout = Self::for_scope(scope, types)?;
         let shorter = types
-            .get(&u64::from(scope.record_index))
-            .is_some_and(|(_, version)| *version == 4 && !layout.frame_guid)
+            .get(u64::from(scope.record_index))
+            .is_some_and(|(_, version)| version == 4 && !layout.frame_guid)
             .then_some(Self {
                 frame_zeros:
                     crate::layout::assembly_version_four_short_connector_prefix::ZEROS_VALUE.len(),
@@ -331,8 +331,8 @@ impl VersionLayout {
 
 pub(super) fn version(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> Option<u32> {
     types
-        .get(&u64::from(scope.record_index))
-        .map(|(_, version)| *version)
+        .get(u64::from(scope.record_index))
+        .map(|(_, version)| version)
 }
 
 fn version_five(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
@@ -436,7 +436,7 @@ impl Fields<'_, '_> {
         if self.stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN {
             let (guid, _) =
                 lp_ascii_filtered_view(self.bytes, at.checked_add(9)?, 36..=36, u8::is_ascii)?;
-            let (expected, _) = self.types.get(&u64::from(target))?;
+            let (expected, _) = self.types.get(u64::from(target))?;
             if !guid.eq_ignore_ascii_case(expected) {
                 return None;
             }
@@ -587,8 +587,8 @@ fn parse_with_layout(
     let second = fields.view.position().checked_sub(start)?;
     fields.reference()?;
     let joint = fields.reference()?;
-    if !types.get(&u64::from(joint)).is_some_and(|(guid, version)| {
-        guid.eq_ignore_ascii_case(JOINT_TYPE_GUID) && layout.joint_versions.contains(version)
+    if !types.get(u64::from(joint)).is_some_and(|(guid, version)| {
+        guid.eq_ignore_ascii_case(JOINT_TYPE_GUID) && layout.joint_versions.contains(&version)
     }) {
         return None;
     }
@@ -681,8 +681,8 @@ fn parse_with_layout(
                 } else {
                     let offset = u64_from_index(fields.view.position());
                     let value = fields.reference()?;
-                    if !types.get(&u64::from(value)).is_some_and(|(guid, version)| {
-                        guid.eq_ignore_ascii_case(ADDITIONAL_TAIL_TYPE_GUID) && *version == 1
+                    if !types.get(u64::from(value)).is_some_and(|(guid, version)| {
+                        guid.eq_ignore_ascii_case(ADDITIONAL_TAIL_TYPE_GUID) && version == 1
                     }) {
                         return None;
                     }
@@ -756,7 +756,7 @@ fn parse_with_layout(
             }
         }
     }
-    let version = types.get(&u64::from(scope.record_index))?.1;
+    let version = types.get(u64::from(scope.record_index))?.1;
     let grammar = ScopeGrammar {
         frames,
         owners,
@@ -981,7 +981,7 @@ fn alignment_layout_with_layout(
         if layout.frame_guid {
             at = at.checked_add(76)?;
         }
-        if !types.contains_key(&u64::from(frame.reference_record_index)) {
+        if !types.contains_key(u64::from(frame.reference_record_index)) {
             return None;
         }
     }
@@ -995,7 +995,7 @@ fn alignment_layout_with_layout(
             let count = usize::try_from(run.count.value).ok()?;
             if count == 0
                 || !types
-                    .get(&u64::from(scope.record_index))
+                    .get(u64::from(scope.record_index))
                     .is_some_and(|(_, version)| {
                         matches!(version, 4 | 5) || alignment.additional_tail_reference.is_some()
                     })
@@ -1080,9 +1080,9 @@ fn alignment_layout_with_layout(
                         .checked_add(19)?
                         .checked_add(u64_from_index(stride.checked_mul(tail_links + 1)?))?
                 || !types
-                    .get(&u64::from(reference.value))
+                    .get(u64::from(reference.value))
                     .is_some_and(|(guid, version)| {
-                        guid.eq_ignore_ascii_case(ADDITIONAL_TAIL_TYPE_GUID) && *version == 1
+                        guid.eq_ignore_ascii_case(ADDITIONAL_TAIL_TYPE_GUID) && version == 1
                     })
             {
                 return None;
@@ -1181,10 +1181,10 @@ pub(crate) fn valid_alignment(
                     .byte_offset()
                     .checked_add(u64_from_index(locators[1] + stride))
             || !types
-                .get(&u64::from(joint.value))
+                .get(u64::from(joint.value))
                 .is_some_and(|(guid, version)| {
                     guid.eq_ignore_ascii_case(JOINT_TYPE_GUID)
-                        && *version == separate_joint::JOINT_VERSION
+                        && version == separate_joint::JOINT_VERSION
                 })
     }) {
         return false;
@@ -1225,7 +1225,7 @@ pub(crate) fn valid_alignment(
                 .and_then(|length| usize::try_from(length).ok())
                 .and_then(|length| {
                     crate::design::assembly::RigidGroupLocatorLayout::admit_assemble(
-                        types.get(&u64::from(link.locator_record_index)).copied(),
+                        types.get(u64::from(link.locator_record_index)),
                         length,
                     )
                 })
