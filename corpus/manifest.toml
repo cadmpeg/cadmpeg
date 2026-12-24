@@ -1287,6 +1287,18 @@ sha256 = "ae461766e52977ef7ae5b97acb986ac66dddce1a55cf34dc9652a058dc5fd491"
 notes = "CC0 Fusion API save. A Web in an open 40 x 30 x 20 mm box from two separate chains of two connected lines on an offset plane, 2 mm thick, symmetric, to next, extended; 1 body, 11040 mm3, 23 faces."
 
 [[file]]
+filename = "f3d/silhouette_split_solid.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "fe8832892a09794437cf3aff5eac57a5d0254d39ab92c3388c9b801643ca2df7"
+notes = "CC0 Fusion API save. A sphere of r8 mm at the origin and a Silhouette Split of type Solid Body along the X origin axis into two bodies of 1072.3303 mm3."
+
+[[file]]
 filename = "f3d/combine_tools_n1.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
