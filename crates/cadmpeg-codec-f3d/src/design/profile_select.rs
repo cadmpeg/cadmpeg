@@ -1728,12 +1728,14 @@ fn bind_one_extrude_profile_selection_indexed(
                         *inferred = true;
                         transition_loss = None;
                         has_unstated = unstated(profile);
-                        losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
-                            format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
-                        ));
-                        losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
-                            format!("Feature {feature_id} selects the unique arrangement region set whose boundary equals its after-state travel cap.")
-                        ));
+                        if !has_unstated {
+                            losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
+                                format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
+                            ));
+                            losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
+                                format!("Feature {feature_id} selects the unique arrangement region set whose boundary equals its after-state travel cap.")
+                            ));
+                        }
                     }
                 }
             }
@@ -1803,7 +1805,7 @@ fn bind_one_extrude_profile_selection_indexed(
         })
         .or_else(|| {
             has_unstated.then(|| {
-                "a boundary of the regions read from its selection does not run whole pieces of the curves of the complete Sketch, or a curve that may cut it is not read"
+                "a boundary of the regions read from its selection does not run whole pieces of the curves of the complete Sketch, uses a line no longer than the tolerance, or can be cut by a curve that is not read"
                     .to_owned()
             })
         })

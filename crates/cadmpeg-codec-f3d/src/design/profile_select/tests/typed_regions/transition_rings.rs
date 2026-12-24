@@ -558,10 +558,10 @@ fn a_ring_that_contradicts_the_transition_takes_no_cap() {
 }
 
 /// The transition shows the picked part, and one of its lines is too short for
-/// a neutral region. The cap states the same part, so its two losses name the
-/// source of the profile, and a third says that the part stays a native pick.
+/// a neutral region. The cap states the same part, so the profile stays a
+/// native pick, and its loss names that cause in place of an assumption.
 #[test]
-fn a_cap_in_place_of_transition_regions_replaces_their_loss() {
+fn a_part_without_a_neutral_region_records_no_assumed_source() {
     const SHORT: u64 = 124;
     let bend = (0.0, 5.0e-6);
     let segments = [
@@ -588,8 +588,8 @@ fn a_cap_in_place_of_transition_regions_replaces_their_loss() {
     ));
     assert!(bound.inferred);
     for (code, held) in [
-        (F3dLossCode::FeatureProfileArrangementRegionAssumed, true),
-        (F3dLossCode::FeatureProfileAfterStateCapAssumed, true),
+        (F3dLossCode::FeatureProfileArrangementRegionAssumed, false),
+        (F3dLossCode::FeatureProfileAfterStateCapAssumed, false),
         (F3dLossCode::FeatureProfileTransitionRegionAssumed, false),
         (F3dLossCode::FeatureProfileRegionUnresolved, true),
     ] {

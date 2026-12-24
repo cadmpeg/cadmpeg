@@ -200,8 +200,9 @@ enum Kind {
     Curve(Curve),
     /// An isolated point bounds no region and cuts no curve.
     Point,
-    /// A line no longer than the tolerance, by its ends. It bounds no region,
-    /// and cuts a curve as the end of any other curve does.
+    /// A line no longer than the tolerance, by its ends. It bounds no region.
+    /// Its ends cut a curve and join in an outline as the ends of any other
+    /// curve do.
     Short([Point2; 2]),
     /// A curve that is not read as a [`Curve`], by a box that holds it where
     /// one is known.
@@ -1436,12 +1437,25 @@ impl Arrangement {
         Ok(runs)
     }
 
+    /// The start and the end of a run in its own direction.
+    fn stored_ends(&self, run: &Run) -> [Point2; 2] {
+        let [low, high] = run
+            .interval
+            .map(|parameter| self.curves[run.curve].point_at(parameter));
+        if run.reversed {
+            [high, low]
+        } else {
+            [low, high]
+        }
+    }
+
     fn ring<'a, U>(&self, ring: &'a [U], hole: bool) -> Projected<Vec<BoundaryUse>>
     where
         &'a U: Into<TrimmedUse<'a>>,
     {
         let mut steps = Vec::new();
-        for run in self.joined(ring)? {
+        let runs = self.joined(ring)?;
+        for run in &runs {
             let mut covered = self.cover(run.curve, run.interval)?;
             if run.reversed {
                 covered.reverse();
@@ -1458,6 +1472,15 @@ impl Arrangement {
                     from,
                     to,
                 });
+            }
+        }
+        // The stored ends meet before they are matched to cuts, each within one
+        // tolerance of its cut.
+        for (run, next) in runs.iter().zip(runs.iter().cycle().skip(1)) {
+            let [_, end] = self.stored_ends(run);
+            let [start, _] = self.stored_ends(next);
+            if distance(end, start) > self.near.gap + 2.0 * self.near.end {
+                return Err("a trimmed boundary ring does not close");
             }
         }
         if let [Step {

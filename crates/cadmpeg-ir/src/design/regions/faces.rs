@@ -621,6 +621,8 @@ impl<'a> Graph<'a> {
         let ends = found
             .iter()
             .flat_map(|(_, curve, piece)| [piece.from, piece.to].map(|at| curve.point_at(at)))
+            // A chain of short lines joins the pieces at its ends.
+            .chain(arrangement.short.iter().flatten().copied())
             .collect::<Vec<_>>();
         let joints = joints(&ends, near.gap);
         let mut edges = Vec::<Edge>::new();

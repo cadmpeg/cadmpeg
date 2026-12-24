@@ -674,6 +674,32 @@ fn a_line_no_longer_than_the_tolerance_bounds_no_face() {
 }
 
 #[test]
+fn a_chain_of_short_lines_closes_an_outline() {
+    let with = |gap: f64, chain: u32| {
+        let mut drawn = rectangle("", (0.0, 0.0), (20.0, 20.0));
+        drawn.extend([
+            line("low", (5.0, 5.0), (10.0, 5.0)),
+            line("side", (10.0, 5.0), (10.0, 10.0)),
+            line("high", (10.0, 10.0), (5.0, 10.0)),
+            line("back", (5.0, 10.0), (5.0, 5.0 + gap)),
+        ]);
+        let step = gap / f64::from(chain.max(1));
+        drawn.extend((0..chain).map(|at| {
+            let [from, to] = [at, at + 1].map(|at| (5.0, 5.0 + step * f64::from(at)));
+            line(&format!("short{at}"), from, to)
+        }));
+        taken(&arrange(&drawn), &whole())
+    };
+    let closed = with(0.0, 0);
+    assert!(closed
+        .as_ref()
+        .is_ok_and(|regions| regions.iter().flatten().any(|face| !face.1.is_empty())));
+    assert_eq!(with(5.4e-5, 6), closed);
+    // Without the chain the inner outline is open.
+    assert_ne!(with(5.4e-5, 0), closed);
+}
+
+#[test]
 fn splines_bound_faces_as_lines_do() {
     let with = |extra: Vec<SketchEntity<Planar>>| {
         let mut drawn = square_and_cut();

@@ -1574,3 +1574,32 @@ fn a_line_no_longer_than_the_tolerance_cuts_only_a_curve_it_lies_on() {
         .ring(&[stored("short", [0.0, 1.0], false)], false)
         .is_err());
 }
+
+#[test]
+fn stored_ends_that_do_not_meet_are_refused_where_curves_run_together() {
+    // The two circles stay within the tolerance of each other for millimetres
+    // about (-10, 0), and make one cut there.
+    let arrangement = arrange(&[
+        circle("round", (0.0, 0.0), 10.0),
+        circle("beside", (1.5e-5, 0.0), 10.0 + 1.0e-5),
+        line("chord", (-8.0, 6.0), (-8.0, -6.0)),
+    ]);
+    let ring = |half: f64| {
+        arrangement
+            .ring(
+                &[
+                    stored("round", [-half, half], false),
+                    stored("chord", [0.0, 1.0], false),
+                ],
+                false,
+            )
+            .map(|ring| ring.len())
+    };
+    let half = 6.0_f64.atan2(-8.0);
+    assert!(ring(half).is_ok());
+    // The arc ends 1.7 mm before the chord.
+    assert_eq!(
+        ring(half - 0.17),
+        Err("a trimmed boundary ring does not close")
+    );
+}
