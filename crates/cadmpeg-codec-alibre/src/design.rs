@@ -1211,6 +1211,7 @@ fn initial_solid(features: &[HistoryFeature]) -> bool {
                 | Operation::Plane { .. }
                 | Operation::OffsetPlane { .. }
                 | Operation::Sketch(_)
+                | Operation::SpatialSketch(_)
         )
     })
 }

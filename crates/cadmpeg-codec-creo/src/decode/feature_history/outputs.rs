@@ -11,13 +11,14 @@ use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, unique_feature_revolution_extent,
 };
 use crate::feature::schema::SchemaClass;
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, ShellId};
 use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Face, Loop, Region, Shell};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 pub(in super::super) fn copy_body_id(body: &BodyId) -> Result<BodyId, CodecError> {
@@ -223,17 +224,6 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
     }
 }
 
-fn unique_by_identity<'a, T>(
-    items: impl IntoIterator<Item = &'a T>,
-    identity: impl Fn(&'a T) -> &'a str,
-) -> BTreeMap<&'a str, Option<&'a T>> {
-    let mut indexed = BTreeMap::new();
-    for item in items {
-        crate::insert_unique(&mut indexed, identity(item), item);
-    }
-    indexed
-}
-
 /// The features that `feature_id` consumes through its operands.
 fn consumed_features(admitted: &AdmittedFeatures<'_>, feature_id: u32) -> Vec<u32> {
     let feature_id_text = format!("creo:model:feature#{feature_id}");
@@ -327,11 +317,11 @@ impl<'q, 'a, 's> HistoryOutputs<'q, 'a, 's> {
 struct TopologyOwners<'a> {
     coedges_by_edge: BTreeMap<&'a str, Vec<&'a Coedge>>,
     wire_shells_by_edge: BTreeMap<&'a str, Vec<&'a ShellId>>,
-    loops: BTreeMap<&'a str, Option<&'a Loop>>,
-    faces: BTreeMap<&'a str, Option<&'a Face>>,
-    shells: BTreeMap<&'a str, Option<&'a Shell>>,
-    regions: BTreeMap<&'a str, Option<&'a Region>>,
-    bodies: BTreeMap<&'a str, Option<&'a Body>>,
+    loops: HashMap<&'a str, Option<&'a Loop>>,
+    faces: HashMap<&'a str, Option<&'a Face>>,
+    shells: HashMap<&'a str, Option<&'a Shell>>,
+    regions: HashMap<&'a str, Option<&'a Region>>,
+    bodies: HashMap<&'a str, Option<&'a Body>>,
 }
 
 impl<'a> TopologyOwners<'a> {
@@ -356,11 +346,21 @@ impl<'a> TopologyOwners<'a> {
         Self {
             coedges_by_edge,
             wire_shells_by_edge,
-            loops: unique_by_identity(&geometry.loops, |lp| lp.id.as_str()),
-            faces: unique_by_identity(&geometry.faces, |face| face.id.as_str()),
-            shells: unique_by_identity(&geometry.shells, |shell| shell.id.as_str()),
-            regions: unique_by_identity(&geometry.regions, |region| region.id.as_str()),
-            bodies: unique_by_identity(&geometry.bodies, |body| body.id.as_str()),
+            loops: unique_index(geometry.loops.iter().map(|lp| (lp.id.as_str(), lp))),
+            faces: unique_index(geometry.faces.iter().map(|face| (face.id.as_str(), face))),
+            shells: unique_index(
+                geometry
+                    .shells
+                    .iter()
+                    .map(|shell| (shell.id.as_str(), shell)),
+            ),
+            regions: unique_index(
+                geometry
+                    .regions
+                    .iter()
+                    .map(|region| (region.id.as_str(), region)),
+            ),
+            bodies: unique_index(geometry.bodies.iter().map(|body| (body.id.as_str(), body))),
         }
     }
 

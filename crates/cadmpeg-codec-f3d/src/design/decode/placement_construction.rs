@@ -15,6 +15,7 @@ use cadmpeg_core::CodecError;
 pub(crate) mod coils;
 pub(crate) mod cylinders;
 mod fields;
+pub(crate) mod joint_origins;
 pub(crate) mod spheres;
 pub(crate) mod work_planes;
 
@@ -51,7 +52,7 @@ pub(crate) fn checked_solved_frame(
         ),
         _ => return None,
     };
-    crate::design::datum::Frame::from(matrix).plane()?;
+    crate::design::datum::Frame::from(matrix).origin()?;
     Some(Located {
         value: matrix,
         offset,

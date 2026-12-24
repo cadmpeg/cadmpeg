@@ -9,7 +9,7 @@ use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::thicken_shell::exact_shell_wall_slots;
 use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::{take_reference, Reference};
+use crate::bytes::{take_matrix_rows, take_reference, Reference};
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::ids::native_stream;
@@ -146,7 +146,6 @@ pub(super) fn exact_direct_face_operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    losses: &mut Vec<LossNote>,
 ) -> Option<DesignDirectFaceOperation> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     match design_feature_family(&scope.kind())? {
@@ -161,7 +160,7 @@ pub(super) fn exact_direct_face_operation(
                 },
             ))
         }
-        DesignFeatureFamily::Shell => exact_shell_wall_slots(bytes, records, scope, losses),
+        DesignFeatureFamily::Shell => exact_shell_wall_slots(bytes, records, scope),
         _ => None,
     }
 }
@@ -618,13 +617,7 @@ fn move_transform_at(
     let transform = if prefix.matrix_omitted {
         crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
     } else {
-        let mut transform = [[0.0; 4]; 4];
-        for row in &mut transform {
-            for value in row {
-                *value = view.f64_le()?;
-            }
-        }
-        crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform).ok()?
+        take_matrix_rows(&mut view)?.try_into().ok()?
     };
     let prefix = (prefix
         .references

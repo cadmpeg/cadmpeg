@@ -61,7 +61,7 @@ impl Owners {
                     .map(|member| (member, record.entity.entity_id)),
             );
         }
-        Ok(Self(cadmpeg_core::collections::unique_values(pairs)))
+        Ok(Self(cadmpeg_core::decode::unique_index(pairs)))
     }
 
     pub(super) fn of_member(&self, member: u32) -> Option<u32> {
