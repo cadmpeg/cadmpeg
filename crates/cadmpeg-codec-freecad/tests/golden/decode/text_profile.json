@@ -4895,7 +4895,152 @@
               ]
             }
           ],
-          "native_options": {},
+          "native_options": {
+            "fcstd:AttacherEngine": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:AttacherType": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "Attacher::AttachEnginePlane"
+              }
+            },
+            "fcstd:FontFile": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+              }
+            },
+            "fcstd:Fuse": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:Justification": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 6
+              }
+            },
+            "fcstd:JustificationReference": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:KeepLeftMargin": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:Label": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "ShapeString"
+              }
+            },
+            "fcstd:Label2": {
+              "kind": "blank",
+              "value": ""
+            },
+            "fcstd:MakeFace": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            },
+            "fcstd:MapMode": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:MapPathParameter": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:MapReversed": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:ObliqueAngle": {
+              "kind": "angle",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:Proxy.class": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "ShapeString"
+              }
+            },
+            "fcstd:Proxy.module": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "draftobjects.shapestring"
+              }
+            },
+            "fcstd:ScaleToSize": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            },
+            "fcstd:Size": {
+              "kind": "length",
+              "value": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#ShapeString:Size"
+              }
+            },
+            "fcstd:String": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "Oi"
+              }
+            },
+            "fcstd:Tracking": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:Visibility": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            }
+          },
           "native_ref": "fcstd:native:object#ShapeString",
           "owner": "fcstd:design:feature#ShapeString",
           "plane": {
@@ -4956,7 +5101,152 @@
               ]
             }
           ],
-          "native_options": {},
+          "native_options": {
+            "fcstd:AttacherEngine": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:AttacherType": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "Attacher::AttachEnginePlane"
+              }
+            },
+            "fcstd:FontFile": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+              }
+            },
+            "fcstd:Fuse": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:Justification": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 6
+              }
+            },
+            "fcstd:JustificationReference": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:KeepLeftMargin": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:Label": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "ShapeString001"
+              }
+            },
+            "fcstd:Label2": {
+              "kind": "blank",
+              "value": ""
+            },
+            "fcstd:MakeFace": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            },
+            "fcstd:MapMode": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:MapPathParameter": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:MapReversed": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:ObliqueAngle": {
+              "kind": "angle",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:Proxy.class": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "ShapeString"
+              }
+            },
+            "fcstd:Proxy.module": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "draftobjects.shapestring"
+              }
+            },
+            "fcstd:ScaleToSize": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            },
+            "fcstd:Size": {
+              "kind": "length",
+              "value": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#ShapeString001:Size"
+              }
+            },
+            "fcstd:String": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "I"
+              }
+            },
+            "fcstd:Tracking": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:Visibility": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            }
+          },
           "native_ref": "fcstd:native:object#ShapeString001",
           "owner": "fcstd:design:feature#ShapeString001",
           "plane": {
@@ -5017,7 +5307,152 @@
               ]
             }
           ],
-          "native_options": {},
+          "native_options": {
+            "fcstd:AttacherEngine": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:AttacherType": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "Attacher::AttachEnginePlane"
+              }
+            },
+            "fcstd:FontFile": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+              }
+            },
+            "fcstd:Fuse": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:Justification": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 6
+              }
+            },
+            "fcstd:JustificationReference": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:KeepLeftMargin": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:Label": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "ShapeString002"
+              }
+            },
+            "fcstd:Label2": {
+              "kind": "blank",
+              "value": ""
+            },
+            "fcstd:MakeFace": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            },
+            "fcstd:MapMode": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:MapPathParameter": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:MapReversed": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:ObliqueAngle": {
+              "kind": "angle",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:Proxy.class": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "ShapeString"
+              }
+            },
+            "fcstd:Proxy.module": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "draftobjects.shapestring"
+              }
+            },
+            "fcstd:ScaleToSize": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            },
+            "fcstd:Size": {
+              "kind": "length",
+              "value": {
+                "kind": "parameter",
+                "value": "fcstd:design:parameter#ShapeString002:Size"
+              }
+            },
+            "fcstd:String": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "I"
+              }
+            },
+            "fcstd:Tracking": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:Visibility": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            }
+          },
           "native_ref": "fcstd:native:object#ShapeString002",
           "owner": "fcstd:design:feature#ShapeString002",
           "plane": {
@@ -22315,7 +22750,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "text fcstd:native:object#ShapeString is stated as the curves of its stored outline; its String, FontFile, Size, and Tracking stay in its native record, and it is not editable as text",
+        "message": "text fcstd:native:object#ShapeString is stated as the curves of its stored outline and is not editable as text; its stored values are native options of the sketch",
         "severity": "warning"
       },
       {
@@ -22327,7 +22762,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "text fcstd:native:object#ShapeString001 is stated as the curves of its stored outline; its String, FontFile, Size, and Tracking stay in its native record, and it is not editable as text",
+        "message": "text fcstd:native:object#ShapeString001 is stated as the curves of its stored outline and is not editable as text; its stored values are native options of the sketch",
         "severity": "warning"
       },
       {
@@ -22339,7 +22774,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "text fcstd:native:object#ShapeString002 is stated as the curves of its stored outline; its String, FontFile, Size, and Tracking stay in its native record, and it is not editable as text",
+        "message": "text fcstd:native:object#ShapeString002 is stated as the curves of its stored outline and is not editable as text; its stored values are native options of the sketch",
         "severity": "warning"
       }
     ],
