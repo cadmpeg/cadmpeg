@@ -3,10 +3,11 @@
 
 use cadmpeg_core::convert::f64_from_index;
 
-use super::{
-    NURBS_SURFACE_BACKTRACK_STEPS, NURBS_SURFACE_MAX_SEEDS, NURBS_SURFACE_MEMBERSHIP_TOLERANCE,
-    NURBS_SURFACE_REFINEMENT_ITERATIONS, NURBS_SURFACE_SEEDS_PER_SPAN,
-};
+use super::NURBS_SURFACE_MEMBERSHIP_TOLERANCE;
+const NURBS_SURFACE_SEEDS_PER_SPAN: usize = 3;
+const NURBS_SURFACE_MAX_SEEDS: usize = 256;
+const NURBS_SURFACE_REFINEMENT_ITERATIONS: usize = 24;
+const NURBS_SURFACE_BACKTRACK_STEPS: usize = 8;
 use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
 use cadmpeg_ir::geometry::nurbs::bezier::{homogeneous_spans, split};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
@@ -756,5 +757,104 @@ mod tests {
                 Some(0.0)
             );
         });
+    }
+
+    /// THROWAWAY: old and new membership on the same inputs.
+    #[test]
+    fn throwaway_old_and_new_membership() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut random = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1_u64 << 53) as f64
+        };
+        let old = |ctx: &cadmpeg_core::decode::DecodeContext<'_>, surface: &NurbsSurface, point| {
+            if super::super::point_outside_nurbs_control_bounds(point, surface) {
+                return false;
+            }
+            if nearest_pole_witnesses_point(ctx, surface, point).unwrap() {
+                return true;
+            }
+            if nurbs_surface_excludes_point(surface, point) {
+                return false;
+            }
+            nurbs_surface_witness_distance(ctx, surface, point)
+                .unwrap()
+                .is_some_and(|d| d <= super::NURBS_SURFACE_MEMBERSHIP_TOLERANCE)
+        };
+        let mut times = [[std::time::Duration::ZERO; 2]; 6];
+        let mut worst = [std::time::Duration::ZERO; 2];
+        let mut counts = [[0usize; 4]; 6];
+        for case in 0..60 {
+            let (degree, spans) = [(1, 1), (2, 3), (3, 5), (3, 12), (5, 4), (3, 1)][case % 6];
+            let n = degree + spans;
+            let rough = [0.05, 0.5, 3.0][case / 6 % 3];
+            let knots = || {
+                let mut knots = vec![0.0; degree + 1];
+                knots.extend((1..spans).map(|i| i as f64));
+                knots.extend(vec![spans as f64; degree + 1]);
+                knots
+            };
+            let rows = (0..n)
+                .map(|i| {
+                    (0..n)
+                        .map(|j| {
+                            Point3::new(
+                                i as f64 * 10.0 + rough * random(),
+                                j as f64 * 10.0 + rough * random(),
+                                rough * 5.0 * random(),
+                            )
+                        })
+                        .collect()
+                })
+                .collect();
+            let surface = NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(degree as u32, knots(), false),
+                NurbsSurfaceAxis::new(degree as u32, knots(), false),
+                NurbsSurfaceLanes::new(rows, None),
+                false,
+            )
+            .unwrap();
+            for _ in 0..60 {
+                let (u, v) = (random() * spans as f64, random() * spans as f64);
+                for (kind, off) in [0.0, 0.0019, 0.0021, 0.01, 0.2, 2.0]
+                    .into_iter()
+                    .enumerate()
+                {
+                    crate::test_support::with_service_context(|ctx| {
+                        let partials = cadmpeg_ir::eval::finite_or_refusal(
+                            cadmpeg_ir::eval::nurbs_surface_partials(ctx, &surface, u, v),
+                        )
+                        .unwrap()
+                        .unwrap();
+                        let n = partials.du.cross(*partials.dv);
+                        let n = n.scale(off / n.norm());
+                        let p = partials.point;
+                        let point = Point3::new(p.x + n.x, p.y + n.y, p.z + n.z);
+                        let start = std::time::Instant::now();
+                        let a = old(ctx, &surface, point);
+                        let middle = std::time::Instant::now();
+                        let b = super::super::point_on_nurbs_surface(ctx, point, &surface).unwrap();
+                        let end = std::time::Instant::now();
+                        times[kind][0] += middle - start;
+                        times[kind][1] += end - middle;
+                        worst[0] = worst[0].max(middle - start);
+                        worst[1] = worst[1].max(end - middle);
+                        counts[kind][usize::from(a) * 2 + usize::from(b)] += 1;
+                        if a != b {
+                            println!("DIFF case {case} off {off} uv {u} {v} old {a} new {b}");
+                        }
+                    });
+                }
+            }
+        }
+        for kind in 0..6 {
+            println!(
+                "kind {kind} old/new time {:?} counts(ff,ft,tf,tt) {:?}",
+                times[kind], counts[kind]
+            );
+        }
+        println!("worst {worst:?}");
     }
 }
