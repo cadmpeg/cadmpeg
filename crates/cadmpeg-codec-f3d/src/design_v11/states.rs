@@ -65,8 +65,10 @@
 //! loss names each feature whose state it leaves unstated, and another the
 //! bodies of a stopped history, which the states of the earlier items omit.
 //! The state of a history before its first item has no evaluation of its
-//! own, and a loss names one that holds a body, unless the evaluation after
-//! the item before that first item states it without a body.
+//! own, and a loss names one that holds a body. Where the evaluation after
+//! the item before that first item states it, the loss instead names the
+//! earlier evaluations that hold a body of the history, if any: no item is
+//! known to make that body.
 //!
 //! The walk is a task of the decode: where its charges reach a limit of the
 //! decode, the scope states no evaluation and a loss names it.
@@ -1958,57 +1960,101 @@ fn unstated_starts(
         .collect()
 }
 
-/// Whether `evaluations`, those of the items of `emitted` and of the inert
-/// items between them, state the state of `start`, and it holds no body in
-/// `space`, the record space of its history. The evaluation after the nearest
-/// earlier item that changes a state is that state, unless one of `others`,
-/// the positions of the members with no entry, lies between. `current` holds
-/// the current bodies. The bodies of saved free edges are not counted: they
-/// are no bodies of the history.
-fn starts_empty(
-    entries: &[Entry<'_>],
+/// What the states of the timeline items before the first item of a history
+/// hold of that history.
+struct EarlierStates<'a> {
+    /// Every feature before that item with an evaluation of the state after it.
+    features: BTreeSet<&'a str>,
+    /// The bodies of the history that these states hold.
+    bodies: BTreeSet<&'a str>,
+}
+
+/// The states of `evaluations`, those of the items of `emitted` and of the
+/// inert items between them, before the item of `start`, where they state the
+/// state of `start`. `space` is the record space of its history. The evaluation
+/// after the nearest earlier item that changes a state is that state, unless
+/// one of `others`, the positions of the members with no entry, lies between.
+/// `current` holds the current bodies. The bodies of saved free edges are not
+/// counted: they are no bodies of the history.
+fn earlier_states<'a>(
+    entries: &'a [Entry<'_>],
     others: &[usize],
     start: &Start,
     space: &str,
     emitted: &[Planned],
-    (current, evaluations): (&BTreeSet<BodyId>, &[Evaluation]),
-) -> bool {
+    (current, evaluations): (&'a BTreeSet<BodyId>, &'a [Evaluation]),
+) -> Option<EarlierStates<'a>> {
     let position = entries[start.entry].position;
-    let Some(before) = entries[..start.entry].iter().rposition(|entry| {
+    let before = entries[..start.entry].iter().rposition(|entry| {
         entry.state_of == StateOf::Item && !entry.stateless && entry.position < position
-    }) else {
-        return false;
-    };
-    let entry = &entries[before];
+    })?;
+    let nearest = &entries[before];
     if others
         .iter()
-        .any(|other| entry.position < *other && *other < position)
+        .any(|other| nearest.position < *other && *other < position)
         || !emitted.iter().any(|planned| {
             planned.entry == before && planned.targets[start.history] == Some(start.state)
         })
     {
-        return false;
+        return None;
     }
+    let earlier = entries[..start.entry]
+        .iter()
+        .filter(|entry| entry.position < position)
+        .map(|entry| entry.feature)
+        .collect::<HashSet<_>>();
     let counted = |body: &&BodyId| {
         body.as_str().starts_with(space) && !cadmpeg_asm::brep::emit::is_saved_free_edge_body(body)
     };
-    let mut bodies = current.iter().filter(counted).collect::<BTreeSet<_>>();
-    let of = Evaluated::State(Position::After(Member::Feature(entry.feature.clone())));
+    let mut held = current.iter().filter(counted).collect::<BTreeSet<_>>();
+    let mut states = EarlierStates {
+        features: BTreeSet::new(),
+        bodies: BTreeSet::new(),
+    };
     for evaluation in evaluations {
         if let Some(content) = &evaluation.content {
             for removed in &content.delta.removed {
                 if let RecordRef::Body(body) = removed {
-                    bodies.remove(body);
+                    held.remove(body);
                 }
             }
             let inserted = content.delta.records.bodies.iter().map(|body| &body.id);
-            bodies.extend(inserted.filter(counted));
+            held.extend(inserted.filter(counted));
         }
-        if evaluation.of == of {
-            return bodies.is_empty();
+        let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of else {
+            continue;
+        };
+        if earlier.contains(feature) {
+            states.features.insert(feature.as_str());
+            states.bodies.extend(held.iter().map(|body| body.as_str()));
         }
     }
-    false
+    states
+        .features
+        .contains(nearest.feature.as_str())
+        .then_some(states)
+}
+
+/// The loss of the bodies that `states`, the states before the item of
+/// `start`, hold of its history, if any: no timeline item is known to make
+/// them.
+fn held_start(
+    definition: &ProductDefinitionId,
+    entries: &[Entry<'_>],
+    histories: &[History<'_>],
+    start: &Start,
+    states: EarlierStates<'_>,
+) -> Option<LossNote> {
+    (!states.bodies.is_empty()).then(|| {
+        F3dLossCode::HistoryStateInferred.note(format!(
+            "scope {definition}: the states after features {} are inferred: they hold the bodies {} of {} after state {}, the state before feature {}, and no timeline item is known to make them.",
+            join(states.features),
+            join(states.bodies),
+            histories[start.history].blob.stream,
+            start.state,
+            entries[start.entry].feature
+        ))
+    })
 }
 
 /// The loss of `code` for the states after the features of `stop`, which are
@@ -2657,15 +2703,21 @@ impl<'r> Reader<'r, '_> {
         self.losses
             .extend(holding(&scope.definition, &entries, &planned[..emitted]));
         for (index, start) in starts.iter().enumerate().rev() {
-            if starts_empty(
+            let Some(states) = earlier_states(
                 &entries,
                 &others,
                 start,
                 &histories[start.history].space,
                 &planned[..emitted],
                 (&scope.bodies, &out[..]),
-            ) {
-                self.losses.remove(first_start + index);
+            ) else {
+                continue;
+            };
+            match held_start(&scope.definition, &entries, &histories, start, states) {
+                Some(loss) => self.losses[first_start + index] = loss,
+                None => {
+                    self.losses.remove(first_start + index);
+                }
             }
         }
         Ok(Ok(()))

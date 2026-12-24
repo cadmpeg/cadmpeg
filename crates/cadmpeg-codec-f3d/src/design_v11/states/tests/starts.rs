@@ -1,45 +1,61 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The state before the first item of a history that a stated state holds.
 
-use super::super::starts_empty;
+use super::super::{earlier_states, held_start};
 use super::*;
 
-/// Whether the state 4 of `BREP.y`, before its first item `x`, is stated and
-/// holds no body, where the evaluation after the item `a` holds `before` of
-/// it. `others` are the positions of members with no entry.
-fn stated_without_a_body(before: &[&str], others: &[usize]) -> bool {
+const BODY_STREAM: &str = "Breps.BlobParts/BREP.y.smbh";
+
+/// The losses that replace the charge of the state 4 of [`BODY_STREAM`],
+/// before its first item `x`, or `None` where the charge stays. The
+/// evaluations after the items `first` and `a` hold the bodies `before` of
+/// that state, and `edit` changes the evaluations. `others` are the positions
+/// of members with no entry.
+fn replaced(
+    before: &[&str],
+    others: &[usize],
+    edit: impl FnOnce(&mut Vec<Evaluation>),
+) -> Option<Vec<LossNote>> {
     let bodies = |names: &[&str]| Topology {
         bodies: names.iter().map(|name| body(name, None)).collect(),
         ..Topology::default()
     };
-    let design = design(&["a", "group", "x", "c"], "c", vec![body("1", None)]);
+    let design = design(
+        &["first", "a", "group", "x", "c"],
+        "c",
+        vec![body("1", None)],
+    );
     let stored = [
         Stored {
-            name: "BREP.x",
-            states: &[1, 2],
+            name: "Breps.BlobParts/BREP.x.smbh",
+            states: &[1, 2, 3],
         },
         Stored {
-            name: "BREP.y",
+            name: BODY_STREAM,
             states: &[4, 5],
         },
     ];
     let kinds = || {
         vec![
             bound(0, 1, None),
+            bound(0, 2, Some(1)),
             Kind::NoState,
             bound(1, 5, Some(4)),
-            bound(0, 2, Some(1)),
+            bound(0, 3, Some(2)),
         ]
     };
-    let outcome = run_unconsumed(
+    let mut outcome = run_unconsumed(
         &design,
         kinds(),
         &stored,
         &[
             Ok(read(
-                2,
-                points(vec![point("p", 2.0)]),
-                vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
+                3,
+                points(vec![point("p", 3.0)]),
+                vec![
+                    (want(2, &[]), Ok(records(points(vec![point("p", 2.0)])))),
+                    (want(1, &[]), Ok(records(points(vec![point("p", 1.0)])))),
+                ],
             )),
             Ok(read(
                 5,
@@ -51,41 +67,86 @@ fn stated_without_a_body(before: &[&str], others: &[usize]) -> bool {
             )),
         ],
     );
-    assert!(outcome
-        .evaluations
-        .iter()
-        .any(|evaluation| evaluation.of == after("a")));
+    evaluations_after(&outcome, ["x", "group", "a", "first"]);
+    edit(&mut outcome.evaluations);
     let (entries, _) = walk(&design, kinds(), &stored);
     let Plan { planned, .. } = plan_of(&entries, &stored);
     let held = BTreeSet::from(["f3d:asm:state#4".to_owned()]);
-    let starts = body_starts(&entries, &histories(&stored), &held);
+    let histories = histories(&stored);
+    let starts = body_starts(&entries, &histories, &held);
     let [start] = starts.as_slice() else {
         panic!("one start");
     };
-    starts_empty(
+    let states = earlier_states(
         &entries,
         others,
         start,
         "f3d:brep:",
         &planned,
         (&design.scope.bodies, outcome.evaluations.as_slice()),
-    )
+    )?;
+    let loss = held_start(
+        &design.scope.definition,
+        &entries,
+        &histories,
+        start,
+        states,
+    );
+    Some(loss.into_iter().collect())
+}
+
+/// The one loss of `losses` names the bodies `bodies` and every feature with
+/// an evaluation before `x`.
+#[track_caller]
+fn assert_inferred(losses: Option<Vec<LossNote>>, bodies: &str) {
+    let [loss] = losses
+        .expect("a replaced charge")
+        .try_into()
+        .expect("one loss");
+    assert_eq!(loss.code, F3dLossCode::HistoryStateInferred.kind());
+    let [a, first, group, x] = ["a", "first", "group", "x"].map(feature_id);
+    assert_eq!(
+        loss.message,
+        format!(
+            "scope test:design:definition#root: the states after features {a}, {first}, {group} are inferred: they hold the bodies {bodies} of {BODY_STREAM} after state 4, the state before feature {x}, and no timeline item is known to make them."
+        )
+    );
 }
 
 #[test]
-fn a_state_before_the_first_item_that_an_evaluation_states_without_a_body_is_stated() {
-    assert!(stated_without_a_body(&[], &[]));
+fn a_state_before_the_first_item_that_the_evaluations_state_without_a_body_charges_no_loss() {
+    assert_eq!(replaced(&[], &[], |_| ()), Some(Vec::new()));
 }
 
 #[test]
-fn a_body_that_the_earlier_states_hold_keeps_its_charge() {
-    assert!(!stated_without_a_body(&["old"], &[]));
-    assert!(!stated_without_a_body(&["1"], &[]));
+fn the_bodies_that_the_earlier_states_hold_are_inferred_in_each_of_them() {
+    assert_inferred(replaced(&["old"], &[], |_| ()), "f3d:brep:entity#old");
+    assert_inferred(replaced(&["1"], &[], |_| ()), "f3d:brep:entity#1");
+    assert_inferred(
+        replaced(&["old", "1"], &[], |_| ()),
+        "f3d:brep:entity#1, f3d:brep:entity#old",
+    );
+}
+
+#[test]
+fn a_body_that_only_a_state_before_the_nearest_one_holds_is_inferred() {
+    let losses = replaced(&[], &[], |evaluations| {
+        let first = evaluations.last_mut().expect("an evaluation");
+        let content = first.content.as_mut().expect("a content");
+        content.delta.records.bodies.push(body("old", None));
+    });
+    assert_inferred(losses, "f3d:brep:entity#old");
 }
 
 #[test]
 fn a_member_with_no_entry_before_the_first_item_keeps_the_charge() {
-    assert!(!stated_without_a_body(&[], &[1]));
+    assert_eq!(replaced(&[], &[2], |_| ()), None);
+    assert_eq!(replaced(&["old"], &[2], |_| ()), None);
+}
+
+#[test]
+fn an_earlier_item_without_an_evaluation_keeps_the_charge() {
+    assert_eq!(replaced(&["old"], &[], Vec::clear), None);
 }
 
 #[test]
@@ -103,12 +164,13 @@ fn the_first_item_of_the_timeline_keeps_the_charge() {
     let Plan { planned, .. } = plan_of(&entries, &stored);
     let held = BTreeSet::from(["f3d:asm:state#4".to_owned()]);
     let starts = body_starts(&entries, &histories(&stored), &held);
-    assert!(!starts_empty(
+    assert!(earlier_states(
         &entries,
         &[],
         &starts[0],
         "f3d:brep:",
         &planned,
         (&design.scope.bodies, &[]),
-    ));
+    )
+    .is_none());
 }
