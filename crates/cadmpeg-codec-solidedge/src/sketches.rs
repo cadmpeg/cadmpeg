@@ -28,7 +28,7 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3, UnitVector2};
 
 use crate::construction_features::EXTRUDE_FUNCTION;
 use crate::extents::profile_selection;
@@ -339,19 +339,15 @@ fn frame_at(bytes: &[u8], at: usize) -> Option<FrameValue> {
     if !unit(normal) || !unit(x_axis) || normal.dot(x_axis).abs() > EPS_AXIS_ORTHO {
         return None;
     }
-    let z_axis = UnitVector3::normalized(normal)?;
-    let x_axis = UnitVector3::normalized(x_axis)?;
-    let y_axis = UnitVector3::normalized(Vector3::from(z_axis).cross(Vector3::from(x_axis)))?;
-    Some(FrameValue {
-        origin: FinitePoint3::new(Point3::new(
+    FrameValue::from_normal_and_u_axis(
+        FinitePoint3::new(Point3::new(
             origin.x * MM_PER_M,
             origin.y * MM_PER_M,
             origin.z * MM_PER_M,
         ))?,
-        x_axis,
-        y_axis,
-        z_axis,
-    })
+        FiniteVector3::new(normal)?,
+        FiniteVector3::new(x_axis)?,
+    )
 }
 
 /// A profile point in millimetres.

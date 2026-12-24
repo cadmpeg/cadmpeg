@@ -33,8 +33,9 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
     Vertex,
 };
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, OrthonormalFrame3, UnitVector3};
@@ -1626,37 +1627,24 @@ fn attach_e5_free_vertices(
             Exactness::Inferred,
         )?;
     }
-    let shells = vec![shell_id.clone()];
     let free_vertices = ir
         .geometry
         .vertices
         .iter()
         .map(|vertex| vertex.id.clone())
         .collect::<Vec<_>>();
-    admission.charge()?;
-    ir.geometry.bodies.push(Body {
-        id: body_id.clone(),
-        kind: BodyKind::Wire,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-    admission.charge()?;
-    ir.geometry
-        .regions
-        .push(Region::new(region_id.clone(), body_id, shells));
-    admission.charge()?;
-    if free_vertices.is_empty() {
-        return Ok(());
+    for _ in 0..3 {
+        admission.charge()?;
     }
-    ir.geometry.shells.push(Shell::with_members(
-        shell_id,
-        region_id,
+    ir.geometry.push_wire_body(
+        WireBodyIds {
+            body: body_id,
+            region: region_id,
+            shell: shell_id,
+        },
         Vec::new(),
         free_vertices,
-    ));
+    );
     Ok(())
 }
 
@@ -1923,20 +1911,15 @@ fn transfer_e5_topology(
             _ => Ok(false),
         };
     }
-    if !emit_e5_faces_loops_coedges(crate::families::e5::decode::EmitE5FacesLoopsCoedgesInputs {
+    emit_e5_faces_loops_coedges(
         ir,
         annotations,
-        topology,
         surface_for_ref,
-        face_shell: &face_shell,
-        edge_ids: &edge_ids,
-        vertex_for_ref: &vertex_for_ref,
-        boundary: &boundary,
+        &face_shell,
+        &edge_ids,
+        &boundary,
         admission,
-    })? {
-        return Ok(false);
-    }
-    Ok(true)
+    )
 }
 
 /// The sense that the root record states. A neutral chart that reverses the
@@ -3060,65 +3043,16 @@ fn emit_e5_bodies(
 ///
 /// Returns `false` when the lowering plan is not total for a serialized loop
 /// member.
-struct EmitE5FacesLoopsCoedgesInputs<
-    'input0,
-    'input1,
-    'input2,
-    'input3,
-    'input4,
-    'input5,
-    'input6,
-    'input7,
-    'input8,
-    'input9,
-    'input10,
-    'input11,
-    'input12,
-    AnnotationAccount,
-> {
-    ir: &'input0 mut CadIr,
-    annotations: &'input1 mut AnnotationBuilder<AnnotationAccount>,
-    topology: &'input2 crate::families::e5::graph::E5Topology,
-    surface_for_ref:
-        &'input3 HashMap<u32, (SurfaceId, &'input4 crate::families::e5::records::E5Surface)>,
-    face_shell: &'input5 HashMap<u32, ShellId>,
-    edge_ids: &'input6 HashMap<u32, EdgeId>,
-    vertex_for_ref: &'input7 HashMap<u32, VertexId>,
-    boundary: &'input9 E5BoundaryPlan<'input8>,
-    admission: &'input12 mut FamilyEntityAdmission<'input10, 'input11>,
-}
-
 fn emit_e5_faces_loops_coedges(
-    inputs: EmitE5FacesLoopsCoedgesInputs<
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        impl cadmpeg_ir::annotations::AnnotationStorage,
-    >,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    surface_for_ref: &HashMap<u32, (SurfaceId, &crate::families::e5::records::E5Surface)>,
+    face_shell: &HashMap<u32, ShellId>,
+    edge_ids: &HashMap<u32, EdgeId>,
+    boundary: &E5BoundaryPlan<'_>,
+    admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
-    let EmitE5FacesLoopsCoedgesInputs {
-        ir,
-        annotations,
-        topology,
-        surface_for_ref,
-        face_shell,
-        edge_ids,
-        vertex_for_ref,
-        boundary,
-        admission,
-    } = inputs;
-
-    let mut coedges_by_edge = HashMap::<u32, Vec<usize>>::new();
+    let first_coedge = ir.geometry.coedges.len();
     for face_plan in &boundary.faces {
         let face = face_plan.source;
         let face_id = crate::resource::compose_u32_id(
@@ -3177,29 +3111,7 @@ fn emit_e5_faces_loops_coedges(
                 LoopId::mint,
             )?;
             let members = &loop_plan.members;
-            let mut coedge_ids = Vec::new();
-            let mut vertex_uses = Vec::new();
-            for member in members {
-                coedge_ids.push(member.id.clone());
-                let edge_ref = member.source.edge_use;
-                let Some(edge) = topology.edges.get(&edge_ref) else {
-                    return Ok(false);
-                };
-                let endpoint_ref = if member.orientation.reversed {
-                    edge.start_vertex
-                } else {
-                    edge.end_vertex
-                };
-                let Some(vertex_id) = vertex_for_ref.get(&endpoint_ref) else {
-                    return Ok(false);
-                };
-                let vertex_use = AnchoredVertexUse {
-                    vertex: vertex_id.clone(),
-                    after: member.id.clone(),
-                    pcurves: Vec::new(),
-                };
-                vertex_uses.push(vertex_use);
-            }
+            let coedge_ids = members.iter().map(|member| member.id.clone()).collect();
             annotate(
                 annotations,
                 &loop_id,
@@ -3208,10 +3120,10 @@ fn emit_e5_faces_loops_coedges(
                 "09_loop",
                 Exactness::ByteExact,
             )?;
-            for field in ["face", "boundary.coedges", "boundary.vertex_uses"] {
+            for field in ["face", "boundary.coedges"] {
                 annotations.derived(&loop_id, field)?;
             }
-            let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(coedge_ids, vertex_uses) else {
+            let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()) else {
                 return Ok(false);
             };
             admission.charge()?;
@@ -3241,15 +3153,9 @@ fn emit_e5_faces_loops_coedges(
                     "serialized_loop_member",
                     Exactness::ByteExact,
                 )?;
-                for field in ["owner_loop", "edge", "sense", "pcurves"] {
+                for field in ["owner_loop", "edge", "radial_next", "sense", "pcurves"] {
                     annotations.derived(&id, field)?;
                 }
-                let arena_index = ir.geometry.coedges.len();
-
-                coedges_by_edge
-                    .entry(edge_ref)
-                    .or_default()
-                    .push(arena_index);
                 admission.charge()?;
                 ir.geometry.coedges.push(Coedge {
                     id: id.clone(),
@@ -3267,13 +3173,7 @@ fn emit_e5_faces_loops_coedges(
             }
         }
     }
-    for occurrences in coedges_by_edge.values() {
-        for (position, &arena_index) in occurrences.iter().enumerate() {
-            let radial = occurrences[(position + 1) % occurrences.len()];
-            let next = ir.geometry.coedges[radial].id.clone();
-            ir.geometry.coedges[arena_index].radial_next = next;
-        }
-    }
+    radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
     Ok(true)
 }
 
@@ -3282,30 +3182,19 @@ fn e5_pcurve_use(
     boundary: &E5BoundaryPlan<'_>,
     occurrence: (u32, usize),
     member: &E5MemberPlan<'_>,
-) -> Result<Option<cadmpeg_ir::topology::PcurveUse>, cadmpeg_core::CodecError> {
+) -> Result<Option<PcurveUse>, cadmpeg_core::CodecError> {
     let (Some(&reversed), Some(&range)) = (
         boundary.pcurve_use_reversed.get(&occurrence),
         boundary.occurrence_ranges.get(&occurrence),
     ) else {
         return Ok(None);
     };
-    let oriented = if member.orientation.reversed ^ reversed {
-        [range[1], range[0]]
-    } else {
-        range
-    };
-    let Ok(parameter_range) = DirectedParameterRange::new(oriented) else {
-        return Ok(None);
-    };
-    Ok(Some(cadmpeg_ir::topology::PcurveUse {
-        pcurve: crate::resource::compose_u32_id(
-            &cadmpeg_ir::identity_namespace!("catia", "e5", "pcurve"),
-            member.source.pcurve,
-            PcurveId::mint,
-        )?,
-        isoparametric: None,
-        parameter_range: Some(parameter_range),
-    }))
+    let pcurve = crate::resource::compose_u32_id(
+        &cadmpeg_ir::identity_namespace!("catia", "e5", "pcurve"),
+        member.source.pcurve,
+        PcurveId::mint,
+    )?;
+    Ok(PcurveUse::over(pcurve, range, member.orientation.reversed ^ reversed).ok())
 }
 
 /// Whether an edge runs against `native_range`, from the stored parameters of
@@ -5862,14 +5751,8 @@ mod route_tests {
                 .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
             Some([1.0, 0.0])
         );
-        let vertex_uses = ir.geometry.loops[0].anchored_vertex_uses();
-        assert_eq!(vertex_uses.len(), 3);
-        let vertex_use = &vertex_uses[0];
-        assert_eq!(
-            vertex_use.vertex,
-            VertexId::mint("catia:e5:v#1".to_string()).expect("identity grammar")
-        );
-        assert_eq!(vertex_use.after.as_str(), "catia:e5:coedge#2-0");
+        assert_eq!(ir.geometry.loops[0].coedges().len(), 3);
+        assert!(ir.geometry.loops[0].anchored_vertex_uses().is_empty());
     }
 
     #[test]

@@ -72,22 +72,33 @@ fn a_stopped_walk_keeps_proven_profile_references_and_its_reader_state() {
 }
 
 #[test]
-fn a_helix_block_names_its_sketch_input() {
+fn the_block_of_a_helix_a_wall_or_a_surface_names_its_sketch_input() {
     let mut bytes = vec![0; 6];
     bytes.extend(1_u16.to_le_bytes());
     bytes.extend(7_u16.to_le_bytes());
-    read_with_classes(&bytes, HashMap::new(), 10, Some(16000), |reader| {
-        reader.objs.insert(7, "moProfileFeature_c".into());
-        reader.positions.insert(7, 1000);
-        reader.names.insert(1000, "Sketch1".into());
-        reader.names.insert(0, "Coil".into());
-        reader.open.push(("moHelix_c".into(), 0));
-        crate::carchive::rules::feature::block_inputs(reader, "moHelix_c").unwrap();
-        assert_eq!(
-            reader.profile_inputs,
-            vec![("Coil".into(), "Sketch1".into())]
-        );
-    });
+    for class in [
+        "moHelix_c",
+        "moBossThin_c",
+        "moCutThin_c",
+        "moRevolutionThin_c",
+        "moRevCutThin_c",
+        "moExtruRefSurface_c",
+        "moRevolvRefSurf_c",
+    ] {
+        read_with_classes(&bytes, HashMap::new(), 10, Some(16000), |reader| {
+            reader.objs.insert(7, "moProfileFeature_c".into());
+            reader.positions.insert(7, 1000);
+            reader.names.insert(1000, "Sketch1".into());
+            reader.names.insert(0, "Coil".into());
+            reader.open.push((class.into(), 0));
+            crate::carchive::rules::feature::block_inputs(reader, class).unwrap();
+            assert_eq!(
+                reader.profile_inputs,
+                vec![("Coil".into(), "Sketch1".into())],
+                "{class}"
+            );
+        });
+    }
 }
 
 #[test]

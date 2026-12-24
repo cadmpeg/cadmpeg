@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::ops::sheet_metal::{BendLineFace, BendZone, LineSide, RadiusSide};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, VertexId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -34,7 +34,7 @@ pub(super) struct Sheet {
 pub(super) struct Flat {
     pub(super) origin: Point3,
     /// The normal away from the material.
-    pub(super) normal: Vector3,
+    pub(super) normal: UnitVector3,
     pub(super) vertices: Vec<Point3>,
 }
 
@@ -42,7 +42,7 @@ pub(super) struct Flat {
 #[derive(Debug)]
 pub(super) struct Cylinder {
     pub(super) origin: Point3,
-    pub(super) axis: Vector3,
+    pub(super) axis: UnitVector3,
     pub(super) radius: f64,
 }
 
@@ -52,7 +52,7 @@ pub(super) struct Wall {
     pub(super) start: Point3,
     pub(super) end: Point3,
     /// The profile normal.
-    pub(super) normal: Vector3,
+    pub(super) normal: UnitVector3,
     pub(super) thickness: f64,
     pub(super) radius: f64,
     /// Where the wall starts and ends along the profile normal.
@@ -82,7 +82,7 @@ pub(super) struct Fold {
     pub(super) start: Point3,
     pub(super) end: Point3,
     /// The normal of the plane of the line's sketch.
-    pub(super) normal: Vector3,
+    pub(super) normal: UnitVector3,
     pub(super) angle: f64,
     /// The inner radius.
     pub(super) radius: f64,
@@ -98,18 +98,6 @@ pub(super) struct ShownFold {
 
 fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= POSITION_TOLERANCE
-}
-
-fn parallel(a: Vector3, b: Vector3) -> bool {
-    a.cross(b).norm() <= DIRECTION_TOLERANCE
-}
-
-fn same_direction(a: Vector3, b: Vector3) -> bool {
-    parallel(a, b) && a.dot(b) > 0.0
-}
-
-fn scaled(vector: Vector3, factor: f64) -> Vector3 {
-    Vector3::new(vector.x * factor, vector.y * factor, vector.z * factor)
 }
 
 /// The one value of `values`, where all of them agree.
@@ -132,7 +120,9 @@ impl Sheet {
         let point = |point: Point3| placement.apply_point(point).map(FinitePoint3::get);
         let direction = |vector: UnitVector3| {
             let moved = *placement.apply_vector(Vector3::from(vector))?.as_raw();
-            ((moved.norm() - 1.0).abs() <= DIRECTION_TOLERANCE).then_some(moved)
+            ((moved.norm() - 1.0).abs() <= DIRECTION_TOLERANCE)
+                .then(|| UnitVector3::normalized(moved))
+                .flatten()
         };
         let regions = geometry
             .regions
@@ -219,7 +209,7 @@ impl Sheet {
                         origin: point(plane.origin().get())?,
                         normal: match face.sense {
                             Sense::Forward => normal,
-                            Sense::Reversed => scaled(normal, -1.0),
+                            Sense::Reversed => normal.negated(),
                         },
                         vertices: face_edges
                             .get(id)
@@ -247,14 +237,13 @@ impl Sheet {
 
     /// Where `wall` lies, or what the sheet does not show of it.
     pub(super) fn wall(&self, wall: &Wall) -> Result<ShownWall, &'static str> {
-        let along = UnitVector3::normalized(wall.end.vector_from(wall.start))
-            .map(Vector3::from)
+        let left = UnitVector3::normalized(wall.end.vector_from(wall.start))
+            .and_then(|along| UnitVector3::normalized(wall.normal.as_raw().cross(*along.as_raw())))
             .ok_or("the first line of its profile has no length")?;
-        let left = wall.normal.cross(along);
         let [from, to] = self
             .vertices
             .iter()
-            .map(|vertex| vertex.vector_from(wall.start).dot(wall.normal))
+            .map(|vertex| vertex.vector_from(wall.start).dot(*wall.normal.as_raw()))
             .fold([f64::INFINITY, f64::NEG_INFINITY], |[from, to], at| {
                 [from.min(at), to.max(at)]
             });
@@ -264,8 +253,14 @@ impl Sheet {
         let offsets = self
             .flats
             .iter()
-            .filter(|flat| parallel(flat.normal, left))
-            .map(|flat| flat.origin.vector_from(wall.start).dot(left))
+            .filter_map(|flat| {
+                parallel::planes(
+                    (wall.start, left),
+                    (flat.origin, flat.normal),
+                    DIRECTION_TOLERANCE,
+                )
+            })
+            .map(|(_, offset)| offset)
             .collect::<Vec<_>>();
         let holds = |at: f64| offsets.iter().any(|offset| near(*offset, at));
         let half = wall.thickness / 2.0;
@@ -289,10 +284,11 @@ impl Sheet {
             self.cylinders
                 .iter()
                 .filter(|cylinder| {
-                    parallel(cylinder.axis, wall.normal) && near(cylinder.radius, wall.radius)
+                    parallel::directions(cylinder.axis, wall.normal, DIRECTION_TOLERANCE).is_some()
+                        && near(cylinder.radius, wall.radius)
                 })
                 .filter_map(|cylinder| {
-                    let axis = cylinder.origin.vector_from(wall.start).dot(left);
+                    let axis = cylinder.origin.vector_from(wall.start).dot(*left.as_raw());
                     let [first, second] = sides.map(|side| axis - side);
                     let (first, second) = if first > 0.0 && second > 0.0 {
                         (first, second)
@@ -320,39 +316,35 @@ impl Sheet {
     /// How the sheet is folded, or what it does not show of `fold`.
     pub(super) fn fold(&self, fold: &Fold) -> Result<ShownFold, &'static str> {
         let along = UnitVector3::normalized(fold.end.vector_from(fold.start))
-            .map(Vector3::from)
             .ok_or("its bend line has no length")?;
         let carriers = self
             .flats
             .iter()
-            .filter(|flat| {
-                parallel(flat.normal, fold.normal)
-                    && near(fold.start.vector_from(flat.origin).dot(flat.normal), 0.0)
+            .filter_map(|flat| {
+                let (sense, height) = parallel::planes(
+                    (flat.origin, flat.normal),
+                    (fold.start, fold.normal),
+                    DIRECTION_TOLERANCE,
+                )?;
+                near(height, 0.0).then_some((flat, sense))
             })
             .collect::<Vec<_>>();
-        let outward = only(
-            carriers
-                .iter()
-                .map(|flat| flat.normal.dot(fold.normal) > 0.0),
-        )
-        .map(|with| {
-            if with {
-                fold.normal
-            } else {
-                scaled(fold.normal, -1.0)
-            }
-        })
-        .ok_or("its stored body has no face in the plane of its bend line")?;
-        let left = along.cross(outward);
+        let outward = only(carriers.iter().map(|(_, sense)| *sense))
+            .map(|sense| match sense {
+                Sense::Forward => fold.normal,
+                Sense::Reversed => fold.normal.negated(),
+            })
+            .ok_or("its stored body has no face in the plane of its bend line")?;
+        let left = along.as_raw().cross(*outward.as_raw());
         let [low, high] = carriers
             .iter()
-            .flat_map(|flat| &flat.vertices)
+            .flat_map(|(flat, _)| &flat.vertices)
             .map(|vertex| vertex.vector_from(fold.start).dot(left))
             .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], at| {
                 [low.min(at), high.max(at)]
             });
         let (fixed_side, moving) = if low >= -POSITION_TOLERANCE && high > POSITION_TOLERANCE {
-            (LineSide::Left, scaled(left, -1.0))
+            (LineSide::Left, left.scale(-1.0))
         } else if high <= POSITION_TOLERANCE && low < -POSITION_TOLERANCE {
             (LineSide::Right, left)
         } else {
@@ -362,20 +354,27 @@ impl Sheet {
         let depths = self
             .flats
             .iter()
-            .filter(|flat| same_direction(flat.normal, scaled(outward, -1.0)))
-            .map(|flat| fold.start.vector_from(flat.origin).dot(outward))
-            .filter(|depth| *depth > POSITION_TOLERANCE)
+            .filter_map(|flat| {
+                parallel::planes(
+                    (fold.start, outward),
+                    (flat.origin, flat.normal),
+                    DIRECTION_TOLERANCE,
+                )
+            })
+            .filter(|(sense, height)| *sense == Sense::Reversed && *height < -POSITION_TOLERANCE)
+            .map(|(_, height)| -height)
             .collect::<Vec<_>>();
         let shown = only(
             self.cylinders
                 .iter()
                 .filter(|cylinder| {
-                    parallel(cylinder.axis, along) && near(cylinder.radius, fold.radius)
+                    parallel::directions(cylinder.axis, along, DIRECTION_TOLERANCE).is_some()
+                        && near(cylinder.radius, fold.radius)
                 })
                 .flat_map(|cylinder| depths.iter().map(move |depth| (cylinder, *depth)))
                 .flat_map(|(cylinder, depth)| {
                     let axis = cylinder.origin.vector_from(fold.start);
-                    let rise = axis.dot(outward);
+                    let rise = axis.dot(*outward.as_raw());
                     let line_face = if near(rise, fold.radius) {
                         Some(BendLineFace::Inner)
                     } else if near(rise, -(fold.radius + depth)) {
@@ -415,7 +414,7 @@ impl Sheet {
         fold: &Fold,
         line_face: BendLineFace,
         cylinder: &Cylinder,
-        outward: Vector3,
+        outward: UnitVector3,
         moving: Vector3,
         rise: f64,
     ) -> bool {
@@ -424,10 +423,16 @@ impl Sheet {
             BendLineFace::Inner => -sin,
             BendLineFace::Outer => sin,
         };
-        let turned = scaled(outward, cos) + scaled(moving, toward);
-        self.flats.iter().any(|flat| {
-            same_direction(flat.normal, turned)
-                && near(cylinder.origin.vector_from(flat.origin).dot(turned), rise)
+        let turned = outward.as_raw().scale(cos) + moving.scale(toward);
+        UnitVector3::normalized(turned).is_some_and(|turned| {
+            self.flats.iter().any(|flat| {
+                parallel::planes(
+                    (cylinder.origin, turned),
+                    (flat.origin, flat.normal),
+                    DIRECTION_TOLERANCE,
+                )
+                .is_some_and(|(sense, height)| sense == Sense::Forward && near(-height, rise))
+            })
         })
     }
 }

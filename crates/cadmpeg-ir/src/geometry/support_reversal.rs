@@ -2,14 +2,12 @@
 //! Support contexts of a curve whose solved parameter `t` is replaced by `-t`.
 
 use super::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use super::pcurve::{LinePcurve, PcurveGeometry};
 use super::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve};
 use super::revision_forms::RevisionCacheForm;
 use super::surface_curves::{
     CacheFirstCurveForm, CacheFirstCurveParameterization, SpringLayout, SurfaceCurveFamily,
     SurfaceCurveTail,
 };
-use crate::math::Point2;
 use crate::scalar::FiniteReal;
 use crate::topology::ParameterInterval;
 
@@ -125,7 +123,7 @@ pub(super) fn reversed_side(side: &IntcurveSupportSide) -> Option<IntcurveSuppor
     let pcurve = match &side.pcurve {
         None => None,
         Some(pcurve) => Some(SupportPcurve {
-            geometry: reversed_pcurve(&pcurve.geometry)?,
+            geometry: pcurve.geometry.reversed_in_range([FiniteReal::ZERO; 2])?,
             parameter_range: match pcurve.parameter_range {
                 None => None,
                 Some(range) => {
@@ -138,36 +136,6 @@ pub(super) fn reversed_side(side: &IntcurveSupportSide) -> Option<IntcurveSuppor
     Some(IntcurveSupportSide {
         surface: side.surface.clone(),
         pcurve,
-    })
-}
-
-/// The same parameter-space curve traversed as `-t`.
-fn reversed_pcurve(geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
-    Some(match geometry {
-        PcurveGeometry::Nurbs { nurbs } => {
-            let mut nurbs = nurbs.clone();
-            nurbs.reverse_parameterization();
-            PcurveGeometry::Nurbs { nurbs }
-        }
-        PcurveGeometry::Line(line) => {
-            let direction = line.direction().as_raw();
-            PcurveGeometry::Line(
-                LinePcurve::try_new(line.origin().get(), Point2::new(-direction.u, -direction.v))
-                    .ok()?,
-            )
-        }
-        PcurveGeometry::Circle(circle) => PcurveGeometry::Circle(circle.reversed_about_zero()),
-        PcurveGeometry::Harmonic(harmonic) => {
-            PcurveGeometry::Harmonic(harmonic.reversed_about_zero())
-        }
-        PcurveGeometry::Ellipse(ellipse) => PcurveGeometry::Ellipse(ellipse.reversed_about_zero()),
-        PcurveGeometry::Parabola(parabola) => {
-            PcurveGeometry::Parabola(parabola.reversed_about_zero())
-        }
-        PcurveGeometry::Hyperbola(hyperbola) => {
-            PcurveGeometry::Hyperbola(hyperbola.reversed_about_zero())
-        }
-        _ => return None,
     })
 }
 
