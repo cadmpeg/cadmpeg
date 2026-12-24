@@ -326,10 +326,42 @@
             "operation": {
               "kind": "sweep",
               "value": {
-                "controls": {},
+                "controls": {
+                  "orientation": {
+                    "kind": "follow_path"
+                  },
+                  "scaling": {
+                    "kind": "taper",
+                    "value": {
+                      "kind": "literal",
+                      "value": 0.0
+                    }
+                  }
+                },
+                "extent": {
+                  "along": {
+                    "kind": "literal",
+                    "value": 1.0
+                  }
+                },
                 "guides": [],
                 "limits": {},
-                "native_options": {},
+                "native_options": {
+                  "alibre:path-condition": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "SWEEPENTIREPATHCONDITION"
+                    }
+                  },
+                  "alibre:step-data-attributes": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "[List([]), Int(0), Ref(162), List([Ref(161)]), Null, Null, Null, Enum(\"F\"), Int(2), Ref(98), Enum(\"F\")]"
+                    }
+                  }
+                },
                 "output": {
                   "body": {
                     "kind": "solid"
@@ -2860,7 +2892,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Sweep3 holds sweep attributes, and a condition record, that the history does not map",
+        "message": "state Sweep3 holds sweep attributes, and a condition record SWEEPENTIREPATHCONDITION, that the history does not map; the stored faces are those of the whole path with no scaling; the section keeps its angle to the path; a twist of circles and arcs about the path does not show; the path has no sharp corner, so the faces do not show how a corner is made",
         "severity": "warning"
       },
       {
@@ -2972,6 +3004,14 @@
           "fields": {
             "geometry.value.axis": "derived",
             "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:step:feature#194": {
+          "fields": {
+            "definition.operation.value.controls.orientation": "derived",
+            "definition.operation.value.controls.scaling": "derived",
+            "definition.operation.value.extent": "derived"
           },
           "kind": "fields"
         }
@@ -3335,7 +3375,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "9d5fd5e7331505b501aa09e4f753edf0cc6acf1d104365a57a9462c4955a1bf7",
+    "content_digest": "7db988990375316223a133a5efcbb642731616e7ea688205bfee43c552b57fd1",
     "decode_digest": "883c715bf269ac93d315f743d3669b7d03551e54d29572f3cf81c907f0046d12",
     "file_digests": {},
     "retained_records": {},

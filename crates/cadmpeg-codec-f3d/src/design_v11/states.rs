@@ -3466,7 +3466,9 @@ impl<'r> Reader<'r, '_> {
     /// The consumed bodies of the head of each of `histories`: the
     /// history-only bodies of the root document's body maps that name its
     /// blob, with their owners in `current`, where `owners` holds the one
-    /// owner of the current bodies of each history.
+    /// owner of the current bodies of each history. The model states a root
+    /// component that holds no current body as the root definition of the
+    /// scope, which then owns the bodies of that component.
     fn consumed(
         &self,
         histories: &[History<'_>],
@@ -3501,6 +3503,7 @@ impl<'r> Reader<'r, '_> {
                 Some(((stream.as_str(), *record), position))
             })
             .collect::<crate::history_records::fast_map::FastMap<_, _>>();
+        let mut root_component = None;
         for binding in self.bindings.iter().filter(|binding| binding.history_only) {
             let Some(stream) = crate::ids::native_stream(binding.id()) else {
                 continue;
@@ -3521,6 +3524,7 @@ impl<'r> Reader<'r, '_> {
                 entry.0.extend(pair.peers.iter().cloned());
                 entry.1.extend(&pair.definition);
                 entry.2.extend(&pair.container_owner);
+                root_component = root_component.or(pair.root_component.as_ref());
             }
             if !binding.consumers.is_empty() {
                 let scopes = binding.consumers.iter();
@@ -3557,6 +3561,13 @@ impl<'r> Reader<'r, '_> {
             .iter()
             .map(|definition| &definition.id)
             .collect::<BTreeSet<_>>();
+        let stated = |definition: &ProductDefinitionId| {
+            if root_component == Some(definition) && !defined.contains(definition) {
+                self.scope.definition.clone()
+            } else {
+                definition.clone()
+            }
+        };
         for ((consumed, keyed), history) in out.iter_mut().zip(keyed).zip(owners) {
             let pairs = keyed
                 .into_iter()
@@ -3571,8 +3582,9 @@ impl<'r> Reader<'r, '_> {
                         key,
                         HistoryPairOwner {
                             peers,
-                            definition: definition.cloned(),
-                            container_owner: container_owner.cloned(),
+                            definition: definition.map(stated),
+                            container_owner: container_owner.map(stated),
+                            root_component: None,
                         },
                     )
                 })
