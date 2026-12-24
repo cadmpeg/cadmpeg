@@ -11,7 +11,8 @@
 //! `CadIr.geometry` holds only the current model, so every other stored state
 //! is an evaluation: `State(After(m))`, based on the nearest earlier stored
 //! state of its Body, with its records' ids minted by the full-snapshot
-//! procedure, and `Tool(f)`, based on `Empty` with every record its own.
+//! procedure; a flat pattern's, which is the one state of its own timeline, is
+//! based on `Empty`; and `Tool(f)`, based on `Empty` with every record its own.
 //!
 //! The other shapes a document keeps beside its current model are no states
 //! and no geometry of it: the `Tip`'s repeat of the current state, a sketch's
@@ -29,6 +30,7 @@ type HashMap<K, V> = std::collections::HashMap<K, V, FastBuildHasher>;
 type HashSet<T> = std::collections::HashSet<T, FastBuildHasher>;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
@@ -67,6 +69,7 @@ use crate::loss::FreecadLossCode;
 use crate::native::{id_key, payload_of, ObjectRecord, PropertyRecord};
 
 mod key;
+mod repeated;
 
 use key::Key;
 
@@ -113,11 +116,13 @@ enum Home {
     Native,
 }
 
-/// A `PartDesign::Body` the design states: an ordered `Body` container.
+/// A `PartDesign::Body` the design states, an ordered `Body` container, or the
+/// timeline of a flat pattern.
 struct BodyStates {
     members: Vec<FeatureId>,
-    /// The index of its current state in the scope's `current`.
-    current: usize,
+    /// The index of its current state in the scope's `current`. `None` for a
+    /// flat pattern, which is no part of the current model.
+    current: Option<usize>,
     /// The member at whose position that current state is, the `Tip`.
     tip: Option<usize>,
 }
@@ -153,7 +158,7 @@ impl Design {
         for container in &ir.design.containers {
             let Container::Ordered {
                 id,
-                kind: OrderedKind::Body,
+                kind: kind @ (OrderedKind::Body | OrderedKind::Timeline),
                 members,
                 ..
             } = container
@@ -167,17 +172,17 @@ impl Design {
                     Member::Container(_) => None,
                 })
                 .collect::<Vec<_>>();
-            let Some(current) = members
+            let current = members
                 .iter()
                 .filter_map(|feature| current_by_feature.get(feature))
                 .chain(current_by_container.get(id))
                 .min()
-                .copied()
-            else {
+                .copied();
+            if current.is_none() && *kind == OrderedKind::Body {
                 continue;
-            };
-            let tip = match &scope.current[current].at {
-                Position::After(Member::Feature(feature)) => {
+            }
+            let tip = match current.map(|current| &scope.current[current].at) {
+                Some(Position::After(Member::Feature(feature))) => {
                     members.iter().position(|member| member == feature)
                 }
                 _ => None,
@@ -302,7 +307,10 @@ pub(crate) fn state(
     // own shape holds none.
     for (key, (home, _)) in &homes {
         if let (Home::Current(body), Some(design)) = (home, &design) {
-            let current = &mut ir.design.scopes[0].current[design.bodies[*body].current];
+            let Some(current) = design.bodies[*body].current else {
+                continue;
+            };
+            let current = &mut ir.design.scopes[0].current[current];
             current.bodies.extend(
                 held.get(key.as_str())
                     .into_iter()
@@ -339,11 +347,11 @@ pub(crate) fn state(
             let mut empty = HashMap::default();
             let extents = OnceLock::new();
             for body in &design.bodies {
-                let Some(tip) = body.tip else {
+                let (Some(tip), Some(current)) = (body.tip, body.current) else {
                     continue;
                 };
                 let feature = &body.members[tip];
-                let current_state = &ir.design.scopes[0].current[body.current];
+                let current_state = &ir.design.scopes[0].current[current];
                 if current_state.bodies.is_empty() {
                     continue;
                 }
@@ -429,20 +437,23 @@ pub(crate) fn state(
             let mut rebound = HashMap::default();
             let mut payload_states = HashSet::default();
             let mut selections = Vec::new();
-            let current = &ir.design.scopes[0].current[body.current];
+            let current = body
+                .current
+                .map(|current| &ir.design.scopes[0].current[current]);
             let current_base = || -> Result<Option<Base>, CodecError> {
-                let bodies = &ir.design.scopes[0].current[body.current].bodies;
-                if bodies.is_empty() {
+                let Some(current) = current.filter(|current| !current.bodies.is_empty()) else {
                     return Ok(None);
-                }
+                };
                 Ok(Some(Base::current(
                     ctx,
                     extent_index(&extents, &ir.geometry)?,
-                    ir.design.scopes[0].current[body.current].at.clone(),
-                    bodies,
+                    current.at.clone(),
+                    &current.bodies,
                 )?))
             };
-            let mut base = if matches!(current.at, Position::After(Member::Feature(_))) {
+            let mut base = if current
+                .is_some_and(|current| matches!(current.at, Position::After(Member::Feature(_))))
+            {
                 None
             } else {
                 current_base()?
@@ -688,7 +699,8 @@ fn tip_state_ids(
             if let Some(topology) = drained.get_mut(key) {
                 if !topology.bodies.is_empty() {
                     topology.finalize();
-                    let map = matches(topology, &mut current.resolved)?;
+                    let mut map = matches(topology, &mut current.resolved)?;
+                    repeated::pair(topology, &current.resolved.records, &mut map)?;
                     for id in topology
                         .edges
                         .iter()
@@ -877,8 +889,10 @@ fn home(
     let stateless = ir.is_stateless(feature, None).unwrap_or(true);
     match payload.property {
         "Shape" if design.bodies[body].tip == Some(member) => {
-            let current = &ir.design.scopes[0].current[design.bodies[body].current];
-            if current.bodies.is_empty() {
+            let empty = design.bodies[body]
+                .current
+                .is_some_and(|current| ir.design.scopes[0].current[current].bodies.is_empty());
+            if empty {
                 Home::Current(body)
             } else {
                 Home::Native
@@ -1439,6 +1453,9 @@ fn snapshot(
 /// Rows of one fork of [`Restate::arena`].
 const RESTATE_CHUNK: usize = 256;
 
+/// Records of an arena that one worker keys by content at a time.
+const KEY_CHUNK: usize = 256;
+
 /// The rewrite of the rows of one snapshot to the ids of its state.
 struct Restate<'s, 'c> {
     ctx: &'s DecodeContext<'c>,
@@ -1844,7 +1861,7 @@ impl BaseKeyCache {
         macro_rules! fill {
             ($($arena:ident),*) => {$( {
                 let missing = side.records.$arena.iter().filter(|row| !self.0.contains_key(row.record_identity())).collect::<Vec<_>>();
-                let keys = crate::parallel::ordered_fine(&missing, |row| {
+                let keys = Schedule::default().map_chunks(&missing, KEY_CHUNK, |row| {
                     let mut key = Key::new(&unmapped, None);
                     row.content(side, &mut key).map(|()| key.finish().0)
                 });
@@ -1924,7 +1941,7 @@ fn pair_by_content<'a, T: Carrier + Sync>(
         .collect::<Vec<_>>();
     let keyed = {
         let map = &*map;
-        crate::parallel::ordered_fine(&due_now, |&index| {
+        Schedule::default().map_chunks(&due_now, KEY_CHUNK, |&index| {
             let mut key = Key::recording_misses(map);
             rows[index]
                 .content(side, &mut key)
@@ -2129,7 +2146,7 @@ fn couple<'a>(
     let sinks = [nodes.len(), nodes.len() + 1];
     let mut colors = Vec::with_capacity(nodes.len() + 2);
     let mut successors = Vec::with_capacity(nodes.len() + 2);
-    let keyed = crate::parallel::ordered_fine(&nodes, |&(_, _, value, new)| {
+    let keyed = Schedule::default().map_chunks(&nodes, KEY_CHUNK, |&(_, _, value, new)| {
         let open = |id: &str| {
             place.get(&(new, id)).copied().or_else(|| {
                 place
@@ -2300,7 +2317,7 @@ fn restate_references(
             let design = design?;
             let feature = design.feature_of.get(payload.owner)?;
             let (body, _) = design.member_of.get(feature)?;
-            Some((key.as_str(), design.bodies[*body].current))
+            Some((key.as_str(), design.bodies[*body].current?))
         })
         .collect::<HashMap<_, _>>();
     let current = ir

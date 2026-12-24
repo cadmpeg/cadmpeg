@@ -5,6 +5,7 @@ use super::archive::HistoricalRecordArchive;
 use super::fast_map::{FastBuildHasher, FastMap, SlotHasher};
 use cadmpeg_asm::history::content::payload;
 use cadmpeg_asm::sab::{Record, Token};
+use cadmpeg_core::parallelism::Schedule;
 use std::hash::Hasher;
 
 pub(crate) struct TailRecord {
@@ -114,7 +115,7 @@ pub(crate) fn compact(archive: &HistoricalRecordArchive) -> FastMap<i64, TailRec
             ranges.push(&rows[start..end]);
             start = end;
         }
-        let parts = crate::scoped::ordered(ranges.len(), |i| compact_chunk(ranges[i]));
+        let parts = Schedule::at_once(workers).map(ranges.len(), |i| compact_chunk(ranges[i]));
         for part in parts {
             for (rev, rec) in part {
                 out.insert(rev, rec);

@@ -9,7 +9,8 @@
 //! the first file moniker of the site's link stream; CADIR states one path per
 //! document, and the relative moniker is the path a reader resolves against the
 //! assembly's own folder, which the decode does not know. A moniker that does
-//! not read leaves the definition without a path. An occurrence that does not
+//! not read leaves the definition without a path and with `unstated: members`. An
+//! occurrence that does not
 //! read adds `assembly.occurrence-unread`, a site whose link does not read adds
 //! `assembly.reference-unread`. The occurrence structure list (§9.4) states
 //! each occurrence's display state and suppression: an occurrence it does not
@@ -17,9 +18,9 @@
 //! so. Without the list, `IOT/Default` (§9.12) can state visibility. A document
 //! without either readable stream states neither and adds
 //! `assembly.visibility-unread` once. The state word states whether the
-//! occurrence is grounded, so it states no suppression; the relations of the
-//! document (`relations`) state the grounded joints and agree with it. A value
-//! that §9.2 does not give adds `assembly.grounding-unread`. A space map or
+//! occurrence is grounded, so it states no suppression; the ground relations of
+//! the document (`relations`) agree with it. A value that §9.2 does not give
+//! adds `assembly.grounding-unread`. A space map or
 //! type table stream that does not open adds `assembly.storage-unread`. A
 //! document with no references collection adds nothing.
 //!
@@ -42,6 +43,7 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 
 use crate::container::DocStreams;
@@ -104,6 +106,30 @@ pub(crate) fn site_definition(site: u32) -> ProductDefinitionId {
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "external-document"),
         site,
     )
+}
+
+/// The definition of the document that site object `site` names, with the path
+/// that the link stream of the site states (§9.3). A link that does not read
+/// marks the definition.
+pub(crate) fn site_document<'a>(
+    ctx: &DecodeContext<'a>,
+    streams: &DocStreams<'_, 'a>,
+    site: u32,
+) -> Result<ProductDefinition, CodecError> {
+    ctx.charge_entities(1, "project Solid Edge referenced document")?;
+    let path = streams
+        .read(ctx, &format!("JSite{site}/\u{1}Ole"))?
+        .and_then(|link| link_path(link.window()));
+    let unstated = path.is_none().then_some(Unstated::Members);
+    let mut definition = ProductDefinition::new(
+        site_definition(site),
+        Storage::External(ExternalDocument {
+            path,
+            ..ExternalDocument::default()
+        }),
+    );
+    definition.unstated = unstated;
+    Ok(definition)
 }
 
 /// The listing of the first references collection of `cluster`, or `None`
@@ -323,7 +349,7 @@ fn unicode_path(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
 /// The document path of a site's link stream: the first moniker's path, or
 /// the second's where the first does not read. The second moniker is the next
 /// occurrence of the moniker CLSID after the first one's end.
-pub(crate) fn link_path(bytes: &[u8]) -> Option<NonBlankString> {
+fn link_path(bytes: &[u8]) -> Option<NonBlankString> {
     let from = match moniker(bytes, link_stream_header::LEN, ABSOLUTE_UP_LEVEL) {
         Some((path, _)) => return Some(path),
         None => link_stream_header::LEN.checked_add(file_moniker::CLSID_VALUE.len())?,
@@ -493,10 +519,6 @@ fn hidden_occurrences<'a>(
     Ok(Some(visibility.hidden))
 }
 
-pub(crate) fn site_stream(site: u32) -> String {
-    format!("JSite{site}/\u{1}Ole")
-}
-
 /// Charge the occurrences of an assembly whose cluster does not open.
 pub(crate) fn cluster_unread(
     snapshot: &DocStreams<'_, '_>,
@@ -649,68 +671,41 @@ pub(crate) fn project<'a>(
                 "occurrence object {id:#x} uses the tail 12 bytes earlier; its site and placement select this layout"
             )));
         }
-        if stored.grounded.is_none() {
-            losses.push(SolidEdgeLossCode::AssemblyGroundingUnread.note(format!(
-                "occurrence object {id:#x} has an unknown grounding state; grounding is not transferred"
-            )));
-        }
         occurrence_designs.insert(
             occurrence_id(id),
             OccurrenceDesign {
                 grounded: stored.grounded,
-                configuration: None,
-                arrangements: Vec::new(),
-                flexible: None,
-                parameters: BTreeMap::new(),
+                ..OccurrenceDesign::default()
             },
         );
         ctx.charge_entities(1, "project Solid Edge occurrence")?;
         let prototype = match definitions.get(&stored.site) {
             Some(prototype) => prototype.clone(),
             None => {
-                ctx.charge_entities(1, "project Solid Edge referenced document")?;
-                let link = snapshot
-                    .stream(&site_stream(stored.site))
-                    .and_then(|entry| snapshot.open(ctx, entry).ok())
-                    .and_then(|view| link_path(view.window()));
-                if link.is_none() {
+                let document = site_document(ctx, snapshot, stored.site)?;
+                if document.unstated.is_some() {
                     losses.push(SolidEdgeLossCode::AssemblyReferenceUnread.note(format!(
                         "the link of site object {:#x} does not read; its occurrences are kept \
                          without a document path",
                         stored.site
                     )));
                 }
-                let prototype = site_definition(stored.site);
-                new_definitions.push(ProductDefinition::new(
-                    prototype.clone(),
-                    Storage::External(ExternalDocument {
-                        path: link,
-                        ..ExternalDocument::default()
-                    }),
-                ));
+                let prototype = document.id.clone();
+                new_definitions.push(document);
                 definitions.insert(stored.site, prototype.clone());
                 prototype
             }
         };
-        let transform = match stored.transform {
-            Ok(transform) => Some(transform),
-            Err(reason) => {
-                losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
-                    "the placement of occurrence object {id:#x} does not read: {reason}; the \
-                     occurrence states no placement"
-                )));
-                None
-            }
-        };
+        let transform = stored.transform.as_ref().ok().copied();
+        let mut occurrence = Occurrence::new(occurrence_id(id), prototype, transform);
         placements.insert(
             id,
             relations::Placed {
                 occurrence: occurrence_id(id),
-                transform,
+                transform: stored.transform,
                 grounded: stored.grounded,
             },
         );
-        let mut occurrence = Occurrence::new(occurrence_id(id), prototype, transform);
         occurrence.name = names
             .get(&id)
             .and_then(|text| occurrence_name(id, text, losses));

@@ -267,6 +267,8 @@ pub(crate) struct SketchEntity {
     pub(crate) construction: bool,
     construction_read: bool,
     projection_instance: Option<String>,
+    /// The entity of the block definition that the entity is a copy of.
+    projection_source: Option<SketchEntityId>,
     /// The id of the record that states the entity.
     pub(crate) native_ref: Option<String>,
     /// The id of the curve carrier the entity lies on.
@@ -289,6 +291,7 @@ impl SketchEntity {
             construction: false,
             construction_read: false,
             projection_instance: None,
+            projection_source: None,
             native_ref: None,
             geometry_ref: None,
             endpoint_refs: Vec::new(),
@@ -336,6 +339,17 @@ impl SketchEntity {
 
     pub(crate) fn projection_instance(&self) -> Option<&str> {
         self.projection_instance.as_deref()
+    }
+
+    /// Sets the entity of the block definition that the entity is a copy of.
+    #[must_use]
+    pub(crate) fn with_projection_source(mut self, source: SketchEntityId) -> Self {
+        self.projection_source = Some(source);
+        self
+    }
+
+    pub(crate) fn projection_source(&self) -> Option<&SketchEntityId> {
+        self.projection_source.as_ref()
     }
 
     #[must_use]

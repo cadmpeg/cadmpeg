@@ -1926,6 +1926,26 @@ impl<'a> Read<'a> {
             .copied()
     }
 
+    /// Whether the operand of `scope` at `record` selects an origin plane that
+    /// is not found as an origin of `scope`'s own component, so its frame can
+    /// differ from the frame of that component.
+    pub(super) fn is_foreign_origin_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> bool {
+        let (Some(stream), Some(selection)) =
+            (native_stream(&scope.id), self.entity(scope, record))
+        else {
+            return false;
+        };
+        let identity = selection.primary_identity;
+        matches!(
+            classify_origin_entity(self.index.design_types, stream, identity),
+            OriginClassification::Origin(OriginEntity::Plane(_))
+        ) && self.origin_entity(scope, identity).is_none()
+    }
+
     /// The origin entity of the stream's root component (smallest
     /// `component_record_index` in `design_component_naming_spaces`) whose
     /// entity identity is `identity` in a multi-component stream.

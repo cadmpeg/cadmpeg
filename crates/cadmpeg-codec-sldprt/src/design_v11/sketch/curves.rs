@@ -4,12 +4,12 @@
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
-use super::points::Place;
 use crate::design_read::sketches::{
     SketchGeometry, SketchGeometryDefinition as Geometry, SketchPlacement,
 };
@@ -67,19 +67,21 @@ pub(super) fn frame(placement: SketchPlacement) -> Option<FrameValue> {
 pub(super) fn position(
     ctx: &DecodeContext<'_>,
     geometry: &SketchGeometry,
-    place: Place,
+    place: CurvePoint,
 ) -> Result<Option<FinitePoint2>, ResourceLimit> {
     let curve = match (geometry.definition(), place) {
-        (Geometry::Nurbs { curve }, Place::Start | Place::End) => curve,
+        (Geometry::Nurbs { curve }, CurvePoint::Start | CurvePoint::End) => curve,
         (
             Geometry::Circle { center, .. }
             | Geometry::Arc { center, .. }
             | Geometry::Ellipse { center, .. },
-            Place::Center,
+            CurvePoint::Center,
         ) => return Ok(Some(*center)),
-        (_, Place::Center) => return Ok(None),
-        (_, Place::Start) => return Ok(conic_ends(geometry).and_then(|[start, _]| finite(start))),
-        (_, Place::End) => return Ok(conic_ends(geometry).and_then(|[_, end]| finite(end))),
+        (_, CurvePoint::Center) => return Ok(None),
+        (_, CurvePoint::Start) => {
+            return Ok(conic_ends(geometry).and_then(|[start, _]| finite(start)))
+        }
+        (_, CurvePoint::End) => return Ok(conic_ends(geometry).and_then(|[_, end]| finite(end))),
     };
     let poles = curve.pole_rows();
     let knots = curve.knots().as_slice();
@@ -96,7 +98,11 @@ pub(super) fn position(
         knots,
         &poles.raw_points(),
         poles.weights().as_deref(),
-        if place == Place::Start { start } else { end },
+        if place == CurvePoint::Start {
+            start
+        } else {
+            end
+        },
     ))
 }
 

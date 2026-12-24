@@ -96,7 +96,7 @@ impl Design {
 }
 
 /// The base design state of one occurrence.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -131,6 +131,18 @@ pub struct OccurrenceDesign {
     /// by parameter of the prototype's scope.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub parameters: BTreeMap<ParameterId, ParameterOverride>,
+}
+
+impl OccurrenceDesign {
+    /// The state of an occurrence of which the source states only that it
+    /// fixes it in place.
+    #[must_use]
+    pub fn grounded() -> Self {
+        Self {
+            grounded: Some(true),
+            ..Self::default()
+        }
+    }
 }
 
 cadmpeg_core::named_optional_field!(deserialize_unstated<T>, T, "unstated");

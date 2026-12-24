@@ -4,6 +4,7 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::topology::Unstated;
 
 use super::link_path;
 use crate::layout::file_moniker;
@@ -240,6 +241,9 @@ fn missing_moniker_keeps_the_occurrence_without_a_path() {
         panic!("the occurrence stays")
     };
     assert_eq!(path(&result, occurrence), None);
+    let mut definitions = result.ir().model.product_definitions.iter();
+    let named = definitions.find(|definition| definition.id == occurrence.prototype);
+    assert_eq!(named.unwrap().unstated, Some(Unstated::Members));
     assert!(occurrence.transform.is_some());
     assert_eq!(count(&result, "assembly.reference-unread"), 1);
 }

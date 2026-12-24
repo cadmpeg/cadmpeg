@@ -3,7 +3,6 @@
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{decode::DecodeContext, json, CodecError};
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, HeldChain, HeldState, StateBase, StateDelta,
 };
@@ -65,8 +64,7 @@ impl Inputs<'_> {
                 continue;
             };
             let feature_id = decoded.id.clone();
-            let changes_state = !decoded.definition.operation.cannot_change_state()
-                && !matches!(decoded.suppressed, Some(Dimension::Literal(true)));
+            let changes_state = !decoded.is_stateless();
             if self.indices.contains(&ordinal)
                 && !current.contains(&previous)
                 && !emitted.contains(&previous)

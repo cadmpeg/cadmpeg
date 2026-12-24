@@ -988,6 +988,9 @@ loss text names the assumption (DR-4532).
 A protrusion adds material to the part body and a cutout removes material
 from it. The feature stores no target body. A protrusion that is the first
 function or pattern feature in the feature order (§4) creates the part body.
+A suppressed feature makes no body, so the first protrusion that is not
+suppressed also creates it when all earlier features of these kinds are
+suppressed.
 
 ### 6.2 Extent kind and side
 
@@ -1878,6 +1881,9 @@ A second file moniker of the same layout follows in the stream. Its up-level
 count is `1` and its path is relative to the folder of the assembly
 document. It carries the Unicode extension by the same rule.
 
+A site states one external product definition. Where its link does not read,
+the definition has no path and states `unstated: members`.
+
 ### 9.4 Occurrence structure list
 
 The stream `Preview/Structure/IOT` lists the occurrences that take part in
@@ -1961,6 +1967,12 @@ An object of class `CLSID_JAsmGroundConstraint` or `JAsmGroundConstraint` stores
 The values at offsets 12, 84 and 108 equal the placement words of the
 grounded occurrence (§9.2). An occurrence has a ground relation if and only
 if its state word is `2`. An assembly can ground several occurrences.
+
+A ground relation is the grounding of its occurrence and no joint. Where the
+relation and the state word disagree, the state word holds and the decode adds
+`assembly.ground-disagrees`. An occurrence whose state word is none of `1`, `2`
+and `4` is grounded where it has a ground relation, and an occurrence whose
+placement words do not read takes the placement of its ground relation.
 
 ### 9.7 Placement relations
 

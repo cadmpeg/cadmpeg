@@ -492,6 +492,28 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
         super::linear_extrusion_extent_and_direction(&scan, &ir, &sources, 7).expect("admitted"),
         Some(((None, [0.0, 0.0, 1.0]), false))
     );
+    // The generated body follows the caps as the stated feature does.
+    let definition = crate::test_support::blank_definition(7, Some(7));
+    let transform = crate::placement::FeatureSectionTransform::new(
+        7,
+        Some(7),
+        [0.0, 0.0, 7.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        0,
+    )
+    .expect("section frame");
+    assert_eq!(
+        crate::decode::sweep::extent::resolved_feature_extrusion_span(
+            &scan,
+            &ir,
+            &sources,
+            &definition,
+            &transform,
+        )
+        .expect("admitted"),
+        None
+    );
     scan.planes.envelopes.clear();
     let (parameter, surface) = cylinder(-6.0, 1.0);
     scan.surfaces.parameters[0] = parameter;

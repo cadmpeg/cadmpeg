@@ -593,7 +593,19 @@ pub(super) fn project<'a>(
             &format!("{reason}; the design states the constraint native"),
         );
     }
-    let definition = owner(ctx, ir)?;
+    // The STEP export states the root definition, or none.
+    let part_studio = cadmpeg_ir::ids::ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("onshape", "model", "product-definition"),
+        cadmpeg_ir::identity_key!("part-studio"),
+    );
+    let definition = ir
+        .root_definition(
+            ctx,
+            part_studio,
+            cadmpeg_ir::products::ExternalDocument::default(),
+        )?
+        .id
+        .clone();
     for source in &sources.features {
         if source.kind() == Some("sheetMetalStart") {
             ir.design.sheet_metal_rules.push(
@@ -1069,38 +1081,6 @@ fn install_scope(
         ..DesignScope::new(definition.clone())
     });
     Ok(built)
-}
-
-/// The Part Studio's root definition, stated where the STEP export states
-/// none.
-fn owner(
-    ctx: &DecodeContext<'_>,
-    ir: &mut CadIr,
-) -> Result<cadmpeg_ir::ids::ProductDefinitionId, CodecError> {
-    let placed: BTreeSet<_> = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| occurrence.prototype.clone())
-        .collect();
-    if let Some(root) = ir
-        .model
-        .product_definitions
-        .iter()
-        .find(|definition| definition.is_root() && !placed.contains(&definition.id))
-    {
-        return Ok(root.id.clone());
-    }
-    let stated = cadmpeg_ir::ids::ProductDefinitionId::compose(
-        &cadmpeg_ir::identity_namespace!("onshape", "model", "product-definition"),
-        cadmpeg_ir::identity_key!("part-studio"),
-    );
-    ir.state_root_definition(
-        ctx,
-        stated.clone(),
-        cadmpeg_ir::products::ExternalDocument::default(),
-    )?;
-    Ok(stated)
 }
 
 #[cfg(test)]

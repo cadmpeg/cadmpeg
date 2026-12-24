@@ -2080,9 +2080,12 @@ fn decode_container<'a>(
         kernel_unknowns,
     )?;
     let kernel_unknown_record_count = ir.native_unknowns("inventor")?.len();
-    for part in given_up {
-        losses.push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
+    losses.extend(GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+    )?);
     let appearance_binding_count = ir.model.appearance_bindings.len();
     let transferred_occurrence_count = ir.model.occurrences.len();
     let design_parameter_count = projected
@@ -2351,67 +2354,76 @@ fn decode_container<'a>(
             // states no parameters and no sketches.
             None => crate::design_v11::Reads::EMPTY,
         };
-        project_layer(ctx, "inventor", &mut ir, &mut losses, |ir, losses| {
-            crate::design_v11::project(
-                ctx,
-                ir,
-                crate::design_v11::Inventories {
-                    features: &feature_inventory,
-                    spatial: &spatial_inventory,
-                },
-                crate::design_v11::ParameterRecords {
-                    parameters: &design_inventory.parameters,
-                    tables: &design_inventory.parameter_tables,
-                },
-                reads,
-                &projected_selection_reads,
-                losses,
-            )?;
-            if let Some(projected) = &projected {
-                crate::design_v11::feature_options::project(
+        project_layer(
+            ctx,
+            &cadmpeg_ir::codec_id!("inventor"),
+            &mut ir,
+            &mut losses,
+            |ir, losses| {
+                crate::design_v11::project(
                     ctx,
                     ir,
-                    &projected.feature_options,
+                    crate::design_v11::Inventories {
+                        features: &feature_inventory,
+                        spatial: &spatial_inventory,
+                    },
+                    crate::design_v11::ParameterRecords {
+                        parameters: &design_inventory.parameters,
+                        tables: &design_inventory.parameter_tables,
+                    },
+                    reads,
+                    &projected_selection_reads,
                     losses,
                 )?;
-            }
-            crate::design_v11::feature_options::project(ctx, ir, &stored_options, losses)?;
-            crate::design_v11::step_effects::project(ctx, ir, &step_effects)?;
-            crate::design_v11::evaluations::project(
-                ctx,
-                token,
-                ir,
-                crate::design_v11::evaluations::Evidence {
-                    active: if active_geometry {
-                        history_read.active_state()
-                    } else {
-                        None
+                if let Some(projected) = &projected {
+                    crate::design_v11::feature_options::project(
+                        ctx,
+                        ir,
+                        &projected.feature_options,
+                        losses,
+                    )?;
+                }
+                crate::design_v11::feature_options::project(ctx, ir, &stored_options, losses)?;
+                crate::design_v11::step_effects::project(ctx, ir, &step_effects)?;
+                crate::design_v11::evaluations::project(
+                    ctx,
+                    token,
+                    ir,
+                    crate::design_v11::evaluations::Evidence {
+                        active: if active_geometry {
+                            history_read.active_state()
+                        } else {
+                            None
+                        },
+                        bodies: &held_bodies,
+                        features: &feature_history_states,
+                        states: &decoded_states,
                     },
-                    bodies: &held_bodies,
-                    features: &feature_history_states,
-                    states: &decoded_states,
-                },
-                &source_fidelity,
-                &mut state_unknowns,
-                losses,
-            )?;
-            crate::design_v11::body_producers::project(ir, &results)?;
-            crate::design_v11::outputs::project(ir, &results, &joined);
-            crate::design_v11::omissions::charge(
-                token,
-                ir,
-                reads,
-                (&results, &joined),
-                &held_bodies,
-                crate::design_v11::omissions::ResultKeys {
-                    history: &feature_history_states,
-                    body_keys: &body_keys,
-                    sole_part_key: sole_part_key(&container.rse.active_carrier, &feature_inventory),
-                },
-                losses,
-            );
-            Ok(())
-        })?;
+                    &source_fidelity,
+                    &mut state_unknowns,
+                    losses,
+                )?;
+                crate::design_v11::body_producers::project(ir, &results)?;
+                crate::design_v11::outputs::project(ir, &results, &joined);
+                crate::design_v11::omissions::charge(
+                    token,
+                    ir,
+                    reads,
+                    (&results, &joined),
+                    &held_bodies,
+                    crate::design_v11::omissions::ResultKeys {
+                        history: &feature_history_states,
+                        body_keys: &body_keys,
+                        sole_part_key: sole_part_key(
+                            &container.rse.active_carrier,
+                            &feature_inventory,
+                        ),
+                    },
+                    losses,
+                );
+                Ok(())
+            },
+        )?;
     }
     let state_unknown_record_count = state_unknowns.len();
     retain_history_unknowns(
@@ -2443,55 +2455,70 @@ fn decode_container<'a>(
         )?;
         if ctx.depth() >= DecodeDepth::Design {
             if let Some(projected) = &projected {
-                project_layer(ctx, "inventor", &mut ir, &mut body.losses, |ir, losses| {
-                    let records = crate::design_v11::ParameterRecords {
-                        parameters: &design_inventory.parameters,
-                        tables: &design_inventory.parameter_tables,
-                    };
-                    let reads = crate::design_v11::Reads {
-                        parameters: &projected.parameters,
-                        sketches: &projected.sketches.reads,
-                        nodes: Nodes {
-                            nodes: &history_nodes,
-                            operations: &projected_operations,
-                        },
-                    };
-                    if !crate::design_v11::assembly::stateless_history(
-                        ctx,
-                        token,
-                        ir,
-                        reads,
-                        records,
-                        (&results, &joined),
-                        losses,
-                    )? {
-                        crate::design_v11::assembly::parameters(
-                            ctx,
-                            ir,
-                            &projected.parameters,
-                            records,
-                            losses,
-                        )?;
-                    }
-                    Ok(())
-                })?;
-            }
-            project_layer(ctx, "inventor", &mut ir, &mut body.losses, |ir, losses| {
-                crate::design_v11::assembly::constraints::project(
+                project_layer(
                     ctx,
-                    ir,
-                    &constraint_nodes,
-                    losses,
-                )
-            })?;
+                    &cadmpeg_ir::codec_id!("inventor"),
+                    &mut ir,
+                    &mut body.losses,
+                    |ir, losses| {
+                        let records = crate::design_v11::ParameterRecords {
+                            parameters: &design_inventory.parameters,
+                            tables: &design_inventory.parameter_tables,
+                        };
+                        let reads = crate::design_v11::Reads {
+                            parameters: &projected.parameters,
+                            sketches: &projected.sketches.reads,
+                            nodes: Nodes {
+                                nodes: &history_nodes,
+                                operations: &projected_operations,
+                            },
+                        };
+                        if !crate::design_v11::assembly::stateless_history(
+                            ctx,
+                            token,
+                            ir,
+                            reads,
+                            records,
+                            (&results, &joined),
+                            losses,
+                        )? {
+                            crate::design_v11::assembly::parameters(
+                                ctx,
+                                ir,
+                                &projected.parameters,
+                                records,
+                                losses,
+                            )?;
+                        }
+                        Ok(())
+                    },
+                )?;
+            }
+            project_layer(
+                ctx,
+                &cadmpeg_ir::codec_id!("inventor"),
+                &mut ir,
+                &mut body.losses,
+                |ir, losses| {
+                    crate::design_v11::assembly::constraints::project(
+                        ctx,
+                        ir,
+                        &constraint_nodes,
+                        losses,
+                    )
+                },
+            )?;
             let joins = crate::assembly::features::joins(ctx, &container.rse, &design_inventory);
-            let mut feature_counts =
-                crate::design_v11::assembly::features::FeatureCounts::default();
-            project_layer(ctx, "inventor", &mut ir, &mut body.losses, |ir, losses| {
-                feature_counts =
-                    crate::design_v11::assembly::features::project(ctx, ir, &joins, losses)?;
-                Ok(())
-            })?;
+            let feature_counts = project_layer(
+                ctx,
+                &cadmpeg_ir::codec_id!("inventor"),
+                &mut ir,
+                &mut body.losses,
+                |ir, losses| {
+                    crate::design_v11::assembly::features::project(ctx, ir, &joins, losses)
+                },
+            )?
+            .unwrap_or_default();
             feature_counts.record(&mut body.coverage);
         } else if !constraint_nodes.is_empty() {
             body.source_holds(ArenaClass::Design);

@@ -252,7 +252,7 @@ pub(crate) struct FaceFlux {
 /// What one face measurement reads.
 pub(crate) struct FaceInput<'a, 'ir> {
     pub(crate) work: Work,
-    pub(crate) owners: &'a Owners<'ir>,
+    pub(crate) owners: &'a Owners<'a, 'ir>,
     pub(crate) edges: &'a FastMap<&'ir str, EdgeGeometry<'ir>>,
     pub(crate) fidelity: Option<&'a SourceFidelity>,
     pub(crate) body: Option<&'ir str>,
@@ -308,7 +308,7 @@ fn unreported_carrier(face: &Face) -> CarrierMeasures {
 
 /// Only a finite NURBS domain or a polygonal boundary can supply an
 /// open edge beyond the edges stated by the coedges.
-pub(crate) fn can_open_shell(owners: &Owners<'_>, face: &Face, placement: Placement) -> bool {
+pub(crate) fn can_open_shell(owners: &Owners<'_, '_>, face: &Face, placement: Placement) -> bool {
     let Some(surface) = owners.surface(face.surface.as_str()) else {
         return false;
     };

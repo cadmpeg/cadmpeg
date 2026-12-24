@@ -11,7 +11,6 @@
 //! value with the geometry reads both in the definition's frame, through
 //! rigid maps only.
 
-use crate::design::construction::FrameValue;
 use crate::design::container::Container;
 use crate::math::{Point3, Vector3};
 use crate::topology::Body;
@@ -95,7 +94,7 @@ pub(super) fn values_frame(
             .find(|(id, _)| id.as_str() == configuration)
             .map(|(_, value)| value),
     }?;
-    let transform = frame_transform(value)?;
+    let transform = value.to_transform();
     transform.is_proper_rigid().then_some(Some(transform))
 }
 
@@ -126,22 +125,6 @@ pub(super) fn relative(frame: Placement, placement: Placement) -> Option<Placeme
         None => inverse,
         Some(placement) => inverse.compose(placement).ok()?,
     }))
-}
-
-/// The affine map a frame value states: its axes as columns, then its
-/// origin.
-pub(super) fn frame_transform(frame: &FrameValue) -> Option<Transform> {
-    let [x, y, z] = [
-        Vector3::from(frame.x_axis),
-        Vector3::from(frame.y_axis),
-        Vector3::from(frame.z_axis),
-    ];
-    let origin = frame.origin.get();
-    Transform::affine([
-        [x.x, y.x, z.x, origin.x],
-        [x.y, y.y, z.y, origin.y],
-        [x.z, y.z, z.z, origin.z],
-    ])
 }
 
 pub(super) fn point(placement: Placement, point: Point3) -> Option<Point3> {

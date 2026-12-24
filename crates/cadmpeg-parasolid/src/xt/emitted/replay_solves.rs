@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace, ResourceLimit};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 #[cfg(test)]
 use cadmpeg_ir::eval::nurbs_projection::SurfaceKey;
@@ -1069,23 +1070,17 @@ impl ReplaySolves {
         let permit = solves.map(|shared| shared.blend_workers(leased));
         let fork_workers = permit.as_ref().map_or(leased, |permit| permit.count);
         let shared_projections = solves.map(|site| &site.shared.projections);
-        let mut starts = if fork_workers > 1 {
-            ctx.fork_prefix(fork_workers, &items[..speculative], |ctx, item| {
-                Projections::scoped(shared_projections, || read(ctx, item)).ok()
-            })
-        } else {
-            Vec::new()
+        let read = |ctx: &DecodeContext<'_>, item: &I| {
+            Projections::scoped(shared_projections, || read(ctx, item))
         };
+        let (speculated, rest) = items.split_at(speculative);
+        let mut starts =
+            ctx.try_map_ordered_with(Schedule::at_once(fork_workers), speculated, read)?;
         drop(permit);
-        if starts.len() == items.len() {
-            return Ok(starts);
+        for item in rest {
+            starts.push(read(ctx, item)?);
         }
-        Projections::scoped(shared_projections, || {
-            for item in items.iter().skip(starts.len()) {
-                starts.push(read(ctx, item)?);
-            }
-            Ok(starts)
-        })
+        Ok(starts)
     }
 
     /// Start the next state. The entries the earlier states used stay until

@@ -16,7 +16,7 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector, JointKind};
 use cadmpeg_ir::design::selection::Picks;
 
-use cadmpeg_core::decode::{Companion, Companions};
+use cadmpeg_core::decode::{Companion, CompanionError, Companions};
 
 use super::assembly::{
     assert_valid, count_loss, decode_with, named, swap, ASM_BOX, ASM_CYLINDER, ASM_TWO,
@@ -517,7 +517,12 @@ impl Beside {
 }
 
 impl Companions for Beside {
-    fn open(&self, _anchor: Option<&str>, path: &str, _max: u64) -> Result<Companion, String> {
+    fn open(
+        &self,
+        _anchor: Option<&str>,
+        path: &str,
+        _max: u64,
+    ) -> Result<Companion, CompanionError> {
         self.asked.borrow_mut().push(path.to_owned());
         self.files
             .iter()
@@ -526,7 +531,7 @@ impl Companions for Beside {
                 id: name.clone(),
                 bytes: bytes.clone(),
             })
-            .ok_or_else(|| "not found".to_owned())
+            .ok_or(CompanionError::NotFound)
     }
 }
 

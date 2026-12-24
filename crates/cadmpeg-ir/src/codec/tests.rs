@@ -381,7 +381,7 @@ impl CodecBackend for DesignProjectionFailureCodec {
         ));
         crate::design::projection::project_layer(
             ctx,
-            "test",
+            &cadmpeg_core::codec_id!("test"),
             &mut decoded.ir,
             &mut decoded.body.losses,
             |ir, _| {
@@ -398,7 +398,7 @@ impl CodecBackend for DesignProjectionFailureCodec {
                     unproduced: std::collections::BTreeSet::new(),
                     unstated: None,
                 });
-                Err(CodecError::malformed("design record has no frame"))
+                Err::<(), _>(CodecError::malformed("design record has no frame"))
             },
         )?;
         Ok(decoded)

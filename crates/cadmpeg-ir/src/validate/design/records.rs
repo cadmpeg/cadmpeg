@@ -794,19 +794,16 @@ impl CadIr {
     /// file-stored scope, the unplaced embedded definitions of its file. A
     /// definition with a scope of its own is not spanned.
     #[must_use]
-    pub fn spanned_definitions(&self, scope: &crate::ids::ProductDefinitionId) -> BTreeSet<&str> {
+    pub fn spanned_definitions(&self, scope: &ProductDefinitionId) -> BTreeSet<&str> {
         let spanned = DesignRecords::new(self).spanned_definitions(scope.as_str());
         Arc::try_unwrap(spanned).unwrap_or_else(|arc| (*arc).clone())
     }
 
-    /// The bodies of the definitions that `spans` admits that the model holds
-    /// and no current state of `scope` lists (§5.5).
+    /// The bodies that the model holds of the definitions `scope` spans and
+    /// that no current state of `scope` lists (§5.5).
     #[must_use]
-    pub fn unproduced_bodies(
-        &self,
-        scope: &DesignScope,
-        spans: impl Fn(&ProductDefinitionId) -> bool,
-    ) -> BTreeSet<BodyId> {
+    pub fn unproduced_bodies(&self, scope: &DesignScope) -> BTreeSet<BodyId> {
+        let spanned = self.spanned_definitions(&scope.definition);
         let current = scope
             .current
             .iter()
@@ -821,7 +818,7 @@ impl CadIr {
         self.model
             .product_definitions
             .iter()
-            .filter(|definition| spans(&definition.id))
+            .filter(|definition| spanned.contains(definition.id.as_str()))
             .flat_map(|definition| {
                 definition.bodies.iter().chain(
                     definition

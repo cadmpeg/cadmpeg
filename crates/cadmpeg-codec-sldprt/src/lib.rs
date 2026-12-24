@@ -99,6 +99,7 @@ mod decode;
 mod design_read;
 mod design_v11;
 mod dialect;
+mod equation;
 mod framed_string;
 #[doc(hidden)]
 pub mod fuzz;
