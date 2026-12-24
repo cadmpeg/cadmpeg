@@ -75,6 +75,14 @@ const EPS_B5_GRAPH_EXACT_GEOMETRY: f64 = 1.0e-12;
 // resource-cap: MAX_OBJECT_STREAM_SELECTION_WORK = 4
 pub(in crate::families) const MAX_OBJECT_STREAM_SELECTION_WORK: usize = 2_000_000;
 
+/// Passes that the surface resolution makes over the records of a population.
+///
+/// One pass resolves the surfaces that name earlier records. A record that
+/// names a later one waits for the next pass, so the bound is the number of
+/// such steps in one chain.
+// resource-cap: MAX_SURFACE_RESOLUTION_PASSES = 4
+pub(crate) const MAX_SURFACE_RESOLUTION_PASSES: usize = 256;
+
 /// Resolved `b5 03` object-stream topology graph: faces, loops, pcurves, and
 /// surfaces bound through the in-stream `object_id` map ([spec §6.6](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#66-object-stream-topology-b5-03)),
 /// together with the `05 08 01` vertex points used to bind edge endpoints.
@@ -1134,7 +1142,7 @@ fn parse_flat(
     let frames = object_stream_frames(bytes).collect::<Vec<_>>();
     let records = records_from_frames(bytes, &frames, None);
     let scope = B5GraphScope::Topology;
-    parse_from_records(ctx, bytes, &records, &frames, scope, None, refusal)
+    parse_from_records(ctx, bytes, &records, &frames, scope, refusal)
 }
 
 /// The topology graph of `frames` without its vertices.
@@ -1146,7 +1154,7 @@ pub(in crate::families) fn topology_carriers_from_frames(
 ) -> Result<Option<B5Graph>, CodecError> {
     let records = records_from_frames(bytes, frames, None);
     let scope = B5GraphScope::TopologyCarriers;
-    parse_from_records(ctx, bytes, &records, frames, scope, None, refusal)
+    parse_from_records(ctx, bytes, &records, frames, scope, refusal)
 }
 
 pub(in crate::families) fn parse_from_records(
@@ -1155,7 +1163,6 @@ pub(in crate::families) fn parse_from_records(
     records: &[B5Record],
     frames: &[ObjectFrame],
     scope: B5GraphScope,
-    budget: Option<&WorkBudget>,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<B5Graph>, CodecError> {
     let mut by_id = HashMap::with_capacity(records.len());
@@ -1180,7 +1187,6 @@ pub(in crate::families) fn parse_from_records(
         bytes,
         (records, frames),
         scope,
-        budget,
         refusal,
         PreparedB5Graph {
             class21_candidates,
@@ -1201,7 +1207,6 @@ fn parse_from_records_with_class21(
     bytes: &[u8],
     (records, frames): (&[B5Record], &[ObjectFrame]),
     scope: B5GraphScope,
-    budget: Option<&WorkBudget>,
     refusal: &mut crate::nurbs::LaneRefusals,
     prepared: PreparedB5Graph<'_, '_>,
 ) -> Result<Option<B5Graph>, CodecError> {
@@ -1311,9 +1316,6 @@ fn parse_from_records_with_class21(
         .iter()
         .any(|record| record.family == 0xb5 && matches!(record.class, 0x2c | 0x2d))
     {
-        if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
-            return Ok(None);
-        }
         for record in records {
             if let Some(extrusion) =
                 parse_extrusion_surface(ctx, record, by_id, &object_stream_pcurves)?
@@ -1348,6 +1350,7 @@ fn parse_from_records_with_class21(
             revolution_profiles.insert(*profile_curve, directrix);
         }
     }
+    let passes = WorkBudget::new(MAX_SURFACE_RESOLUTION_PASSES);
     let mut placed_profiles = BTreeMap::new();
     let mut placed_surfaces = BTreeSet::new();
     if records
@@ -1355,8 +1358,8 @@ fn parse_from_records_with_class21(
         .any(|record| record.family == 0xb5 && record.class == 0x3d)
     {
         loop {
-            if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
-                return Ok(None);
+            if !passes.charge() {
+                break;
             }
             let mut changed = false;
             for record in records {
@@ -1417,8 +1420,8 @@ fn parse_from_records_with_class21(
     });
     if has_surface_fixpoint_candidates {
         loop {
-            if budget.is_some_and(|budget| !budget.charge_by(records.len())) {
-                return Ok(None);
+            if !passes.charge() {
+                break;
             }
             let mut changed =
                 resolve_surface_aliases(records, by_id, &mut surfaces, &mut conflicting_surfaces)?;
@@ -1507,6 +1510,9 @@ fn parse_from_records_with_class21(
                 break;
             }
         }
+    }
+    if passes.exhausted() {
+        refusal.push_surface_resolution_bounded();
     }
     offset_surfaces.retain(|object_id, offset| {
         surfaces.get(object_id) == surfaces.get(&offset.carrier_surface)
@@ -2211,7 +2217,7 @@ pub(in crate::families) fn targeted_geometry_graph_from_frames(
     }
     records.sort_by_key(|left| left.offset);
     let scope = B5GraphScope::Carriers;
-    parse_from_records(ctx, bytes, &records, frames, scope, None, refusal)
+    parse_from_records(ctx, bytes, &records, frames, scope, refusal)
 }
 
 fn is_targeted_geometry_class(family: u8, class: u8) -> bool {

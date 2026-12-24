@@ -12,7 +12,7 @@ use crate::history::classify::{HistoryMetadata, HistoryRoles, PrincipalPlanes};
 use crate::history::literals::{format_length_mm, parse_dimension_length_mm};
 use crate::history::project::{feature_ordinal, neutral_feature_id, source_ordered};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::geometry::parallel;
@@ -269,12 +269,13 @@ impl Datums {
         self.offset_sides = nodes.resolve();
         self.offsets = nodes.offsets();
         let placed = nodes.placements();
-        let mut by_source = HashMap::new();
-        for (node, frame) in nodes.0.iter().zip(&placed) {
-            if let (Some(source), Some(frame)) = (node.record.source_value(), frame) {
-                by_source.entry(source).or_insert(*frame);
-            }
-        }
+        let by_source = unique_index(nodes.0.iter().zip(&placed).filter_map(|(node, frame)| {
+            Some(((node.history, node.record.source_value()?), *frame))
+        }));
+        let by_source = by_source
+            .into_iter()
+            .filter_map(|(source, frame)| Some((source, frame??)))
+            .collect();
         self.axes = reference_axes(histories, lanes, &by_source);
         self.placed = nodes
             .0

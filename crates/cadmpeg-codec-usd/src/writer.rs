@@ -373,8 +373,9 @@ struct Unwritten {
     whole_curves: usize,
     channels: usize,
     reduced_appearances: BTreeSet<String>,
-    /// Texture paths that the output names but does not hold.
-    external_textures: BTreeSet<String>,
+    /// Images and MDL modules that the output names by a path but does not
+    /// hold.
+    external_files: BTreeSet<String>,
     /// Occurrences of an external definition with no path to reference.
     references: BTreeSet<String>,
     rounded_points: usize,
@@ -3415,12 +3416,13 @@ impl<'ir> Writer<'ir, '_> {
                 unwritten.channels
             )));
         }
-        if !unwritten.external_textures.is_empty() {
+        if !unwritten.external_files.is_empty() {
             losses.push(UsdLossCode::ExportTextureExternal.note(format!(
-                "{} texture images are named by a path that the output does not hold: {}",
-                unwritten.external_textures.len(),
+                "{} texture images and MDL modules are named by a path that the output \
+                 does not hold: {}",
+                unwritten.external_files.len(),
                 unwritten
-                    .external_textures
+                    .external_files
                     .iter()
                     .cloned()
                     .collect::<Vec<_>>()
