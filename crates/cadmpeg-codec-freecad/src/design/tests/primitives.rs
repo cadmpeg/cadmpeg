@@ -1471,14 +1471,22 @@ fn transfers_complete_additive_and_outside_subtractive_helices() {
             ..
         })
     ));
+    let stored = |id: &cadmpeg_ir::design::ids::ParameterId| {
+        let parameters = &result.ir().design.parameters;
+        let parameter = parameters.iter().find(|p| p.id == *id).unwrap();
+        match parameter.value {
+            Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => value.get(),
+            _ => panic!("{parameter:?}"),
+        }
+    };
     assert!(
-        matches!(&spring.helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchTurns { pitch: Some(Dimension::Literal(pitch)), turns: Some(Dimension::Literal(turns)) }), .. } if pitch.get() == 4.0 && turns.get() == 2.5)
+        matches!(&spring.helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchTurns { pitch: Some(Dimension::Parameter(pitch)), turns: Some(Dimension::Parameter(turns)) }), .. } if stored(pitch) == 4.0 && stored(turns) == 2.5)
     );
     assert!(
         matches!(spring.source_settings.get("fcstd:Tolerance"), Some(NativeOption::Real(Dimension::Literal(value))) if value.get() == 0.25)
     );
     assert!(
-        matches!(&cut.helix.shape, HelixShape::Spiral { law: Some(SpiralLaw::PitchTurns { pitch: Some(Dimension::Literal(pitch)), turns: Some(Dimension::Literal(turns)) }) } if pitch.get() == 2.0 && turns.get() == 3.0)
+        matches!(&cut.helix.shape, HelixShape::Spiral { law: Some(SpiralLaw::PitchTurns { pitch: Some(Dimension::Parameter(pitch)), turns: Some(Dimension::Parameter(turns)) }) } if stored(pitch) == 2.0 && stored(turns) == 3.0)
     );
     assert!(crate::test_support::non_component_losses(result.report()).is_empty());
 }

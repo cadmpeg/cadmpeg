@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{self, Expression, Neutral};
 use cadmpeg_ir::design::ids::ParameterId;
@@ -28,7 +29,7 @@ pub(super) fn hand(flag: &ParameterId) -> Option<ParameterId> {
 
 /// Adds the hand parameter of each feature's Boolean `LeftHanded` parameter: a
 /// text, `left` or `right`, whose expression reads the Boolean. A hand takes a
-/// text (§5.14), and the source names no parameter for it.
+/// text (§5.14), so the parameter is not the source's own.
 pub(super) fn append_hands(parameters: &mut Vec<DesignParameter>) {
     let hands = parameters
         .iter()
@@ -49,7 +50,7 @@ pub(super) fn append_hands(parameters: &mut Vec<DesignParameter>) {
             Some(DesignParameter {
                 id: hand(&flag.id)?,
                 position: None,
-                name: None,
+                name: NonBlankString::new(format!("{LEFT_HANDED}.hand")),
                 kind: Some(ValueKind::Text),
                 definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(tree))),
                 value: Some(ParameterValue::Text(

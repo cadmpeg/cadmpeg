@@ -2766,8 +2766,8 @@ policy. `Mode` is an `App::PropertyEnumeration` carrier with one direct `Integer
 through `3` mean pitch-height-angle, pitch-turns-angle, height-turns-angle, and height-turns-growth.
 An absent `Mode` means index `0`. `LeftHanded`, `Reversed`, and `AllowMultiFace` are exact
 `App::PropertyBool` carriers with absent value `false`. CADIR decision: where an expression binds
-`LeftHanded`, the helix takes its hand from an unnamed text parameter whose expression is
-`if($0, "left", "right")` of the `LeftHanded` parameter. `Tolerance` is an exact
+`LeftHanded`, the helix takes its hand from the derived text parameter `LeftHanded.hand`, whose
+expression is `if($0, "left", "right")` of the `LeftHanded` parameter. `Tolerance` is an exact
 `App::PropertyFloatConstraint` carrier with one direct `Float`; its absent value is `0.1`.
 `SubtractiveHelix` carries `Outside` as an exact `App::PropertyBool` with absent value `false`;
 `false` selects subtraction and `true` selects intersection. Additive helices always select Join,
@@ -2780,10 +2780,6 @@ Each value that the law of a helix states is a parameter: `Pitch` and `Height` o
 `Turns`, and `Growth` of a PartDesign helix. `Turns` and `Rotations` are plain numbers. A PartDesign
 helix value that `Mode` does not select is a parameter only where an expression binds it. The radius
 of a Part helix or spiral and the cone angle are parameters in each case.
-
-CADIR decision: a binding of `LeftHanded` stays in the native record and emits
-`parameter.binding-unheld`. The hand of a CADIR helix names only a text parameter, and `LeftHanded`
-is a Boolean. The helix states the stored hand.
 
 Part projection-on-surface operations retain the complete ordered source-subelement property, one
 support face, normalized projection direction, all-shapes, faces-only, or edges-only result mode,
