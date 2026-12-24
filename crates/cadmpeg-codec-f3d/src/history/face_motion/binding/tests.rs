@@ -551,6 +551,7 @@ fn naming(record_index: u32, faces: &[i64]) -> DesignFaceOperand {
         selector_offset: 0,
         token: "5".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 0,
         design_reference: 7,
         design_reference_offset: 0,

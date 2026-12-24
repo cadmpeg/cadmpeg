@@ -29,6 +29,7 @@ fn sheet(named: &[i64]) -> AsmHistoricalTopology {
         selector: 1,
         token: token.into(),
         token_integer: 0,
+        discriminator: 0,
         design_references: vec![50],
         ordinal: 0,
     };
