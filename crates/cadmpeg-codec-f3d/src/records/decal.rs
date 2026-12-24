@@ -57,21 +57,61 @@ pub(crate) struct DesignDecalPlacement {
     pub(crate) image_name: String,
     /// Count of the covered-triangle vertex indices.
     pub(crate) triangle_index_count: u32,
+    /// Whether every covered triangle turns counterclockwise about the normal,
+    /// so that the normal points out of the target faces.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) outward_normal: bool,
 }
 
 impl DesignDecalPlacement {
-    /// Whether the normal is parallel to `U x V`, in either direction.
-    pub(crate) fn normal_is_parallel_to_axes(&self) -> bool {
-        let (u, v, n) = (self.u_axis, self.v_axis, self.normal);
-        let cross = [
+    /// `U x V`.
+    fn axis_product(&self) -> [f64; 3] {
+        let (u, v) = (self.u_axis, self.v_axis);
+        [
             u[1] * v[2] - u[2] * v[1],
             u[2] * v[0] - u[0] * v[2],
             u[0] * v[1] - u[1] * v[0],
-        ];
-        let length = cross.iter().map(|value| value * value).sum::<f64>().sqrt();
-        let projection: f64 = cross.iter().zip(n).map(|(a, b)| a * b).sum();
+        ]
+    }
+
+    /// The component of `U x V` along the normal.
+    fn axis_product_along_normal(&self) -> f64 {
+        let product = self.axis_product();
+        product.iter().zip(self.normal).map(|(a, b)| a * b).sum()
+    }
+
+    /// Whether the normal is parallel to `U x V`, in either direction.
+    pub(crate) fn normal_is_parallel_to_axes(&self) -> bool {
+        let product = self.axis_product();
+        let length = product
+            .iter()
+            .map(|value| value * value)
+            .sum::<f64>()
+            .sqrt();
         length > 0.0
-            && (projection.abs() / length - 1.0).abs() <= PLACEMENT_NORMAL_PARALLEL_TOLERANCE
+            && (self.axis_product_along_normal().abs() / length - 1.0).abs()
+                <= PLACEMENT_NORMAL_PARALLEL_TOLERANCE
+    }
+
+    /// Whether each of `triangles`, given by the `(u, v)` pairs of its
+    /// vertices, turns counterclockwise about the normal. The first coordinate
+    /// grows along `U` and the second one against `V`. No triangle proves
+    /// nothing.
+    pub(crate) fn turns_about_normal(
+        &self,
+        triangles: impl IntoIterator<Item = Option<[[f32; 2]; 3]>>,
+    ) -> bool {
+        let along = self.axis_product_along_normal();
+        let mut triangles = triangles.into_iter().peekable();
+        triangles.peek().is_some()
+            && triangles.all(|triangle| {
+                triangle.is_some_and(|corners| {
+                    let [a, b, c] = corners.map(|corner| corner.map(f64::from));
+                    let doubled_area =
+                        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+                    doubled_area * along < 0.0
+                })
+            })
     }
 
     fn layout(&self) -> [u8; 3] {

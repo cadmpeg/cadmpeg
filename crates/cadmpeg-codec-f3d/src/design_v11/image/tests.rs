@@ -249,6 +249,17 @@ fn a_decal_notes_a_frame_that_its_layout_does_not_settle() {
     }
 }
 
+#[test]
+fn a_decal_whose_triangles_prove_its_normal_notes_only_a_set_flag() {
+    for (flags, notes) in [([1, 0, 0], 0), ([1, 1, 0], 1), ([1, 0, 1], 1)] {
+        let stated = edited_decal(flags, [0.0, 0.0, 1.0], 4, PNG, |wire| {
+            wire["placement"]["outward_normal"] = cadmpeg_core::json!(true);
+        });
+        assert!(stated.complete());
+        assert_eq!(orientation_notes(&stated), notes, "{flags:?}");
+    }
+}
+
 fn orientation_notes(stated: &Stated) -> usize {
     let code = F3dLossCode::DecalPlacementOrientationAssumed.kind();
     stated
