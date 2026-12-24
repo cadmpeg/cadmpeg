@@ -3898,6 +3898,18 @@ sha256 = "563fd0e9f0abd0dd8db03005e2984d1a61fa6397a850ba5b32e86bc7d6064c6d"
 notes = "CC0 Fusion API save. Component A (box 40 x 30 x 10 mm, A:1 at identity) and component B (10 mm cube, B:1 at x = 50 mm), joined by a rigid as-built joint."
 
 [[file]]
+filename = "f3d/joint_to_component_origin.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "ee331c2960c148e8de9c062a566c8d34631fec70efb5f18118dcff7043239d71"
+notes = "CC0 Fusion API save. Component Sub, turned by 90 degrees and placed at (50, 20, 10) mm, holds the parts A and B and a rigid joint between A:1 and the origin of Sub."
+
+[[file]]
 filename = "f3d/rigid_group_pair.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

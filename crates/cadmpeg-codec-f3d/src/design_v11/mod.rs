@@ -1388,6 +1388,13 @@ fn joint_inputs<'a>(
             Some((
                 scope.id.as_str(),
                 joint::Source {
+                    owner: owning_definition(&model.product_definitions, scope).and_then(|owner| {
+                        model
+                            .product_definitions
+                            .iter()
+                            .map(|definition| &definition.id)
+                            .find(|definition| **definition == owner)
+                    }),
                     as_built: !group
                         && scope.kind()
                             == crate::records::feature::scope::DesignFeatureKind::AsBuilt,

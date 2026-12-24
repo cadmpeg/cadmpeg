@@ -335,6 +335,16 @@ pub(crate) enum F3dLossCode {
     /// An `As-built` scope stated as a rigid group, whose joint record holds no
     /// kind code of a rigid group.
     AssemblyRigidGroupAssumed,
+    /// Joint and rigid-group scopes whose owner collection names no single
+    /// component: their features leave the component out.
+    AssemblyJointOwnerUnread,
+    /// Rigid groups whose component has no path to each member: the member
+    /// paths start at the scope's definition and the component is left out.
+    AssemblyRigidGroupComponentOmitted,
+    /// Rigid groups that connect the origin of a component whose occurrence is
+    /// open: several place it and no single one of them holds other members, or
+    /// none places it.
+    AssemblyRigidGroupOriginUnplaced,
     /// Projected Design assembly joints whose motion record stores a
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
@@ -1871,6 +1881,9 @@ impl F3dLossCode {
             Self::AssemblyRigidGroupMajorityAssumed => "assembly.rigid-group-majority-assumed",
             Self::AssemblyRigidJointAssumed => "assembly.rigid-joint-assumed",
             Self::AssemblyRigidGroupAssumed => "assembly.rigid-group-assumed",
+            Self::AssemblyJointOwnerUnread => "assembly.joint-owner-unread",
+            Self::AssemblyRigidGroupComponentOmitted => "assembly.rigid-group-component-omitted",
+            Self::AssemblyRigidGroupOriginUnplaced => "assembly.rigid-group-origin-unplaced",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyOccurrencePinNative => "assembly.occurrence-pin-native",
@@ -3012,6 +3025,9 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupMajorityAssumed
             | Self::AssemblyRigidJointAssumed
             | Self::AssemblyRigidGroupAssumed
+            | Self::AssemblyJointOwnerUnread
+            | Self::AssemblyRigidGroupComponentOmitted
+            | Self::AssemblyRigidGroupOriginUnplaced
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyOccurrencePinNative
@@ -4159,6 +4175,9 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupMajorityAssumed
             | Self::AssemblyRigidJointAssumed
             | Self::AssemblyRigidGroupAssumed
+            | Self::AssemblyJointOwnerUnread
+            | Self::AssemblyRigidGroupComponentOmitted
+            | Self::AssemblyRigidGroupOriginUnplaced
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyOccurrencePinNative
@@ -4564,6 +4583,9 @@ mod tests {
                 "assembly.rigid-group-majority-assumed",
                 "assembly.rigid-joint-assumed",
                 "assembly.rigid-group-assumed",
+                "assembly.joint-owner-unread",
+                "assembly.rigid-group-component-omitted",
+                "assembly.rigid-group-origin-unplaced",
                 "assembly.joint-state-native",
                 "assembly.occurrence-pin-native",
                 "assembly.joint-suppression-conflict",
