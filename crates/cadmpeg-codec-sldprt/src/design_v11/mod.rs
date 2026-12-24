@@ -929,7 +929,8 @@ pub(crate) fn project(
             let alone = if stale {
                 HashSet::new()
             } else {
-                states::booleans::sole_makers(&ir.geometry, &names.makers(&ir.geometry.faces))
+                let makers = names.lone_makers(&ir.geometry.faces);
+                states::booleans::sole_makers(&ir.geometry, &bodies, &makers)
             };
             let settled = states::booleans::settle(
                 &mut timeline.features,

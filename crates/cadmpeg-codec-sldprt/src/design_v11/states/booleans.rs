@@ -43,8 +43,8 @@ struct After<'a> {
 /// after it settle it, and drops the entry. The result is the features so
 /// settled.
 ///
-/// A feature that made every face of a current body made that body: a join
-/// keeps faces of the bodies that it joins.
+/// Where these states do not settle it, a feature that made every face of a
+/// current body made that body: a join keeps faces of the bodies that it joins.
 pub(in crate::design_v11) fn settle(
     features: &mut [Feature],
     states: &Settled<'_>,
@@ -61,22 +61,18 @@ pub(in crate::design_v11) fn settle(
         if !named || !adds(feature) {
             continue;
         }
-        if states.alone.contains(&feature.id) {
-            settled.push((index, Boolean::NewBody));
-            continue;
-        }
-        let Some(own) = after.get(&feature.id) else {
-            continue;
-        };
+        let own = after.get(&feature.id);
         let earlier = features[..index].iter().rev().find(|earlier| {
             // A curve holds no body, so a state is not stored after each.
             let curve = matches!(earlier.definition.operation, FeatureOperation::Curve(_));
             !earlier.is_stateless() && (!curve || after.contains_key(&earlier.id))
         });
-        let Some(before) = earlier.and_then(|earlier| after.get(&earlier.id)) else {
-            continue;
-        };
-        if let Some(boolean) = combination(before, own, &feature.id, states.faces) {
+        let before = earlier.and_then(|earlier| after.get(&earlier.id));
+        let stored = before
+            .zip(own)
+            .and_then(|(before, own)| combination(before, own, &feature.id, states.faces));
+        let alone = states.alone.contains(&feature.id);
+        if let Some(boolean) = stored.or_else(|| alone.then_some(Boolean::NewBody)) {
             settled.push((index, boolean));
         }
     }
@@ -195,9 +191,10 @@ fn states_after<'a>(
 }
 
 /// The features of `makers`, which gives the maker of each face that has one,
-/// that made every face of a body of `geometry`.
+/// that made every face of one of `current`, bodies of `geometry`.
 pub(in crate::design_v11) fn sole_makers(
     geometry: &Topology,
+    current: &[BodyId],
     makers: &HashMap<&FaceId, &FeatureId>,
 ) -> HashSet<FeatureId> {
     let regions = geometry
@@ -215,7 +212,9 @@ pub(in crate::design_v11) fn sole_makers(
         let body = regions
             .get(&face.shell)
             .and_then(|region| bodies.get(region));
-        let Some(body) = body else { continue };
+        let Some(body) = body.filter(|body| current.contains(body)) else {
+            continue;
+        };
         let maker = makers.get(&face.id).copied();
         let held = sole.entry(body).or_insert(maker);
         if *held != maker {

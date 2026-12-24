@@ -273,8 +273,11 @@ fn a_feature_that_made_every_face_of_a_body_made_the_body() {
     for face in &geometry.faces {
         makers.insert(&face.id, &second);
     }
-    let alone = sole_makers(&geometry, &makers);
+    let current = [geometry.bodies[0].id.clone()];
+    let alone = sole_makers(&geometry, &current, &makers);
     assert_eq!(alone, HashSet::from([second.clone()]));
+    // A body of another configuration shows nothing of this one.
+    assert!(sole_makers(&geometry, &[body("other")], &makers).is_empty());
     let mut features = vec![revolve("First"), revolve("Second")];
     let mut unread = vec![(id("Second"), UNREAD_BOOLEAN)];
     settle(
@@ -301,9 +304,42 @@ fn a_feature_that_made_every_face_of_a_body_made_the_body() {
     assert_eq!(*boolean, Some(Boolean::NewBody));
 
     makers.insert(&geometry.faces[0].id, &first);
-    assert!(sole_makers(&geometry, &makers).is_empty());
+    assert!(sole_makers(&geometry, &current, &makers).is_empty());
     makers.remove(&geometry.faces[0].id);
-    assert!(sole_makers(&geometry, &makers).is_empty());
+    assert!(sole_makers(&geometry, &current, &makers).is_empty());
+}
+
+/// The states that show a join settle it, also where the feature made every
+/// face of a current body.
+#[test]
+fn the_stored_states_come_before_the_maker_of_every_face() {
+    let mut features = vec![revolve("First"), revolve("Second")];
+    let mut unread = vec![(id("Second"), UNREAD_BOOLEAN)];
+    let bodies = [body("a")];
+    let at = after("Second");
+    let first = state("First", StateBase::Current(at.clone()), Vec::new());
+    settle(
+        &mut features,
+        &Settled {
+            scope: &super::super::super::root_definition(),
+            evaluations: vec![&first],
+            configuration: None,
+            current: (&at, &bodies),
+            faces: &[],
+            alone: HashSet::from([id("Second")]),
+        },
+        &ResourceLimits::default(),
+        &mut unread,
+        |_| true,
+    );
+    let output = features[1].definition.operation.solid_output().unwrap();
+    assert!(matches!(
+        output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Join,
+            ..
+        })
+    ));
 }
 
 /// A curve between two features holds no body, and no state is stored for it.
