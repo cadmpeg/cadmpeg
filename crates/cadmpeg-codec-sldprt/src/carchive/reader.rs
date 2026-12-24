@@ -788,6 +788,8 @@ pub(crate) enum WalkedEndTarget {
     },
     /// The reference plane of a feature, by the feature's number.
     Plane(u32),
+    /// A body, by the `FACE_ID_2001` list of a face of it.
+    Body(Vec<u32>),
 }
 
 /// A sketch's profile body: the compressed body of its `sgSketch` tail.
