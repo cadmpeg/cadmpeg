@@ -172,7 +172,9 @@ impl Profile {
                     at(start.get() + sweep);
                 }
                 None => {
-                    (0..4).for_each(|quarter| at(f64::from(quarter) * std::f64::consts::FRAC_PI_2))
+                    for quarter in 0..4 {
+                        at(f64::from(quarter) * std::f64::consts::FRAC_PI_2);
+                    }
                 }
             }
         }
