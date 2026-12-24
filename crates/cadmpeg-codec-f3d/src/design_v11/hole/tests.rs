@@ -2,10 +2,11 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    face_operand_draft, group, names, reference, scope, scope_at, Document, Stated, SCOPE, STREAM,
+    edge_at, entity, face_operand_draft, group, names, reference, scope, scope_at, state, Document,
+    Stated, SCOPE, STREAM,
 };
 use crate::records::dimensions::DesignRecipeReference;
-use crate::records::feature::hole::{DesignHoleExtent, DesignHoleStandard};
+use crate::records::feature::hole::{DesignHoleEdge, DesignHoleExtent, DesignHoleStandard};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
@@ -600,6 +601,122 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
     }
 }
 
+/// A document whose hole has one more point record of `reference_type`, on
+/// the edge that the operand at record 90 selects.
+fn edge_document(reference_type: u32, fraction: Option<f64>) -> Document {
+    let mut document = document(extent());
+    let DesignScopePayloadMut::Hole(slot) =
+        document.records.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("hole scope")
+    };
+    let locations = &mut slot.point.as_mut().unwrap().locations;
+    let mut location = locations[0].clone();
+    location.reference_type = reference_type;
+    location.edge = Some(DesignHoleEdge {
+        record_index: 90,
+        fraction: fraction.map(|value| located(FiniteReal::new(value).unwrap())),
+    });
+    locations.push(location);
+    document
+}
+
+#[test]
+fn a_point_record_on_an_edge_states_the_edge_and_the_place_on_it() {
+    let input = |stated: &Stated| {
+        let HolePositions::Placed(points) = &hole(stated).positions else {
+            panic!("expected a placed point")
+        };
+        assert_eq!(
+            points[0].resolved,
+            FinitePoint3::new(Point3::new(10.0, 20.0, 30.0))
+        );
+        let [input] = points[0].inputs.as_slice() else {
+            panic!("expected one input")
+        };
+        assert_eq!(names(reference(input)), [90]);
+        (
+            input.role.as_ref().unwrap().relation.clone(),
+            input.value.clone(),
+        )
+    };
+    for (fraction, assumed) in [(0.0, false), (0.5, true), (1.0, false)] {
+        let stated = edge_document(11, Some(fraction)).stated();
+        assert!(stated.complete());
+        assert_eq!(stated.noted(F3dLossCode::HoleEdgeFractionAssumed), assumed);
+        let ratio = Dimension::Literal(FiniteReal::new(fraction).unwrap());
+        assert_eq!(
+            input(&stated),
+            (Relation::AtParameter, Some(ScalarDimension::Ratio(ratio)))
+        );
+    }
+    let center = edge_document(5, None).stated();
+    assert!(center.complete());
+    assert_eq!(input(&center), (Relation::Center, None));
+    for fraction in [None, Some(1.5)] {
+        let stated = edge_document(11, fraction).stated();
+        assert!(stated.marked && stated.lost("the place of a position on its edge"));
+        assert_eq!(input(&stated), (Relation::Coincident, None));
+    }
+}
+
+/// What a hole at x = 10 states for the stored place `fraction` on an edge
+/// along x between `ends`: its value, whether it is measured from the end of
+/// the edge, and whether it is assumed.
+fn place_between(fraction: f64, ends: [f64; 2]) -> (Option<ScalarDimension>, Option<bool>, bool) {
+    let mut document = edge_document(11, Some(fraction));
+    document.records.design_parameter_scopes[0]
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    document.records.design_entity_selection_operands = vec![entity(90, 900, Some(7))];
+    let point = |x: f64| FinitePoint3::new(Point3::new(x, 20.0, 30.0)).unwrap();
+    let mut side = edge_at(7, point(0.5 * (ends[0] + ends[1])));
+    side.witness.endpoints = Some(ends.map(point));
+    document.records.design_parameter_scopes[0].input_states = vec![state(4, vec![side])];
+    let stated = document.stated();
+    let HolePositions::Placed(points) = &hole(&stated).positions else {
+        panic!("expected a placed point")
+    };
+    let [input] = points[0].inputs.as_slice() else {
+        panic!("expected one input")
+    };
+    (
+        input.value.clone(),
+        input.reversed,
+        stated.noted(F3dLossCode::HoleEdgeFractionAssumed),
+    )
+}
+
+/// f3d.md: the place is `0` at the start of the edge and `1` at its end, and
+/// between them a fraction of the length of a straight edge.
+#[test]
+fn a_place_on_an_edge_is_compared_with_the_ends_of_the_edge() {
+    for (fraction, ends, reversed, assumed) in [
+        (0.5, [0.0, 20.0], None, false),
+        (0.5, [0.0, 24.0], None, true),
+        (0.0, [10.0, 50.0], None, false),
+        (1.0, [-30.0, 10.0], None, false),
+        (0.0, [10.0, 10.0], None, false),
+        // The edge runs from the other end.
+        (0.0, [50.0, 10.0], Some(true), true),
+        (1.0, [10.0, -30.0], Some(true), true),
+        (0.25, [40.0, 0.0], Some(true), true),
+        // The point lies at neither end.
+        (0.0, [0.0, 50.0], None, true),
+        (1.0, [0.0, 50.0], None, true),
+    ] {
+        let ratio = Dimension::Literal(FiniteReal::new(fraction).unwrap());
+        assert_eq!(
+            place_between(fraction, ends),
+            (Some(ScalarDimension::Ratio(ratio)), reversed, assumed),
+            "{fraction} {ends:?}"
+        );
+    }
+}
+
 /// A whole-body recipe operand of the hole at `record`, named by the scope
 /// reference at `ordinal`, whose reference has the candidate and preceding
 /// faces `faces`.
@@ -765,6 +882,7 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
         selector_offset: 61,
         token: "3".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 62,
         design_reference: 303,
         design_reference_offset: 63,
@@ -774,10 +892,21 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
         alternate_selector_edges: Vec::new(),
         operand_offset: None,
     });
-    assert_eq!(
-        through_all(&references, with(vec![named]), &[29], Vec::new(), body()),
-        unexplained
-    );
+    // A name with a nonzero discriminator that joins no face counts as none.
+    let mut discriminated = named.clone();
+    discriminated.recipe_references[0].discriminator = 0x0400_0200;
+    let mut joined = discriminated.clone();
+    joined.recipe_references[0].candidate_faces = face_ids(&[3]);
+    for (operand, expected) in [
+        (named, &unexplained),
+        (discriminated, &through),
+        (joined, &unexplained),
+    ] {
+        assert_eq!(
+            &through_all(&references, with(vec![operand]), &[29], Vec::new(), body()),
+            expected
+        );
+    }
     assert_eq!(
         through_all(
             &references,

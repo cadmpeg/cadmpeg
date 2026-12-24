@@ -11,6 +11,7 @@
 )]
 
 mod base_feature_history;
+mod consumed_states;
 mod edge_recipe_faces;
 mod treatment;
 
@@ -273,6 +274,7 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
             &[],
             Default::default(),
             &histories,
+            &[],
             &mut Vec::new(),
         )
     };
@@ -337,6 +339,7 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
             std::slice::from_ref(&operand),
             Default::default(),
             &histories,
+            &[],
             &mut Vec::new(),
         )
     };
@@ -432,6 +435,7 @@ fn state_pairs_use_raw_next_links_before_transitions_are_derived() {
         &[],
         Default::default(),
         &histories,
+        &[],
         &mut Vec::new(),
     );
     assert_eq!(bindings.len(), 2);
@@ -937,6 +941,7 @@ fn terminal_edge_recipe_faces_use_exact_then_alternate_references() {
             selector_offset: 0,
             token: "1".into(),
             token_integer: 0,
+            discriminator: 0,
             token_offset: 0,
             design_reference: 1,
             design_reference_offset: 0,
@@ -1555,6 +1560,7 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         selector_offset: 0,
         token: "1".into(),
         token_integer: 0,
+        discriminator: 0,
         token_offset: 0,
         design_reference: 1,
         design_reference_offset: 1,
@@ -1878,6 +1884,7 @@ fn edge_recipe_scope_binding_with_peer(
                     selector_offset: 0,
                     token: "1".into(),
                     token_integer: 0,
+                    discriminator: 0,
                     token_offset: 0,
                     design_reference: reference,
                     design_reference_offset: 0,
@@ -1899,6 +1906,7 @@ fn edge_recipe_scope_binding_with_peer(
                 selector: 1,
                 token: cadmpeg_core::nonblank_literal!("1"),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![reference],
                 ordinal: u32::try_from(index).unwrap(),
             }
@@ -1920,6 +1928,7 @@ fn edge_recipe_scope_binding_with_peer(
             tags: &tags,
         },
         &histories,
+        &[],
         &mut notes,
     );
     (bindings, notes)

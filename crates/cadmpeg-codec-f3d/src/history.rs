@@ -28,8 +28,10 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+mod added_cylinders;
 pub(crate) mod binding_histories;
 pub(crate) mod body_closures;
+pub(crate) mod datum_inputs;
 pub(crate) mod edge_operand_history;
 pub(crate) mod face_boundaries;
 pub(crate) mod face_motion;
@@ -66,6 +68,7 @@ pub(crate) mod chamfer_blends;
 pub(crate) mod combine_tools;
 mod compact;
 pub(crate) mod compact_lineage;
+mod delete_face;
 mod edge_bounded_face;
 mod edge_continuity;
 mod edge_flange;
@@ -86,6 +89,7 @@ pub(crate) mod linked_states;
 mod loop_index;
 mod output_blob;
 mod output_chain;
+mod own_edge;
 mod recipe_index;
 mod reference_edge;
 mod reference_face;
@@ -97,14 +101,17 @@ pub(crate) mod stored_bodies;
 pub(crate) mod surface_rows;
 mod topology_cache;
 mod treatment_index;
+pub(crate) mod trim_pieces;
 
 const EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7: f64 = 1.0e-7;
 const EPS_HISTORY_PARALLEL_DIRECTIONS_E7: f64 = 1.0e-7;
 const EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9: f64 = 1.0e-9;
 const EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12: f64 = 1.0e-12;
 const EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9: f64 = 1.0e-9;
-const EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E9: f64 = 1.0e-9;
-const EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E8: f64 = 1.0e-8;
+/// The sine of the angle whose cosine is `1 - 1e-9`.
+const MIRROR_PLANE_NORMAL_SINE: f64 = 4.472_135_953_881_546e-5;
+/// Millimetres between two planes that are one mirror plane.
+const MIRROR_PLANE_DISTANCE: f64 = 1.0e-8;
 const EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9: f64 = 1.0e-9;
 
 const PREAMBLE: &[u8] = b"\x0d\x0ehistory_stream";
@@ -452,12 +459,12 @@ fn decode_state_children(
     read_states(ctx, bytes, stream, width, &framing, Some(stream)).map(Some)
 }
 
-/// The BREP stream that holds the ASM history `history_id`.
-pub(crate) fn history_stream(history_id: &str) -> Option<&str> {
-    history_id
-        .strip_prefix(crate::ids::SCHEME_PREFIX)
-        .and_then(|id| id.rsplit_once(":asm-history#"))
-        .map(|(stream, _)| stream)
+/// The archive name of the BREP stream that holds the ASM history `history_id`.
+pub(crate) fn history_stream(history_id: &str) -> Option<String> {
+    let (stream, _) = history_id
+        .strip_prefix(crate::ids::SCHEME_PREFIX)?
+        .rsplit_once(":asm-history#")?;
+    crate::ids::decode_identity_key_component(stream)
 }
 
 /// Fill the bulletin boards and history records of each history of
@@ -476,8 +483,8 @@ pub(crate) fn restore_state_children(
             continue;
         };
         let Some(children) =
-            scan.try_with_entry_bytes(stream, |bytes| {
-                match decode_state_children(ctx, bytes, stream) {
+            scan.try_with_entry_bytes(&stream, |bytes| {
+                match decode_state_children(ctx, bytes, &stream) {
                     Ok(children) => Ok(children),
                     Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => Err(error),
                     Err(_) => Ok(None),

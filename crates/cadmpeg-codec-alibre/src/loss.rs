@@ -40,8 +40,6 @@ pub(crate) enum AlibreLossCode {
     EdgeToleranceUnresolved,
     /// A shell has no admissible member or owner.
     TopologyShellUnprojected,
-    /// A standalone source face has no shell owner required by the IR.
-    TopologyFaceOwnerUnprojected,
     /// A face states no loop on an unbounded surface, which no face covers whole.
     TopologyFaceBoundaryUnstated,
     /// A framed record has no leading source-name component.
@@ -80,6 +78,8 @@ pub(crate) enum AlibreLossCode {
     HistoryDirectionFlagAssumed,
     /// A variable fillet takes its first radius at the start of its edge chain in the stored direction of the edge.
     HistoryVariableFilletDirectionAssumed,
+    /// The blend of a variable fillet does not prove how the radius runs between its two ends.
+    HistoryVariableFilletLawUnproven,
     /// A state of the list is unreadable and gives no feature.
     HistoryStateUnread,
     /// A state stores an index that disagrees with its position in the state list.
@@ -153,7 +153,6 @@ impl AlibreLossCode {
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
             Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
             Self::TopologyShellUnprojected => "topology.shell-unprojected",
-            Self::TopologyFaceOwnerUnprojected => "topology.face-owner-unprojected",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::SourceRecordNameUnresolved => "source.record-name-unresolved",
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
@@ -177,6 +176,7 @@ impl AlibreLossCode {
             Self::HistoryVariableFilletDirectionAssumed => {
                 "history.variable-fillet-direction-assumed"
             }
+            Self::HistoryVariableFilletLawUnproven => "history.variable-fillet-law-unproven",
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStateIndexMismatch => "history.state-index-mismatch",
             Self::HistoryHolePositionUnresolved => "history.hole-position-unresolved",
@@ -219,7 +219,6 @@ impl AlibreLossCode {
             | Self::VertexToleranceUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::TopologyShellUnprojected
-            | Self::TopologyFaceOwnerUnprojected
             | Self::TopologyFaceBoundaryUnstated
             | Self::SourceRecordNameUnresolved
             | Self::SourceRecordExtensionsUnprojected
@@ -241,6 +240,7 @@ impl AlibreLossCode {
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
             | Self::HistoryVariableFilletDirectionAssumed
+            | Self::HistoryVariableFilletLawUnproven
             | Self::HistoryStateUnread
             | Self::HistoryStateIndexMismatch
             | Self::HistoryHolePositionUnresolved
@@ -280,7 +280,6 @@ impl AlibreLossCode {
             | Self::VertexToleranceUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::TopologyShellUnprojected
-            | Self::TopologyFaceOwnerUnprojected
             | Self::HeaderScaleUnverified => LossTaxonomy::GeometryNotTransferred,
             Self::SourceDialectUnverified | Self::AssemblyMemberDialectUnverified => {
                 LossTaxonomy::SourceDialectUnverified
@@ -309,6 +308,7 @@ impl AlibreLossCode {
             | Self::HistorySweepSettingsUnmapped
             | Self::HistoryDirectionFlagAssumed
             | Self::HistoryVariableFilletDirectionAssumed
+            | Self::HistoryVariableFilletLawUnproven
             | Self::HistoryStateUnread
             | Self::HistoryStateIndexMismatch
             | Self::HistoryHolePositionUnresolved
@@ -372,7 +372,6 @@ mod tests {
                 "vertex.tolerance-unresolved",
                 "edge.tolerance-unresolved",
                 "topology.shell-unprojected",
-                "topology.face-owner-unprojected",
                 "topology.face-boundary-unstated",
                 "source.record-name-unresolved",
                 "source.record-extensions-unprojected",
@@ -394,6 +393,7 @@ mod tests {
                 "history.sweep-sketch-unresolved",
                 "history.direction-flag-assumed",
                 "history.variable-fillet-direction-assumed",
+                "history.variable-fillet-law-unproven",
                 "history.state-unread",
                 "history.state-index-mismatch",
                 "history.hole-position-unresolved",

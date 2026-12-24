@@ -536,6 +536,11 @@ impl DesignCanvasImage {
     pub(crate) fn geometry(&self) -> &DesignCanvasGeometry {
         &self.geometry
     }
+    /// The name of the canvas.
+    pub(crate) fn label(&self) -> &str {
+        &self.geometry.label
+    }
+
     pub(crate) fn asset_name(&self) -> &str {
         &self.asset.name
     }

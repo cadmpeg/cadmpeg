@@ -66,7 +66,8 @@ pub(super) fn rib(
             depth.map(Limit::Amount)
         }
     };
-    let native_options = wall_finish(stored, source);
+    let mut native_options = wall_finish(stored, source);
+    wall_controls(stored, source, &mut native_options);
     let targets = if grouped(source, stored.body_group.value, DesignOperandRole::BODIES_A) {
         source.listed([stored.body_group.value], BODY)
     } else {
@@ -180,6 +181,43 @@ fn wall_finish(stored: &DesignRibOperation, source: &mut Source<'_>) -> NativeOp
         );
     }
     options
+}
+
+/// The set wall-control bytes and the curve entries with flag `0`, whose effect
+/// is not established. The native options keep each set byte, and the wall reads
+/// as if the byte were `0` and the flag `1`.
+fn wall_controls(
+    stored: &DesignRibOperation,
+    source: &mut Source<'_>,
+    options: &mut NativeOptions,
+) {
+    let names = [
+        ("0", cadmpeg_ir::codec_name!("f3d:wall_control_0")),
+        ("2", cadmpeg_ir::codec_name!("f3d:wall_control_2")),
+        ("4", cadmpeg_ir::codec_name!("f3d:wall_control_4")),
+    ];
+    let mut set = Vec::new();
+    for ((byte, name), control) in names.into_iter().zip(&stored.wall_controls) {
+        if control.value {
+            set.push(byte);
+            options.insert(name, NativeOption::Bool(Dimension::Literal(true)));
+        }
+    }
+    if stored.curves.iter().any(|curve| !curve.flag.value) {
+        source.assume(
+            F3dLossCode::FeatureRibWallControlAssumed,
+            "the wall is read as if every curve entry stored flag 1 (DR-1250)",
+        );
+    }
+    if !set.is_empty() {
+        source.assume(
+            F3dLossCode::FeatureRibWallControlAssumed,
+            format_args!(
+                "the wall is read as if wall-control byte {} were 0 (DR-1250)",
+                set.join(" and ")
+            ),
+        );
+    }
 }
 
 /// Whether `stated`, the value of owner record `record`, is 0: the owner record

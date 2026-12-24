@@ -8,7 +8,7 @@ use super::relation_geometry::{
     RELATION_PARAMETER_ROLE_REFERENCE,
 };
 use super::relation_loci::same_dimension_length;
-use super::scalars::FeatureObjectNames;
+use super::scalars::FeatureObjects;
 use super::selections::{
     variable_fillet_control_references, variable_fillet_dimension_index_for_feature,
 };
@@ -20,12 +20,14 @@ use crate::records::{
     FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole,
 };
 use cadmpeg_core::convert::f64_from_index;
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::design::feature::FeatureOperation as DesignOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 
 fn reference_name(source_name: &str, offset: Option<u64>, suffix: Option<u32>) -> String {
     let offset = offset
@@ -257,18 +259,14 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     .push(scalar);
             }
         }
-        let object_names = FeatureObjectNames::new(&lane.names);
-        let mut starts = Vec::<(Option<u64>, &crate::records::Feature)>::new();
-        for feature in native_features.iter() {
-            let start = object_names.of(feature).map(|name| name.offset);
-            starts.push((start, feature));
-        }
-        starts.sort_by_key(|left| (left.0.is_none(), left.0));
-        for (index, &(start, native_feature)) in starts.iter().enumerate() {
-            let end = starts.get(index + 1).and_then(|next| next.0);
+        let objects = FeatureObjects::among(native_features.iter(), lane);
+        for native_feature in native_features.iter() {
             let Some(indices) = by_owner.get(native_feature.id.as_str()) else {
                 continue;
             };
+            let object = objects.interval(native_feature);
+            let start = object.map(|(start, _)| u64_from_index(start));
+            let end = object.and_then(|(_, end)| end).map(u64_from_index);
             for &index in indices {
                 let parameter = &mut parameters[index];
                 if parameter.native_ref.is_some() {
@@ -1024,34 +1022,9 @@ pub(crate) struct VariableFilletObjects<'a> {
     /// The first history holding each record id, and the first variable
     /// fillet with that id in it.
     fillets: HashMap<&'a str, (usize, &'a crate::records::Feature)>,
-    /// The named objects, in every lane, of each history that holds a
-    /// variable fillet.
-    lane_objects: HashMap<usize, Vec<LaneObjects<'a>>>,
-}
-
-/// One lane's named history objects sorted by offset, with each record id's
-/// first position.
-struct LaneObjects<'a> {
-    starts: Vec<(u64, &'a crate::records::Feature)>,
-    first: HashMap<&'a str, usize>,
-}
-
-impl<'a> LaneObjects<'a> {
-    fn new(features: &'a [crate::records::Feature], lane: &FeatureInputLane) -> Self {
-        let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = Vec::new();
-        for candidate in features {
-            if let Some(name) = names.of(candidate) {
-                starts.push((name.offset, candidate));
-            }
-        }
-        starts.sort_unstable_by_key(|(left, _)| *left);
-        let mut first = HashMap::new();
-        for (index, (_, candidate)) in starts.iter().enumerate() {
-            first.entry(candidate.id.as_str()).or_insert(index);
-        }
-        Self { starts, first }
-    }
+    /// The objects, in every lane, of each history that holds a variable
+    /// fillet.
+    lane_objects: HashMap<usize, Vec<FeatureObjects<'a, 'a>>>,
 }
 
 impl<'a> VariableFilletObjects<'a> {
@@ -1076,7 +1049,9 @@ impl<'a> VariableFilletObjects<'a> {
             lane_objects.entry(*index).or_insert_with(|| {
                 let features = histories.get(*index).map(|history| &history.features[..]);
                 let features = features.unwrap_or_default();
-                let objects = lanes.iter().map(|lane| LaneObjects::new(features, lane));
+                let objects = lanes
+                    .iter()
+                    .map(|lane| FeatureObjects::among(features, lane));
                 objects.collect()
             });
         }
@@ -1091,23 +1066,18 @@ impl<'a> VariableFilletObjects<'a> {
         self.fillets.get(feature_ref).copied()
     }
 
-    /// Each lane that names `feature_ref` among the history's objects, with
-    /// the end of its object: the next object's start, else the payload end.
-    fn object_ends(&self, history: usize, feature_ref: &str) -> Vec<(&'a FeatureInputLane, usize)> {
+    /// Each lane that names `fillet` of the history, with the bytes of its
+    /// object.
+    fn spans<'s>(
+        &'s self,
+        history: usize,
+        fillet: &'s crate::records::Feature,
+    ) -> impl Iterator<Item = (&'a FeatureInputLane, Range<usize>)> + 's {
         let objects = self.lane_objects.get(&history).into_iter().flatten();
         self.lanes
             .iter()
             .zip(objects)
-            .filter_map(|(lane, objects)| {
-                let index = *objects.first.get(feature_ref)?;
-                let end = objects
-                    .starts
-                    .get(index + 1)
-                    .and_then(|(offset, _)| usize::try_from(*offset).ok())
-                    .unwrap_or(lane.native_payload.len());
-                Some((lane, end))
-            })
-            .collect()
+            .filter_map(|(lane, objects)| Some((lane, objects.span(fillet)?)))
     }
 }
 
@@ -1180,11 +1150,11 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
     let mut control_names = HashSet::<String>::new();
     let mut non_vertex_control_names = HashSet::<String>::new();
     let mut non_vertex_controls = Vec::new();
-    for (lane, object_end) in objects.object_ends(history, feature_ref) {
+    for (lane, object) in objects.spans(history, feature) {
         if only.is_some_and(|only| only.id != lane.id) {
             continue;
         }
-        let Some(controls) = variable_fillet_control_references(feature, lane, object_end) else {
+        let Some(controls) = variable_fillet_control_references(feature, lane, &object) else {
             continue;
         };
         for super::selections::VariableFilletControl(name, references) in controls {

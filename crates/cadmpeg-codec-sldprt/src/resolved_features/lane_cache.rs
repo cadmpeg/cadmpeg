@@ -10,12 +10,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use crate::records::{FeatureHistory, FeatureInputLane, SketchInputEntity};
 
 use super::compact_reference_planes::CompactReferencePlaneIndex;
-use super::holes::feature_object_byte_ranges;
+use super::holes::profile_objects;
 use super::profiles::{markers_by_owner, TerminalRelationCarriers};
 use super::reference_geometry::explicit_reference_plane_frame;
 use super::relation_geometry::LaneIds;
 use super::relation_table::{handle_declarations, lane_tables, SketchTable};
-use super::scalars::FeatureObjectNames;
+use super::scalars::FeatureObjects;
 use super::sketch_lists::{
     entity_markers, unchecked_record_conflict, ChordConflict, SketchRecordLists,
 };
@@ -32,8 +32,7 @@ pub(crate) struct CachedLane<'a> {
     relation_tables: OnceCell<Vec<SketchTable>>,
     handle_declarations: OnceCell<Vec<(usize, String)>>,
     record_markers: OnceCell<HashSet<&'a str>>,
-    feature_ranges: OnceCell<HashMap<&'a str, (usize, usize, usize)>>,
-    names: OnceCell<FeatureObjectNames<'a>>,
+    profile_objects: OnceCell<FeatureObjects<'a, 'a>>,
     markers_by_feature: OnceCell<HashMap<&'a str, Vec<&'a SketchInputEntity>>>,
     terminal_carriers: OnceCell<TerminalRelationCarriers<'a>>,
     lane_ids: OnceCell<LaneIds<'a>>,
@@ -50,8 +49,7 @@ impl<'a> CachedLane<'a> {
             relation_tables: OnceCell::new(),
             handle_declarations: OnceCell::new(),
             record_markers: OnceCell::new(),
-            feature_ranges: OnceCell::new(),
-            names: OnceCell::new(),
+            profile_objects: OnceCell::new(),
             markers_by_feature: OnceCell::new(),
             terminal_carriers: OnceCell::new(),
             lane_ids: OnceCell::new(),
@@ -86,14 +84,9 @@ impl<'a> CachedLane<'a> {
             .get_or_init(|| entity_markers(self.lane, self.record_lists()))
     }
 
-    pub(crate) fn feature_ranges(&self) -> &HashMap<&'a str, (usize, usize, usize)> {
-        self.feature_ranges
-            .get_or_init(|| feature_object_byte_ranges(self.histories, self.lane))
-    }
-
-    pub(crate) fn names(&self) -> &FeatureObjectNames<'a> {
-        self.names
-            .get_or_init(|| FeatureObjectNames::new(&self.lane.names))
+    pub(crate) fn profile_objects(&self) -> &FeatureObjects<'a, 'a> {
+        self.profile_objects
+            .get_or_init(|| profile_objects(self.histories, self.lane))
     }
 
     pub(crate) fn markers_by_feature(&self) -> &HashMap<&'a str, Vec<&'a SketchInputEntity>> {

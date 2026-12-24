@@ -2,15 +2,24 @@
 //! Dimensions: values that a parameter can drive, and references to
 //! parameters.
 
+use std::num::NonZeroU32;
+
 use cadmpeg_core::text::NonBlankString;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::ids::ProcessParameterId;
 use super::selection::OccurrencePath;
 use crate::design::ids::ParameterId;
+use crate::design::options::Hand;
+use crate::design::units::{PositiveArea, Quantity, ValueKind};
 use crate::ids::ProductDefinitionId;
+use crate::scalar::{
+    Angle, FiniteReal, Fraction, InteriorAngle, Length, NonNegativeLength, NonZeroLength,
+    NonZeroReal, PositiveLength, PositiveReal, SlopeAngle,
+};
 
 /// A value that a parameter can drive: a literal, or a binding to a
 /// parameter. A bound dimension stores no value.
@@ -43,6 +52,51 @@ impl<T: Copy, P> Dimension<T, P> {
             Self::Parameter(_) | Self::Negated(_) => None,
         }
     }
+}
+
+/// The value type of a dimension: the kind a parameter it binds has, whether
+/// `Negated` applies to it, and the values it admits.
+pub trait Bound: DeserializeOwned {
+    /// The value type's name in a finding.
+    const NAME: &'static str;
+    /// Whether the value type is a quantity, a Boolean, or an integer, which
+    /// `Negated` may bind.
+    const NEGATABLE: bool;
+    /// The kind a bound parameter has.
+    fn kind() -> ValueKind;
+}
+
+macro_rules! bound {
+    ($($type:ty => $name:literal, $negatable:literal, $kind:expr;)*) => {$(
+        impl Bound for $type {
+            const NAME: &'static str = $name;
+            const NEGATABLE: bool = $negatable;
+            fn kind() -> ValueKind {
+                $kind
+            }
+        }
+    )*};
+}
+
+bound! {
+    Length => "length", true, ValueKind::Quantity(Quantity::LENGTH);
+    NonZeroLength => "nonzero length", true, ValueKind::Quantity(Quantity::LENGTH);
+    PositiveLength => "positive length", true, ValueKind::Quantity(Quantity::LENGTH);
+    NonNegativeLength => "nonnegative length", true, ValueKind::Quantity(Quantity::LENGTH);
+    Angle => "angle", true, ValueKind::Quantity(Quantity::ANGLE);
+    SlopeAngle => "slope angle", true, ValueKind::Quantity(Quantity::ANGLE);
+    InteriorAngle => "interior angle", true, ValueKind::Quantity(Quantity::ANGLE);
+    FiniteReal => "real", true, ValueKind::Quantity(Quantity::REAL);
+    NonZeroReal => "nonzero real", true, ValueKind::Quantity(Quantity::REAL);
+    PositiveReal => "positive real", true, ValueKind::Quantity(Quantity::REAL);
+    Fraction => "fraction", true, ValueKind::Quantity(Quantity::REAL);
+    PositiveArea => "positive area", true, ValueKind::Quantity(Quantity::AREA);
+    bool => "Boolean", true, ValueKind::Boolean;
+    i64 => "integer", true, ValueKind::Integer;
+    u32 => "count", false, ValueKind::Integer;
+    NonZeroU32 => "nonzero count", false, ValueKind::Integer;
+    NonBlankString => "text", false, ValueKind::Text;
+    Hand => "hand", false, ValueKind::Text;
 }
 
 /// A value that a parameter can drive: a literal, or a binding to a
