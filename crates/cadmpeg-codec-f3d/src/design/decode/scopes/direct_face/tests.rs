@@ -187,6 +187,56 @@ fn a_scale_reads_at_each_frame_length_and_reference_count() {
 }
 
 #[test]
+fn a_uniform_scale_charges_a_tail_that_its_head_and_references_do_not_have() {
+    let several = [101, 102, 103, 104, 107, 106, 105];
+    let labeled = |table: &[u32]| labeled_scale_fixture(legacy_uniform_prefix(), table);
+    let plain = |count, tail| scale_fixture(count, tail, 0).0;
+    for (marked_head, bytes, members, stated) in [
+        (false, plain(5, 76), &[103][..], true),
+        (false, plain(5, 78), &[103], true),
+        (false, plain(6, 76), &[103, 104], true),
+        (false, plain(6, 77), &[103, 104], false),
+        (false, plain(6, 78), &[103, 104], false),
+        (false, labeled(&several[..5]), &[103], true),
+        (
+            false,
+            labeled(&[101, 102, 103, 104, 106, 105]),
+            &[103, 104],
+            true,
+        ),
+        (false, labeled(&several), &[103, 104, 107], false),
+        (true, plain(5, 76), &[103], false),
+        (true, plain(5, 77), &[103], true),
+        (true, plain(5, 78), &[103], true),
+        (true, plain(6, 72), &[103, 104], true),
+        (true, plain(6, 77), &[103, 104], true),
+        (true, labeled(&several), &[103, 104, 107], true),
+    ] {
+        let mut bytes = bytes;
+        append_scale_group(&mut bytes, 102, members);
+        if marked_head {
+            bytes.splice(20..21, [1, 0, 0, 0, 0]);
+        }
+        let mut losses = Vec::new();
+        let operation =
+            decode_scale_into(&bytes, 0, &HashMap::new(), &mut losses).expect("uniform Scale");
+        assert_eq!(
+            operation.assumed_layout, !stated,
+            "{marked_head} {members:?}"
+        );
+        assert_eq!(losses.len(), usize::from(!stated));
+        for loss in losses {
+            assert!(
+                loss.message
+                    .contains("has a scope tail of another length than its head marker"),
+                "{}",
+                loss.message
+            );
+        }
+    }
+}
+
+#[test]
 fn a_scale_reads_under_any_kind_spelling() {
     for (count, tail_length) in [(5, 72), (5, 76), (5, 77), (5, 78), (6, 76), (6, 78)] {
         let (english, _) = named_scale_fixture("Scale", count, tail_length, 0);
@@ -484,6 +534,15 @@ fn counted_group_scale_projects_the_ordered_groups() {
         assert_eq!(operation.further_body_group_record_indices, groups[1..]);
         assert_eq!(operation.center_record_index, 105);
         assert!((operation.uniform().unwrap().0.get() - 2.5).abs() < EPS_SCALE_VALUE);
+        assert!(operation.center_position.is_some());
+        let other_type = HashMap::from([(105, ("00000000-0000-0000-0000-000000000001", 3))]);
+        assert_eq!(
+            decode_scale(&bytes, 0, &other_type),
+            Some(DesignScaleOperation {
+                center_position: None,
+                ..operation
+            })
+        );
 
         let mut wrong_order = refs;
         wrong_order[1] = 200;
@@ -518,6 +577,9 @@ fn axis_owner_scale_form(modern: bool) {
     }
     prefix.extend_from_slice(&1_u32.to_le_bytes());
     append_marked_reference(&mut prefix, 102);
+    let mut two_bodies =
+        labeled_scale_fixture(prefix.clone(), &[201, 205, 209, 102, 103, 104, 106, 105]);
+    append_scale_group(&mut two_bodies, 102, &[103, 104]);
     let bytes = labeled_scale_fixture(prefix, &[201, 205, 209, 102, 103, 104, 105]);
     let mut scope = parse_scope(&bytes, 0).unwrap();
     scope.id = format!("{STREAM}:design-parameter-scope#0");
@@ -606,6 +668,8 @@ fn axis_owner_scale_form(modern: bool) {
     .fixture(&[201, 205, 209, 102, 103, 104, 105]);
     let mut typed_scope = parse_scope(&typed, 0).unwrap();
     typed_scope.id.clone_from(&scope.id);
+    let mut two_body_scope = parse_scope(&two_bodies, 0).unwrap();
+    two_body_scope.id.clone_from(&scope.id);
     let mut unlabeled = scope.clone();
     unlabeled.label = None;
     let layout = [crate::loss::F3dLossCode::FeatureScaleLayoutAssumed.kind()];
@@ -614,6 +678,7 @@ fn axis_owner_scale_form(modern: bool) {
         (&unused_factor, &scope, &layout[..]),
         (&typed, &typed_scope, &layout[..]),
         (&bytes, &unlabeled, &layout[..]),
+        (&two_bodies, &two_body_scope, &layout[..]),
     ] {
         let mut losses = Vec::new();
         let read = exact_scale_operation(

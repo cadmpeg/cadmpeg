@@ -524,6 +524,10 @@ fn a_scale_reports_an_unlisted_body_group_and_a_center_without_a_position() {
     };
     let unlisted = scaled(factors, &[], Some([1.0, 2.0, 3.0]));
     assert!(unlisted.noted(F3dLossCode::FeatureScaleUnlistedGroupsAssumed));
+    let [(bodies, Exactness::Inferred)] = &unlisted.inexact()[..] else {
+        panic!("one inferred field")
+    };
+    assert!(bodies.get("steps").is_none());
     let unplaced = scaled(factors, &[110], None);
     assert!(unplaced.lost("the position of the center"));
     assert_eq!(names(&transformed(&unplaced).bodies), [101, 111]);

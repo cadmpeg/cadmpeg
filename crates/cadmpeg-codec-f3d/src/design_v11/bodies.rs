@@ -404,8 +404,10 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
         )),
     );
     let center: Construction<_> = Construction::new(vec![reference], resolved);
-    if stored.assumed_layout {
+    if stored.assumed_layout || !unlisted.is_empty() {
         source.mark("value.bodies", Exactness::Inferred);
+    }
+    if stored.assumed_layout {
         source.mark("value.transformation", Exactness::Inferred);
     }
     transform_bodies(

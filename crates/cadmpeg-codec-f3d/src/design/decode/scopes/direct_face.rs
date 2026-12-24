@@ -42,7 +42,9 @@ use crate::layout::scale_counted_group_head as scale_counted;
 use crate::layout::scale_counted_group_suffix as scale_counted_suffix;
 use crate::layout::scale_matrix_marker_one_prologue as scale_matrix_one;
 use crate::layout::scale_matrix_marker_zero_prologue as scale_matrix_zero;
-use crate::layout::scale_owner_record_head as scale_head;
+use crate::layout::scale_owner_marker_one_head as scale_head_one;
+use crate::layout::scale_owner_marker_zero_head as scale_head_zero;
+use crate::layout::scale_owner_uniform_block as scale_uniform_block;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
@@ -1179,12 +1181,12 @@ fn counted_group_scale(
     )?;
     let factor_at = start + scale_counted::FACTOR;
     let factor = PositiveReal::new(View::f64_le_at(bytes, factor_at)?)?;
-    let point = exact_point_data_construction(bytes, records, [&center], stream_types)?;
+    let point = exact_point_data_construction(bytes, records, [&center], stream_types);
     Some(DesignScaleOperation {
         body_group_record_index: first,
         further_body_group_record_indices: second.into_iter().collect(),
         center_record_index: center,
-        center_position: Some(Located {
+        center_position: point.map(|point| Located {
             value: point.position,
             offset: point.position_offset,
         }),
@@ -1197,13 +1199,30 @@ fn counted_group_scale(
     })
 }
 
-const SCALE_SCOPE_TYPE_GUID: &str = "D45FD6C4-161B-4240-BFAC-83A7C2C97A0C";
+/// The type of an owner-backed Scale record.
+pub(super) const OWNER_SCALE_TYPE_GUID: &str = "D45FD6C4-161B-4240-BFAC-83A7C2C97A0C";
 
-/// Lengths of the scope tail, without its label, that the specification states
-/// for a uniform record.
-const SCALE_TAIL_LENGTHS: std::ops::RangeInclusive<u64> = 76..=78;
+/// The ordered references of a uniform record with one body.
+const SCALE_UNIFORM_REFERENCES: usize = 5;
 /// The ordered references of a per-axis record with one body.
 const SCALE_AXIS_REFERENCES: usize = 7;
+
+/// Whether the specification states a uniform record of this head with this
+/// count of ordered references and this scope tail, without the label.
+fn uniform_tail_is_stated(
+    marked_head: bool,
+    references: usize,
+    labeled: bool,
+    tail_length: u64,
+) -> bool {
+    match references.checked_sub(SCALE_UNIFORM_REFERENCES) {
+        Some(0) if marked_head => matches!(tail_length, 77 | 78),
+        Some(0) => matches!(tail_length, 76..=78),
+        Some(1) if !marked_head => tail_length == 76 || (labeled && tail_length == 78),
+        Some(_) => marked_head,
+        None => false,
+    }
+}
 
 /// The parameter owners that a Scale record names for its factors.
 #[derive(Debug, Clone, Copy)]
@@ -1214,6 +1233,8 @@ enum ScaleOwners {
 
 /// The members of a Scale record before its reference table.
 struct ScaleRecord {
+    /// Whether the head has marker `1`.
+    marked_head: bool,
     /// Scope offset and value of the uniform factor.
     factor: (usize, f64),
     center: u32,
@@ -1248,24 +1269,34 @@ fn scale_record(bytes: &[u8], scope: &DesignParameterScope) -> Option<ScaleRecor
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
     let record = bytes.get(start..table_at)?;
-    let head_run = record.get(scale_head::ZERO_RUN_9..scale_head::MARKER)?;
-    let factor_at = match *record.get(scale_head::MARKER)? {
-        0 if head_run.ends_with(&[0; 4]) => scale_head::LEN,
-        1 if View::u32_le_at(record, scale_head::LEN)? == 0 => scale_head::LEN + 4,
+    let head_run = record.get(indexed_header::LEN..scale_head_zero::MARKER)?;
+    let (marked_head, factor_at, mut at) = match *record.get(scale_head_zero::MARKER)? {
+        scale_head_zero::MARKER_VALUE
+            if record.get(scale_head_zero::ZERO_RUN_4..scale_head_zero::MARKER)? == [0; 4] =>
+        {
+            (false, scale_head_zero::FACTOR, scale_head_zero::LEN)
+        }
+        scale_head_one::MARKER_VALUE
+            if View::u32_le_at(record, scale_head_one::ZERO_WORD)?
+                == scale_head_one::ZERO_WORD_VALUE =>
+        {
+            (true, scale_head_one::FACTOR, scale_head_one::LEN)
+        }
         _ => return None,
     };
     let factor = View::f64_le_at(record, factor_at)?;
-    let mut at = factor_at + 8;
     let mut typed = false;
     let mut take =
         |at: &mut usize, type_guid| take_scale_reference(record, at, type_guid, &mut typed);
     let center = take(&mut at, POINT_DATA_TYPE_GUID)??;
     let uniform_owner = take(&mut at, PARAMETER_OWNER_TYPE_GUID)?;
-    if View::u32_le_at(record, at)? != 1 || record.get(at + 4) != Some(&0) {
+    if View::u32_le_at(record, at + scale_uniform_block::ONE)? != scale_uniform_block::ONE_VALUE
+        || *record.get(at + scale_uniform_block::ZERO)? != scale_uniform_block::ZERO_VALUE
+    {
         return None;
     }
-    let uniform = *record.get(at + 5)?;
-    at += 6;
+    let uniform = *record.get(at + scale_uniform_block::UNIFORM_FLAG)?;
+    at += scale_uniform_block::LEN;
     let axis_owners = [
         take(&mut at, PARAMETER_OWNER_TYPE_GUID)?,
         take(&mut at, PARAMETER_OWNER_TYPE_GUID)?,
@@ -1296,11 +1327,12 @@ fn scale_record(bytes: &[u8], scope: &DesignParameterScope) -> Option<ScaleRecor
     {
         return None;
     }
-    let null_guid =
-        crate::bytes::lp_utf16_bounded_view(record, at, 36..=36).is_some_and(|(guid, end)| {
-            guid.eq_str("00000000-0000-0000-0000-000000000000")
-                && record.get(end..) == Some(&[0; 3][..])
-        });
+    let null_guid = scale_guid_closes_prefix(
+        bytes,
+        start.checked_add(at)?,
+        scope.reference_count_offset(),
+    )
+    .is_some();
     let unused_factor = matches!(owners, ScaleOwners::PerAxis(_)) && factor != 0.0;
     let unstated = [
         (
@@ -1316,6 +1348,7 @@ fn scale_record(bytes: &[u8], scope: &DesignParameterScope) -> Option<ScaleRecor
         ),
     ];
     Some(ScaleRecord {
+        marked_head,
         factor: (start.checked_add(factor_at)?, factor),
         center,
         owners,
@@ -1363,17 +1396,16 @@ fn unstated_scale_scope(
     };
     let references = scope.reference_members().values().copied();
     let listed = references.clone().skip(owner_count + 1);
-    let table_agrees = record.groups.first().is_some_and(|group| {
-        match group_member_indices(bytes, records, *group) {
-            Some(members) => {
-                listed.clone().count() == members.len() + 2
-                    && members
-                        .iter()
-                        .copied()
-                        .eq(listed.clone().take(members.len()))
-            }
-            None => listed.clone().count() == 3,
-        }
+    let members = record
+        .groups
+        .first()
+        .and_then(|group| group_member_indices(bytes, records, *group));
+    let table_agrees = members.as_ref().is_none_or(|members| {
+        listed.clone().count() == members.len() + 2
+            && members
+                .iter()
+                .copied()
+                .eq(listed.clone().take(members.len()))
     });
     let tail_length = scope
         .kind_offset()
@@ -1381,25 +1413,38 @@ fn unstated_scale_scope(
         .and_then(|prefix| parameter_scope_payload_length(scope)?.checked_sub(prefix));
     let uniform = matches!(record.owners, ScaleOwners::Uniform);
     let record_type = stream_types.get(&u64::from(scope.record_index));
+    let count = references.count();
+    let labeled = scope.label.is_some();
     conditions_met([
+        (
+            members.is_none() && listed.count() != 3,
+            "a body group that does not read and a reference table for several bodies",
+        ),
         (
             !table_agrees,
             "a reference table that does not list the members of the body group",
         ),
         (
-            uniform && !tail_length.is_some_and(|length| SCALE_TAIL_LENGTHS.contains(&length)),
-            "a scope tail of another length",
+            uniform
+                && !tail_length.is_some_and(|length| {
+                    uniform_tail_is_stated(record.marked_head, count, labeled, length)
+                }),
+            "a scope tail of another length than its head marker and its count of references have",
         ),
         (
-            !uniform && (scope.label.is_none() || references.count() != SCALE_AXIS_REFERENCES),
-            "axis owners in a scope without a label or with several bodies",
+            !uniform && !labeled,
+            "axis owners in a scope without a label",
+        ),
+        (
+            !uniform && count != SCALE_AXIS_REFERENCES,
+            "axis owners and a reference table for several bodies",
         ),
         (
             record_type.is_none(),
             "a record type that the type table does not give",
         ),
         (
-            record_type.is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(SCALE_SCOPE_TYPE_GUID)),
+            record_type.is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(OWNER_SCALE_TYPE_GUID)),
             "another record type",
         ),
     ])
