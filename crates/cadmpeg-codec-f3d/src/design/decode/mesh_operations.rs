@@ -8,7 +8,9 @@ use crate::layout::indexed_design_record_header as header;
 use crate::layout::mesh_operation_group_prefix as group;
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::paramesh_operation_member_prefix as member;
-use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
+use crate::records::feature::mesh_operation::{
+    DesignMeshOperation, DesignMeshSettings, PLANE_CUT_KIND,
+};
 use crate::records::feature::mesh_sources::DesignMeshSource;
 use crate::records::feature::mesh_tessellation::{
     DesignMeshTessellation, DesignMeshTessellationOperand,
@@ -70,8 +72,9 @@ pub(crate) fn read(
             "MeshTessellate"
                 | "Convert Mesh"
                 | "MeshSeparate"
-                | "MeshPlaneCut"
+                | PLANE_CUT_KIND
                 | combine::SOURCE_KIND
+                | FACE_GROUPS_KIND
         ) && MeshOperationKind::from_name(kind).is_none()
         {
             continue;
@@ -103,10 +106,47 @@ pub(crate) fn read(
         let Some(records) = indexed.as_ref() else {
             continue;
         };
+        let source = |wrapper, group: Option<u32>| -> Result<DesignMeshSource, CodecError> {
+            let Some(group) = group else {
+                return Ok(DesignMeshSource {
+                    wrapper,
+                    ..Default::default()
+                });
+            };
+            let held = records.group_body_references(ctx, group)?;
+            Ok(DesignMeshSource {
+                wrapper,
+                group: Some(group),
+                declared_count: held.declared_count,
+                members: held.member_references,
+                bodies: held.references,
+                selections: held.selections,
+                complete: held.framing.is_none(),
+            })
+        };
+        if kind == FACE_GROUPS_KIND {
+            for member in scope.reference_members().values() {
+                let held = source(None, Some(*member))?;
+                if held.declared_count.is_some() {
+                    out.sources.push((scope.id.clone(), vec![held]));
+                    break;
+                }
+            }
+            continue;
+        }
         if kind == combine::SOURCE_KIND {
             let Ok(parsed) = records.combine_scope(ctx, scope.record_index)? else {
                 continue;
             };
+            if let Some((groups, operation)) = parsed.operation() {
+                let sources = groups
+                    .into_iter()
+                    .map(|group| source(None, group))
+                    .collect::<Result<Vec<_>, _>>()?;
+                out.sources.push((scope.id.clone(), sources));
+                out.operations.push((scope.id.clone(), operation));
+                continue;
+            }
             let mut omitted = Vec::new();
             if parsed.flag.is_some() {
                 omitted.push("the combine scope flag");
@@ -163,10 +203,16 @@ pub(crate) fn read(
             out.omitted(scope, &omitted);
             continue;
         }
-        if kind == "MeshPlaneCut" {
+        if kind == PLANE_CUT_KIND {
             let Ok(parsed) = records.plane_cut_scope(scope.record_index) else {
                 continue;
             };
+            if let Some((group, operation)) = parsed.operation() {
+                out.sources
+                    .push((scope.id.clone(), vec![source(None, Some(group))?]));
+                out.operations.push((scope.id.clone(), operation));
+                continue;
+            }
             let mut omitted = Vec::new();
             if !parsed.prefix.is_empty() {
                 omitted.push("the plane-cut prefix bytes");
@@ -230,6 +276,19 @@ pub(crate) fn read(
             let Ok(parsed) = records.separate_scope(ctx, scope.record_index)? else {
                 continue;
             };
+            if let Some((group, operation)) = parsed.operation() {
+                out.sources
+                    .push((scope.id.clone(), vec![source(None, Some(group))?]));
+                out.operations.push((scope.id.clone(), operation));
+                out.omitted(
+                    scope,
+                    &[
+                        "the separated body references",
+                        "the separation source auxiliary fields",
+                    ],
+                );
+                continue;
+            }
             let mut omitted = Vec::new();
             if !parsed.frame.window().is_empty() {
                 omitted.push("the separation scope bytes");
@@ -284,6 +343,7 @@ pub(crate) fn read(
                     owners: parsed.owners,
                     operand_count: parsed.operand_count,
                     operands,
+                    quads: parsed.quads,
                     refinement: parsed.refinement,
                     deviations: deviations
                         .into_iter()
@@ -293,24 +353,6 @@ pub(crate) fn read(
             ));
             continue;
         }
-        let source = |wrapper, group: Option<u32>| -> Result<DesignMeshSource, CodecError> {
-            let Some(group) = group else {
-                return Ok(DesignMeshSource {
-                    wrapper,
-                    ..Default::default()
-                });
-            };
-            let held = records.group_body_references(ctx, group)?;
-            Ok(DesignMeshSource {
-                wrapper,
-                group: Some(group),
-                declared_count: held.declared_count,
-                members: held.member_references,
-                bodies: held.references,
-                selections: held.selections,
-                complete: held.framing.is_none(),
-            })
-        };
         if let Some(operation) = MeshOperationKind::from_name(kind) {
             let Ok(frame) = records.validate_scope(operation, scope.record_index) else {
                 continue;
@@ -363,15 +405,9 @@ pub(crate) fn read(
                 MeshOperationFields::Section { .. } => {
                     omitted.push("the section group and sketch reference slots");
                 }
-                MeshOperationFields::Repair { .. } => {
-                    omitted.push("the repair method and rebuild selectors");
-                }
-                MeshOperationFields::Remesh { .. } => {
-                    omitted.push(
-                        "the remesh distribution and target selectors and the sharp-edges and boundary flags",
-                    );
-                }
                 MeshOperationFields::Reduce { .. }
+                | MeshOperationFields::Repair { .. }
+                | MeshOperationFields::Remesh { .. }
                 | MeshOperationFields::Smooth { .. }
                 | MeshOperationFields::Shell { .. }
                 | MeshOperationFields::ReverseNormals
@@ -385,17 +421,34 @@ pub(crate) fn read(
                 continue;
             };
             let mut omitted = Vec::new();
-            if parsed.control.is_some() {
-                omitted.push("the conversion method selector");
-            }
-            if parsed.prefix_word.is_some() {
-                omitted.push("the scope prefix word");
+            if let Some(method) = parsed.control.filter(|_| parsed.tail_error.is_none()) {
+                out.operations.push((
+                    scope.id.clone(),
+                    DesignMeshOperation {
+                        prefix_word: parsed.prefix_word,
+                        input_geometry: None,
+                        output_geometry: None,
+                        settings: DesignMeshSettings::Convert { method },
+                        deviations: parsed
+                            .deviations
+                            .iter()
+                            .map(|(field, value)| ((*field).to_owned(), *value))
+                            .collect(),
+                    },
+                ));
+            } else {
+                if parsed.control.is_some() {
+                    omitted.push("the conversion method selector");
+                }
+                if parsed.prefix_word.is_some() {
+                    omitted.push("the scope prefix word");
+                }
+                if !parsed.deviations.is_empty() {
+                    omitted.push("the nonstandard scope fields");
+                }
             }
             if parsed.tail_control.is_some() {
                 omitted.push("the output envelope word");
-            }
-            if !parsed.deviations.is_empty() {
-                omitted.push("the nonstandard scope fields");
             }
             if parsed.output_wrappers.iter().any(|wrapper| *wrapper != 0) {
                 omitted.push("the output wrapper references");
@@ -438,6 +491,8 @@ pub(crate) fn read(
     Ok(out)
 }
 
+const FACE_GROUPS_KIND: &str = "GenerateFaceGroups";
+
 /// One record reference slot of a mesh operation scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MeshReference<'a> {
@@ -445,6 +500,16 @@ pub(crate) enum MeshReference<'a> {
     Local(u32),
     TypedLocal { target: u32, inline_type: &'a str },
     Other(&'a [u8]),
+}
+
+impl MeshReference<'_> {
+    /// The record of the stream that the reference names.
+    fn local(self) -> Option<u32> {
+        match self {
+            Self::Local(target) | Self::TypedLocal { target, .. } => Some(target),
+            Self::Null | Self::Other(_) => None,
+        }
+    }
 }
 
 /// Read the reference slot at the position of `view` and advance past it.
@@ -571,10 +636,38 @@ fn stated_settings(fields: MeshOperationFields) -> Option<DesignMeshSettings> {
         },
         MeshOperationFields::ReverseNormals => DesignMeshSettings::ReverseNormals,
         MeshOperationFields::Remove => DesignMeshSettings::Remove,
-        MeshOperationFields::Section { .. }
-        | MeshOperationFields::Repair { .. }
-        | MeshOperationFields::Remesh { .. }
-        | MeshOperationFields::Shell { .. } => return None,
+        MeshOperationFields::Repair {
+            density_owner,
+            offset_owner,
+            rebuild_mode,
+            method,
+        } => DesignMeshSettings::Repair {
+            density_owner: owner(density_owner),
+            offset_owner: owner(offset_owner),
+            rebuild_mode,
+            method,
+        },
+        MeshOperationFields::Remesh {
+            density_owner,
+            preserve_sharp_edges,
+            distribution,
+            shape_preservation_owner,
+            preserve_boundaries,
+            edge_length_owner,
+            target,
+        } => DesignMeshSettings::Remesh {
+            density_owner,
+            preserve_sharp_edges,
+            distribution,
+            shape_preservation_owner,
+            preserve_boundaries,
+            edge_length_owner,
+            target,
+        },
+        MeshOperationFields::Shell { thickness_owner } => DesignMeshSettings::Shell {
+            thickness_owner: owner(thickness_owner),
+        },
+        MeshOperationFields::Section { .. } => return None,
     })
 }
 

@@ -13,11 +13,11 @@ use cadmpeg_asm::history::materialize_record_table;
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 
-use super::{contour::attachment::selectors_by_token, operands};
+use super::open_history::{self, OpenHistory};
+use super::operands;
 use crate::feature::edge_selection::historical::{self, SelectedEdge};
-use crate::feature::history_states::{Cut, History, Read, Walked};
+use crate::feature::history_states::{Cut, History, Walked};
 use crate::feature::{FeatureFamily, FeatureInventory};
-use crate::kernel::ActiveCarrierState;
 
 // resource-cap: MAX_PLATE_INPUT_WORK = 4
 const MAX_PLATE_INPUT_WORK: usize = 1 << 21;
@@ -112,22 +112,17 @@ pub(in crate::feature) fn read(
     if plates.is_empty() {
         return Ok(());
     }
-    let ActiveCarrierState::Selected(carrier) = &document.active_carrier else {
-        return Ok(());
-    };
-    if !historical::supported_schema(carrier.schema) {
-        return Ok(());
-    }
-    let selectors = selectors_by_token(ctx, document)?;
-    if selectors.len() != 1 {
-        return Ok(());
-    }
-    let Read::Closed(closed) = history.read(ctx, None)? else {
+    let Some(OpenHistory {
+        selectors,
+        schema,
+        chain,
+    }) = open_history::read(ctx, document, history)?
+    else {
         return Ok(());
     };
     let mut before = BTreeMap::<u32, Vec<&Wanted<'_>>>::new();
     for wanted in &plates {
-        let after = closed.index.first.get(&wanted.plate.header.source_index);
+        let after = chain.index.first.get(&wanted.plate.header.source_index);
         if let Some(ordinal) = after.and_then(|after| after.checked_sub(1)) {
             before.entry(ordinal).or_default().push(wanted);
         }
@@ -135,13 +130,13 @@ pub(in crate::feature) fn read(
     let Some((&oldest, _)) = before.first_key_value() else {
         return Ok(());
     };
-    let Some(archive) = closed.archive() else {
+    let Some(archive) = chain.archive() else {
         return Ok(());
     };
     let work = WorkBudget::new(MAX_PLATE_INPUT_WORK);
     let mut resolved = HashMap::<Key, SelectedEdge>::new();
     let mut ambiguous = HashSet::<Key>::new();
-    let walked = closed.walk_back_to(oldest, |state| {
+    let walked = chain.walk_back_to(oldest, |state| {
         let Some(before) = before.get(&state.ordinal) else {
             return Ok(());
         };
@@ -158,7 +153,7 @@ pub(in crate::feature) fn read(
             let Some(stored) = selectors.get(token) else {
                 continue;
             };
-            let mut selected = match historical::selected(ctx, &table, stored, carrier.schema) {
+            let mut selected = match historical::selected(ctx, &table, stored, schema) {
                 Ok(selected) => selected,
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error.into()),
                 Err(_) => continue,

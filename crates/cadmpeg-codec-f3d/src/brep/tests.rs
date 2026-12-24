@@ -93,6 +93,34 @@ fn generic_tag_payload_accepts_both_equal_envelope_versions() {
 }
 
 #[test]
+fn a_face_group_of_version_three_states_its_discriminator() {
+    for (word, read) in [
+        (0, Some(0)),
+        (67_109_376, Some(67_109_376)),
+        (i64::from(u32::MAX), Some(u32::MAX)),
+        (-1, None),
+        (i64::from(u32::MAX) + 1, None),
+    ] {
+        let attribute = generic_tag_attribute(
+            AttributeTarget::Face(FaceId::mint("f3d:test:face#1").expect("identity grammar")),
+            (3, 3),
+            1,
+            vec![
+                AttributeValue::Integer(1),
+                AttributeValue::String("2".into()),
+                AttributeValue::Integer(0),
+                AttributeValue::Integer(2),
+                AttributeValue::Integer(307),
+                AttributeValue::Integer(309),
+                AttributeValue::Integer(word),
+            ],
+        );
+        let tags = persistent_subentity_tags(&attribute).unwrap();
+        assert_eq!(tags.first().map(|tag| tag.discriminator), read, "{word}");
+    }
+}
+
+#[test]
 fn generic_tag_payload_rejects_mixed_or_unsupported_envelope_versions() {
     let groups = vec![
         AttributeValue::Integer(7),
@@ -407,6 +435,7 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
                 selector: 1,
                 token: cadmpeg_core::text::NonBlankString::new("97").unwrap(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![1],
                 ordinal: 0,
             },
@@ -416,6 +445,7 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
                 selector: 1,
                 token: cadmpeg_core::text::NonBlankString::new("97").unwrap(),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![3],
                 ordinal: 0,
             },

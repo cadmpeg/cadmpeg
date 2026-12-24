@@ -19,7 +19,7 @@ use super::feature::ReadFeature;
 use super::operand::{Links, ReadSelection};
 use super::operation::ReadOperation;
 use super::v11::sketches::StoredSketch;
-use super::{placed, property, ObjectRecord, PropertyRecord};
+use super::{property, ObjectRecord, PropertyRecord};
 use crate::topology_transfer::TopologyOccurrence;
 
 /// The scalar properties that a wall states as dimensions.
@@ -792,7 +792,7 @@ impl<'a> StoredShapes<'a> {
     fn outward_normal(&self, id: &str) -> Option<Vector3> {
         let face = self.faces.get(id)?;
         let surface = self.surfaces.get(face.surface.as_str())?;
-        let shown = placed::surface(surface)?;
+        let shown = surface.geometry.solved()?.flattened()?;
         let SolvedSurfaceGeometry::Plane(plane) = shown.as_ref() else {
             return None;
         };

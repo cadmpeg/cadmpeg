@@ -105,9 +105,9 @@ fn edge_and_vertex_appearance_bindings_have_counted_export_loss() {
 }
 
 #[test]
-fn appearance_bindings_in_a_stored_state_have_counted_export_loss_and_colour_no_face() {
+fn appearance_bindings_in_a_stored_state_have_counted_export_loss() {
     let mut ir = cube();
-    let appearance = appearance(Some("moVisualProperties_c"));
+    let appearance = appearance(None);
     let state = StateRef {
         configuration: Some("test:model:configuration#other".try_into().unwrap()),
         of: Evaluated::State(Position::Start(
@@ -139,14 +139,15 @@ fn appearance_bindings_in_a_stored_state_have_counted_export_loss_and_colour_no_
     }
     ir.model.appearances.push(appearance);
 
-    assert_eq!(
-        crate::writer::face_colors(&ir),
-        std::collections::HashMap::new()
-    );
     assert_loss(
         &ir,
         SldprtLossCode::WriterAppearanceBindingsOmitted,
-        "2 appearance binding to a face or body of a stored state record(s)",
+        "1 face appearance binding(s)",
+    );
+    assert_loss(
+        &ir,
+        SldprtLossCode::WriterMaterialsOmitted,
+        "1 appearance or body record(s) are bound to a body that shows another colour",
     );
 }
 

@@ -235,6 +235,7 @@ fn a_boolean_operator_with_an_undecided_operand_decides_no_suppression() {
         "true or false",
         "not false",
         "true != false",
+        "true == (1[mm] < 2[mm])",
         "if(true, true, $0)",
     ] {
         assert!(reports_stateless(&suppressed_by_text(text)), "{text}");
@@ -243,6 +244,7 @@ fn a_boolean_operator_with_an_undecided_operand_decides_no_suppression() {
         "true and false",
         "false or false",
         "not (true or false)",
+        "2 * 3 > 1[in] / 1[mm]",
         "if(true, false, $0)",
         "if(false, true, false)",
     ] {

@@ -25,7 +25,11 @@ use crate::design::decode::external_derive::{
     decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_TYPE,
 };
 use crate::loss::F3dLossCode;
+use crate::records::feature::derived_base::is_derived_base_kind;
+use crate::records::identity::Located;
 use crate::xref::message_name;
+
+pub(super) mod single;
 
 /// The derive records of one archive member and the members its Redirections
 /// table lists as derived sources.
@@ -68,11 +72,30 @@ impl Followed {
     }
 }
 
+cadmpeg_core::named_optional_field!(deserialize_label, Located<String>, "label");
+
 /// A scope row of the Design stream, as far as the join reads it.
 #[derive(Deserialize)]
 struct ScopeRow {
     id: String,
     record_index: u64,
+    #[serde(default)]
+    kind: String,
+    /// The custom label that the scope tail stores.
+    #[serde(default, deserialize_with = "deserialize_label")]
+    label: Option<Located<String>>,
+}
+
+/// The name of the timeline item of `derive`, whose derived base scopes are
+/// `scopes`: the first custom label of a scope, else the name that the derive
+/// record stores.
+fn item_name<'a>(derive: &'a DesignExternalDerive, scopes: &[&'a ScopeRow]) -> Option<&'a str> {
+    scopes
+        .iter()
+        .filter_map(|row| row.label.as_ref())
+        .map(|label| label.value.as_str())
+        .chain([derive.derived_name.as_str()])
+        .find(|name| !name.trim().is_empty())
 }
 
 fn read_document(
@@ -184,14 +207,14 @@ pub(super) fn resolve(
     Ok(followed)
 }
 
-/// The derive scopes of the Design streams by the placement scope of their
+/// The scope rows of the Design streams by the placement scope of their
 /// member (`None` for the root) and record index.
 fn scope_ids(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     ir: &cadmpeg_ir::CadIr,
-) -> Result<BTreeMap<Option<String>, BTreeMap<u64, String>>, CodecError> {
-    let mut scopes = BTreeMap::<Option<String>, BTreeMap<u64, String>>::new();
+) -> Result<BTreeMap<Option<String>, BTreeMap<u64, ScopeRow>>, CodecError> {
+    let mut scopes = BTreeMap::<Option<String>, BTreeMap<u64, ScopeRow>>::new();
     let Some(namespace) = ir.native.own(token) else {
         return Ok(scopes);
     };
@@ -203,7 +226,7 @@ fn scope_ids(
         scopes
             .entry(member)
             .or_default()
-            .insert(row.record_index, row.id);
+            .insert(row.record_index, row);
     }
     Ok(scopes)
 }
@@ -379,9 +402,62 @@ fn link_features(
     linked
 }
 
+/// The position in `features` of the native timeline item of the derive record
+/// `record_index` of the document with the placement scope `member` (`None` for
+/// the root).
+fn timeline_item(features: &[Feature], member: Option<&str>, record_index: u32) -> Option<usize> {
+    let suffix = format!(":{record_index}");
+    features.iter().position(|feature| {
+        let own = feature
+            .native_ref
+            .as_ref()
+            .and_then(|native| crate::ids::member_key(native.as_str()));
+        own == member
+            && feature.id.as_str().ends_with(&suffix)
+            && matches!(
+                &feature.definition.operation,
+                FeatureOperation::Native { kind, .. }
+                    if kind.as_str().strip_prefix("f3d:").is_some_and(|name| {
+                        name.eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)
+                    })
+            )
+    })
+}
+
+/// The position in `features` of the one feature whose native record is in
+/// `scopes`; `None` where none or several are.
+fn scope_feature(features: &[Feature], scopes: &[&str]) -> Option<usize> {
+    let mut found = features
+        .iter()
+        .enumerate()
+        .filter(|(_, feature)| {
+            feature
+                .native_ref
+                .as_ref()
+                .is_some_and(|native| scopes.contains(&native.as_str()))
+        })
+        .map(|(at, _)| at);
+    let at = found.next()?;
+    found.next().is_none().then_some(at)
+}
+
+/// The number of source elements of `derive` that are neither a body nor a
+/// sketch, which its link does not state.
+fn other_elements(derive: &DesignExternalDerive) -> usize {
+    derive
+        .source_targets
+        .iter()
+        .filter(|target| {
+            !derive.body_targets.contains(target) && !derive.sketch_targets.contains(target)
+        })
+        .collect::<BTreeSet<_>>()
+        .len()
+}
+
 /// Gives each followed source member that the merge did not read an external
 /// definition, and links the stored feature of each derive scope to the
-/// definition of its source member.
+/// definition of its source member. The timeline item of a derive takes the
+/// custom label of its scope, else the name that the derive record stores.
 pub(super) fn apply(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -407,10 +483,15 @@ pub(super) fn apply(
             .any(|definition| definition.id == id)
         {
             ctx.charge_entities(1, "F3Z derive source definition")?;
-            ir.model.product_definitions.push(ProductDefinition::new(
-                id.clone(),
-                Storage::External(document.clone()),
-            ));
+            let mut definition =
+                ProductDefinition::new(id.clone(), Storage::External(document.clone()));
+            definition.label = followed
+                .documents
+                .values()
+                .flatten()
+                .find(|(derive, to)| to == path && !derive.source_name.trim().is_empty())
+                .map(|(derive, _)| derive.source_name.clone());
+            ir.model.product_definitions.push(definition);
         }
         definitions.insert(path.clone(), id);
     }
@@ -424,7 +505,7 @@ pub(super) fn apply(
                 .get(from)
                 .map(|(_, scope)| Some(scope.clone()))
         };
-        let rows = member.and_then(|member| scopes.get(&member));
+        let rows = member.as_ref().and_then(|member| scopes.get(member));
         for (derive, to) in derives {
             let Some(definition) = definitions.get(to) else {
                 continue;
@@ -438,12 +519,40 @@ pub(super) fn apply(
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            let sketches = followed
-                .merged
-                .get(to)
-                .map(|(_, scope)| merged_sketches(ir, scope, &derive.sketch_targets))
-                .unwrap_or_default();
-            let selection = source_selection(&derive.body_targets, &sketches, definition);
+            let item = member.as_ref().and_then(|member| {
+                timeline_item(&ir.design.features, member.as_deref(), derive.record_index)
+            });
+            let bases = wanted
+                .iter()
+                .copied()
+                .filter(|row| is_derived_base_kind(&row.kind))
+                .collect::<Vec<_>>();
+            let named = item.or_else(|| {
+                let ids = bases.iter().map(|row| row.id.as_str()).collect::<Vec<_>>();
+                scope_feature(&ir.design.features, &ids)
+            });
+            if let (Some(feature), Some(name)) = (
+                named.and_then(|at| ir.design.features.get_mut(at)),
+                item_name(derive, &bases),
+            ) {
+                feature.name = Some(name.to_owned());
+            }
+            // The link names a sketch that the merge did not read by its record
+            // index, as it names a body.
+            let source_scope = followed.merged.get(to).map(|(_, scope)| scope.as_str());
+            let mut targets = derive.body_targets.clone();
+            let mut sketches = Vec::new();
+            for target in &derive.sketch_targets {
+                let read = source_scope.and_then(|scope| {
+                    merged_sketches(ir, scope, std::slice::from_ref(target)).pop()
+                });
+                match read {
+                    Some(sketch) => sketches.push(sketch),
+                    None => targets.push(*target),
+                }
+            }
+            let selection = source_selection(&targets, &sketches, definition);
+            let wanted = wanted.iter().map(|row| &row.id).collect::<Vec<_>>();
             let mut linked = link_features(
                 &mut ir.design.features,
                 &wanted,
@@ -451,12 +560,23 @@ pub(super) fn apply(
                 selection.as_ref(),
             );
             if linked.is_empty() {
-                if let Some(selection) = selection.as_ref() {
-                    if link_timeline_item(&mut ir.design.features, derive.record_index, selection) {
+                let item = item.and_then(|at| ir.design.features.get_mut(at));
+                if let (Some(selection), Some(item)) = (selection.as_ref(), item) {
+                    if link_timeline_item(
+                        std::slice::from_mut(item),
+                        derive.record_index,
+                        selection,
+                    ) {
                         linked.push(format!(
                             "timeline item of derive record {}",
                             derive.record_index
                         ));
+                        if !derive.body_targets.is_empty() {
+                            losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+                                "derive record {}: its timeline item links the source and does not state the derived bodies.",
+                                derive.record_index
+                            )));
+                        }
                     }
                 }
             }
@@ -493,6 +613,13 @@ pub(super) fn apply(
                         (!loss.message.contains(native_ref.as_str())).then_some(loss)
                     })
                     .collect();
+            }
+            let others = other_elements(derive);
+            if others > 0 && !linked.is_empty() {
+                losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+                    "derive record {}: the link does not state {others} source element(s) that are neither a body nor a sketch.",
+                    derive.record_index
+                )));
             }
             let known = followed
                 .identities

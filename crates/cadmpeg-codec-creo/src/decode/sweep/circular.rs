@@ -139,7 +139,7 @@ pub(in super::super) fn transfer_resolved_circular_extrusion_breps(
                 std::f64::consts::TAU,
                 &cap_record,
                 &mut refusal,
-            )?;
+            );
             let records = refusal.take_records();
             match cap {
                 Some(cap) if records.is_empty() => cap,
@@ -518,7 +518,6 @@ mod tests {
                 &"cap",
                 &mut crate::lane_refusal::LaneRefusals::new(),
             )
-            .expect("compute the circular pcurve")
             .expect("cap pcurve");
             let PcurveGeometry::Nurbs { .. } = &geometry else {
                 panic!("circular cap is NURBS")

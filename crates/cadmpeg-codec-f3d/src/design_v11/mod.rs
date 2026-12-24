@@ -35,6 +35,7 @@
 mod bodies;
 mod body;
 mod boundary_fill;
+mod captured_positions;
 mod coil;
 mod combine_tools;
 pub(crate) mod configurations;
@@ -355,7 +356,7 @@ pub(crate) fn project_with_states(
                     presentation_frames: &records.design_dimension_presentation_frames,
                 },
                 &mut Vec::new(),
-            )?;
+            );
             &merged_parameters
         }
     };
@@ -509,6 +510,13 @@ pub(crate) fn project_with_states(
     );
     let places =
         parameters::owner_places(&records.design_parameter_owners, &records.design_parameters);
+    let stated = parameters::with_item_owners(
+        stated,
+        &places,
+        timelines,
+        scopes.values().flat_map(|(_, projected)| &projected.items),
+    );
+    let stated = stated.as_ref();
     let joints = joint_inputs(
         records,
         &ir.model,
@@ -590,12 +598,7 @@ pub(crate) fn project_with_states(
             ir.design.containers.extend(projected.containers);
             ir.design.features.extend(projected.features);
         }
-        grounded::state(
-            ir,
-            &records.design_component_occurrences,
-            &records.design_types,
-            losses,
-        );
+        grounded::state(ir, records, losses);
         let active = scoped_configurations
             .records
             .into_iter()
@@ -638,7 +641,7 @@ pub(crate) fn project_with_states(
     let component_places = joint::Places::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
-        crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+        &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
     );
     let mut index = read::Index::new(
         records,
@@ -837,12 +840,7 @@ pub(crate) fn project_with_states(
     );
     ir.design.features.extend(projected_features);
     losses.extend(joint::unbound(scope_joints, &ir.design.features));
-    grounded::state(
-        ir,
-        &records.design_component_occurrences,
-        &records.design_types,
-        losses,
-    );
+    grounded::state(ir, records, losses);
     ctx.charge_entities(
         u64::try_from(scoped_parameters.len() + scoped_configurations.records.len())
             .map_err(|_| CodecError::malformed("F3D v11 design record count exceeds u64"))?,
@@ -1050,7 +1048,6 @@ fn drop_pre_state_records(records: &mut Records) {
     records.design_face_source_groups = Vec::new();
     records.design_profile_curve_selections = Vec::new();
     records.design_fillet_radius_groups = Vec::new();
-    records.design_surface_trim_operations = Vec::new();
     records.design_placement_constructions = Vec::new();
     records.design_sketch_placements = Vec::new();
     records.sketch_curve_identities = Vec::new();
@@ -1391,7 +1388,7 @@ fn joint_inputs<'a>(
         joint::Places::new(
             &model.product_definitions,
             &model.occurrences,
-            crate::design::assembly::operand_keys::OperandKeys::new(
+            &crate::tree::operand_keys::OperandKeys::new(
                 &records.design_component_occurrences,
                 &records.xref_references,
                 scopes,

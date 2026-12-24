@@ -1354,13 +1354,24 @@ fn sketch_plan<'a>(
 }
 
 /// The native record of each sketch of the root scope whose every curve the
-/// writer writes in its `Sketch` item.
-pub(super) fn written_sketch_records(target: &CadIr) -> BTreeSet<&str> {
+/// writer writes in its `Sketch` item with `fallback`.
+pub(super) fn written_sketch_records<'a>(
+    target: &'a CadIr,
+    fallback: &Fallback,
+) -> BTreeSet<&'a str> {
+    if fallback.reason(Part::Sketches).is_some() {
+        return BTreeSet::new();
+    }
     let Some(scope) = root_scope(target) else {
         return BTreeSet::new();
     };
     let features = scope_features(target, scope);
-    let plan = sketch_plan(target, &features, None, &BTreeMap::new());
+    let plan = sketch_plan(
+        target,
+        &features,
+        fallback.reason(Part::Planes),
+        &fallback.sketches,
+    );
     plan.items
         .iter()
         .filter(|item| {

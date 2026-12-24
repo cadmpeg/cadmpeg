@@ -245,6 +245,31 @@ impl<K: ConstructionKind> Construction<K> {
     }
 }
 
+impl Construction<kinds::Direction> {
+    /// The construction with its result reversed by a source flag. `flip` is
+    /// true in the active configuration.
+    #[must_use]
+    pub fn flipped(mut self, flip: Dimension<bool>) -> Self {
+        self.resolved = self.resolved.map(UnitVector3::reversed);
+        self.after.push(PostStep::Flip(flip));
+        self
+    }
+}
+
+impl Construction<kinds::Axis> {
+    /// The construction with its result's direction reversed by a source
+    /// flag. `flip` is true in the active configuration.
+    #[must_use]
+    pub fn flipped(mut self, flip: Dimension<bool>) -> Self {
+        self.resolved = self.resolved.map(|axis| AxisValue {
+            origin: axis.origin,
+            direction: axis.direction.reversed(),
+        });
+        self.after.push(PostStep::Flip(flip));
+        self
+    }
+}
+
 impl<K: ConstructionKind> Default for Construction<K> {
     fn default() -> Self {
         Self::new(Vec::new(), None)
