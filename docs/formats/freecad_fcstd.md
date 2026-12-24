@@ -2940,7 +2940,9 @@ No other FreeCAD code carries a strict floor.
 ## 15. Writer
 
 The schema-4 target constructs a new document when the input has no retained FCStd
-archive graph, or when a geometry-depth decode holds bodies. Construction uses the
+archive graph, when a geometry-depth decode holds bodies, or when an input of a schema-4
+document changed after its decode in a record that the retained-document path does not write
+and construction can write the input. Construction uses the
 parametric path when the input carries design history that the path admits, and topology
 synthesis otherwise.
 
@@ -3001,6 +3003,10 @@ dispositions.
 
 An input with a retained FCStd archive graph uses the retained-document path. That
 path preserves its target resolution, archive members, property patching, and
-loss accounting. It writes a `deflate` entry record as a compression-method-8 member that holds
+loss accounting. It writes edits of native property values and of archive members. A change of
+another record leaves this path for construction, and the report states the declined patch as the
+synthesis cause. Where construction does not write the input, or the target is schema 2 or
+schema 3, this path holds the changed record as the source stores it and reports
+`export:edit.dropped`. It writes a `deflate` entry record as a compression-method-8 member that holds
 the retained stream unchanged, with the CRC-32 and sizes of the logical bytes. A document decoded
 below `DecodeDepth::Design` retains no archive entry set, so the writer constructs it. Schema 2 and schema 3 remain retained-document targets.

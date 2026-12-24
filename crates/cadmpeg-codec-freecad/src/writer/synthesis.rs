@@ -6,10 +6,9 @@ use std::fmt::Write;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    stale_current_geometry, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
-    ExportBody, NativeDispositions,
+    lowering::lowering_report, stale_current_geometry, ArenaCoverage, ArenaDisposition,
+    ArenaDispositions, EncodeInput, ExportBody, NativeDispositions,
 };
-use cadmpeg_ir::report::export::{FeatureLowering, LoweringOutcome, LoweringReport};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
@@ -172,17 +171,9 @@ pub(super) fn plan_without_history(
     losses.extend(stale_current_geometry(ir, "FCStd"));
     losses.append(&mut body.losses);
     body.losses = losses;
-    body.lowering = (!ir.design.features.is_empty()).then(|| LoweringReport {
-        features: ir
-            .design
-            .features
-            .iter()
-            .map(|feature| {
-                FeatureLowering::for_feature(feature, LoweringOutcome::Omitted, Vec::new())
-            })
-            .collect(),
-        freeze_boundaries: Vec::new(),
-    });
+    if !ir.design.features.is_empty() {
+        body.lowering = Some(lowering_report(ir, [], [])?);
+    }
     Ok(body)
 }
 

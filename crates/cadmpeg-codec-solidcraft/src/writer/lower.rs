@@ -11,7 +11,6 @@ use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::state_view::ResolvedState;
 use cadmpeg_ir::design::edit::{cache_value, ConfiguredFeature, ConfiguredParameter};
-use cadmpeg_ir::design::evaluation::{EvaluationStatus, StateBase};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
@@ -539,28 +538,23 @@ fn scope_has_features(ir: &CadIr, scope: &cadmpeg_ir::design::scope::DesignScope
 }
 
 pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
-    let root = ir.model.product_definitions.iter().find(|d| d.is_root());
-    if ir.design.scopes.len() > 1 {
-        for scope in &ir.design.scopes {
-            if root.is_some_and(|root| scope.definition == root.id) {
-                continue;
-            }
-            if scope_has_features(ir, scope)
-                || ir
-                    .design
-                    .parameters
-                    .iter()
-                    .any(|parameter| parameter.scope == scope.definition)
-            {
-                return Err(refuse(
-                    "features or parameters in a non-root product scope are unsupported",
-                ));
-            }
+    let scope = ir.root_scope();
+    for other in &ir.design.scopes {
+        if scope.is_some_and(|scope| scope.definition == other.definition) {
+            continue;
+        }
+        if scope_has_features(ir, other)
+            || ir
+                .design
+                .parameters
+                .iter()
+                .any(|parameter| parameter.scope == other.definition)
+        {
+            return Err(refuse(
+                "features or parameters in a non-root product scope are unsupported",
+            ));
         }
     }
-    let scope = root
-        .and_then(|root| ir.design.scopes.iter().find(|s| s.definition == root.id))
-        .or_else(|| (ir.design.scopes.len() == 1).then(|| &ir.design.scopes[0]));
     let (configured, states) = match scope {
         Some(s) => (
             ir.configured_parameters(&s.definition, s.active_configuration.as_ref())
@@ -676,56 +670,6 @@ pub(super) fn identity_state(
         .ok()
 }
 
-pub(super) fn admit_state(
-    ir: &CadIr,
-    scope: &ProductDefinitionId,
-    configuration: Option<&ConfigurationId>,
-    position: &Position,
-    limits: &ResourceLimits,
-) -> Option<ResolvedState> {
-    let evaluation = ir.design.evaluations.iter().find(|e| {
-        &e.scope == scope
-            && e.configuration.as_ref() == configuration
-            && e.of == Evaluated::State(position.clone())
-            && e.status == EvaluationStatus::Current
-    })?;
-    let mut next = evaluation;
-    let mut seen = BTreeSet::new();
-    loop {
-        if next.scope != *scope
-            || next.configuration.as_ref() != configuration
-            || next.status != EvaluationStatus::Current
-            || !seen.insert(&next.id)
-            || u64_from_index(seen.len()) > limits.max_state_chain_depth
-        {
-            return None;
-        }
-        match &next.content.as_ref()?.base {
-            StateBase::Empty => break,
-            StateBase::Evaluation(id) => {
-                next = ir.design.evaluations.iter().find(|e| &e.id == id)?;
-            }
-            StateBase::Current(at) => {
-                let current = ir
-                    .design
-                    .scopes
-                    .iter()
-                    .find(|s| {
-                        &s.definition == scope && s.active_configuration.as_ref() == configuration
-                    })?
-                    .current
-                    .iter()
-                    .find(|s| &s.at == at)?;
-                if current.status != EvaluationStatus::Current {
-                    return None;
-                }
-                break;
-            }
-        }
-    }
-    ir.resolved_evaluation_state(&evaluation.id, limits).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -735,12 +679,11 @@ mod tests {
     };
     use cadmpeg_ir::design::container::UnorderedKind;
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-    use cadmpeg_ir::design::evaluation::{Evaluation, StateContent, StateDelta};
     use cadmpeg_ir::design::expr::{
         parse, Expression, ExpressionDialect, ExpressionToken, Measure, MeasureKind, MeasureTarget,
         Neutral, Node,
     };
-    use cadmpeg_ir::design::ids::{ArrangementId, EvaluationId};
+    use cadmpeg_ir::design::ids::ArrangementId;
     use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor};
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::scalar::FiniteReal;
@@ -930,7 +873,7 @@ mod tests {
                 && note.message.contains(foreign.id.as_str())
                 && !note.message.contains(ir.design.parameters[0].id.as_str())
         }));
-        assert!(super::super::parameter_text(&ir, &ir.design.parameters[1]).is_err());
+        assert!(super::super::expression_text(&ir, &ir.design.parameters[1]).is_err());
     }
 
     #[test]
@@ -960,7 +903,7 @@ mod tests {
             loss.code.to_string() == "export/parameter.flattened"
                 && loss.message.contains(measured.id.as_str())
         }));
-        assert!(super::super::parameter_text(&ir, &measured).is_err());
+        assert!(super::super::expression_text(&ir, &measured).is_err());
     }
 
     #[test]
@@ -1181,42 +1124,5 @@ mod tests {
                 .collect::<Vec<_>>(),
             [false, true]
         );
-    }
-
-    #[test]
-    fn state_admission_requires_complete_current_chain() {
-        let mut ir = ir();
-        let scope = ir.design.scopes[0].definition.clone();
-        let position = Position::Start(ir.design.scopes[0].roots[0].clone());
-        let id: EvaluationId = "test:lower:evaluation#1".try_into().unwrap();
-        ir.design.evaluations.push(Evaluation {
-            id,
-            scope: scope.clone(),
-            configuration: None,
-            of: Evaluated::State(position.clone()),
-            status: EvaluationStatus::Current,
-            content: Some(StateContent {
-                base: StateBase::Empty,
-                delta: StateDelta::default(),
-            }),
-            native_ref: None,
-        });
-        let limits = ResourceLimits::default();
-        assert!(admit_state(&ir, &scope, None, &position, &limits).is_some());
-        let limited = ResourceLimits {
-            max_state_chain_depth: 0,
-            ..limits
-        };
-        assert!(admit_state(&ir, &scope, None, &position, &limited).is_none());
-        let other: ConfigurationId = "test:lower:configuration#other".try_into().unwrap();
-        assert!(admit_state(&ir, &scope, Some(&other), &position, &limits).is_none());
-        for status in [EvaluationStatus::Stale, EvaluationStatus::Failed] {
-            ir.design.evaluations[0].status = status;
-            assert!(admit_state(&ir, &scope, None, &position, &limits).is_none());
-        }
-        ir.design.evaluations[0].status = EvaluationStatus::Current;
-        ir.design.evaluations[0].content.as_mut().unwrap().base =
-            StateBase::Evaluation("test:lower:evaluation#missing".try_into().unwrap());
-        assert!(admit_state(&ir, &scope, None, &position, &limits).is_none());
     }
 }

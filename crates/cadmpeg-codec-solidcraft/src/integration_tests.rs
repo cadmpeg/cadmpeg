@@ -1173,6 +1173,7 @@ mod replay {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
     use cadmpeg_ir::design::parameter::ParameterDefinition;
+    use cadmpeg_ir::document::CadIr;
     use cadmpeg_test_support::EditableDecodeResult;
 
     use super::parameters::expressions;
@@ -1355,37 +1356,110 @@ mod replay {
         assert!(error.to_string().contains("Round"), "{error}");
     }
 
-    #[test]
-    fn an_edited_design_is_refused_instead_of_replayed_stale() {
-        let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
+    /// The inherited write of the decode of `source` after `edit`.
+    fn edited(
+        source: &[u8],
+        edit: impl FnOnce(&mut CadIr),
+    ) -> (cadmpeg_ir::report::export::ExportReport, Vec<u8>) {
         let mut decoded = EditableDecodeResult::from(
             SolidcraftCodec
-                .decode(&mut Cursor::new(&json), &full())
+                .decode(&mut Cursor::new(source), &full())
                 .unwrap(),
         );
-        decoded.ir_mut().source.as_mut().unwrap().attributes.insert(
-            cadmpeg_core::nonblank_const!("document_name"),
-            "Edited".to_owned(),
-        );
-        let error = crate::test_support::encoder()
+        edit(decoded.ir_mut());
+        let mut out = Vec::new();
+        let report = crate::test_support::encoder()
             .plan(
                 EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
                     .with_target(TargetRequest::Inherit),
             )
-            .unwrap_err();
+            .unwrap()
+            .write_to(&mut out)
+            .unwrap();
+        (report, out)
+    }
+
+    fn dropped(report: &cadmpeg_ir::report::export::ExportReport) -> Vec<&str> {
+        report
+            .losses
+            .iter()
+            .filter(|loss| loss.code.to_string() == "export/edit.dropped")
+            .map(|loss| loss.message.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn an_edit_that_no_record_holds_keeps_the_source_and_is_reported() {
+        let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
+        let (report, out) = edited(&json, |ir| {
+            ir.source.as_mut().unwrap().attributes.insert(
+                cadmpeg_core::nonblank_const!("document_name"),
+                "Edited".to_owned(),
+            );
+        });
+        assert_eq!(out, json);
+        assert_eq!(dropped(&report).len(), 1, "{:?}", report.losses);
+    }
+
+    /// No generated file is of a dialect before the current one, so the source
+    /// takes the expression and the report names the other edit.
+    #[test]
+    fn an_older_design_takes_an_expression_and_names_the_other_edit() {
+        let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
+        let mut renamed = String::new();
+        let (report, out) = edited(&json, |ir| {
+            ir.design.features[0].name = Some("Renamed".into());
+            renamed = ir.design.features[0].id.to_string();
+            set_expression(ir, "w", "35 mm");
+        });
+        assert_eq!(super::dialect(&out), super::dialect(&json));
+        assert_eq!(expressions(&out), [("w".to_owned(), "35 mm".to_owned())]);
+        assert_ne!(features(&out)[0].0, "Renamed");
+        let path = format!("design.features[{renamed}].name");
         assert!(
-            error.to_string().contains("beyond parameter expressions"),
-            "{error}"
+            matches!(dropped(&report)[..], [message] if message.contains(&path)),
+            "{:?}",
+            report.losses
         );
     }
 
-    fn with_expression(bytes: &[u8], name: &str, expression: &str) -> Vec<u8> {
-        let mut decoded = EditableDecodeResult::from(
-            SolidcraftCodec
-                .decode(&mut Cursor::new(bytes), &full())
-                .unwrap(),
+    #[test]
+    fn an_edit_beyond_an_expression_is_written_by_the_generator() {
+        let json = serde_json::to_vec_pretty(&box_document("solidcraft/87")).unwrap();
+        let (report, out) = edited(&json, |ir| {
+            ir.design.features[0].name = Some("Renamed".into());
+        });
+        assert_eq!(super::dialect(&out), super::dialect(&json));
+        assert_eq!(features(&out)[0].0, "Renamed");
+        assert_eq!(dropped(&report), [""; 0]);
+        assert!(matches!(
+            report.synthesis_cause(),
+            Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason })
+                if reason.contains("].name")
+        ));
+    }
+
+    /// The file computes a value from its expression, so a value that the
+    /// document states beside another expression is not in the file.
+    #[test]
+    fn a_value_beside_an_edited_expression_is_not_dropped_silently() {
+        let json = serde_json::to_vec_pretty(&box_document("solidcraft/57")).unwrap();
+        let (report, _) = edited(&json, |ir| {
+            set_expression(ir, "w", "35 mm");
+            ir.design.parameters[0].value =
+                Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+                    cadmpeg_ir::scalar::FiniteReal::new(99.0).unwrap(),
+                ));
+        });
+        assert!(
+            matches!(dropped(&report)[..], [message] if message.contains("].value")),
+            "{:?}",
+            report.losses
         );
-        for parameter in &mut decoded.ir_mut().design.parameters {
+    }
+
+    fn set_expression(ir: &mut CadIr, name: &str, expression: &str) {
+        for parameter in &mut ir.design.parameters {
             if parameter
                 .name
                 .as_ref()
@@ -1401,15 +1475,10 @@ mod replay {
                 });
             }
         }
-        let plan = crate::test_support::encoder()
-            .plan(
-                EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity()))
-                    .with_target(TargetRequest::Inherit),
-            )
-            .unwrap();
-        let mut out = Vec::new();
-        plan.write_to(&mut out).unwrap();
-        out
+    }
+
+    fn with_expression(bytes: &[u8], name: &str, expression: &str) -> Vec<u8> {
+        edited(bytes, |ir| set_expression(ir, name, expression)).1
     }
 
     #[test]

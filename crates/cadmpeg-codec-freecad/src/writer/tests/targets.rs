@@ -978,13 +978,28 @@ fn an_unedited_design_decode_is_patched_without_its_digest() {
         .contains(&("edit.unverified", cadmpeg_ir::report::Severity::Warning)));
 }
 
+/// The decode of a document whose one feature has no form in a schema-4
+/// construction and which stores no body.
+fn box_without_a_shape() -> cadmpeg_ir::DecodeResult {
+    FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(
+                r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="Part::Box" name="Box"/></Objects><ObjectData Count="1"><Object name="Box"><Properties Count="1"><Property name="Label" type="App::PropertyString"><String value="Box"/></Property></Properties></Object></ObjectData></Document>"#,
+            )),
+            &DecodeOptions::default(),
+        )
+        .expect("decode the box")
+}
+
 /// A held uncarried digest that no longer computes shows an edit of a record
-/// it covers, which the writer has no serializer for. The document is
-/// patched, and `export:edit.dropped` at Error names the document and the
-/// record the digest does not read (§3.4, Paths item 4).
+/// it covers, which the writer has no serializer for. Where the construction
+/// does not write the document either, it is patched, and
+/// `export:edit.dropped` at Error names the document and the record the
+/// digest does not read (§3.4, Paths item 4).
 #[test]
 fn a_document_whose_held_digest_does_not_compute_reports_the_edit_dropped() {
-    let mut ir = CORE_DESIGN.ir().clone();
+    let decoded = box_without_a_shape();
+    let mut ir = decoded.ir().clone();
     let unknown = crate::native::native_id("unknown", "unread");
     ir.native
         .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"))
@@ -994,7 +1009,7 @@ fn a_document_whose_held_digest_does_not_compute_reports_the_edit_dropped() {
             &[cadmpeg_core::json!({"id": unknown, "field": "value"})],
         )
         .expect("set the unknowns arena");
-    let (report, bytes) = patched(&ir, Some(CORE_DESIGN.source_fidelity()));
+    let (report, bytes) = patched(&ir, Some(decoded.source_fidelity()));
     assert_eq!(
         export_losses(&report),
         [("edit.dropped", cadmpeg_ir::report::Severity::Error)]
@@ -1026,12 +1041,11 @@ fn a_document_whose_held_digest_does_not_compute_reports_the_edit_dropped() {
     );
 }
 
-/// The writer patches retained native records only, so a neutral edit has no
-/// serializer. The file holds the document as the source stores it, and the
-/// report names the document, since the digest does not isolate the edited
-/// record (§3.4, Paths item 4).
+/// The patch writes retained native records only, so a neutral edit has no
+/// serializer there. A construction that holds the edit is written instead of
+/// the stored document (§3.4, Paths item 3).
 #[test]
-fn a_neutral_edit_is_left_as_stored_and_reported() {
+fn a_neutral_edit_of_a_retained_document_is_constructed() {
     let decoded = &*CORE_DESIGN;
     let (_, control) = patched(decoded.ir(), Some(decoded.source_fidelity()));
     assert_eq!(
@@ -1040,15 +1054,54 @@ fn a_neutral_edit_is_left_as_stored_and_reported() {
     );
 
     let mut edited = decoded.ir().clone();
-    let body = edited
+    edited
         .geometry
         .bodies
         .first_mut()
-        .expect("the fixture decodes a body");
-    body.name = Some(format!(
-        "{} renamed",
-        body.name.as_deref().unwrap_or("body")
+        .expect("the fixture decodes a body")
+        .name = Some("renamed after decode".to_owned());
+    let mut bytes = Vec::new();
+    let report = inherit(&edited, Some(decoded.source_fidelity()))
+        .expect("the edited document is constructed")
+        .write_to(&mut bytes)
+        .expect("the construction writes");
+    assert!(matches!(
+        report.write_path(),
+        cadmpeg_ir::report::export::WritePath::Synthesized { .. }
     ));
+    assert!(matches!(
+        report.synthesis_cause(),
+        Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason })
+            if reason.contains("changed after its decode")
+    ));
+    assert!(!export_losses(&report)
+        .iter()
+        .any(|(code, _)| *code == "edit.dropped"));
+    let written = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode output");
+    assert!(written
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .any(|body| body.name.as_deref() == Some("renamed after decode")));
+}
+
+/// A neutral edit that neither the patch nor the construction writes leaves
+/// the document as the source stores it, and the report names the document,
+/// since the digest does not isolate the edited record (§3.4, Paths item 4).
+#[test]
+fn a_neutral_edit_that_no_path_writes_is_left_as_stored_and_reported() {
+    let decoded = box_without_a_shape();
+    let (_, control) = patched(decoded.ir(), Some(decoded.source_fidelity()));
+    let mut edited = decoded.ir().clone();
+    edited
+        .design
+        .features
+        .first_mut()
+        .expect("the box is a feature")
+        .name = Some("renamed after decode".to_owned());
     let (report, bytes) = patched(&edited, Some(decoded.source_fidelity()));
     assert_eq!(bytes, control);
     assert_eq!(
@@ -1060,4 +1113,8 @@ fn a_neutral_edit_is_left_as_stored_and_reported() {
         .losses
         .iter()
         .any(|loss| loss.message.contains(document.as_str())));
+    assert!(report
+        .notes
+        .iter()
+        .any(|note| note.starts_with("schema-4 construction does not write this document: ")));
 }

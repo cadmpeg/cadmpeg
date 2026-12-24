@@ -106,13 +106,15 @@ fn source_topology(
     has_later_features: bool,
 ) -> Result<Topology, CodecError> {
     let position = Position::After(Member::Feature(feature_id.clone()));
-    if let Some(state) = super::lower::admit_state(
-        ir,
-        scope,
-        configuration,
-        &position,
-        &ResourceLimits::default(),
-    ) {
+    if let Some((_, state)) = ir
+        .usable_state_at(
+            scope,
+            configuration,
+            [&position],
+            &ResourceLimits::default(),
+        )
+        .map_err(CodecError::ResourceLimit)?
+    {
         if state.poses().is_empty() && state.instance_bodies().is_empty() {
             return Ok(state.records().clone());
         }
