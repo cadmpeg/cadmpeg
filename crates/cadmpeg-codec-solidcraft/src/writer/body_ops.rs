@@ -12,11 +12,9 @@ use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, Selection};
 use serde_json::Value;
 
+use super::expr::is_full_turn;
 use super::lower::Lineage;
 use super::planes::{fixed, has_native_options};
-
-/// Radians. How far from a full turn an angle may round and still be one.
-const FULL_TURN_ROUNDING: f64 = 1.0e-9;
 
 fn refuse() -> CodecError {
     CodecError::NotImplemented("SolidCraft body operation has unsupported inputs or options".into())
@@ -241,10 +239,8 @@ pub(super) fn pattern(
             let axis = layout.axis.resolved.as_ref().ok_or_else(refuse)?;
             let origin = axis.origin.get();
             let direction = cadmpeg_ir::math::Vector3::from(axis.direction);
-            let full =
-                |angle: f64| (angle.abs() - std::f64::consts::TAU).abs() < FULL_TURN_ROUNDING;
             let total = |angle: f64| {
-                if full(angle) {
+                if is_full_turn(angle) {
                     format!("{} deg", 360.0_f64.copysign(angle))
                 } else {
                     format!("{angle} rad")
@@ -271,20 +267,23 @@ pub(super) fn pattern(
                 } if *c > 1 => {
                     let pitch = p.get();
                     let last = pitch * f64::from(*c - 1);
-                    if full(last) {
+                    if is_full_turn(last) {
                         return Err(CodecError::NotImplemented(
                             "SolidCraft circular pattern spreads a full turn evenly and places no instance on its seed".into(),
                         ));
                     }
                     let turn = last + pitch;
-                    (c.to_string(), total(if full(turn) { turn } else { last }))
+                    (
+                        c.to_string(),
+                        total(if is_full_turn(turn) { turn } else { last }),
+                    )
                 }
                 _ => return Err(refuse()),
             };
             json!({"id":id,"name":name,"suppressed":suppressed,"type":"pattern","features":features,"bodies":bodies,"join":join,"pattern":{"type":"circular","origin":[origin.x,origin.y,origin.z],"axis":[direction.x,direction.y,direction.z],"count":c,"angle":angle}})
         }
         PatternLayout::Mirror(layout) if layout.stitch_tolerance.is_none() => {
-            let plane = super::planes::mirror_plane_ref(ir, &layout.plane, lineage)?;
+            let plane = super::planes::mirror_plane_ref(ir, &layout.plane, lineage, name)?;
             json!({"id":id,"name":name,"suppressed":suppressed,"type":"mirror","features":features,"bodies":bodies,"combine":join,"plane":plane})
         }
         _ => return Err(refuse()),

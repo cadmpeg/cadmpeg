@@ -80,6 +80,13 @@ fn a_circular_pattern_spans_its_angle_or_steps_onto_its_seed() {
                 ),
             ),
             (
+                "rounded",
+                circular(
+                    2.0 * PI + 5.0e-9,
+                    &[("s1", FRAC_PI_2), ("s2", PI), ("s3", 3.0 * FRAC_PI_2)],
+                ),
+            ),
+            (
                 "arc",
                 circular(FRAC_PI_2, &[("s1", FRAC_PI_4), ("s2", FRAC_PI_2)]),
             ),
@@ -117,6 +124,14 @@ fn a_circular_pattern_spans_its_angle_or_steps_onto_its_seed() {
                 span: angle(2.0 * PI),
             },
             &["s1", "s2", "s3"][..],
+        ),
+        (
+            "rounded",
+            Spacing::Span {
+                count: Some(Dimension::Literal(4)),
+                span: angle(2.0 * PI),
+            },
+            &["s1", "s2", "s3"],
         ),
         (
             "arc",

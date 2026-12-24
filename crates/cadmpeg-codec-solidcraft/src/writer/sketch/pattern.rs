@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Map a complete indexed grid or turn to the copy relations used on rebuild.
 
+use super::super::expr::is_full_turn;
 use super::{
     configured_value, indexed_point, point_id, push_named, refuse, scalar, unit_direction,
     Construct, EntityIndices,
@@ -158,6 +159,9 @@ fn layout(
                     expression = Some(format!("({pitch}) * ({quantity} - 1)"));
                 }
                 total *= f64::from(n - 1);
+            }
+            if expression.is_none() && is_full_turn(total) {
+                total = std::f64::consts::TAU.copysign(total);
             }
             let mut degrees = total.to_degrees();
             let full = (degrees.abs() - 360.0).abs() < FULL_TURN_BAND_DEG;

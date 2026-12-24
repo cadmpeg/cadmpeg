@@ -2777,6 +2777,7 @@ mod tests {
             )
         };
         let count = Some(Dimension::Literal(4));
+        let rounded = cadmpeg_ir::scalar::Angle::new(std::f64::consts::TAU - 5.0e-10).unwrap();
         for (mut ir, spacing, expression) in [
             (
                 ir.clone(),
@@ -2786,10 +2787,18 @@ mod tests {
                 None,
             ),
             (
-                ir,
+                ir.clone(),
                 Spacing::Span {
                     count: count.clone(),
                     span: Some(Dimension::Literal(cadmpeg_ir::scalar::Angle::FULL_TURN)),
+                },
+                None,
+            ),
+            (
+                ir.clone(),
+                Spacing::Span {
+                    count: count.clone(),
+                    span: Some(Dimension::Literal(rounded)),
                 },
                 None,
             ),

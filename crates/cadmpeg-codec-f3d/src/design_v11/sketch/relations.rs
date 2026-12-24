@@ -462,8 +462,9 @@ fn count(
 
 /// A circular pattern turns its seed about its center through its angle, from
 /// the seed to the last instance, or over a full turn that its instances
-/// divide equally. A full turn whose last instance lies on the seed states the
-/// step between its instances, because a span of a full turn is periodic.
+/// divide equally, which the span states without the rounding of its angle. A
+/// full turn whose last instance lies on the seed states the step between its
+/// instances, because a span of a full turn is periodic.
 fn circular(
     pattern: &SketchCircularPattern,
     points: &Points<'_>,
@@ -493,7 +494,11 @@ fn circular(
     let spacing = if spans || !full {
         Spacing::Span {
             count: Some(count),
-            span: Some(angle(total)?),
+            span: Some(angle(if full {
+                Angle::FULL_TURN.get().copysign(total)
+            } else {
+                total
+            })?),
         }
     } else {
         Spacing::Pitch {
