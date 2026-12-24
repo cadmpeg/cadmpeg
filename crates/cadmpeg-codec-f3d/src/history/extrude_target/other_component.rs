@@ -59,12 +59,12 @@ pub(crate) struct Inputs<'a> {
 /// Extrude scope.
 pub(crate) type LimitFaces = Vec<(String, DesignExtrudeLimitFace)>;
 
-/// A limit of an Extrude that selects a face, with the stored offset.
+/// A limit of an Extrude that selects a face, with the stored offset, which is
+/// `None` where it does not read.
 #[derive(Clone, Copy)]
 enum FaceLimit {
-    /// The start. `None` where the offset does not read.
     Start(Option<f64>),
-    End(f64),
+    End(Option<f64>),
 }
 
 /// By operand, the one face of the state before the Extrude that the operand
@@ -293,7 +293,7 @@ impl Inputs<'_> {
                 FaceLimit::End(offset) => {
                     let plane = exact_plane(&topology, slot)?;
                     let target = moved((plane.origin, plane.normal), placement)?;
-                    Some(self.ends_at(&caps, target, offset))
+                    Some(self.ends_at(&caps, target, offset?))
                 }
             }
         };

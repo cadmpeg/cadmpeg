@@ -241,7 +241,7 @@ fn run_scopes(
 ) -> LimitFaces {
     let end = TravelEnd::Faces {
         group: GROUP.into(),
-        offset,
+        offset: Some(offset),
     };
     let travel = travel(DesignExtrudeOperation::NewBody, TravelSides::One(end));
     let limit = (travel, DesignExtrudeFaceRole::Termination);

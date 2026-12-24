@@ -184,3 +184,29 @@ fn a_datum_label_outside_the_label_grammar_is_counted_and_forms_no_datum() {
         cadmpeg_ir::pmi::PmiDefinition::Datum { .. }
     )));
 }
+
+#[test]
+fn a_segment_with_one_unread_datum_label_has_no_datum_system_and_is_marked() {
+    use cadmpeg_ir::pmi::PmiDefinition;
+
+    let mut rows = composite_rows();
+    rows.push(text_row("PTC_GTOL_1_DTM_SEC_STRING", b"c"));
+    rows.push(text_row("PTC_GTOL_1_DTM_TERT_STRING", b"D"));
+    let result = tolerance_part(&rows);
+    assert_eq!(charged(&result, CreoLossCode::PmiDatumLabelUnresolved), 1);
+    let pmi = &result.ir().model.pmi;
+    assert!(!pmi
+        .iter()
+        .any(|item| matches!(item.definition, PmiDefinition::DatumSystem { .. })));
+    let marks: Vec<_> = pmi
+        .iter()
+        .filter_map(|item| match &item.definition {
+            PmiDefinition::GeometricTolerance { datum_system, .. } => {
+                Some((datum_system.is_some(), item.unstated))
+            }
+            _ => None,
+        })
+        .collect();
+    let marked = Some(cadmpeg_ir::topology::Unstated::Members);
+    assert_eq!(marks, [(false, marked), (false, None)]);
+}
