@@ -9,7 +9,10 @@ use cadmpeg_ir::ids::BodyId;
 
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::history::face_resolution::historical_brep_source;
-use crate::ids::native_stream;
+use crate::ids::{document_prefix, native_stream};
+use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
+use crate::records::feature::body_ops::DesignCopyPasteBodiesOperation;
+use crate::records::feature::scope::DesignParameterScope;
 use crate::records::sketch_links::current_persistent_design_links;
 
 use super::super::records::{BodySlotIndex, Records};
@@ -240,6 +243,90 @@ pub(super) fn creators(
         );
     }
     result
+}
+
+/// The bodies that the source suffixes of each body paste name, by scope id.
+pub(super) type CopySources<'a> = BTreeMap<&'a str, BTreeMap<u64, BodyId>>;
+
+/// A suffix names the one body that every body-map pair of the suffix in the
+/// Design stream of the paste names. A body that another suffix of the stream
+/// also names is no source.
+pub(super) fn copy_sources<'a>(
+    records: &'a Records,
+    head_consumed: &HeadConsumed,
+) -> CopySources<'a> {
+    let mut pastes = Vec::new();
+    for scope in &records.design_parameter_scopes {
+        let suffixes = source_suffixes(scope);
+        if let (false, Some(stream)) = (suffixes.is_empty(), native_stream(&scope.id)) {
+            pastes.push((scope.id.as_str(), stream, suffixes));
+        }
+    }
+    if pastes.is_empty() {
+        return CopySources::new();
+    }
+    let held = StoredBodies::new(records, head_consumed);
+    let mut open = BTreeSet::new();
+    let mut claims = BTreeMap::<_, BTreeSet<_>>::new();
+    for pair in &records.design_body_bindings {
+        let Some(stream) = native_stream(pair.id()) else {
+            continue;
+        };
+        if pair.body.is_none() && !pair.history_only {
+            open.insert((stream, pair.entity_suffix));
+        }
+        claims
+            .entry((stream, pair.blob_name(), pair.asm_body_key))
+            .or_default()
+            .insert(pair.entity_suffix);
+    }
+    let mut named = BTreeMap::<_, BTreeSet<_>>::new();
+    for ((stream, suffix), bodies) in &held.by_entity {
+        for body in bodies {
+            named.entry((*stream, body)).or_default().insert(*suffix);
+        }
+    }
+    let claims = claims
+        .iter()
+        .map(|((stream, ..), suffixes)| (*stream, suffixes));
+    let named = named
+        .iter()
+        .map(|((stream, _), suffixes)| (*stream, suffixes));
+    for (stream, suffixes) in claims.chain(named).filter(|(_, held)| held.len() > 1) {
+        open.extend(suffixes.iter().map(|suffix| (stream, *suffix)));
+    }
+    let mut sources = CopySources::new();
+    for (scope, stream, suffixes) in pastes {
+        let named = suffixes
+            .into_iter()
+            .filter(|suffix| !open.contains(&(stream, *suffix)))
+            .filter_map(|suffix| {
+                let StoredBody::Held(body) =
+                    held.by_entity.get(&(stream, suffix)).and_then(sole)?
+                else {
+                    return None;
+                };
+                (document_prefix(body.as_str()) == document_prefix(stream))
+                    .then(|| (suffix, body.clone()))
+            })
+            .collect();
+        sources.insert(scope, named);
+    }
+    sources
+}
+
+/// The source body suffixes that a body paste stores.
+fn source_suffixes(scope: &DesignParameterScope) -> BTreeSet<u64> {
+    let relation = scope
+        .copy_paste_bodies_operation()
+        .into_iter()
+        .flat_map(DesignCopyPasteBodiesOperation::bodies)
+        .map(|body| u64::from(body.source.value));
+    let owned = scope
+        .base_feature_construction()
+        .into_iter()
+        .flat_map(DesignBaseFeatureConstruction::copy_source_suffixes);
+    relation.chain(owned).collect()
 }
 
 /// The current model bodies, and the bodies that a later item consumes, by the
