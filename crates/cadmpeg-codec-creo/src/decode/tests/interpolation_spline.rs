@@ -295,7 +295,7 @@ fn interpolation_spline_remains_a_closed_extrusion_profile() {
 }
 
 #[test]
-fn extrusion_profiles_require_one_oppositely_oriented_hole() {
+fn extrusion_profiles_wind_their_holes_against_the_outer_profile() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
@@ -342,16 +342,25 @@ fn extrusion_profiles_require_one_oppositely_oriented_hole() {
     assert!(outer_area > 0.0);
     assert!(profiles[1].area() < 0.0);
 
-    assert!(ordered_extrusion_profiles(
+    let same_winding = rectangle([-1.0, -1.0], [1.0, 1.0], false);
+    let turned = ordered_extrusion_profiles(
         &ctx,
-        vec![
-            rectangle([-2.0, -2.0], [2.0, 2.0], false),
-            rectangle([-1.0, -1.0], [1.0, 1.0], false),
-        ],
+        vec![outer.clone(), same_winding.clone()],
         &mut LaneRefusals::new(),
     )
     .expect("order the extrusion profiles")
-    .is_none());
+    .expect("a hole stored with the winding of the outer profile");
+    assert_eq!(turned[0].entities(), &outer);
+    assert_eq!(turned[1].area().to_bits(), profiles[1].area().to_bits());
+    let ends = |entity: &ProfileEntity| [entity.start(), entity.end()];
+    assert_eq!(
+        turned[1].entities().iter().map(ends).collect::<Vec<_>>(),
+        same_winding
+            .iter()
+            .rev()
+            .map(|entity| [entity.end(), entity.start()])
+            .collect::<Vec<_>>()
+    );
     assert!(ordered_extrusion_profiles(
         &ctx,
         vec![
