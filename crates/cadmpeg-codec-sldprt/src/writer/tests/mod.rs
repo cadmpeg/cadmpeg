@@ -20,6 +20,7 @@ mod nurbs_edges;
 mod parameters_extrude;
 mod partial_writes;
 mod patterns_history;
+mod placed_constructions;
 mod record_losses;
 mod reductions;
 mod reemitted_lanes;

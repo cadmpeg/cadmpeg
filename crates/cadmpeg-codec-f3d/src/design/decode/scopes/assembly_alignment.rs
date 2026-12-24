@@ -132,7 +132,7 @@ pub(super) fn exact_assembly_alignment_with_types(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameter_owners: &[DesignParameterOwner],
-    stream_types: &super::assembly_operand_paths::StreamTypes<'_>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
     if stream_types
         .get(&u64::from(scope.record_index))
@@ -196,7 +196,7 @@ fn legacy_assembly_alignment(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameter_owners: &[DesignParameterOwner],
-    stream_types: &super::assembly_operand_paths::StreamTypes<'_>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
     use assembly::DesignAssemblyAlignmentForm;
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Assemble) {

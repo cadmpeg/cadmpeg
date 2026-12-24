@@ -104,20 +104,11 @@ fn curve(geometry: &PlanarCurve, points: &mut Points) -> Result<Value, CodecErro
         PlanarCurve::Circle { center, radius } => {
             json!({"type": "circle", "c": points.add(position(*center)), "r": radius.get()})
         }
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let c = position(*center);
-            let at = |angle: f64| {
-                [
-                    c[0] + radius.get() * angle.cos(),
-                    c[1] + radius.get() * angle.sin(),
-                ]
-            };
-            json!({"type": "arc", "c": points.add(c), "a": points.add(at(start.get())), "b": points.add(at(end.get()))})
+        PlanarCurve::Arc { center, .. } => {
+            let [start, end] = geometry
+                .ends()
+                .ok_or_else(|| refuse("has an arc without finite ends"))?;
+            json!({"type": "arc", "c": points.add(position(*center)), "a": points.add(position(start)), "b": points.add(position(end))})
         }
         PlanarCurve::Ellipse {
             center,
@@ -1435,52 +1426,34 @@ fn collect_references(ir: &CadIr) -> Result<TextReferences, CodecError> {
     Ok(text)
 }
 
+/// The principal plane that the plane coincides with, where no other setting
+/// of the construction moves it.
 fn principal_plane(
     plane: &cadmpeg_ir::design::construction::Construction<
         cadmpeg_ir::design::construction::kinds::Frame,
     >,
 ) -> Option<PrincipalEntity> {
-    use cadmpeg_ir::design::construction::{InputReference, Relation, Subject};
-    use cadmpeg_ir::design::selection::{Anchor, Picks};
+    use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
     if !plane.after.is_empty() || plane.solution.is_some() || plane.mode.is_some() {
         return None;
     }
     let [input] = plane.inputs.as_slice() else {
         return None;
     };
-    if !matches!(
-        input.role.as_ref(),
-        Some(role)
-            if role.subject == Subject::Whole && matches!(role.relation, Relation::Coincident)
-    ) {
+    if input.role
+        != Some(InputRole {
+            subject: Subject::Whole,
+            relation: Relation::Coincident,
+        })
+        || input.value.is_some()
+        || input.reversed == Some(true)
+    {
         return None;
     }
-    if input.value.is_some() || input.reversed == Some(true) {
-        return None;
+    match input.principal()? {
+        (entity, None) => Some(entity),
+        (_, Some(_)) => None,
     }
-    let InputReference::Picks(selection) = input.reference.as_ref()? else {
-        return None;
-    };
-    if selection.at != Anchor::Input || selection.native.is_some() {
-        return None;
-    }
-    let Picks::Named(picks) = &selection.picks else {
-        return None;
-    };
-    let [pick] = picks.as_slice() else {
-        return None;
-    };
-    if pick.context.is_some() || pick.domain.is_some() {
-        return None;
-    }
-    let PickTarget::Principal {
-        entity,
-        container: None,
-    } = &pick.target
-    else {
-        return None;
-    };
-    Some(*entity)
 }
 
 fn principal_origin_plane(

@@ -167,6 +167,7 @@ mod tests {
             id: 2,
             suppressed: false,
             rolled_back: false,
+            in_placed_container: false,
         };
         let mut lineage = Lineage::default();
         lineage.producers.insert(

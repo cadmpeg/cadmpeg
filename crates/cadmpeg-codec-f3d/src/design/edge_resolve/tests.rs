@@ -157,25 +157,21 @@ fn a_group_takes_the_edges_that_its_records_show() {
     let scopes = [fixed_scope()];
     let groups = [group(2, 10)];
     let identities = [identity(10, &[(17, 3.0), (18, 5.0), (19, 3.0)])];
-    let resolved = crate::test_support::with_decode_context(|ctx| {
-        super::group_edges::resolve(
-            ctx,
-            super::group_edges::Sources {
-                scopes: &scopes,
-                groups: &groups,
-                radius_groups: &[],
-                operands: &[],
-                identities: &identities,
-                vertices: &[],
-                owners: &[],
-                parameters: &[],
-                boundaries: &[],
-            },
-            (&[], &HashMap::new()),
-            &mut Vec::new(),
-        )
-    })
-    .unwrap()
+    let resolved = super::group_edges::resolve(
+        super::group_edges::Sources {
+            scopes: &scopes,
+            groups: &groups,
+            radius_groups: &[],
+            operands: &[],
+            identities: &identities,
+            vertices: &[],
+            owners: &[],
+            parameters: &[],
+            boundaries: &[],
+        },
+        (&[], &HashMap::new()),
+        &mut Vec::new(),
+    )
     .into_groups();
     let mut bound = groups.clone();
     super::group_edges::bind(
@@ -210,15 +206,13 @@ fn only_edge_treatments_use_single_member_transition_chains() {
     generic_identity.treatment_radius_candidates.clear();
 
     assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| super::edge_group(
+        super::edge_group(
             &group,
             std::slice::from_ref(&group),
             &[],
             &[generic_identity],
             Some(7),
-            decode_ctx
-        ))
-        .unwrap(),
+        ),
         GroupEdges::Unread
     ));
     let mut identity = identity(10, &[(17, 3.0), (19, 3.0)]);
@@ -237,7 +231,7 @@ fn only_edge_treatments_use_single_member_transition_chains() {
             &[identity],
             Some(7),
             None,
-        ).unwrap(),
+        ),
         GroupEdges::State { state_id: 7, slots, unresolved, .. }
             if unresolved.is_empty() && slots.as_slice() == [17, 19]
     ));
@@ -282,8 +276,7 @@ fn multiple_full_layout_members_do_not_use_the_operation_transition_chain() {
             &[first, second],
             Some(7),
             None,
-        )
-        .unwrap(),
+        ),
         GroupEdges::Unread
     ));
 }
@@ -348,8 +341,7 @@ fn unresolved_standard_recipe_is_not_replaced_by_identity_or_transition_context(
             std::slice::from_ref(&persistent_identity),
             Some(7),
             None,
-        )
-        .unwrap(),
+        ),
         GroupEdges::Unread
     ));
 
@@ -363,8 +355,7 @@ fn unresolved_standard_recipe_is_not_replaced_by_identity_or_transition_context(
             &[],
             Some(7),
             None,
-        )
-        .unwrap(),
+        ),
         GroupEdges::Unread
     ));
 }
@@ -386,8 +377,7 @@ fn unstructured_recipe_is_not_replaced_by_identity_or_transition_context() {
             std::slice::from_ref(&persistent_identity),
             Some(7),
             None,
-        )
-        .unwrap(),
+        ),
         GroupEdges::Unread
     ));
 }
@@ -502,8 +492,7 @@ fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repe
     let edges = [first_edge.clone(), repeated_edge.clone()];
 
     assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            super::treatment_group(
+        super::treatment_group(
                 &selection_group,
                 crate::design::edge_resolve::EdgeTreatmentInputs {
                     groups: std::slice::from_ref(&selection_group),
@@ -515,34 +504,28 @@ fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repe
                     treatment_radius: None,
                 },
                 None,
-                decode_ctx,
                 &mut Vec::new(),
-            )
-        }).unwrap(),
+            ),
         GroupEdges::State { state_id: 7, slots, unresolved, .. }
             if unresolved.is_empty() && slots.as_slice() == [17]
     ));
 
     let invalid_corners = [corner(10, 0, 3), corner(12, 2, 5)];
     assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            super::treatment_group(
-                &selection_group,
-                crate::design::edge_resolve::EdgeTreatmentInputs {
-                    groups: std::slice::from_ref(&selection_group),
-                    operands: &[first_edge, repeated_edge],
-                    identity_operands: &[],
-                    vertex_operands: &invalid_corners,
-                    histories: std::slice::from_ref(&history),
-                    previous_state_id: Some(7),
-                    treatment_radius: None,
-                },
-                None,
-                decode_ctx,
-                &mut Vec::new(),
-            )
-        })
-        .unwrap(),
+        super::treatment_group(
+            &selection_group,
+            crate::design::edge_resolve::EdgeTreatmentInputs {
+                groups: std::slice::from_ref(&selection_group),
+                operands: &[first_edge, repeated_edge],
+                identity_operands: &[],
+                vertex_operands: &invalid_corners,
+                histories: std::slice::from_ref(&history),
+                previous_state_id: Some(7),
+                treatment_radius: None,
+            },
+            None,
+            &mut Vec::new(),
+        ),
         GroupEdges::Unread
     ));
 }
@@ -683,18 +666,14 @@ fn grouped_surface_patch_recipe_projects_historical_edges() {
     let first = standard_patch_operand(10, 1, vec![], vec![recipe_reference(&[17])]);
     let second = standard_patch_operand(11, 1, vec![], vec![recipe_reference(&[18])]);
 
-    let selection = crate::test_support::with_decode_context(|decode_ctx| {
-        super::surface_patch_edges(
-            &group,
-            std::slice::from_ref(&group),
-            &[first, second],
-            &[],
-            &[],
-            Some(7),
-            decode_ctx,
-        )
-    })
-    .unwrap();
+    let selection = super::surface_patch_edges(
+        &group,
+        std::slice::from_ref(&group),
+        &[first, second],
+        &[],
+        &[],
+        Some(7),
+    );
     assert!(matches!(
         selection,
         GroupEdges::State { state_id: 7, slots, unresolved, .. }
@@ -714,16 +693,14 @@ fn contradictory_surface_patch_references_suppress_generic_resolution() {
     operand.resolved_edge_slot = Some(17);
 
     assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| super::surface_patch_edges(
+        super::surface_patch_edges(
             &group,
             std::slice::from_ref(&group),
             std::slice::from_ref(&operand),
             &[],
             &[],
             Some(7),
-            decode_ctx
-        ))
-        .unwrap(),
+        ),
         GroupEdges::Unread
     ));
 }
@@ -954,8 +931,20 @@ fn primary_terminal_support_references_resolve_one_shared_edge() {
 
     assert_eq!(resolved_edge_operand(&operand), Some(25));
 
+    // A side that names one of its two references again names the same faces.
+    operand.recipe_structure.as_mut().unwrap().sides[0] = side(1, [2, 1]);
+    assert_eq!(resolved_edge_operand(&operand), Some(25));
+    operand.recipe_structure.as_mut().unwrap().sides[0] = side(0, [2, 1]);
+
     operand.terminal_reference_edge_slots[0].push(69);
     assert_eq!(resolved_edge_operand(&operand), None);
+
+    // Only an edge on the boundary of the candidate faces competes.
+    operand
+        .terminal_boundary_edge_slots
+        .retain(|edge| *edge != 69);
+    assert_eq!(resolved_edge_operand(&operand), Some(25));
+    operand.terminal_boundary_edge_slots.push(69);
 
     operand.terminal_reference_edge_slots[0].pop();
     operand.recipe_structure.as_mut().unwrap().sides[0] = side(0, [2, 0]);
@@ -1094,18 +1083,14 @@ fn edge_flange_uses_one_updated_edge_without_recipe_context() {
     operand.result_boundary_edge_slots = vec![17, 20];
 
     let mut losses = Vec::new();
-    let selection = crate::test_support::with_decode_context(|decode_ctx| {
-        super::edge_flange_edges(
-            &group,
-            std::slice::from_ref(&group),
-            &[operand],
-            &[],
-            Some(7),
-            decode_ctx,
-            &mut losses,
-        )
-    })
-    .unwrap();
+    let selection = super::edge_flange_edges(
+        &group,
+        std::slice::from_ref(&group),
+        &[operand],
+        &[],
+        Some(7),
+        &mut losses,
+    );
     assert!(losses.is_empty());
     assert!(matches!(
         selection,
@@ -1124,16 +1109,14 @@ fn edge_flange_does_not_choose_an_ambiguous_updated_boundary() {
     operand.result_boundary_edge_slots = vec![17, 18, 20];
 
     assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| super::edge_flange_edges(
+        super::edge_flange_edges(
             &group,
             std::slice::from_ref(&group),
             &[operand],
             &[],
             Some(7),
-            decode_ctx,
             &mut Vec::new(),
-        ))
-        .unwrap(),
+        ),
         GroupEdges::Unread
     ));
 }
@@ -1232,8 +1215,7 @@ fn compact_identity_group_uses_selected_recipe_context_boundaries() {
         &[first_identity, second_identity],
         Some(7),
         None,
-    )
-    .unwrap();
+    );
     assert!(matches!(
         selection,
         GroupEdges::State { state_id: 7, slots, unresolved, .. }
@@ -1272,8 +1254,7 @@ fn lost_references_preserve_a_complete_compact_transition_chain() {
             &[first_identity.clone(), second_identity.clone()],
             Some(7),
             None,
-        )
-        .unwrap(),
+        ),
         GroupEdges::Unread
     ));
 
@@ -1286,8 +1267,7 @@ fn lost_references_preserve_a_complete_compact_transition_chain() {
             &[first_identity.clone(), second_identity.clone()],
             Some(7),
             None,
-        )
-        .unwrap(),
+        ),
         GroupEdges::Unresolved
     ));
 
@@ -1302,7 +1282,7 @@ fn lost_references_preserve_a_complete_compact_transition_chain() {
             &[first_identity, second_identity],
             Some(7),
             None,
-        ).unwrap(),
+        ),
         GroupEdges::State { state_id: 7, slots, unresolved, .. }
             if unresolved.is_empty() && slots.as_slice() == [17, 18]
     ));
@@ -1328,15 +1308,13 @@ fn compact_edge_treatment_group_selects_exact_deleted_edge_cardinality() {
     second.group_member_ordinal = 1;
 
     assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| super::edge_group(
+        super::edge_group(
             &selection_group,
             std::slice::from_ref(&selection_group),
             &[],
             &[first.clone(), second.clone()],
             Some(7),
-            decode_ctx
-        ))
-        .unwrap(),
+        ),
         GroupEdges::Unread
     ));
     assert!(matches!(
@@ -1347,7 +1325,7 @@ fn compact_edge_treatment_group_selects_exact_deleted_edge_cardinality() {
             &[first.clone(), second.clone()],
             Some(7),
             Some(3.0),
-        ).unwrap(),
+        ),
         GroupEdges::State { slots, unresolved, .. }
             if unresolved.is_empty() && slots.len() == 2
     ));
@@ -1363,8 +1341,7 @@ fn compact_edge_treatment_group_selects_exact_deleted_edge_cardinality() {
             &[first, second],
             Some(7),
             Some(3.0),
-        )
-        .unwrap(),
+        ),
         GroupEdges::Unread
     ));
 
@@ -1386,7 +1363,7 @@ fn compact_edge_treatment_group_selects_exact_deleted_edge_cardinality() {
             &recipe_identities,
             Some(7),
             None,
-        ).unwrap(),
+        ),
         GroupEdges::State { slots, unresolved, .. }
             if unresolved.is_empty() && slots.len() == 3
     ));
@@ -1403,8 +1380,7 @@ fn compact_edge_treatment_group_selects_exact_deleted_edge_cardinality() {
             &recipe_identities,
             Some(7),
             None,
-        )
-        .unwrap(),
+        ),
         GroupEdges::Unread
     ));
 }
@@ -1672,19 +1648,13 @@ fn contextual_deleted_group_assigns_a_consolidated_legacy_member() {
     deleted.recipe_reference_contexts = vec![context(&[5630]), context(&[5675])];
 
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            contextual_deleted_edge_group_candidates(&[&consolidated, &deleted], decode_ctx)
-        })
-        .unwrap(),
+        contextual_deleted_edge_group_candidates(&[&consolidated, &deleted]),
         Some(vec![5630, 5675])
     );
 
     deleted.recipe_reference_contexts[1] = context(&[5630]);
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            contextual_deleted_edge_group_candidates(&[&consolidated, &deleted], decode_ctx)
-        })
-        .unwrap(),
+        contextual_deleted_edge_group_candidates(&[&consolidated, &deleted]),
         None
     );
 }
@@ -1793,110 +1763,53 @@ fn edge_group_resolves_only_one_perfect_candidate_assignment() {
         Some(crate::design::edge_resolve::EdgeAssignmentCandidates::Context)
     );
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::unique_bipartite_assignment(
-                &[vec![17, 18], vec![18, 19], vec![19]],
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::unique_edges(&[vec![17, 18], vec![18, 19], vec![19]],),
         Some(vec![17, 18, 19])
     );
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::unique_bipartite_assignment(
-                &[vec![17, 18], vec![17, 18]],
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::unique_edges(&[vec![17, 18], vec![17, 18]],),
         None
     );
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::unique_bipartite_assignment(
-                &[vec![17], vec![17]],
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::unique_edges(&[vec![17], vec![17]],),
         None
     );
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::unique_bipartite_assignment(
-                &[vec![17], Vec::new()],
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::unique_edges(&[vec![17], Vec::new()],),
         None
     );
+    assert_eq!(crate::design::edge_resolve::unique_edges(&[]), None);
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::unique_bipartite_assignment(&[], decode_ctx)
-        })
-        .unwrap(),
-        None
-    );
-    assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::unique_edge_assignment(
-                &[
-                    crate::design::edge_resolve::EdgeAssignmentCandidates::Edges(vec![17, 18]),
-                    crate::design::edge_resolve::EdgeAssignmentCandidates::Context,
-                    crate::design::edge_resolve::EdgeAssignmentCandidates::Edges(vec![18]),
-                ],
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::unique_edge_assignment(&[
+            crate::design::edge_resolve::EdgeAssignmentCandidates::Edges(vec![17, 18]),
+            crate::design::edge_resolve::EdgeAssignmentCandidates::Context,
+            crate::design::edge_resolve::EdgeAssignmentCandidates::Edges(vec![18]),
+        ],),
         Some(vec![17, 18])
     );
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::unique_edge_assignment(
-                &[
-                    crate::design::edge_resolve::EdgeAssignmentCandidates::Context,
-                    crate::design::edge_resolve::EdgeAssignmentCandidates::Context,
-                ],
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::unique_edge_assignment(&[
+            crate::design::edge_resolve::EdgeAssignmentCandidates::Context,
+            crate::design::edge_resolve::EdgeAssignmentCandidates::Context,
+        ],),
         None
     );
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::unique_deleted_reference_assignment(
-                &[vec![16, 17, 18], vec![19, 20, 21]],
-                &[vec![17, 20, 22], vec![17, 20, 22]],
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::unique_deleted_reference_assignment(
+            &[vec![16, 17, 18], vec![19, 20, 21]],
+            &[vec![17, 20, 22], vec![17, 20, 22]],
+        ),
         Some(vec![17, 20])
     );
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::unique_deleted_reference_assignment(
-                &[vec![16, 17, 18], vec![16, 17, 18]],
-                &[vec![17, 18], vec![17, 18]],
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::unique_deleted_reference_assignment(
+            &[vec![16, 17, 18], vec![16, 17, 18]],
+            &[vec![17, 18], vec![17, 18]],
+        ),
         None
     );
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::unique_deleted_reference_assignment(
-                &[vec![17]],
-                &[vec![]],
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::unique_deleted_reference_assignment(&[vec![17]], &[vec![]],),
         None
     );
 }
@@ -1905,15 +1818,11 @@ fn edge_group_resolves_only_one_perfect_candidate_assignment() {
 fn edge_assignment_pairs_single_candidates() {
     let candidates = [vec![17], vec![18]];
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::unique_bipartite_assignment(&candidates, decode_ctx)
-        })
-        .unwrap(),
+        crate::design::edge_resolve::unique_edges(&candidates),
         Some(vec![17, 18])
     );
 }
 
-mod assignment_recursion;
 mod group_candidates;
 
 #[test]

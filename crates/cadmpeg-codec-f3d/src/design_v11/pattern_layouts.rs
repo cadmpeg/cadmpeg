@@ -764,27 +764,14 @@ fn picked_path(path: &PathRef, read: &read::Read<'_>) -> Option<PickedPath> {
     let mut length = 0.0;
     let mut ends = Vec::new();
     for curve in &curves {
-        match curve {
-            PlanarCurve::Line { start, end } => {
-                let (start, end) = (start.get(), end.get());
-                length += (end.u - start.u).hypot(end.v - start.v);
-                ends.extend([[start.u, start.v], [end.u, end.v]]);
-            }
+        length += match curve {
+            PlanarCurve::Line { start, end } => (end.u - start.u).hypot(end.v - start.v),
             PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => {
-                let (center, radius) = (center.get(), radius.get());
-                length += radius * (end.get() - start.get()).rem_euclid(std::f64::consts::TAU);
-                ends.extend([start, end].map(|angle| {
-                    let (sin, cos) = angle.get().sin_cos();
-                    [center.u + radius * cos, center.v + radius * sin]
-                }));
-            }
+                radius, start, end, ..
+            } => radius.get() * (end.get() - start.get()).rem_euclid(std::f64::consts::TAU),
             _ => return None,
-        }
+        };
+        ends.extend(curve.ends()?.map(|end| [end.u, end.v]));
     }
     let tolerance = read.tolerances.linear.get();
     let open = ends.iter().enumerate().any(|(at, end)| {

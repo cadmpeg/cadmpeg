@@ -500,13 +500,6 @@ impl SketchPlan<'_> {
         ordinal
     }
 
-    /// Whether `feature` is written as a `Sketch` item.
-    pub(super) fn writes(&self, feature: &FeatureId) -> bool {
-        self.items
-            .iter()
-            .any(|item| item.feature() == Some(feature))
-    }
-
     /// Why the sketch of the `Sketch` feature `feature` is not written.
     pub(super) fn why_unwritten(&self, feature: &Feature) -> Option<&str> {
         let FeatureOperation::Sketch(sketch) = &feature.definition.operation else {
@@ -630,7 +623,7 @@ impl<'a> SketchPlan<'a> {
             .iter()
             .find(|sketch| &sketch.id == id)
             .ok_or("has no sketch record")?;
-        if matches!(feature.suppressed, Some(Dimension::Literal(true))) {
+        if feature.is_suppressed() {
             return Err("is suppressed".into());
         }
         if let Some(reason) = dropped.get(id) {
@@ -751,24 +744,36 @@ enum Pick {
 /// `Coincident` pick of a principal plane, or of a datum that is one, or an
 /// unread selection.
 fn picked_plane(target: &CadIr, construction: &Construction<kinds::Frame>) -> Option<Pick> {
+    if let Some(plane) = coincident_origin_plane(&construction.inputs) {
+        return Some(Pick::Plane(plane));
+    }
     let [input] = construction.inputs.as_slice() else {
         return None;
     };
     match picks(input)? {
         Picks::Unread => Some(Pick::Unread),
         Picks::Named(members) => match members.as_slice() {
-            [picked] => match &picked.target {
-                PickTarget::Principal { entity, .. } => OriginPlane::of(*entity).map(Pick::Plane),
-                PickTarget::Datum {
-                    feature,
-                    part: None,
-                } => datum_plane(target, feature).map(Pick::Plane),
-                _ => None,
-            },
+            [Picked {
+                target:
+                    PickTarget::Datum {
+                        feature,
+                        part: None,
+                    },
+                ..
+            }] => datum_plane(target, feature).map(Pick::Plane),
             _ => None,
         },
         Picks::Rule { .. } => None,
     }
+}
+
+/// The origin plane that the one input of a plane or frame coincides with.
+fn coincident_origin_plane(inputs: &[ConstructionInput]) -> Option<OriginPlane> {
+    let [input] = inputs else {
+        return None;
+    };
+    picks(input)?;
+    OriginPlane::of(input.principal()?.0)
 }
 
 fn picks(input: &ConstructionInput) -> Option<&Picks<cadmpeg_ir::design::selection::Ordered>> {
@@ -782,8 +787,7 @@ fn picks(input: &ConstructionInput) -> Option<&Picks<cadmpeg_ir::design::selecti
     }
 }
 
-/// The origin plane a datum plane feature states as one `Whole` `Coincident`
-/// pick of a principal plane.
+/// The origin plane that a datum plane feature coincides with.
 fn datum_plane(target: &CadIr, feature: &FeatureId) -> Option<OriginPlane> {
     let datum = target.design.features.iter().find(|f| &f.id == feature)?;
     if datum.unstated.is_some() {
@@ -795,19 +799,7 @@ fn datum_plane(target: &CadIr, feature: &FeatureId) -> Option<OriginPlane> {
     let DatumElement::Plane(plane) = &datum.element else {
         return None;
     };
-    let [input] = plane.inputs.as_slice() else {
-        return None;
-    };
-    let Picks::Named(members) = picks(input)? else {
-        return None;
-    };
-    match members.as_slice() {
-        [picked] => match &picked.target {
-            PickTarget::Principal { entity, .. } => OriginPlane::of(*entity),
-            _ => None,
-        },
-        _ => None,
-    }
+    coincident_origin_plane(&plane.inputs)
 }
 
 /// The map from a source sketch's coordinates (mm) to Fusion's sketch
@@ -1240,17 +1232,14 @@ impl<'a> PlannedSketch<'a> {
             } => {
                 let (center, radius) = (center.get(), radius.get());
                 let (start, end) = (start.get(), end.get());
-                let at = |angle: f64| {
-                    let (sin, cos) = angle.portable_sin_cos();
-                    frame.point(center.u + radius * cos, center.v + radius * sin)
-                };
+                let [from, to] = curve.ends().ok_or("an end of the arc is not finite")?;
                 let mut span = (end - start).rem_euclid(FULL_TURN);
                 if span == 0.0 {
                     span = FULL_TURN;
                 }
                 let center = point(DefiningRole::Center, frame.point(center.u, center.v));
-                let source_start = point(DefiningRole::Start, at(start));
-                let source_end = point(DefiningRole::End, at(end));
+                let source_start = point(DefiningRole::Start, frame.point(from.u, from.v));
+                let source_end = point(DefiningRole::End, frame.point(to.u, to.v));
                 // A reflection reverses the arc: its source end is Fusion's
                 // counterclockwise start.
                 let (first, start, end) = if frame.sense > 0.0 {

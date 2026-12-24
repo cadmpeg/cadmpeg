@@ -105,18 +105,20 @@ pub(super) fn validate_face_operands<'a>(
             &operand.recipe_prefix_bytes,
             operand.recipe_prefix_offset(),
         );
-        if !historical_candidates_retained {
-            for reference in &mut expected_references {
-                ctx.recipe_tags.bind(reference, &operand.id);
-            }
-        }
         let recipe_design_reference = recipe
             .and_then(|recipe| recipe.record_index)
             .map(|record_index| i64::from(record_index.value))
             .filter(|value| *value >= 0);
-        let joined_faces = recipe_design_reference.map_or_else(Vec::new, |design_reference| {
+        let recipe_tags =
             ctx.recipe_tags
-                .recipe_faces(design_reference, &expected_references, &operand.id)
+                .answering(&operand.id, &expected_references, recipe_design_reference);
+        if !historical_candidates_retained {
+            for reference in &mut expected_references {
+                recipe_tags.bind_answer(reference, &operand.id);
+            }
+        }
+        let joined_faces = recipe_design_reference.map_or_else(Vec::new, |design_reference| {
+            recipe_tags.recipe_faces(design_reference, &expected_references, &operand.id)
         });
         let expected_faces = joined_faces.iter().collect::<Vec<_>>();
         let referenced_faces = expected_references
@@ -578,6 +580,15 @@ pub(super) fn validate_face_operands<'a>(
                 || face_ids_match_refs(&operand.unreferenced_candidate_faces, &expected_unreferenced_faces))
             && (historical_candidates_retained
                 || face_ids_match_refs(&operand.alternate_selector_candidate_faces, &expected_alternate_selector_faces))
+            && (operand.past_candidate_faces.is_empty()
+                || operand.recipe_program == [0, -1]
+                    && scope.is_some_and(|scope| {
+                        matches!(
+                            scope.kind(),
+                            records::feature::scope::DesignFeatureKind::WorkPlane
+                                | records::feature::scope::DesignFeatureKind::WorkAxis
+                        )
+                    }))
             && (ctx.ir.fragment && native.asm_histories.is_empty() || expected_history.is_some_and(|expected| {
                 operand.preceding_candidate_faces == expected.preceding_candidate_faces
                     && operand.changed_candidate_faces == expected.changed_candidate_faces

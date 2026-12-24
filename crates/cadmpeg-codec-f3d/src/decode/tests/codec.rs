@@ -533,13 +533,23 @@ fn detect_high_on_f3d_zip_low_on_bare_zip() {
     let mut bare = zip::ZipWriter::new(Cursor::new(Vec::new()));
     bare.start_file(
         "readme.txt",
-        crate::zip_write::file_options(CompressionMethod::Stored),
+        cadmpeg_container::member_options(CompressionMethod::Stored),
     )
     .unwrap();
     bare.write_all(b"hello").unwrap();
     let bare = bare.finish().unwrap().into_inner();
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&codec, &bare),
+        Confidence::Low
+    );
+
+    // A member that only mentions an f3d name.
+    let mention = cadmpeg_test_support::zip_fixture::stored_archive(&[(
+        "readme.txt",
+        b"open part.f3d; see Manifest.json",
+    )]);
+    assert_eq!(
+        cadmpeg_test_support::detection::confidence(&codec, &mention),
         Confidence::Low
     );
 
@@ -881,7 +891,7 @@ fn primary_brep_metadata_skips_invalid_and_empty_candidates() {
     for skipped in [vec![0], synthetic_smbh()] {
         let contributing_name = "FusionAssetName[Active]/Breps.BlobParts/BREP.second.smbh";
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+        let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
         crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
         zip.start_file(
             "FusionAssetName[Active]/Breps.BlobParts/BREP.first.smbh",

@@ -29,7 +29,7 @@ fn follows_sheet_metal(ir: &CadIr, id: &FeatureId) -> bool {
         .iter()
         .take_while(|feature| feature.id != *id)
         .any(|feature| {
-            feature.suppressed != Some(Dimension::Literal(true))
+            !feature.is_suppressed()
                 && matches!(
                     feature.definition.operation,
                     FeatureOperation::SheetMetal(_)

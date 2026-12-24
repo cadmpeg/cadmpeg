@@ -487,80 +487,6 @@ const SORTED_UNKNOWN: u8 = 0;
 const SORTED_NO: u8 = 1;
 const SORTED_YES: u8 = 2;
 
-pub(crate) trait PrimaryKey {
-    fn primary_key(&self) -> i64;
-}
-
-impl PrimaryKey for AsmHistoricalCurveAxis {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.curve
-    }
-}
-
-impl PrimaryKey for AsmHistoricalCylinder {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.surface
-    }
-}
-
-impl PrimaryKey for AsmHistoricalPlane {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.surface
-    }
-}
-
-impl PrimaryKey for AsmHistoricalPoint {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.point
-    }
-}
-
-impl PrimaryKey for AsmHistoricalEdgeSample {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.edge
-    }
-}
-
-impl PrimaryKey for AsmHistoricalRelation {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.owner_ref
-    }
-}
-
-impl PrimaryKey for AsmHistoricalCoedge {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.coedge
-    }
-}
-
-impl PrimaryKey for AsmHistoricalEdge {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.edge
-    }
-}
-
-impl PrimaryKey for AsmHistoricalCarrierBinding {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.entity
-    }
-}
-
-impl PrimaryKey for AsmHistoricalOptionalCarrierBinding {
-    #[inline]
-    fn primary_key(&self) -> i64 {
-        self.entity
-    }
-}
-
 struct SharedVecInner<T> {
     data: Vec<T>,
     sorted: std::sync::atomic::AtomicU8,
@@ -697,14 +623,16 @@ impl<T: Clone> SharedVec<T> {
     }
 }
 
-impl<T: PrimaryKey> SharedVec<T> {
+impl<T: AsmHistoricalRow> SharedVec<T> {
+    /// Whether the rows are in key order. The rows remember the answer until
+    /// they change.
     #[inline]
-    pub(crate) fn is_sorted_by_primary_key(&self) -> bool {
+    pub(crate) fn in_key_order(&self) -> bool {
         match self.0.sorted.load(std::sync::atomic::Ordering::Relaxed) {
             SORTED_YES => true,
             SORTED_NO => false,
             _ => {
-                let sorted = self.0.data.is_sorted_by_key(PrimaryKey::primary_key);
+                let sorted = self.0.data.is_sorted_by_key(T::key);
                 self.0.sorted.store(
                     if sorted { SORTED_YES } else { SORTED_NO },
                     std::sync::atomic::Ordering::Relaxed,
@@ -2448,7 +2376,9 @@ pub(crate) use chain::AsmStateSnapshot;
 pub(crate) use chain::{CachedRecordArchive, FamilySlots, HeldTopologies, MaterializedTopologies};
 pub(crate) mod archive;
 pub(crate) mod chain;
+pub(crate) mod face_points;
 pub(crate) mod fast_map;
 pub(crate) mod framing;
+pub(crate) mod keyed_rows;
 pub(crate) mod states;
 pub(crate) mod tail;

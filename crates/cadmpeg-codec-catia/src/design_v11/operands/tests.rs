@@ -18,6 +18,8 @@ use crate::test_support::test_feature_tree::{
 };
 use crate::test_support::test_parameters::text;
 
+mod withheld_sketches;
+
 pub(super) const PLANE: u8 = 4;
 /// The feature under test.
 pub(super) const USER: u8 = 5;

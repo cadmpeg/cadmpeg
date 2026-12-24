@@ -1288,6 +1288,9 @@ enum PairOwner {
     Cluster(u64, usize),
     /// The entity cluster of the component that the document stands for.
     Document(u64),
+    /// The container names the root component, which the model holds at a
+    /// position or does not hold.
+    Root(u64, Option<usize>),
 }
 
 /// The owners of the changed histories of `document`, whose scopes `inactive`
@@ -1336,6 +1339,20 @@ fn changed(
                         ..HistoryPairOwner::default()
                     },
                 ),
+                PairOwner::Root(offset, at) => {
+                    let root = at.map_or_else(
+                        || ProductDefinitionId::mint("f3d:model:product-definition#root").ok(),
+                        definition,
+                    );
+                    (
+                        offset,
+                        HistoryPairOwner {
+                            container_owner: root.clone(),
+                            root_component: root,
+                            ..HistoryPairOwner::default()
+                        },
+                    )
+                }
             };
             (
                 format!("f3d:Design/BulkStream.dat:design-body-binding#{offset}"),
@@ -1419,6 +1436,26 @@ fn a_feature_of_consumed_bodies_belongs_to_the_definition_that_owns_their_histor
     history(&mut document, 20, 8, 8);
     document.native.design_body_bindings = vec![blob_pair(None, 1000)];
     assert!(changed(&document, &[20], &[20], HOLDER).is_empty());
+}
+
+#[test]
+fn the_document_owns_a_feature_of_consumed_bodies_of_a_root_component_without_a_definition() {
+    let mut document = Document::extrusions();
+    history(&mut document, 20, 9, 8);
+    document.native.design_body_bindings = vec![blob_pair(None, 1000)];
+    for (held, stated) in [
+        (None, DesignScopeOwner::Document),
+        (
+            Some(1),
+            DesignScopeOwner::Component(document.definitions[1].id.clone()),
+        ),
+    ] {
+        document.changed = changed(&document, &[20], &[20], &[PairOwner::Root(1000, held)]);
+        let (owned, losses) = document.read();
+        assert!(losses.is_empty());
+        super::state(&owned, &mut document.native.design_parameter_scopes);
+        assert_eq!(document.scope(20).product_owner, Some(stated));
+    }
 }
 
 #[test]

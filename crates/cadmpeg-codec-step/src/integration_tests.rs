@@ -73,7 +73,6 @@ use crate::reader::topology::tests::sheets::{
     decode_builds_a_valid_connected_sheet_brep, reader_recovers_a_valid_solid_from_writer_output,
 };
 use crate::reader::topology::tests::shells::every_region_of_a_body_is_retained_as_a_shape_item;
-use crate::strings::tests::string_codec_decodes_all_part21_escape_forms_and_round_trips_unicode;
 use crate::test_support::exchange::decode_source;
 use crate::writer::tests::round_trips::{
     analytic_conics_round_trip_through_step,
@@ -105,7 +104,6 @@ fn assert_valid(result: &EditableDecodeResult) {
 fn part21_pipeline_composes_envelope_editions_strings_anchors_opaque_records_and_dependencies() {
     codec_detects_and_inspects_ap242_exchange_structure();
     codec_inspects_edition3_sections_and_external_references();
-    string_codec_decodes_all_part21_escape_forms_and_round_trips_unicode();
     decode_reports_data_section_external_dependencies();
     decode_preserves_named_opaque_records_with_exact_byte_spans();
     decode_accounts_for_every_part21_byte();

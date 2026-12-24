@@ -158,6 +158,9 @@ cadmpeg_ir::loss_codes! {
     OffsetStoreControlUntyped => ("container.offset-store-control-untyped", Warning, RecordNotTyped),
     /// A named container stream is retained byte-exact without typed fields.
     ContainerStreamOpaque => ("container.stream-opaque", Info, RecordNotTyped),
+    /// The compound file of a legacy part uses an admitted noncanonical encoding,
+    /// or the chain of a stream other than the part cannot be followed.
+    ContainerNoncanonical => ("container.noncanonical", Warning, NoncanonicalSourceSyntax),
     /// A classified non-Parasolid stream was not transferred.
     NonParasolidStreamOmitted => ("stream.non-parasolid-omitted", Info, PassthroughRecordOmitted),
     /// Assembly `.prt` has no inline geometry; children live in external parts.
@@ -265,10 +268,11 @@ cadmpeg_ir::loss_codes! {
 
 impl NxLossCode {
     /// The strict floor `siemens_nx.md` §10 states: a `res_linear` that breaks
-    /// the rule of `parasolid.md` §4 pins Warning.
+    /// the rule of `parasolid.md` §4, and a compound file that breaks the rules
+    /// of its format, pin Warning.
     const fn strict_floor(self) -> Option<Severity> {
         match self {
-            Self::BodyResolutionInvalid => Some(Severity::Warning),
+            Self::BodyResolutionInvalid | Self::ContainerNoncanonical => Some(Severity::Warning),
             _ => None,
         }
     }
@@ -491,6 +495,7 @@ mod tests {
                 "sketch.native-semantics",
                 "container.offset-store-control-untyped",
                 "container.stream-opaque",
+                "container.noncanonical",
                 "stream.non-parasolid-omitted",
                 "assembly.components-external",
                 "assembly.occurrences-unresolved",
@@ -585,13 +590,15 @@ mod tests {
         }
     }
 
-    /// `body.resolution-invalid` is the one NX code that pins a strict floor,
+    /// The NX codes of a reading that departs from the file pin a strict floor,
     /// Warning (`siemens_nx.md` §10).
     #[test]
-    fn only_an_invalid_resolution_pins_a_strict_floor() {
+    fn only_an_invalid_resolution_and_a_noncanonical_container_pin_a_strict_floor() {
         for code in NxLossCode::ALL {
             let floor = match code {
-                NxLossCode::BodyResolutionInvalid => Some(cadmpeg_ir::report::Severity::Warning),
+                NxLossCode::BodyResolutionInvalid | NxLossCode::ContainerNoncanonical => {
+                    Some(cadmpeg_ir::report::Severity::Warning)
+                }
                 _ => None,
             };
             assert_eq!(code.kind().strict_floor(), floor, "{}", code.code());

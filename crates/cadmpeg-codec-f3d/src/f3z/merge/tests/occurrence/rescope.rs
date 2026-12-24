@@ -263,6 +263,7 @@ fn direct_json_rescope_matches_typed_rewrite_fields() {
                 "candidate_faces": ["f3d:brep:entity#40"],
                 "unreferenced_candidate_faces": ["f3d:brep:entity#41"],
                 "alternate_selector_candidate_faces": ["f3d:brep:entity#42"],
+                "past_candidate_faces": ["f3d:brep:entity#53"],
                 "preceding_candidate_faces": ["f3d:brep:entity#43"],
                 "changed_candidate_faces": ["f3d:brep:entity#44"],
                 "resolved_active_face": "f3d:brep:entity#45",

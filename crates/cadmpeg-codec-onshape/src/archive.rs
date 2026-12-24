@@ -3,7 +3,7 @@
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
 use crate::reader::Report;
-use cadmpeg_container::{ArchiveSnapshot, EntryRecord, ZipCompression};
+use cadmpeg_container::{ArchiveSnapshot, EntryRecord, MemberPath, ZipCompression};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -98,9 +98,11 @@ impl<'a> Bundle<'a> {
         // Captured manifests come first so that each one names the responses it owns.
         let mut entries: Vec<_> = snapshot.entries().iter().collect();
         entries.sort_by_key(|entry| !reference_manifest(&entry.name));
-        for entry in entries {
+        for entry in entries.into_iter().filter(|entry| !entry.is_folder()) {
             let name = &entry.name;
-            let stored = entry_view(root, entry).map(|view| (entry.compression, view.window()));
+            let stored = entry
+                .evidence(root)
+                .map(|view| (entry.compression, view.window()));
             // `Some(true)` marks a later copy whose stored bytes agree with the first copy.
             let repeated = match first_stored.get(name.as_str()) {
                 Some(first) => Some(first.is_some() && *first == stored),
@@ -109,10 +111,7 @@ impl<'a> Bundle<'a> {
                     None
                 }
             };
-            let invalid_name = name.contains('\\')
-                || name
-                    .split('/')
-                    .any(|p| p.is_empty() || p == "." || p == ".." || p.contains(':'));
+            let invalid_name = MemberPath::of(name) != MemberPath::File || name.contains(':');
             if repeated.is_some()
                 || invalid_name
                 || entry.encrypted
@@ -201,7 +200,7 @@ impl<'a> Bundle<'a> {
                             .iter()
                             .any(|prefix| name.strip_prefix(prefix) == Some("export.step")) =>
                     {
-                        let cause = cause_of(&error);
+                        let cause = Cause::Unreadable.of(&error);
                         let why = coded(
                             &OnshapeLossCode::StepUnreadable
                                 .note(format!("{name}: {error}; final geometry is missing")),
@@ -218,7 +217,7 @@ impl<'a> Bundle<'a> {
                         continue;
                     }
                     Err(error) => {
-                        let cause = cause_of(&error);
+                        let cause = Cause::Unreadable.of(&error);
                         let why = coded(
                             &OnshapeLossCode::MemberUnreadable
                                 .note(format!("{name}: {error}; omitted the member")),
@@ -272,7 +271,7 @@ impl<'a> Bundle<'a> {
                             Err(error @ CodecError::ResourceLimit(_)) => {
                                 Err((error.to_string(), Cause::Undecoded))
                             }
-                            Err(error) => Err((error.to_string(), cause_of(&error))),
+                            Err(error) => Err((error.to_string(), Cause::Unreadable.of(&error))),
                         }
                     }
                     Err(error) => Err((error.to_string(), Cause::Unreadable)),
@@ -615,18 +614,6 @@ fn coded(note: &LossNote) -> String {
     format!("{}: {}", note.code, note.message)
 }
 
-/// The cause of a member or nested decode that fails with `error`: bytes
-/// that break their format, or that hold another format, are unreadable, and
-/// another failure leaves the member undecoded.
-pub(crate) fn cause_of(error: &CodecError) -> Cause {
-    match error {
-        CodecError::Malformed(_) | CodecError::Truncated { .. } | CodecError::WrongFormat(_) => {
-            Cause::Unreadable
-        }
-        _ => Cause::Undecoded,
-    }
-}
-
 /// Gives up `entry`, which the bundle omits for `cause` as `why` states, as
 /// a part over its stored bytes, or over its directory record where its
 /// stored bytes have no bounded span. `digest_only` keeps only the digest of
@@ -641,7 +628,7 @@ fn give_up_entry(
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<(), CodecError> {
-    let Some(view) = entry_view(root, entry) else {
+    let Some(view) = entry.evidence(root) else {
         losses.push(GivenUpRecord::new(source_record(&entry.name), cause, why).loss());
         return Ok(());
     };
@@ -663,25 +650,9 @@ fn give_up_entry(
             cadmpeg_ir::ids::Identity::from(id),
         ));
     } else {
-        let error = match cause {
-            Cause::Unreadable => CodecError::Malformed(why),
-            Cause::Undecoded => CodecError::NotImplemented(why),
-        };
-        given_up.push(ctx.give_up_part(part, cause, error)?);
+        given_up.push(ctx.give_up_part(part, cause, cause.error(why))?);
     }
     Ok(())
-}
-
-/// The stored bytes of `entry` in `root`, or its directory record where the
-/// stored bytes have no bounded span.
-fn entry_view<'a>(root: View<'a>, entry: &EntryRecord) -> Option<View<'a>> {
-    let range = entry
-        .stored_range()
-        .unwrap_or_else(|_| entry.declaration_range());
-    root.child(
-        usize::try_from(range.start).ok()?,
-        usize::try_from(range.end).ok()?,
-    )
 }
 
 pub(super) fn directory(root: View<'_>) -> Option<()> {

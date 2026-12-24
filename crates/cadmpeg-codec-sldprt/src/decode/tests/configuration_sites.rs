@@ -47,6 +47,68 @@ fn configuration_property_carrier_facts_do_not_create_swobjects_semantics() {
         .any(|key| key.as_str().starts_with("sldprt_swobjects_")));
 }
 
+/// A property of `Config-0-Properties.xml` is a property of the configuration
+/// whose Keywords `id` is 0, and a write of the document keeps it.
+#[test]
+fn a_configuration_property_is_an_attribute_of_its_configuration() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords><Configuration Name="Default" id="0"/></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x43,
+        "docProps/Config-0-Properties.xml",
+        br#"<ConfigProperties xmlns="http://www.solidworks.com/config-properties" xmlns:v="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><propertySection xmlns="" fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"><property name="Designer" pid="3" IsEquation="False"><v:lpstr>Ada</v:lpstr></property></propertySection></ConfigProperties>"#,
+    ));
+    let decoded = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(&mut Cursor::new(source), &DecodeOptions::default())
+            .unwrap(),
+    );
+    let assert_stated = |ir: &cadmpeg_ir::document::CadIr| {
+        let [configuration] = ir.design.configurations.as_slice() else {
+            panic!("one stated configuration")
+        };
+        let saved = ir
+            .model
+            .attributes
+            .iter()
+            .filter(|attribute| crate::metadata::is_saved_property_attribute(attribute))
+            .collect::<Vec<_>>();
+        let [property] = saved.as_slice() else {
+            panic!("one saved property")
+        };
+        assert_eq!(property.name, "Designer");
+        assert_eq!(
+            property.target,
+            cadmpeg_ir::attributes::AttributeTarget::Configuration(configuration.id.clone()).into()
+        );
+        assert_eq!(
+            property.values,
+            [Some(cadmpeg_ir::attributes::AttributeValue::String(
+                "Ada".into()
+            ))]
+        );
+    };
+    assert_stated(decoded.ir());
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
+    let mut written = Vec::new();
+    crate::test_support::plan_inherited_write(
+        decoded.ir(),
+        decoded.source_fidelity(),
+        &mut written,
+    )
+    .unwrap();
+    let round_trip = SldprtCodec
+        .decode(&mut Cursor::new(written), &DecodeOptions::default())
+        .unwrap();
+    assert_stated(round_trip.ir());
+}
+
 #[test]
 fn decode_preserves_unresolved_active_configuration() {
     let mut source = sldprt_with_body(&triangle_body());

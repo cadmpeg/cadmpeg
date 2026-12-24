@@ -9,12 +9,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+use cadmpeg_core::parallelism::Schedule;
+
 use crate::design::evaluation::{CurrentState, Evaluation, StateBase, StateDelta};
 use crate::design::names::NameEntry;
 use crate::design::refs::EntityRef;
 use crate::design::selection::OccurrencePath;
 use crate::document::{CadIr, Topology};
-use crate::ids::ProductDefinitionId;
+use crate::ids::{BodyId, ProductDefinitionId};
 use crate::index::FastBuildHasher;
 use crate::topology::EdgeCarrier;
 
@@ -56,6 +58,14 @@ pub(super) struct Extent<'a> {
 pub(super) struct Instance<'a> {
     pub(super) path: &'a OccurrencePath,
     pub(super) records: HashSet<&'a str>,
+}
+
+/// What the bodies of one scope or one product definition reach.
+enum Reached<'a> {
+    /// The records of the unproduced bodies and the extent of each current
+    /// state.
+    Scope(FastSet<&'a str>, Vec<Arc<Extent<'a>>>),
+    Definition(Vec<Instance<'a>>),
 }
 
 /// The resolved states of a document's evaluations and current states.
@@ -109,40 +119,15 @@ impl<'a> States<'a> {
                 },
             ))
         };
-        let eval_count = ir.design.evaluations.len();
-        let workers = cadmpeg_core::parallelism();
-        if workers > 1 && eval_count >= 16 {
-            let next = std::sync::atomic::AtomicUsize::new(0);
-            let slots: Vec<std::sync::Mutex<Option<(&'a str, Layer<'a>)>>> = (0..eval_count)
-                .map(|_| std::sync::Mutex::new(None))
-                .collect();
-            let worker = || loop {
-                let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if idx >= eval_count {
-                    break;
-                }
-                if let Some(entry) = build_layer(&ir.design.evaluations[idx]) {
-                    *slots[idx]
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(entry);
-                }
-            };
-            let helpers = (workers - 1).min(eval_count - 1);
-            cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
-            for slot in slots {
-                if let Some((id, layer)) = slot
-                    .into_inner()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                {
-                    layers.entry(id).or_insert(layer);
-                }
-            }
-        } else {
-            for evaluation in &ir.design.evaluations {
-                if let Some((id, layer)) = build_layer(evaluation) {
-                    layers.entry(id).or_insert(layer);
-                }
-            }
+        let evaluations = &ir.design.evaluations;
+        let workers = Schedule::at_once(cadmpeg_core::parallelism());
+        for (id, layer) in workers
+            .when(evaluations.len() >= 16)
+            .map(evaluations.len(), |at| build_layer(&evaluations[at]))
+            .into_iter()
+            .flatten()
+        {
+            layers.entry(id).or_insert(layer);
         }
         let has_extents = ir
             .design
@@ -155,116 +140,50 @@ impl<'a> States<'a> {
             FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
         if has_extents {
             let reach = Reach::new(&ir.geometry);
-            let scope_count = ir.design.scopes.len();
-            let def_count = ir.model.product_definitions.len();
-            let workers = cadmpeg_core::parallelism();
-            if workers > 1 && scope_count + def_count >= 4 {
-                type ScopeExtentsSlot<'s> =
-                    std::sync::Mutex<Option<(FastSet<&'s str>, Vec<Arc<Extent<'s>>>)>>;
-                let total_tasks = scope_count + def_count;
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let scope_slots: Vec<ScopeExtentsSlot<'a>> = (0..scope_count)
-                    .map(|_| std::sync::Mutex::new(None))
-                    .collect();
-                let def_slots: Vec<std::sync::Mutex<Option<Vec<Instance<'a>>>>> = (0..def_count)
-                    .map(|_| std::sync::Mutex::new(None))
-                    .collect();
-                let worker = || loop {
-                    let task = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if task >= total_tasks {
-                        break;
-                    }
-                    if task < scope_count {
-                        let scope = &ir.design.scopes[task];
-                        let unprod = reach
-                            .reached_from(scope.unproduced.iter().map(crate::ids::BodyId::as_str));
-                        let mut scope_extents = Vec::with_capacity(scope.current.len());
-                        for state in &scope.current {
-                            scope_extents.push(Arc::new(Extent {
-                                scope: scope.definition.as_str(),
-                                state,
-                                records: reach.reached_from(
-                                    state.bodies.iter().map(crate::ids::BodyId::as_str),
-                                ),
-                            }));
-                        }
-                        *scope_slots[task]
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                            Some((unprod, scope_extents));
-                    } else {
-                        let def_idx = task - scope_count;
-                        let definition = &ir.model.product_definitions[def_idx];
-                        let mut def_instances =
-                            Vec::with_capacity(definition.instance_bodies.len());
-                        for entry in &definition.instance_bodies {
-                            def_instances.push(Instance {
-                                path: &entry.occurrence,
-                                records: reach
-                                    .reached_from(
-                                        entry.bodies.iter().map(crate::ids::BodyId::as_str),
-                                    )
-                                    .into_iter()
-                                    .collect(),
-                            });
-                        }
-                        *def_slots[def_idx]
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                            Some(def_instances);
-                    }
-                };
-                let helpers = workers.min(total_tasks) - 1;
-                cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
-                for (scope, slot) in ir.design.scopes.iter().zip(scope_slots) {
-                    if let Some((unprod, scope_extents)) = slot
-                        .into_inner()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    {
-                        unproduced
-                            .entry(scope.definition.as_str())
-                            .or_insert_with(|| FastSet::with_hasher(FastBuildHasher::default()))
-                            .extend(unprod);
-                        extents.extend(scope_extents);
-                    }
-                }
-                for slot in def_slots {
-                    if let Some(def_instances) = slot
-                        .into_inner()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    {
-                        instances.extend(def_instances);
-                    }
-                }
-            } else {
-                for scope in &ir.design.scopes {
-                    unproduced
-                        .entry(scope.definition.as_str())
-                        .or_insert_with(|| FastSet::with_hasher(FastBuildHasher::default()))
-                        .extend(
-                            reach.reached_from(
-                                scope.unproduced.iter().map(crate::ids::BodyId::as_str),
-                            ),
-                        );
-                    for state in &scope.current {
-                        extents.push(Arc::new(Extent {
-                            scope: scope.definition.as_str(),
-                            state,
-                            records: reach
-                                .reached_from(state.bodies.iter().map(crate::ids::BodyId::as_str)),
-                        }));
-                    }
-                }
-                for definition in &ir.model.product_definitions {
-                    for entry in &definition.instance_bodies {
-                        instances.push(Instance {
-                            path: &entry.occurrence,
-                            records: reach
-                                .reached_from(entry.bodies.iter().map(crate::ids::BodyId::as_str))
-                                .into_iter()
+            let scopes = &ir.design.scopes;
+            let definitions = &ir.model.product_definitions;
+            let reached = workers.when(scopes.len() + definitions.len() >= 4).map(
+                scopes.len() + definitions.len(),
+                |at| match at.checked_sub(scopes.len()) {
+                    None => {
+                        let scope = &scopes[at];
+                        Reached::Scope(
+                            reach.reached_from(&scope.unproduced),
+                            scope
+                                .current
+                                .iter()
+                                .map(|state| {
+                                    Arc::new(Extent {
+                                        scope: scope.definition.as_str(),
+                                        state,
+                                        records: reach.reached_from(&state.bodies),
+                                    })
+                                })
                                 .collect(),
-                        });
+                        )
                     }
+                    Some(at) => Reached::Definition(
+                        definitions[at]
+                            .instance_bodies
+                            .iter()
+                            .map(|entry| Instance {
+                                path: &entry.occurrence,
+                                records: reach.reached_from(&entry.bodies).into_iter().collect(),
+                            })
+                            .collect(),
+                    ),
+                },
+            );
+            for (at, reached) in reached.into_iter().enumerate() {
+                match reached {
+                    Reached::Scope(records, current) => {
+                        unproduced
+                            .entry(scopes[at].definition.as_str())
+                            .or_insert_with(|| FastSet::with_hasher(FastBuildHasher::default()))
+                            .extend(records);
+                        extents.extend(current);
+                    }
+                    Reached::Definition(found) => instances.extend(found),
                 }
             }
         }
@@ -628,9 +547,9 @@ impl<'a> Reach<'a> {
         Self { children }
     }
 
-    fn reached_from(&self, bodies: impl Iterator<Item = &'a str>) -> FastSet<&'a str> {
+    fn reached_from(&self, bodies: impl IntoIterator<Item = &'a BodyId>) -> FastSet<&'a str> {
         let mut found = FastSet::with_hasher(FastBuildHasher::default());
-        let mut stack: Vec<&'a str> = bodies.collect();
+        let mut stack: Vec<&'a str> = bodies.into_iter().map(BodyId::as_str).collect();
         while let Some(record) = stack.pop() {
             if found.insert(record) {
                 stack.extend(self.children.get(record).into_iter().flatten().copied());

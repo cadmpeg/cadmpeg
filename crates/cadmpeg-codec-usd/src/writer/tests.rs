@@ -553,6 +553,107 @@ fn a_solid_with_no_tessellation_is_written_as_a_brep_array_and_a_mesh() {
     assert_eq!(mesh.of.body(), Some(&geometry.bodies[0].id));
 }
 
+/// Appends the free curve `key` of `shape` over the unit interval.
+fn push_curve(
+    ir: &mut cadmpeg_ir::CadIr,
+    key: &str,
+    shape: cadmpeg_ir::geometry::SolvedCurveGeometry,
+) -> cadmpeg_ir::ids::CurveId {
+    let id: cadmpeg_ir::ids::CurveId = format!("test:model:curve#{key}").try_into().unwrap();
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
+        id: id.clone(),
+        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(shape),
+        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]),
+        source_object: None,
+    });
+    id
+}
+
+fn unit_line(start: f64) -> cadmpeg_ir::geometry::SolvedCurveGeometry {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    cadmpeg_ir::geometry::SolvedCurveGeometry::Line(
+        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+            Point3::new(start, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn the_curve_of_a_coedge_is_a_loss_and_no_free_curve() {
+    let cube = cadmpeg_ir::examples::unit_cube().unwrap();
+    let mut ir = cube.clone();
+    let curve = push_curve(&mut ir, "beside", unit_line(0.0));
+    ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
+        curve,
+        parameter_range: cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
+    });
+    let (plain, _) = encode(&cube);
+    let (text, report) = encode(&ir);
+    assert_eq!(text, plain);
+    assert!(has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
+}
+
+#[test]
+fn a_free_composite_curve_is_written_as_its_pieces() {
+    use cadmpeg_ir::geometry::{CompositeCurveSegment, CompositeCurveTransition};
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let pieces = [0.0, 1.0].map(|start| CompositeCurveSegment {
+        curve: push_curve(&mut ir, &format!("piece-{start}"), unit_line(start)),
+        same_sense: true,
+        transition: CompositeCurveTransition::Continuous,
+    });
+    push_curve(
+        &mut ir,
+        "whole",
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Composite {
+            segments: Vec::from(pieces).try_into().unwrap(),
+            self_intersect: None,
+        },
+    );
+    let mut over = |end: f64| {
+        let whole = ir.geometry.curves.last_mut().unwrap();
+        whole.parameter_range = cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, end]);
+        encode(&ir)
+    };
+    let (text, report) = over(2.0);
+    assert!(text.contains("int[] curveVertexCounts = [2, 2]"), "{text}");
+    assert!(!has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
+
+    // A range that ends within a piece cuts it.
+    let (text, report) = over(1.5);
+    assert!(!text.contains("curveVertexCounts"), "{text}");
+    assert!(has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
+}
+
+/// The two curves of the sum surface have no use of their own.
+#[test]
+fn a_curve_that_only_supports_another_carrier_is_a_loss_and_no_free_curve() {
+    let mut ir = cadmpeg_ir::examples::directed_subd_sum().unwrap();
+    let count = |ir: &cadmpeg_ir::CadIr| {
+        let (text, report) = encode(ir);
+        assert!(!text.contains("curveVertexCounts"), "{text}");
+        (report.losses.iter())
+            .find_map(|loss| {
+                loss.message
+                    .split_once(" curves, surfaces and points only support")
+            })
+            .map(|(count, _)| count.to_owned())
+    };
+    assert_eq!(count(&ir).as_deref(), Some("2"));
+
+    push_curve(&mut ir, "support", unit_line(0.0));
+    ir.geometry.curves.last_mut().unwrap().source_object =
+        Some(cadmpeg_ir::SourceObjectAssociation {
+            geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Support),
+            format: cadmpeg_ir::codec_id!("step"),
+            object_id: cadmpeg_core::text::NonBlankString::new("#1").unwrap(),
+            instance_path: Vec::new(),
+        });
+    assert_eq!(count(&ir).as_deref(), Some("3"));
+}
+
 /// A cube whose body a red appearance is bound to, by a binding that `state`
 /// changes.
 fn bound_cube(

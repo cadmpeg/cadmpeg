@@ -964,11 +964,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                 complete = false;
                 break;
             };
-            let (v_start, v_end) = if coedge.sense == Sense::Reversed {
-                (&ends.end, &ends.start)
-            } else {
-                (&ends.start, &ends.end)
-            };
+            let (v_start, v_end) = ends.along(coedge.sense);
             let (Some(&p_start), Some(&p_end)) = (vertex_pos.get(v_start), vertex_pos.get(v_end))
             else {
                 complete = false;
@@ -1037,7 +1033,9 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                         && is_partial_turn(sweep)
                     {
                         let du = chart.coaxial_turn(circle, [lo, hi], p_start);
-                        let other = (!fixed).then(|| (complement_from_end([lo, hi]), [0.0; 2]));
+                        let other = complement_from_end([lo, hi])
+                            .filter(|_| !fixed)
+                            .map(|range| (range, [0.0; 2]));
                         loop_edges.push(LoopEdge::coaxial_arc(ei, du, uv0, uv1, other));
                     } else {
                         let Some(path) = sample_curve_uv(ctx, curve, [lo, hi], p_start, &chart)?
@@ -1074,12 +1072,13 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                         break;
                     };
                     let mut loop_edge = LoopEdge::sampled(ei, path);
-                    if chart.is_cylinder
-                        && !fixed
-                        && p_start.distance(p_end) > ANALYTIC_CURVE_ENDPOINT_TOLERANCE
-                        && is_partial_turn(hi - lo)
-                    {
-                        let range = complement_from_end([lo, hi]);
+                    let other = complement_from_end([lo, hi]).filter(|_| {
+                        chart.is_cylinder
+                            && !fixed
+                            && p_start.distance(p_end) > ANALYTIC_CURVE_ENDPOINT_TOLERANCE
+                            && is_partial_turn(hi - lo)
+                    });
+                    if let Some(range) = other {
                         loop_edge.flip = sample_curve_uv(ctx, curve, range, p_start, &chart)?.map(
                             |(du, pts)| Flip {
                                 range,
@@ -1504,9 +1503,8 @@ fn counterclockwise_arc(start: f64, end: f64) -> Option<[f64; 2]> {
 }
 
 /// The rest of the circle of the arc `[lo, hi]`, in increasing angle.
-fn complement_from_end([lo, hi]: [f64; 2]) -> [f64; 2] {
-    let start = hi.rem_euclid(std::f64::consts::TAU);
-    [start, start + (std::f64::consts::TAU - (hi - lo))]
+fn complement_from_end([lo, hi]: [f64; 2]) -> Option<[f64; 2]> {
+    crate::nurbs::canonical_periodic_range([hi, hi + (std::f64::consts::TAU - (hi - lo))])
 }
 
 /// The shorter of the two directed arcs between two points, as an interval.

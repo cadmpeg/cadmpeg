@@ -3,10 +3,11 @@
 use super::*;
 
 const SHORT_CHORD_LENGTH: f64 = 1e-6;
-use crate::design::sketches::{SketchConstraintDefinition, SketchLocus};
+use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 fn entity(name: &str, definition: SketchGeometry) -> SketchEntity {
     SketchEntity::new(

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model-space Type 212 General Notes as note presentations.
 
-use super::super::drawing::{drawing_property_value, DrawingPropertyValue};
 use super::super::geometry::resolve_transform;
+use super::super::properties::{attached_property, property_value, PropertyRead, PropertyValue};
 use crate::directory::DirectoryEntry;
 use crate::global::ProjectedGlobal;
 use crate::ids::Stem;
@@ -372,7 +372,6 @@ impl Note<'_> {
                 return None;
             }
         };
-        let mut names = Vec::new();
         for sequence in groups.properties() {
             let Some(property) = self
                 .entries
@@ -383,17 +382,17 @@ impl Note<'_> {
             };
             let what = match property.form {
                 15 => {
-                    match self
+                    if self
                         .records
                         .get(sequence)
-                        .and_then(|record| drawing_property_value(15, record))
+                        .and_then(|record| property_value(15, record))
+                        .is_none()
                     {
-                        Some(name) => names.push(name),
-                        None => self.loss(
+                        self.loss(
                             losses,
                             IgesLossCode::NotePropertyNotStated,
                             format_args!("the note's name property D{sequence} does not read"),
-                        ),
+                        );
                     }
                     continue;
                 }
@@ -411,19 +410,21 @@ impl Note<'_> {
                 ),
             );
         }
-        let first = names.first()?;
-        if names.iter().any(|name| name != first) {
-            self.loss(
-                losses,
-                IgesLossCode::NotePropertyNotStated,
-                format_args!("the note's Type 406 Form 15 names do not state one name"),
-            );
-            return None;
+        match attached_property(groups.properties(), 15, self.entries, self.records) {
+            PropertyRead::Value {
+                value: PropertyValue::Name(name),
+                ..
+            } => Some(String::from_utf8_lossy(name).into_owned()),
+            PropertyRead::Conflicting => {
+                self.loss(
+                    losses,
+                    IgesLossCode::NotePropertyNotStated,
+                    format_args!("the note's Type 406 Form 15 names do not state one name"),
+                );
+                None
+            }
+            _ => None,
         }
-        let DrawingPropertyValue::Name(name) = first else {
-            return None;
-        };
-        Some(String::from_utf8_lossy(name).into_owned())
     }
 
     /// The font of string `string`, whose font code is `code`.

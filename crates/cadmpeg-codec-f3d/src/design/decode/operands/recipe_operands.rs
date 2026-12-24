@@ -6,18 +6,20 @@ use super::entity_selections::parse_entity_selection_frame;
 use super::recipe_structure::{
     edge_recipe_local_topology_references, edge_recipe_structure_within, RECIPE_SIDE_SEARCH_WORK,
 };
+use super::tail_marker::{nested_record, NESTED_AFTER_MARKER};
 use crate::bytes::lp_ascii_filtered_view;
 use crate::design::decode::dimension_frames::{
     contiguous_i32_program, decode_recipe_references, recipe_record_prefix,
 };
 use crate::ids::native_stream;
+use crate::layout::indexed_design_record_header as indexed_header;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_geometry::DesignVertexRecipe;
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use crate::records::topology::edge_identity::DesignEdgeOperand;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 pub(crate) struct ParsedRecipeOperand {
@@ -37,8 +39,12 @@ pub(crate) struct ParsedRecipeOperand {
 
 #[derive(Clone, Copy)]
 pub(crate) enum RecipeOperandTerminator {
+    /// Index distance to the terminal record when the status record is record
+    /// `N + 2`.
     RecordDelta(u32),
-    NextIndexedAfterRecipe { limit: u64 },
+    NextIndexedAfterRecipe {
+        limit: u64,
+    },
 }
 
 /// Parse one exact persistent vertex-recipe envelope.
@@ -96,22 +102,16 @@ pub(crate) fn parse_recipe_operand(
         .iter()
         .find_map(|(name, kind)| (*kind == recipe_kind).then_some(*name))?;
     let start = usize::try_from(header.byte_offset).ok()?;
-    let mut offsets = [0usize; 5];
-    let mut position = start.checked_add(11)?;
-    for (delta, slot) in offsets[..4].iter_mut().enumerate() {
-        let record_index = header
-            .record_index
-            .checked_add(u32::try_from(delta).ok()?)?;
-        let offset = records.first_at_or_after(position, record_index)?;
-        *slot = offset;
-        position = offset.checked_add(11)?;
-    }
-    offsets[4] = match terminator {
-        RecipeOperandTerminator::RecordDelta(delta) => {
-            records.first_at_or_after(position, header.record_index.checked_add(delta)?)?
-        }
+    let nested = nested_record(bytes, records, start, header.record_index)?;
+    let next_at = match terminator {
+        RecipeOperandTerminator::RecordDelta(delta) => records.first_at_or_after(
+            nested.at.checked_add(indexed_header::LEN)?,
+            nested
+                .record_index
+                .checked_add(delta.checked_sub(NESTED_AFTER_MARKER)?)?,
+        )?,
         RecipeOperandTerminator::NextIndexedAfterRecipe { limit } => {
-            let recipe_record_byte_offset = u64::try_from(offsets[3]).ok()?;
+            let recipe_record_byte_offset = u64::try_from(nested.at).ok()?;
             let recipe = recipes
                 .iter()
                 .filter(|recipe| {
@@ -139,35 +139,11 @@ pub(crate) fn parse_recipe_operand(
             (u64::try_from(next).ok()? <= limit).then_some(next)?
         }
     };
-    let mut indexed = [("", 0u32); 5];
-    for (offset, slot) in offsets.iter().zip(&mut indexed) {
-        let (class_tag, after_tag) =
-            lp_ascii_filtered_view(bytes, *offset, 0..=2000, u8::is_ascii_graphic)?;
-        *slot = (class_tag, View::u32_le_at(bytes, after_tag)?);
-    }
-    let recipe_record_index = header.record_index.checked_add(3)?;
-    let expected_prefix = [
-        header.record_index,
-        header.record_index.checked_add(1)?,
-        header.record_index.checked_add(2)?,
-        recipe_record_index,
-    ];
-    if !indexed
-        .iter()
-        .take(4)
-        .zip(expected_prefix)
-        .all(|((_, actual), expected)| *actual == expected)
-    {
-        return None;
-    }
-    let next_record_index = indexed[4].1;
-    if let RecipeOperandTerminator::RecordDelta(delta) = terminator {
-        if next_record_index != header.record_index.checked_add(delta)? {
-            return None;
-        }
-    }
-    let recipe_record_byte_offset = u64::try_from(offsets[3]).ok()?;
-    let next_byte_offset = u64::try_from(offsets[4]).ok()?;
+    let (paired_class_tag, _) =
+        lp_ascii_filtered_view(bytes, nested.paired_at, 0..=2000, u8::is_ascii_graphic)?;
+    let next_record_index = records.header_at(next_at)?.record_index;
+    let recipe_record_byte_offset = u64::try_from(nested.at).ok()?;
+    let next_byte_offset = u64::try_from(next_at).ok()?;
     let mut matches = recipes.iter().filter(|recipe| {
         recipe.byte_offset > recipe_record_byte_offset
             && recipe.byte_offset < next_byte_offset
@@ -175,12 +151,14 @@ pub(crate) fn parse_recipe_operand(
             && native_stream(&recipe.id) == Some(stream)
     });
     let recipe = matches.next()?;
-    if matches.next().is_some() {
+    if matches.next().is_some()
+        || !nested.holds_recipe(bytes, records, usize::try_from(recipe.byte_offset).ok()?)
+    {
         return None;
     }
     let (recipe_prefix_at, recipe_prefix_bytes) = recipe_record_prefix(
         bytes,
-        offsets[3],
+        nested.at,
         usize::try_from(recipe.byte_offset).ok()?,
         family_name.len(),
     )?;
@@ -197,9 +175,10 @@ pub(crate) fn parse_recipe_operand(
     let recipe_prefix_bytes = recipe_prefix_bytes.to_vec();
     let recipe_id = recipe.id.clone();
     Some(ParsedRecipeOperand {
-        paired_byte_offset: u64::try_from(offsets[0]).ok()?,
-        paired_class_tag: crate::design::decode::text::class_tag_from_view(indexed[0].0).ok()?,
-        recipe_record_index,
+        paired_byte_offset: u64::try_from(nested.paired_at).ok()?,
+        paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
+            .ok()?,
+        recipe_record_index: nested.record_index,
         recipe_record_byte_offset,
         recipe_id,
         recipe_prefix_offset,

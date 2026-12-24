@@ -223,7 +223,8 @@ fn stale_trim_recovery_is_retained_above_step_tolerance() {
     assert_eq!(
         use_.parameter_range
             .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
-        Some([0.0, 1.0])
+        Some([1.0, 0.0]),
+        "the loop of the reversed shell runs against the edge"
     );
 }
 

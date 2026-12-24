@@ -17,9 +17,10 @@ use std::f64::consts::TAU;
 use cadmpeg_core::json;
 use cadmpeg_ir::design::ops::sketch::{EllipseAxes, PlanarCurve};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::UnitVector2;
 use serde_json::Value;
 
@@ -286,16 +287,18 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
         },
         "arc" => {
             let (centre, start, end) = (at("c")?, at("a")?, at("b")?);
-            let start_angle = angle_of(centre, start);
-            let mut end_angle = angle_of(centre, end);
-            if end_angle <= start_angle {
-                end_angle += TAU;
-            }
+            let radius = PositiveLength::new(distance(centre, start))?;
+            let center = make::point2(centre)?;
+            let [start, end] = ccw_range(
+                center.get(),
+                make::point2(start)?.get(),
+                make::point2(end)?.get(),
+            )?;
             PlanarCurve::Arc {
-                center: make::point2(centre)?,
-                radius: PositiveLength::new(distance(centre, start))?,
-                start: Angle::new(start_angle)?,
-                end: Angle::new(end_angle)?,
+                center,
+                radius,
+                start,
+                end,
             }
         }
         "ellipse" => {

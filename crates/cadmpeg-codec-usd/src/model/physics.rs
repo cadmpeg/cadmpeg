@@ -16,6 +16,8 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::selection::OccurrencePath;
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 
 use cadmpeg_ir::design::ops::shared::{DriveAxis, DriveMode, JointDrive};
@@ -24,7 +26,7 @@ use cadmpeg_ir::physics::{
     Articulation, Collider, ColliderShape, MassProperties, PhysicalMaterial, PhysicsTarget,
     PrincipalInertia, RigidBody,
 };
-use cadmpeg_ir::products::JointId;
+use cadmpeg_ir::products::{sole, JointId, Occurrence, Placements};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -97,13 +99,6 @@ impl JointRejection {
             | Self::CouplingUnresolved => Cause::Undecoded,
         }
     }
-}
-
-#[derive(Default)]
-struct JointPaths {
-    prototypes: BTreeMap<OccurrenceId, ProductDefinitionId>,
-    owners: BTreeMap<OccurrenceId, ProductDefinitionId>,
-    sole: BTreeMap<ProductDefinitionId, Option<OccurrenceId>>,
 }
 
 impl super::Builder<'_, '_, '_, '_> {
@@ -396,18 +391,9 @@ impl super::Builder<'_, '_, '_, '_> {
             (JointType::Prismatic, "linear") => DriveAxis::Translation {
                 axis: crate::joint::source_axis(data.axis),
             },
-            (JointType::Generic, instance) => {
-                let letter = instance.chars().last()?;
-                match instance.get(..instance.len() - 1)? {
-                    "trans" => DriveAxis::Translation {
-                        axis: crate::joint::source_axis(letter),
-                    },
-                    "rot" => DriveAxis::Rotation {
-                        axis: crate::joint::source_axis(letter),
-                    },
-                    _ => return None,
-                }
-            }
+            (JointType::Generic, instance) => DriveAxis::ALL
+                .into_iter()
+                .find(|freedom| crate::joint::instance(*freedom) == instance)?,
             _ => return None,
         };
         let millimetres = self.scale;
@@ -461,37 +447,22 @@ impl super::Builder<'_, '_, '_, '_> {
             .iter()
             .map(|occurrence| occurrence.id.to_string())
             .collect();
-        let mut paths = JointPaths::default();
-        if self.ctx.depth() >= DecodeDepth::Design {
-            for occurrence in &self.ir.model.occurrences {
-                paths
-                    .prototypes
-                    .insert(occurrence.id.clone(), occurrence.prototype.clone());
-                paths
-                    .sole
-                    .entry(occurrence.prototype.clone())
-                    .and_modify(|id| *id = None)
-                    .or_insert_with(|| Some(occurrence.id.clone()));
-            }
-            for definition in &self.ir.model.product_definitions {
-                for id in &definition.occurrences {
-                    paths
-                        .owners
-                        .entry(id.clone())
-                        .or_insert_with(|| definition.id.clone());
-                }
-            }
-        }
         // A coupling joint names the joints it couples, so it is added after
         // them.
         let mut pending = pending;
         pending.sort_by_key(|joint| {
             matches!(joint.data.kind, JointType::Gear | JointType::RackPinion)
         });
+        let design = self.ctx.depth() >= DecodeDepth::Design;
+        let components = if design {
+            joint_components(&self.ir.model, &pending)
+        } else {
+            pending.iter().map(|_| None).collect()
+        };
         // The joints left out so far.
         let mut rejected = BTreeSet::new();
         let mut admitted = BTreeSet::new();
-        for PendingJoint { path, data } in pending {
+        for (PendingJoint { path, data }, component) in pending.into_iter().zip(components) {
             let id = crate::ids::joint(&path);
             let mut rejection = None;
             for side in 0..2 {
@@ -603,9 +574,8 @@ impl super::Builder<'_, '_, '_, '_> {
                     }
                 }
             }
-            let design = self.ctx.depth() >= DecodeDepth::Design;
             let feature = if design {
-                let feature = self.joint_feature(&path, &data, drives, &paths);
+                let feature = self.joint_feature(&path, &data, drives, component);
                 if feature.is_none() {
                     self.tallies
                         .joint_properties
@@ -633,8 +603,9 @@ impl super::Builder<'_, '_, '_, '_> {
             }
             if generic || (data.kind == JointType::Generic && feature.is_some()) {
                 dropped.retain(|name| {
-                    !["transX", "transY", "transZ", "rotX", "rotY", "rotZ"]
+                    !DriveAxis::ALL
                         .into_iter()
+                        .map(crate::joint::instance)
                         .any(|dof| {
                             name == &format!("limit:{dof}:physics:low")
                                 || name == &format!("limit:{dof}:physics:high")
@@ -671,17 +642,16 @@ impl super::Builder<'_, '_, '_, '_> {
     }
 
     /// States the design joint feature of the joint prim at `path` and
-    /// returns its id. `None` where the joint's bodies
-    /// have no occurrence path from one definition or the joint has no
-    /// design form.
+    /// returns its id. `None` where the joint has no `component` or no design
+    /// form.
     fn joint_feature(
         &mut self,
         path: &str,
         data: &JointData,
         drives: Vec<JointDrive>,
-        paths: &JointPaths,
+        component: Option<JointComponent>,
     ) -> Option<FeatureId> {
-        let (component, routes) = Self::joint_component(paths, path, &data.bodies)?;
+        let (component, routes) = component?;
         let mut sides = Vec::new();
         for (side, body) in routes.into_iter().enumerate() {
             let frame = self.joint_frame(data, side)?;
@@ -760,56 +730,6 @@ impl super::Builder<'_, '_, '_, '_> {
         Some(id)
     }
 
-    /// The definition a joint at `path` belongs to, with the occurrence path
-    /// from it to each body: the stage for a world side, otherwise the
-    /// nearest occurrence prim above the joint that places both bodies, or
-    /// the stage. A shared ancestor cannot state a world joint per instance.
-    fn joint_component(
-        paths: &JointPaths,
-        path: &str,
-        bodies: &[Option<String>; 2],
-    ) -> Option<(ProductDefinitionId, [Option<Vec<OccurrenceId>>; 2])> {
-        let route = |component: &ProductDefinitionId, body: &str| {
-            let mut route = vec![crate::ids::occurrence(body)];
-            for _ in 0..=paths.prototypes.len() {
-                let owner = paths.owners.get(route.last()?)?;
-                if owner == component {
-                    route.reverse();
-                    return Some(route);
-                }
-                route.push(paths.sole.get(owner)?.as_ref()?.clone());
-            }
-            None
-        };
-        let mut candidates = Vec::new();
-        let world = bodies.iter().any(Option::is_none);
-        let mut prefix = path;
-        while let Some(end) = prefix.rfind('/').filter(|end| *end > 0) {
-            prefix = &prefix[..end];
-            let occurrence = crate::ids::occurrence(prefix);
-            if let Some(prototype) = paths.prototypes.get(&occurrence) {
-                if world && !matches!(paths.sole.get(prototype), Some(Some(_))) {
-                    return None;
-                }
-                candidates.push(prototype.clone());
-            }
-        }
-        if world {
-            candidates.clear();
-        }
-        candidates.push(crate::ids::stage());
-        candidates.into_iter().find_map(|component| {
-            let [first, second] = bodies;
-            let first = first.as_deref().map(|body| route(&component, body));
-            let second = second.as_deref().map(|body| route(&component, body));
-            let routes = [
-                first.map_or(Some(None), |route| route.map(Some))?,
-                second.map_or(Some(None), |route| route.map(Some))?,
-            ];
-            Some((component, routes))
-        })
-    }
-
     /// Lists the stated joint features in an unordered group that is a root
     /// container of the stage definition's scope.
     fn joint_scope(&mut self) -> Result<(), cadmpeg_core::CodecError> {
@@ -840,25 +760,74 @@ impl super::Builder<'_, '_, '_, '_> {
             scope.roots.push(group);
             return Ok(());
         }
-        let spanned = self.ir.spanned_definitions(&definition);
-        let unproduced = self
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .filter(|record| spanned.contains(record.id.as_str()))
-            .flat_map(|record| record.bodies.iter().cloned())
-            .collect();
-        self.ir.design.scopes.push(DesignScope {
-            definition,
+        let mut scope = DesignScope {
             roots: vec![group],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced,
-            unstated: None,
-        });
+            ..DesignScope::new(definition)
+        };
+        scope.unproduced = self.ir.unproduced_bodies(&scope);
+        self.ir.design.scopes.push(scope);
         self.admit("usd_joint_scope")
     }
+}
+
+/// The definition a joint belongs to, and the occurrence path from it to each
+/// body, or `None` for a side on the world.
+type JointComponent = (ProductDefinitionId, [Option<OccurrencePath>; 2]);
+
+/// The component of each joint of `pending`, or `None` where its bodies have
+/// no occurrence path from one definition.
+fn joint_components(model: &Model, pending: &[PendingJoint]) -> Vec<Option<JointComponent>> {
+    let placements = Placements::new(&model.product_definitions, &model.occurrences);
+    let occurrences: BTreeMap<_, _> = model
+        .occurrences
+        .iter()
+        .map(|occurrence| (&occurrence.id, occurrence))
+        .collect();
+    pending
+        .iter()
+        .map(|joint| joint_component(&placements, &occurrences, &joint.path, &joint.data.bodies))
+        .collect()
+}
+
+/// The component of the joint prim at `path`: the stage for a world side,
+/// otherwise the nearest occurrence prim above the joint that places both
+/// bodies, or the stage. A shared ancestor cannot state a world joint per
+/// instance.
+fn joint_component(
+    placements: &Placements<'_>,
+    occurrences: &BTreeMap<&OccurrenceId, &Occurrence>,
+    path: &str,
+    bodies: &[Option<String>; 2],
+) -> Option<JointComponent> {
+    let route = |component: &ProductDefinitionId, body: &Option<String>| {
+        let Some(body) = body else {
+            return Some(None);
+        };
+        let occurrence = occurrences.get(&crate::ids::occurrence(body))?;
+        let steps = placements.path_to(occurrence, |owner| owner.id == *component, sole)?;
+        Some(Some(
+            steps.into_iter().map(|step| step.id.clone()).collect(),
+        ))
+    };
+    let mut candidates = Vec::new();
+    let world = bodies.iter().any(Option::is_none);
+    let mut prefix = path;
+    while let Some(end) = prefix.rfind('/').filter(|end| *end > 0) {
+        prefix = &prefix[..end];
+        if let Some(occurrence) = occurrences.get(&crate::ids::occurrence(prefix)) {
+            if world && sole(placements.of(&occurrence.prototype)).is_none() {
+                return None;
+            }
+            candidates.push(occurrence.prototype.clone());
+        }
+    }
+    if world {
+        candidates.clear();
+    }
+    candidates.push(crate::ids::stage());
+    candidates.into_iter().find_map(|component| {
+        let [first, second] = bodies;
+        let routes = [route(&component, first)?, route(&component, second)?];
+        Some((component, routes))
+    })
 }

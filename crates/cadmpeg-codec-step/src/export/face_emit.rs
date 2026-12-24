@@ -8,10 +8,13 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::geometry::analytic::SphereSurface;
+use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses};
+use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, SphereSurface};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -21,6 +24,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId};
 use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::{
     Body, ChildLists, Coedge, Edge, Face, Loop, LoopBoundary, LoopBoundaryRole, Point, Sense,
@@ -31,7 +35,8 @@ use cadmpeg_ir::CadIr;
 use super::closed_surfaces;
 use super::closed_surfaces::spindle::Spindle;
 use super::edge_split;
-use super::implicit_outer::{self, OuterBound};
+use super::implicit_outer::OuterBound;
+use super::natural_bound;
 use super::pcurves;
 use super::{
     single_vertex, will_emit_procedural_curve, will_emit_procedural_surface, FastMap, FastSet,
@@ -44,6 +49,9 @@ use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
 /// The least clearance gain that moves an elliptical cone net's section start.
 const START_CLEARANCE_GAIN: f64 = 1.0e-12;
+/// Fraction of a closed edge at which a point of a pcurve use is compared with
+/// the edge curve to tell the direction of the use.
+const CLOSED_EDGE_PROBE: f64 = 1.0 / 64.0;
 
 /// The height within which a face's end states the apex of an elliptical cone.
 const APEX_HEIGHT_ROUNDING: f64 = 1.0e-9;
@@ -163,6 +171,65 @@ pub(crate) struct ModelTables<'a> {
 }
 
 impl<'a> ModelTables<'a> {
+    /// The chart of the record that states `surface`, and whether the surface
+    /// declares its normal against the cross product of its partials. A surface
+    /// over another one declares the normal of that one.
+    pub(super) fn declared_side(&self, surface: &str) -> (Option<UnsignedChart>, bool) {
+        let (mut surface, mut of_part) = (surface, false);
+        for _ in 0..=self.procedural_surfaces.len() {
+            let solved = self
+                .surfaces
+                .get(surface)
+                .and_then(|surface| surface.geometry.solved())
+                .map(SolvedSurfaceGeometry::unplaced);
+            let definition = self
+                .procedural_surfaces
+                .get(surface)
+                .map(|procedural| procedural.definition());
+            let over = match definition {
+                Some(ProceduralSurfaceDefinition::Subset(subset)) => {
+                    of_part = true;
+                    Some(subset.support())
+                }
+                Some(
+                    ProceduralSurfaceDefinition::CurveBounded { support, .. }
+                    | ProceduralSurfaceDefinition::Replica {
+                        source: support, ..
+                    },
+                ) => Some(support),
+                Some(definition) => definition.uniform_offset().map(|(support, _)| support),
+                None => None,
+            };
+            if let Some(support) = over {
+                surface = support.as_str();
+                continue;
+            }
+            let stated = definition.is_some_and(|definition| {
+                will_emit_procedural_surface(solved, definition, &self.procedural_surfaces)
+                    && !matches!(
+                        definition,
+                        ProceduralSurfaceDefinition::DegenerateTorus { .. }
+                    )
+            });
+            let Some(solved) = solved.filter(|_| !stated) else {
+                break;
+            };
+            let chart = solved.unsigned().1.filter(|_| !of_part);
+            let reversed =
+                matches!(solved, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
+            return (chart, reversed);
+        }
+        (None, false)
+    }
+
+    /// Whether the record of the surface of `face`, as a member of a
+    /// `GEOMETRIC_SET`, has the normal of the face. The member states no sense.
+    pub(super) fn set_member_has_normal_of(&self, face: &Face) -> bool {
+        let (chart, reversed) = self.declared_side(face.surface.as_str());
+        let mirrored = chart.is_some_and(UnsignedChart::reverses_normal);
+        (face.sense == Sense::Forward) == (reversed == mirrored)
+    }
+
     /// The heights and section start of the net that writes the elliptical
     /// cone `cone` exactly, over the faces that use it.
     ///
@@ -426,15 +493,50 @@ impl<'a> ModelTables<'a> {
         let (Some(at_first), Some(at_second)) = (lift(first)?, lift(second)?) else {
             return Ok(None);
         };
-        let forward = at_first.distance(start).max(at_second.distance(end));
-        let backward = at_first.distance(end).max(at_second.distance(start));
-        Ok(if forward < backward {
-            Some([first, second])
-        } else if backward < forward {
-            Some([second, first])
-        } else {
-            (first <= second).then_some([first, second])
+        let along_edge = match EndMisses::new([at_first, at_second], [start, end]).nearer() {
+            Some(sense) => Some(sense),
+            None => {
+                let inside = lift(first + (second - first) * CLOSED_EDGE_PROBE)?;
+                match (inside, self.edge_probes(context, edge)?) {
+                    (Some(inside), Some(probes)) => sense_from_inside(inside, probes),
+                    _ => None,
+                }
+            }
+        };
+        Ok(match along_edge {
+            Some(Sense::Forward) => Some([first, second]),
+            Some(Sense::Reversed) => Some([second, first]),
+            None => (first <= second).then_some([first, second]),
         })
+    }
+
+    /// The points of the edge curve [`CLOSED_EDGE_PROBE`] of the edge interval
+    /// from its start and from its end.
+    fn edge_probes(
+        &self,
+        context: &DecodeContext<'_>,
+        edge: &Edge,
+    ) -> Result<Option<[Point3; 2]>, ResourceLimit> {
+        let (Some(curve), Some(range)) = (
+            edge.curve()
+                .and_then(|curve| self.curves.get(curve.as_str())),
+            edge.param_range(),
+        ) else {
+            return Ok(None);
+        };
+        let [start, end] = range.get();
+        let at = |parameter: f64| {
+            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
+                &curve.geometry,
+                parameter,
+            ))
+            .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+        };
+        let step = (end - start) * CLOSED_EDGE_PROBE;
+        Ok(at(start + step)?
+            .zip(at(end - step)?)
+            .map(<[Point3; 2]>::from))
     }
 
     pub(super) fn precompute_directed_ranges_with(
@@ -504,37 +606,13 @@ impl<'a> ModelTables<'a> {
                 }
                 edges_out
             };
-        let per_region: Vec<Vec<(usize, &'a Edge)>> = if regions.len() >= 16 {
-            let worker_count = workers.min(regions.len());
-            let chunk_size = regions.len().div_ceil(worker_count).max(4);
-            let chunks: Vec<_> = regions.chunks(chunk_size).collect();
-            if chunks.len() > 1 {
-                type DirectedEdgeSlot<'e> = std::sync::Mutex<Option<Vec<Vec<(usize, &'e Edge)>>>>;
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let results: Vec<DirectedEdgeSlot<'a>> = (0..chunks.len())
-                    .map(|_| std::sync::Mutex::new(None))
-                    .collect();
-                let run = || loop {
-                    let ci = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(chunk) = chunks.get(ci) else {
-                        break;
-                    };
-                    let out: Vec<_> = chunk.iter().map(collect_region_edges).collect();
-                    if let Ok(mut guard) = results[ci].lock() {
-                        *guard = Some(out);
-                    }
-                };
-                cadmpeg_core::parallelism::join_pool(chunks.len() - 1, &run, run);
-                results
-                    .into_iter()
-                    .flat_map(|cell| cell.into_inner().ok().flatten().into_iter().flatten())
-                    .collect()
-            } else {
-                regions.iter().map(collect_region_edges).collect()
-            }
-        } else {
-            regions.iter().map(collect_region_edges).collect()
-        };
+        let per_region = Schedule::at_once(workers)
+            .when(regions.len() >= 16)
+            .map_chunks(
+                regions,
+                regions.len().div_ceil(workers).max(4),
+                collect_region_edges,
+            );
         let mut seen_edges = vec![false; self.edges.len()];
         let mut seen_uses = FastSet::default();
         let mut jobs = Vec::new();
@@ -625,73 +703,44 @@ impl<'a> ModelTables<'a> {
             else {
                 continue;
             };
-            let periods = pcurves::surface_periods(surface);
-            if periods != [None, None] {
-                candidates.push((face, periods));
+            let walk = LoopWalk::on(surface);
+            if walk.periods() != [None, None] {
+                candidates.push((face, walk));
             }
         }
-        let mut shifts = FastMap::default();
-        let eval_face = |ctx: &DecodeContext<'_>,
-                         face: &'a Face,
-                         periods: [Option<f64>; 2]|
-         -> Result<Vec<(&'a str, [f64; 2])>, ResourceLimit> {
-            let mut local = Vec::new();
-            for loop_id in face.loops.stated() {
-                let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
-                    continue;
-                };
-                let Some(ends) = lp
-                    .coedges()
-                    .iter()
-                    .map(|coedge_id| self.coedge_pcurve_ends(ctx, coedge_id.as_str()))
-                    .collect::<Result<Option<Vec<_>>, _>>()?
-                else {
-                    continue;
-                };
-                for (coedge_id, shift) in lp
-                    .coedges()
-                    .iter()
-                    .zip(pcurves::loop_period_shifts(&ends, periods))
-                {
-                    if shift != [0.0, 0.0] {
-                        local.push((coedge_id.as_str(), shift));
-                    }
-                }
-            }
-            Ok(local)
-        };
-        let mut committed = 0usize;
-        if workers >= 2 && candidates.len() >= 2 && context.resource_refusal().is_none() {
-            let forks = context.fork_each(workers, &candidates, |fork_ctx, &(face, periods)| {
-                support_feet
-                    .scope(|| {
-                        cadmpeg_ir::eval::with_section_memo(|| eval_face(fork_ctx, face, periods))
-                    })
-                    .ok()
-            });
-            for forked in forks {
-                if !context.commit_fork(&forked) {
-                    break;
-                }
-                committed += 1;
-                for (coedge_id, shift) in forked.value {
-                    shifts.insert(coedge_id, shift);
-                }
-            }
-        }
-        if committed < candidates.len() {
-            support_feet.scope(|| {
-                cadmpeg_ir::eval::with_section_memo(|| {
-                    for &(face, periods) in &candidates[committed..] {
-                        for (coedge_id, shift) in eval_face(context, face, periods)? {
-                            shifts.insert(coedge_id, shift);
+        let shifts = map_sharing_feet(
+            context,
+            workers,
+            support_feet,
+            &candidates,
+            |ctx, (face, walk)| {
+                let mut local = Vec::new();
+                for loop_id in face.loops.stated() {
+                    let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
+                        continue;
+                    };
+                    let Some(ends) = lp
+                        .coedges()
+                        .iter()
+                        .map(|coedge_id| self.coedge_pcurve_ends(ctx, coedge_id.as_str()))
+                        .collect::<Result<Option<Vec<_>>, _>>()?
+                    else {
+                        continue;
+                    };
+                    for (coedge_id, shift) in lp
+                        .coedges()
+                        .iter()
+                        .zip(pcurves::loop_period_shifts(&ends, walk.clone()))
+                    {
+                        if shift != [0.0, 0.0] {
+                            local.push((coedge_id.as_str(), shift));
                         }
                     }
-                    Ok(())
-                })
-            })?;
-        }
-        Ok(shifts)
+                }
+                Ok(local)
+            },
+        )?;
+        Ok(shifts.into_iter().flatten().collect())
     }
 
     pub(super) fn coedge_pcurve_ends(
@@ -714,7 +763,8 @@ impl<'a> ModelTables<'a> {
         let Some(range) = edge.param_range() else {
             return Ok(None);
         };
-        let lowered = pcurves::lower_placed_conic(&pcurve.geometry, use_.parameter_range);
+        let lowered =
+            pcurves::lower_conic_without_record(&pcurve.geometry, use_.parameter_range, edge);
         if !matches!(lowered.as_ref(), PcurveGeometry::Nurbs { .. }) {
             return Ok(None);
         }
@@ -814,37 +864,18 @@ impl<'a> ModelTables<'a> {
                 candidates.push((lp.id.as_str(), lp));
             }
         }
-        let mut rings = FastMap::default();
-        let mut committed = 0usize;
-        if workers >= 2 && candidates.len() >= 2 && context.resource_refusal().is_none() {
-            let forks = context.fork_each(workers, &candidates, |fork_ctx, &(_, lp)| {
-                support_feet
-                    .scope(|| cadmpeg_ir::eval::with_section_memo(|| self.seam_loop(fork_ctx, lp)))
-                    .ok()
-            });
-            for (&(loop_id, _), forked) in candidates.iter().zip(forks) {
-                if !context.commit_fork(&forked) {
-                    break;
-                }
-                committed += 1;
-                if let Some(ring) = forked.value {
-                    rings.insert(loop_id, ring);
-                }
-            }
-        }
-        if committed < candidates.len() {
-            support_feet.scope(|| {
-                cadmpeg_ir::eval::with_section_memo(|| {
-                    for &(loop_id, lp) in &candidates[committed..] {
-                        if let Some(ring) = self.seam_loop(context, lp)? {
-                            rings.insert(loop_id, ring);
-                        }
-                    }
-                    Ok(())
-                })
-            })?;
-        }
-        Ok(rings)
+        let rings = map_sharing_feet(
+            context,
+            workers,
+            support_feet,
+            &candidates,
+            |ctx, &(_, lp)| self.seam_loop(ctx, lp),
+        )?;
+        Ok(candidates
+            .iter()
+            .zip(rings)
+            .filter_map(|(&(loop_id, _), ring)| Some((loop_id, ring?)))
+            .collect())
     }
 
     pub(super) fn collapsed_curveless_coedges_parallel(
@@ -872,41 +903,18 @@ impl<'a> ModelTables<'a> {
                 candidates.push((cur.id.as_str(), cur, edge));
             }
         }
-        let mut collapsed = BTreeSet::new();
-        let mut committed = 0usize;
-        if workers >= 2 && candidates.len() >= 2 && context.resource_refusal().is_none() {
-            let forks = context.fork_each(workers, &candidates, |fork_ctx, &(_, coedge, edge)| {
-                support_feet
-                    .scope(|| {
-                        cadmpeg_ir::eval::with_section_memo(|| {
-                            self.pcurves_collapse_to(fork_ctx, coedge, edge)
-                        })
-                    })
-                    .ok()
-            });
-            for (&(coedge_id, _, _), forked) in candidates.iter().zip(forks) {
-                if !context.commit_fork(&forked) {
-                    break;
-                }
-                committed += 1;
-                if forked.value {
-                    collapsed.insert(coedge_id);
-                }
-            }
-        }
-        if committed < candidates.len() {
-            support_feet.scope(|| {
-                cadmpeg_ir::eval::with_section_memo(|| {
-                    for &(coedge_id, coedge, edge) in &candidates[committed..] {
-                        if self.pcurves_collapse_to(context, coedge, edge)? {
-                            collapsed.insert(coedge_id);
-                        }
-                    }
-                    Ok(())
-                })
-            })?;
-        }
-        Ok(collapsed)
+        let collapse = map_sharing_feet(
+            context,
+            workers,
+            support_feet,
+            &candidates,
+            |ctx, &(_, coedge, edge)| self.pcurves_collapse_to(ctx, coedge, edge),
+        )?;
+        Ok(candidates
+            .iter()
+            .zip(collapse)
+            .filter_map(|(&(coedge_id, _, _), collapses)| collapses.then_some(coedge_id))
+            .collect())
     }
 
     fn seam_loop(
@@ -1090,7 +1098,7 @@ pub(super) trait EmitStore<'a> {
 
     fn get_surface(&mut self, id: &'a str) -> Option<WrittenSurface>;
     fn insert_surface(&mut self, id: &'a str, written: WrittenSurface);
-    fn surface_chart(&self, surface_id: &str) -> Option<geometry::WrittenChart>;
+    fn surface_chart(&self, surface_id: &str) -> Option<UnsignedChart>;
     fn surface_normal_reversed(&self, surface_id: &str) -> bool;
     fn surface_is_fitted_helix(&self, surface_id: &str) -> bool;
     fn surface_is_elliptical_cone_net(&self, surface_id: &str) -> bool;
@@ -1160,6 +1168,13 @@ pub(super) trait EmitStore<'a> {
     fn record_edge_split_error(&mut self, error: cadmpeg_core::CodecError);
     fn record_surface_error(&mut self, error: cadmpeg_core::CodecError);
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String);
+    fn region_relation_loss(
+        &mut self,
+        region: &str,
+        identity: String,
+        code: StepLossCode,
+        message: String,
+    );
     fn topology_relation_loss_count(&self) -> usize;
     /// Whether this store cannot finish and the serial writer must redo the work.
     fn needs_serial(&self) -> bool {
@@ -1174,6 +1189,74 @@ struct LoopSegment<'b> {
     end_vertex: &'b str,
 }
 
+/// The results of `run` for `items` in item order, on up to `workers` threads
+/// that share the support projections of `support_feet`.
+pub(super) fn map_sharing_feet<I: Sync, R: Send>(
+    context: &DecodeContext<'_>,
+    workers: usize,
+    support_feet: &std::sync::Arc<cadmpeg_ir::eval::nurbs_projection::SupportFeet>,
+    items: &[I],
+    run: impl Fn(&DecodeContext<'_>, &I) -> Result<R, ResourceLimit> + Sync,
+) -> Result<Vec<R>, ResourceLimit> {
+    context.try_map_ordered_with(Schedule::at_once(workers), items, |context, item| {
+        support_feet.scope(|| cadmpeg_ir::eval::with_section_memo(|| run(context, item)))
+    })
+}
+
+/// The shell records of a region, each with whether it is a `CLOSED_SHELL`.
+#[derive(Default)]
+pub(super) struct WrittenShells {
+    pub(super) outer: Option<(Ref, bool)>,
+    pub(super) voids: Vec<(Ref, bool)>,
+}
+
+/// Emit the outer shell and the voids of a region. The result is incomplete
+/// when the store needs the serial writer.
+pub(super) fn emit_region_shells<'a, S: EmitStore<'a>>(
+    s: &mut S,
+    region: &str,
+    (outer_id, void_ids): (&ShellId, &[ShellId]),
+    closed: bool,
+) -> WrittenShells {
+    let mut written = WrittenShells {
+        outer: emit_shell_with(s, outer_id.as_str(), closed, false),
+        voids: Vec::with_capacity(void_ids.len()),
+    };
+    if s.needs_serial() {
+        return written;
+    }
+    if written.outer.is_none() && !s.tables().is_zero_area_shell(outer_id.as_str()) {
+        s.region_relation_loss(
+            region,
+            format!("region:{region}:outer-shell:{outer_id}"),
+            StepLossCode::RegionNoWritableOuterShell,
+            format!("region {region} has no writable outer shell"),
+        );
+    }
+    // A solid void is the base shell of an `ORIENTED_CLOSED_SHELL` with
+    // orientation false, so its base faces carry the reverse of the CADIR face
+    // use.
+    let void_reversed = closed;
+    for void_id in void_ids {
+        let void = emit_shell_with(s, void_id.as_str(), closed, void_reversed);
+        if s.needs_serial() {
+            return written;
+        }
+        if void.is_none() && !s.tables().is_zero_area_shell(void_id.as_str()) {
+            s.region_relation_loss(
+                region,
+                format!("region:{region}:void-shell:{void_id}"),
+                StepLossCode::RegionOmittedVoidShell,
+                format!(
+                    "region {region} omitted void shell {void_id} because it has no writable faces"
+                ),
+            );
+        }
+        written.voids.extend(void);
+    }
+    written
+}
+
 /// Whether `curve` is one point.
 fn is_point(curve: &Curve) -> bool {
     curve
@@ -1184,7 +1267,7 @@ fn is_point(curve: &Curve) -> bool {
 
 /// Emit one shell over its face uses. Returns the record and whether it is a
 /// `CLOSED_SHELL`.
-pub(super) fn emit_shell_with<'a, S: EmitStore<'a>>(
+fn emit_shell_with<'a, S: EmitStore<'a>>(
     s: &mut S,
     shell_id: &str,
     closed: bool,
@@ -1329,7 +1412,7 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     if let Some(OuterBound::Rectangle(rectangle)) = s.tables().implicit_outer_bounds.get(face_id) {
         let rectangle = rectangle.clone();
         let Some(bound) =
-            implicit_outer::emit_parameter_rectangle(s.emitter(), &rectangle, surf_ref, bound_flag)
+            natural_bound::emit_natural_bound(s.emitter(), &rectangle, surf_ref, bound_flag)
         else {
             s.topology_relation_loss(
                 format!("face:{face_id}:implicit-outer"),
@@ -1403,7 +1486,10 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     } else {
         ".T."
     };
-    let encoded_name = face.name.as_deref().map(crate::strings::encode);
+    let encoded_name = face
+        .name
+        .as_deref()
+        .map(cadmpeg_ir::part21::strings::encode);
     let advanced_face = s.emitter().emit_entity("ADVANCED_FACE", |out| {
         out.push('\'');
         if let Some(encoded) = &encoded_name {
@@ -1447,7 +1533,12 @@ fn encloses_no_area(tables: &ModelTables<'_>, face: &Face) -> bool {
         else {
             return false;
         };
-        if first_use.parameter_range != second_use.parameter_range {
+        // Each use states the interval in its own direction.
+        if first_use.parameter_range
+            != second_use
+                .parameter_range
+                .map(DirectedParameterRange::reversed)
+        {
             return false;
         }
         let (Some(first_curve), Some(second_curve)) = (
@@ -1989,7 +2080,8 @@ fn emit_pcurve_with<'a, S: EmitStore<'a>>(
             .ok()
             .flatten()
     };
-    let lowered = pcurves::lower_placed_conic(&pcurve.geometry, use_.use_.parameter_range);
+    let lowered =
+        pcurves::lower_conic_without_record(&pcurve.geometry, use_.use_.parameter_range, edge);
     let recovered = s.tables().recovered_edges.contains(&edge.id);
     let aligned = match lowered.as_ref() {
         PcurveGeometry::Line(line) if recovered => {
@@ -2095,36 +2187,30 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                 return None;
             }
             let reference = reference?;
-            let chart = match definition {
-                ProceduralSurfaceDefinition::ParallelOffset(payload) => {
-                    s.surface_chart(payload.support().as_str())
-                }
-                ProceduralSurfaceDefinition::Offset(payload) => {
-                    s.surface_chart(payload.support().as_str())
-                }
-                ProceduralSurfaceDefinition::Subset(_) => None,
-                ProceduralSurfaceDefinition::Replica { source, .. } => {
-                    s.surface_chart(source.as_str())
-                }
-                ProceduralSurfaceDefinition::DegenerateTorus { .. } => {
-                    solved.and_then(geometry::WrittenChart::of)
-                }
-                _ => None,
+            // An offset and a replica take the chart and the normal of the
+            // surface they are written over. The parameters of a subset run as
+            // those of its record do.
+            let written_over = match definition {
+                ProceduralSurfaceDefinition::Replica { source, .. } => Some(source),
+                _ => definition.uniform_offset().map(|(support, _)| support),
             };
-            let reversed_normal = match definition {
-                ProceduralSurfaceDefinition::ParallelOffset(payload) => {
-                    s.surface_normal_reversed(payload.support().as_str())
+            let (chart, reversed_normal) = match (written_over, definition) {
+                (Some(source), _) => (
+                    s.surface_chart(source.as_str()),
+                    s.surface_normal_reversed(source.as_str()),
+                ),
+                (None, ProceduralSurfaceDefinition::Subset(subset)) => {
+                    let support = subset.support().as_str();
+                    let mirrored = s
+                        .surface_chart(support)
+                        .is_some_and(UnsignedChart::reverses_normal);
+                    (None, s.surface_normal_reversed(support) != mirrored)
                 }
-                ProceduralSurfaceDefinition::Offset(payload) => {
-                    s.surface_normal_reversed(payload.support().as_str())
+                (None, ProceduralSurfaceDefinition::DegenerateTorus { .. }) => {
+                    let chart = solved.and_then(|solved| solved.unsigned().1);
+                    (chart, chart.is_some_and(UnsignedChart::reverses_normal))
                 }
-                ProceduralSurfaceDefinition::Replica { source, .. } => {
-                    s.surface_normal_reversed(source.as_str())
-                }
-                ProceduralSurfaceDefinition::DegenerateTorus { .. } => {
-                    chart.is_some_and(geometry::WrittenChart::reverses_normal)
-                }
-                _ => false,
+                (None, _) => (None, false),
             };
             Some((id, reference, chart, reversed_normal))
         });
@@ -2174,8 +2260,8 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
                     .map(|sphere| SolvedSurfaceGeometry::Sphere(*sphere));
                 let reference = geometry::surface(s.emitter(), turned.as_ref().unwrap_or(solved))?;
                 s.push_analytic_surface(WrittenAnalyticSurface::Carrier(basis));
-                let chart = geometry::WrittenChart::of(basis);
-                let reversed_normal = chart.is_some_and(geometry::WrittenChart::reverses_normal)
+                let chart = basis.unsigned().1;
+                let reversed_normal = chart.is_some_and(UnsignedChart::reverses_normal)
                     || matches!(basis, SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs.normal_reversed());
                 (reference, chart, reversed_normal)
             }
@@ -2183,7 +2269,8 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
             let (procedural, surface) = s.resolve_approx_surface(surface_id)?;
             let reference = geometry::surface(s.emitter(), &surface)?;
             s.record_sampled_surface(procedural);
-            (reference, None, false)
+            let (_, reversed_normal) = s.tables().declared_side(surface_id);
+            (reference, None, reversed_normal)
         };
         Some((r, chart, reversed_normal))
     })();
@@ -2445,7 +2532,7 @@ pub(super) fn emit_rectangular_trim_with<'a, S: EmitStore<'a>>(
     support: Ref,
     mut ranges: [[f64; 2]; 2],
     senses: [bool; 2],
-    chart: Option<geometry::WrittenChart>,
+    chart: Option<UnsignedChart>,
 ) -> Ref {
     let mut reversed = [false; 2];
     if let Some(chart) = chart {

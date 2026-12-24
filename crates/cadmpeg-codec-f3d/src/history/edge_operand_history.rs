@@ -5,22 +5,26 @@ use super::binding_histories::{visit_histories_with_topology, BindingHistories};
 use super::body_closures::stable_ref;
 use super::face_boundaries::{
     collect_reference_edge_sets, edge_changes_across_state_chain, edge_recipe_reference_context_by,
-    face_boundary_edges, face_changes_across_state_chain, side_one_common_edge,
-    side_one_recipe_edge, EdgeBoundaryContext, EdgeChanges, FaceBoundaryArena,
+    face_boundary_edges, face_changes_across_state_chain, EdgeBoundaryContext, EdgeChanges,
+    FaceBoundaryArena,
 };
 use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, historical_recipe_faces,
 };
 use super::projection_was_finalized;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
+use super::reference_edge::{side_one_common_edge, side_one_recipe_edge};
 use super::topology_cache::TopologyQueryCache;
 use super::treatment_candidates::{
     terminal_edge_recipe_faces, terminal_edge_recipe_reference_faces, treatment_radius_candidates,
 };
 use super::treatment_index::TreatmentCache;
+use crate::design::edge_resolve::shared_edge::primary_side_shared_edge;
 use crate::history_records::same_axis_line;
 use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -204,7 +208,7 @@ where
                 .collect();
             let chunk_size = (active_locked.len() / workers).clamp(4, 32);
             let chunks: Vec<_> = active_locked.chunks(chunk_size).collect();
-            let bound = crate::scoped::ordered(chunks.len(), |ci| {
+            let bound = Schedule::at_once(workers).map(chunks.len(), |ci| {
                 let mut topology_queries = TopologyQueryCache::default();
                 let mut local_first = None;
                 let mut readings = Vec::new();
@@ -971,10 +975,10 @@ fn bind_edge_operand_transition<'a>(
         let preceding_edges = crate::history_records::FamilySlots::new(&topology.edges);
         operand.resolved_edge_slot = operand.recipe_structure.as_ref().and_then(|structure| {
             super::reference_edge::primary_reference_common_edge(structure, |ordinal| {
-                let context = operand.recipe_reference_contexts.get(ordinal)?;
-                if usize::try_from(context.reference_ordinal).ok()? != ordinal {
-                    return None;
-                }
+                let context = DesignEdgeRecipeReferenceContext::at(
+                    &operand.recipe_reference_contexts,
+                    ordinal,
+                )?;
                 let [face] = context.preceding_faces.as_slice() else {
                     return None;
                 };
@@ -1743,52 +1747,6 @@ pub(super) fn operand_terminal_faces(
     faces
 }
 
-/// The one candidate-boundary edge that both edge sets of a zero-payload
-/// standard recipe's two first-side ordinals hold.
-pub(super) fn primary_side_shared_edge(
-    structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
-    mut edges: impl FnMut(usize) -> Option<Vec<i64>>,
-    boundary_edges: &[i64],
-) -> Option<i64> {
-    let structure = structure?;
-    if structure.root != 2
-        || structure.sides.len() != 2
-        || structure.sides.iter().any(|side| {
-            side.scalars.len() != 2 || side.payload_prefix != [0] || !side.entries.is_empty()
-        })
-    {
-        return None;
-    }
-    let primary = &structure.sides[0];
-    let mut ordinals = Vec::new();
-    for value in std::iter::once(primary.header_value)
-        .chain(primary.scalars.iter().copied())
-        .filter(|value| *value != 0)
-    {
-        let ordinal = usize::try_from(value).ok()?.checked_sub(1)?;
-        if !ordinals.contains(&ordinal) {
-            ordinals.push(ordinal);
-        }
-    }
-    let [first, second] = ordinals.as_slice() else {
-        return None;
-    };
-    let first = edges(*first)?;
-    let second = edges(*second)?;
-    let mut candidate = None;
-    for edge in first
-        .iter()
-        .copied()
-        .filter(|edge| second.contains(edge) && boundary_edges.contains(edge))
-    {
-        if candidate.is_some_and(|selected| selected != edge) {
-            return None;
-        }
-        candidate = Some(edge);
-    }
-    candidate
-}
-
 pub(super) fn bind_active_edge_operand_candidates<'a>(
     operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
     topologies: &[(i64, &'a AsmHistoricalTopology)],
@@ -1830,7 +1788,7 @@ pub(super) fn bind_active_edge_operand_candidates<'a>(
         );
         let reference_primary = primary_side_shared_edge(
             operand.recipe_structure.as_ref(),
-            |ordinal| all_reference_edge_sets.get(ordinal).cloned(),
+            |ordinal| all_reference_edge_sets.get(ordinal),
             &boundary_edges,
         );
         if edge.is_none() && reference_primary.is_none() {
@@ -2039,7 +1997,7 @@ fn bind_cross_history_pattern_direction_edges(
             .or_else(|| {
                 primary_side_shared_edge(
                     operand.recipe_structure.as_ref(),
-                    |ordinal| all_reference_edge_sets.get(ordinal).cloned(),
+                    |ordinal| all_reference_edge_sets.get(ordinal),
                     &boundary_edges,
                 )
             });
