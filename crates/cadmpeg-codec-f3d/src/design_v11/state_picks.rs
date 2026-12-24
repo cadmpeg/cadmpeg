@@ -1416,6 +1416,9 @@ struct OperandSlots<'a> {
     /// component than the one that the Extrude works in.
     component_faces: HashMap<OperandKey<'a>, (&'a str, i64)>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
+    /// Every face operand with face slots of which none carries every
+    /// reference of the first prefix operand of its recipe.
+    partly_named_faces: HashSet<OperandKey<'a>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: HashMap<OperandKey<'a>, Option<&'a str>>,
     vertices: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
@@ -1495,6 +1498,15 @@ impl<'a> OperandSlots<'a> {
                     (operand.resolved_face_slots.clone(), false),
                 ))
             }));
+        let partly_named_faces = records
+            .design_face_operands
+            .iter()
+            .filter(|operand| crate::history::face_operand_history::is_partly_named(operand))
+            .filter_map(|operand| {
+                let stream = native_stream(&operand.id)?;
+                Some((stream, operand.scope_record_index, operand.record_index()))
+            })
+            .collect();
 
         let datum_scopes = records
             .design_parameter_scopes
@@ -1874,6 +1886,7 @@ impl<'a> OperandSlots<'a> {
             component_bodies,
             component_faces,
             faces,
+            partly_named_faces,
             edges,
             edge_sources,
             vertices,
@@ -4076,6 +4089,76 @@ impl FeatureWalker<'_, '_> {
         self.unresolved.extend(out);
     }
 
+    /// Drop the witness of each unresolved pick whose face slots name no face
+    /// of the stored states of `selection` and lack a name of its recipe. Such
+    /// a face belongs to a copy of the body that holds the selected face.
+    fn withdraw_absent_face_witnesses<O: MemberOrder>(
+        &mut self,
+        role: &str,
+        selection: &mut Selection<O>,
+    ) {
+        let stored = self.states.of_feature(self.feature).anchored(&selection.at);
+        let Picks::Named(members) = &mut selection.picks else {
+            return;
+        };
+        if stored.is_empty() {
+            return;
+        }
+        let withdrawn = |pick: &Picked| {
+            pick.witness.is_some()
+                && pick.resolved.is_none()
+                && pick.context.is_none()
+                && pick.target == (PickTarget::Native { within: None })
+                && self.names_absent_faces(&stored, pick)
+        };
+        if !members.as_slice().iter().any(withdrawn) {
+            return;
+        }
+        let mut picks = members.as_slice().to_vec();
+        let mut records = Vec::new();
+        for pick in &mut picks {
+            if withdrawn(pick) {
+                pick.witness = None;
+                records.extend(integer_native_record(pick));
+            }
+        }
+        if let Ok(rebuilt) = Members::new(picks) {
+            *members = rebuilt;
+            self.unresolved.extend(records.into_iter().map(|record| {
+                (
+                    F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                    format!("its {role} pick {record} states no witness geometry: its face is outside the input state and lacks a name of its recipe"),
+                )
+            }));
+        }
+    }
+
+    /// Whether the operand of `pick` resolves to face slots of which `stored`
+    /// holds none, and which lack a name of its recipe.
+    fn names_absent_faces(&self, stored: &[&LiveState], pick: &Picked) -> bool {
+        let Some(record) = integer_native_record(pick) else {
+            return false;
+        };
+        let key = (self.stream, self.scope_record_index, record);
+        self.slots.partly_named_faces.contains(&key)
+            && self
+                .slots
+                .resolve(key, ExpectedKind::FaceOrBody)
+                .is_some_and(|(kind, slots, _)| {
+                    kind == EntityKind::Face
+                        && !slots.is_empty()
+                        && slots.iter().all(|slot| {
+                            self.states.slot_entities(
+                                stored,
+                                self.prefix,
+                                self.brep_source,
+                                kind,
+                                *slot,
+                            ) == 0
+                        })
+                })
+    }
+
     fn unresolved_reason(
         &self,
         stored: &[&LiveState],
@@ -5472,15 +5555,16 @@ impl FeatureWalker<'_, '_> {
                         faces,
                     );
                 }
-                if let Some(Span::Between { start, end }) = &extrude.span {
+                if let Some(Span::Between { start, end }) = &mut extrude.span {
                     for (name, limit) in [("span start", start), ("span end", end)] {
-                        if let Limit::ToGeometry { target, .. } = limit.as_ref() {
+                        if let Limit::ToGeometry { target, .. } = &mut **limit {
                             self.unresolved_picks(
                                 F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
                                 name,
                                 ExpectedKind::FaceOrBody,
                                 target,
                             );
+                            self.withdraw_absent_face_witnesses(name, target);
                         }
                     }
                 }
