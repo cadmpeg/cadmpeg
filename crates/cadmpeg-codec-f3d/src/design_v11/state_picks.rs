@@ -4435,6 +4435,61 @@ impl FeatureWalker<'_, '_> {
         self.unresolved.extend(out);
     }
 
+    /// Drop the witness of each unresolved pick whose face slots name no face
+    /// of the stored states of `selection`. The witness comes from the BREP
+    /// history, which can hold a face of a body that these states omit.
+    fn withdraw_absent_face_witnesses<O: MemberOrder>(&self, selection: &mut Selection<O>) {
+        let stored = self.states.anchored_states(self.feature, &selection.at);
+        let Picks::Named(members) = &mut selection.picks else {
+            return;
+        };
+        if stored.is_empty() {
+            return;
+        }
+        let withdrawn = |pick: &Picked| {
+            pick.witness.is_some()
+                && pick.resolved.is_none()
+                && pick.target == (PickTarget::Native { within: None })
+                && self.names_absent_faces(&stored, pick)
+        };
+        if !members.as_slice().iter().any(withdrawn) {
+            return;
+        }
+        let mut picks = members.as_slice().to_vec();
+        for pick in &mut picks {
+            if withdrawn(pick) {
+                pick.witness = None;
+            }
+        }
+        if let Ok(rebuilt) = Members::new(picks) {
+            *members = rebuilt;
+        }
+    }
+
+    /// Whether the operand of `pick` resolves to face slots of which `stored`
+    /// holds none.
+    fn names_absent_faces(&self, stored: &[&LiveState], pick: &Picked) -> bool {
+        let Some(record) = integer_native_record(pick) else {
+            return false;
+        };
+        let key = (self.stream, self.scope_record_index, record);
+        self.slots
+            .resolve(key, ExpectedKind::FaceOrBody)
+            .is_some_and(|(kind, slots, _)| {
+                kind == EntityKind::Face
+                    && !slots.is_empty()
+                    && slots.iter().all(|slot| {
+                        self.states.slot_entities(
+                            stored,
+                            self.prefix,
+                            self.brep_source,
+                            kind,
+                            *slot,
+                        ) == 0
+                    })
+            })
+    }
+
     fn unresolved_reason(
         &self,
         stored: &[&LiveState],
@@ -5812,15 +5867,16 @@ impl FeatureWalker<'_, '_> {
                         faces,
                     );
                 }
-                if let Some(Span::Between { start, end }) = &extrude.span {
+                if let Some(Span::Between { start, end }) = &mut extrude.span {
                     for (name, limit) in [("span start", start), ("span end", end)] {
-                        if let Limit::ToGeometry { target, .. } = limit.as_ref() {
+                        if let Limit::ToGeometry { target, .. } = &mut **limit {
                             self.unresolved_picks(
                                 F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
                                 name,
                                 ExpectedKind::FaceOrBody,
                                 target,
                             );
+                            self.withdraw_absent_face_witnesses(target);
                         }
                     }
                 }

@@ -72,6 +72,7 @@ fn a_direct_scope_operand_is_not_a_profile_member() {
 
 mod own_name;
 mod prior_feature;
+mod simple_recipe;
 
 #[test]
 fn a_feature_side_profile_selection_charges_its_assumption() {

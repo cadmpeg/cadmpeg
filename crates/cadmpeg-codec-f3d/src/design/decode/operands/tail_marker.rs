@@ -7,9 +7,11 @@
 
 use crate::bytes::take_reference;
 use crate::design::decode::component_properties::skip_block_property;
+use crate::design::decode::dimension_frames::adjacent_recipes;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::layout::{
     indexed_design_record_header as indexed_header, operand_status_record_prefix as status_record,
+    recipe_selection_v2_prefix as recipe_v2, recipe_selection_v3_prefix as recipe_v3,
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
@@ -97,6 +99,45 @@ pub(super) struct NestedRecord {
 }
 
 impl NestedRecord {
+    /// The recipe record of the face that the member at `start` selects.
+    ///
+    /// The nested record holds that recipe, or the first of the recipes of the
+    /// faces that adjoin the selected face. The recipe record of the selected
+    /// face then follows these records and lists them, and the member prefix
+    /// names it.
+    pub(super) fn selected_face_recipe(
+        self,
+        bytes: &[u8],
+        records: &IndexedRecordOffsets,
+        start: usize,
+    ) -> Self {
+        self.own_face_recipe(bytes, records, start).unwrap_or(self)
+    }
+
+    fn own_face_recipe(
+        self,
+        bytes: &[u8],
+        records: &IndexedRecordOffsets,
+        start: usize,
+    ) -> Option<Self> {
+        let record_index = [recipe_v3::NESTED_REFERENCE, recipe_v2::NESTED_REFERENCE]
+            .into_iter()
+            .find_map(|offset| marked_record_reference(bytes, start.checked_add(offset)?))?;
+        if record_index <= self.record_index {
+            return None;
+        }
+        let at =
+            records.first_at_or_after(self.at.checked_add(indexed_header::LEN)?, record_index)?;
+        let adjacent = adjacent_recipes(bytes.get(at.checked_add(indexed_header::LEN)?..)?)?;
+        (adjacent.first_record_index == self.record_index
+            && adjacent.first_record_index.checked_add(adjacent.count) == Some(record_index))
+        .then_some(Self {
+            record_index,
+            at,
+            ..self
+        })
+    }
+
     /// Whether the recipe name at `recipe_at` lies in this nested record.
     ///
     /// A recipe prefix can hold header-shaped tokens. The next record header

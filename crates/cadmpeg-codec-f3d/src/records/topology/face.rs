@@ -43,7 +43,8 @@ pub(crate) struct RegisteredFaceRecipeFrame {
 pub(crate) struct DesignFaceOperand {
     frame: crate::records::frame_chain::RecordFrameChain,
     /// Distance from the primary record to the recipe record: `3` after a tail
-    /// marker at record `N + 2`, `2` with a separate tail marker.
+    /// marker at record `N + 2`, `2` with a separate tail marker, and more when
+    /// the recipe records of the adjacent faces stand before it.
     recipe_index_delta: u32,
     registered_recipe_frame: Option<RegisteredFaceRecipeFrame>,
     /// Globally unique deterministic identifier for this native operand.
@@ -286,7 +287,7 @@ impl DesignFaceOperand {
             .recipe_record_byte_offset
             .checked_add(11)
             .ok_or("recipe_prefix_offset overflows")?;
-        let Some(recipe_index_delta @ (2 | 3)) =
+        let Some(recipe_index_delta @ 2..) =
             draft.recipe_record_index.checked_sub(draft.record_index)
         else {
             return Err("recipe_record_index disagrees with frame layout".into());

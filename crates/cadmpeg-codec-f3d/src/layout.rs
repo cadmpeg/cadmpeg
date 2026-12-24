@@ -7834,6 +7834,8 @@ pub(crate) mod recipe_selection_v2_prefix {
     pub(crate) const ZERO_RUN: usize = 11;
     /// Offset of `flag_byte` (`u8`). Spec §3.1.
     pub(crate) const FLAG_BYTE: usize = 21;
+    /// Offset of `nested_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const NESTED_REFERENCE: usize = 22;
 }
 
 /// Byte offsets for the `recipe_selection_v3_prefix` record.
@@ -7848,6 +7850,8 @@ pub(crate) mod recipe_selection_v3_prefix {
     pub(crate) const ZERO_RUN: usize = 11;
     /// Offset of `flag_byte` (`u8`). Spec §3.1.
     pub(crate) const FLAG_BYTE: usize = 22;
+    /// Offset of `nested_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const NESTED_REFERENCE: usize = 23;
 }
 
 /// Byte offsets for the `body_consumer_browser_node_prefix` record.

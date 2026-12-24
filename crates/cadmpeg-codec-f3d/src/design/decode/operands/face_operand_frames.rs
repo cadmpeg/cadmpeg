@@ -225,6 +225,7 @@ pub(crate) fn parse_face_operand(
         {
             return None;
         }
+        let nested = nested.selected_face_recipe(bytes, records, start);
         let recipe_start = u64::try_from(nested.at).ok()?;
         let first_recipe = find_first_recipe(recipes, stream, recipe_start, next_byte_offset)?;
         if !nested.holds_recipe(

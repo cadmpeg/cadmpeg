@@ -1363,7 +1363,19 @@ mod extrude_extents {
     use cadmpeg_test_support::losses::charged_kind;
 
     fn faces(records: &[u32]) -> serde_json::Value {
-        let picks: Vec<_> = records.iter().map(|&record| native(record)).collect();
+        let picks: Vec<_> = records
+            .iter()
+            .map(|&record| {
+                let mut pick = native(record);
+                pick["witness"] = cadmpeg_core::json!({"curves": [], "surface": {
+                    "kind": "plane",
+                    "origin": {"x": 0.0, "y": 0.0, "z": 5.0},
+                    "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
+                    "u_axis": {"x": 1.0, "y": 0.0, "z": 0.0}
+                }});
+                pick
+            })
+            .collect();
         cadmpeg_core::json!({"at": {"kind": "input"}, "picks": {"kind": "named", "value": picks}})
     }
 
@@ -1498,6 +1510,9 @@ mod extrude_extents {
             ]
         );
         assert!(picks.iter().all(|pick| pick.native.is_some()));
+        // The face slot of operand 103 names no face of the input state.
+        let witnessed: Vec<_> = picks.iter().map(|pick| pick.witness.is_some()).collect();
+        assert_eq!(witnessed, [true, true, true, false]);
         assert_eq!(
             unresolved(&losses),
             [
@@ -1511,6 +1526,7 @@ mod extrude_extents {
     fn picks_without_a_stored_input_state_keep_their_native_identity() {
         let (picks, losses) = extrude(false);
         assert!(picks.iter().all(|pick| pick.resolved.is_none()));
+        assert!(picks.iter().all(|pick| pick.witness.is_some()));
         let messages = unresolved(&losses);
         assert_eq!(messages.len(), 4);
         assert!(messages

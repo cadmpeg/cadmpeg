@@ -298,6 +298,34 @@ fn stale_reference_face(
     Ok(index.resolve(&candidate))
 }
 
+/// Keep the resolved faces of `operand` that carry every reference of the first
+/// prefix operand of its recipe, where one of them does.
+fn keep_fully_named_faces(operand: &mut crate::records::topology::face::DesignFaceOperand) {
+    let Some(ordinals) =
+        crate::records::topology::face::prefix_operand_ordinals(&operand.recipe_references)
+    else {
+        return;
+    };
+    let named = operand
+        .recipe_references
+        .iter()
+        .zip(ordinals)
+        .filter(|(_, ordinal)| *ordinal == 0)
+        .map(|(reference, _)| reference)
+        .collect::<Vec<_>>();
+    let carries = |slot: &i64| {
+        named.iter().all(|reference| {
+            reference
+                .candidate_faces
+                .iter()
+                .any(|face| stable_ref(face.as_str()) == Some(*slot))
+        })
+    };
+    if operand.resolved_face_slots.iter().any(carries) {
+        operand.resolved_face_slots.retain(carries);
+    }
+}
+
 /// The face that the first prefix operand of `operand` names in `topology`.
 fn own_name_face(
     operand: &crate::records::topology::face::DesignFaceOperand,
@@ -1140,6 +1168,19 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             .iter()
             .filter_map(|face| stable_ref(face.as_str()))
             .collect::<Vec<_>>();
+        if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
+            keep_fully_named_faces(operand);
+            let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
+            keep_deleted_face(operand, deleted.as_ref(), withdrawals);
+        } else if scope.kind() == crate::records::feature::scope::DesignFeatureKind::OffsetFaces {
+            keep_fully_named_faces(operand);
+            operand
+                .resolved_face_slots
+                .retain(|slot| changed_faces.contains(slot));
+            if operand.resolved_face_slots.len() > 1 {
+                operand.resolved_face_slots.clear();
+            }
+        }
         return Ok(());
     }
     let preserves_stable_face_set = feature_family
