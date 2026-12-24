@@ -221,6 +221,8 @@ pub(super) fn draft(
     let mut pull = Construction::<kinds::Direction>::new(vec![pull_input], read.pull);
     if read.reversed {
         pull = pull.flipped(stating.flag("Reversed", true));
+    } else {
+        pull.after = stating.flips("Reversed", false);
     }
     let mut dropped = Vec::new();
     let faces = faces(&read.faces, stating, &mut dropped);

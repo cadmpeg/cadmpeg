@@ -101,11 +101,11 @@ fn body_recipe_history_fixture() -> (
         member_refs,
     };
     let topology = AsmHistoricalTopology {
-        bodies: vec![1, 4],
-        regions: vec![2, 5],
-        shells: vec![3, 6],
-        faces: vec![10, 11, 12, 20],
-        surfaces: vec![100, 101, 102, 200],
+        bodies: vec![1, 4].into(),
+        regions: vec![2, 5].into(),
+        shells: vec![3, 6].into(),
+        faces: vec![10, 11, 12, 20].into(),
+        surfaces: vec![100, 101, 102, 200].into(),
         body_regions: vec![relation(1, vec![2]), relation(4, vec![5])].into(),
         region_shells: vec![relation(2, vec![3]), relation(5, vec![6])].into(),
         shell_faces: vec![relation(3, vec![10, 11, 12]), relation(6, vec![20])].into(),
@@ -182,10 +182,10 @@ fn complete_body_boundary_rejects_incomplete_or_ambiguous_incidence() {
         member_refs,
     };
     let topology = AsmHistoricalTopology {
-        bodies: vec![1],
-        regions: vec![2],
-        shells: vec![3],
-        faces: vec![10, 11],
+        bodies: vec![1].into(),
+        regions: vec![2].into(),
+        shells: vec![3].into(),
+        faces: vec![10, 11].into(),
         body_regions: vec![relation(1, vec![2])].into(),
         region_shells: vec![relation(2, vec![3])].into(),
         shell_faces: vec![relation(3, vec![10, 11])].into(),
@@ -269,7 +269,7 @@ fn charged_sole_body_case(
             vec![cadmpeg_ir::ids::FaceId::mint(candidate).expect("identity grammar")];
     }
     let topology = AsmHistoricalTopology {
-        bodies,
+        bodies: bodies.into(),
         body_design_links: design_id
             .map(
                 |design_id| crate::history_records::AsmHistoricalBodyDesignLink {
@@ -379,7 +379,7 @@ fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
         record_index: None,
     };
     let only_body = |design_id: &str| AsmHistoricalTopology {
-        bodies: vec![7],
+        bodies: vec![7].into(),
         body_design_links: vec![crate::history_records::AsmHistoricalBodyDesignLink {
             body: 7,
             design_id: design_id.into(),
@@ -479,7 +479,7 @@ fn identity_slots(
         record_index: None,
     };
     let bodies = |design_id: &str| AsmHistoricalTopology {
-        bodies: vec![7, 9],
+        bodies: vec![7, 9].into(),
         body_design_links: vec![crate::history_records::AsmHistoricalBodyDesignLink {
             body: 7,
             design_id: design_id.into(),
@@ -758,11 +758,11 @@ fn charged_case(
         crate::records::topology::body_recipe::DesignBodyRecipeOperand::try_new(draft).unwrap(),
     );
     let topology = AsmHistoricalTopology {
-        bodies: vec![7, 8],
-        regions: vec![71, 81],
-        shells: vec![72, 82],
-        faces: vec![70, 80],
-        surfaces: vec![170, 180],
+        bodies: vec![7, 8].into(),
+        regions: vec![71, 81].into(),
+        shells: vec![72, 82].into(),
+        faces: vec![70, 80].into(),
+        surfaces: vec![170, 180].into(),
         body_regions: vec![relation(7, vec![71]), relation(8, vec![81])].into(),
         region_shells: vec![relation(71, vec![72]), relation(81, vec![82])].into(),
         shell_faces: vec![relation(72, vec![70]), relation(82, vec![80])].into(),
