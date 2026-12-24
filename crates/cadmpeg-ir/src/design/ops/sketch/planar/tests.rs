@@ -257,10 +257,11 @@ fn throwaway_old_and_new_formulas_agree() {
     assert!(worst_end < 1.0e-15 * 4.0, "{worst_end}");
     assert!(worst_angle < 1.0e-14, "{worst_angle}");
     let mut worst = 0.0_f64;
-    service_decode_context(|ctx| {
+    let ctx = &service_decode_context();
+    {
         for index in 0..20_000 {
             let clamped = index % 2 == 0;
-            let mut knots = vec![0.0; 9];
+            let mut knots = [0.0; 9].to_vec();
             for knot in 1..9 {
                 knots[knot] = knots[knot - 1] + next(0.1, 1.0);
             }
@@ -306,7 +307,7 @@ fn throwaway_old_and_new_formulas_agree() {
                 worst = worst.max((old.u - new.u).abs()).max((old.v - new.v).abs());
             }
         }
-    });
+    }
     assert!(worst < 1.0e-14, "{worst}");
     println!("ends {worst_end:e} angles {worst_angle:e} splines {worst:e}");
 }

@@ -3,7 +3,6 @@
 
 use crate::design::decode::operands::entity_selections::entity_selection_matches_curve;
 use crate::design::feature_project::unique_feature_match;
-use crate::design::sketches::SketchGeometry;
 use crate::ids;
 use crate::ids::native_stream;
 use crate::records::feature::scope::DesignParameterScope;

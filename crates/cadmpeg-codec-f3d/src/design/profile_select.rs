@@ -7315,8 +7315,8 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                         selections,
                         sketch,
                         &path_resolution,
-                        resolution.sketch_entities,
                         resolution.linear_tolerance,
+                        scoped.ctx,
                     )?
                     .map(ProfileRef::Planar);
                 }
@@ -7693,8 +7693,8 @@ fn loft_open_sketch_curve_entities(
     selections: &[&crate::records::topology::entity_selection::DesignProfileCurveSelection],
     sketch: &crate::design::sketches::Sketch,
     resolution: &EntitySelectionPathResolution<'_>,
-    sketch_entities: &[crate::design::sketches::SketchEntity],
     linear_tolerance: f64,
+    ctx: &DecodeContext<'_>,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
     const DEFAULT_OPEN_ENDPOINT_TOLERANCE_CM: f64 = 1.0e-7;
     if selections.iter().any(|selection| {
@@ -7725,13 +7725,14 @@ fn loft_open_sketch_curve_entities(
     // stay unresolved rather than silently degrading into flat curve lists.
     let mut endpoints = Vec::new();
     for curve_id in &curves {
-        let Some(entity) = sketch_entities
+        let Some(entity) = resolution
+            .sketch_entities
             .iter()
             .find(|entity| entity.sketch == sketch.id && entity.id() == curve_id)
         else {
             return Ok(None);
         };
-        let Some(ends) = sketch_entity_endpoints(entity, resolution.ctx)? else {
+        let Some(ends) = sketch_entity_endpoints(entity, ctx)? else {
             return Ok(None);
         };
         endpoints.extend(ends);

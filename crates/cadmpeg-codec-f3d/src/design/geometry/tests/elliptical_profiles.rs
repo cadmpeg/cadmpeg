@@ -199,6 +199,7 @@ fn an_ellipse_inside_a_rectangle_is_a_hole_of_its_region() {
             .profiles
             .iter()
             .position(|profile| profile.len() == curves)
+            .and_then(|index| u32::try_from(index).ok())
             .unwrap()
     };
     let region_at = |u: f64, v: f64| {
