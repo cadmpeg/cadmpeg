@@ -32,6 +32,7 @@ pub(crate) mod parameters;
 mod patch;
 pub(crate) mod placement_construction;
 pub(crate) mod presentation;
+pub(crate) mod property_block;
 pub(crate) mod record;
 pub(crate) mod scope_tables;
 pub(crate) mod scopes;

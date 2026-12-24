@@ -219,13 +219,13 @@ fn member_with_created_component(held: bool) -> (Vec<String>, Vec<String>) {
 
     let smbh =
         crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_insert_history_smbh();
-    let history = crate::history::decode_header_index_from(
+    let history = crate::history_records::framing::HistoryHeaderIndex::read(
         &smbh,
-        "FusionAssetName[Active]/Breps.BlobParts/BREP.synthetic.smbh",
         cadmpeg_asm::kernel_header::RefWidth::Eight,
         0,
     )
-    .expect("the history reads");
+    .expect("the history reads")
+    .history("FusionAssetName[Active]/Breps.BlobParts/BREP.synthetic.smbh");
     let first = history
         .states()
         .iter()

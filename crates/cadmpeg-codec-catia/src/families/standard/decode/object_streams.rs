@@ -12,10 +12,8 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use crate::families::a5a8::records::{
     a5_freeform_curves_from_records, can_hold_freeform_curves, rolling_ball_limit_curve,
 };
-use crate::families::b5::graph::{
-    collect_object_stream_frames, face_surface_references_from_frames, object_stream_populations,
-    ObjectFrame,
-};
+use crate::families::b5::graph::{face_surface_references_from_frames, object_stream_populations};
+use crate::families::object_frames::{object_stream_frames, ObjectFrame};
 use crate::nurbs::LaneRefusals;
 use crate::wire::records::{consolidated_records_in_sources, ConsolidatedRecord, SourceExtent};
 
@@ -59,7 +57,7 @@ impl<'a> ObjectStreams<'a> {
                 add_limit_curves(&mut limit_curves, stream, &records, &mut stream_refusals);
             }
             for bytes in object_stream_populations(stream, &mut stream_refusals) {
-                let frames = collect_object_stream_frames(&bytes);
+                let frames = object_stream_frames(&bytes).collect::<Vec<_>>();
                 let face_surfaces = face_surface_references_from_frames(&bytes, &frames);
                 runs.push(ObjectRun {
                     bytes,

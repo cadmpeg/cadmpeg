@@ -5,6 +5,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::graph::cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId as IrFeatureId, ParameterId};
 use cadmpeg_ir::document::CadIr;
@@ -159,61 +160,6 @@ fn curve_expression_helix_operation(
     }))
 }
 
-/// The strongly connected component of each assignment.
-fn expression_dependency_components(
-    ctx: &DecodeContext<'_>,
-    dependencies: &[Vec<usize>],
-) -> Result<Vec<usize>, CodecError> {
-    const OPERATION: &str = "creo curve-expression dependency components";
-    let count = dependencies.len();
-    // Discovery ordinals start at one; zero marks an unvisited assignment.
-    let mut discovered = ctx.alloc_filled(count, 0usize, OPERATION)?;
-    let mut lowest = ctx.alloc_filled(count, 0usize, OPERATION)?;
-    let mut components = ctx.alloc_filled(count, None, OPERATION)?;
-    let mut next_ordinal = 1usize;
-    let mut next_component = 0usize;
-    let mut open = Vec::new();
-    let mut path = Vec::new();
-    for start in 0..count {
-        if discovered[start] != 0 {
-            continue;
-        }
-        path.push((start, 0usize));
-        while let Some((index, next)) = path.last_mut() {
-            let index = *index;
-            if *next == 0 {
-                discovered[index] = next_ordinal;
-                lowest[index] = next_ordinal;
-                next_ordinal += 1;
-                open.push(index);
-            }
-            if let Some(&dependency) = dependencies[index].get(*next) {
-                *next += 1;
-                if discovered[dependency] == 0 {
-                    path.push((dependency, 0));
-                } else if components[dependency].is_none() {
-                    lowest[index] = lowest[index].min(discovered[dependency]);
-                }
-                continue;
-            }
-            path.pop();
-            if let Some(&(parent, _)) = path.last() {
-                lowest[parent] = lowest[parent].min(lowest[index]);
-            }
-            if lowest[index] == discovered[index] {
-                while let Some(member) = open.pop() {
-                    components[member] = Some(next_component);
-                    if member == index {
-                        break;
-                    }
-                }
-                next_component += 1;
-            }
-        }
-    }
-    Ok(components.into_iter().flatten().collect())
-}
-
 fn curve_expression_parameter_order(
     ctx: &DecodeContext<'_>,
     record: &crate::curve::CurveExpressionRecord,
@@ -237,7 +183,19 @@ fn curve_expression_parameter_order(
             }
         }
     }
-    let components = expression_dependency_components(ctx, &dependencies)?;
+    let mut cycle_of = ctx.alloc_filled(
+        dependencies.len(),
+        None,
+        "creo curve-expression dependency components",
+    )?;
+    let found = cycles(dependencies.len(), |assignment| {
+        dependencies[assignment].iter().copied()
+    });
+    for (cycle, set) in found.sets.iter().enumerate() {
+        for &member in set {
+            cycle_of[member] = Some(cycle);
+        }
+    }
     let mut cyclic_edges = HashSet::new();
     let mut consumers = ctx.alloc_filled(
         dependencies.len(),
@@ -251,7 +209,7 @@ fn curve_expression_parameter_order(
     )?;
     for (consumer, dependency_indices) in dependencies.iter().enumerate() {
         for &dependency in dependency_indices {
-            if components[dependency] == components[consumer] {
+            if cycle_of[consumer].is_some() && cycle_of[consumer] == cycle_of[dependency] {
                 cyclic_edges.insert((consumer, dependency));
             } else {
                 consumers[dependency].push(consumer);

@@ -42,10 +42,9 @@ use crate::history::selection::HistoricalIdentityIndex;
 use crate::history::topology_rows::historical_topology;
 use crate::history::treatment_candidates::terminal_edge_recipe_faces;
 use crate::history::treatment_candidates::terminal_edge_recipe_reference_faces;
-use crate::history_records::states::bound_history_state_pair;
-use crate::history_records::states::bound_scope_history;
 use crate::history_records::states::effective_scope_previous_history_state_id;
 use crate::history_records::states::header_scope_previous_history_state_id;
+use crate::history_records::states::histories_of_scope;
 use crate::history_records::states::unique_header_history_state_pair;
 use crate::history_records::states::unique_history_state;
 use crate::history_records::states::unique_history_state_pair;
@@ -281,9 +280,7 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
     };
     assert_eq!(bindings[&scope.id], histories[1].id);
     assert_eq!(
-        bound_scope_history(&scope.id, &bindings, &histories)
-            .expect("scope binding resolves one history")
-            .id,
+        histories_of_scope(&scope.id, &bindings, &histories)[0].id,
         histories[1].id
     );
 
@@ -1042,28 +1039,46 @@ fn bound_state_pair_keeps_repeated_numeric_ids_in_one_history() {
             Vec::new(),
         )
     };
-    let history = |id: &str| {
+    let history = |id: &str, follows: i64| {
         crate::test_support::history::history(
             id.into(),
             0,
             None,
             false,
             vec![
-                state(id, 11, Some(10)),
+                state(id, 11, Some(follows)),
                 state(id, 10, Some(9)),
                 state(id, 9, None),
             ],
         )
     };
-    let histories = [history("history-a"), history("history-b")];
+    let histories = [history("history-a", 10), history("history-b", 10)];
     let bindings = HashMap::from([("scope".into(), "history-b".into())]);
 
+    let bound = histories_of_scope("scope", &bindings, &histories);
     let (selected, state, previous) =
-        bound_history_state_pair("scope", 11, 9, &bindings, &histories)
-            .expect("scope-bound repeated state pair");
+        unique_history_state_pair(bound, 11, 9).expect("scope-bound repeated state pair");
     assert_eq!(selected.id, "history-b");
     assert_eq!(state.parent, "history-b");
     assert_eq!(previous.parent, "history-b");
+
+    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+        "scope",
+        crate::records::feature::scope::DesignFeatureKind::Combine,
+        0,
+    );
+    scope
+        .try_edit(|draft| draft.history_state_id = Some(11))
+        .unwrap();
+    let histories = [history("history-a", 10), history("history-b", 9)];
+    let selected = crate::history::face_selections::scope_selection_state(
+        &scope,
+        &bindings,
+        &histories,
+        |_, _| true,
+    )
+    .expect("a bound scope that stores no preceding state has one in its history");
+    assert_eq!((selected.history, selected.previous_state_id), (1, 9));
 }
 
 #[test]

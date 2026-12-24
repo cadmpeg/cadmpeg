@@ -300,15 +300,11 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
     if rows.is_empty() {
         return Ok(out);
     }
-    let frames = match crate::metastream::primary_record_frames(meta, bytes.len()) {
-        Ok(frames) => frames,
+    let index = match crate::metastream::RecordIndex::new(bytes, meta) {
+        Ok(index) => index,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(_) => return Ok(out),
     };
-    let frames = frames
-        .iter()
-        .map(|frame| (frame.entity_id, frame))
-        .collect::<HashMap<_, _>>();
     let mut types = HashMap::new();
     for row in &meta.types {
         for entity in row.entities.values() {
@@ -321,15 +317,11 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
     let mut listed = BTreeMap::<u32, Vec<u32>>::new();
     for (tag, row) in rows {
         for &entity in row.entities.values() {
-            let Some(record) = frames
-                .get(&entity)
-                .and_then(|frame| bytes.get(frame.start..frame.member_end))
-                .filter(|record| crate::metastream::indexed_header_selects(record, tag, entity))
-            else {
+            let Some(record) = index.record(entity, tag) else {
                 continue;
             };
             let fields = Fields {
-                bytes: record,
+                bytes: record.members,
                 at: header::LEN,
                 types: &types,
             };
