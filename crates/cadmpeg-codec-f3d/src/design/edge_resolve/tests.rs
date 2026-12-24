@@ -1092,6 +1092,7 @@ fn edge_flange_uses_one_updated_edge_without_recipe_context() {
     operand.updated_boundary_edge_slots = vec![17];
     operand.result_boundary_edge_slots = vec![17, 20];
 
+    let mut losses = Vec::new();
     let selection = crate::test_support::with_decode_context(|decode_ctx| {
         super::edge_flange_edges(
             &group,
@@ -1100,12 +1101,14 @@ fn edge_flange_uses_one_updated_edge_without_recipe_context() {
             &[],
             Some(7),
             decode_ctx,
+            &mut losses,
         )
     })
     .unwrap();
+    assert!(losses.is_empty());
     assert!(matches!(
         selection,
-        GroupEdges::State { state_id: 7, slots, unresolved, .. }
+        GroupEdges::State { state_id: 7, slots, unresolved, inferred: false }
             if unresolved.is_empty() && slots.as_slice() == [17]
     ));
 }
@@ -1126,7 +1129,8 @@ fn edge_flange_does_not_choose_an_ambiguous_updated_boundary() {
             &[operand],
             &[],
             Some(7),
-            decode_ctx
+            decode_ctx,
+            &mut Vec::new(),
         ))
         .unwrap(),
         GroupEdges::Unread
