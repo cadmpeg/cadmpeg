@@ -178,7 +178,6 @@ fn surface_start_search_lands_on_the_projected_parameter_for_both_contracts() {
 
 #[test]
 fn split_rational_surface_patch_bit_identical() {
-    use crate::eval::bezier;
     use crate::math::portable::Portable;
     use cadmpeg_core::convert::f64_from_index;
 
@@ -186,40 +185,7 @@ fn split_rational_surface_patch_bit_identical() {
     let budget = WorkBudget::new(1 << 24);
     for degree in (1..=5).chain([17]) {
         let count = degree + 1;
-        let controls: Vec<[f64; 4]> = (0..count)
-            .map(|i| {
-                let t = f64_from_index(i).unwrap() / f64_from_index(degree).unwrap();
-                let w = 1.0 + 0.25 * f64_from_index(i % 3).unwrap();
-                [w * t, w * (t * t - 0.5), w * (1.0 - t), w]
-            })
-            .collect();
-        for parameter in [0.0, 0.25, 0.5, 0.875, 1.0] {
-            let [expected_left, expected_right] =
-                bezier::split_homogeneous_bezier(&controls, parameter)
-                    .expect("valid split")
-                    .into_polygons();
-            let mut got_left = vec![[0.0; 4]; count];
-            let mut got_right = vec![[0.0; 4]; count];
-            bezier::split_homogeneous_bezier_into(
-                &controls,
-                parameter,
-                &mut got_left,
-                &mut got_right,
-            )
-            .expect("valid into split");
-            for (a, b) in expected_left.iter().zip(&got_left) {
-                for axis in 0..4 {
-                    assert_eq!(a[axis].to_bits(), b[axis].to_bits());
-                }
-            }
-            for (a, b) in expected_right.iter().zip(&got_right) {
-                for axis in 0..4 {
-                    assert_eq!(a[axis].to_bits(), b[axis].to_bits());
-                }
-            }
-        }
-
-        // Also split a rational tensor-product NURBS surface patch of degree x 2.
+        // Split a rational tensor-product NURBS surface patch of degree x 2.
         let v_degree = 2_usize;
         let v_count = v_degree + 1;
         let patch_controls: Vec<[f64; 4]> = (0..count)

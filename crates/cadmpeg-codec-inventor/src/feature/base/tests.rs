@@ -4,6 +4,7 @@ use cadmpeg_asm::kernel_header::RefWidth;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::CodecError;
@@ -443,12 +444,8 @@ fn project_records_without_final_body(
     let (ctx, root) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("context");
     let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound");
-    let document = RseInventory::build(
-        &ctx,
-        &snapshot,
-        &mut crate::container::streams::Streams::default(),
-    )
-    .expect("RSe inventory");
+    let document =
+        RseInventory::build(&ctx, &snapshot, &mut StreamLedger::default()).expect("RSe inventory");
     let features = crate::feature::inventory(&ctx, &document).expect("feature inventory");
     let design = crate::design::inventory(&ctx, &document).expect("design inventory");
     let sketches = crate::sketch::inventory(&ctx, &document).expect("sketch inventory");

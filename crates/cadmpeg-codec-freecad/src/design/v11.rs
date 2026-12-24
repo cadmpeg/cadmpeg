@@ -160,7 +160,7 @@ pub(crate) fn project(
     let mut roots = Vec::new();
     let mut current = Vec::new();
     for body in &history.bodies {
-        let id = body_container(&body.read.id);
+        let id = own_container(&body.read.id);
         let members = body
             .members
             .iter()
@@ -211,6 +211,19 @@ pub(crate) fn project(
             folders: Vec::new(),
             rollback,
             placement: source.placement(&body.read.object),
+        });
+    }
+    for flat in &history.flat_patterns {
+        let id = own_container(flat);
+        roots.push(id.clone());
+        containers.push(Container::Ordered {
+            name: None,
+            id,
+            kind: OrderedKind::Timeline,
+            members: vec![Member::Feature(flat.clone())],
+            folders: Vec::new(),
+            rollback: Some(Rollback::End),
+            placement: None,
         });
     }
     roots.extend(joints.groups.iter().map(|group| group.id().clone()));
@@ -774,10 +787,11 @@ fn frame_value(frame: FiniteFrame) -> Option<FrameValue> {
     })
 }
 
-/// The container of the Body `body`.
-pub(super) fn body_container(body: &FeatureId) -> ContainerId {
+/// The container of the Body `feature`, or the timeline of the flat pattern
+/// `feature`.
+pub(super) fn own_container(feature: &FeatureId) -> ContainerId {
     ContainerId::from(
-        Identity::from(body.clone()).with_kind(&cadmpeg_ir::identity_component!("container")),
+        Identity::from(feature.clone()).with_kind(&cadmpeg_ir::identity_component!("container")),
     )
 }
 
@@ -875,6 +889,9 @@ fn multi_transform_stages<'a>(
 pub(super) struct History<'a> {
     features: BTreeMap<&'a FeatureId, &'a ReadFeature>,
     pub(super) bodies: Vec<BodyHistory<'a>>,
+    /// The flat patterns that Bodies hold. A flat pattern is a result beside
+    /// its Body, so no Body has it as a member.
+    flat_patterns: Vec<FeatureId>,
     contained: BTreeSet<FeatureId>,
 }
 
@@ -901,11 +918,19 @@ impl<'a> History<'a> {
         }
         let mut bodies = Vec::new();
         let mut contained = BTreeSet::new();
+        let mut flat_patterns = Vec::new();
         for (feature, tree) in trees {
             let mut members = Vec::new();
             for child in &tree.children {
-                if features.contains_key(child) && contained.insert(child.clone()) {
-                    members.push(child.clone());
+                let Some(read) = features.get(child) else {
+                    continue;
+                };
+                if contained.insert(child.clone()) {
+                    if read.operation.unfolded().is_some() {
+                        flat_patterns.push(child.clone());
+                    } else {
+                        members.push(child.clone());
+                    }
                 }
             }
             let tip = tree.tip.clone().filter(|tip| members.contains(tip));
@@ -918,6 +943,7 @@ impl<'a> History<'a> {
         Self {
             features,
             bodies,
+            flat_patterns,
             contained,
         }
     }
@@ -1049,8 +1075,12 @@ fn operation(read: &ReadFeature) -> FeatureOperation {
         | ReadOperation::Helix(_)
         | ReadOperation::Section(_)
         | ReadOperation::Projection(_) => OperationFamily::Curve,
-        ReadOperation::BendWall(wall) if wall.wall.is_err() => return native(&read.kind),
-        ReadOperation::BendWall(_) => OperationFamily::SheetMetal,
+        ReadOperation::BendWall(_) | ReadOperation::CornerRelief(_) | ReadOperation::Unfold(_) => {
+            if read.operation.refusal().is_some() {
+                return native(&read.kind);
+            }
+            OperationFamily::SheetMetal
+        }
     };
     FeatureOperation::unresolved(family)
 }

@@ -220,13 +220,13 @@ fn capped_blend(cylinder: bool) -> (AsmHistoricalTopology, AsmHistoricalTopology
             origin: Point3::new(0.0, 0.0, 0.0),
             direction,
         });
-        preceding.edge_samples.push(AsmHistoricalEdgeSample {
-            bounds: None,
-            edge,
-            interior: Point3::new(0.0, 0.0, 0.0),
-            tangent: Some(direction),
-            carrier: None,
-        });
+        preceding
+            .edge_samples
+            .push(AsmHistoricalEdgeSample::compact(
+                edge,
+                Point3::new(0.0, 0.0, 0.0),
+                Some(direction),
+            ));
     }
     let mut result = state(&[(10, &[30]), (11, &[31]), (12, &[32]), (20, &[30, 31, 32])]);
     result.surface_radii.push(AsmHistoricalSurfaceRadius {

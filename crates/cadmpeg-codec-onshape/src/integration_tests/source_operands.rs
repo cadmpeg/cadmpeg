@@ -1377,10 +1377,53 @@ fn versioned_hole_dimensions_match_legacy_dimensions() {
             let actual = design_operation(result.ir(), name);
             let expected = design_operation(legacy.ir(), name);
             assert_eq!(actual["kind"], "hole");
-            assert_eq!(actual["value"]["section"], expected["value"]["section"]);
+            assert_eq!(actual["value"]["shape"], expected["value"]["shape"]);
             assert_eq!(actual["value"]["thread"], expected["value"]["thread"]);
             assert_eq!(actual["value"]["extent"], expected["value"]["extent"]);
         }
+        validate(result);
+    }
+}
+
+#[test]
+fn the_v2_row_of_a_versioned_hole_drives_its_dimension() {
+    for (legacy, versioned) in [
+        ("6 mm", Some("#bore")),
+        ("#bore", Some("9 mm")),
+        ("#bore", None),
+    ] {
+        let bytes = with_variables(
+            &fixture("hole-forms"),
+            &[variable("bore", "bore-variable", "LENGTH", "9 mm")],
+            |document| {
+                let hole = &mut document["features"][3];
+                parameter(hole, "cBoreDiameter")["expression"] = json!(legacy);
+                rows(hole).push(json!({"parameterId":"isV2","value":true}));
+                if let Some(expression) = versioned {
+                    rows(hole)
+                        .push(json!({"parameterId":"cBoreDiameterV2","expression":expression}));
+                }
+            },
+        );
+        let result = decode(&bytes);
+        let operation = design_operation(result.ir(), "Counterbore");
+        let expected = match (legacy, versioned) {
+            (_, Some("#bore")) => {
+                json!({"kind":"parameter","value":id("parameter", "Counterbore/cBoreDiameterV2")})
+            }
+            (_, Some(_)) => json!({"kind":"literal","value":9.0}),
+            (_, None) => {
+                json!({"kind":"parameter","value":id("parameter", "Counterbore/cBoreDiameter")})
+            }
+        };
+        assert_eq!(
+            operation["value"]["shape"]["head"]["value"]["diameter"], expected,
+            "{legacy} {versioned:?}"
+        );
+        assert!(result.report().losses.iter().all(|loss| {
+            !crate::loss::OnshapeLossCode::VariableEvaluated.matches(loss)
+                && !crate::loss::OnshapeLossCode::HistoryNotSupported.matches(loss)
+        }));
         validate(result);
     }
 }

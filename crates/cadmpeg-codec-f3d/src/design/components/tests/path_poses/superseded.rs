@@ -114,7 +114,20 @@ fn a_chain_that_cannot_be_followed_leaves_the_listed_elements_to_decide() {
             &projection,
             F3dLossCode::LocalOccurrencePathPoseSuperseded
         ));
+        assert!(
+            message(&projection, F3dLossCode::LocalOccurrencePathChainUnresolved)
+                .starts_with("1 component-path carrier(s)")
+        );
     }
+    let followed = [
+        chained(900, LEAF, &[MODULE, SUB_MODULE, LEAF], old_pose()),
+        chained(901, LEAF, &[LEAF], old_pose()),
+    ];
+    let projection = project(&carriers, &components, &followed);
+    assert!(!has(
+        &projection,
+        F3dLossCode::LocalOccurrencePathChainUnresolved
+    ));
 }
 
 fn with_root_instances(

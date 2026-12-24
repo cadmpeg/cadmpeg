@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! An open edge that states no parameter range is written over the range
-//! that its vertices fix on its curve (`rhino_3dm.md` §15.2).
+//! An edge that states no parameter range is written over the range that its
+//! vertices fix on its curve (`rhino_3dm.md` §15.2).
 
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -45,6 +45,31 @@ fn unranged_first_edge_along(origin: Point3, direction: Vector3) -> (CadIr, CadI
     ir.geometry.edges[0].carrier =
         EdgeCarrier::new(Some(ir.geometry.curves[0].id.clone()), None).expect("no range");
     (ranged, ir)
+}
+
+#[test]
+fn a_face_edge_on_an_arc_keeps_its_arc() {
+    for arc in cadmpeg_test_support::arcs::Arc::all() {
+        let (decoded, losses) = written(&arc.segment());
+        assert_eq!(decoded.geometry.faces.len(), 1, "{arc:?}: {losses:?}");
+        cadmpeg_measure::test_support::round_trip::measures_agree(
+            &format!("{arc:?}"),
+            &arc.ranged().segment(),
+            &decoded,
+        )
+        .expect("the written face lies between the arc and its chord");
+    }
+}
+
+/// The two caps and the side of the cylinder have their circles at the vertex
+/// at the angle 0, with no range on them.
+#[test]
+fn a_closed_circle_edge_at_the_angle_zero_keeps_its_faces() {
+    let ir = cadmpeg_test_support::solids::solid_cylinder();
+    let (decoded, losses) = written(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 3, "{losses:?}");
+    cadmpeg_measure::test_support::round_trip::measures_agree("cylinder", &ir, &decoded)
+        .expect("each circle edge is one full turn");
 }
 
 #[test]

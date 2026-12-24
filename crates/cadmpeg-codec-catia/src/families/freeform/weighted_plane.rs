@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact model-space lifts of plane-supported parameter curves.
 
-use cadmpeg_ir::geometry::{analytic::PlaneSurface, nurbs::NurbsCurve, pcurve::PcurveGeometry};
+use cadmpeg_ir::geometry::{
+    analytic::PlaneSurface,
+    nurbs::NurbsCurve,
+    pcurve::{PcurveGeometry, PcurveNurbs},
+};
 
 use crate::nurbs::LaneRefusals;
 
@@ -13,16 +17,8 @@ pub(super) fn lift_plane_pcurve(
     let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
     };
-    let origin = plane.origin().get();
-    let normal = plane.frame().axis().as_raw();
-    let u_axis = plane.frame().reference().as_raw();
-    let v_axis = (*normal).cross(*u_axis);
     crate::nurbs::note_refusal(
-        nurbs.lift(|point| {
-            origin
-                .translated(*u_axis, point.u)
-                .translated(v_axis, point.v)
-        }),
+        nurbs.lift(|uv| plane.point(uv)),
         refusal,
         "weighted boundary curve lifted from a plane pcurve",
     )
@@ -38,13 +34,6 @@ pub(super) fn project_curve(
     PcurveGeometry,
     cadmpeg_ir::geometry::legacy_cache::FitTolerance,
 )> {
-    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-    use cadmpeg_ir::math::Point2;
-
-    let origin = plane.origin().get();
-    let normal = *plane.frame().axis().as_raw();
-    let u = *plane.frame().reference().as_raw();
-    let v = normal.cross(u);
     if curve
         .weights()
         .is_some_and(|weights| weights.into_iter().any(|weight| weight.get() <= 0.0))
@@ -52,29 +41,16 @@ pub(super) fn project_curve(
         return None;
     }
     let mut gap_mm = 0.0_f64;
-    let mut controls = Vec::new();
-    for pole in curve.control_points() {
-        let offset = pole.get().vector_from(origin);
-        let gap = offset.dot(normal).abs();
-        if !gap.is_finite() || gap > PLANE_CURVE_TOLERANCE_MM {
-            return None;
-        }
-        gap_mm = gap_mm.max(gap);
-        controls.push(Point2::new(offset.dot(u), offset.dot(v)));
+    let projected = PcurveNurbs::project(curve, |pole| {
+        let (uv, height) = plane.project(pole);
+        gap_mm = gap_mm.max(height.abs());
+        uv
+    });
+    if gap_mm > PLANE_CURVE_TOLERANCE_MM {
+        return None;
     }
     let nurbs = crate::nurbs::note_refusal(
-        PcurveNurbs::from_lanes(
-            curve.degree(),
-            curve.knots().to_vec(),
-            controls,
-            curve.weights().map(|weights| {
-                weights
-                    .into_iter()
-                    .map(cadmpeg_ir::scalar::NonZeroReal::get)
-                    .collect()
-            }),
-            curve.periodic(),
-        ),
+        projected,
         refusal,
         "weighted boundary curve projected onto its plane",
     )?;
