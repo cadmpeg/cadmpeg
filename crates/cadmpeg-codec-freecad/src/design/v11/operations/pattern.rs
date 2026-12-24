@@ -4,13 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::{
-    AnyConstruction, InputRole, PostStep, Relation, ScalarDimension, Subject,
+    AnyConstruction, InputRole, Relation, ScalarDimension, Subject,
 };
-use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, CompositeStage, InstanceOrientation, LinearLayout, LinearRun, Locus,
-    MirrorLayout, PatternLayout, PatternRun, ScaleLayout, Spacing,
+    MirrorLayout, PatternLayout, PatternRun, RunSides, ScaleLayout, Spacing,
 };
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::OrderedSelection;
@@ -24,11 +23,8 @@ use crate::design::pattern::{
 use super::{
     kinds, pick, unread, Angle, AxisValue, Construction, ConstructionInput, DesignParameter,
     Dimension, FeatureId, FeatureOperation, FinitePoint3, FreecadLossCode, InputReference, Length,
-    LossNote, Members, NativeOption, NativeOptions, PickTarget, Picks, Selection, Stating,
+    LossNote, Members, PickTarget, Picks, Selection, Stating,
 };
-
-/// Slack on a stored full turn, for an angle a unit conversion rounds.
-const FULL_TURN_TOLERANCE_DEGREES: f64 = 1.0e-9;
 
 /// The design pattern of `read`, and whether a stored operand is not in it.
 /// `None` where its seeds or its layout have no statement.
@@ -75,7 +71,6 @@ pub(super) fn state(
         center,
         dropped: &mut dropped,
         unstated: !read.mode_is_read,
-        native_options: NativeOptions::new(),
     };
     let stated = match &read.layout {
         ReadLayout::Single(stage) => widened(layout.stage(stage)?),
@@ -91,17 +86,13 @@ pub(super) fn state(
             }
         }
     };
-    let Layout {
-        unstated,
-        native_options,
-        ..
-    } = layout;
+    let unstated = layout.unstated;
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Pattern(Box::new(Pattern {
         seeds,
         layout: stated,
         instances: PatternInstances::Implicit(Vec::new()),
-        native_options,
+        native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
     Some((operation, unstated))
@@ -155,15 +146,6 @@ fn widened(stage: CompositeStage) -> PatternLayout {
     }
 }
 
-fn run<Q>(spacing: Spacing<Q>) -> PatternRun<Q> {
-    PatternRun {
-        spacing,
-        sides: None,
-        seed: None,
-        increments: Vec::new(),
-    }
-}
-
 /// What a scale leaves in place.
 enum Center {
     /// The centroid of the first seed.
@@ -182,8 +164,6 @@ struct Layout<'a> {
     dropped: &'a mut Vec<&'static str>,
     /// An operand that the pattern needs is stated nowhere.
     unstated: bool,
-    /// The values that decide the layout and have no field in it.
-    native_options: NativeOptions,
 }
 
 impl Layout<'_> {
@@ -196,14 +176,10 @@ impl Layout<'_> {
             }
             ReadStage::Polar(read) => CompositeStage::Circular(self.polar(read)?),
             ReadStage::Mirror { reference, plane } => CompositeStage::Mirror(MirrorLayout {
-                plane: Construction {
-                    inputs: vec![self.input(Some(reference))],
-                    after: Vec::new(),
-                    solution: None,
-                    mode: None,
-                    resolved: plane.map(|(origin, normal)| super::plane(origin, normal)),
-                    resolved_in: BTreeMap::new(),
-                },
+                plane: self.stating.mirror_plane(
+                    self.selection(Some(reference)),
+                    plane.map(|(origin, normal)| super::plane(origin, normal)),
+                ),
                 stitch_tolerance: None,
             }),
             ReadStage::Scale { factor, count } => CompositeStage::Scale(ScaleLayout {
@@ -286,63 +262,39 @@ impl Layout<'_> {
         if read.direction.is_none() {
             self.dropped.push("pattern direction");
         }
+        let mut direction =
+            Construction::<kinds::Direction>::new(self.reference(&read.reference), read.direction);
+        if read.reversed {
+            direction = direction.flipped(self.reversal(suffix));
+        }
+        let spacing = self.spacing(
+            read.spacing.as_ref(),
+            read.count,
+            ("Length", suffix),
+            Length::new,
+        )?;
         Some(LinearRun {
-            direction: Construction {
-                inputs: self.reference(&read.reference),
-                after: self.after(read.reversed, suffix),
-                solution: None,
-                mode: None,
-                resolved: read.direction,
-                resolved_in: BTreeMap::new(),
-            },
-            run: run(self.spacing(
-                read.spacing.as_ref(),
-                read.count,
-                ("Length", suffix),
-                Length::new,
-            )?),
+            direction,
+            run: PatternRun::new(spacing, Some(RunSides::One)),
         })
     }
 
     fn polar(&mut self, read: &ReadPolar) -> Option<CircularLayout> {
         let angle = |degrees: f64| Angle::new(degrees.to_radians());
-        let spacing = match &read.spacing {
-            // A whole turn has one gap per instance: the last instance is not
-            // on the first, so the angle is not the first-to-last span.
-            Some(ReadSpacing::Extent(stored))
-                if read.count > 1
-                    && (stored.get() - 360.0).abs() <= FULL_TURN_TOLERANCE_DEGREES =>
-            {
-                // The fit has no field for the angle that makes it a whole
-                // turn. The option keeps the parameter bound to the pattern.
-                let turn = self.held("Angle", angle(stored.get())?);
-                let key = match self.member {
-                    None => cadmpeg_ir::codec_name!("fcstd:Angle"),
-                    Some(member) => CodecName::new(
-                        &cadmpeg_ir::codec_id!("fcstd"),
-                        &format!("{}.Angle", member.name),
-                    )?,
-                };
-                self.native_options.insert(key, NativeOption::Angle(turn));
-                Spacing::Fit {
-                    count: Some(self.dimension("Occurrences", read.count, f64::from(read.count))),
-                }
-            }
-            spacing => self.spacing(spacing.as_ref(), read.count, ("Angle", ""), angle)?,
-        };
+        let spacing = self.spacing(read.spacing.as_ref(), read.count, ("Angle", ""), angle)?;
+        let mut axis = Construction::<kinds::Axis>::new(
+            self.reference(&read.reference),
+            Some(AxisValue {
+                origin: read.origin,
+                direction: read.direction,
+            }),
+        );
+        if read.reversed {
+            axis = axis.flipped(self.reversal(""));
+        }
         Some(CircularLayout {
-            axis: Construction {
-                inputs: self.reference(&read.reference),
-                after: self.after(read.reversed, ""),
-                solution: None,
-                mode: None,
-                resolved: Some(AxisValue {
-                    origin: read.origin,
-                    direction: read.direction,
-                }),
-                resolved_in: BTreeMap::new(),
-            },
-            angular: run(spacing),
+            axis,
+            angular: PatternRun::new(spacing, Some(RunSides::One)),
             radial: None,
             orientation: Some(InstanceOrientation::Follow),
         })
@@ -427,14 +379,11 @@ impl Layout<'_> {
         super::dimension(self.holder(), parameters, name, value, number)
     }
 
-    fn after(&self, reversed: bool, suffix: &str) -> Vec<PostStep> {
-        if !reversed {
-            return Vec::new();
-        }
+    /// The true flag that reverses the run whose properties end with `suffix`.
+    fn reversal(&self, suffix: &str) -> Dimension<bool> {
         let name = format!("Reversed{suffix}");
         let parameters = self.stating.context.parameters;
-        let flag = super::flag(self.holder(), parameters, &name, true);
-        vec![PostStep::Flip(flag)]
+        super::flag(self.holder(), parameters, &name, true)
     }
 
     fn reference(&self, reference: &ReadReference) -> Vec<ConstructionInput> {
@@ -444,17 +393,21 @@ impl Layout<'_> {
         }
     }
 
-    fn input(&self, selection: Option<&ReadSelection>) -> ConstructionInput {
-        let mut selection = match selection {
+    fn selection(&self, read: Option<&ReadSelection>) -> OrderedSelection {
+        let mut selection = match read {
             Some(read) => self.stating.ordered_selection(read),
             None => unread(None, &self.stating.anchor),
         };
         if self.member.is_some() {
             selection.native = None;
         }
+        selection
+    }
+
+    fn input(&self, selection: Option<&ReadSelection>) -> ConstructionInput {
         ConstructionInput {
             role: None,
-            reference: Some(InputReference::Picks(selection)),
+            reference: Some(InputReference::Picks(self.selection(selection))),
             value: None,
             reversed: None,
         }

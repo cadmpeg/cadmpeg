@@ -30,6 +30,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::tessellation::MeshProperty;
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{Loop, LoopBoundaryRole, PcurveUse};
@@ -1507,18 +1508,11 @@ fn prepare_write(
     let mut brep_styles = Vec::with_capacity(breps.len());
     for scope in &breps {
         let body = &scope.ir.geometry.bodies[0];
-        let body_id = body.id.as_str();
-        let owner_def = product_plan.body_owner(body_id);
+        let owner = product_plan.body_owner(body.id.as_str());
         let faces = scope.ir.geometry.faces.iter().collect::<Vec<_>>();
-        let (mut style, face_styles) = materials.brep_style(
-            &scope.identity,
-            body_id,
-            owner_def,
-            body.color,
-            body.visible,
-            &faces,
-        )?;
-        style.idef_member = product_plan.is_idef_body(body_id);
+        let (mut style, face_styles) =
+            materials.brep_style(&scope.identity, body, owner, &faces)?;
+        style.idef_member = product_plan.is_idef_body(body.id.as_str());
         brep_styles.push((style, face_styles));
     }
     let brep_inputs = breps.iter().zip(&brep_styles).collect::<Vec<_>>();
@@ -1691,12 +1685,7 @@ fn prepare_write(
     for point in geometry.points.iter().filter(|point| {
         !topology_points.contains(point.id.as_str()) && !is_support(point.source_object.as_ref())
     }) {
-        let style = materials.object_style(
-            &materials::TargetKey::Point(point.id.as_str().to_owned()),
-            None,
-            None,
-            None,
-        );
+        let style = materials.object_style(&point.id, None, None);
         let built = point_record(point.position().get(), point.id.as_str(), None, style);
         if let Some(record) = records.admit(point.id.as_str(), built)? {
             records.file.write_all(&record)?;
@@ -1718,9 +1707,8 @@ fn prepare_write(
     for scope in &point_bodies {
         let body = scope.body;
         let mut style = materials.object_style(
-            &materials::TargetKey::Body(body.id.as_str().to_owned()),
+            &body.id,
             product_plan.body_owner(body.id.as_str()),
-            body.color,
             body.visible,
         );
         style.idef_member = product_plan.is_idef_body(body.id.as_str());
@@ -1783,12 +1771,7 @@ fn prepare_write(
         let Some(curve) = free_by_id.get(id).copied() else {
             continue;
         };
-        let style = materials.object_style(
-            &materials::TargetKey::Curve(id.to_owned()),
-            None,
-            None,
-            None,
-        );
+        let style = materials.object_style(&curve.id, None, None);
         match joined_curve_record(ctx, &compounds, curve, style) {
             Ok(record) => {
                 records.file.write_all(&record)?;
@@ -1810,12 +1793,7 @@ fn prepare_write(
         .copied()
         .filter(|curve| !covered.contains(curve.id.as_str()))
     {
-        let style = materials.object_style(
-            &materials::TargetKey::Curve(curve.id.as_str().to_owned()),
-            None,
-            None,
-            None,
-        );
+        let style = materials.object_style(&curve.id, None, None);
         let built = WritableObjectCurve::try_new(curve)
             .and_then(|writable| writable.payload())
             .and_then(|(class, payload)| {
@@ -1840,12 +1818,7 @@ fn prepare_write(
         .iter()
         .filter(|surface| !topology_surfaces.contains(surface.id.as_str()))
     {
-        let style = materials.object_style(
-            &materials::TargetKey::Surface(surface.id.as_str().to_owned()),
-            None,
-            None,
-            None,
-        );
+        let style = materials.object_style(&surface.id, None, None);
         let built = WritableFaceSurface::try_new(surface)
             .and_then(WritableFaceSurface::payload)
             .and_then(|(class, payload)| {
@@ -1870,25 +1843,18 @@ fn prepare_write(
         .iter()
         .filter(|mesh| !withheld.contains(mesh.id.as_str()))
     {
-        let (own_name, own_color, own_visible) = match &mesh.of {
-            cadmpeg_ir::tessellation::Meshed::Definition {
-                name,
-                color,
-                visible,
-                ..
-            } => (
+        let (own_name, own_visible) = match &mesh.of {
+            cadmpeg_ir::tessellation::Meshed::Definition { name, visible, .. } => (
                 name.as_ref()
                     .map(cadmpeg_core::text::NonBlankString::as_str),
-                *color,
                 *visible,
             ),
-            _ => (None, None, None),
+            _ => (None, None),
         };
         let written_mesh_name = written_name(own_name);
         let mut style = materials.object_style(
-            &materials::TargetKey::Tessellation(mesh.id.as_str().to_owned()),
+            &mesh.id,
             product_plan.mesh_owner(mesh.id.as_str()),
-            own_color,
             own_visible,
         );
         style.idef_member = product_plan.is_idef_mesh(mesh.id.as_str());
@@ -1954,12 +1920,8 @@ fn prepare_write(
         };
         let style = if let Some(body) = body {
             let body_id = body.id.as_str();
-            let mut style = materials.object_style(
-                &materials::TargetKey::Body(body_id.to_owned()),
-                product_plan.body_owner(body_id),
-                body.color,
-                body.visible,
-            );
+            let mut style =
+                materials.object_style(&body.id, product_plan.body_owner(body_id), body.visible);
             style.idef_member = product_plan.is_idef_body(body_id);
             style
         } else {
@@ -3739,7 +3701,8 @@ struct MeshAdmission {
 
 /// Admits a mesh whose counts and values 3DM holds. A channel the archive
 /// cannot state, and the strips, feature edges, corner normals, triangle
-/// groups, and texture assignments, are written without and named.
+/// groups, texture assignments, and texture coordinates, are written without
+/// and named.
 fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmission, CodecError> {
     let vertex_count = mesh.vertices().len();
     if vertex_count == 0
@@ -3765,21 +3728,8 @@ fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmis
             mesh.id
         )));
     }
-    let mut omitted = [
-        (!mesh.strip_lengths().is_empty(), "strips"),
-        (!mesh.feature_edges().is_empty(), "feature edges"),
-        (!mesh.per_corner_normals().is_empty(), "corner normals"),
-        (!mesh.triangle_groups().is_empty(), "triangle groups"),
-        (
-            !mesh.texture_assignments().is_empty(),
-            "texture assignments",
-        ),
-    ]
-    .into_iter()
-    .filter(|(present, _)| *present)
-    .map(|(_, values)| values.to_owned())
-    .collect::<Vec<_>>();
     let mut channels = BTreeSet::new();
+    let mut unheld_channels = Vec::new();
     for channel in mesh.channels() {
         let expected = match channel.kind() {
             CHANNEL_UV => Some(8),
@@ -3794,7 +3744,7 @@ fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmis
                 && channels.insert(channel.kind().to_owned())
         });
         if !admitted {
-            omitted.push(format!("channel {}", channel.kind()));
+            unheld_channels.push(format!("channel {}", channel.kind()));
         }
     }
     let mut vertex_colors = Vec::new();
@@ -3812,8 +3762,23 @@ fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmis
                     unit_color_channel(1.0 - color.a())?,
                 ]);
             }
-        } else {
-            omitted.push("colors".to_owned());
+        }
+    }
+    let mut omitted = Vec::new();
+    for property in mesh.stated_properties() {
+        match property {
+            MeshProperty::Strips => omitted.push("strips".to_owned()),
+            MeshProperty::FeatureEdges
+            | MeshProperty::CornerNormals
+            | MeshProperty::TriangleGroups
+            | MeshProperty::TextureAssignments
+            | MeshProperty::TextureCoordinates => omitted.push(property.name().to_owned()),
+            MeshProperty::Channels => omitted.append(&mut unheld_channels),
+            MeshProperty::Colors if vertex_colors.is_empty() => {
+                omitted.push(property.name().to_owned());
+            }
+            MeshProperty::Colors | MeshProperty::ChordalDeflection | MeshProperty::SourceObject => {
+            }
         }
     }
     Ok(MeshAdmission {

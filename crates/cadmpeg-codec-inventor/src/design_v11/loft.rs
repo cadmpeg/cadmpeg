@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Partial Loft definitions with source selections and parameter bindings.
 
-use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionForm, Spine};
-use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, SectionCondition, SolidOutput, Targets,
-};
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::options::{BodyForm, Boolean, NativeOption, SectionCondition, SolidOutput};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::feature_options::parameter_option;
+use super::operations::boolean;
 use super::operations::selections::{path_selection, profile_selection, SketchData};
+use super::partial_operands::{Kind, Partial, Records};
 use super::Reads;
 use crate::design::PmDcParameter;
 use crate::feature::loft_sweep::ResolvedSelection;
+use crate::feature::operation::BodyBoolean;
 use crate::feature::{
     FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
@@ -38,311 +38,237 @@ pub(super) fn project(
         entities: &reads.sketches.entities,
         arrangements: None,
     };
-    let reads = reads.parameters;
-    let sources = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
-    let properties = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }));
-    let parameters = unique_index(parameters.iter().map(|parameter| {
-        (
-            (
-                parameter.identity.segment_token.as_str(),
-                parameter.identity.record_ordinal,
-            ),
-            parameter,
-        )
-    }));
-    let reads = unique_index(
-        reads
-            .iter()
-            .map(|parameter| (parameter.native_ref.as_str(), parameter)),
-    );
-    for feature in &mut ir.design.features {
-        let FeatureOperation::Native {
-            kind,
-            native_options,
-            source_settings,
-            ..
-        } = &feature.definition.operation
-        else {
-            continue;
-        };
-        if kind.as_str() != "inventor:Loft" {
-            continue;
-        }
-        let Some(source) = feature
-            .native_ref
-            .as_ref()
-            .and_then(|id| sources.get(id.as_str()))
-            .and_then(Option::as_ref)
-        else {
-            continue;
-        };
-        let property = |ordinal| {
-            properties
-                .get(&(source.identity.segment_token.as_str(), ordinal))
-                .and_then(Option::as_ref)
-                .copied()
-        };
-        let Some(partial) = loft_sections(source, property) else {
-            continue;
-        };
-        ctx.charge_entities(1, "project partial Inventor Loft")?;
-        let mut options = native_options.clone();
-        for (slot, reference) in source.properties.references().iter().enumerate() {
-            let Some(ordinal) = reference.record_ordinal().filter(|_| reference.qualified()) else {
-                continue;
-            };
-            let key = cadmpeg_ir::design::names::CodecName::new(
-                &cadmpeg_ir::codec_id!("inventor"),
-                &format!("loft_slot_{slot}"),
-            )
-            .ok_or_else(|| CodecError::malformed("Inventor feature slot key is blank"))?;
-            let value = parameters
-                .get(&(source.identity.segment_token.as_str(), ordinal))
-                .and_then(Option::as_ref)
-                .and_then(|raw| reads.get(raw.id().as_str()))
-                .and_then(Option::as_ref)
-                .map(|read| parameter_option(read))
-                .or_else(|| {
-                    property(ordinal).and_then(|record| match record.kind {
-                        PmDcFeaturePropertyKind::Boolean { value, .. } => {
-                            Some(NativeOption::Bool(Dimension::Literal(value)))
-                        }
-                        PmDcFeaturePropertyKind::Enumeration { value, .. } => {
-                            Some(NativeOption::Integer(Dimension::Literal(i64::from(value))))
-                        }
-                        _ => cadmpeg_core::text::NonBlankString::new(record.id())
-                            .map(|id| NativeOption::Text(Dimension::Literal(id))),
-                    })
+    super::partial_operands::project(
+        ctx,
+        ir,
+        Records {
+            inventory,
+            parameters,
+            reads: reads.parameters,
+        },
+        &Kind {
+            native: "inventor:Loft",
+            word: "loft",
+            charge: "project partial Inventor Loft",
+        },
+        |source, property| loft_sections(source, property),
+        |Partial {
+             source,
+             operands: partial,
+             mut options,
+             source_settings: settings,
+             parameter,
+         }| {
+            for (section_index, section) in partial.sections.iter().enumerate() {
+                let PmDcFeaturePropertyKind::LoftSection {
+                    parameters: references,
+                    ..
+                } = section.kind
+                else {
+                    continue;
+                };
+                for (index, reference) in references.iter().enumerate() {
+                    let Some(ordinal) =
+                        reference.record_ordinal().filter(|_| reference.qualified())
+                    else {
+                        continue;
+                    };
+                    let Some(read) = parameter(ordinal) else {
+                        continue;
+                    };
+                    let key = cadmpeg_ir::design::names::CodecName::new(
+                        &cadmpeg_ir::codec_id!("inventor"),
+                        &format!("loft_section_{section_index}_parameter_{index}"),
+                    )
+                    .ok_or_else(|| {
+                        CodecError::malformed("Inventor section parameter key is blank")
+                    })?;
+                    ctx.charge_entities(1, "retain Inventor loft section parameter")?;
+                    options.insert(key, parameter_option(read));
+                }
+            }
+            let mut sections = Vec::with_capacity(partial.sections.len());
+            let mut unread_sections = 0_usize;
+            for (record, condition) in partial.sections.iter().zip(&partial.conditions) {
+                let Some((profile, read)) = profile_selection(record, selection_reads, sketches)
+                else {
+                    continue;
+                };
+                unread_sections += usize::from(!read);
+                sections.push(Section {
+                    form: SectionForm::Profile(profile),
+                    flip: None,
+                    seam: None,
+                    condition: condition.clone(),
+                    trim_support: None,
+                    spine_point: None,
                 });
-            if let Some(value) = value {
-                ctx.charge_entities(1, "retain Inventor feature operand")?;
-                options.insert(key, value);
             }
-        }
-        let settings = source_settings.clone();
-        for (section_index, section) in partial.sections.iter().enumerate() {
-            let PmDcFeaturePropertyKind::LoftSection {
-                parameters: references,
-                ..
-            } = section.kind
-            else {
-                continue;
-            };
-            for (index, reference) in references.iter().enumerate() {
-                let Some(ordinal) = reference.record_ordinal().filter(|_| reference.qualified())
-                else {
-                    continue;
-                };
-                let Some(read) = parameters
-                    .get(&(source.identity.segment_token.as_str(), ordinal))
-                    .and_then(Option::as_ref)
-                    .and_then(|raw| reads.get(raw.id().as_str()))
-                    .and_then(Option::as_ref)
-                else {
-                    continue;
-                };
-                let key = cadmpeg_ir::design::names::CodecName::new(
-                    &cadmpeg_ir::codec_id!("inventor"),
-                    &format!("loft_section_{section_index}_parameter_{index}"),
-                )
-                .ok_or_else(|| CodecError::malformed("Inventor section parameter key is blank"))?;
-                ctx.charge_entities(1, "retain Inventor loft section parameter")?;
-                options.insert(key, parameter_option(read));
+            if sections.len() != partial.sections.len() {
+                return Ok(None);
             }
-        }
-        let mut sections = Vec::with_capacity(partial.sections.len());
-        let mut unread_sections = 0_usize;
-        for (record, condition) in partial.sections.iter().zip(&partial.conditions) {
-            let Some((profile, read)) = profile_selection(record, selection_reads, sketches) else {
-                continue;
-            };
-            unread_sections += usize::from(!read);
-            sections.push(Section {
-                form: SectionForm::Profile(profile),
-                flip: None,
-                seam: None,
-                condition: condition.clone(),
-                trim_support: None,
-                spine_point: None,
-            });
-        }
-        if sections.len() != partial.sections.len() {
-            continue;
-        }
-        let mut guides = Vec::with_capacity(partial.rails.len());
-        let mut read_rails = 0_usize;
-        for rail in &partial.rails {
-            let Some((path, read)) = path_selection(rail, selection_reads) else {
-                continue;
-            };
-            read_rails += usize::from(read);
-            guides.push(Guide {
-                path,
-                tangency: None,
-                influence: None,
-            });
-        }
-        if guides.len() != partial.rails.len() {
-            continue;
-        }
-        let mut centerline_read = false;
-        let spine = match partial.centerline {
-            Some(record) => {
-                let Some((path, read)) = path_selection(record, selection_reads) else {
+            let mut guides = Vec::with_capacity(partial.rails.len());
+            let mut read_rails = 0_usize;
+            for rail in &partial.rails {
+                let Some((path, read)) = path_selection(rail, selection_reads) else {
                     continue;
                 };
-                centerline_read = read;
-                Some(Spine::Centerline {
+                read_rails += usize::from(read);
+                guides.push(Guide {
                     path,
-                    sections: None,
-                    stations: Vec::new(),
-                })
+                    tangency: None,
+                    influence: None,
+                });
             }
-            None => None,
-        };
-        for (index, point) in partial.point_map.iter().enumerate() {
-            let record_key = cadmpeg_ir::design::names::CodecName::new(
-                &cadmpeg_ir::codec_id!("inventor"),
-                &format!("loft_point_map_{index}"),
-            )
-            .ok_or_else(|| CodecError::malformed("Inventor mapped-point key is blank"))?;
-            let endpoint_key = cadmpeg_ir::design::names::CodecName::new(
-                &cadmpeg_ir::codec_id!("inventor"),
-                &format!("loft_point_map_{index}_endpoint"),
-            )
-            .ok_or_else(|| CodecError::malformed("Inventor mapped-point key is blank"))?;
-            ctx.charge_entities(2, "retain Inventor loft mapped point")?;
-            options.insert(
-                record_key,
-                NativeOption::Text(Dimension::Literal(
-                    cadmpeg_core::text::NonBlankString::new(point.record.id())
-                        .ok_or_else(|| CodecError::malformed("Inventor record id is blank"))?,
-                )),
-            );
-            options.insert(
-                endpoint_key,
-                NativeOption::Real(Dimension::Literal(point.endpoint)),
-            );
-        }
-        feature.definition.operation = FeatureOperation::Loft(Box::new(Loft {
-            start: None,
-            sections,
-            end: None,
-            cross: Vec::new(),
-            spine,
-            guides,
-            correspondence: None,
-            shape: LoftShape {
-                style: None,
-                max_degree: None,
-                rebuild: None,
-                ruled: None,
-                closed: partial.closed.then_some(Dimension::Literal(true)),
-                relimit: None,
-                merge_tangent_faces: None,
-                smoothing: None,
-                section_law: None,
-            },
-            output: SolidOutput {
-                body: partial_body(source, inventory),
-                boolean: Some(partial.boolean),
-            },
-            native_options: options,
-            source_settings: settings,
-        }));
-        let retained = if unread_sections == 0 {
-            format!("Loft {} reads its section selections", source.id())
-        } else {
-            format!(
-                "Loft {} retains {} of its section selections as unread",
-                source.id(),
-                unread_sections
-            )
-        };
-        losses.push(InventorLossCode::FeatureLoftDefinitionPartial.note(format!(
+            if guides.len() != partial.rails.len() {
+                return Ok(None);
+            }
+            let mut centerline_read = false;
+            let spine = match partial.centerline {
+                Some(record) => {
+                    let Some((path, read)) = path_selection(record, selection_reads) else {
+                        return Ok(None);
+                    };
+                    centerline_read = read;
+                    Some(Spine::Centerline {
+                        path,
+                        sections: None,
+                        stations: Vec::new(),
+                    })
+                }
+                None => None,
+            };
+            for (index, point) in partial.point_map.iter().enumerate() {
+                let record_key = cadmpeg_ir::design::names::CodecName::new(
+                    &cadmpeg_ir::codec_id!("inventor"),
+                    &format!("loft_point_map_{index}"),
+                )
+                .ok_or_else(|| CodecError::malformed("Inventor mapped-point key is blank"))?;
+                let endpoint_key = cadmpeg_ir::design::names::CodecName::new(
+                    &cadmpeg_ir::codec_id!("inventor"),
+                    &format!("loft_point_map_{index}_endpoint"),
+                )
+                .ok_or_else(|| CodecError::malformed("Inventor mapped-point key is blank"))?;
+                ctx.charge_entities(2, "retain Inventor loft mapped point")?;
+                options.insert(
+                    record_key,
+                    NativeOption::Text(Dimension::Literal(
+                        cadmpeg_core::text::NonBlankString::new(point.record.id())
+                            .ok_or_else(|| CodecError::malformed("Inventor record id is blank"))?,
+                    )),
+                );
+                options.insert(
+                    endpoint_key,
+                    NativeOption::Real(Dimension::Literal(point.endpoint)),
+                );
+            }
+            let operation = FeatureOperation::Loft(Box::new(Loft {
+                start: None,
+                sections,
+                end: None,
+                cross: Vec::new(),
+                spine,
+                guides,
+                correspondence: None,
+                shape: LoftShape {
+                    style: None,
+                    max_degree: None,
+                    rebuild: None,
+                    ruled: None,
+                    closed: partial.closed.then_some(Dimension::Literal(true)),
+                    relimit: None,
+                    merge_tangent_faces: None,
+                    smoothing: None,
+                    section_law: None,
+                },
+                output: SolidOutput {
+                    body: partial_body(source, inventory),
+                    boolean: Some(partial.boolean),
+                },
+                native_options: options,
+                source_settings: settings,
+            }));
+            let retained = if unread_sections == 0 {
+                format!("Loft {} reads its section selections", source.id())
+            } else {
+                format!(
+                    "Loft {} retains {} of its section selections as unread",
+                    source.id(),
+                    unread_sections
+                )
+            };
+            losses.push(InventorLossCode::FeatureLoftDefinitionPartial.note(format!(
             "{retained}; section order and parameter bindings are retained, and section members, correspondence, shape controls, and result-body joins remain unresolved."
         )));
-        if read_rails != 0 {
-            losses.push(InventorLossCode::FeatureLoftGuideRailsEffectUnresolved.note(format!(
+            if read_rails != 0 {
+                losses.push(InventorLossCode::FeatureLoftGuideRailsEffectUnresolved.note(format!(
                 "Loft {} reads {} guide-rail selection(s) as sketch curves; the rail effect on the lofted surface is unresolved (DE-54).",
                 source.id(),
                 read_rails
             )));
-        }
-        if read_rails != partial.rails.len() {
-            losses.push(InventorLossCode::FeatureLoftGuideRailsNative.note(format!(
+            }
+            if read_rails != partial.rails.len() {
+                losses.push(InventorLossCode::FeatureLoftGuideRailsNative.note(format!(
                 "Loft {} retains {} guide-rail selection(s) as unread paths; the rail effect on the lofted surface is unresolved.",
                 source.id(),
                 partial.rails.len() - read_rails
             )));
-        }
-        if partial.centerline.is_some() {
-            if centerline_read {
-                losses.push(InventorLossCode::FeatureLoftCenterlineEffectUnresolved.note(format!(
+            }
+            if partial.centerline.is_some() {
+                if centerline_read {
+                    losses.push(InventorLossCode::FeatureLoftCenterlineEffectUnresolved.note(format!(
                     "Loft {} reads its centre-line selection as sketch curves; the centre-line effect on the sections is unresolved (DE-54).",
                     source.id()
                 )));
-            } else {
-                losses.push(InventorLossCode::FeatureLoftCenterlineNative.note(format!(
+                } else {
+                    losses.push(InventorLossCode::FeatureLoftCenterlineNative.note(format!(
                     "Loft {} retains its centre-line selection as an unread spine path; the centre-line effect on the sections is unresolved.",
                     source.id()
                 )));
+                }
             }
-        }
-        if partial.closed {
-            losses.push(InventorLossCode::FeatureLoftClosedLoopAssumed.note(format!(
+            if partial.closed {
+                losses.push(InventorLossCode::FeatureLoftClosedLoopAssumed.note(format!(
                 "Loft {} reads its closed-loop Boolean as joining the last section to the first.",
                 source.id()
             )));
-        }
-        if partial.point_map_native {
-            losses.push(InventorLossCode::FeatureLoftPointMapNative.note(format!(
+            }
+            if partial.point_map_native {
+                losses.push(InventorLossCode::FeatureLoftPointMapNative.note(format!(
                 "Loft {} keeps its mapped-point operand native; the operand record or one of its members is not a read point-map form.",
                 source.id()
             )));
-        }
-        if !partial.point_map.is_empty() {
-            losses.push(
+            }
+            if !partial.point_map.is_empty() {
+                losses.push(
                 InventorLossCode::FeatureLoftPointMapPairingUnresolved.note(format!(
                     "Loft {} reads {} mapped-point record(s); each member option names the retained native record, which holds the curve reference, and states the endpoint selector; how the points pair across the sections is unresolved (DE-54).",
                     source.id(),
                     partial.point_map.len()
                 )),
             );
-        }
-        if partial.interior_condition_assumed {
-            losses.push(InventorLossCode::FeatureLoftInteriorConditionFreeAssumed.note(format!(
+            }
+            if partial.interior_condition_assumed {
+                losses.push(InventorLossCode::FeatureLoftInteriorConditionFreeAssumed.note(format!(
                 "Loft {} reads interior section condition 1 as free interpolation; no end direction or support continuity is inferred (DE-54).",
                 source.id()
             )));
-        }
-        let non_free = partial
-            .conditions
-            .iter()
-            .filter(|condition| condition.is_some())
-            .count();
-        if non_free != 0 {
-            losses.push(InventorLossCode::FeatureLoftSectionConditionNative.note(format!(
+            }
+            let non_free = partial
+                .conditions
+                .iter()
+                .filter(|condition| condition.is_some())
+                .count();
+            if non_free != 0 {
+                losses.push(InventorLossCode::FeatureLoftSectionConditionNative.note(format!(
                 "Loft {} keeps {} section condition(s) native; the condition meaning is unresolved.",
                 source.id(),
                 non_free
             )));
-        }
-    }
-    Ok(())
+            }
+            Ok(Some(operation))
+        },
+    )
 }
 
 fn partial_body(source: &PmDcFeature, inventory: &FeatureInventory) -> Option<BodyForm> {
@@ -431,14 +357,11 @@ pub(super) fn loft_sections<'a>(
         reference: crate::pmdc::PmDcReference,
     ) -> Option<&'a [crate::pmdc::PmDcReference]> {
         let record = resolve(source, property, reference)?;
-        let PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::LoftSections,
-            items,
-        } = &record.kind
-        else {
-            return None;
-        };
-        Some(items.references())
+        Some(
+            record
+                .listed(PmDcFeatureReferenceFamily::LoftSections)?
+                .references(),
+        )
     }
 
     /// Admits one loft-section record and states its condition enumeration
@@ -539,31 +462,17 @@ pub(super) fn loft_sections<'a>(
     if mode > 1 {
         return None;
     }
-    let boolean = match resolve(source, &property, slots[1])?.kind {
-        PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PartOperation,
-            type_value: 5,
-            value: 1,
-        } => Boolean::NewBody,
-        PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PartOperation,
-            type_value: 5,
-            value: 2,
-        } => Boolean::Apply {
-            op: BooleanOp::Cut,
-            targets: Some(Targets::unread(Anchor::Input)),
-        },
-        PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PartOperation,
-            type_value: 5,
-            value: 3,
-        } => Boolean::Apply {
-            op: BooleanOp::Join,
-            targets: Some(Targets::unread(Anchor::Input)),
-        },
-        _ => return None,
-    };
-    if !matches!(&resolve(source, &property, slots[13])?.kind, PmDcFeaturePropertyKind::References { family: PmDcFeatureReferenceFamily::ObjectCollection, items } if items.marker() == 2 && items.references().len() == 1 && items.references()[0].index() != 0)
+    let boolean = boolean(
+        resolve(source, &property, slots[1])?
+            .part_operation()
+            .and_then(BodyBoolean::from_code)?,
+    );
+    let result = resolve(source, &property, slots[13])?;
+    result.sole_result()?;
+    if result
+        .listed(PmDcFeatureReferenceFamily::ObjectCollection)?
+        .marker()
+        != 2
     {
         return None;
     }

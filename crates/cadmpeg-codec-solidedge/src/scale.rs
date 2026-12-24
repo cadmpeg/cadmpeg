@@ -14,7 +14,6 @@ use cadmpeg_ir::design::ops::body::{
     ScaleFactors, TransformBodies, TransformMode, TransformStep, Transformation,
 };
 use cadmpeg_ir::design::ops::shared::Locus;
-use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
@@ -112,7 +111,7 @@ pub(crate) fn project(
                 }),
                 domain: None,
                 witness: None,
-                resolved: body.map(|body| vec![EntityRef::Body(body.clone())]),
+                resolved: None,
                 resolution: None,
             }])
             .map_or(Picks::Unread, Picks::Named)

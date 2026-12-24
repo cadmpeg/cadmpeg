@@ -181,7 +181,7 @@ with the schema token of its Parasolid streams.
 
 **Need.** We must know the form to frame type-81 records in a stream that the shared node reader does not frame to its terminator.
 
-**Conflict.** The decoder's type-81 scan accepts the prefixed form when the first reference byte is `01`, a byte of `00` or `01` precedes every reference, and a byte of `00` or `01` follows the last reference. Otherwise it reads consecutive references. A consecutive run that satisfies the prefixed form then fails to frame. The decoder omits that record and reports a topology attribute list that reaches it with the loss `nx/attribute.list-unresolved`.
+**Conflict.** `parasolid.md` §1 gives a primary stream consecutive pointers only. The decoder's type-81 scan still reads the prefixed form in a partition or plain stream when the lane reads in that form alone, or when a record starts only at the end of that form (`parasolid.md` §7 "A reference lane has a plain or a prefixed form"). A lane that the scan reads in the wrong form gives wrong references, and the decoder reports no loss for it.
 
 ### PS-42. Control values outside a terminated sequence
 
