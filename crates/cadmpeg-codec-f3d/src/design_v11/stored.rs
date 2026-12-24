@@ -2,17 +2,20 @@
 //! Features of stored geometry in the v11 design layer (§5.10, §6.5, §6.6).
 
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
+use cadmpeg_ir::design::feature::{FeatureOperation, Link, StoredOrigin};
 use cadmpeg_ir::design::ops::surface::Form;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::transform::Transform;
 
 use super::body::Source;
 use super::read;
 use crate::loss::F3dLossCode;
-use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
+use crate::records::feature::base_feature::{DesignBaseFeatureConstruction, DesignMovedBody};
+use crate::records::sketch_placement::SketchPlacementMatrix;
 
 pub(super) mod consumed;
 
@@ -79,7 +82,7 @@ pub(super) fn base(
         })
         .map(bodies)
     {
-        return Some(operation);
+        return Some(moved(stored.moved_bodies(), operation, source));
     }
     if count == 0 {
         return None;
@@ -103,12 +106,111 @@ pub(super) fn base(
             source.scope.kind_name(),
         )?,
         marker: None,
-        native_options: NativeOptions::from([(
-            consumed::suffix_option(),
-            NativeOption::List(suffixes),
-        )]),
+        native_options: moved_options(stored.moved_bodies())
+            .into_iter()
+            .chain([(consumed::suffix_option(), NativeOption::List(suffixes))])
+            .collect(),
         source_settings: NativeOptions::new(),
     })
+}
+
+/// `operation` with the link of its bodies to the bodies that a paste object
+/// takes out of their component. No field of a link states that its source
+/// leaves the design, so this is a native option.
+fn moved(
+    moved: &[DesignMovedBody],
+    mut operation: FeatureOperation,
+    source: &mut Source<'_>,
+) -> FeatureOperation {
+    let [first, others @ ..] = moved else {
+        return operation;
+    };
+    let FeatureOperation::Stored {
+        origin,
+        native_options,
+        ..
+    } = &mut operation
+    else {
+        return operation;
+    };
+    let map = |body: &DesignMovedBody| body.transform.map(|transform| transform.value);
+    let transform = others
+        .iter()
+        .all(|body| map(body) == map(first))
+        .then(|| match map(first) {
+            Some(transform) => crate::design::components::neutral_affine(transform),
+            None => Some(Transform::identity()),
+        })
+        .flatten();
+    if transform.is_none() {
+        source.unread.push("the placement of the moved bodies");
+    }
+    let picks = moved
+        .iter()
+        .filter_map(|body| i64::try_from(body.source.value).ok())
+        .map(|suffix| read::named(PickTarget::Native { within: None }, suffix))
+        .collect();
+    *origin = StoredOrigin::Linked(Box::new(Link {
+        source: Some(source.selection(picks, "the moved bodies")),
+        document: None,
+        transform,
+        scale: None,
+        associative: None,
+        state: None,
+        native_ref: None,
+    }));
+    native_options.insert(
+        cadmpeg_ir::codec_name!("f3d:source_removed"),
+        NativeOption::Bool(Dimension::Literal(true)),
+    );
+    operation
+}
+
+/// The source suffixes and the maps of moved bodies whose results are not in
+/// the current geometry.
+fn moved_options(moved: &[DesignMovedBody]) -> NativeOptions {
+    let mut options = NativeOptions::new();
+    if moved.is_empty() {
+        return options;
+    }
+    let suffixes = moved
+        .iter()
+        .filter_map(|body| i64::try_from(body.source.value).ok())
+        .map(|suffix| NativeOption::Integer(Dimension::Literal(suffix)))
+        .collect();
+    options.insert(
+        cadmpeg_ir::codec_name!("f3d:moved_body_suffixes"),
+        NativeOption::List(suffixes),
+    );
+    let maps = moved
+        .iter()
+        .map(|body| {
+            let rows = body
+                .transform
+                .map_or(SketchPlacementMatrix::IDENTITY, |map| map.value)
+                .rows();
+            let row = |row: [f64; 4]| {
+                row.into_iter()
+                    .map(|value| {
+                        FiniteReal::new(value)
+                            .map(|value| NativeOption::Real(Dimension::Literal(value)))
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .map(NativeOption::List)
+            };
+            rows.into_iter()
+                .map(row)
+                .collect::<Option<Vec<_>>>()
+                .map(NativeOption::List)
+        })
+        .collect::<Option<Vec<_>>>();
+    if let Some(maps) = maps {
+        options.insert(
+            cadmpeg_ir::codec_name!("f3d:moved_body_transforms_cm"),
+            NativeOption::List(maps),
+        );
+    }
+    options
 }
 
 fn outputs(source: &Source<'_>) -> Option<FeatureOperation> {

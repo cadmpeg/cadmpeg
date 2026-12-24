@@ -6687,6 +6687,18 @@
         },
         "message": "variable fillet(s) VarFillet3 take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which no record checks against the sketch plane",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.variable-fillet-law-unproven",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "variable fillet(s) VarFillet3 state a radius at each end and no law between them, because no record stores the law and the decoded blend does not prove a linear radius",
+        "severity": "warning"
       }
     ],
     "notes": [],
