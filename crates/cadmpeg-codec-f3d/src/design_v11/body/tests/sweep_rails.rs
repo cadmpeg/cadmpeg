@@ -166,3 +166,36 @@ fn a_rail_group_beside_a_stored_orientation_charges_the_turn() {
         }
     }
 }
+
+#[test]
+fn a_new_body_sweep_with_a_body_group_names_the_group() {
+    let mut scope = scope(DesignFeatureKind::Sweep);
+    let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
+        panic!("sweep scope")
+    };
+    *slot = Some(DesignSweepScope {
+        construction: Some(DesignSweepConstruction {
+            profile_scaling: None,
+            operation: DesignExtrudeOperation::NewBody,
+            operation_offset: 0,
+            values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.0, 0.0]).to_vec(),
+            record_indexes: (30..36).collect(),
+            value_offsets: Vec::new(),
+            orientation: None,
+            solid_flag: None,
+        }),
+        sweep_profile: None,
+    });
+    let groups = [
+        group(0, 100, &[101], DesignOperandRole::PROFILE),
+        group(1, 102, &[103], DesignOperandRole::ROLE_0X5),
+        group(2, 104, &[105], DesignOperandRole::BODIES_A),
+    ];
+    let stated = Document::new([scope]).groups(groups).stated();
+    assert!(stated.marked && stated.lost("the bodies of a new body"));
+    assert!(!stated.lost("the target bodies"));
+    let FeatureOperation::Sweep(sweep) = stated.operation else {
+        panic!("expected a sweep")
+    };
+    assert_eq!(sweep.output.boolean, Some(Boolean::NewBody));
+}

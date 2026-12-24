@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::graph::keyed_cycles;
+
 use super::records::DesignRecords;
 use crate::design::configuration::{
     Arrangement, ArrangementKind, ArrangementRef, DefinitionOverride, FeatureStateOverride,
@@ -11,6 +13,7 @@ use crate::design::configuration::{
 };
 use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
+use crate::design::ids::ConfigurationId;
 use crate::design::ops::body::TransformStep;
 use crate::design::parameter::{
     DesignParameter, Deviations, FitDeviations, ParameterDefinition, Tolerance,
@@ -41,6 +44,11 @@ pub(super) fn check_configurations(index: &DesignRecords<'_>, findings: &mut Vec
     for scope in &design.scopes {
         check_scope(index, scope, findings);
     }
+    let parents = index.configurations.iter().map(|(&id, configuration)| {
+        let parent = configuration.parent.as_ref();
+        (id, parent.map(ConfigurationId::as_str))
+    });
+    let own_ancestors: BTreeSet<&str> = keyed_cycles(parents).members().collect();
     for configuration in &design.configurations {
         let id = configuration.id.as_str();
         let scope = configuration.scope.as_str();
@@ -76,7 +84,7 @@ pub(super) fn check_configurations(index: &DesignRecords<'_>, findings: &mut Vec
                 ),
                 Some(_) => {}
             }
-            if parent_cycle(index, id) {
+            if own_ancestors.contains(id) {
                 super::error(
                     findings,
                     id,
@@ -160,26 +168,6 @@ pub(super) fn check_configurations(index: &DesignRecords<'_>, findings: &mut Vec
     for parameter in &design.parameters {
         check_parameter_tolerance(parameter, findings);
     }
-}
-
-fn parent_cycle(index: &DesignRecords<'_>, id: &str) -> bool {
-    let mut next = index
-        .configurations
-        .get(id)
-        .and_then(|configuration| configuration.parent.as_ref());
-    for _ in 0..index.configurations.len() {
-        let Some(parent) = next else {
-            return false;
-        };
-        if parent.as_str() == id {
-            return true;
-        }
-        next = index
-            .configurations
-            .get(parent.as_str())
-            .and_then(|configuration| configuration.parent.as_ref());
-    }
-    false
 }
 
 fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Vec<Finding>) {

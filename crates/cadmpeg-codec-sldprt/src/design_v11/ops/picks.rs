@@ -89,11 +89,7 @@ impl<'a> Reader<'a> {
     /// where it precedes this one.
     pub(super) fn preceding(&self, source: u32) -> Option<(&'a records::Feature, &'a FeatureId)> {
         let context = self.context;
-        let records = context.read.histories.iter();
-        let mut matching = records
-            .flat_map(|history| &history.features)
-            .filter(|record| record.source_value() == Some(source));
-        let record = matching.next().filter(|_| matching.next().is_none())?;
+        let record = context.read.record_of_source(source)?;
         let feature = context.features.get(&record.id)?;
         context
             .precedes(feature, &self.feature.id)

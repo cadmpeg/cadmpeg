@@ -4342,7 +4342,10 @@ fn build_ir(
         &stored_partitions,
         &mut pmi_losses,
     )?;
-    drop_unstated_sketch_annotations(&ir, &read, &mut annotations);
+    // A geometry decode and an assembly state none of the sketch records that
+    // the design read made.
+    let sketch_records = read.sketch_record_ids();
+    annotations.retain_records_of(&ir, |owner| !sketch_records.contains(owner));
     if !geometry_only {
         pmi_losses.extend(plane_bindings.note(&read.sketches));
         // Sort arenas for the order-sensitive loss scans that follow.
@@ -4436,26 +4439,7 @@ fn store_referenced(
     native: &crate::native::SldprtNative,
     annotations: &mut Annotations,
 ) -> Result<(), CodecError> {
-    let design = &ir.design;
-    let mut ids = HashSet::new();
-    macro_rules! references {
-        ($($records:expr),+ $(,)?) => {
-            $(ids.extend($records.iter().filter_map(|record| record.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)));)+
-        };
-    }
-    references!(
-        ir.model.pmi,
-        design.features,
-        design.configurations,
-        design.parameters,
-        design.sketches,
-        design.sketch_entities,
-        design.sketch_constraints,
-        design.spatial_sketches,
-        design.spatial_sketch_entities,
-        design.spatial_sketch_constraints,
-        design.sheet_metal_rules,
-    );
+    let ids = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
     annotations.retain_entities(|id| ids.contains(id));
     if ids.is_empty() {
         return Ok(());
@@ -4482,82 +4466,6 @@ fn store_referenced(
     }
     keep!("pmi_dimensions", native.pmi_dimensions.iter(), row => row.id.as_str());
     Ok(())
-}
-
-/// Remove the annotations of the sketch records that the design read made
-/// and that the design of `ir` does not state: a geometry decode and an
-/// assembly state none of them.
-fn drop_unstated_sketch_annotations(ir: &CadIr, read: &DesignRead, annotations: &mut Annotations) {
-    let design = &ir.design;
-    let stated = design
-        .sketches
-        .iter()
-        .map(|sketch| sketch.id.as_str())
-        .chain(
-            design
-                .sketch_entities
-                .iter()
-                .map(|entity| entity.id.as_str()),
-        )
-        .chain(
-            design
-                .sketch_constraints
-                .iter()
-                .map(|constraint| constraint.id.as_str()),
-        )
-        .chain(
-            design
-                .spatial_sketches
-                .iter()
-                .map(|sketch| sketch.id.as_str()),
-        )
-        .chain(
-            design
-                .spatial_sketch_entities
-                .iter()
-                .map(|entity| entity.id.as_str()),
-        )
-        .chain(
-            design
-                .spatial_sketch_constraints
-                .iter()
-                .map(|constraint| constraint.id.as_str()),
-        )
-        .collect::<HashSet<_>>();
-    let unstated = read
-        .sketches
-        .iter()
-        .map(|sketch| sketch.id.as_str())
-        .chain(
-            read.sketch_entities
-                .iter()
-                .map(|entity| entity.id().as_str()),
-        )
-        .chain(
-            read.sketch_constraints
-                .iter()
-                .map(|constraint| constraint.id.as_str()),
-        )
-        .chain(
-            read.spatial_sketches
-                .iter()
-                .map(|sketch| sketch.id.as_str()),
-        )
-        .chain(
-            read.spatial_sketch_entities
-                .iter()
-                .map(|entity| entity.id().as_str()),
-        )
-        .chain(
-            read.spatial_sketch_constraints
-                .iter()
-                .map(|constraint| constraint.id.as_str()),
-        )
-        .filter(|id| !stated.contains(id))
-        .collect::<HashSet<_>>();
-    if !unstated.is_empty() {
-        annotations.retain_entities(|owner| !unstated.contains(owner));
-    }
 }
 
 /// Build the design of a part with the rollback position its stored marks

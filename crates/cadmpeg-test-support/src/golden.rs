@@ -559,7 +559,7 @@ pub fn snapshots_agree(expected: &str, actual: &str) -> Result<(), String> {
 }
 
 /// First differing line, 1-based, with both sides truncated for readability.
-fn first_line_diff(expected: &str, actual: &str) -> (usize, String, String) {
+pub fn first_line_diff(expected: &str, actual: &str) -> (usize, String, String) {
     let mut expected_lines = expected.lines();
     let mut actual_lines = actual.lines();
     let mut line = 0usize;
