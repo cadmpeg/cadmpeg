@@ -9,6 +9,7 @@ use crate::layout::compact_offset_front_plane_component as offset_front;
 use crate::layout::compact_principal_plane_component as principal_component;
 use crate::layout::compact_principal_plane_component_second_rotation as principal_second_rotation;
 use crate::layout::compact_principal_plane_component_second_translation as principal_second_translation;
+use crate::sole::unanimous;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -524,17 +525,11 @@ fn agreed_source(
     plane_frames: &HashMap<u32, SketchPlaneFrame>,
 ) -> Option<PlaneSource> {
     let sources = sources.collect::<Vec<_>>();
-    let (&first, rest) = sources.split_first()?;
-    if rest.iter().all(|source| *source == first) {
-        return Some(first);
+    let first = *sources.first()?;
+    if let Some(&source) = unanimous(&sources) {
+        return Some(source);
     }
-    let feature = first.feature(plane_frames)?;
-    if !rest
-        .iter()
-        .all(|source| source.feature(plane_frames) == Some(feature))
-    {
-        return None;
-    }
+    let feature = unanimous(sources.iter().map(|source| source.feature(plane_frames)))??;
     Some(
         if sources
             .iter()

@@ -456,3 +456,29 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
         |(i, op)| op.resolved_edge_slot == Some(i64::from(u32::try_from(i).unwrap()) * 10 + 17)
     ));
 }
+
+#[test]
+fn rows_whose_directions_are_both_off_unit_length_are_one_plane_and_one_axis() {
+    use super::{mirror_planes_coincident, HistoricalMirrorPlane};
+    use crate::history_records::{same_axis_line, AsmHistoricalCylinder};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let direction = Vector3::new(0.0, 0.0, 1.0 + 0.9e-9);
+    let plane = |x| HistoricalMirrorPlane {
+        origin: Point3::new(x, 0.0, 3.0),
+        normal: direction,
+    };
+    assert!(mirror_planes_coincident(&plane(0.0), &plane(5.0)));
+
+    let axis = |z| {
+        AsmHistoricalCylinder {
+            surface: 70,
+            origin: Point3::new(1.0, 2.0, z),
+            axis: direction,
+            radius: 4.0,
+        }
+        .axis_line()
+        .expect("an axis with a length")
+    };
+    assert!(same_axis_line(axis(0.0), axis(5.0)));
+}

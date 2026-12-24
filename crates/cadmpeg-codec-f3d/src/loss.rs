@@ -327,6 +327,9 @@ pub(crate) enum F3dLossCode {
     /// Projected Design assembly joints assumed active because no suppression
     /// byte of their motion record was read.
     AssemblyJointActivationAssumed,
+    /// Motion links whose joints are assumed to move in the positive sense of
+    /// their own motions, or in opposite senses where the link is reversed.
+    AssemblyMotionLinkDirectionAssumed,
     /// Rigid-group members whose stored pose disagrees with the frame that the
     /// other members share, placed in the shared frame.
     AssemblyRigidGroupMajorityAssumed,
@@ -453,6 +456,10 @@ pub(crate) enum F3dLossCode {
     /// No complete transition interval shows that a `DeleteFace` deletes the
     /// faces that its member selects.
     FeatureDeleteFaceUnconfirmed,
+    /// The members of a `DeleteFace` group that have no face from their recipes
+    /// select the remaining deleted faces, because the operation deletes as
+    /// many faces as the group has members.
+    FeatureDeleteFaceTransitionFacesAssumed,
     /// A complete Extrude profile boundary binds untagged prefix operands to the faces of the feature they name.
     FeatureFaceRecipeFeatureSideAssumed,
     /// An Extrude termination selects the sole changed predecessor of its first reference.
@@ -821,6 +828,9 @@ pub(crate) enum F3dLossCode {
     /// Derived sketch entities whose source is the native selection record
     /// that follows their derivation record.
     DesignSketchDerivationSourceNative,
+    /// A sketch derivation whose selection record does not name one model
+    /// entity states the entity that projects to its solved results.
+    DesignSketchDerivationSourceAssumed,
     /// Derived sketch entities whose source is the match of a recipe in a
     /// history that the selection record does not settle.
     DesignSketchDerivationHistoryAssumed,
@@ -948,6 +958,9 @@ pub(crate) enum F3dLossCode {
     /// standard rules do not select, in the entering state or in one of the
     /// terminal states.
     HistoricalEdgeSelectionTwoClauseTailAssumed,
+    /// An `EdgeFlange` member whose recipe names select no edge takes the one
+    /// boundary edge that the flange updates.
+    HistoricalEdgeSelectionUpdatedEdgeAssumed,
     /// A Chamfer face member keeps a loop edge of its face whose continuity
     /// with the adjacent face is undetermined, with the assumption that the
     /// edge is sharp.
@@ -1366,7 +1379,7 @@ pub(crate) enum F3dLossCode {
     FeatureSplitBodyFaceToolGroupAssumed,
     /// A Split tool stays native when its face or WorkPlane selection is unresolved.
     FeatureSplitToolFaceUnresolved,
-    /// A Split Body tool of Sketch curves is projected along the Sketch normal.
+    /// The Sketch curves of a Split Body tool, or the spatial Sketch curves of a Split Face tool, cut along the Sketch normal.
     FeatureSplitSketchNormalAssumed,
     /// The one number of a selection names a design object and an edge or a face of the input state and is read as the design object.
     FeatureSelectionSketchOrBodyAssumed,
@@ -1375,6 +1388,12 @@ pub(crate) enum F3dLossCode {
     FeatureSurfaceBoundaryFlagRecordAssumed,
     FeaturePathPatternFeatureSeedAssumed,
     FeaturePathPatternReorderedSettingsAssumed,
+    /// The lists or the owner references of a path-pattern settings record do
+    /// not agree with the place at which its controls are read.
+    FeaturePathPatternSettingsFrameAssumed,
+    /// The first placement distance of a path pattern with a start point is
+    /// read as the step between its instances in a form that is open.
+    FeaturePathPatternStartPlacementAssumed,
     /// A `SurfaceRuled` scope stores another property-block presence byte than
     /// `1`, and its controls are read where they fit.
     SurfaceRuledHeaderAssumed,
@@ -1453,7 +1472,7 @@ pub(crate) enum F3dLossCode {
     XrefPlacementLeadingTargetDiffersAssumed,
     /// A compact legacy placement with the ordinal prefix `1` is read like one with `0`.
     XrefPlacementOrdinalPrefixOneAssumed,
-    /// A compact legacy carrier states only the insertion frame, which is taken as its pose.
+    /// A compact legacy carrier states only the insertion frame, and an instance keeps it as its pose.
     XrefPlacementPoseUnstated,
     /// An external reference has no admitted occurrence placement.
     XrefOccurrenceUnplaced,
@@ -1923,6 +1942,7 @@ impl F3dLossCode {
             Self::AssemblyRigidGroupComponentOmitted => "assembly.rigid-group-component-omitted",
             Self::AssemblyRigidGroupOriginUnplaced => "assembly.rigid-group-origin-unplaced",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
+            Self::AssemblyMotionLinkDirectionAssumed => "assembly.motion-link-direction-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyOccurrencePinNative => "assembly.occurrence-pin-native",
             Self::AssemblyOccurrencePinStateAssumed => "assembly.occurrence-pin-state-assumed",
@@ -1971,6 +1991,9 @@ impl F3dLossCode {
                 "feature.delete-face-kept-candidate-dropped"
             }
             Self::FeatureDeleteFaceUnconfirmed => "feature.delete-face-unconfirmed",
+            Self::FeatureDeleteFaceTransitionFacesAssumed => {
+                "feature.delete-face-transition-faces-assumed"
+            }
             Self::FeatureFaceRecipePriorFeatureAssumed => {
                 "feature.face-recipe-prior-feature-assumed"
             }
@@ -2219,6 +2242,7 @@ impl F3dLossCode {
             Self::SketchSpatialConstructionAssumed => "sketch.spatial-construction-assumed",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchDerivationSourceNative => "design.sketch-derivation-source-native",
+            Self::DesignSketchDerivationSourceAssumed => "design.sketch-derivation-source-assumed",
             Self::DesignSketchDerivationHistoryAssumed => {
                 "design.sketch-derivation-history-assumed"
             }
@@ -2283,6 +2307,9 @@ impl F3dLossCode {
             }
             Self::HistoricalEdgeSelectionTwoClauseTailAssumed => {
                 "history.edge-selection-two-clause-tail-assumed"
+            }
+            Self::HistoricalEdgeSelectionUpdatedEdgeAssumed => {
+                "history.edge-selection-updated-edge-assumed"
             }
             Self::HistoricalEdgeSelectionFirstSidePairAssumed => {
                 "history.edge-selection-first-side-pair-assumed"
@@ -2637,6 +2664,12 @@ impl F3dLossCode {
             Self::FeaturePathPatternReorderedSettingsAssumed => {
                 "feature.path-pattern-reordered-settings-assumed"
             }
+            Self::FeaturePathPatternSettingsFrameAssumed => {
+                "feature.path-pattern-settings-frame-assumed"
+            }
+            Self::FeaturePathPatternStartPlacementAssumed => {
+                "feature.path-pattern-start-placement-assumed"
+            }
             Self::SurfaceRuledHeaderAssumed => "feature.surface-ruled-header-assumed",
             Self::SurfaceRuledInputAssumed => "feature.surface-ruled-input-assumed",
             Self::ThickenFrameAssumed => "feature.thicken-frame-assumed",
@@ -2893,6 +2926,7 @@ impl F3dLossCode {
             | Self::FeatureSurfaceDeleteFaceUnconfirmed
             | Self::FeatureDeleteFaceKeptCandidateDropped
             | Self::FeatureDeleteFaceUnconfirmed
+            | Self::FeatureDeleteFaceTransitionFacesAssumed
             | Self::FeatureDatumReferencedFaceAssumed
             | Self::FeatureDatumRecipeAssumed
             | Self::FeatureDatumElementUnresolved
@@ -3081,6 +3115,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupComponentOmitted
             | Self::AssemblyRigidGroupOriginUnplaced
             | Self::AssemblyJointActivationAssumed
+            | Self::AssemblyMotionLinkDirectionAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyOccurrencePinNative
             | Self::AssemblyOccurrencePinStateAssumed
@@ -3289,6 +3324,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionSideNeighborAssumed
             | Self::HistoricalEdgeSelectionTwoClauseTailAssumed
+            | Self::HistoricalEdgeSelectionUpdatedEdgeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
@@ -3509,6 +3545,8 @@ impl F3dLossCode {
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
             | Self::FeaturePathPatternReorderedSettingsAssumed
+            | Self::FeaturePathPatternSettingsFrameAssumed
+            | Self::FeaturePathPatternStartPlacementAssumed
             | Self::SurfaceRuledHeaderAssumed
             | Self::SurfaceRuledInputAssumed
             | Self::ThickenThicknessUnresolved
@@ -3607,6 +3645,7 @@ impl F3dLossCode {
             | Self::SketchSpatialConstructionAssumed
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDerivationSourceNative
+            | Self::DesignSketchDerivationSourceAssumed
             | Self::DesignSketchDerivationHistoryAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
@@ -3822,6 +3861,7 @@ impl F3dLossCode {
             | Self::FeatureSurfaceDeleteFaceUnconfirmed
             | Self::FeatureDeleteFaceKeptCandidateDropped
             | Self::FeatureDeleteFaceUnconfirmed
+            | Self::FeatureDeleteFaceTransitionFacesAssumed
             | Self::FeatureDatumReferencedFaceAssumed
             | Self::FeatureDatumRecipeAssumed
             | Self::FeatureDatumElementUnresolved
@@ -4000,6 +4040,7 @@ impl F3dLossCode {
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionSideNeighborAssumed
             | Self::HistoricalEdgeSelectionTwoClauseTailAssumed
+            | Self::HistoricalEdgeSelectionUpdatedEdgeAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
             | Self::HistoricalEdgeContinuityAssumedSharp
             | Self::HistoricalEdgeFaceMemberChangedFaceAssumed
@@ -4215,6 +4256,8 @@ impl F3dLossCode {
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
             | Self::FeaturePathPatternReorderedSettingsAssumed
+            | Self::FeaturePathPatternSettingsFrameAssumed
+            | Self::FeaturePathPatternStartPlacementAssumed
             | Self::SurfaceRuledHeaderAssumed
             | Self::SurfaceRuledInputAssumed
             | Self::ThickenThicknessUnresolved
@@ -4251,6 +4294,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupComponentOmitted
             | Self::AssemblyRigidGroupOriginUnplaced
             | Self::AssemblyJointActivationAssumed
+            | Self::AssemblyMotionLinkDirectionAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyOccurrencePinNative
             | Self::AssemblyOccurrencePinStateAssumed
@@ -4374,6 +4418,7 @@ impl F3dLossCode {
             | Self::SketchSpatialConstructionAssumed
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDerivationSourceNative
+            | Self::DesignSketchDerivationSourceAssumed
             | Self::DesignSketchDerivationHistoryAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
@@ -4656,6 +4701,7 @@ mod tests {
                 "assembly.joint-rest-unprojected",
                 "assembly.design-joint-unprojected",
                 "assembly.joint-activation-assumed",
+                "assembly.motion-link-direction-assumed",
                 "assembly.rigid-group-majority-assumed",
                 "assembly.rigid-joint-assumed",
                 "assembly.rigid-group-assumed",
@@ -4704,6 +4750,7 @@ mod tests {
                 "feature.surface-delete-face-unconfirmed",
                 "feature.delete-face-kept-candidate-dropped",
                 "feature.delete-face-unconfirmed",
+                "feature.delete-face-transition-faces-assumed",
                 "feature.face-recipe-feature-side-assumed",
                 "feature.extrude-termination-changed-support-assumed",
                 "feature.extrude-face-recipe-every-name-assumed",
@@ -4874,6 +4921,7 @@ mod tests {
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
                 "design.sketch-derivation-source-native",
+                "design.sketch-derivation-source-assumed",
                 "design.sketch-derivation-history-assumed",
                 "design.sketch-derivation-mode-native",
                 "sketch.derivation-undecoded",
@@ -4921,6 +4969,7 @@ mod tests {
                 "history.edge-selection-first-side-pair-assumed",
                 "history.edge-selection-side-neighbor-assumed",
                 "history.edge-selection-two-clause-tail-assumed",
+                "history.edge-selection-updated-edge-assumed",
                 "history.edge-continuity-assumed-sharp",
                 "history.edge-face-member-changed-face-assumed",
                 "history.edge-history-inferred",
@@ -5141,6 +5190,8 @@ mod tests {
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",
                 "feature.path-pattern-reordered-settings-assumed",
+                "feature.path-pattern-settings-frame-assumed",
+                "feature.path-pattern-start-placement-assumed",
                 "feature.surface-ruled-header-assumed",
                 "feature.surface-ruled-input-assumed",
                 "feature.thicken-frame-assumed",

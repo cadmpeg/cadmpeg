@@ -1345,9 +1345,14 @@ fn decode_container<'a>(
         && !ctx.container_only()
         && delivered >= DecodeDepth::Geometry
     {
-        if let Some(remainder) =
-            crate::assembly::changed_solids::emit(ctx, token, &container.rse, &mut ir, &mut losses)?
-        {
+        if let Some(remainder) = crate::assembly::changed_solids::emit(
+            ctx,
+            token,
+            &container.rse,
+            &mut ir,
+            &mut losses,
+            &mut given_up,
+        )? {
             geometry_transferred = true;
             kernel_unknowns.extend(remainder.unknowns);
             kernel_annotations.extend(remainder.annotation_records);
@@ -2948,7 +2953,7 @@ fn carrier_part<'a>(carrier: &crate::kernel::ActiveCarrier<'a>) -> (Part<'a>, (S
 
 /// The topology record `record` that the kernel decode of `carrier` read and
 /// left out, as a part over its bytes at `offset` in the bulk stream.
-fn withheld_part<'r>(
+pub(crate) fn withheld_part<'r>(
     carrier: &crate::kernel::ActiveCarrier<'_>,
     offset: u64,
     record: &'r cadmpeg_asm::brep::given_up::WithheldRecord,

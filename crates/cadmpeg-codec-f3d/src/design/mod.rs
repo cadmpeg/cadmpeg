@@ -39,6 +39,7 @@ pub(crate) mod test_support;
 mod tests;
 mod text;
 pub(crate) mod treatment_sets;
+pub(crate) mod trimmed_regions;
 
 use crate::records::recipes::ConstructionRecipeKind;
 

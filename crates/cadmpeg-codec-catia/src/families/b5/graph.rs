@@ -58,6 +58,7 @@ use crate::layout::{
     b5_loop_numeric_terminal, b5_plane_payload, b5_revolution_carrier_tail, b5_sphere_payload,
     b5_torus_payload, b5_wide_fillet_tail,
 };
+use crate::solve::closed_walk::closes;
 use crate::wire;
 use crate::wire::bytes::{f64_le, f64_point, read_f64_array};
 
@@ -2885,17 +2886,16 @@ pub(super) fn pcurve_parameter_domain(pcurve: &B5Pcurve) -> Option<[FiniteReal; 
     }
 }
 
-/// Clamp an occurrence range to an increasing native domain.
+/// Clamp an occurrence range to an increasing native domain. A range whose ends
+/// meet there spans no part of the domain.
 pub(super) fn bounded_occurrence_range(
     parameters: [FiniteReal; 2],
     domain: [FiniteReal; 2],
 ) -> Option<[FiniteReal; 2]> {
-    if parameters[0] == parameters[1] {
-        return None;
-    }
     let [start, end] =
         parameters.map(|parameter| parameter_in_occurrence_domain(parameter, domain));
-    Some([start?, end?])
+    let (start, end) = (start?, end?);
+    (start != end).then_some([start, end])
 }
 
 /// Clamp one parameter to an increasing native domain that contains it.
@@ -3217,24 +3217,16 @@ fn settle_occurrence_senses(
     edge_parameter_incidences: &BTreeMap<u32, [u32; 2]>,
     parameter_incidences: &BTreeMap<u32, B5ParameterIncidence>,
 ) {
-    let chain = |opposed: bool| {
-        let ends = loop_
-            .members
-            .iter()
-            .map(|member| {
-                let [start, end] = edges.get(&member.edge)?.vertices;
-                Some(if (member.controls[0] == -1) == opposed {
-                    [start, end]
-                } else {
-                    [end, start]
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some((0..ends.len()).all(|member| ends[member][1] == ends[(member + 1) % ends.len()][0]))
+    let Some(mut ends) = occurrence_ends(loop_, |edge| Some(edges.get(&edge)?.vertices)) else {
+        return;
     };
-    let opposed = match (chain(false), chain(true)) {
-        (Some(false), Some(true)) => true,
-        (Some(true), Some(true)) => {
+    let closes_as_stored = closes(&ends);
+    for pair in &mut ends {
+        pair.reverse();
+    }
+    let opposed = match (closes_as_stored, closes(&ends)) {
+        (false, true) => true,
+        (true, true) => {
             let mut occurrences = loop_
                 .members
                 .iter()
@@ -3261,31 +3253,32 @@ fn settle_occurrence_senses(
     }
 }
 
+/// The start and the end of each edge occurrence of a loop. `stored` gives the
+/// stored ends of an edge.
+fn occurrence_ends<T: Copy>(
+    loop_: &B5Loop,
+    stored: impl Fn(u32) -> Option<[T; 2]>,
+) -> Option<Vec<[T; 2]>> {
+    loop_
+        .members
+        .iter()
+        .map(|member| {
+            let [start, end] = stored(member.edge)?;
+            Some(if member.controls[0] == -1 {
+                [end, start]
+            } else {
+                [start, end]
+            })
+        })
+        .collect()
+}
+
 pub(super) fn loop_chain_closes(
     loop_: &B5Loop,
     edge_vertices: &BTreeMap<u32, [B5VertexRef; 2]>,
 ) -> bool {
-    let mut members = loop_.members.iter();
-    let Some(first_member) = members.next() else {
-        return false;
-    };
-    let Some(first) = edge_vertices.get(&first_member.edge) else {
-        return false;
-    };
-    let first_reversed = usize::from(first_member.controls[0] == -1);
-    let initial = first[first_reversed];
-    let mut current = first[1 - first_reversed];
-    for member in members {
-        let Some(endpoints) = edge_vertices.get(&member.edge) else {
-            return false;
-        };
-        let reversed = usize::from(member.controls[0] == -1);
-        if endpoints[reversed] != current {
-            return false;
-        }
-        current = endpoints[1 - reversed];
-    }
-    current == initial
+    occurrence_ends(loop_, |edge| edge_vertices.get(&edge).copied())
+        .is_some_and(|ends| closes(&ends))
 }
 
 /// Read a line, an arc, or a plane conic that a revolution names as its
