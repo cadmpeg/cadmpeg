@@ -275,7 +275,7 @@ impl LaneRefusals {
     pub(crate) fn push_pcurve_terminal_reading(&mut self, source_offset: usize, control: u32) {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryPcurveTerminalReadingInferred.note(format!(
-                "At source offset {source_offset}, retained the stored padded single-span pcurve with terminal control {control}; the control's geometric role remains unassigned."
+                "At source offset {source_offset}, retained the stored padded pcurve with terminal control {control}; the control's geometric role remains unassigned."
             )),
         );
     }
@@ -886,6 +886,22 @@ impl LaneRefusals {
         );
     }
 
+    /// Record the `7C08` object-graph candidates the graph scan skipped at its
+    /// walk allowance.
+    pub(crate) fn push_object_graph_scan_bounded(&mut self, bounded_candidates: usize) {
+        if bounded_candidates == 0 {
+            return;
+        }
+        self.notes.push(
+            crate::loss::CatiaLossCode::SourceObjectGraphScanBounded.note(format!(
+                "The 7C08 object-graph scan reached its bound of {} walked record bytes per \
+                 input byte; {bounded_candidates} later object-graph candidates were not read, \
+                 and the features they state are absent.",
+                crate::object_graph::MAX_GRAPH_WALK_BYTES_PER_INPUT_BYTE
+            )),
+        );
+    }
+
     /// Record the object heads that both head grammars cover in a document
     /// without a head that settles the form.
     pub(crate) fn push_object_head_form_assumed(&mut self, assumed_heads: usize) {
@@ -969,6 +985,18 @@ impl LaneRefusals {
                  read without the isolated geometry frames they reference, and those \
                  surfaces stay unresolved for them.",
                 crate::families::b5::graph::MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE
+            )),
+        );
+    }
+
+    /// Record a B5 population whose surface resolution stopped at its bound.
+    pub(crate) fn push_surface_resolution_bounded(&mut self) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyObjectStreamWorkSliceExhausted.note(format!(
+                "The surfaces of one object stream name each other in a chain that the bound \
+                 of {} passes over its records does not resolve; the surfaces after the bound \
+                 stay unresolved.",
+                crate::families::b5::graph::MAX_SURFACE_RESOLUTION_PASSES
             )),
         );
     }
