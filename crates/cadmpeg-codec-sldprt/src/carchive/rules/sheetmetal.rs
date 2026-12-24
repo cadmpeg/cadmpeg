@@ -1,7 +1,7 @@
 //! The sheet-metal rules: flat patterns and their per-body data, fold transform data, bends and
 //! their bend line records, and the edges of a multiple-edge flange.
 
-use super::super::reader::{bad, Reader, Res, V};
+use super::super::reader::{bad, Reader, Res, WalkedEntity, V};
 use super::feature::{
     f64s, feature, framed_tail_from, isblob, isclass, list, next_object_within, objat, ptrs, u32s,
     BLOB_MARK, FRAME_REACH, PMARK,
@@ -61,8 +61,17 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
         };
         r.jump(k)?;
         r.ptr(None)?;
+        let first = r.entity_in(k..r.p);
         r.expect_bytes(&[0, 0], "flat pattern u16 0")?;
+        let second_at = r.p;
         r.ptr(Some(&["moCompFace_c"]))?;
+        // The second face can refer back to the reference of the first.
+        let second = r.entity_in(second_at..r.p);
+        if let (V::Str(name), Some(WalkedEntity::Face(list))) = (n.get("name"), &first) {
+            if second.is_none() || second == first {
+                r.flat_faces.push((name.clone(), list.clone()));
+            }
+        }
         if isclass(r, r.p + FLAT_PATTERN_STATE_AT, &["featureStateData_c"])? {
             // Fourteen bytes and the feature's state data in place of the 66
             // bytes.

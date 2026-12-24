@@ -6,7 +6,7 @@ use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::revolutions::Revolution;
 use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchGeometry;
-use crate::record_ids::neutral_sketch_id;
+use crate::record_ids::{neutral_feature_id, neutral_sketch_id};
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -202,6 +202,33 @@ fn zero_profile_flags_are_retained_without_an_assumption_loss() {
     );
 }
 
+/// Checks that the losses are the reason of the Revolve of scope 8, whose
+/// profile is a native pick, and that of the section of Loft scope 7, which
+/// has the same group.
+fn assert_native_revolve(losses: &[cadmpeg_ir::report::loss::LossNote], reason: &str) {
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code.local_code() == "feature.profile-region-unresolved"));
+    let scope = DesignParameterScope::empty(
+        &format!("{STREAM}:scope#8"),
+        DesignScopePayload::Revolve(None),
+        8,
+    );
+    let feature = format!("Feature {} ", neutral_feature_id(&scope));
+    let revolve = losses
+        .iter()
+        .filter(|loss| loss.message.starts_with(&feature))
+        .collect::<Vec<_>>();
+    let [revolve] = revolve.as_slice() else {
+        panic!("one loss of the Revolve");
+    };
+    assert_eq!(
+        revolve.message,
+        format!("{feature}keeps its profile as a native pick within its Sketch: {reason}.")
+    );
+    assert_eq!(losses.len(), 2);
+}
+
 #[test]
 fn revolve_unresolved_counted_region_retains_its_source_member() {
     let (losses, group, sketch, profile, _) = binding_with_regions(
@@ -224,13 +251,9 @@ fn revolve_unresolved_counted_region_retains_its_source_member() {
     assert_eq!(member.curve_primary_id.get(), 99);
     assert!(member.incidence_flag);
     assert_eq!(member.incidence_values.map(u32::from), [2, 2]);
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.local_code())
-            .collect::<Vec<_>>(),
-        ["feature.profile-region-unresolved"],
-        "the group is also the unresolved section of Loft scope 7"
+    assert_native_revolve(
+        &losses,
+        &format!("its boundary members name the curve identities [99], which Sketch {sketch} does not hold"),
     );
     assert_eq!(
         profile,
@@ -294,17 +317,13 @@ fn revolve_unresolved_typed_profile_stays_native() {
         1,
         [0, 1, 1],
     );
+    assert_native_revolve(
+        &losses,
+        &format!("its boundary members name the curve identities [99], which Sketch {sketch} does not hold"),
+    );
     assert_eq!(
         profile,
         Some(PlanarProfileRef::sketch_selection(sketch, vec![group.id]).unwrap())
-    );
-    assert_eq!(
-        losses
-            .iter()
-            .map(|loss| loss.code.local_code())
-            .collect::<Vec<_>>(),
-        ["feature.profile-region-unresolved"],
-        "the group is also the unresolved section of Loft scope 7"
     );
 }
 
@@ -392,10 +411,11 @@ fn loft_curve_region_evidence_retains_selected_loops_and_unresolved_members() {
         assert_eq!(
             unresolved,
             if absent {
-                vec!["feature.profile-region-unresolved"]
+                vec!["feature.profile-region-unresolved"; 2]
             } else {
                 Vec::new()
-            }
+            },
+            "one loss of the Revolve and one of the Loft section"
         );
         let [selection] = selections.as_slice() else {
             panic!("one source selection")
