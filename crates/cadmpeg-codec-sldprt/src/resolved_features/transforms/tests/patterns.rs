@@ -2,7 +2,7 @@
 
 use super::marker;
 use crate::design_read::parameters::{Parameter, ParameterValue};
-use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::SketchGeometryDefinition;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureSource;
@@ -27,6 +27,7 @@ use crate::test_support::design::line_entity;
 use crate::test_support::design::point_entity;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{BTreeMap, HashMap, HashSet};

@@ -3,7 +3,6 @@
 use super::marker;
 use crate::design_read::nodes::{Node, Plane, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
-use crate::design_read::relations::SketchLocus;
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
     SketchPlacement,
@@ -37,6 +36,7 @@ use crate::test_support::design::project_marker_sketches;
 use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{BTreeMap, HashMap};
