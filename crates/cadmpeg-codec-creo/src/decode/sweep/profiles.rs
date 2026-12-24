@@ -28,6 +28,7 @@ const EPS_AREA: f64 = 1.0e-12;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 
 /// The start and the end of `geometry`, both at the angle zero of a circle.
+/// `None` for a spline with a weight that is not positive.
 fn sketch_geometry_endpoints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &SectionGeometry,
@@ -35,6 +36,14 @@ fn sketch_geometry_endpoints(
     if let SectionGeometry::Circle { center, radius } = geometry {
         let seam = [center.u + radius.get(), center.v];
         return Ok(seam[0].is_finite().then_some([seam, seam]));
+    }
+    if let SectionGeometry::Nurbs { curve } = geometry {
+        if curve
+            .weights()
+            .is_some_and(|weights| weights.iter().any(|weight| weight.get() <= 0.0))
+        {
+            return Ok(None);
+        }
     }
     let Some(curve) = geometry.planar() else {
         return Ok(None);
