@@ -75,6 +75,7 @@ fn flange(bend: BendSpec) -> Flange {
         rule: None,
         height_datum: None,
         position: None,
+        corner: None,
         outline: None,
     }
 }

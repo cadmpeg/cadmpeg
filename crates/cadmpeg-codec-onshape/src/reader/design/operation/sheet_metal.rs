@@ -229,6 +229,7 @@ pub(super) fn project<'a>(
                 rule: rule_id.clone(),
                 height_datum,
                 position: Some(position),
+                corner: None,
                 outline: None,
             })
         }
@@ -262,6 +263,7 @@ pub(super) fn project<'a>(
     };
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options: source.unread(),
         source_settings: std::collections::BTreeMap::default(),
     })))

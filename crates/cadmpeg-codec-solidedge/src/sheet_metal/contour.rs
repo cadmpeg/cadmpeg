@@ -350,6 +350,7 @@ pub(crate) fn project(
                         vertex_bends: Vec::new(),
                         rule: None,
                     },
+                    allowance: None,
                     native_options,
                     source_settings: NativeOptions::new(),
                 }));

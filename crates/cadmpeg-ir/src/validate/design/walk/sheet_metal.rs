@@ -80,6 +80,7 @@ collect_fields! {
     enum CornerSeamForm {
         Butt { gap => "CornerSeamForm::Butt.gap" },
         Overlap { gap => "CornerSeamForm::Overlap.gap", over: _ },
+        Open { gap => "CornerSeamForm::Open.gap" },
         Native(_),
     }
     struct Flange {
@@ -90,6 +91,7 @@ collect_fields! {
         height,
         width,
         outline,
+        corner,
         height_datum: _,
         position: _,
     }
@@ -158,7 +160,7 @@ collect_fields! {
         Sketched { profile, through: _ },
     }
     enum RipWidth { Gap { gap => "RipWidth::Gap.gap", side: _ }, Tear }
-    struct SheetMetal { kind, native_options, source_settings }
+    struct SheetMetal { kind, allowance, native_options, source_settings }
     enum SheetMetalKind {
         AttachedPlate { profile, thickness: _, side: _, attachment },
         AttachedBend {

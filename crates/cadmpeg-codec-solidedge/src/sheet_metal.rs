@@ -400,6 +400,7 @@ fn wall(
                 .first()
                 .map(|rule| rule.id.clone()),
         },
+        allowance: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     })))

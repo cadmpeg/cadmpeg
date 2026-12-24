@@ -865,6 +865,7 @@ mod tests {
                 rule: None,
                 height_datum: None,
                 position: None,
+                corner: None,
                 outline: None,
             }),
             SheetMetalKind::Connect {
@@ -912,6 +913,7 @@ mod tests {
                 definition: FeatureDefinition {
                     operation: FeatureOperation::SheetMetal(Box::new(SheetMetal {
                         kind,
+                        allowance: None,
                         native_options: NativeOptions::new(),
                         source_settings: NativeOptions::new(),
                     })),

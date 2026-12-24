@@ -1508,8 +1508,8 @@ fn append_operation_parameters(
                 .and_then(Result::ok)
                 .map(StoredValue::Integer);
         } else if (property.name == "Factor" && is_pattern(&object.type_name))
-            || (property.name == sheet_metal::NEUTRAL_FACTOR
-                && class_names.contains(&sheet_metal::NEUTRAL_FACTOR))
+            || (sheet_metal::is_neutral_factor(&property.name)
+                && class_names.contains(&property.name.as_str()))
         {
             parameter.value = Some(StoredValue::Real(value));
         }

@@ -24,8 +24,16 @@ use super::{placed, property, ObjectRecord, PropertyRecord};
 use crate::topology_transfer::TopologyOccurrence;
 
 /// The scalar properties that a wall states as dimensions.
-pub(super) const DIMENSIONS: [&str; 7] = [
-    "length", "angle", "radius", "gap1", "gap2", "reliefw", "reliefd",
+pub(super) const DIMENSIONS: [&str; 9] = [
+    "length",
+    "angle",
+    "radius",
+    "gap1",
+    "gap2",
+    "reliefw",
+    "reliefd",
+    "minGap",
+    "maxExtendDist",
 ];
 
 /// The distance, in millimetres, below which a stored vertex is a predicted
@@ -111,6 +119,9 @@ pub(super) enum ReliefLabel {
 pub(super) struct ReadCorner {
     pub(super) min_gap: FiniteReal,
     pub(super) max_extend: FiniteReal,
+    /// `min_gap`, where at each common corner the stored walls end square to
+    /// their edges, each that far short of the other wall's inner face.
+    pub(super) open: Option<NonNegativeLength>,
 }
 
 /// Whether `object` is a wall of the `SheetMetal` add-on.
@@ -291,6 +302,7 @@ fn read_wall(
         (true, Some(min_gap), Some(max_extend)) => Some(ReadCorner {
             min_gap,
             max_extend,
+            open: None,
         }),
         _ => None,
     };
@@ -732,7 +744,7 @@ impl<'a> StoredShapes<'a> {
     fn settle(&self, object: &str, wall: &mut ReadWall) -> Result<(), &'static str> {
         let (plate, numbers) = edge_numbers(&wall.edges).ok_or(NO_PLATE_EDGE)?;
         let (plate_shape, plate_vertices) = self.shape(plate).ok_or(NO_SHAPE)?;
-        let (_, vertices) = self.shape(object).ok_or(NO_SHAPE)?;
+        let (shape, vertices) = self.shape(object).ok_or(NO_SHAPE)?;
         let mut edges = Vec::new();
         for number in numbers {
             let id = self.element(plate_shape, "Edge", number).ok_or(NO_SHAPE)?;
@@ -782,13 +794,123 @@ impl<'a> StoredShapes<'a> {
         let mut swapped = wall.clone();
         swapped.gaps.swapped = true;
         match (as_stored, !even && matches(&swapped)) {
-            (true, false) => Ok(()),
-            (false, true) => {
-                *wall = swapped;
-                Ok(())
-            }
-            _ => Err(NO_MATCH),
+            (true, false) => {}
+            (false, true) => *wall = swapped,
+            _ => return Err(NO_MATCH),
         }
+        if meets {
+            let settled: &ReadWall = wall;
+            let sides = edges
+                .iter()
+                .zip(&shared)
+                .filter_map(|(sides, shared)| {
+                    sides
+                        .iter()
+                        .find(|edge| agrees(settled, edge, *shared, vertices, &mut Vec::new()))
+                        .copied()
+                })
+                .collect::<Vec<_>>();
+            let open = self.open_gap(shape, settled, &sides);
+            if let Some(corner) = &mut wall.corner {
+                corner.open = open;
+            }
+        }
+        Ok(())
+    }
+
+    /// The gap that `wall` sets at its common corners, where the planes of
+    /// `shape` show it: the end face of each of the two walls at a corner is
+    /// square to the edge of its wall, parallel to the inner face of the other
+    /// wall, and the gap short of it. `sides` holds the edges of the wall.
+    fn open_gap(
+        &self,
+        shape: &str,
+        wall: &ReadWall,
+        sides: &[PlateEdge],
+    ) -> Option<NonNegativeLength> {
+        let gap = NonNegativeLength::from_finite_assigned_real(wall.corner?.min_gap)?;
+        for (index, side) in sides.iter().enumerate() {
+            for (other_index, other) in sides.iter().enumerate() {
+                if index == other_index {
+                    continue;
+                }
+                for (corner, out) in [(side.start, -1.0), (side.end(), 1.0)] {
+                    if !holds(&[other.start, other.end()], corner) {
+                        continue;
+                    }
+                    let end = self.end_face(shape, side, &section(wall, side.thickness)?, out)?;
+                    let (normal, inner) =
+                        self.inner_face(shape, other, &section(wall, other.thickness)?)?;
+                    if normal.cross(side.along).norm() > EPS_PERPENDICULAR {
+                        return None;
+                    }
+                    let found = out * (inner.vector_from(side.start).dot(side.along) - end);
+                    if (found - gap.get()).abs() > EPS_VERTEX_MM {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(gap)
+    }
+
+    /// How far along `side` the plane of the end face of its wall is, at the
+    /// end of the edge where `out` is 1 and at its start where `out` is -1.
+    /// `None` where the wall does not end in one face square to the edge.
+    fn end_face(&self, shape: &str, side: &PlateEdge, section: &Section, out: f64) -> Option<f64> {
+        let [_, _, _, _, inner_tip, outer_tip] = section.corners;
+        let mut found = None;
+        for face in self.shape_faces.get(shape)? {
+            if self
+                .plane_normal(face)
+                .is_none_or(|normal| normal.cross(side.along).norm() > EPS_PERPENDICULAR)
+            {
+                continue;
+            }
+            let vertices = self.face_vertices(face);
+            let Some(vertex) = vertices.first() else {
+                continue;
+            };
+            let along = vertex.vector_from(side.start).dot(side.along);
+            if (along - 0.5 * side.length) * out <= 0.0
+                || ![inner_tip, outer_tip]
+                    .iter()
+                    .all(|corner| holds(&vertices, side.at(along, *corner)))
+            {
+                continue;
+            }
+            if found.is_some_and(|found: f64| (found - along).abs() > EPS_VERTEX_MM) {
+                return None;
+            }
+            found = Some(along);
+        }
+        found
+    }
+
+    /// The normal and a point of the inner face of the wall on `side`: the
+    /// planar face along the edge that runs from the end of the bend to the
+    /// free end of the wall.
+    fn inner_face(
+        &self,
+        shape: &str,
+        side: &PlateEdge,
+        section: &Section,
+    ) -> Option<(Vector3, Point3)> {
+        let [_, _, bend_end, _, inner_tip, _] = section.corners;
+        self.shape_faces.get(shape)?.iter().find_map(|face| {
+            let normal = self
+                .plane_normal(face)
+                .filter(|normal| normal.dot(side.along).abs() <= EPS_PERPENDICULAR)?;
+            let vertices = self.face_vertices(face);
+            let on_line = |corner: [f64; 2]| {
+                vertices.iter().copied().find(|vertex| {
+                    let along = vertex.vector_from(side.start).dot(side.along);
+                    vertex.distance(side.at(along, corner)) <= EPS_VERTEX_MM
+                })
+            };
+            on_line(bend_end)?;
+            Some((normal, on_line(inner_tip)?))
+        })
     }
 
     /// Whether each edge of `contour` is a plate edge normal to the plane of its

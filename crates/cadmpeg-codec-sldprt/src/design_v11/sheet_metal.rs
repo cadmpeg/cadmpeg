@@ -67,6 +67,7 @@ pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalK
     };
     *operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind,
+        allowance: None,
         native_options: std::mem::take(native_options),
         source_settings: std::mem::take(source_settings),
     }));
@@ -155,6 +156,7 @@ fn project_templates(features: &mut [Feature], rules: &[SheetMetalRule]) -> Vec<
                 rule: rule.id.clone(),
                 bodies: None,
             },
+            allowance: None,
             native_options,
             source_settings,
         }));
@@ -203,6 +205,7 @@ fn project_restatements(
                 rule: rule.id.clone(),
                 bodies: None,
             },
+            allowance: None,
             native_options,
             source_settings,
         }));

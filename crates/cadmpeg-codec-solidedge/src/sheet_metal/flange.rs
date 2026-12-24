@@ -644,8 +644,10 @@ fn flange(
                 .map(|rule| rule.id.clone()),
             height_datum,
             position,
+            corner: None,
             outline: None,
         }),
+        allowance: None,
         native_options,
         source_settings: NativeOptions::new(),
     }

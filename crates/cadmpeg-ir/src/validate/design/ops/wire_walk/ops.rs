@@ -253,6 +253,7 @@ wire_fields! {
         width,
         rule: _,
         position: _,
+        corner: _,
         outline,
         height_datum: _,
         height,
@@ -522,7 +523,7 @@ wire_fields! {
     enum SectionForm { Profile(v0), Placed { profile, placement } }
     struct SeriesStage { parts, hole }
     enum Setbacks { Uniform(_), PerEdge(v0) }
-    struct SheetMetal, recorded { source_settings, native_options, kind }
+    struct SheetMetal, recorded { source_settings, native_options, allowance, kind }
     enum SheetMetalKind {
         AttachedPlate { profile, thickness: _, side: _, attachment },
         AttachedBend {

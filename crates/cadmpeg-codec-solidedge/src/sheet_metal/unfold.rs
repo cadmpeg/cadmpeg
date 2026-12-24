@@ -109,6 +109,7 @@ pub(crate) fn project(
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
                     kind,
+                    allowance: None,
                     native_options,
                     source_settings: NativeOptions::new(),
                 }));

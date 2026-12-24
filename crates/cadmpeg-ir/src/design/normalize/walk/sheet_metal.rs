@@ -36,6 +36,7 @@ normalize_fields! {
         rule: _,
         height_datum: _,
         position: _,
+        corner: _,
         outline,
     }
     enum FlangeHeight {
@@ -58,7 +59,7 @@ normalize_fields! {
         Edges(f0),
         Sketched { profile, through: _ },
     }
-    struct SheetMetal { kind, native_options, source_settings }
+    struct SheetMetal { kind, allowance, native_options, source_settings }
     enum SheetMetalKind {
         ApplyRule { rule: _, bodies },
         Wall { profile, thickness: _, side: _, rule: _ },
