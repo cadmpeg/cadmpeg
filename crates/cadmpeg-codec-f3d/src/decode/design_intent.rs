@@ -316,7 +316,7 @@ pub(super) fn decode_non_history_design_intent(
             presentation_frames: &[],
         },
         &mut losses,
-    )?;
+    );
     Ok(DesignOutputs {
         tail_nodes: None,
         native: DesignNative {
@@ -1020,6 +1020,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_record_headers,
         &design.design_placement_constructions,
     )?;
+    crate::design::decode::placement_construction::joint_origins::bind(
+        &mut design.design_parameter_scopes,
+        &design.design_placement_constructions,
+    );
     if placements.unparsed != 0 {
         push_loss_vec(
             &mut losses,
@@ -1242,7 +1246,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             presentation_frames: &design.design_dimension_presentation_frames,
         },
         &mut losses,
-    )?;
+    );
     losses.extend(
         crate::design::decode::operands::construction_groups::construction_closing_flag_losses(
             &design.design_construction_operand_groups,

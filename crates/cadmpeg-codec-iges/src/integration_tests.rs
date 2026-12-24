@@ -985,6 +985,14 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
                 "{name}: {:#?}",
                 result.report().losses
             );
+        } else if matches!(name, "manifold-solid" | "csg" | "solid-assembly") {
+            assert!(
+                loss_codes
+                    .iter()
+                    .all(|code| *code == IgesLossCode::CsgSolidUnsynthesized.kind()),
+                "{name}: {:#?}",
+                result.report().losses
+            );
         } else {
             assert!(
                 loss_codes

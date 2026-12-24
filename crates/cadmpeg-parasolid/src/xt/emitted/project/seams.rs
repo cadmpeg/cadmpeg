@@ -69,9 +69,17 @@ pub enum SeamStep {
         /// Its loops.
         loops: Vec<LoopId>,
     },
-    /// Drop one loop.
-    RemoveLoop(LoopId),
+    /// Join one loop into another loop of its face.
+    JoinLoop {
+        /// The loop that ends.
+        joined: LoopId,
+        /// The loop that holds its coedges.
+        into: LoopId,
+    },
 }
+
+/// Each loop a seam joined into another loop of its face, with that loop.
+pub type JoinedLoops = HashMap<LoopId, LoopId>;
 
 /// The in-place model rewrites one seam synthesis returns for the host.
 #[derive(Debug, Default)]
@@ -86,11 +94,12 @@ pub struct SeamRewrites {
     pub(crate) loop_boundaries: Vec<(LoopId, IrLoopBoundary)>,
     /// Faces whose loop list the synthesis rewrites.
     pub(crate) face_loops: Vec<(FaceId, Vec<LoopId>)>,
-    /// Loops the synthesis drops.
-    pub(crate) removed_loops: Vec<LoopId>,
+    /// Loops the synthesis joins into another loop, each with that loop.
+    pub(crate) joined_loops: JoinedLoops,
 }
 
-/// Apply one seam synthesis's existing-record rewrites to a staged B-rep.
+/// Apply one seam synthesis's existing-record rewrites to a staged B-rep, and
+/// return the loops that the B-rep no longer holds.
 ///
 /// # Errors
 ///
@@ -98,7 +107,7 @@ pub struct SeamRewrites {
 pub fn apply_seam_rewrites(
     brep: &mut ProjectedBrep,
     rewrites: SeamRewrites,
-) -> Result<(), CodecError> {
+) -> Result<JoinedLoops, CodecError> {
     let mut points: HashMap<_, _> = rewrites.points.into_iter().collect();
     for record in &mut brep.points {
         if let Some(position) = points.remove(&record.id) {
@@ -131,9 +140,9 @@ pub fn apply_seam_rewrites(
             record.loops = FaceLoops::unspecified(loops);
         }
     }
-    let removed: std::collections::HashSet<_> = rewrites.removed_loops.into_iter().collect();
-    brep.loops.retain(|lp| !removed.contains(&lp.id));
-    Ok(())
+    let joined = rewrites.joined_loops;
+    brep.loops.retain(|lp| !joined.contains_key(&lp.id));
+    Ok(joined)
 }
 
 /// Apply one seam synthesis's steps through `sink`.
@@ -174,7 +183,9 @@ pub fn apply_seam_steps(
                 rewrites.loop_boundaries.push((loop_id, boundary));
             }
             SeamStep::FaceLoops { face, loops } => rewrites.face_loops.push((face, loops)),
-            SeamStep::RemoveLoop(id) => rewrites.removed_loops.push(id),
+            SeamStep::JoinLoop { joined, into } => {
+                rewrites.joined_loops.insert(joined, into);
+            }
         }
     }
     Ok(rewrites)
@@ -503,9 +514,12 @@ pub fn synthesize_cylinder_seams(
         });
         seams.steps.push(SeamStep::FaceLoops {
             face: face_id.clone(),
-            loops: ctx.alloc_filled(1, loop_a, inputs.loop_operation)?,
+            loops: ctx.alloc_filled(1, loop_a.clone(), inputs.loop_operation)?,
         });
-        seams.steps.push(SeamStep::RemoveLoop(loop_b));
+        seams.steps.push(SeamStep::JoinLoop {
+            joined: loop_b,
+            into: loop_a,
+        });
     }
     Ok(seams)
 }

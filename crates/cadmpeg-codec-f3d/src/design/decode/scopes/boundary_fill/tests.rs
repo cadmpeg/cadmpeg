@@ -26,14 +26,20 @@ fn list(bytes: &mut Vec<u8>, references: &[Option<u64>]) {
     }
 }
 
-fn decode(bytes: &[u8], types: &HashMap<u64, (&str, u32)>) -> Option<DesignBoundaryFill> {
+fn decode(
+    bytes: &[u8],
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<DesignBoundaryFill> {
     let view = View::over_retained(bytes).child(7, bytes.len()).unwrap();
     with_decode_context(|ctx| decode_prefix(ctx, view, types).unwrap())
 }
 
 #[test]
 fn reads_boundary_fill_removal_lists_immediately_after_operation() {
-    let types = HashMap::from([(20, (SETTINGS_TYPE_GUID, 0)), (21, (CELL_TYPE_GUID, 0))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
+        (20, (SETTINGS_TYPE_GUID, 0)),
+        (21, (CELL_TYPE_GUID, 0)),
+    ]);
     for (controls, references) in [(false, vec![]), (true, vec![Some(18), Some(19)])] {
         let mut bytes = prefix(4, true);
         list(&mut bytes, &[]);
@@ -64,8 +70,14 @@ fn reads_boundary_fill_removal_lists_immediately_after_operation() {
 
 #[test]
 fn boundary_fill_keeps_operation_when_a_count_or_type_refuses_the_lists() {
-    let types = HashMap::from([(20, (SETTINGS_TYPE_GUID, 0)), (21, (CELL_TYPE_GUID, 0))]);
-    let wrong_types = HashMap::from([(20, (SETTINGS_TYPE_GUID, 0)), (21, (CELL_TYPE_GUID, 1))]);
+    let types = crate::design::decode::meta::StreamTypes::from_iter([
+        (20, (SETTINGS_TYPE_GUID, 0)),
+        (21, (CELL_TYPE_GUID, 0)),
+    ]);
+    let wrong_types = crate::design::decode::meta::StreamTypes::from_iter([
+        (20, (SETTINGS_TYPE_GUID, 0)),
+        (21, (CELL_TYPE_GUID, 1)),
+    ]);
     let mut bytes = prefix(2, false);
     list(&mut bytes, &[Some(12)]);
     list(&mut bytes, &[]);
