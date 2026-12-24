@@ -143,6 +143,7 @@ fn a_sketch_nurbs_record_keeps_its_fit_tolerance_under_each_carrier_version() {
 
 #[test]
 fn a_sketch_nurbs_outside_the_settled_carrier_layout_reports_the_assumption() {
+    const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
     let plain = (legacy_sketch_nurbs_payload(), 133 + 42, false);
     let typed = (typed_reference_run_sketch_nurbs_payload(), 133 + 82, true);
     for (mut later, fit_tolerance_at, typed) in [plain, typed] {
@@ -170,7 +171,6 @@ fn a_sketch_nurbs_outside_the_settled_carrier_layout_reports_the_assumption() {
         }
     }
     // One reference in another spelling, or a null one, is not settled.
-    const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
     let plain = legacy_sketch_nurbs_payload();
     let mut typed = Vec::new();
     push_typed_member_reference(&mut typed, 42, POINT);
@@ -453,7 +453,7 @@ fn edited(curve: SketchCurveGeometry) -> SketchCurveGeometry {
 }
 
 #[test]
-fn a_sketch_nurbs_edit_writes_at_the_offsets_that_the_reader_uses() {
+fn a_sketch_nurbs_edit_replaces_an_unusable_fit_tolerance() {
     // The record fits the version 4 layout with an unusable fit tolerance, so
     // it is read in the form without the sequence.
     let mut payload = legacy_sketch_nurbs_payload();

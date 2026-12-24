@@ -5313,16 +5313,25 @@ fn sketch_curve_members(
 /// nonzero u32 record index, or past one null reference. Returns whether the
 /// reference is not null.
 fn take_curve_reference(payload: &[u8], at: &mut usize) -> Option<bool> {
-    let target = take_local_target(payload, at)?;
-    (target != Some(0)).then_some(target.is_some())
+    match take_local_target(payload, at)? {
+        LocalTarget::Null => Some(false),
+        LocalTarget::Record(0) => None,
+        LocalTarget::Record(_) => Some(true),
+    }
+}
+
+/// The target of a same-segment reference.
+enum LocalTarget {
+    Null,
+    Record(u32),
 }
 
 /// Advance `at` past one same-segment reference, inline-typed or not, or past
-/// one null reference. Returns the u32 target of a reference that is not null.
-fn take_local_target(payload: &[u8], at: &mut usize) -> Option<Option<u32>> {
+/// one null reference.
+fn take_local_target(payload: &[u8], at: &mut usize) -> Option<LocalTarget> {
     match take_reference(payload, at)? {
-        Reference::Null => Some(None),
-        Reference::Local { target, .. } => u32::try_from(target).ok().map(Some),
+        Reference::Null => Some(LocalTarget::Null),
+        Reference::Local { target, .. } => u32::try_from(target).ok().map(LocalTarget::Record),
         _ => None,
     }
 }
@@ -5624,7 +5633,9 @@ fn unread_geometry_offset(
 /// analytic values, and the byte length of that reference.
 fn referenced_analytic_payload(payload: &[u8]) -> Option<(&[u8], usize)> {
     let mut at = 133;
-    take_local_target(payload, &mut at)??;
+    let LocalTarget::Record(_) = take_local_target(payload, &mut at)? else {
+        return None;
+    };
     let reference = at - 133;
     Some((payload.get(reference..)?, reference))
 }
@@ -5837,27 +5848,6 @@ pub(crate) fn sketch_nurbs_members(
         .find_map(|state_word| sketch_nurbs_layout(bytes, base, state_word))
 }
 
-/// The members of the carrier sequence at `base` when a spline reads from them,
-/// as [`decode_sketch_curve_geometry`] reads it.
-pub(crate) fn readable_sketch_nurbs_members(
-    bytes: &[u8],
-    base: usize,
-) -> Option<SketchNurbsMembers> {
-    let shift = base.checked_sub(133)?;
-    let members = sketch_nurbs_members(bytes, base, None)?;
-    let relative = SketchNurbsMembers {
-        fit_tolerance: members.fit_tolerance - shift,
-        degree: members.degree - shift,
-        knots: members.knots - shift,
-        settled: members.settled,
-    };
-    matches!(
-        decode_carried_sketch_nurbs(bytes.get(shift..)?, &relative, shift),
-        Some(Ok(_))
-    )
-    .then_some(members)
-}
-
 /// The members in the layout with (`state_word`) or without the u32 of carrier
 /// version 4 after the fit tolerance.
 fn sketch_nurbs_layout(bytes: &[u8], base: usize, state_word: bool) -> Option<SketchNurbsMembers> {
@@ -5870,7 +5860,9 @@ fn sketch_nurbs_layout(bytes: &[u8], base: usize, state_word: bool) -> Option<Sk
         return None;
     }
     let mut at = base + head::LEN;
-    take_local_target(bytes, &mut at)??;
+    let LocalTarget::Record(_) = take_local_target(bytes, &mut at)? else {
+        return None;
+    };
     if bytes.get(at..at + 4)? != [0; 4] {
         return None;
     }

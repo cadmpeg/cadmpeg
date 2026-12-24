@@ -754,7 +754,7 @@ fn patch_sketch_nurbs(
     knots: &[f64],
     poles: &crate::records::sketch_geometry::SketchNurbsPoles,
 ) -> Result<(), CodecError> {
-    let members = crate::design::decode::sketch::readable_sketch_nurbs_members(bytes, start);
+    let members = crate::design::decode::sketch::sketch_nurbs_members(bytes, start, None);
     let (fit_at, knots_at) = members.map_or((start + 94, start + 114), |members| {
         (members.fit_tolerance, members.knots + 12)
     });
