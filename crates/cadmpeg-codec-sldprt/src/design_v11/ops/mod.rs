@@ -53,6 +53,8 @@ pub(super) struct Out {
     revolves: revolve::Losses,
     lofts: swept::LoftLosses,
     sweep_merges: Vec<FeatureId>,
+    /// The wraps whose kind byte is `0`.
+    raised_wraps: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
     split_pieces: Vec<FeatureId>,
     /// The body moves whose stored rotation is not that of their angles.
@@ -217,6 +219,12 @@ impl Out {
             notes.push(SldprtLossCode::DesignPatternSeedsFromCopies.note(format!(
                 "{feature}: no copy face names a seed, so the copy identities name the seeds; \
                  the roster can lack seeds and can name features that are not seeds (DI-41)"
+            )));
+        }
+        for feature in &self.raised_wraps {
+            notes.push(SldprtLossCode::DesignWrapKindAssumed.note(format!(
+                "{feature}: the kind byte of the wrap is 0. Assumed: the wrap raises its sketch, \
+                 the one kind that the bytes 1 and 2 do not state"
             )));
         }
         for feature in &self.named_bodies {

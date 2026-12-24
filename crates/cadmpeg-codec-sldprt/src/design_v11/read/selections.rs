@@ -414,6 +414,17 @@ impl Read<'_> {
         lanes.find_map(|lane| exact.split_line(&lane.id, feature))
     }
 
+    /// The operands of the wrap `record` that the archive walk read.
+    pub(in crate::design_v11) fn wrap(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedWrap> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let feature = record.source_value()?;
+        let mut lanes = self.lanes.iter();
+        lanes.find_map(|lane| exact.wrap(&lane.id, feature))
+    }
+
     pub(in crate::design_v11) fn walked_bodies(
         &self,
         record: &records::Feature,

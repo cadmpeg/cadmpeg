@@ -12,6 +12,7 @@ mod bounding_box;
 pub(crate) mod dome;
 pub(crate) mod loft;
 pub(crate) mod pmark_close;
+pub(crate) mod wrap;
 pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
 mod cut_list_material;

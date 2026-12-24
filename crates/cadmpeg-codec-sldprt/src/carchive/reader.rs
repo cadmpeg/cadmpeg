@@ -664,6 +664,19 @@ pub(crate) struct WalkedSplitLine {
     pub(crate) faces: Vec<Option<WalkedEntity>>,
 }
 
+/// The operands of a wrap that the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedWrap {
+    /// The number of its feature.
+    pub(crate) feature: u32,
+    /// The depth, in metres.
+    pub(crate) depth_m: f64,
+    /// The byte of the kind.
+    pub(crate) kind: u8,
+    /// The face that the sketch is wrapped onto.
+    pub(crate) face: Option<WalkedEntity>,
+}
+
 /// What a component of a reference names in this part (`sldprt.md` §2.3), each face by its
 /// `FACE_ID_2001` list.
 #[derive(Debug, Clone, PartialEq)]
@@ -982,6 +995,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) loft_merges: Vec<(String, u32)>,
     /// The split lines read, in stream order.
     pub(crate) split_lines: Vec<WalkedSplitLine>,
+    /// The wraps read, in stream order.
+    pub(crate) wraps: Vec<WalkedWrap>,
     pub(crate) mirrors: Vec<WalkedMirror>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     hop_reads: Vec<(usize, Arc<WalkedFaceHop>)>,
@@ -1140,6 +1155,7 @@ pub(crate) struct Snapshot {
     curve_contacts: usize,
     loft_merges: usize,
     split_lines: usize,
+    wraps: usize,
     mirrors: usize,
     combine_words: usize,
     hop_reads: usize,
@@ -1241,6 +1257,7 @@ impl<'b> Reader<'b> {
             curve_contacts: Vec::new(),
             loft_merges: Vec::new(),
             split_lines: Vec::new(),
+            wraps: Vec::new(),
             mirrors: Vec::new(),
             combine_words: Vec::new(),
             hop_reads: Vec::new(),
@@ -1383,6 +1400,7 @@ impl<'b> Reader<'b> {
             curve_contacts: self.curve_contacts.len(),
             loft_merges: self.loft_merges.len(),
             split_lines: self.split_lines.len(),
+            wraps: self.wraps.len(),
             mirrors: self.mirrors.len(),
             combine_words: self.combine_words.len(),
             hop_reads: self.hop_reads.len(),
@@ -1473,6 +1491,7 @@ impl<'b> Reader<'b> {
         self.curve_contacts.truncate(snapshot.curve_contacts);
         self.loft_merges.truncate(snapshot.loft_merges);
         self.split_lines.truncate(snapshot.split_lines);
+        self.wraps.truncate(snapshot.wraps);
         self.mirrors.truncate(snapshot.mirrors);
         self.combine_words.truncate(snapshot.combine_words);
         self.hop_reads.truncate(snapshot.hop_reads);

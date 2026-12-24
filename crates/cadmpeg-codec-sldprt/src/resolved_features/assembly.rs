@@ -561,6 +561,7 @@ fn type_scalars_from_archive(
     exact.insert_curve_contacts(&lane.id, std::mem::take(&mut walk.curve_contacts));
     exact.insert_loft_merges(&lane.id, std::mem::take(&mut walk.loft_merges));
     exact.insert_split_lines(&lane.id, std::mem::take(&mut walk.split_lines));
+    exact.insert_wraps(&lane.id, std::mem::take(&mut walk.wraps));
     exact.insert_mirrors(&lane.id, std::mem::take(&mut walk.mirrors));
     exact.insert_combine_words(&lane.id, std::mem::take(&mut walk.combine_words));
     exact.insert_lines(&lane.id, std::mem::take(&mut walk.lines));
