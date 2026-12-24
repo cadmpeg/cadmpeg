@@ -608,7 +608,7 @@ fn cap_pair_travel(
             (left - right).abs() <= EPS_GEOMETRY_AGREEMENT * left.abs().max(right.abs()).max(1.0)
         })
     });
-    let plane_joins_caps = |side: &&FeatureEntityTableEntry| {
+    let plane_joins_caps = |side: &FeatureEntityTableEntry| {
         PlaneBox::read(
             feature_id,
             side.entity_id,
@@ -628,13 +628,9 @@ fn cap_pair_travel(
                 })
         })
     };
-    let joining = if bounds_match {
-        0
-    } else {
-        linked().filter(plane_joins_caps).take(2).count()
-    };
+    let stations_define_length = bounds_match || linked().any(plane_joins_caps);
 
-    if !bounds_match && joining == 0 {
+    if !stations_define_length {
         (table.table_class_id == 29).then_some(())?;
         let cylinder = |side: &FeatureEntityTableEntry| {
             let frame =
@@ -689,7 +685,7 @@ fn cap_pair_travel(
         return proved.then_some((None, direction));
     }
 
-    if joining < 2 && has_unsupported_side(scan, feature_id, table) {
+    if has_unsupported_side(scan, feature_id, table) {
         let supported = table.table_class_id == 29
             && linked().any(|side| {
                 PlaneBox::read(

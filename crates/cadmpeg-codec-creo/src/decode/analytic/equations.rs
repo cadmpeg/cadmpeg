@@ -28,7 +28,9 @@ const EPS_NEAR_ZERO: f64 = 1.0e-12;
 /// Largest sine of the angle between two planes that are parallel.
 const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
 /// Largest sine of the angle between the normal of a plane and an axis that
-/// the plane is perpendicular to: their cosine is within `1e-10` of one.
+/// the plane is perpendicular to: their cosine is within `1e-10` of one. The
+/// section of a cone is then a circle that is off the cone by at most this sine
+/// times the slope of the cone and the radius of the circle.
 const EPS_PERPENDICULAR_SINE: f64 = 1.414_213_562_373_095e-5;
 
 const F64_EXPONENT_MASK: u64 = 0x7ff0_0000_0000_0000;
