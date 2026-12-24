@@ -29,8 +29,8 @@ pub(super) fn decode(
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<DesignSilhouetteSplit>, CodecError> {
     if !types
-        .get(&u64::from(scope.record_index))
-        .is_some_and(|(guid, version)| guid.eq_ignore_ascii_case(TYPE_GUID) && *version == 0)
+        .get(u64::from(scope.record_index))
+        .is_some_and(|(guid, version)| guid.eq_ignore_ascii_case(TYPE_GUID) && version == 0)
     {
         return Ok(None);
     }
@@ -118,10 +118,10 @@ fn direction_carrier(
     carrier: u32,
     selector: u32,
 ) -> Result<Option<DesignSilhouetteDirection>, CodecError> {
-    let Some((guid, version)) = types.get(&u64::from(carrier)) else {
+    let Some((guid, version)) = types.get(u64::from(carrier)) else {
         return Ok(None);
     };
-    if !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) || *version != 4 {
+    if !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) || version != 4 {
         return Ok(None);
     }
     let mut frames = records.frames(carrier);
@@ -134,7 +134,7 @@ fn direction_carrier(
         start,
         PointDirectionBoundary::Indexed(end),
         carrier,
-        *version,
+        version,
     )?
     else {
         return Ok(None);

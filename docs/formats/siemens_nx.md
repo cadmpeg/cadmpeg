@@ -1402,6 +1402,34 @@ identities follow write order; GROUP members follow write and member order.
 An identity shared by distinct GROUP lists occurs once. Repeated member
 claims within one GROUP list reject that result state.
 
+The main line of the partition gives the part of each feature whose result
+GROUPs hold one current entity ([`parasolid.md`](parasolid.md) §4.2 "Main-line
+replay" and "Feature join"). A change creates a node when the map of its mark
+lists the node. The parts are:
+
+- **Maker.** One change creates the entity, the GROUP, and the entity's
+  MEMBER_OF_GROUP node in that GROUP. The feature that names the GROUP makes
+  the entity.
+- **Modifier.** A change later than the entity's creates the GROUP and the
+  entity's MEMBER_OF_GROUP node in it. The feature that names the GROUP takes
+  an existing entity into its result, and modifies it.
+- **Collector.** The entity is a FACE, and the GROUP is older than it. The
+  change that creates the FACE also creates its surface and its
+  MEMBER_OF_GROUP node in the GROUP, so the FACE is no piece of an older face.
+  A `HOLE PACKAGE` collects the faces of its hole operations in this way.
+
+The MEMBER_OF_GROUP node must name the same GROUP and entity at the mark that
+creates it as it does in the partition. An entity has a lineage when it has
+exactly one maker, every other feature is a modifier or a collector, no two
+modifiers have GROUPs of one change, and body writes of one feature alone name
+each GROUP. The maker generates the entity. Each modifier modifies it in
+main-line order. A collector is no part of its name.
+
+A GROUP that the change of another GROUP also creates has no order against it.
+A MEMBER_OF_GROUP node that is newer than both its GROUP and its entity states
+no part. In these cases, and where no feature is the maker, the name of the
+entity is the merge of the generated name of each feature.
+
 An explicit Boolean operation admits a body-write output relation only when it
 has exactly one body-write frame, that frame's body-image object equals the
 Boolean target object, and the same object is absent from the ordered tool
@@ -2258,6 +2286,18 @@ The partition image is the state at the current mark. The paired Deltas
 stream gives the state at each earlier main-line mark by the replay of §4.2.
 A Deltas stream pairs with the partition stream that precedes it in the same
 carrier.
+
+A Deltas stream is the history of its partition when every main-line delta
+applies to the state at its mark, and the state at the initial mark holds no
+BODY, FACE, EDGE, or VERTEX node. The partition is then the selected state, and
+no Deltas record changes it. A Deltas stream with no partition, or whose replay
+stops, gives no history. Bytes after the main line stay unread and do not
+change the states before them.
+
+A mark that zero-length deltas join to the current mark has the state of the
+partition. A state that holds no BODY, FACE, EDGE, or VERTEX node, such as the
+state at the initial mark, has no current-geometry content. Each other mark is
+a stored state of the part.
 
 A delta contains a unidirectional change between two adjacent pmarks. An
 aggregate transmit can contain several such changes. Its physical node order

@@ -400,7 +400,16 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             }
         }
     } else if let Some(against) = cut
-        .then(|| reader.cut_side(sketch.as_ref(), spec, stored, &span))
+        .then(|| {
+            let outside = spec.is_some_and(|spec| spec.outside);
+            let drafted = sketch
+                .as_ref()
+                .and_then(|sketch| reader.drafted_side(sketch, &span, outside));
+            if drafted.is_some() {
+                reader.inferred("definition.operation.value.direction");
+            }
+            drafted.or_else(|| reader.cut_side(sketch.as_ref(), spec, stored, &span))
+        })
         .flatten()
     {
         Some(ExtrudeDirection::ProfileNormal {
@@ -460,6 +469,8 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         .and_then(|(sketch, direction)| reader.first_travel(sketch, direction));
     reader.offset_limits(&mut span, travel, &mut native_options);
     let drafted = record.parameters.contains_key("D3") && !depth_is_sole;
+    let second_drafted = matches!(&span, Span::Between { start, .. } if **start != Limit::AtOrigin)
+        && reader.draft_angle("D4").is_some();
     // The walls that a cut leaves bound the removed volume, and a cut outside its profile leaves
     // the volume that the profile sweeps.
     let adds_volume = match op {
@@ -470,9 +481,9 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         _ => None,
     };
     let draft = adds_volume
-        .filter(|_| drafted)
+        .filter(|_| drafted || second_drafted)
         .and_then(|adds| reader.draft(&span, sketch.as_ref(), direction.as_ref(), adds));
-    if draft.is_none() {
+    if draft.as_ref().is_none_or(|draft| draft.end.is_none()) {
         if drafted {
             reader.unread("the draft of an extrude");
         }
@@ -670,9 +681,10 @@ impl Reader<'_> {
         })
     }
 
-    /// The draft `D3` of an extrude of one direction, whose sense the solid
-    /// shows. `adds` states that the volume that the extrude sweeps is that of
-    /// its material.
+    /// The draft of an extrude, whose sense the solid shows: `D3` for the first
+    /// direction or both sides of a symmetric extent, and `D4` for the second
+    /// direction. `adds` states that the volume that the extrude sweeps is that
+    /// of its material.
     fn draft(
         &mut self,
         span: &Span<Length>,
@@ -680,32 +692,92 @@ impl Reader<'_> {
         direction: Option<&ExtrudeDirection>,
         adds: bool,
     ) -> Option<ExtrudeDraft> {
-        let Span::Between { start, .. } = span else {
-            return None;
+        let travel = self.first_travel(sketch?, direction?)?;
+        let one_way = matches!(span, Span::Between { start, .. } if **start == Limit::AtOrigin);
+        let (end, start) = if one_way {
+            let radians = self.draft_angle("D3")?;
+            let narrows = super::draft_witness::narrows(self, travel, radians, adds)?;
+            (self.draft_side("D3", narrows), None)
+        } else {
+            let symmetric = matches!(span, Span::Symmetric { .. });
+            let [first, second] = self.side_drafts(sketch?, travel, symmetric, adds)?;
+            if symmetric && first != second {
+                return None;
+            }
+            let first = first.and_then(|narrows| self.draft_side("D3", narrows));
+            let second = second.filter(|_| !symmetric);
+            let second = second.and_then(|narrows| self.draft_side("D4", narrows));
+            (first, second)
         };
-        if **start != Limit::AtOrigin {
+        if end.is_none() && start.is_none() {
             return None;
         }
-        let travel = self.first_travel(sketch?, direction?)?;
-        let angle = self.named_size("D3", &ANGLE, Angle::new)?;
-        let Value(read) = self.value("D3", &ANGLE, Angle::new)?;
-        let radians = read
-            .or_else(|| parse_angle_rad(&self.record.parameters["D3"]))?
-            .get();
-        let narrows = super::draft_witness::narrows(self, travel, radians, adds)?;
         self.inferred("definition.operation.value.draft");
-        let end = match angle {
+        Some(ExtrudeDraft {
+            end,
+            start,
+            neutral: None,
+            holes: None,
+        })
+    }
+
+    /// The draft angle `name` in radians.
+    fn draft_angle(&self, name: &str) -> Option<f64> {
+        let Value(read) = self.value(name, &ANGLE, Angle::new)?;
+        let radians = read.or_else(|| parse_angle_rad(self.record.parameters.get(name)?))?;
+        Some(radians.get())
+    }
+
+    /// The draft `name` of one side, negated where that side does not narrow.
+    fn draft_side(&mut self, name: &str, narrows: bool) -> Option<Dimension<Angle>> {
+        Some(match self.named_size(name, &ANGLE, Angle::new)? {
             angle if narrows => angle,
             Dimension::Literal(value) => Dimension::Literal(Angle::new(-value.get())?),
             Dimension::Parameter(parameter) => Dimension::Negated(parameter),
             Dimension::Negated(parameter) => Dimension::Parameter(parameter),
-        };
-        Some(ExtrudeDraft {
-            end: Some(end),
-            start: None,
-            neutral: None,
-            holes: None,
         })
+    }
+
+    /// Whether the draft of each side of an extrude of the profile `sketch`
+    /// that runs both ways from its plane, first along `travel`, narrows it.
+    /// The draft `D3` is that of both sides of a `symmetric` extent.
+    fn side_drafts(
+        &self,
+        sketch: &SketchId,
+        travel: [f64; 3],
+        symmetric: bool,
+        adds: bool,
+    ) -> Option<[Option<bool>; 2]> {
+        let (origin, _, _) = self.context.stored.get(sketch)?.frame?;
+        let first = self.draft_angle("D3");
+        let second = if symmetric {
+            first
+        } else {
+            self.draft_angle("D4")
+        };
+        let leans = super::draft_witness::leans_by_side(self, origin.get(), travel)?;
+        super::draft_witness::narrow_sides(&leans, [first, second], adds)
+    }
+
+    /// Whether the first direction of a cut of the profile `sketch` that runs
+    /// both ways travels against the profile normal, where its drafts `D3` and
+    /// `D4` fit the walls of the solid for one side alone.
+    fn drafted_side(&self, sketch: &SketchId, span: &Span<Length>, adds: bool) -> Option<bool> {
+        if !matches!(span, Span::Between { start, .. } if **start != Limit::AtOrigin) {
+            return None;
+        }
+        let (_, normal, _) = self.context.stored.get(sketch)?.frame?;
+        let normal = normal.get();
+        let fits = |sense: f64| {
+            let travel = [sense * normal.x, sense * normal.y, sense * normal.z];
+            let drafts = self.side_drafts(sketch, travel, false, adds);
+            drafts.is_some_and(|sides| sides.iter().any(Option::is_some))
+        };
+        match (fits(1.0), fits(-1.0)) {
+            (true, false) => Some(false),
+            (false, true) => Some(true),
+            _ => None,
+        }
     }
 
     /// The unit travel of the first direction of an extrude of the profile

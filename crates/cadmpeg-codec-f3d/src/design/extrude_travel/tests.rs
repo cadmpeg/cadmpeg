@@ -495,6 +495,44 @@ fn the_group_that_the_seventh_slot_names_is_the_group_of_a_through_all_side() {
     }
 }
 
+#[test]
+fn the_reach_is_the_start_offset_and_the_longer_side() {
+    let travel = |start, sides| ExtrudeTravel {
+        operation: DesignExtrudeOperation::Join,
+        reversed: None,
+        start,
+        sides,
+    };
+    let drafted = TravelEnd::Distance {
+        length: 9.0,
+        drafted: true,
+    };
+    for (start, sides, reach) in [
+        (
+            TravelStart::ProfilePlane,
+            TravelSides::One(distance(-4.0)),
+            Some(4.0),
+        ),
+        (
+            TravelStart::Offset(-2.0),
+            TravelSides::Two(distance(4.0), drafted),
+            Some(11.0),
+        ),
+        (
+            TravelStart::ProfilePlane,
+            TravelSides::Two(distance(4.0), TravelEnd::ThroughAll),
+            None,
+        ),
+        (
+            TravelStart::Unread,
+            TravelSides::Symmetric(distance(4.0)),
+            None,
+        ),
+    ] {
+        assert_eq!(travel(start, sides).reach(), reach);
+    }
+}
+
 /// A parameter and its fixed lane hold one number, so a pair that differs
 /// states none.
 #[test]

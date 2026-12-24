@@ -286,17 +286,15 @@ impl DirectJointOriginCarrier {
             .collect()
     }
 
-    pub(crate) fn has_registered_types(
+    pub(crate) fn has_registered_types<'a>(
         &self,
         scope: &DesignParameterScope,
-        types: &std::collections::HashMap<u64, (&str, u32), cadmpeg_ir::index::FastBuildHasher>,
+        lookup: impl Fn(u64) -> Option<(&'a str, u32)>,
     ) -> bool {
         let matches = |record_index, expected_guid: &str, expected_version| {
-            types
-                .get(&u64::from(record_index))
-                .is_some_and(|(guid, version)| {
-                    guid.eq_ignore_ascii_case(expected_guid) && *version == expected_version
-                })
+            lookup(u64::from(record_index)).is_some_and(|(guid, version)| {
+                guid.eq_ignore_ascii_case(expected_guid) && version == expected_version
+            })
         };
         matches(scope.record_index, self.scope_type.0, self.scope_type.1)
             && matches(self.record_index, PLACEMENT_TYPE_GUID, self.version)

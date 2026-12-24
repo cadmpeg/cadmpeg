@@ -140,7 +140,7 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
             state(
                 1,
                 crate::history_records::AsmHistoricalTopology {
-                    faces: vec![10],
+                    faces: vec![10].into(),
                     face_surfaces: vec![crate::history_records::AsmHistoricalCarrierBinding {
                         entity: 10,
                         carrier: 20,
@@ -302,7 +302,7 @@ fn historical_mirror_plane_requires_one_exact_plane_in_the_selected_state() {
     use cadmpeg_ir::math::{Point3, Vector3};
 
     let topology = || AsmHistoricalTopology {
-        faces: vec![27],
+        faces: vec![27].into(),
         face_surfaces: vec![AsmHistoricalCarrierBinding {
             entity: 27,
             carrier: 41,
@@ -568,7 +568,7 @@ fn bound_mirror_plane_with_history_count(
                     state(
                         1,
                         AsmHistoricalTopology {
-                            faces: vec![face],
+                            faces: vec![face].into(),
                             face_surfaces: vec![AsmHistoricalCarrierBinding {
                                 entity: face,
                                 carrier: 200,
@@ -742,11 +742,11 @@ fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane()
     let topology = |surface: Surface| match surface {
         Surface::Absent => AsmHistoricalTopology::default(),
         Surface::Unbound => AsmHistoricalTopology {
-            faces: vec![10],
+            faces: vec![10].into(),
             ..Default::default()
         },
         Surface::Plane | Surface::Cylinder => AsmHistoricalTopology {
-            faces: vec![10],
+            faces: vec![10].into(),
             face_surfaces: vec![AsmHistoricalCarrierBinding {
                 entity: 10,
                 carrier: 20,

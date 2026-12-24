@@ -201,7 +201,7 @@ fn a_slot_reference_needs_a_target_of_the_registered_slot_type() {
             [SCOPE, SECOND_CONSTRUCTION],
             OptionalTailReference::Present,
         );
-        types.remove(&u64::from(SLOT_TARGET));
+        types.remove(u64::from(SLOT_TARGET));
         if let Some(row) = row {
             types.insert(u64::from(SLOT_TARGET), row);
         }
@@ -260,7 +260,7 @@ fn only_a_slot_reference_that_the_grammar_does_not_read_reports_a_loss() {
         for row in [None, Some((TYPE_GUID, 6))] {
             let (bytes, scope, mut types) =
                 short_closing_fixture_with_slot([SCOPE, SECOND_CONSTRUCTION], slot);
-            types.remove(&u64::from(SCOPE));
+            types.remove(u64::from(SCOPE));
             if let Some(row) = row {
                 types.insert(u64::from(SCOPE), row);
             }
@@ -283,7 +283,7 @@ fn the_slot_loss_needs_the_registered_assemble_class_type() {
         [SCOPE, SECOND_CONSTRUCTION],
         OptionalTailReference::Present,
     );
-    types.remove(&u64::from(SCOPE));
+    types.remove(u64::from(SCOPE));
     let parsed = parse_scope(&bytes, &scope).expect("the scope envelope");
     for type_guid in [None, Some(JOINT_TYPE_GUID)] {
         assert!(

@@ -295,7 +295,7 @@ fn after_state_cap_selects_disc_minus_two_lunes() {
         ));
     }
     topology.faces = (100..=104).collect();
-    topology.surfaces = vec![700, 701, 702, 703, 900];
+    topology.surfaces = vec![700, 701, 702, 703, 900].into();
     topology.loops = (200..=204).collect();
     topology.coedges = (300..304).chain(350..354).collect();
     topology.edges = (400..404).collect();

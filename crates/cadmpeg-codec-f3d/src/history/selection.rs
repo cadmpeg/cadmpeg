@@ -2397,7 +2397,7 @@ pub(super) struct EdgeIdentityUpdate {
 pub(super) struct EdgeIdentityJob<'a> {
     position: usize,
     scope: &'a crate::records::feature::scope::DesignParameterScope,
-    current_state_id: Option<i64>,
+    pub(super) current_state_id: Option<i64>,
 }
 
 pub(super) struct EdgeIdentityPlan<'a> {
@@ -2577,13 +2577,17 @@ pub(super) fn prepare_edge_identity_history<'a>(
 }
 
 impl EdgeIdentityPlan<'_> {
-    pub(super) fn visit(
+    pub(super) fn visit<'a>(
         &self,
-        histories: &[AsmHistory],
+        histories: &'a [AsmHistory],
         (history_index, previous_index): (usize, usize),
-        topology: &AsmHistoricalTopology,
+        topology: &'a AsmHistoricalTopology,
         group: Vec<EdgeIdentityJob<'_>>,
-        stepped_by_state: &mut FastMap<usize, Option<Box<AsmHistoricalTopology>>>,
+        (stepped_by_state, held, treatment_cache): (
+            &'a FastMap<usize, Option<Box<AsmHistoricalTopology>>>,
+            &'a crate::history_records::HeldTopologies<'a>,
+            &mut super::treatment_index::TreatmentCache<'a>,
+        ),
         updates: &mut Vec<EdgeIdentityUpdate>,
     ) {
         let Some(history) = histories.get(history_index) else {
@@ -2628,31 +2632,14 @@ impl EdgeIdentityPlan<'_> {
                             .transition
                             .as_ref()
                             .filter(|t| t.previous_state_id == Some(previous_state_id));
-                        let held_arc;
-                        let stepped_ref = if let Some(transition) = direct_transition {
-                            stepped_by_state
-                                .entry(current_index)
-                                .or_insert_with(|| {
-                                    let mut next = topology.clone();
-                                    transition
-                                        .apply_topology_without_envelopes(&mut next)
-                                        .ok()?;
-                                    (history.topology_scope
-                                        != crate::history_records::AsmTopologyScope::Retained
-                                        || next.has_retained_rows())
-                                    .then(|| Box::new(next))
-                                })
-                                .as_deref()
-                        } else {
-                            None
-                        };
+                        let stepped_ref = stepped_by_state
+                            .get(&current_index)
+                            .and_then(Option::as_deref);
                         let result = if let Some(next) = stepped_ref {
                             next
                         } else {
-                            held_arc = history.topology(current_state)?;
-                            held_arc.as_ref()
+                            held.topology(history, current_state)?
                         };
-                        let mut treatment_cache = super::treatment_index::TreatmentCache::default();
                         let (inserted_faces, deleted_edges) =
                             match (stepped_ref.is_some(), direct_transition) {
                                 (true, Some(transition)) => (
@@ -2689,7 +2676,7 @@ impl EdgeIdentityPlan<'_> {
                             result,
                             topology,
                             &deleted_edges,
-                            &mut treatment_cache,
+                            treatment_cache,
                         );
                         Some(EdgeTreatmentTransitionCandidates {
                             radii,
@@ -2807,13 +2794,48 @@ pub(crate) fn bind_edge_identity_history(
         jobs,
         true,
         |histories, history_index, previous_index, topology, group, updates| {
+            let held = crate::history_records::HeldTopologies::new(histories);
             let mut stepped_by_state = FastMap::default();
+            if let Some(history) = histories.get(history_index) {
+                if let Some(previous_state) = history.states().get(previous_index) {
+                    let previous_state_id = previous_state.state_id;
+                    for job in &group {
+                        if let Some(current_state_id) = job.current_state_id {
+                            let mut matches = history
+                                .states()
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, s)| s.state_id == current_state_id);
+                            if let Some((idx, state)) = matches.next() {
+                                if matches.next().is_none() && !stepped_by_state.contains_key(&idx)
+                                {
+                                    if let Some(transition) = state
+                                        .transition
+                                        .as_ref()
+                                        .filter(|t| t.previous_state_id == Some(previous_state_id))
+                                    {
+                                        let mut next = topology.clone();
+                                        let ok = transition
+                                            .apply_topology_without_envelopes(&mut next)
+                                            .is_ok()
+                                            && (history.topology_scope
+                                                != crate::history_records::AsmTopologyScope::Retained
+                                                || next.has_retained_rows());
+                                        stepped_by_state.insert(idx, ok.then(|| Box::new(next)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let mut treatment_cache = super::treatment_index::TreatmentCache::default();
             plan.visit(
                 histories,
                 (history_index, previous_index),
                 topology,
                 group,
-                &mut stepped_by_state,
+                (&stepped_by_state, &held, &mut treatment_cache),
                 updates,
             );
         },

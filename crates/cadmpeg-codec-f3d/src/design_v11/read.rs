@@ -2453,6 +2453,20 @@ impl<'a> Read<'a> {
         entities.get(held.ok()?)
     }
 
+    /// What the resolvers show that `scope` selects. A text selection picks its
+    /// text alone, so no other part of the Sketch replaces it.
+    pub(super) fn resolved_profile(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignSelectedProfile> {
+        let profile = scope.swept_selection.as_ref()?.profile.as_ref()?;
+        let replaces_text = !matches!(profile, DesignSelectedProfile::Entities(_))
+            && self
+                .profile_operands(scope)
+                .any(|operand| operand.text_record_index.is_some());
+        (!replaces_text).then_some(profile)
+    }
+
     /// The profile of an extrusion or a revolution that its records and the
     /// states of the design show together. A part of a sketch has an exactness
     /// of its own.
@@ -2460,8 +2474,8 @@ impl<'a> Read<'a> {
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<(OrderedSelection, Option<Exactness>)> {
+        let profile = self.resolved_profile(scope)?;
         let selected = scope.swept_selection.as_ref()?;
-        let profile = selected.profile.as_ref()?;
         let exactness = match profile {
             DesignSelectedProfile::Sketch(_) => None,
             _ if selected.inferred => Some(Exactness::Inferred),
@@ -2788,6 +2802,77 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// The sketch-profile operands that `scope` and its groups hold, and those
+    /// of its source pairs.
+    pub(super) fn profile_operands(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> impl Iterator<Item = &'a DesignSketchProfileOperand> {
+        let grouped = self
+            .groups(scope)
+            .iter()
+            .filter_map(|group| group.sketch_profile.as_ref())
+            .collect::<Vec<_>>();
+        let sources = self.face_sources(scope);
+        scope
+            .sketch_profiles()
+            .chain(grouped)
+            .chain(sources.into_iter().filter_map(|(_, profile)| profile))
+    }
+
+    /// Whether `scope` holds curve selections, or a sketch-profile operand with
+    /// an unread selection record.
+    pub(super) fn selects_part_of_sketch(&self, scope: &'a DesignParameterScope) -> bool {
+        let stream = native_stream(&scope.id);
+        self.profile_operands(scope)
+            .any(|operand| operand.selection_unread)
+            || self
+                .index
+                .records
+                .design_profile_curve_selections
+                .iter()
+                .any(|selection| {
+                    native_stream(&selection.id) == stream
+                        && selection.scope_record_index == scope.record_index
+                })
+    }
+
+    /// The planar Sketch that `profile` of `stream` selects in.
+    pub(super) fn profile_sketch(
+        &self,
+        stream: &str,
+        profile: &DesignSketchProfileOperand,
+    ) -> Option<SketchId> {
+        match self.within(stream, profile.entity_id.suffix())? {
+            PickTarget::Native {
+                within: Some(NativeOwner::Sketch(sketch)),
+            } => Some(sketch),
+            _ => None,
+        }
+    }
+
+    /// The Sketch text that the text selection of `profile` names, or why the
+    /// Sketch states no such entity. `None` for another selection.
+    pub(super) fn profile_text(
+        &self,
+        stream: &str,
+        profile: &DesignSketchProfileOperand,
+    ) -> Option<Result<PickTarget, &'static str>> {
+        let record = profile.text_record_index?;
+        let mut texts = self.index.records.sketch_texts.iter().filter(|text| {
+            text.record_index == record
+                && native_stream(&text.id) == Some(stream)
+                && u64::from(text.owner_reference) == profile.entity_id.suffix()
+        });
+        let (Some(text), None) = (texts.next(), texts.next()) else {
+            return Some(Err("which is no one read text of the Sketch"));
+        };
+        Some(
+            self.sketch_entity(&text.id)
+                .ok_or("whose stored orientation or style no neutral Sketch entity states"),
+        )
+    }
+
     /// A native pick of the Extrude operand `profile`, where it selects a part
     /// of a spatial sketch.
     fn within_spatial_sketch<O: MemberOrder>(
@@ -2823,6 +2908,15 @@ impl<'a> Read<'a> {
         let NativeOwner::Sketch(sketch) = &within else {
             return None;
         };
+        if profile.text_record_index.is_some() {
+            let target = match self.profile_text(stream, profile) {
+                Some(Ok(text)) => text,
+                _ => PickTarget::Native {
+                    within: Some(within.clone()),
+                },
+            };
+            return selections::selection(vec![named(target, profile.record_index)]).ok();
+        }
         if profile.region_selection.is_none() {
             let whole = PickTarget::Sketch(sketch.clone());
             return selections::selection(vec![named(whole, profile.record_index)]).ok();
