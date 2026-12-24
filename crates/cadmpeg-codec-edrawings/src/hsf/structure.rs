@@ -16,8 +16,8 @@ use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::shape::MILLIMETRES_PER_METRE;
 use super::tree::{
-    for_each_option, latin1, slot_segment, user_index_name, RecordKind, SegmentId, SegmentTree,
-    SlotKind, Span,
+    for_each_option, latin1, parse_rgb_floats, parse_unit_float, slot_segment, user_index_name,
+    RecordKind, SegmentId, SegmentTree, SlotKind, Span,
 };
 use super::walk::Record;
 
@@ -107,15 +107,6 @@ impl PathTable {
             base = self.intern_child(ctx, base, part)?;
         }
         Ok(base)
-    }
-
-    pub(super) fn resolve_path(&self, path: &str) -> Option<u32> {
-        let mut cursor = 0_u32;
-        for part in path.split('/').filter(|part| !part.is_empty()) {
-            let seg = *self.seg_ids.get(part)?;
-            cursor = *self.edges.get(&(cursor, seg))?;
-        }
-        Some(cursor)
     }
 
     fn segment_name(&self, id: u32) -> Option<&str> {
@@ -233,9 +224,12 @@ pub(super) struct DisplayState {
     pub(super) has_untransferred_props: bool,
 }
 
-/// A library body: its interned canonical path and shell placeholder slots.
+/// A library body: its interned canonical path, defining segment id, and shell
+/// placeholder slots.
 #[derive(Debug, Default)]
 pub(super) struct LibraryBody {
+    /// Segment id of the first definition of this library body.
+    pub(super) seg_id: SegmentId,
     /// Interned id in [`Structure::paths`].
     pub(super) path_id: u32,
     /// Object ids of the shell placeholders, in stream order.
@@ -249,8 +243,8 @@ pub(super) struct Node {
     pub(super) seg_id: SegmentId,
     /// The segment name.
     pub(super) segment: String,
-    /// Interned `/`-joined node path from the enclosing `includes` segment.
-    pub(super) includes_path_id: u32,
+    /// Parent node index within the enclosing `includes` subtree.
+    pub(super) includes_parent: Option<usize>,
     /// Index of the enclosing node.
     pub(super) parent: Option<usize>,
     /// Whether the node has a `part` child or a direct include: a placed instance.
@@ -293,6 +287,10 @@ pub(super) struct Component {
     pub(super) path: String,
     /// Whether the node is visible.
     pub(super) visible: bool,
+    /// Optional RGB colour override on `0..=1`.
+    pub(super) colour: Option<[f64; 3]>,
+    /// Optional transmission override on `0..=1` (`0` opaque, `1` transparent).
+    pub(super) transmission: Option<f64>,
 }
 
 /// Structural view extracted from a [`SegmentTree`].
@@ -314,10 +312,8 @@ pub(super) struct Structure {
     pub(super) active_config: Option<SegmentId>,
     /// Whether multiple configurations had no unique active marker.
     pub(super) configuration_ambiguous: bool,
-    /// Prefix trie backing `includes_path_id`, `body_path_ids`, and `LibraryBody::path_id`.
+    /// Prefix trie backing `body_path_ids` and `LibraryBody::path_id`.
     pub(super) paths: PathTable,
-    /// Header include base path used to canonicalize relative body paths.
-    pub(super) header_include_path: Option<String>,
     /// Library bodies reachable from the active configuration (or root).
     pub(super) bodies: Vec<LibraryBody>,
     /// Tree nodes reachable from the active configuration (or root).
@@ -352,6 +348,11 @@ pub(super) struct Structure {
     pub(super) assumed_option_encodings: usize,
     /// Structural cap that stopped extraction early, if any.
     pub(super) cap_stop: Option<&'static str>,
+    /// Display-state records carrying `texscaleu` or `texscalev` overrides.
+    pub(super) texscale_overrides: usize,
+    /// Colour or transmission display-state overrides belonging to inactive
+    /// configurations.
+    pub(super) inactive_config_overrides: usize,
 }
 
 impl Default for Structure {
@@ -366,7 +367,6 @@ impl Default for Structure {
             active_config: None,
             configuration_ambiguous: false,
             paths: PathTable::default(),
-            header_include_path: None,
             bodies: Vec::new(),
             nodes: Vec::new(),
             document_slot: None,
@@ -383,7 +383,28 @@ impl Default for Structure {
             ignored_includes: 0,
             assumed_option_encodings: 0,
             cap_stop: None,
+            texscale_overrides: 0,
+            inactive_config_overrides: 0,
         }
+    }
+}
+
+impl Structure {
+    /// Reconstructs the `/`-joined path of node `index` relative to its
+    /// enclosing `includes` segment.
+    #[cfg(test)]
+    pub(super) fn node_includes_path(&self, index: usize) -> String {
+        let mut parts = Vec::new();
+        let mut cursor = Some(index);
+        while let Some(id) = cursor {
+            let Some(node) = self.nodes.get(id) else {
+                break;
+            };
+            parts.push(node.segment.as_str());
+            cursor = node.includes_parent;
+        }
+        parts.reverse();
+        parts.join("/")
     }
 }
 
@@ -479,50 +500,6 @@ fn mbd_leaf_name(value: &str) -> Option<String> {
     (!leaf.is_empty()).then(|| leaf.to_owned())
 }
 
-/// Canonicalizes a library body or include path relative to the open segment
-/// path stack (`ancestor_names`) and the header include base.
-pub(super) fn canonical_include_path(
-    raw: &str,
-    ancestor_names: &[&str],
-    header_include_path: Option<&str>,
-) -> String {
-    let trimmed = raw.trim();
-    if !trimmed.starts_with(RELATIVE_PREFIX) {
-        return trimmed.to_owned();
-    }
-    let mut ups = 0_usize;
-    let mut rest = trimmed;
-    while let Some(after) = rest.strip_prefix(RELATIVE_PREFIX) {
-        ups += 1;
-        rest = after;
-    }
-    if ups <= ancestor_names.len() {
-        let keep = ancestor_names.len() - ups;
-        let mut out = String::new();
-        for segment in ancestor_names.iter().take(keep) {
-            if !segment.is_empty() {
-                out.push('/');
-                out.push_str(segment);
-            }
-        }
-        if !rest.is_empty() {
-            if !out.is_empty() {
-                out.push('/');
-            }
-            out.push_str(rest);
-        }
-        return out;
-    }
-    if ups == ancestor_names.len() + 1 {
-        return format!("{LIBRARY_PREFIX}{rest}");
-    }
-    if let Some(base) = header_include_path.filter(|text| !text.is_empty()) {
-        let tail = rest.split_once('/').map_or(rest, |(_, tail)| tail);
-        return format!("{}/{tail}", base.trim_end_matches('/'));
-    }
-    trimmed.to_owned()
-}
-
 /// Returns whether a segment name is a canonical numbered tree node segment.
 fn is_node_segment(name: &str) -> bool {
     NODE_PREFIXES.iter().any(|prefix| is_numbered(name, prefix))
@@ -563,7 +540,13 @@ impl Structure {
 
         let root = tree.root();
         let mut assumed_option_encodings = 0_usize;
-        let (configurations, active_config_seg, configuration_ambiguous) = select_configurations(
+        let (
+            configurations,
+            active_config_seg,
+            configuration_ambiguous,
+            inactive_texscale,
+            inactive_config_overrides,
+        ) = select_configurations(
             tree,
             root,
             header_configuration,
@@ -598,7 +581,7 @@ impl Structure {
             active_config_seg,
             model_views,
             path_id_stack: Vec::new(),
-            node_path_id: 0,
+            node_id_stack: Vec::new(),
             body_index: BTreeMap::new(),
             roles: vec![Role::Other; tree.segments.len()],
             structure: Self {
@@ -606,8 +589,9 @@ impl Structure {
                 active_config: active_config_seg,
                 configuration_ambiguous,
                 paths,
-                header_include_path,
                 assumed_option_encodings,
+                texscale_overrides: inactive_texscale,
+                inactive_config_overrides,
                 ..Self::default()
             },
         };
@@ -647,16 +631,52 @@ impl Structure {
         Ok(extractor.structure)
     }
 
-    /// Formats the `/`-joined `includes` path of `node`.
-    #[cfg(test)]
-    pub(super) fn includes_path(&self, node: &Node) -> String {
-        self.paths.format_path(node.includes_path_id, false)
-    }
-
     /// Formats the canonical absolute library path of `path_id`.
     #[cfg(test)]
     pub(super) fn body_path(&self, path_id: u32) -> String {
         self.paths.format_path(path_id, true)
+    }
+}
+
+/// Counts `texscaleu`/`texscalev` records and colour/transmission overrides
+/// inside an inactive configuration's `displaystates` subtree.
+fn count_ds_appearance_overrides(
+    tree: &SegmentTree<'_>,
+    seg_id: SegmentId,
+    is_comp: bool,
+    texscale: &mut usize,
+    overrides: &mut usize,
+) {
+    let Some(seg) = tree.segment(seg_id) else {
+        return;
+    };
+    if is_comp {
+        for record in &seg.records {
+            let mut has_path = false;
+            let mut has_appearance = false;
+            let mut has_texscale = false;
+            if for_each_option(record.kind, |key, value, _| match key {
+                "path" => has_path = !value.is_empty(),
+                "color" => has_appearance |= parse_rgb_floats(value).is_some(),
+                "transmission" => has_appearance |= parse_unit_float(value).is_some(),
+                "texscaleu" | "texscalev" => has_texscale = true,
+                _ => {}
+            }) {
+                if has_texscale {
+                    *texscale += 1;
+                }
+                if has_path && has_appearance {
+                    *overrides += 1;
+                }
+            }
+        }
+    }
+    for &child in &seg.children {
+        let Some(child_seg) = tree.segment(child) else {
+            continue;
+        };
+        let next_comp = is_comp || child_seg.name != NAME_SEGMENT;
+        count_ds_appearance_overrides(tree, child, next_comp, texscale, overrides);
     }
 }
 
@@ -667,9 +687,9 @@ fn select_configurations(
     root: SegmentId,
     header_configuration: Option<&str>,
     assumed_encodings: &mut usize,
-) -> (Vec<ConfigInfo>, Option<SegmentId>, bool) {
+) -> (Vec<ConfigInfo>, Option<SegmentId>, bool, usize, usize) {
     let Some(root_seg) = tree.segment(root) else {
-        return (Vec::new(), None, false);
+        return (Vec::new(), None, false, 0, 0);
     };
     let mut entries: Vec<(SegmentId, bool, ConfigInfo)> = Vec::new();
     for &child in &root_seg.children {
@@ -741,7 +761,7 @@ fn select_configurations(
         ));
     }
     if entries.is_empty() {
-        return (Vec::new(), None, false);
+        return (Vec::new(), None, false, 0, 0);
     }
     let visible: Vec<usize> = entries
         .iter()
@@ -773,8 +793,40 @@ fn select_configurations(
     };
     let active_seg = entries[active_idx].0;
     entries[active_idx].2.active = true;
+    let mut inactive_texscale = 0_usize;
+    let mut inactive_overrides = 0_usize;
+    for &(seg_id, _, _) in &entries {
+        if seg_id == active_seg {
+            continue;
+        }
+        let Some(cfg_seg) = tree.segment(seg_id) else {
+            continue;
+        };
+        for &sub in &cfg_seg.children {
+            if tree
+                .segment(sub)
+                .is_some_and(|s| s.name == DISPLAY_STATES_SEGMENT)
+            {
+                for &state in tree.children(sub) {
+                    count_ds_appearance_overrides(
+                        tree,
+                        state,
+                        false,
+                        &mut inactive_texscale,
+                        &mut inactive_overrides,
+                    );
+                }
+            }
+        }
+    }
     let configs = entries.into_iter().map(|(_, _, info)| info).collect();
-    (configs, Some(active_seg), ambiguous)
+    (
+        configs,
+        Some(active_seg),
+        ambiguous,
+        inactive_texscale,
+        inactive_overrides,
+    )
 }
 
 /// Finds `sheet*/view*` segments under `root` whose `3dmodel/includes`
@@ -846,7 +898,7 @@ struct Extractor<'a, 't, 'c> {
     active_config_seg: Option<SegmentId>,
     model_views: BTreeSet<SegmentId>,
     path_id_stack: Vec<u32>,
-    node_path_id: u32,
+    node_id_stack: Vec<usize>,
     body_index: BTreeMap<u32, usize>,
     roles: Vec<Role>,
     structure: Structure,
@@ -916,8 +968,13 @@ impl Extractor<'_, '_, '_> {
                         return Ok(Role::Other);
                     }
                     let index = self.structure.bodies.len();
+                    self.ctx.retain_bytes(
+                        u64_from_index(std::mem::size_of::<LibraryBody>()),
+                        RETAIN_PATHS,
+                    )?;
                     self.body_index.insert(path_id, index);
                     self.structure.bodies.push(LibraryBody {
+                        seg_id: id,
                         path_id,
                         ..LibraryBody::default()
                     });
@@ -930,12 +987,15 @@ impl Extractor<'_, '_, '_> {
                 self.structure.cap_stop = Some("tree node count exceeds the cap");
                 return Ok(Role::Other);
             }
-            let includes_path_id = self.structure.paths.intern_child(self.ctx, 0, name)?;
             let index = self.structure.nodes.len();
+            self.ctx.retain_bytes(
+                u64_from_index(std::mem::size_of::<Node>() + name.len()),
+                RETAIN_PATHS,
+            )?;
             self.structure.nodes.push(Node {
                 seg_id: id,
                 segment: name.to_owned(),
-                includes_path_id,
+                includes_parent: None,
                 parent: enclosing_node,
                 span,
                 ..Node::default()
@@ -946,15 +1006,15 @@ impl Extractor<'_, '_, '_> {
                 self.structure.cap_stop = Some("tree node count exceeds the cap");
                 return Ok(Role::Other);
             }
-            let includes_path_id =
-                self.structure
-                    .paths
-                    .intern_child(self.ctx, self.node_path_id, name)?;
             let index = self.structure.nodes.len();
+            self.ctx.retain_bytes(
+                u64_from_index(std::mem::size_of::<Node>() + name.len()),
+                RETAIN_PATHS,
+            )?;
             self.structure.nodes.push(Node {
                 seg_id: id,
                 segment: name.to_owned(),
-                includes_path_id,
+                includes_parent: self.node_id_stack.last().copied(),
                 parent: enclosing_node,
                 span,
                 ..Node::default()
@@ -979,6 +1039,10 @@ impl Extractor<'_, '_, '_> {
             Ok(Role::DisplayStates)
         } else if parent_role == Role::DisplayStates {
             let index = self.structure.states.len();
+            self.ctx.retain_bytes(
+                u64_from_index(std::mem::size_of::<DisplayState>() + name.len()),
+                RETAIN_PATHS,
+            )?;
             self.structure.states.push(DisplayState {
                 segment: name.to_owned(),
                 ..DisplayState::default()
@@ -990,10 +1054,37 @@ impl Extractor<'_, '_, '_> {
                 return Ok(Role::Other);
             }
             let index = self.structure.components.len();
+            self.ctx.retain_bytes(
+                u64_from_index(std::mem::size_of::<Component>()),
+                RETAIN_PATHS,
+            )?;
             self.structure.components.push(Component {
                 state,
                 path: String::new(),
                 visible: true,
+                colour: None,
+                transmission: None,
+            });
+            Ok(Role::Component(index))
+        } else if let (Role::Component(parent_comp), true) = (parent_role, name != NAME_SEGMENT) {
+            if self.structure.components.len() >= MAX_DISPLAY_COMPONENTS {
+                self.structure.cap_stop = Some("display component count exceeds the cap");
+                return Ok(Role::Other);
+            }
+            let Some(state) = self.structure.components.get(parent_comp).map(|c| c.state) else {
+                return Ok(Role::Other);
+            };
+            let index = self.structure.components.len();
+            self.ctx.retain_bytes(
+                u64_from_index(std::mem::size_of::<Component>()),
+                RETAIN_PATHS,
+            )?;
+            self.structure.components.push(Component {
+                state,
+                path: String::new(),
+                visible: true,
+                colour: None,
+                transmission: None,
             });
             Ok(Role::Component(index))
         } else if name == INCLUDES_SEGMENT {
@@ -1049,8 +1140,8 @@ impl Extractor<'_, '_, '_> {
             )?;
             self.path_id_stack.push(next_path_id);
         }
-        let saved_node_path_id = if role == Role::Includes {
-            Some(std::mem::replace(&mut self.node_path_id, 0))
+        let saved_node_stack = if role == Role::Includes {
+            Some(std::mem::take(&mut self.node_id_stack))
         } else {
             None
         };
@@ -1058,17 +1149,11 @@ impl Extractor<'_, '_, '_> {
         let is_drawing_3d = parent_is_model_view && segment.name == MODEL_3D_SEGMENT;
         let is_drawing_2d =
             drawing_2d || (parent_is_model_view && segment.name == MODEL_2D_SEGMENT);
-        let pushed_node = if let Role::Node(idx) = role {
-            if is_model_view {
-                None
-            } else {
-                self.structure
-                    .nodes
-                    .get(idx)
-                    .map(|node| std::mem::replace(&mut self.node_path_id, node.includes_path_id))
-            }
+        let pushed_node = if let (false, Role::Node(index)) = (is_model_view, role) {
+            self.node_id_stack.push(index);
+            true
         } else {
-            None
+            false
         };
         let body = match role {
             Role::Body(index) => Some(index),
@@ -1080,7 +1165,7 @@ impl Extractor<'_, '_, '_> {
         };
         let mut seen_matrix = false;
         for record in &segment.records {
-            if self.user_option(is_root, role, parent_role, node, record.kind) {
+            if self.user_option(is_root, role, parent_role, node, record.kind)? {
                 continue;
             }
             match record.kind {
@@ -1175,11 +1260,11 @@ impl Extractor<'_, '_, '_> {
                 break;
             }
         }
-        if let Some(prev_node_path_id) = pushed_node {
-            self.node_path_id = prev_node_path_id;
+        if pushed_node {
+            self.node_id_stack.pop();
         }
-        if let Some(previous) = saved_node_path_id {
-            self.node_path_id = previous;
+        if let Some(previous) = saved_node_stack {
+            self.node_id_stack = previous;
         }
         if pushed_path {
             self.path_id_stack.pop();
@@ -1222,8 +1307,10 @@ impl Extractor<'_, '_, '_> {
         parent_role: Role,
         enclosing_node: Option<usize>,
         kind: RecordKind<'_>,
-    ) -> bool {
-        for_each_option(kind, |key, value, assumed| {
+    ) -> Result<bool, CodecError> {
+        let mut has_texscale = false;
+        let mut path_bytes_added = 0_usize;
+        let matched = for_each_option(kind, |key, value, assumed| {
             if assumed
                 && ((is_root || role == Role::Includes)
                     && matches!(key, "model_units" | "length" | "angle" | "hefiletype")
@@ -1302,9 +1389,20 @@ impl Extractor<'_, '_, '_> {
                     let mut state_index = None;
                     if let Some(component) = self.structure.components.get_mut(index) {
                         match key {
-                            "path" => value.clone_into(&mut component.path),
+                            "path" => {
+                                if value.len() > component.path.len() {
+                                    path_bytes_added += value.len() - component.path.len();
+                                }
+                                value.clone_into(&mut component.path);
+                            }
                             "vis" => component.visible = value != "off",
-                            "color" | "transmission" => {}
+                            "color" => component.colour = parse_rgb_floats(value),
+                            "transmission" => component.transmission = parse_unit_float(value),
+                            "texscaleu" | "texscalev" => {
+                                has_texscale = true;
+                                untransferred = true;
+                                state_index = Some(component.state);
+                            }
                             _ => {
                                 untransferred = true;
                                 state_index = Some(component.state);
@@ -1321,7 +1419,15 @@ impl Extractor<'_, '_, '_> {
                 }
                 _ => {}
             }
-        })
+        });
+        if path_bytes_added > 0 {
+            self.ctx
+                .retain_bytes(u64_from_index(path_bytes_added), RETAIN_PATHS)?;
+        }
+        if has_texscale {
+            self.structure.texscale_overrides += 1;
+        }
+        Ok(matched)
     }
 
     fn slot(

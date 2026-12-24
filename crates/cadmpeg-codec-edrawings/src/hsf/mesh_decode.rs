@@ -155,6 +155,53 @@ pub(super) fn decode_normals(
     }
 }
 
+/// Reads one `bits`-wide (`2..=31`) unsigned code packed MSB-first into
+/// little-endian 32-bit words, or sequential bytes when `byte_packed` is true
+/// and `bits == 8`.
+pub(super) fn read_quantized_code(
+    bytes: &[u8],
+    sample: u64,
+    bits: u8,
+    byte_packed: bool,
+) -> Option<u32> {
+    if !(NARROWEST_QUANTIZED_BITS..=WIDEST_QUANTIZED_BITS).contains(&bits) {
+        return None;
+    }
+    if byte_packed && bits == 8 {
+        return usize::try_from(sample)
+            .ok()
+            .and_then(|i| bytes.get(i))
+            .copied()
+            .map(u32::from);
+    }
+    let bits_u32 = u32::from(bits);
+    let max_code = (1_u32 << bits_u32) - 1;
+    let pos = sample.checked_mul(u64::from(bits_u32))?;
+    let at = usize::try_from((pos / 32) * 4).ok()?;
+    let offset = u32::try_from(pos % 32).ok()?;
+    let word = View::u32_le_at(bytes, at)?;
+    if offset + bits_u32 <= 32 {
+        Some((word >> (32 - offset - bits_u32)) & max_code)
+    } else {
+        let tail = offset + bits_u32 - 32;
+        let next = View::u32_le_at(bytes, at + 4)?;
+        Some(((word << tail) | (next >> (32 - tail))) & max_code)
+    }
+}
+
+/// Linearly maps a quantized code in `0..=(2^bits - 1)` onto `[lo, hi]`,
+/// preserving exact endpoints.
+pub(super) fn dequantize_code(code: u32, bits: u8, lo: f64, hi: f64) -> f64 {
+    let max_code = (1_u32 << u32::from(bits)) - 1;
+    if code == 0 {
+        lo
+    } else if code == max_code {
+        hi
+    } else {
+        lo + (hi - lo) * (f64::from(code) / f64::from(max_code))
+    }
+}
+
 /// Decodes scheme-7 quantized polar normals `(theta, phi)` packed MSB-first in
 /// little-endian 32-bit words, where `theta` spans `[-pi, pi]` and `phi` spans
 /// `[0, pi]`.
@@ -179,45 +226,14 @@ fn decode_polar_normals(
     if values.len() != expected_usize {
         return Err(ShellError::Normals);
     }
-    let word_count = usize::try_from(word_count_u64).map_err(|_| ShellError::TooLarge)?;
-    let mut view = View::over_retained(values);
-    let mut words = Vec::with_capacity(word_count);
-    for _ in 0..word_count {
-        words.push(view.u32_le().ok_or(ShellError::Normals)?);
-    }
-    let bits_u32 = u32::from(bits);
-    let max_code = (1_u32 << bits_u32) - 1;
-    let max_f = f64::from(max_code);
-    let read_code = |sample_index: u64| -> Result<u32, ShellError> {
-        let bit_pos = sample_index
-            .checked_mul(u64::from(bits_u32))
-            .ok_or(ShellError::Normals)?;
-        let word_index = usize::try_from(bit_pos / 32).map_err(|_| ShellError::Normals)?;
-        let offset = u32::try_from(bit_pos % 32).map_err(|_| ShellError::Normals)?;
-        let word = *words.get(word_index).ok_or(ShellError::Normals)?;
-        if offset + bits_u32 <= 32 {
-            Ok((word >> (32 - offset - bits_u32)) & max_code)
-        } else {
-            let tail = offset + bits_u32 - 32;
-            let next = *words.get(word_index + 1).ok_or(ShellError::Normals)?;
-            Ok(((word << tail) | (next >> (32 - tail))) & max_code)
-        }
-    };
-    let dequantize = |code: u32, lo: f64, hi: f64| -> f64 {
-        if code == 0 {
-            lo
-        } else if code == max_code {
-            hi
-        } else {
-            lo + (hi - lo) * (f64::from(code) / max_f)
-        }
-    };
     let mut out = Vec::with_capacity(count);
     for v in 0..u64::from(vertex_count) {
-        let theta_code = read_code(v * 2)?;
-        let phi_code = read_code(v * 2 + 1)?;
-        let theta = dequantize(theta_code, -PI, PI);
-        let phi = dequantize(phi_code, 0.0, PI);
+        let theta_code =
+            read_quantized_code(values, v * 2, bits, false).ok_or(ShellError::Normals)?;
+        let phi_code =
+            read_quantized_code(values, v * 2 + 1, bits, false).ok_or(ShellError::Normals)?;
+        let theta = dequantize_code(theta_code, bits, -PI, PI);
+        let phi = dequantize_code(phi_code, bits, 0.0, PI);
         let sin_phi = phi.sin();
         out.push([sin_phi * theta.cos(), phi.cos(), sin_phi * theta.sin()]);
     }

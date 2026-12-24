@@ -310,7 +310,7 @@ fn entry_flags(root: &[u8], entry: &EntryRecord) -> Option<u16> {
     };
     let offset = usize::try_from(entry.declaration_range().start.checked_add(delta)?).ok()?;
     let bytes = root.get(offset..offset.checked_add(2)?)?;
-    Some(u16::from_le_bytes([bytes[0], bytes[1]]))
+    View::over_retained(bytes).u16_le()
 }
 
 fn entries_match(root: &[u8], left: &EntryRecord, right: &EntryRecord) -> bool {

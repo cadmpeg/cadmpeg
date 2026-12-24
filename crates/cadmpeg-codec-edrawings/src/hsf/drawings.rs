@@ -35,8 +35,8 @@ use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
 use super::structure::Structure;
 use super::tree::{
-    apply_text_font, decode_text, for_each_option, image_media_type, latin1, slot_segment,
-    ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, Span,
+    apply_text_font, decode_colour_map, decode_text, for_each_option, image_media_type, latin1,
+    slot_segment, ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, Span,
 };
 use super::walk::{Image, Record};
 use crate::loss::EdrawingsLossCode;
@@ -45,7 +45,7 @@ use geometry::{
     decode_poly_polyline, decode_poly_record, make_curve, nonzero_angle, rewalk, Affine2D,
     DecodedClip,
 };
-use text::{apply_colour, decode_alignment, decode_colour_map, format_named_style, text_rotation};
+use text::{apply_colour, decode_alignment, format_named_style, text_rotation};
 
 /// Millimetres per metre.
 const MM_PER_M: f64 = super::shape::MILLIMETRES_PER_METRE;

@@ -374,6 +374,62 @@ pub(super) fn image_media_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Parses an RGB colour map (`0x0c`) payload when `format == 0`.
+pub(super) fn decode_colour_map(format: u8, count: u32, colours: &[u8]) -> Option<Vec<[u8; 3]>> {
+    if format != 0 {
+        return None;
+    }
+    let n = usize::try_from(count).ok()?;
+    let expected = n.checked_mul(3)?;
+    if colours.len() < expected {
+        return None;
+    }
+    let mut view = View::over_retained(colours);
+    let mut table = Vec::with_capacity(n);
+    for _ in 0..n {
+        table.push([view.u8()?, view.u8()?, view.u8()?]);
+    }
+    Some(table)
+}
+
+/// Parses three whitespace-separated finite floats clamped to `0..=1`.
+pub(super) fn parse_rgb_floats(value: &str) -> Option<[f64; 3]> {
+    let mut iter = value
+        .split_whitespace()
+        .map(|part| part.parse::<f64>().ok().filter(|v| v.is_finite()));
+    let (r, g, b) = (iter.next()??, iter.next()??, iter.next()??);
+    Some([r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)])
+}
+
+/// Parses one finite float clamped to `0..=1`.
+pub(super) fn parse_unit_float(value: &str) -> Option<f64> {
+    value
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(0.0, 1.0))
+}
+
+/// Builds the `/`-joined path of `seg_id` without a leading slash by walking
+/// parent links on demand.
+pub(super) fn segment_path(tree: &SegmentTree<'_>, seg_id: SegmentId) -> String {
+    let mut parts = Vec::new();
+    let mut cursor = Some(seg_id);
+    while let Some(id) = cursor {
+        if id == tree.root() {
+            break;
+        }
+        let Some(seg) = tree.segment(id) else {
+            break;
+        };
+        parts.push(seg.name.as_str());
+        cursor = seg.parent;
+    }
+    parts.reverse();
+    parts.join("/")
+}
+
 /// Decodes a `UserOption` or `UserOptionWide` record, yielding its text and
 /// whether a narrow record carried non-ASCII bytes whose code page is assumed.
 fn decode_option(kind: RecordKind<'_>) -> Option<(Cow<'_, str>, bool)> {

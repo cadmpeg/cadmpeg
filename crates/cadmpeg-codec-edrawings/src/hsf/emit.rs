@@ -166,54 +166,57 @@ fn normalize_component_path(raw: &str) -> &str {
 
 /// Lookup table mapping display-state component paths to active-config nodes
 /// without collapsing duplicate segment names across sub-assemblies.
-struct NodeMatcher<'a> {
-    structure: &'a Structure,
-    by_includes_path_id: HashMap<u32, usize>,
+pub(super) struct NodeMatcher<'a> {
+    by_child: HashMap<(Option<usize>, &'a str), Option<usize>>,
     unique_segment: HashMap<&'a str, Option<usize>>,
 }
 
 impl<'a> NodeMatcher<'a> {
-    fn new(structure: &'a Structure) -> Self {
-        let mut by_includes_path_id: HashMap<u32, usize> =
+    pub(super) fn new(structure: &'a Structure) -> Self {
+        let mut by_child: HashMap<(Option<usize>, &'a str), Option<usize>> =
             HashMap::with_capacity(structure.nodes.len());
         let mut unique_segment: HashMap<&'a str, Option<usize>> =
             HashMap::with_capacity(structure.nodes.len());
         for (index, node) in structure.nodes.iter().enumerate() {
-            by_includes_path_id
-                .entry(node.includes_path_id)
-                .or_insert(index);
+            by_child
+                .entry((node.includes_parent, node.segment.as_str()))
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(index));
             unique_segment
                 .entry(node.segment.as_str())
                 .and_modify(|slot| *slot = None)
                 .or_insert(Some(index));
         }
         Self {
-            structure,
-            by_includes_path_id,
+            by_child,
             unique_segment,
         }
     }
 
-    fn resolve(&self, raw_path: &str) -> Option<usize> {
+    pub(super) fn resolve(&self, raw_path: &str) -> Option<usize> {
         let norm = normalize_component_path(raw_path);
         if norm.is_empty() {
             return None;
         }
-        if let Some(id) = self.structure.paths.resolve_path(norm) {
-            if let Some(&index) = self.by_includes_path_id.get(&id) {
-                return Some(index);
-            }
-        }
-        let mut cursor = norm;
-        while let Some((_, suffix)) = cursor.split_once('/') {
-            if let Some(id) = self.structure.paths.resolve_path(suffix) {
-                if let Some(&index) = self.by_includes_path_id.get(&id) {
-                    return Some(index);
+        let parts: Vec<&str> = norm.split('/').filter(|p| !p.is_empty()).collect();
+        let last = *parts.last()?;
+        for start in 0..parts.len() {
+            let mut parent: Option<usize> = None;
+            let mut matched = true;
+            for &part in &parts[start..] {
+                match self.by_child.get(&(parent, part)).copied().flatten() {
+                    Some(index) => parent = Some(index),
+                    None => {
+                        matched = false;
+                        break;
+                    }
                 }
             }
-            cursor = suffix;
+            if matched {
+                return parent;
+            }
         }
-        self.unique_segment.get(cursor).copied().flatten()
+        self.unique_segment.get(last).copied().flatten()
     }
 }
 
@@ -378,73 +381,222 @@ struct MeshExtras {
     tri_textures: Vec<Option<AssetId>>,
 }
 
+/// Drops recorded while assembling display [`Tessellation`] records.
+#[derive(Default)]
+struct TessellationDrops {
+    mesh: usize,
+    normals: usize,
+    colours: usize,
+    uvs: usize,
+    tex_assignments: usize,
+}
+
+/// Owned, finite display-mesh buffers ready to hand to `Tessellation`.
+struct CompactedMesh {
+    positions: Vec<FinitePoint3>,
+    triangles: Vec<[u32; 3]>,
+    normals: Option<Vec<FiniteVector3>>,
+    uvs: Option<Vec<FinitePoint2>>,
+}
+
+/// Compacts `mesh` vertices (and aligned normals / UVs) to vertices referenced
+/// by `triangles` when any stored vertex or normal is non-finite.
+fn compact_if_nonfinite(
+    mesh: &MeshData,
+    mut uvs: Option<Vec<FinitePoint2>>,
+    drops: &mut TessellationDrops,
+) -> Option<CompactedMesh> {
+    let any_bad_pos = mesh
+        .positions
+        .iter()
+        .any(|p| !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite());
+    let has_matching_normals = mesh
+        .normals
+        .as_deref()
+        .is_some_and(|n| n.len() == mesh.positions.len());
+    let any_bad_norm = has_matching_normals
+        && mesh.normals.as_deref().is_some_and(|ns| {
+            ns.iter()
+                .any(|n| !n[0].is_finite() || !n[1].is_finite() || !n[2].is_finite())
+        });
+    if !any_bad_pos && !any_bad_norm {
+        let positions: Vec<FinitePoint3> = mesh
+            .positions
+            .iter()
+            .map(|&[x, y, z]| FinitePoint3::new(Point3::new(x, y, z)))
+            .collect::<Option<Vec<_>>>()?;
+        let normals = if has_matching_normals {
+            mesh.normals.as_deref().and_then(|ns| {
+                ns.iter()
+                    .map(|&[x, y, z]| FiniteVector3::new(Vector3::new(x, y, z)))
+                    .collect::<Option<Vec<_>>>()
+            })
+        } else {
+            None
+        };
+        return Some(CompactedMesh {
+            positions,
+            triangles: mesh.triangles.clone(),
+            normals,
+            uvs,
+        });
+    }
+
+    let mut remap: Vec<Option<u32>> = vec![None; mesh.positions.len()];
+    let mut positions = Vec::new();
+    let mut normals: Option<Vec<FiniteVector3>> = has_matching_normals.then(Vec::new);
+    let uvs_aligned = uvs
+        .as_ref()
+        .is_some_and(|v| v.len() == mesh.positions.len());
+    let mut out_uvs: Option<Vec<FinitePoint2>> = uvs_aligned.then(Vec::new);
+    let mut triangles = Vec::with_capacity(mesh.triangles.len());
+    for &[a, b, c] in &mesh.triangles {
+        let mut mapped = [0_u32; 3];
+        for (slot, old_u32) in mapped.iter_mut().zip([a, b, c]) {
+            let old = usize::try_from(old_u32).ok()?;
+            let new_idx =
+                match *remap.get(old)? {
+                    Some(idx) => idx,
+                    None => {
+                        let &[x, y, z] = mesh.positions.get(old)?;
+                        let pos = FinitePoint3::new(Point3::new(x, y, z))?;
+                        let idx = u32::try_from(positions.len()).ok()?;
+                        positions.push(pos);
+                        if let Some(norm_out) = normals.as_mut() {
+                            match mesh.normals.as_deref().and_then(|ns| ns.get(old)).and_then(
+                                |&[nx, ny, nz]| FiniteVector3::new(Vector3::new(nx, ny, nz)),
+                            ) {
+                                Some(n) => norm_out.push(n),
+                                None => {
+                                    normals = None;
+                                    drops.normals += 1;
+                                }
+                            }
+                        }
+                        if let (Some(uv_in), Some(uv_out)) = (uvs.as_ref(), out_uvs.as_mut()) {
+                            uv_out.push(uv_in[old]);
+                        }
+                        remap[old] = Some(idx);
+                        idx
+                    }
+                };
+            *slot = new_idx;
+        }
+        triangles.push(mapped);
+    }
+    if uvs.is_some() && !uvs_aligned {
+        drops.uvs += 1;
+        uvs = None;
+        out_uvs = uvs;
+    }
+    Some(CompactedMesh {
+        positions,
+        triangles,
+        normals,
+        uvs: out_uvs,
+    })
+}
+
 /// Builds the single display [`Tessellation`] for `body`, preserving stored
-/// vertex normals (`ShadedList`) when every shell supplies usable normals and
-/// omitting shading normals (`List`) otherwise. Attaches per-triangle colours
-/// and vertex UVs / texture assignments when present.
+/// vertex normals (`ShadedList`) when every referenced vertex supplies usable
+/// normals and omitting shading normals (`List`) otherwise. Attaches optional
+/// colours, UVs, and texture assignments independently so a bad extra never
+/// drops the display mesh.
 fn build_tessellation(
     scope: &str,
     body: &BodyId,
     mesh: &MeshData,
     extras: MeshExtras,
+    drops: &mut TessellationDrops,
 ) -> Option<Tessellation> {
     if mesh.positions.is_empty() || mesh.triangles.is_empty() {
         return None;
     }
-    let positions: Vec<FinitePoint3> = mesh
-        .positions
-        .iter()
-        .map(|&[x, y, z]| FinitePoint3::new(Point3::new(x, y, z)))
-        .collect::<Option<Vec<_>>>()?;
-    let normals: Option<Vec<FiniteVector3>> = match mesh.normals.as_deref() {
-        Some(stored) if stored.len() == mesh.positions.len() => stored
-            .iter()
-            .map(|&[x, y, z]| FiniteVector3::new(Vector3::new(x, y, z)))
-            .collect::<Option<Vec<_>>>(),
-        _ => None,
+    let Some(CompactedMesh {
+        positions,
+        triangles,
+        normals,
+        uvs,
+    }) = compact_if_nonfinite(mesh, extras.uvs, drops)
+    else {
+        drops.mesh += 1;
+        return None;
     };
-    let lanes =
-        TessellationMesh::from_checked_list_lanes(positions, mesh.triangles.clone(), normals)
-            .ok()?;
-    let mut tessellation =
+    let vert_count = positions.len();
+    let tri_count = triangles.len();
+    let Ok(lanes) = TessellationMesh::from_checked_list_lanes(positions, triangles, normals) else {
+        drops.mesh += 1;
+        return None;
+    };
+    let Ok(mut tessellation) =
         Tessellation::from_parts(crate::ids::tessellation(scope), lanes, Vec::new())
-            .ok()?
-            .with_of(Meshed::Body {
-                body: body.clone(),
-                faces: Vec::new(),
-            });
+    else {
+        drops.mesh += 1;
+        return None;
+    };
+    tessellation = tessellation.with_of(Meshed::Body {
+        body: body.clone(),
+        faces: Vec::new(),
+    });
     if let Some(values) = extras.tri_colours {
-        tessellation = tessellation
-            .with_colors(Some(MeshColors {
+        if values.len() == tri_count {
+            if let Ok(updated) = tessellation.with_colors(Some(MeshColors {
                 addressing: ColorAddressing::Triangle,
                 values,
-            }))
-            .ok()?;
-    }
-    if let Some(uv_values) = extras.uvs {
-        let uv_set = TextureCoordinates {
-            name: cadmpeg_core::nonblank_const!("uv"),
-            addressing: TextureCoordinateAddressing::Vertex,
-            values: uv_values,
-        };
-        tessellation = tessellation.with_texture_coordinates(vec![uv_set]).ok()?;
-        let mut by_asset: BTreeMap<AssetId, Vec<u32>> = BTreeMap::new();
-        for (ti, asset) in extras.tri_textures.into_iter().enumerate() {
-            if let (Some(asset), Ok(ord)) = (asset, u32::try_from(ti)) {
-                by_asset.entry(asset).or_default().push(ord);
+            })) {
+                tessellation = updated;
+            } else {
+                drops.mesh += 1;
+                return None;
             }
+        } else {
+            drops.colours += 1;
         }
-        let assignments: Vec<TessellationTextureAssignment> = by_asset
-            .into_iter()
-            .filter(|(_, tris)| !tris.is_empty())
-            .map(|(texture, tris)| TessellationTextureAssignment {
-                source_id: None,
-                texture,
-                triangles: tris,
-            })
-            .collect();
-        if !assignments.is_empty() {
-            tessellation = tessellation.with_texture_assignments(assignments).ok()?;
+    }
+    if let Some(uv_values) = uvs {
+        if uv_values.len() == vert_count {
+            let uv_set = TextureCoordinates {
+                name: cadmpeg_core::nonblank_const!("uv"),
+                addressing: TextureCoordinateAddressing::Vertex,
+                values: uv_values,
+            };
+            if let Ok(updated) = tessellation.with_texture_coordinates(vec![uv_set]) {
+                tessellation = updated;
+            } else {
+                drops.mesh += 1;
+                return None;
+            }
+            if !extras.tri_textures.is_empty() {
+                if extras.tri_textures.len() == tri_count {
+                    let mut by_asset: BTreeMap<AssetId, Vec<u32>> = BTreeMap::new();
+                    for (ti, asset) in extras.tri_textures.into_iter().enumerate() {
+                        if let (Some(asset), Ok(ord)) = (asset, u32::try_from(ti)) {
+                            by_asset.entry(asset).or_default().push(ord);
+                        }
+                    }
+                    let assignments: Vec<TessellationTextureAssignment> = by_asset
+                        .into_iter()
+                        .filter(|(_, tris)| !tris.is_empty())
+                        .map(|(texture, tris)| TessellationTextureAssignment {
+                            source_id: None,
+                            texture,
+                            triangles: tris,
+                        })
+                        .collect();
+                    if !assignments.is_empty() {
+                        if let Ok(updated) = tessellation.with_texture_assignments(assignments) {
+                            tessellation = updated;
+                        } else {
+                            drops.mesh += 1;
+                            return None;
+                        }
+                    }
+                } else {
+                    drops.tex_assignments += 1;
+                }
+            }
+        } else {
+            drops.uvs += 1;
         }
     }
     Some(tessellation)
@@ -524,7 +676,7 @@ fn structure_losses(structure: &Structure, losses: &mut Vec<LossNote>) {
     }
 }
 
-fn unique_segment_key(used: &mut BTreeSet<String>, base: &str) -> (String, bool) {
+pub(super) fn unique_segment_key(used: &mut BTreeSet<String>, base: &str) -> (String, bool) {
     if used.insert(base.to_owned()) {
         return (base.to_owned(), false);
     }
@@ -612,6 +764,8 @@ fn emit_design(
     let mut active_arrangements = BTreeSet::new();
     let mut untransferred_states: Vec<String> = Vec::new();
     let mut dup_state_keys = 0_usize;
+    let mut unmatched_components = 0_usize;
+    let mut unemitted_components = 0_usize;
     if let (Some(matcher), Some(emitted)) = (matcher, emitted_occurrences) {
         let mut by_state: HashMap<usize, Vec<&Component>> = HashMap::new();
         for component in &structure.components {
@@ -623,9 +777,11 @@ fn emit_design(
             if let Some(components) = by_state.get(&state_idx) {
                 for component in components {
                     let Some(node_index) = matcher.resolve(&component.path) else {
+                        unmatched_components += 1;
                         continue;
                     };
                     let Some(occ_id) = emitted.get(&node_index) else {
+                        unemitted_components += 1;
                         continue;
                     };
                     overrides
@@ -716,7 +872,11 @@ fn emit_design(
         .filter(|c| !c.active)
         .map(|c| c.display_states)
         .sum();
-    if !untransferred_states.is_empty() || inactive_states > 0 {
+    if !untransferred_states.is_empty()
+        || inactive_states > 0
+        || unmatched_components > 0
+        || unemitted_components > 0
+    {
         let mut parts = Vec::new();
         if !untransferred_states.is_empty() {
             parts.push(format!(
@@ -728,6 +888,16 @@ fn emit_design(
         if inactive_states > 0 {
             parts.push(format!(
                 "{inactive_states} display states of inactive configurations were not transferred"
+            ));
+        }
+        if unmatched_components > 0 {
+            parts.push(format!(
+                "{unmatched_components} display-state component entries matched no node"
+            ));
+        }
+        if unemitted_components > 0 {
+            parts.push(format!(
+                "{unemitted_components} display-state component entries targeted nodes without an emitted occurrence"
             ));
         }
         losses.push(EdrawingsLossCode::StructureDisplayStatesDropped.note(parts.join("; ")));
@@ -807,7 +977,9 @@ pub(super) fn emit(
         .flatten();
 
     // Bodies.
-    let mut appearance = AppearanceContext::new(ctx, tree, structure, materials_xml, ir, losses)?;
+    let matcher = NodeMatcher::new(structure);
+    let mut appearance =
+        AppearanceContext::new(ctx, tree, structure, &matcher, materials_xml, ir, losses)?;
     let mut built: Vec<Option<Built>> = Vec::new();
     let mut totals = Totals::default();
     let mut shell_failures: Vec<String> = Vec::new();
@@ -815,16 +987,16 @@ pub(super) fn emit(
     let mut dropped_normal_shells = 0_usize;
     let mut dropped_normal_bodies: Vec<String> = Vec::new();
     let mut dropped_normal_reasons: BTreeSet<&'static str> = BTreeSet::new();
+    let mut uncoloured_mesh_bodies = 0_usize;
+    let mut tess_drops = TessellationDrops::default();
     let mut shell_parts: BTreeMap<u32, Option<UnknownId>> = BTreeMap::new();
     let shell_code = EdrawingsLossCode::ModelShellInvalid.kind();
     let mut admitted = u64_from_index(ir.entity_count());
     let options = MeshBrepOptions::default();
     let lone_set = matches!(sets.sets.as_slice(), [set] if set.len() == 1);
-    let single_part = single && lone_set;
     let world = single_node
         .and_then(|node| structure.nodes.get(node))
         .and_then(|n| n.matrix);
-    let fallback_colour = Color::from_rgba8(200, 200, 200, u8::MAX);
     for (body_index, scope) in &builds {
         let Some(library) = structure.bodies.get(*body_index) else {
             built.push(None);
@@ -834,14 +1006,16 @@ pub(super) fn emit(
             Some(node) if lone_set => display_name(tree, structure, node),
             _ => structure.paths.body_name(library.path_id).to_owned(),
         };
+        let prev_assets = ir.model.assets.len();
         let prepared: PreparedBody =
-            appearance.prepare_body(ctx, structure, *body_index, single_part, ir, claimed)?;
+            appearance.prepare_body(ctx, structure, *body_index, single_node, ir, claimed)?;
         let mut mesh = MeshData::default();
         let mut tri_groups: Vec<u32> = Vec::new();
-        let mut tri_colours: Vec<Color> = Vec::new();
+        let mut tri_colours: Option<Vec<Color>> = prepared.has_diff_colours.then(Vec::new);
         let mut uvs: Vec<FinitePoint2> = Vec::new();
         let mut tri_textures: Vec<Option<AssetId>> = Vec::new();
         let mut any_uv = false;
+        let mut missing_uv_shells = 0_usize;
         let mut failed_sub_slots = 0_usize;
         let mut failed_shell: Option<UnknownId> = None;
         let mut names_absent_object = false;
@@ -859,15 +1033,20 @@ pub(super) fn emit(
             ) {
                 Ok(attributes) => {
                     let added_tris = mesh.triangles.len() - tri_start;
-                    if prepared.has_diff_colours {
+                    if prepared.has_diff_groups {
                         tri_groups.extend(std::iter::repeat_n(group_id, added_tris));
+                    }
+                    if let Some(colours_out) = tri_colours.as_mut() {
                         let group_colour = prepared
                             .group_apps
                             .get(usize::try_from(group_id).unwrap_or(0))
                             .and_then(|app| app.base_color)
-                            .or(prepared.body_app.base_color)
-                            .unwrap_or(fallback_colour);
-                        tri_colours.extend(std::iter::repeat_n(group_colour, added_tris));
+                            .or(prepared.body_app.base_color);
+                        if let Some(colour) = group_colour {
+                            colours_out.extend(std::iter::repeat_n(colour, added_tris));
+                        } else {
+                            tri_colours = None;
+                        }
                     }
                     if prepared.has_textures {
                         let added_pos = mesh.positions.len() - pos_start;
@@ -876,16 +1055,26 @@ pub(super) fn emit(
                             u32::try_from(added_pos).unwrap_or(0),
                             tree.grammar.version(),
                         );
+                        let mut shell_missing_uv = shell_uvs.is_none();
                         if shell_uvs.is_some() {
                             any_uv = true;
                         }
                         for vi in 0..added_pos {
-                            let uv = shell_uvs
+                            let uv = match shell_uvs
                                 .as_ref()
                                 .and_then(|v| v.get(vi).copied())
                                 .and_then(|[u, v]| FinitePoint2::new(Point2 { u, v }))
-                                .unwrap_or(FinitePoint2::ZERO);
+                            {
+                                Some(uv) => uv,
+                                None => {
+                                    shell_missing_uv = true;
+                                    FinitePoint2::ZERO
+                                }
+                            };
                             uvs.push(uv);
+                        }
+                        if shell_missing_uv {
+                            missing_uv_shells += 1;
                         }
                         let tex_id = prepared
                             .group_textures
@@ -896,12 +1085,7 @@ pub(super) fn emit(
                     }
                 }
                 Err(error) => {
-                    if group_id != 0
-                        && prepared
-                            .group_apps
-                            .get(usize::try_from(group_id).unwrap_or(0))
-                            .is_some_and(|app| app.base_color != prepared.body_app.base_color)
-                    {
+                    if group_id != 0 {
                         failed_sub_slots += 1;
                     }
                     if let btree_map::Entry::Vacant(entry) = shell_parts.entry(slot) {
@@ -941,7 +1125,10 @@ pub(super) fn emit(
                 }
             }
         }
-        appearance.record_failed_sub_slots(failed_sub_slots);
+        if failed_sub_slots > 0 {
+            appearance.reduced_sub_bodies += 1;
+            appearance.reduced_sub_faces += failed_sub_slots;
+        }
         if mesh.dropped_normal_shells > 0 {
             dropped_normal_shells += mesh.dropped_normal_shells;
             dropped_normal_bodies.push(name.clone());
@@ -961,7 +1148,7 @@ pub(super) fn emit(
             color: prepared.body_app.base_color,
             positions: &mesh.positions,
             triangles: &mesh.triangles,
-            groups: prepared.has_diff_colours.then_some(tri_groups.as_slice()),
+            groups: prepared.has_diff_groups.then_some(tri_groups.as_slice()),
         };
         match add_mesh_body(ir, &input, options) {
             Ok(summary) => {
@@ -982,6 +1169,21 @@ pub(super) fn emit(
                     totals.open_bodies.push(name.clone());
                     totals.open_edges += summary.open_edges + summary.non_manifold_edges;
                 }
+                if prepared.has_diff_colours && tri_colours.is_none() {
+                    uncoloured_mesh_bodies += 1;
+                }
+                if prepared.has_textures {
+                    if any_uv && missing_uv_shells > 0 {
+                        appearance.record_texture_note_n(
+                            "shells of textured bodies had no readable texture coordinates and received (0, 0)",
+                            missing_uv_shells,
+                        );
+                    } else if !any_uv {
+                        appearance.record_texture_note(
+                            "textured bodies had no readable texture coordinates and mesh textures were omitted",
+                        );
+                    }
+                }
                 appearance.bind_body_and_faces(
                     ctx,
                     &summary.body,
@@ -991,17 +1193,19 @@ pub(super) fn emit(
                     ir,
                 )?;
                 let extras = MeshExtras {
-                    tri_colours: prepared.has_diff_colours.then_some(tri_colours),
+                    tri_colours,
                     uvs: (prepared.has_textures && any_uv).then_some(uvs),
                     tri_textures,
                 };
-                if let Some(tessellation) = build_tessellation(scope, &summary.body, &mesh, extras)
+                if let Some(tessellation) =
+                    build_tessellation(scope, &summary.body, &mesh, extras, &mut tess_drops)
                 {
                     ir.model.tessellations.push(tessellation);
                 }
                 built.push(Some(Built { id: summary.body }));
             }
             Err(error) => {
+                appearance.rollback_assets_since(prev_assets, ir);
                 let body = body_id(scope);
                 let cause = match error {
                     MeshBrepError::Empty if names_absent_object => Cause::Unreadable,
@@ -1024,6 +1228,42 @@ pub(super) fn emit(
             &mut admitted,
             ADMIT_ENTITIES,
         )?;
+    }
+
+    if tess_drops.mesh > 0 {
+        losses.push(EdrawingsLossCode::ModelShellInvalid.note(format!(
+            "{} display meshes could not be constructed",
+            tess_drops.mesh
+        )));
+    }
+    if tess_drops.normals > 0 {
+        losses.push(EdrawingsLossCode::ModelShellInvalid.note(format!(
+            "{} display meshes dropped vertex normals because a referenced normal was non-finite",
+            tess_drops.normals
+        )));
+    }
+    if uncoloured_mesh_bodies > 0 {
+        losses.push(EdrawingsLossCode::AppearanceFaceColourReduced.note(format!(
+            "{uncoloured_mesh_bodies} bodies mix coloured sub-segments with uncoloured triangles; differing colours stay on B-rep faces and per-triangle display-mesh colours were omitted"
+        )));
+    }
+    if tess_drops.colours > 0 {
+        losses.push(EdrawingsLossCode::AppearanceFaceColourReduced.note(format!(
+            "{} display meshes dropped per-triangle colours because their length did not match the triangles",
+            tess_drops.colours
+        )));
+    }
+    if tess_drops.uvs > 0 {
+        appearance.record_texture_note_n(
+            "display meshes dropped texture coordinates because their length did not match the vertices",
+            tess_drops.uvs,
+        );
+    }
+    if tess_drops.tex_assignments > 0 {
+        appearance.record_texture_note_n(
+            "display meshes dropped texture assignments because their length did not match the triangles",
+            tess_drops.tex_assignments,
+        );
     }
 
     if shell_failure_count > 0 {
@@ -1196,7 +1436,9 @@ pub(super) fn emit(
             ctx,
             FinishInputs {
                 structure,
+                matcher: &matcher,
                 occurrences: &[],
+                single_node,
                 root_definition: root_def_id.as_ref(),
             },
             ir,
@@ -1270,7 +1512,6 @@ pub(super) fn emit(
         assembly_definition.insert(index, definition);
     }
 
-    let matcher = NodeMatcher::new(structure);
     let listed = listings(structure, &matcher);
     let mut invalid_placements = Vec::new();
     let mut inferred_visibility = Vec::new();
@@ -1397,7 +1638,9 @@ pub(super) fn emit(
         ctx,
         FinishInputs {
             structure,
+            matcher: &matcher,
             occurrences: &emitted_occurrence_list,
+            single_node: None,
             root_definition: Some(&root_id),
         },
         ir,
@@ -1412,4 +1655,296 @@ pub(super) fn emit(
 fn finish(ctx: &DecodeContext<'_>, ir: &mut CadIr, admitted: &mut u64) -> Result<bool, CodecError> {
     ctx.admit_entities(u64_from_index(ir.entity_count()), admitted, ADMIT_ENTITIES)?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use cadmpeg_ir::appearance::AppearanceTarget;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    use crate::loss::EdrawingsLossCode;
+    use crate::test_support::hsf::{box_shells, Item, Stream};
+    use crate::test_support::part_package;
+    use crate::EdrawingsCodec;
+
+    fn decode(
+        bytes: &[u8],
+    ) -> (
+        cadmpeg_ir::document::CadIr,
+        Vec<cadmpeg_ir::report::loss::LossNote>,
+    ) {
+        let decoded = EdrawingsCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode succeeds");
+        (decoded.ir().clone(), decoded.report().losses.clone())
+    }
+
+    fn emit_textured_part(
+        shell_uv_mask: &[bool],
+    ) -> (
+        cadmpeg_ir::document::CadIr,
+        Vec<cadmpeg_ir::report::loss::LossNote>,
+    ) {
+        let jpg: &[u8] = &[
+            0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01, 0x00,
+            0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9,
+        ];
+        let uv_tail = {
+            let mut t = vec![27, 2];
+            for f in [0.0_f32, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0] {
+                t.extend_from_slice(&f.to_le_bytes());
+            }
+            t
+        };
+        let mut s = Stream::new();
+        s.header(0).camera("default");
+        s.open("config0")
+            .open("sheet0")
+            .open("view0")
+            .open("3dmodel")
+            .open("includes");
+        s.open("instance0").open("part");
+        s.open("/include library/shared/body0");
+        s.raw(&[
+            b'V', 0x40, 0x00, b't', 3, b't', b'e', b'x', 3, b't', b'e', b'x', 0x01, 0xc0, 0x02,
+            0x00, 0x01, 0x01,
+        ]);
+        s.raw(b"i");
+        s.raw(&[0; 12]);
+        s.raw(&163_u32.to_le_bytes());
+        s.raw(&[3, b't', b'e', b'x', 2, 0, 0, 0, 2, 0, 0, 0, 2]);
+        s.raw(&u32::try_from(jpg.len()).unwrap().to_le_bytes());
+        s.raw(jpg);
+        s.raw(&[0x00, 0xff]);
+        s.material("diffuse texture=(tex)");
+        for _ in 0..6 {
+            s.shell_placeholder().slot();
+        }
+        s.close();
+        s.include("/include library/shared/body0");
+        s.close().close().close().close().close().close();
+        s.separator();
+        for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
+            let Item::Shell { points, strips } = item else {
+                continue;
+            };
+            let tail = if shell_uv_mask.get(idx).copied().unwrap_or(false) {
+                uv_tail.as_slice()
+            } else {
+                &[]
+            };
+            s.shell_with_tail(u32::try_from(idx).unwrap(), &points, &strips, tail);
+        }
+        s.separator().trailer_and_end();
+        decode(&part_package(&s.into_bytes()))
+    }
+
+    #[test]
+    fn textured_body_reports_partial_and_missing_shell_uvs() {
+        let (_, partial_losses) = emit_textured_part(&[true, false, false, false, false, false]);
+        assert!(partial_losses
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::AppearanceTextureReduced.kind()));
+        let (ir, none_losses) = emit_textured_part(&[false; 6]);
+        assert!(ir.model.tessellations[0].texture_coordinates().is_empty());
+        assert!(none_losses
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::AppearanceTextureReduced.kind()));
+    }
+
+    #[test]
+    fn unreferenced_nan_vertex_keeps_display_tessellation() {
+        let mut s = Stream::new();
+        s.header(0).camera("default");
+        s.open("config0")
+            .open("sheet0")
+            .open("view0")
+            .open("3dmodel")
+            .open("includes");
+        s.open("instance0").open("part");
+        s.open("/include library/shared/body0");
+        for _ in 0..6 {
+            s.shell_placeholder().slot();
+        }
+        s.close();
+        s.include("/include library/shared/body0");
+        s.close().close().close().close().close().close();
+        s.separator();
+        for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
+            let Item::Shell { mut points, strips } = item else {
+                continue;
+            };
+            if idx == 0 {
+                points.push([f32::NAN, 0.0, 0.0]);
+            }
+            s.shell(u32::try_from(idx).unwrap(), &points, &strips);
+        }
+        s.separator().trailer_and_end();
+
+        let (ir, _) = decode(&part_package(&s.into_bytes()));
+        assert_eq!(ir.geometry.bodies.len(), 1);
+        assert_eq!(ir.model.tessellations.len(), 1);
+    }
+
+    #[test]
+    fn uncoloured_body_with_coloured_sub_omits_invented_grey_mesh_colours() {
+        let mut s = Stream::new();
+        s.header(0).camera("default");
+        s.open("config0")
+            .open("sheet0")
+            .open("view0")
+            .open("3dmodel")
+            .open("includes");
+        s.open("instance0").open("part");
+        s.open("/include library/shared/body0");
+        s.open("body0sub0").colour([255, 0, 0]);
+        for _ in 0..3 {
+            s.shell_placeholder().slot();
+        }
+        s.close();
+        s.open("body0sub1");
+        for _ in 0..3 {
+            s.shell_placeholder().slot();
+        }
+        s.close().close();
+        s.include("/include library/shared/body0");
+        s.close().close().close().close().close().close();
+        s.separator();
+        for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
+            let Item::Shell { points, strips } = item else {
+                continue;
+            };
+            s.shell(u32::try_from(idx).unwrap(), &points, &strips);
+        }
+        s.separator().trailer_and_end();
+
+        let (ir, losses) = decode(&part_package(&s.into_bytes()));
+        assert_eq!(ir.model.tessellations.len(), 1);
+        assert!(ir.model.tessellations[0].colors().is_none());
+        assert!(ir
+            .model
+            .appearance_bindings
+            .iter()
+            .any(|b| matches!(b.target.entity, AppearanceTarget::Face(_))));
+        assert!(losses
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::AppearanceFaceColourReduced.kind()));
+    }
+
+    #[test]
+    fn emit_design_counts_unmatched_display_state_components() {
+        let mut s = Stream::new();
+        s.header(0).camera("default");
+        s.open("config0");
+        s.open("displaystates");
+        s.user_option("current=disp0");
+        s.open("disp0");
+        s.open("comp0")
+            .user_option("path=missing_sub/missing_part,vis=off")
+            .close();
+        s.close().close();
+        s.open("sheet0")
+            .open("view0")
+            .open("3dmodel")
+            .open("includes");
+        s.open("assempart0").open("part");
+        s.open("/include library/shared/body0");
+        for _ in 0..6 {
+            s.shell_placeholder().slot();
+        }
+        s.close();
+        s.include("/include library/shared/body0");
+        s.close().close();
+        s.open("assempart1").open("part");
+        s.include("/include library/shared/body0");
+        s.close().close();
+        s.close().close().close().close().close();
+        s.separator();
+        for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
+            let Item::Shell { points, strips } = item else {
+                continue;
+            };
+            s.shell(u32::try_from(idx).unwrap(), &points, &strips);
+        }
+        s.separator().trailer_and_end();
+
+        let (_, losses) = decode(&part_package(&s.into_bytes()));
+        assert!(losses
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::StructureDisplayStatesDropped.kind()));
+    }
+
+    #[test]
+    fn build_tessellation_drops_only_bad_extras() {
+        use super::{body_id, build_tessellation, MeshData, MeshExtras, TessellationDrops};
+        use cadmpeg_ir::assets::AssetId;
+        use cadmpeg_ir::topology::Color;
+        use cadmpeg_ir::units::FinitePoint2;
+
+        let body = body_id("body0");
+        let mesh = MeshData {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            triangles: vec![[0, 1, 2]],
+            normals: None,
+            dropped_normal_shells: 0,
+            dropped_normals_error: None,
+        };
+        let asset = AssetId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "model", "asset"),
+            0,
+        );
+
+        let mut drops = TessellationDrops::default();
+        let tess = build_tessellation(
+            "body0",
+            &body,
+            &mesh,
+            MeshExtras {
+                tri_colours: Some(vec![Color::from_rgba8(255, 0, 0, 255); 2]),
+                uvs: Some(vec![FinitePoint2::ZERO; 3]),
+                tri_textures: vec![Some(asset.clone())],
+            },
+            &mut drops,
+        )
+        .expect("bad colours keep mesh and uvs");
+        assert_eq!(drops.colours, 1);
+        assert!(tess.colors().is_none());
+        assert_eq!(tess.texture_coordinates().len(), 1);
+
+        let mut drops = TessellationDrops::default();
+        let tess = build_tessellation(
+            "body0",
+            &body,
+            &mesh,
+            MeshExtras {
+                tri_colours: Some(vec![Color::from_rgba8(255, 0, 0, 255)]),
+                uvs: Some(vec![FinitePoint2::ZERO; 2]),
+                tri_textures: vec![Some(asset.clone())],
+            },
+            &mut drops,
+        )
+        .expect("bad uvs keep mesh and colours");
+        assert_eq!(drops.uvs, 1);
+        assert!(tess.colors().is_some());
+        assert!(tess.texture_coordinates().is_empty());
+
+        let mut drops = TessellationDrops::default();
+        let tess = build_tessellation(
+            "body0",
+            &body,
+            &mesh,
+            MeshExtras {
+                tri_colours: Some(vec![Color::from_rgba8(255, 0, 0, 255)]),
+                uvs: Some(vec![FinitePoint2::ZERO; 3]),
+                tri_textures: vec![Some(asset); 2],
+            },
+            &mut drops,
+        )
+        .expect("bad texture assignments keep mesh, colours, and uvs");
+        assert_eq!(drops.tex_assignments, 1);
+        assert!(tess.colors().is_some());
+        assert_eq!(tess.texture_coordinates().len(), 1);
+    }
 }
