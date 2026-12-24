@@ -193,17 +193,21 @@ fn chain_sits(
     )?;
     let target = *carriers.get(&(stream, *last))?;
     components.roots.get(&target.component_record_index)?;
+    names_target(path, target).then_some(ChainSits {
+        containers,
+        target: target.owner_entity == holder,
+    })
+}
+
+/// Whether the elements of `path` name `carrier` and its component.
+fn names_target(path: &DesignComponentPath, carrier: &DesignComponentOccurrence) -> bool {
     let names = |kind, record_index| {
         path.elements
             .iter()
             .any(|element| element.kind == kind && element.record_index == record_index)
     };
-    (names(Kind::Component, target.component_record_index)
-        && names(Kind::Occurrence, u64::from(target.record_index)))
-    .then_some(ChainSits {
-        containers,
-        target: target.owner_entity == holder,
-    })
+    names(Kind::Component, carrier.component_record_index)
+        && names(Kind::Occurrence, u64::from(carrier.record_index))
 }
 
 /// The pose of the one two-element component path that names `carrier`, unless
@@ -217,6 +221,37 @@ pub(crate) fn current_pose<'c>(
         .current_pose
         .as_ref()
         .filter(|pose| !superseded.contains_key(&(stream, pose.carrier_record_index)))
+}
+
+/// The carriers, by native record, that have a two-element component path and no
+/// pose from a record: that path is superseded, and no record with a chain that
+/// is not superseded has the carrier as its target.
+pub(crate) fn superseded_poses(
+    paths: &[DesignComponentPath],
+    occurrences: &[DesignComponentOccurrence],
+    components: &BTreeMap<String, StreamComponents>,
+) -> BTreeSet<String> {
+    let superseded = superseded_paths(paths, occurrences, components);
+    if superseded.is_empty() {
+        return BTreeSet::new();
+    }
+    let posed = |carrier: &DesignComponentOccurrence| {
+        paths.iter().any(|path| {
+            crate::ids::native_stream(&path.id).is_some_and(|stream| {
+                crate::ids::native_stream(&carrier.id) == Some(stream)
+                    && !superseded.contains_key(&(stream, path.carrier_record_index))
+            }) && names_target(path, carrier)
+        })
+    };
+    occurrences
+        .iter()
+        .filter(|carrier| {
+            carrier.current_pose.is_some()
+                && current_pose(carrier, &superseded).is_none()
+                && !posed(carrier)
+        })
+        .map(|carrier| carrier.id.clone())
+        .collect()
 }
 
 /// Mark each current pose whose component path has a superseded occurrence

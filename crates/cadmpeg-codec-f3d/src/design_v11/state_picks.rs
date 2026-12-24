@@ -221,6 +221,12 @@ pub(crate) fn resolve_scopes(
             )
         });
         let Some(states) = states else {
+            if stores_no_state(scopes, evaluations, request.scope_definition) {
+                charge_loft_sections_without_states(
+                    owned.iter().map(|(feature, _, _)| &**feature),
+                    &mut walked.losses,
+                );
+            }
             return Ok::<_, CodecError>((walked, None));
         };
         let derives = owned
@@ -1413,6 +1419,9 @@ struct OperandSlots<'a> {
     /// component.
     component_bodies: HashMap<OperandKey<'a>, Option<(&'a str, i64)>>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
+    /// Every face operand with face slots of which none carries every
+    /// reference of the first prefix operand of its recipe.
+    partly_named_faces: HashSet<OperandKey<'a>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: HashMap<OperandKey<'a>, Option<&'a str>>,
     vertices: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
@@ -1478,6 +1487,15 @@ impl<'a> OperandSlots<'a> {
                     (operand.resolved_face_slots.clone(), false),
                 ))
             }));
+        let partly_named_faces = records
+            .design_face_operands
+            .iter()
+            .filter(|operand| crate::history::face_operand_history::is_partly_named(operand))
+            .filter_map(|operand| {
+                let stream = native_stream(&operand.id)?;
+                Some((stream, operand.scope_record_index, operand.record_index()))
+            })
+            .collect();
 
         let datum_scopes = records
             .design_parameter_scopes
@@ -1856,6 +1874,7 @@ impl<'a> OperandSlots<'a> {
             disputed_bodies,
             component_bodies,
             faces,
+            partly_named_faces,
             edges,
             edge_sources,
             vertices,
@@ -2934,6 +2953,65 @@ struct ScopeStates<'a> {
     evaluations: FastMap<(PosKey, Option<ConfigurationId>), Vec<LiveState>>,
 }
 
+/// Whether the document stores no state of the scope `definition`.
+fn stores_no_state(
+    scopes: &[cadmpeg_ir::design::scope::DesignScope],
+    evaluations: &[cadmpeg_ir::design::evaluation::Evaluation],
+    definition: &ProductDefinitionId,
+) -> bool {
+    scopes
+        .iter()
+        .find(|scope| &scope.definition == definition)
+        .is_none_or(|scope| scope.current.is_empty() && scope.unproduced.is_empty())
+        && !evaluations
+            .iter()
+            .any(|evaluation| &evaluation.scope == definition && evaluation.content.is_some())
+}
+
+/// Whether `pick` names an operand record alone, outside a Sketch.
+fn is_unscoped_native(pick: &Picked) -> bool {
+    pick.resolved.is_none()
+        && pick.context.is_none()
+        && pick.target == (PickTarget::Native { within: None })
+}
+
+fn unstored_loft_section(at: &str) -> (F3dLossCode, String) {
+    (
+        F3dLossCode::FeatureLoftSectionUnresolved,
+        format!(
+            "its {at} section keeps its native references because the document does not store the input state of the feature"
+        ),
+    )
+}
+
+/// Charge each native Loft section of `features`, whose scope stores no state.
+fn charge_loft_sections_without_states<'a>(
+    features: impl Iterator<Item = &'a cadmpeg_ir::design::feature::Feature>,
+    losses: &mut Vec<LossNote>,
+) {
+    for feature in features {
+        let FeatureOperation::Loft(loft) = &feature.definition.operation else {
+            continue;
+        };
+        for (list, sections) in [("sections", &loft.sections), ("cross", &loft.cross)] {
+            for (index, section) in sections.iter().enumerate() {
+                let (field, profile) = match &section.form {
+                    SectionForm::Profile(profile) => ("form", profile),
+                    SectionForm::Placed { profile, .. } => ("form.profile", profile),
+                };
+                let native = matches!(
+                    &profile.picks,
+                    Picks::Named(members) if members.as_slice().iter().any(is_unscoped_native)
+                );
+                if native && matches!(profile.at, Anchor::Input) {
+                    let (code, reason) = unstored_loft_section(&format!("{list}.{index}.{field}"));
+                    losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
+                }
+            }
+        }
+    }
+}
+
 struct ScopeMeta {
     owned_features: FastSet<FeatureId>,
     entering: FastMap<FeatureId, PosKey>,
@@ -3054,14 +3132,14 @@ impl<'a> ScopeStates<'a> {
         meta: ScopeMeta,
         shared_base: Option<&'a SharedBaseGeometry>,
     ) -> Option<Self> {
+        if stores_no_state(scopes, evals, scope_def) {
+            return None;
+        }
         let scope = scopes.iter().find(|scope| &scope.definition == scope_def)?;
         let scope_evals: Vec<&cadmpeg_ir::design::evaluation::Evaluation> = evals
             .iter()
             .filter(|eval| &eval.scope == scope_def && eval.content.is_some())
             .collect();
-        if scope.current.is_empty() && scope.unproduced.is_empty() && scope_evals.is_empty() {
-            return None;
-        }
 
         let mut pool = EntityPool::default();
         let mut topo = TopoIndex::new(geometry, shared_base);
@@ -4056,6 +4134,76 @@ impl FeatureWalker<'_, '_> {
             }
         }
         self.unresolved.extend(out);
+    }
+
+    /// Drop the witness of each unresolved pick whose face slots name no face
+    /// of the stored states of `selection` and lack a name of its recipe. Such
+    /// a face belongs to a copy of the body that holds the selected face.
+    fn withdraw_absent_face_witnesses<O: MemberOrder>(
+        &mut self,
+        role: &str,
+        selection: &mut Selection<O>,
+    ) {
+        let stored = self.states.of_feature(self.feature).anchored(&selection.at);
+        let Picks::Named(members) = &mut selection.picks else {
+            return;
+        };
+        if stored.is_empty() {
+            return;
+        }
+        let withdrawn = |pick: &Picked| {
+            pick.witness.is_some()
+                && pick.resolved.is_none()
+                && pick.context.is_none()
+                && pick.target == (PickTarget::Native { within: None })
+                && self.names_absent_faces(&stored, pick)
+        };
+        if !members.as_slice().iter().any(withdrawn) {
+            return;
+        }
+        let mut picks = members.as_slice().to_vec();
+        let mut records = Vec::new();
+        for pick in &mut picks {
+            if withdrawn(pick) {
+                pick.witness = None;
+                records.extend(integer_native_record(pick));
+            }
+        }
+        if let Ok(rebuilt) = Members::new(picks) {
+            *members = rebuilt;
+            self.unresolved.extend(records.into_iter().map(|record| {
+                (
+                    F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                    format!("its {role} pick {record} states no witness geometry: its face is outside the input state and lacks a name of its recipe"),
+                )
+            }));
+        }
+    }
+
+    /// Whether the operand of `pick` resolves to face slots of which `stored`
+    /// holds none, and which lack a name of its recipe.
+    fn names_absent_faces(&self, stored: &[&LiveState], pick: &Picked) -> bool {
+        let Some(record) = integer_native_record(pick) else {
+            return false;
+        };
+        let key = (self.stream, self.scope_record_index, record);
+        self.slots.partly_named_faces.contains(&key)
+            && self
+                .slots
+                .resolve(key, ExpectedKind::FaceOrBody)
+                .is_some_and(|(kind, slots, _)| {
+                    kind == EntityKind::Face
+                        && !slots.is_empty()
+                        && slots.iter().all(|slot| {
+                            self.states.slot_entities(
+                                stored,
+                                self.prefix,
+                                self.brep_source,
+                                kind,
+                                *slot,
+                            ) == 0
+                        })
+                })
     }
 
     fn unresolved_reason(
@@ -5435,15 +5583,16 @@ impl FeatureWalker<'_, '_> {
                         faces,
                     );
                 }
-                if let Some(Span::Between { start, end }) = &extrude.span {
+                if let Some(Span::Between { start, end }) = &mut extrude.span {
                     for (name, limit) in [("span start", start), ("span end", end)] {
-                        if let Limit::ToGeometry { target, .. } = limit.as_ref() {
+                        if let Limit::ToGeometry { target, .. } = &mut **limit {
                             self.unresolved_picks(
                                 F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
                                 name,
                                 ExpectedKind::FaceOrBody,
                                 target,
                             );
+                            self.withdraw_absent_face_witnesses(name, target);
                         }
                     }
                 }
@@ -6145,14 +6294,9 @@ impl FeatureWalker<'_, '_> {
     }
 
     fn loft_profile_selection(&mut self, at: &str, selection: &mut Selection<Ordered>) {
-        let has_unscoped_native = |pick: &Picked| {
-            pick.resolved.is_none()
-                && pick.context.is_none()
-                && pick.target == (PickTarget::Native { within: None })
-        };
         let has_native = match &selection.picks {
             Picks::Unread => return,
-            Picks::Named(members) => members.as_slice().iter().any(has_unscoped_native),
+            Picks::Named(members) => members.as_slice().iter().any(is_unscoped_native),
             Picks::Rule { .. } => true,
         };
         if !has_native {
@@ -6174,7 +6318,15 @@ impl FeatureWalker<'_, '_> {
                 .of_feature(self.feature)
                 .names_unstored(&selection.at)
             {
+                let cleared = self.unstored;
                 self.unstored_selection(at, selection);
+                let native = matches!(
+                    &selection.picks,
+                    Picks::Named(members) if members.as_slice().iter().any(is_unscoped_native)
+                );
+                if native && self.unstored == cleared {
+                    self.loft_losses.push(unstored_loft_section(at));
+                }
             } else {
                 self.loft_losses.push((
                     F3dLossCode::FeatureLoftSectionUnresolved,
@@ -6196,7 +6348,7 @@ impl FeatureWalker<'_, '_> {
         let mut edge_indices = Vec::new();
         let mut unresolved = Vec::new();
         for (index, pick) in picks.iter_mut().enumerate() {
-            if !has_unscoped_native(pick) {
+            if !is_unscoped_native(pick) {
                 match pick.resolved.as_deref() {
                     Some([EntityRef::Face(_)]) => face_indices.push(index),
                     Some([EntityRef::Edge(_)]) => edge_indices.push(index),

@@ -59,6 +59,7 @@ use crate::loss::AlibreLossCode;
 use crate::merge::{merge_component, scoped_datums};
 use crate::nested::{answered, Answer, Below, Facts, Members as NamedMembers, Reached};
 use crate::operands::{self, Elements};
+use crate::parameters;
 use crate::part21;
 use crate::references::{self, extensions, Reference, EXTENSIONS};
 
@@ -381,6 +382,20 @@ fn decode_assembly_with_facts<'a>(
         cadmpeg_ir::identity_key!("root"),
     );
     constrain(&mut build, &model, &owned, &prototypes);
+    let features = &build.ir.design.features;
+    let stated = parameters::of_assembly(
+        &model,
+        &root,
+        |constraint| {
+            let joint = joint_id(constraint);
+            features
+                .iter()
+                .any(|feature| feature.id == joint)
+                .then_some(joint)
+        },
+        &mut build.losses,
+    )?;
+    build.ir.design.parameters.extend(stated);
     if let Some(definition) =
         build
             .ir
@@ -388,6 +403,7 @@ fn decode_assembly_with_facts<'a>(
     {
         definition.kind = Some(ProductDefinitionKind::Assembly);
         definition.source_name = name;
+        definition.units = model.display_units.system();
         definition.occurrences.clone_from(&owned);
     }
     let active = configure(&mut build, &model, &owned, &prototypes, &root);
@@ -431,17 +447,9 @@ fn decode_assembly_with_facts<'a>(
 /// grounding, the group of its joint features, the `active` configuration, and as unproduced bodies the bodies
 /// of the definitions the scope spans, which no member produces. An assembly
 /// with one configuration, no anchored inclusion, no flexible inclusion, no
-/// occurrence in another configuration than the active one of its component, and
-/// no joint has no scope.
+/// occurrence in another configuration than the active one of its component, no
+/// joint, and no parameter has no scope.
 fn scope(build: &mut Build, active: Option<ConfigurationId>) {
-    if build.grounded.is_empty()
-        && build.flexible.is_empty()
-        && build.configured.is_empty()
-        && active.is_none()
-        && build.joints.is_none()
-    {
-        return;
-    }
     let Some(root) = build
         .ir
         .model
@@ -451,6 +459,18 @@ fn scope(build: &mut Build, active: Option<ConfigurationId>) {
     else {
         return;
     };
+    let parameters = &build.ir.design.parameters;
+    if build.grounded.is_empty()
+        && build.flexible.is_empty()
+        && build.configured.is_empty()
+        && active.is_none()
+        && build.joints.is_none()
+        && parameters
+            .iter()
+            .all(|parameter| parameter.scope != root.id)
+    {
+        return;
+    }
     let occurrences = root
         .occurrences
         .iter()
@@ -598,6 +618,14 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
             names.join(", ")
         )));
     }
+    losses.extend(model.losses.iter().cloned());
+    losses.push(AlibreLossCode::HistoryPresentationUnmapped.note(
+        match (model.display_units.length, model.display_units.angle) {
+            (Some(_), Some(_)) => "document profile pairs other than Default Units and the primary length and angle units, measurement format controls, font, hatch, and version records of the assembly are not mapped",
+            (Some(_), None) => "document profile pairs other than Default Units and the primary length unit, measurement format controls, font, hatch, and version records of the assembly are not mapped",
+            (None, _) => "document profile pairs other than Default Units, measurement format, font, hatch, and version records of the assembly are not mapped",
+        },
+    ));
     if model.relation_references > 0 {
         losses.push(AlibreLossCode::AssemblyEntitiesUnread.note(format!(
             "the assembly entity lists {} reference(s) at attributes 22 and 23, which the reader does not map",
@@ -1439,6 +1467,14 @@ fn connector(
     }
 }
 
+/// The id of the joint that `constraint` states.
+fn joint_id(constraint: &Constraint) -> FeatureId {
+    FeatureId::compose(
+        &cadmpeg_ir::identity_namespace!("alibre", "design", "feature"),
+        constraint.id,
+    )
+}
+
 /// The joint that a constraint states, or the reason it states none.
 fn mate(
     build: &Build,
@@ -1507,9 +1543,11 @@ fn mate(
                 }
                 let angle = Angle::new(stated)
                     .ok_or_else(|| "the angle of the mate is not finite".to_owned())?;
+                let angle = parameters::driver(model, constraint)
+                    .map_or(Dimension::Literal(angle), Dimension::Parameter);
                 (
                     JointKind::Angle {
-                        angle: Some(Dimension::Literal(angle)),
+                        angle: Some(angle),
                         limits: None,
                     },
                     None,
@@ -1527,10 +1565,18 @@ fn mate(
                             "the placements of the file put the planes {separation} mm apart, and the mate states {distance} mm"
                         ));
                     }
-                    Some(_) => {
-                        Some(Length::new(separation).ok_or_else(|| {
+                    Some(distance) => {
+                        let length = Length::new(separation).ok_or_else(|| {
                             "the separation of the planes is not finite".to_owned()
-                        })?)
+                        })?;
+                        // The parameter holds the distance without its side.
+                        Some(match parameters::driver(model, constraint) {
+                            None => Dimension::Literal(length),
+                            Some(driver) if near(separation, distance) => {
+                                Dimension::Parameter(driver)
+                            }
+                            Some(driver) => Dimension::Negated(driver),
+                        })
                     }
                     None if !near(separation, 0.0) => {
                         return Err(format!(
@@ -1540,9 +1586,7 @@ fn mate(
                     None => None,
                 };
                 (
-                    JointKind::Coincident {
-                        offset: offset.map(Dimension::Literal),
-                    },
+                    JointKind::Coincident { offset },
                     Some(match sense {
                         Sense::Forward => Alignment::Aligned,
                         Sense::Reversed => Alignment::Opposed,
@@ -1553,10 +1597,7 @@ fn mate(
     };
     Ok(Feature {
         unstated: None,
-        id: FeatureId::compose(
-            &cadmpeg_ir::identity_namespace!("alibre", "design", "feature"),
-            constraint.id,
-        ),
+        id: joint_id(constraint),
         name: NonBlankString::new(constraint.name.clone()).map(|name| name.as_str().to_owned()),
         suppressed: None,
         definition: FeatureDefinition {

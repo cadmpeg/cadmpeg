@@ -27,8 +27,8 @@ use super::direct_face::{
 };
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
-    DesignExtrudeStart, DesignExtrudeTargetWords, DesignExtrudeWalls,
+    DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
+    DesignExtrudeTargetWords, DesignExtrudeWalls,
 };
 use super::fixed_parameters::{
     DesignFixedChamferParameters, DesignFixedExtrudeParameters, DesignFixedFilletParameters,
@@ -334,6 +334,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_chamfer_sets,
     super::chamfer_set::DesignChamferSetList,
     "chamfer_sets"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_chamfer_specification,
+    super::chamfer_set::DesignChamferSpecification,
+    "chamfer_specification"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_extrude_prologue,
@@ -892,7 +897,7 @@ impl ScopePayloadCompleteness for crate::records::feature::hole::DesignHoleScope
 
 impl ScopePayloadCompleteness for super::chamfer_set::DesignChamferScope {
     fn is_uninterpreted(&self) -> bool {
-        self.fixed.is_none() && self.sets.is_none()
+        self.fixed.is_none() && self.sets.is_none() && self.specification.is_none()
     }
 }
 
@@ -1872,6 +1877,13 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_chamfer_sets"
     )]
     chamfer_sets: Option<super::chamfer_set::DesignChamferSetList>,
+    /// Specification that the prefix of a Chamfer scope stores in place of a set list.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_chamfer_specification"
+    )]
+    chamfer_specification: Option<super::chamfer_set::DesignChamferSpecification>,
     /// Path-feature construction and Sweep sketch profile.
     #[serde(flatten)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2832,9 +2844,12 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         if wire.fillet_sets.is_some() {
             present.push("fillet_sets");
         }
-        // A chamfer scope keeps its fixed lanes beside its set list, so both
-        // fields are one payload family.
-        if wire.fixed_chamfer_parameters.is_some() || wire.chamfer_sets.is_some() {
+        // A chamfer scope keeps its fixed lanes beside its set list or its
+        // specification, so the three fields are one payload family.
+        if wire.fixed_chamfer_parameters.is_some()
+            || wire.chamfer_sets.is_some()
+            || wire.chamfer_specification.is_some()
+        {
             present.push("chamfer");
         }
         if wire.combine_operation.is_some() || wire.combine_named_tail.is_some() {
@@ -2922,6 +2937,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                 DesignScopePayload::Chamfer(super::chamfer_set::DesignChamferScope {
                     fixed: wire.fixed_chamfer_parameters.take(),
                     sets: wire.chamfer_sets.take(),
+                    specification: wire.chamfer_specification.take(),
                 })
             }
             DesignFeatureKind::Combine => DesignScopePayload::Combine(DesignCombineScope {
@@ -3283,6 +3299,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.fillet_sets.is_some()
             || wire.fixed_chamfer_parameters.is_some()
             || wire.chamfer_sets.is_some()
+            || wire.chamfer_specification.is_some()
             || wire.combine_operation.is_some()
             || wire.combine_named_tail.is_some()
             || wire.split_face_operation.is_some()
@@ -3708,6 +3725,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             fillet_sets: None,
             fixed_chamfer_parameters: None,
             chamfer_sets: None,
+            chamfer_specification: None,
             path_feature: None,
             combine_operation: None,
             combine_named_tail: None,
@@ -3862,6 +3880,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::Chamfer(value) => {
                 wire.fixed_chamfer_parameters = value.fixed;
                 wire.chamfer_sets = value.sets;
+                wire.chamfer_specification = value.specification;
             }
             DesignScopePayload::Combine(value) => {
                 wire.combine_operation = value.operation;
@@ -4880,6 +4899,15 @@ impl DesignParameterScope {
         }
     }
 
+    pub(crate) fn chamfer_specification(
+        &self,
+    ) -> Option<&super::chamfer_set::DesignChamferSpecification> {
+        match &self.payload {
+            DesignScopePayload::Chamfer(value) => value.specification.as_ref(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn fillet_sets(&self) -> Option<&super::fillet_set::DesignFilletSetList> {
         match &self.payload {
             DesignScopePayload::Fillet(value) => value.sets.as_ref(),
@@ -5161,35 +5189,6 @@ impl DesignParameterScope {
             .and_then(|extrude| extrude.extrude_target_words)
     }
 
-    pub(crate) fn is_legacy_class_330_symmetric_distance(&self) -> bool {
-        use crate::layout::legacy_class_330_symmetric_extrude_frame as layout;
-
-        let Some(DesignExtrudePrologue::LegacyShifted {
-            operation_prefix_marker_offset: None,
-            operation: DesignExtrudeOperation::NewBody,
-            direction_face_extend_values: [3, 2],
-            side_extent_discriminators: [1, 0],
-            side_extent_discriminator_offsets,
-            extent: Some(DesignExtrudeExtent::SymmetricDistance),
-            direction_reversed: false,
-            solid_operation: true,
-            start: DesignExtrudeStart::ProfilePlane,
-            ..
-        }) = self.extrude_prologue()
-        else {
-            return false;
-        };
-        self.class_tag.as_str() == "330"
-            && self.paired_class_tag.as_str() == "262"
-            && self.frame_length == u64_from_index(layout::LEN)
-            && self.reference_count_offset.checked_sub(self.byte_offset)
-                == Some(u64_from_index(layout::REFERENCE_COUNT))
-            && self.reference_members.len() == index_from_u32(layout::REFERENCE_COUNT_VALUE)
-            && side_extent_discriminator_offsets.map(|offset| offset.checked_sub(self.byte_offset))
-                == [layout::FIRST_SIDE_EXTENT, layout::SECOND_SIDE_EXTENT]
-                    .map(|offset| Some(u64_from_index(offset)))
-    }
-
     pub(crate) fn assumes_symmetric_distance_each_side(&self, indexed_along: bool) -> bool {
         !indexed_along
             && self
@@ -5228,16 +5227,6 @@ impl DesignParameterScope {
         }
         let closing = members.next()?;
         (operand_record.checked_add(3) == Some(closing)).then_some(closing)
-    }
-
-    pub(crate) fn legacy_class_330_profile_member_ordinal(&self) -> Option<u32> {
-        if self.is_legacy_class_330_symmetric_distance() {
-            Some(1)
-        } else if self.is_legacy_class_330_blind_cut() {
-            Some(3)
-        } else {
-            None
-        }
     }
 
     #[cfg(test)]

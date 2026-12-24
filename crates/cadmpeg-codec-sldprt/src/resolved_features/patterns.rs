@@ -7,10 +7,11 @@ use std::ops::Range;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::axes::{
-    circular_pattern_axes, line_blocks, linear_pattern_display_directions,
+    circular_pattern_axes, line_blocks, line_segment, linear_pattern_display_directions,
     temporary_axis_reference, typed_linear_pattern_dimensions, without_rounding, LineBlock,
     TypedRun,
 };
@@ -23,6 +24,7 @@ use super::reference_geometry::explicit_reference_plane_frame;
 use super::scalars::FeatureObjects;
 use super::selections::generated_surface_identities;
 use crate::carchive::declaration::declaration_at;
+use crate::carchive::reader::WalkedLine;
 use crate::classification::{classify, native_object_class, FeatureClass, NativeClassKind};
 use crate::design_read::nodes::Node;
 use crate::history::literals::parse_positive_dimension_length_mm;
@@ -55,6 +57,23 @@ pub(crate) struct PatternDirection {
     /// The start and the end of the segment of the line, in millimetres;
     /// `None` where the lane stores no line block.
     pub(crate) segment: Option<(FinitePoint3, FinitePoint3)>,
+}
+
+impl PatternDirection {
+    /// The direction along the sketch line that a reference holds, with the
+    /// segment of that line and no reverse flag.
+    pub(crate) fn of_line(line: &WalkedLine) -> Option<Self> {
+        const NATIVE_TO_IR: f64 = 1000.0;
+        let [length, x, y, z, along @ ..] = line.held;
+        let [x, y, z] = [x, y, z].map(|value| value * NATIVE_TO_IR);
+        let origin = FinitePoint3::new(Point3::new(x, y, z))?;
+        let line = UnitVector3::normalized(Vector3::new(along[0], along[1], along[2]))?;
+        Some(Self {
+            line,
+            reversed: None,
+            segment: line_segment(origin, line, length),
+        })
+    }
 }
 
 /// The operands that the lane objects of a pattern store, each with the

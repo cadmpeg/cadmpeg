@@ -9,6 +9,11 @@ F06b: rectangle x=20..30, z=0..40, revolved 270 degrees about Z.
 F15b: the same rectangle, 90 degrees on the first side and 45 on the second.
 F15c: the same rectangle, a symmetric total sweep of 180 degrees.
 
+Patterns of a hole, each a MultiTransform of two linear patterns with pitch 10:
+
+F05a: 3 by 2 holes.
+F05b: 4 by 2 holes.
+
 Sheet metal base wall and fold, made with the SheetMetal add-on:
 
 S08a: sheet metal base wall, 2 mm thick and 40 mm long, from an open profile of 50 mm and 30 mm, bend radius 1 mm.
@@ -32,6 +37,11 @@ S06a: S02a with a round relief that no gap cuts.
 S09a: S02a with a contour sketch.
 S11a: S02a in its unfolded state.
 S13d: the plate with a pattern of holes and no wall, with a flat pattern about its top face.
+
+Appearance:
+
+F11b: box pad 20 x 30 x 10 in red with one blue face.
+A10a: assembly of two links to an external box part; the first link has its own blue material. The part file is not included.
 
 Assemblies of two linked files, P01a (a pad) and P02a (a revolution), which are
 not in the corpus. P01a is grounded, and P02a is at x=70. Each has a Distance

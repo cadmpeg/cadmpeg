@@ -172,6 +172,8 @@ fn over_face_at(z: f64, form: Form, normal: Vector3, reversed: bool) -> Document
     let mut extrusion = extrusion(stored(form));
     let profile = DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
         sketch_absent: false,
+        text_record_index: None,
+        selection_unread: false,
         scope_reference_ordinal: 0,
         record_index: 101,
         byte_offset: 300,
@@ -342,6 +344,16 @@ fn an_owned_distance_construction_takes_its_side_from_the_prologue() {
         assert_eq!(reversed(&stated), Some(side));
         assert_eq!(limits(&stated), (&Limit::AtOrigin, &literal(8.0)));
     }
+}
+
+#[test]
+fn a_profile_group_whose_member_does_not_read_is_native_with_its_loss() {
+    let stated = length(document(DISTANCE), "AlongDistance", 8.0).stated();
+    assert!(stated.native("profile"));
+    let [pick] = picks(&extrude(&stated).profile) else {
+        panic!("one pick")
+    };
+    assert_eq!(pick.target, PickTarget::Native { within: None });
 }
 
 #[test]
@@ -1060,6 +1072,36 @@ fn a_start_on_no_face_is_an_offset_only_before_a_face() {
         let stated = document.groups([held]).stated();
         let origin = extrude(&stated).origin.as_ref();
         assert_eq!(matches!(origin, Some(ExtrudeOrigin::Offset(_))), offset);
+    }
+}
+
+/// The one group of bodies of a side that goes through all selects no start
+/// face.
+#[test]
+fn a_start_on_no_face_before_a_through_all_side_is_an_offset() {
+    let cut = Form {
+        start: DesignExtrudeStart::FromFace,
+        operation: DesignExtrudeOperation::Cut,
+        ..to(DesignExtrudeExtent::OneSidedThroughAll)
+    };
+    let absent = F3dLossCode::FeatureExtrudeStartFaceAbsentAssumed;
+    let bodies = group(1, 120, &[121], DesignOperandRole::ROLE_0X5);
+    let mut named = group(1, 120, &[121], DesignOperandRole::ROLE_0X5);
+    named.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+        encoding: DesignExtrudeFaceEncoding::SelectedStart,
+        usage: DesignExtrudeFaceRole::Termination,
+    };
+    let start = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
+    for (held, offset) in [(bodies, true), (named, true), (start, false)] {
+        let document = length(document(cut), "ProfileOffset", 2.0);
+        let stated = document.groups([held]).stated();
+        assert!(!stated.lost("the end faces"));
+        assert_eq!(
+            extrude(&stated).origin == Some(ExtrudeOrigin::Offset(parameter(0))),
+            offset
+        );
+        assert_eq!(charged(&stated, absent), offset);
+        assert_eq!(*limits(&stated).1, Limit::ThroughAll);
     }
 }
 
@@ -1797,11 +1839,13 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
     );
 }
 
+mod absent_limits;
 mod cut_taper;
 mod direction_to_target;
 mod opaque_walls;
 mod plane_targets;
 mod side_controls;
+mod sketch_operands;
 mod spatial_profile;
 mod symmetric_measure;
 mod tapered_through_all;

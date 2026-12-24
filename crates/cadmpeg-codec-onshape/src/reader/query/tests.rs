@@ -276,3 +276,12 @@ fn a_make_id_sketch_query_preserves_the_named_feature_and_entity() {
     ))
     .is_err());
 }
+
+#[test]
+fn a_boolean_takes_no_slot_of_the_value_table() {
+    // Values are numbered as they complete: `a` is 0, the Boolean takes no number, and `b` is 1.
+    let value = query::resolved(&compressed("%M3S1$aFS1$bR1S1$cR0")).unwrap();
+    assert_eq!(value, json!({"a": false, "b": "b", "c": "a"}));
+    let value = query::resolved(&compressed("%M2S1$aTS1$bR1")).unwrap();
+    assert_eq!(value, json!({"a": true, "b": "b"}));
+}
