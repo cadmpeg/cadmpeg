@@ -3422,6 +3422,7 @@ fn decode_scanned_document<'a>(
         let mut primary_kernel: Option<crate::container::KernelFraming> = None;
         let qualify_ids = model_selection.blob_names.len() > 1;
         let mut brep = Brep::default();
+        let mut past_tags = Vec::new();
         let mut body_visibilities = Vec::new();
         let mut decoded_brep_count = 0usize;
         let mut past_brep_count = 0usize;
@@ -3475,6 +3476,7 @@ fn decode_scanned_document<'a>(
                 for (&candidate, stream) in wave_breps.iter().zip(streams) {
                     let stream = stream?;
                     brep_given_up.extend(stream.given_up);
+                    past_tags.extend(stream.past_tags);
                     if stream.part.is_none()
                         && !matches!(stream.outcome, ModelBrepOutcome::Failed { .. })
                         && names_past_bodies_only(&unbound_body_bindings, &candidate.name)
@@ -3505,6 +3507,7 @@ fn decode_scanned_document<'a>(
             },
         )?;
         drop(selected);
+        brep.add_past_tags(past_tags);
         if let Some(primary_model_brep) = primary_model_brep {
             let resolved_primary = primary_kernel.map(|kernel| {
                 let mut facts = primary_model_brep.clone();
@@ -6059,6 +6062,8 @@ fn reserve_remaining_brep_capacities(brep: &mut Brep, totals: &BrepCapacities) {
 
 struct ModelStream {
     outcome: ModelBrepOutcome,
+    /// The tag groups of the bodies outside the current model.
+    past_tags: Vec<crate::records::sketch_links::PersistentSubentityTag>,
     given_up: Vec<GivenUpPart>,
     part: Option<Brep>,
     visibilities: Vec<crate::records::bodies::BodyVisibility>,
@@ -6331,6 +6336,7 @@ impl SelectedBreps {
                 outcome: ModelBrepOutcome::Failed {
                     stream: candidate.name.clone(),
                 },
+                past_tags: Vec::new(),
                 given_up: given_up.into_iter().collect(),
                 part: None,
                 visibilities: Vec::new(),
@@ -6360,11 +6366,24 @@ impl SelectedBreps {
         let holds_geometry = !part.asm.surfaces.is_empty()
             || !part.asm.points.is_empty()
             || !part.asm.faces.is_empty();
+        let mut past_tags = Vec::new();
         if let Some(keys) = selected_body_keys
             .get(blob_name)
             .filter(|_| !no_bodies && holds_geometry)
         {
-            part.retain_body_keys(ctx, keys, reads_ordinals)?;
+            past_tags = match map_selectors.get(blob_name) {
+                Some(all) => part.retain_current_bodies(ctx, keys, all, reads_ordinals)?,
+                None => {
+                    part.retain_body_keys(ctx, keys, reads_ordinals)?;
+                    Vec::new()
+                }
+            };
+        }
+        if let Some(namespace) = qualify_ids
+            .then(|| crate::brep::brep_identity_namespace(&candidate.name))
+            .flatten()
+        {
+            past_tags = crate::brep::graph_ops::qualify_tags(ctx, past_tags, namespace)?;
         }
         // The give-up follows the body selection, so that each shell it
         // marks is a shell the document keeps.
@@ -6391,6 +6410,7 @@ impl SelectedBreps {
         {
             return Ok(ModelStream {
                 outcome,
+                past_tags,
                 given_up,
                 part: None,
                 visibilities,
@@ -6456,6 +6476,7 @@ impl SelectedBreps {
         }
         Ok(ModelStream {
             outcome,
+            past_tags,
             given_up,
             part: Some(part),
             visibilities,

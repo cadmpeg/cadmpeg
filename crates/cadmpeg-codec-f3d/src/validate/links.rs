@@ -69,6 +69,14 @@ pub(super) fn validate_subentity_tags(ctx: &Ctx<'_, '_>, findings: &mut Vec<Find
     let mut subentity_tags: std::collections::BTreeMap<_, Vec<_>> =
         std::collections::BTreeMap::new();
     for tag in &native.persistent_subentity_tags {
+        let held = match &tag.target {
+            cadmpeg_ir::attributes::AttributeTarget::Face(id) => face_ids.contains(id),
+            cadmpeg_ir::attributes::AttributeTarget::Edge(id) => edge_ids.contains(id),
+            _ => true,
+        };
+        if tag.is_past() && !held {
+            continue;
+        }
         let Some(target_key) = (match &tag.target {
             cadmpeg_ir::attributes::AttributeTarget::Face(id) if face_ids.contains(id) => {
                 Some((1_u8, id.as_str()))
