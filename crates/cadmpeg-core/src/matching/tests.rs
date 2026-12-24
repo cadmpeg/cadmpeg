@@ -74,7 +74,7 @@ fn every_small_choice_agrees_with_a_trial_of_all_ways() {
                 let bits = code >> (3 * item) & 7;
                 (0..3)
                     .filter(|bit| bits >> bit & 1 == 1)
-                    .map(|bit| i64::try_from((item + 2 * bit) % 5).unwrap())
+                    .map(|bit| i64::from((item + 2 * bit) % 5))
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();

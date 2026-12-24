@@ -128,7 +128,7 @@ fn a_conversion_error_is_a_finding_and_a_nested_resource_limit_is_none() {
     let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let limit = limited.retain_bytes(1, "a test record").unwrap_err();
     assert!(matches!(
-        in_arena(crate::native::NativeConvertError::Resource(limit.into()))
+        in_arena(crate::native::NativeConvertError::Resource(limit))
             .into_finding(rule, "the namespace is invalid"),
         Err(cadmpeg_core::CodecError::ResourceLimit(_))
     ));

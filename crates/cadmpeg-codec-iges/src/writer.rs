@@ -2115,9 +2115,9 @@ fn validate_brep_topology<'a>(
                 let coedge = index.coedges.get(coedge)?;
                 (coedge.edge.as_str() == edge_id).then(|| coedge.radial_next.as_str())
             };
-            if !used
+            if used
                 .first()
-                .is_some_and(|first| ring(first.id.as_str(), used.len(), next).is_some())
+                .is_none_or(|first| ring(first.id.as_str(), used.len(), next).is_none())
             {
                 return Err(CodecError::malformed(format_args!(
                     "IGES edge {edge_id} has a radial ring that does not close over its uses"
