@@ -35,6 +35,7 @@ pub(super) struct Partial<'s, 'a, P> {
 }
 
 /// The read records of the document.
+#[derive(Clone, Copy)]
 pub(super) struct Records<'a, 'r> {
     pub(super) inventory: &'a FeatureInventory,
     pub(super) parameters: &'r [PmDcParameter],
