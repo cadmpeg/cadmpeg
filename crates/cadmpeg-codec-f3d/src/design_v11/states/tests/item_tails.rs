@@ -417,8 +417,9 @@ fn an_item_record_gives_a_derive_an_open_state_and_an_inert_item_none() {
     ]);
     let fidelity = no_fidelity();
     let pairs = std::collections::HashMap::new();
-    let shared_ids =
-        super::SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
+    let shared_ids = super::super::SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(
+        &crate::F3dCodec,
+    ));
     crate::test_support::with_decode_context(|ctx| {
         let reader = Reader {
             workers: 1,
