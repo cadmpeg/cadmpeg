@@ -237,7 +237,7 @@ impl<'a> BodyIndex<'a> {
             }
             UsedRecord::Curve(id) => {
                 if let Some(segments) = self.composites.get(id) {
-                    for segment in segments.iter() {
+                    for segment in *segments {
                         visit(UsedRecord::Curve(&segment.curve));
                     }
                 }

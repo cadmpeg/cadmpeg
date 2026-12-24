@@ -87,7 +87,7 @@ fn a_second_placement_of_a_shared_edge_gets_the_edge_and_all_below_it_as_copies(
     assert!(first.is_disjoint(&second));
     assert!(is_self_contained(&ctx, &geometry, &first).unwrap());
     assert!(is_self_contained(&ctx, &geometry, &second).unwrap());
-    assert!(geometry.subset(|id| first.contains(id)) == cube());
+    assert_eq!(geometry.subset(|id| first.contains(id)), cube());
     let copies: BTreeSet<_> = (second.iter())
         .filter(|id| !before.contains(**id))
         .copied()

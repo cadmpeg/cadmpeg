@@ -109,7 +109,7 @@ fn a_cone_angle_past_a_right_angle_folds_into_range_at_the_same_parameters() {
 fn a_surface_with_positive_numbers_is_its_own_unsigned_form() {
     for surface in [cone(AXIS, 1.0, 0.5), sphere(5.0), torus(2.0, false)] {
         let (unsigned, chart) = surface.unsigned();
-        assert!(matches!(unsigned, Cow::Borrowed(same) if std::ptr::eq(same, &surface)));
+        assert!(matches!(unsigned, Cow::Borrowed(same) if *same == surface));
         assert_eq!(chart, None);
     }
 }

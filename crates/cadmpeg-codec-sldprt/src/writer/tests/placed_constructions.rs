@@ -142,7 +142,8 @@ fn placed(mut ir: CadIr) -> CadIr {
 /// placed body reports what the write of the same body in place does.
 #[test]
 fn a_placed_body_on_constructed_carriers_is_written_with_the_losses_of_one_in_place() {
-    let models: [(&str, fn(&mut CadIr)); 3] = [
+    type Change = fn(&mut CadIr);
+    let models: [(&str, Change); 3] = [
         ("the own curve of a coedge", |ir| own_curve(ir, true)),
         ("the support of a parameter curve", unknown_support),
         ("the surface of a face", constructed_face),

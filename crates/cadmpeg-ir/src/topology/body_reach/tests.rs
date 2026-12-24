@@ -142,7 +142,7 @@ fn a_body_uses_what_its_topology_names_and_no_body_that_shares_a_radial_ring() {
     both.coedges[0].radial_next = both.coedges[beyond].id.clone();
 
     let reached = BodyIndex::new(&both).reach(UsedRecord::Body(&both.bodies[0].id));
-    assert!(both.subset(|id| reached.contains(id)) == cube);
+    assert_eq!(both.subset(|id| reached.contains(id)), cube);
     assert!(is_self_contained(&ctx, &cube, &reached).unwrap());
     assert!(!is_self_contained(&ctx, &both, &reached).unwrap());
 }

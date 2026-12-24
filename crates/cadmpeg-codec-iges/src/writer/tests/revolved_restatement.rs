@@ -504,6 +504,10 @@ fn supported_by(mut ir: CadIr, support: SolvedSurfaceGeometry, sense: Sense) -> 
     ir
 }
 
+/// A patch, the surface that states it, the side of the face, and the check of
+/// a point on it.
+type Case<'a> = (CadIr, SolvedSurfaceGeometry, Sense, &'a dyn Fn(Point3));
+
 #[test]
 fn a_face_on_a_signed_support_writes_a_rational_support_in_its_parameters() {
     let sweeps = [40.0_f64.to_radians(), 60.0_f64.to_radians()];
@@ -522,7 +526,7 @@ fn a_face_on_a_signed_support_writes_a_rational_support_in_its_parameters() {
         ))
     };
     let on_patch = |point| assert_on_torus_patch(point, sweeps);
-    let cases: [(CadIr, SolvedSurfaceGeometry, Sense, &dyn Fn(Point3)); 5] = [
+    let cases: [Case<'_>; 5] = [
         (
             torus_patch(sweeps),
             reversed_torus(TORUS_MINOR),
