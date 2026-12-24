@@ -4503,6 +4503,15 @@ impl DesignParameterScope {
     pub(crate) fn reference_members(&self) -> &ReferenceRun<u32> {
         &self.reference_members
     }
+
+    /// Whether the reference table names a construction-operand group whose
+    /// frame does not close before its reference at `ordinal`.
+    pub(crate) fn unclosed_group_precedes(&self, ordinal: u32) -> bool {
+        self.reference_members
+            .values()
+            .take(index_from_u32(ordinal))
+            .any(|record| self.unclosed_construction_operand_groups.contains(record))
+    }
     /// Whether the ordered reference table names `owner`, so that the
     /// parameter owner belongs to this scope.
     pub(crate) fn names_owner(
