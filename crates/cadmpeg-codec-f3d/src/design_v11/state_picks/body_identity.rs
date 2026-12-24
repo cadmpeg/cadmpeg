@@ -13,6 +13,7 @@ use crate::ids::{document_prefix, native_stream};
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use crate::records::feature::body_ops::DesignCopyPasteBodiesOperation;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope_layout::sole;
 use crate::records::sketch_links::current_persistent_design_links;
 
 use super::super::records::{BodySlotIndex, Records};
@@ -98,7 +99,10 @@ pub(super) fn collect(
         let candidates = current.linked(stream, &design.id.value, i64::from(selector.value));
         bodies.insert(
             key,
-            sole(&candidates).copied().cloned().map(StoredBody::Held),
+            sole(candidates.iter())
+                .copied()
+                .cloned()
+                .map(StoredBody::Held),
         );
     }
     let mut by_scope = BTreeMap::<_, Vec<_>>::new();
@@ -408,14 +412,6 @@ pub(super) fn bound(body: &BodyId, pool: &EntityPool, stored: &[&LiveState]) -> 
         .iter()
         .all(|state| state.bodies.contains(index))
         .then(|| body.clone())
-}
-
-fn sole<T>(bodies: &BTreeSet<T>) -> Option<&T> {
-    let mut bodies = bodies.iter();
-    match (bodies.next(), bodies.next()) {
-        (Some(body), None) => Some(body),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
