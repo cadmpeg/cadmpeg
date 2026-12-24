@@ -123,7 +123,10 @@ fn draft_flags(
         return Ok(None);
     };
     let names_lanes = frame.get(prefix::ZERO_RUN_10..prefix::FORM) == Some(&[0; 10])
-        && View::u32_le_at(frame, prefix::FORM) == Some(prefix::FORM_VALUE)
+        && View::u32_le_at(frame, prefix::FORM).is_some_and(|direction| {
+            direction == prefix::FORM_VALUE
+                || (form == DesignDraftParting::MOVING_LINE && matches!(direction, 1 | 2))
+        })
         && marked_record_reference(frame, prefix::ANGLE_REFERENCE) == Some(angle_record_index)
         && marked_record_reference(frame, prefix::OPPOSITE_ANGLE_REFERENCE)
             == Some(opposite_angle_record_index);
@@ -196,9 +199,16 @@ fn parting_groups(
             offset: scope.byte_offset().checked_add(u64_from_index(offset))?,
         })
     };
-    let fixed_edges_at = parting_prefix::FIXED_EDGES_PRESENT;
+    // A reference to record 0 is no reference, so u32 one here is the word that
+    // a later form stores before the marker.
+    let word_at = parting_prefix::FIXED_EDGES_PRESENT;
+    let fixed_edges_at = if View::u32_le_at(bytes, word_at)? == 1 {
+        word_at.checked_add(size_of::<u32>())?
+    } else {
+        word_at
+    };
     let (fixed_edges, group_at) = match *bytes.get(fixed_edges_at)? {
-        0 => (None, parting_prefix::LEN),
+        0 => (None, fixed_edges_at.checked_add(1)?),
         1 => (
             Some(reference(fixed_edges_at)?),
             fixed_edges_at.checked_add(MARKED_REFERENCE_LEN)?,
@@ -219,6 +229,9 @@ fn parting_groups(
     }
     Some(DesignDraftParting {
         form,
+        moving_direction: (form == DesignDraftParting::MOVING_LINE)
+            .then(|| View::u32_le_at(bytes, prefix::FORM))
+            .flatten(),
         mode,
         prefix_scalars,
         boundary_flag,

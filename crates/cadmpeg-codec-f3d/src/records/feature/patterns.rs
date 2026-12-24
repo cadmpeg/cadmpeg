@@ -755,10 +755,6 @@ impl TryFrom<DesignRectangularPatternConstructionWire> for DesignRectangularPatt
         if !wire.u_extent.is_finite() || !wire.v_extent.is_finite() {
             return Err("pattern extents must be finite");
         }
-        if !(u_count.get() > 1 && wire.u_extent != 0.0 || v_count.get() > 1 && wire.v_extent != 0.0)
-        {
-            return Err("one direction must repeat over a nonzero distance");
-        }
         let mut record = Self {
             u_count,
             v_count,
@@ -772,6 +768,9 @@ impl TryFrom<DesignRectangularPatternConstructionWire> for DesignRectangularPatt
             secondary_direction: None,
             distribution: wire.distribution,
         };
+        if record.active_direction_count() == 0 {
+            return Err("one direction must repeat over a nonzero distance");
+        }
         record.try_set_instances(wire.instances)?;
         if let Some(cap) = wire.instance_search_cap {
             record.mark_instance_search_capped(cap)?;
@@ -828,11 +827,10 @@ impl DesignRectangularPatternConstruction {
         instances: Option<DesignRectangularPatternInstances>,
     ) -> Result<(), &'static str> {
         if let Some(run) = &instances {
-            if (self.u_count.get() > 1) == (self.v_count.get() > 1) {
-                return Err("instances require exactly one active axis");
-            }
-            let total = u64::from(self.u_count.get()) * u64::from(self.v_count.get());
-            if u64::try_from(run.instance_count()) != Ok(total) {
+            let (total, _) = self
+                .single_run()
+                .ok_or("instances require exactly one active axis")?;
+            if u32::try_from(run.instance_count()) != Ok(total) {
                 return Err("instances must match the positive total scalar count");
             }
         }
@@ -840,16 +838,28 @@ impl DesignRectangularPatternConstruction {
         Ok(())
     }
 
-    /// The number of directions that repeat the seed over a nonzero distance.
-    pub(crate) fn active_direction_count(&self) -> usize {
+    /// The directions that repeat the seed over a nonzero distance.
+    pub(crate) fn active_directions(&self) -> [bool; 2] {
         [(self.u_count, self.u_extent), (self.v_count, self.v_extent)]
-            .iter()
-            .filter(|(count, extent)| count.get() > 1 && *extent != 0.0)
+            .map(|(count, extent)| count.get() > 1 && extent != 0.0)
+    }
+
+    pub(crate) fn active_direction_count(&self) -> usize {
+        self.active_directions()
+            .into_iter()
+            .filter(|active| *active)
             .count()
     }
 
-    pub(crate) fn direction_two_active(&self) -> bool {
-        self.v_count.get() > 1 && self.v_extent != 0.0
+    /// The count and the extent of the one direction with a count above one.
+    /// Only such a pattern stores its instances as one run. The other direction
+    /// counts even at zero distance, because its coincident instances are stored.
+    pub(crate) fn single_run(&self) -> Option<(u32, f64)> {
+        match (self.u_count.get(), self.v_count.get()) {
+            (count @ 2.., 1) => Some((count, self.u_extent)),
+            (1, count @ 2..) => Some((count, self.v_extent)),
+            _ => None,
+        }
     }
 
     /// The number of direction records the scope binds: the one U-direction
@@ -908,7 +918,7 @@ impl DesignRectangularPatternConstruction {
         direction: Option<crate::records::identity::Located<[FiniteReal; 3]>>,
     ) -> Result<(), &'static str> {
         if let Some(direction) = &direction {
-            if !self.direction_two_active()
+            if !self.active_directions()[1]
                 || UnitVector3::normalized(Vector3::from(direction.value.map(FiniteReal::get)))
                     .is_none()
             {
@@ -1648,6 +1658,10 @@ pub(crate) struct DesignPathPatternSettings {
     #[doc = "The scope reference table places both parameter owners before its seed group."]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) reordered_owners: bool,
+    /// The controls are read directly after the fixed settings, and the lists or
+    /// the owner references of the record do not agree with this place.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) assumed_frame: bool,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1682,6 +1696,36 @@ pub(crate) struct DesignPathPatternSettings {
         deserialize_with = "deserialize_path_pattern_path_oriented"
     )]
     pub(crate) path_oriented: Option<Located<bool>>,
+    /// The instances lie on both sides of the pattern start point.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path_pattern_symmetric"
+    )]
+    pub(crate) symmetric: Option<Located<bool>>,
+    /// Compute option: `0` Optimized, `1` Identical, `2` Adjust.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path_pattern_compute_option"
+    )]
+    pub(crate) compute_option: Option<Located<u32>>,
+    /// Signed distance from the seed to the first instance in the run
+    /// direction, in centimetres.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path_pattern_first_distance"
+    )]
+    pub(crate) first_distance: Option<Located<FiniteReal>>,
+    /// Part of the path length behind the pattern start point in the run
+    /// direction.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path_pattern_start_fraction"
+    )]
+    pub(crate) start_fraction: Option<Located<FiniteReal>>,
     /// Path group named by the settings record.
     #[serde(
         default,
@@ -1729,6 +1773,30 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(deserialize_path_pattern_flipped, Located<bool>, "flipped");
+
+cadmpeg_core::named_optional_field!(
+    deserialize_path_pattern_symmetric,
+    Located<bool>,
+    "symmetric"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_path_pattern_compute_option,
+    Located<u32>,
+    "compute_option"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_path_pattern_first_distance,
+    Located<FiniteReal>,
+    "first_distance"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_path_pattern_start_fraction,
+    Located<FiniteReal>,
+    "start_fraction"
+);
 
 cadmpeg_core::named_optional_field!(
     deserialize_path_pattern_path_oriented,

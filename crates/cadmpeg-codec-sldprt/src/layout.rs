@@ -5079,20 +5079,6 @@ pub(crate) mod cam_workpiece_offset {
     pub(crate) const OFFSETS: usize = 2;
 }
 
-/// Byte offsets for the `cam_class_declaration` record.
-///
-/// Spec §13. Record length 6 B.
-pub(crate) mod cam_class_declaration {
-    /// Record length in bytes. Spec §13.
-    pub(crate) const LEN: usize = 6;
-    /// Offset of `tag` (`u16`, little-endian). Spec §13.
-    pub(crate) const TAG: usize = 0;
-    /// Offset of `schema` (`u16`, little-endian). Spec §13.
-    pub(crate) const SCHEMA: usize = 2;
-    /// Offset of `name_length` (`u16`, little-endian). Spec §13.
-    pub(crate) const NAME_LENGTH: usize = 4;
-}
-
 /// Byte offsets for the `cam_tool_crib_prefix` record.
 ///
 /// Spec §13. Record length 4 B.
