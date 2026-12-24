@@ -4,13 +4,14 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::edge_range::forward_range;
 use cadmpeg_ir::eval::{
     curve_endpoints_coincident, finite_or_refusal,
     model_curve_parameter_near_point_in_index_with_tolerance, model_curve_point_by_id,
 };
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::Edge;
+use cadmpeg_ir::topology::{Edge, IncreasingParameterInterval};
 
 /// How an open edge is written.
 pub(super) enum Split {
@@ -89,14 +90,15 @@ pub(super) fn midpoint(
             let (Some(first), Some(last)) = (first, last) else {
                 return Ok(Split::Unsplittable);
             };
-            let (first, mut last) = (first.get(), last.get());
-            if let Some(ParameterDomain::Periodic(period)) = domain {
-                let span = (last - first).rem_euclid(period);
-                last = first + if span == 0.0 { period } else { span };
-            } else if last <= first {
+            let range = [first.get(), last.get()];
+            let range = match domain {
+                Some(ParameterDomain::Periodic(period)) => forward_range(range, period, 0.0),
+                _ => Some(range).filter(|[first, last]| first < last),
+            };
+            let Some(range) = range else {
                 return Ok(Split::Unsplittable);
-            }
-            [first, last]
+            };
+            range
         }
     };
     let middle = first * 0.5 + last * 0.5;
@@ -115,7 +117,7 @@ pub(super) fn midpoint(
 #[derive(Clone, Copy)]
 enum ParameterDomain {
     Bounded([f64; 2]),
-    Periodic(f64),
+    Periodic(IncreasingParameterInterval),
     Search([f64; 2]),
 }
 
@@ -177,18 +179,13 @@ fn geometry_domain(
     geometry: &cadmpeg_ir::geometry::SolvedCurveGeometry,
 ) -> Option<ParameterDomain> {
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
+    if let Some(period) = geometry.period() {
+        return Some(ParameterDomain::Periodic(period));
+    }
+    if let Some(range) = geometry.closed_traversal_range() {
+        return Some(ParameterDomain::Bounded(range.endpoints()));
+    }
     match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Some(ParameterDomain::Periodic(std::f64::consts::TAU))
-        }
-        SolvedCurveGeometry::Nurbs(nurbs) => {
-            let range = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
-            Some(if nurbs.periodic() {
-                ParameterDomain::Periodic(range[1] - range[0])
-            } else {
-                ParameterDomain::Bounded(range)
-            })
-        }
         SolvedCurveGeometry::Polyline(polyline) => {
             let range = if let Some(mut parameters) = polyline.parameters() {
                 let first = parameters.next()?.get();

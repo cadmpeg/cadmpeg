@@ -316,6 +316,13 @@ impl Read<'_> {
         exact.mesh_source(&lane.id, record.source_value()?)
     }
 
+    /// The closing word of the object of the combine `record`.
+    pub(in crate::design_v11) fn combine_word(&self, record: &records::Feature) -> Option<u32> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.combine_word(&lane.id, &span)
+    }
+
     /// The bodies that the object of `record` selects, each by the
     /// `FACE_ID_2001` list of a face of it.
     pub(in crate::design_v11) fn walked_bodies(

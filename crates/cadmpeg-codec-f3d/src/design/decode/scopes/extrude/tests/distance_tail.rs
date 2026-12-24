@@ -260,7 +260,7 @@ fn a_tapered_through_all_prologue_keeps_the_second_taper_tail() {
         Some(DesignExtrudeExtent::TwoSidedThroughAll)
     );
     assert_eq!(parsed.distance_tail(), Some(expected));
-    assert!(super::super::assumes_tapered_through_all(parsed));
+    assert!(super::super::is_tapered_through_all(parsed));
     for offset in [
         tapered::FIRST_SIDE_EXTENT,
         tapered::SECOND_SIDE_EXTENT,

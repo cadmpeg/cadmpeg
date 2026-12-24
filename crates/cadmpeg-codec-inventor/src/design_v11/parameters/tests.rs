@@ -4,6 +4,7 @@ use crate::design::{PmDcUnitDimension, ReadParameter};
 use crate::test_support::root_part_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::expr::ExpressionToken;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
@@ -11,8 +12,6 @@ fn parameter(name: &str, text: &str, number: Option<f64>) -> ReadParameter {
     ReadParameter {
         id: ParameterId::mint(format!("inventor:design:parameter#{name}")).expect("id"),
         owner: None,
-        source_ordinal: 0,
-        closure_ordinal: 0,
         name: name.into(),
         expression: text.into(),
         dependencies: Vec::new(),
@@ -38,6 +37,7 @@ fn project_counts(parameters: &[ReadParameter], counts: &BTreeSet<&ParameterId>)
         parameters,
         super::super::ParameterRecords::default(),
         counts,
+        &mut Vec::new(),
     )
     .expect("projection");
     ir
@@ -120,6 +120,30 @@ fn source_expression_retains_text_references_and_cache() {
 }
 
 #[test]
+fn parameters_of_a_cycle_and_their_readers_keep_their_expressions() {
+    let id =
+        |name: &str| ParameterId::mint(format!("inventor:design:parameter#{name}")).expect("id");
+    let read = |name: &str, text: &str, dependency: &str| {
+        let mut read = parameter(name, text, Some(2.0));
+        read.dependencies.push(id(dependency));
+        read
+    };
+    let ir = project_parameters(&[
+        read("a", "b", "b"),
+        read("b", "a", "a"),
+        read("c", "(a) + (1 mm)", "a"),
+    ]);
+    let [a, b, c] = ir.design.parameters.as_slice() else {
+        panic!("three parameters");
+    };
+    for (parameter, stated, target) in [(a, "$0", "b"), (b, "$0", "a"), (c, "$0 + 1[mm]", "a")] {
+        let wire = text(parameter);
+        assert_eq!(wire.text, stated);
+        assert_eq!(wire.refs[0].target, RefTarget::Parameter(id(target)));
+    }
+}
+
+#[test]
 fn ordering_and_ids_are_deterministic() {
     let a = parameter("a", "1 mm", Some(1.0));
     let z = parameter("z", "2 mm", Some(2.0));
@@ -181,6 +205,7 @@ fn declared_unit_joins_native_parameter_and_unit_records() {
         &[read],
         super::super::ParameterRecords::default(),
         &BTreeSet::new(),
+        &mut Vec::new(),
     )
     .expect("projection");
     assert_eq!(ir.design.parameters[0].unit, unit("in"));
@@ -256,6 +281,7 @@ fn a_parameter_is_placed_by_its_table_member_list() {
                 tables,
             },
             &BTreeSet::new(),
+            &mut Vec::new(),
         )
         .expect("projection");
         let by_id = ir

@@ -1048,10 +1048,15 @@ fn a_bound_colour_reaches_the_faces_of_the_current_geometry_and_of_each_state() 
 fn codes(
     stats: &cadmpeg_asm::brep::stats::Stats,
 ) -> Vec<(cadmpeg_ir::report::loss::LossKind, String)> {
-    super::kernel_stats_losses(stats)
-        .into_iter()
-        .map(|loss| (loss.code, loss.message))
-        .collect()
+    cadmpeg_asm::brep::AsmBrep {
+        stats: stats.clone(),
+        ..Default::default()
+    }
+    .losses()
+    .iter()
+    .filter_map(super::kernel_loss)
+    .map(|loss| (loss.code, loss.message))
+    .collect()
 }
 
 #[test]
@@ -1102,6 +1107,62 @@ fn kernel_stats_report_unread_tolerant_coedge_extensions() {
     assert!(losses[1]
         .1
         .starts_with("3 tolerant coedge record(s) keep their parameter interval"));
+}
+
+#[test]
+fn kernel_stats_report_curves_that_the_document_lacks() {
+    let mut stats = cadmpeg_asm::brep::stats::Stats::default();
+    stats.procedural_curve_kinds.insert("intcurve".into(), 2);
+    stats.undecoded_pcurve_kinds.insert("pcurve".into(), 4);
+    stats
+        .other_record_kinds
+        .insert("tcoedge-use-curve-invalid-interval".into(), 5);
+    let losses = codes(&stats);
+    let starts = [
+        (
+            InventorLossCode::GeometryProceduralCurveUndecoded,
+            "2 edge(s) ",
+        ),
+        (InventorLossCode::GeometryPcurveUndecoded, "4 coedge(s) "),
+        (
+            InventorLossCode::GeometryUseCurveIntervalInvalid,
+            "5 tolerant-coedge use curve(s) ",
+        ),
+    ];
+    assert_eq!(losses.len(), starts.len());
+    for ((code, message), (expected, start)) in losses.iter().zip(starts) {
+        assert_eq!(*code, expected.kind());
+        assert!(message.starts_with(start), "{message}");
+    }
+}
+
+#[test]
+fn an_edge_with_a_fitted_curve_is_charged() {
+    let brep = cadmpeg_asm::brep::AsmBrep {
+        approximated_procedural_curve_edges: vec![
+            cadmpeg_asm::brep::ApproximatedProceduralCurveEdge {
+                edge: cadmpeg_ir::ids::EdgeId::try_from("inventor:brep:edge#7").unwrap(),
+                record_index: 7,
+                max_residual: 2.5e-4,
+            },
+        ],
+        ..Default::default()
+    };
+    let losses = brep
+        .losses()
+        .iter()
+        .filter_map(super::kernel_loss)
+        .collect::<Vec<_>>();
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(
+        loss.code,
+        InventorLossCode::GeometryProceduralCurveApproximated.kind()
+    );
+    assert!(loss
+        .message
+        .starts_with("1 cacheless procedural intcurve edge(s) "));
 }
 
 #[test]

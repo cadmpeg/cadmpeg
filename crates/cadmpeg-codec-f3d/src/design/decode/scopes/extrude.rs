@@ -1401,7 +1401,7 @@ fn tapered_through_all_tail(
     })
 }
 
-pub(crate) fn assumes_tapered_through_all(prologue: DesignExtrudePrologue) -> bool {
+pub(crate) fn is_tapered_through_all(prologue: DesignExtrudePrologue) -> bool {
     matches!(
         prologue,
         DesignExtrudePrologue::ReferenceAware {

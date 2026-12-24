@@ -3,11 +3,14 @@
 use std::collections::BTreeSet;
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::scalar::PositiveAngle;
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::{Angle, Length, PositiveAngle};
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::*;
-use crate::design::sketches::Sketch;
+use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::sketches::{Sketch, SketchGeometry};
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::DesignRevolveTravel;
 use crate::records::identity::{DesignSecondaryIdentity, Located};
@@ -162,6 +165,41 @@ fn oriented(scope: &DesignParameterScope, u: f64) -> (Option<AxisValue>, Option<
     let drawn = drawn(&[u], &[]);
     let whole = PlanarProfileRef::Sketch(drawn.sketch.id.clone());
     directed(scope, drawn, Some(whole))
+}
+
+/// The axis of a revolution whose profile `curves` bound: the given parts of
+/// them, or the whole curves where no part is given.
+fn oriented_by(
+    scope: &DesignParameterScope,
+    curves: &[(SketchGeometry, Option<[f64; 2]>)],
+) -> Option<AxisValue> {
+    let geometry = curves.iter().map(|(curve, _)| curve.clone()).collect();
+    let order: Vec<_> = (0..curves.len()).collect();
+    let (sketch, entities, identities, _) = fixture_with_pieces(geometry, &[&order], &[]);
+    let parts = entities.iter().zip(curves).map(|(entity, (_, part))| {
+        Some(SketchProfileBoundaryUse {
+            entity: entity.id().clone(),
+            parameter_range: DirectedParameterRange::new((*part)?).unwrap(),
+            reversed: false,
+        })
+    });
+    let id = sketch.id.clone();
+    let profile = match parts.collect::<Option<Vec<_>>>() {
+        Some(outer) => {
+            let region = SketchProfileRegion::trimmed(outer, Vec::new()).unwrap();
+            PlanarProfileRef::sketch_regions(id, vec![region]).ok()
+        }
+        None => Some(PlanarProfileRef::Sketch(id)),
+    };
+    let drawn = Drawn {
+        sketch,
+        entities,
+        curves: identities,
+        operand: None,
+    };
+    let (axis, assumed) = directed(scope, drawn, profile);
+    assert_eq!(assumed, None);
+    axis
 }
 
 fn quarter() -> DesignParameterScope {
@@ -332,6 +370,49 @@ fn a_negative_angle_reverses_an_assumed_side() {
     let directed = |u| directed(&scope, drawn(&[u], &[1]), None);
     assert_eq!(directed(2.0), (Some(axis_value(1.0)), sense));
     assert_eq!(directed(-2.0), (Some(axis_value(-1.0)), sense));
+}
+
+/// f3d.md: the part of a curve that bounds the profile shows the side of the
+/// axis. The center of a circle, the ends of an arc and an end of a line can
+/// lie on the other side.
+#[test]
+fn a_trimmed_profile_is_on_the_side_of_its_own_parts() {
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    let quarter = quarter();
+    let (positive, negative) = (Some(axis_value(-1.0)), Some(axis_value(1.0)));
+    let chord = |half: f64| (line((0.0, -half), (0.0, half)), Some([0.0, 1.0]));
+
+    let circle =
+        |u: f64| SketchGeometry::circle(Point2::new(u, 0.0), Length::new(5.0).unwrap()).unwrap();
+    let meet = 0.2_f64.acos();
+    let half = 5.0 * meet.sin();
+    for (part, axis) in [([-meet, meet], &positive), ([meet, TAU - meet], &negative)] {
+        let curves = [(circle(-1.0), Some(part)), chord(half)];
+        assert_eq!(oriented_by(&quarter, &curves), *axis, "{part:?}");
+    }
+
+    let arc = |start: f64, end: f64| {
+        let [start, end] = [start, end].map(|angle| Angle::new(angle).unwrap());
+        SketchGeometry::arc(Point2::new(0.0, 0.0), Length::new(5.0).unwrap(), start, end).unwrap()
+    };
+    let wide = arc(-0.75 * PI, 0.75 * PI);
+    let curves = [(wide, Some([-FRAC_PI_2, FRAC_PI_2])), chord(5.0)];
+    assert_eq!(oriented_by(&quarter, &curves), positive);
+
+    let triangle = [
+        (line((-3.0, 0.0), (5.0, 0.0)), Some([0.375, 1.0])),
+        (line((5.0, 0.0), (0.0, 5.0)), Some([0.0, 1.0])),
+        (line((0.0, 5.0), (0.0, 0.0)), Some([0.0, 1.0])),
+    ];
+    assert_eq!(oriented_by(&quarter, &triangle), positive);
+
+    // The whole circle and the whole arc of a profile that no curve cuts.
+    assert_eq!(oriented_by(&quarter, &[(circle(-6.0), None)]), negative);
+    let half_disc = [
+        (arc(-FRAC_PI_2, FRAC_PI_2), None),
+        (line((0.0, 5.0), (0.0, -5.0)), None),
+    ];
+    assert_eq!(oriented_by(&quarter, &half_disc), positive);
 }
 
 #[test]

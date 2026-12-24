@@ -9,8 +9,9 @@
 //! members form in that order; a folder whose members no longer form one run
 //! is dropped.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::graph::dependency_order;
 use cadmpeg_ir::design::container::Folder;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -102,8 +103,7 @@ fn order<'a>(
             picked_edges.insert((source, consumer));
         }
     }
-    let edges = marked_edges.union(&picked_edges).copied().collect();
-    let order = sorted(&edges, &serialized).or_else(|| {
+    let order = sorted(marked_edges.union(&picked_edges), &serialized).or_else(|| {
         let preferred = sorted(&marked_edges, &serialized)?;
         let mut priority = vec![0; preferred.len()];
         for (rank, index) in preferred.into_iter().enumerate() {
@@ -115,27 +115,22 @@ fn order<'a>(
     moved.then_some(order)
 }
 
-fn sorted(edges: &HashSet<(usize, usize)>, priority: &[usize]) -> Option<Vec<usize>> {
-    let mut outgoing = vec![Vec::new(); priority.len()];
-    let mut indegree = vec![0usize; priority.len()];
+/// The members in the order of `priority` that puts the source of each edge,
+/// given with its consumer, before the consumer; `None` where they form a
+/// cycle.
+fn sorted<'a>(
+    edges: impl IntoIterator<Item = &'a (usize, usize)>,
+    priority: &[usize],
+) -> Option<Vec<usize>> {
+    let mut sources = vec![Vec::new(); priority.len()];
     for &(source, consumer) in edges {
-        outgoing[source].push(consumer);
-        indegree[consumer] += 1;
+        sources[consumer].push(source);
     }
-    let mut ready = (0..priority.len())
-        .filter(|&at| indegree[at] == 0)
-        .map(|at| (priority[at], at))
-        .collect::<BTreeSet<_>>();
-    let mut order = Vec::with_capacity(priority.len());
-    while let Some((_, at)) = ready.pop_first() {
-        order.push(at);
-        for &consumer in &outgoing[at] {
-            indegree[consumer] -= 1;
-            if indegree[consumer] == 0 {
-                ready.insert((priority[consumer], consumer));
-            }
-        }
-    }
+    let order = dependency_order(
+        priority.len(),
+        |at| sources[at].iter().copied(),
+        |at| priority[at],
+    );
     (order.len() == priority.len()).then_some(order)
 }
 

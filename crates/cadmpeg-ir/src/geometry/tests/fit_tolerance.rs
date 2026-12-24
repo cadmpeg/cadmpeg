@@ -269,6 +269,67 @@ fn a_legacy_cache_states_a_source_tolerance_only_below_its_effective_tolerance()
     }
 }
 
+/// The solved cache of these constructions carries a fit tolerance after the
+/// construction fields.
+#[test]
+fn a_context_first_construction_states_the_fit_tolerance_of_its_solved_cache() {
+    use crate::geometry::curve_payloads::{
+        ProjectionCurvePayload, SilhouetteCurveConstruction, ThreeSurfaceIntersectionCurvePayload,
+    };
+    use crate::geometry::surface_curves::{ProjectionTail, SilhouetteKind};
+
+    let source = crate::ids::CurveId::mint("synthetic:test:curve#0").expect("valid identity");
+    let cast = crate::ids::SurfaceId::mint("synthetic:test:surface#0").expect("valid identity");
+    let third = unsupported_context().sides()[0].clone();
+    let definitions = |cache: Option<LegacyCache>| {
+        [
+            ProceduralCurveDefinition::Projection(
+                ProjectionCurvePayload::try_new(
+                    unsupported_context(),
+                    false,
+                    source.clone(),
+                    ProjectionTail::EarlyClose { flag: false },
+                    cache,
+                )
+                .expect("projection"),
+            ),
+            ProceduralCurveDefinition::Silhouette(
+                SilhouetteCurveConstruction::try_new(
+                    unsupported_context(),
+                    SilhouetteKind::Standard {},
+                    cast.clone(),
+                    crate::math::Vector3::new(0.0, 0.0, 1.0),
+                    cache,
+                )
+                .expect("silhouette"),
+            ),
+            ProceduralCurveDefinition::ThreeSurfaceIntersection(
+                ThreeSurfaceIntersectionCurvePayload::try_new(
+                    unsupported_context(),
+                    0,
+                    third.clone(),
+                    cache,
+                )
+                .expect("three-surface intersection"),
+            ),
+        ]
+    };
+    let cache = LegacyCache::try_new(0.25).expect("admissible fit tolerance");
+    for (mut definition, stated) in definitions(None).into_iter().zip(definitions(Some(cache))) {
+        assert_eq!(definition.cache_fit_tolerance(), None);
+        assert_eq!(definition.set_legacy_cache(cache), Ok(()));
+        assert_eq!(definition, stated);
+        assert_eq!(definition.legacy_cache(), Some(cache));
+        let curve = ProceduralCurve::new(curve_id(), definition);
+        let wire = json::to_value(&curve).expect("serialize");
+        assert_eq!(wire["definition"]["cache"]["fit_tolerance"], 0.25);
+        assert_eq!(
+            json::from_value::<ProceduralCurve>(wire).expect("read back"),
+            curve
+        );
+    }
+}
+
 /// A caller that asked for a solved cache on a layout that states none, or on
 /// a parameterized form, is refused. It is never answered with a silent
 /// unchanged construction.

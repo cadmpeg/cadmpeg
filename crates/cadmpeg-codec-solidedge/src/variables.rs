@@ -9,13 +9,14 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
-    AddOp, Expression, ExpressionDialect, ExpressionToken, MulOp, Neutral, Node, UnaryOp,
+    AddOp, Expression, ExpressionDialect, MulOp, Neutral, Node, UnaryOp,
 };
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sketch::SketchRelation;
@@ -28,7 +29,7 @@ use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, UnitSyst
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
 
 use crate::extents::MM_PER_M;
@@ -80,7 +81,6 @@ const ASSOC_PORT_COUNT_OFFSET: usize = 6;
 
 const M2_TO_MM2: f64 = 1_000_000.0;
 const M3_TO_MM3: f64 = 1_000_000_000.0;
-const LITERAL_DIGITS: usize = 15;
 
 // resource-cap: MAX_NM_ENTRIES = 1
 const MAX_NM_ENTRIES: usize = 4096;
@@ -124,12 +124,10 @@ struct RelationFormula {
     text: String,
 }
 
-/// Canonicalized numeric value and raw storage value read from a variable
-/// object.
+/// The value of a variable object, in the canonical unit of its quantity.
 #[derive(Debug, Clone)]
 struct ReadValue {
     kind: Option<ValueKind>,
-    raw: f64,
     value: f64,
     comment: Option<String>,
 }
@@ -506,13 +504,6 @@ fn filter_entries(
     kept
 }
 
-fn simple_unit(symbol: UnitSymbol, power: i8) -> Option<Unit> {
-    Some(Unit(vec![UnitFactor {
-        symbol,
-        power: std::num::NonZeroI8::new(power)?,
-    }]))
-}
-
 fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
     let raw = View::f64_le_at(bytes, double_value_object::VALUE).filter(|v| v.is_finite())?;
     let unit_code = View::u16_le_at(bytes, double_value_object::UNIT)?;
@@ -530,7 +521,6 @@ fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
     };
     Some(ReadValue {
         kind,
-        raw,
         value,
         comment: None,
     })
@@ -555,7 +545,6 @@ fn read_dimension_value(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<ReadVal
     };
     Some(ReadValue {
         kind,
-        raw,
         value,
         comment,
     })
@@ -945,37 +934,26 @@ fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Relatio
     })
 }
 
-fn significant(value: f64) -> Option<f64> {
-    format!("{value:.*e}", LITERAL_DIGITS - 1)
-        .parse::<f64>()
-        .ok()
-        .filter(|rounded| rounded.is_finite())
-}
-
-fn literal_for_quantity(
-    raw: f64,
-    quantity: Quantity,
-    def_units: Option<&UnitSystem>,
-) -> Option<(f64, Unit)> {
+/// The unit in which the literal of a stored value is written.
+fn literal_unit(quantity: Quantity, def_units: Option<&UnitSystem>) -> Option<Unit> {
     const MASS: Quantity = Quantity::of(0, 1, 0, 0);
     const VOLUME: Quantity = Quantity::of(3, 0, 0, 0);
+    let metres = |power| {
+        Some(Unit(vec![UnitFactor {
+            symbol: UnitSymbol::M,
+            power: std::num::NonZeroI8::new(power)?,
+        }]))
+    };
     match quantity {
-        Quantity::LENGTH => {
-            let symbol = def_units.map_or(UnitSymbol::M, |units| units.length);
-            let scale_from_m = symbol.canonical().0 / MM_PER_M;
-            Some((significant(raw / scale_from_m)?, simple_unit(symbol, 1)?))
-        }
+        Quantity::LENGTH => Some(def_units.map_or(UnitSymbol::M, |units| units.length).into()),
         Quantity::ANGLE => {
-            let symbol = def_units
-                .and_then(|units| units.angle)
-                .unwrap_or(UnitSymbol::Rad);
-            let scale_from_rad = symbol.canonical().0;
-            Some((significant(raw / scale_from_rad)?, simple_unit(symbol, 1)?))
+            let stated = def_units.and_then(|units| units.angle);
+            Some(stated.unwrap_or(UnitSymbol::Rad).into())
         }
-        MASS => Some((significant(raw)?, simple_unit(UnitSymbol::Kg, 1)?)),
-        Quantity::AREA => Some((significant(raw)?, simple_unit(UnitSymbol::M, 2)?)),
-        VOLUME => Some((significant(raw)?, simple_unit(UnitSymbol::M, 3)?)),
-        Quantity::REAL => Some((significant(raw)?, Unit::default())),
+        MASS => Some(UnitSymbol::Kg.into()),
+        Quantity::AREA => metres(2),
+        VOLUME => metres(3),
+        Quantity::REAL => Some(Unit::default()),
         _ => None,
     }
 }
@@ -985,38 +963,16 @@ fn build_literal_expression(
     def_units: Option<&UnitSystem>,
     dialect: &ExpressionDialect,
 ) -> Expression {
-    if let Some(read) = read {
-        if let Some(ValueKind::Quantity(quantity)) = read.kind {
-            if let Some((value, unit)) = literal_for_quantity(read.raw, quantity, def_units) {
-                if let Some(node) = number_node(value, unit) {
-                    return Expression::Neutral(Neutral(node));
-                }
-            }
-        }
-    }
-    Expression::Source {
-        dialect: dialect.clone(),
-        tokens: Vec::new(),
-        unplaced: Vec::new(),
-    }
-}
-
-fn number_node(value: f64, unit: Unit) -> Option<Node<ParameterRef>> {
-    if !value.is_finite() {
-        return None;
-    }
-    if value < 0.0 {
-        let abs = NonNegativeReal::new(-value)?;
-        Some(Node::Unary {
-            op: UnaryOp::Negate,
-            operand: Box::new(Node::Number { value: abs, unit }),
-        })
-    } else {
-        Some(Node::Number {
-            value: NonNegativeReal::new(value)?,
-            unit,
-        })
-    }
+    let literal = read.and_then(|read| {
+        let Some(ValueKind::Quantity(quantity)) = read.kind else {
+            return None;
+        };
+        Node::stored(read.value, literal_unit(quantity, def_units)?)
+    });
+    literal.map_or_else(
+        || Expression::unread(dialect.clone()),
+        |node| Expression::Neutral(Neutral(node)),
+    )
 }
 
 fn build_formula_expression(
@@ -1038,56 +994,31 @@ fn build_formula_expression(
         "the formula for variable object {:#x} stays a native source expression",
         formula.output
     )));
-    Expression::Source {
-        dialect: dialect.clone(),
-        tokens: source_tokens(&formula.text, &formula.inputs, by_oid),
-        unplaced: Vec::new(),
-    }
+    let placed = placed_references(&formula.text, &formula.inputs, by_oid);
+    Expression::source(dialect.clone(), &formula.text, placed, [])
 }
 
-fn source_tokens(
+/// The parameters that `text` names as `$n`, the n-th input from 1, each with
+/// its byte range.
+fn placed_references(
     text: &str,
     inputs: &[u32],
     by_oid: &BTreeMap<u32, BoundParam>,
-) -> Vec<ExpressionToken<ParameterRef>> {
-    let mut tokens = Vec::new();
-    let mut buf = String::new();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'$' {
-            let mut j = i + 1;
-            while j < bytes.len() && bytes[j].is_ascii_digit() {
-                j += 1;
-            }
-            if j > i + 1 {
-                if let Ok(one_based) = text[i + 1..j].parse::<usize>() {
-                    if let Some(param) = one_based
-                        .checked_sub(1)
-                        .and_then(|idx| inputs.get(idx))
-                        .and_then(|oid| by_oid.get(oid))
-                    {
-                        if !buf.is_empty() {
-                            tokens.push(ExpressionToken::Text(std::mem::take(&mut buf)));
-                        }
-                        tokens.push(ExpressionToken::Reference(ParameterRef {
-                            target: RefTarget::Parameter(param.id.clone()),
-                            through: None,
-                        }));
-                        i = j;
-                        continue;
-                    }
-                }
-            }
-        }
-        let ch = text[i..].chars().next().unwrap_or('\0');
-        buf.push(ch);
-        i += ch.len_utf8();
-    }
-    if !buf.is_empty() || tokens.is_empty() {
-        tokens.push(ExpressionToken::Text(buf));
-    }
-    tokens
+) -> Vec<(Range<usize>, ParameterRef)> {
+    text.match_indices('$')
+        .filter_map(|(at, _)| {
+            let from = at + 1;
+            let digits = text[from..].bytes().take_while(u8::is_ascii_digit);
+            let end = from + digits.count();
+            let index = text[from..end].parse::<usize>().ok()?.checked_sub(1)?;
+            let parameter = by_oid.get(inputs.get(index)?)?;
+            let reference = ParameterRef {
+                target: RefTarget::Parameter(parameter.id.clone()),
+                through: None,
+            };
+            Some((at..end, reference))
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1288,13 +1219,7 @@ impl Parser<'_> {
         match self.peek()?.clone() {
             Tok::Num(value) => {
                 self.pos += 1;
-                Some((
-                    Node::Number {
-                        value: NonNegativeReal::new(value)?,
-                        unit: Unit::default(),
-                    },
-                    Quantity::REAL,
-                ))
+                Some((Node::literal(value, Unit::default())?, Quantity::REAL))
             }
             Tok::Ref(one_based) => {
                 self.pos += 1;

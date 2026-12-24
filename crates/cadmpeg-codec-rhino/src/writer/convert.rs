@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_curves::{
@@ -23,11 +24,11 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 
-use super::exact::{self, ParameterMap, Spline};
+use super::exact::{self, ParameterMap};
 use super::EPS_WRITE_DEGENERATE;
 use ring_band::RingBand;
 
@@ -85,85 +86,17 @@ pub(super) fn curve_nurbs(
     curve: &SolvedCurveGeometry,
     range: [f64; 2],
 ) -> Result<NurbsCurve, String> {
-    let [lo, hi] = range;
-    let frame_vectors = |frame: &cadmpeg_ir::units::OrthonormalFrame3| {
-        (*frame.reference().as_raw(), *frame.binormal().as_raw())
+    let hyperbolic = match curve.unplaced() {
+        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => Some(false),
+        SolvedCurveGeometry::Hyperbola(_) => Some(true),
+        _ => None,
     };
-    let scaled = |vector: Vector3, scale: f64| {
-        Vector3::new(vector.x * scale, vector.y * scale, vector.z * scale)
-    };
-    match curve {
-        SolvedCurveGeometry::Line(line) => {
-            let origin = line.origin().get();
-            let direction = *line.direction().as_raw();
-            let at = |parameter: f64| {
-                Point3::new(
-                    origin.x + direction.x * parameter,
-                    origin.y + direction.y * parameter,
-                    origin.z + direction.z * parameter,
-                )
-            };
-            exact::segment_curve(at(lo), at(hi), range)
-        }
-        SolvedCurveGeometry::Nurbs(nurbs) => exact::clamped_curve(nurbs, range),
-        SolvedCurveGeometry::Circle(circle) => {
-            let (r, s) = frame_vectors(circle.frame());
-            let radius = circle.radius().get();
-            exact::trigonometric_curve(
-                circle.center().get(),
-                scaled(r, radius),
-                scaled(s, radius),
-                false,
-                range,
-            )
-            .map(|(curve, _)| curve)
-        }
-        SolvedCurveGeometry::Ellipse(ellipse) => {
-            let (r, s) = frame_vectors(ellipse.frame());
-            exact::trigonometric_curve(
-                ellipse.center().get(),
-                scaled(r, ellipse.major_radius().get()),
-                scaled(s, ellipse.minor_radius().get()),
-                false,
-                range,
-            )
-            .map(|(curve, _)| curve)
-        }
-        SolvedCurveGeometry::Hyperbola(hyperbola) => {
-            let (r, s) = frame_vectors(hyperbola.frame());
-            exact::trigonometric_curve(
-                hyperbola.center().get(),
-                scaled(r, hyperbola.major_radius().get()),
-                scaled(s, hyperbola.minor_radius().get()),
-                true,
-                range,
-            )
-            .map(|(curve, _)| curve)
-        }
-        SolvedCurveGeometry::Parabola(parabola) => {
-            let (r, s) = frame_vectors(parabola.frame());
-            let focal = parabola.focal_distance().get();
-            exact::parabolic_curve(
-                parabola.vertex().get(),
-                scaled(r, focal),
-                scaled(s, 2.0 * focal),
-                range,
-            )
-        }
-        SolvedCurveGeometry::Transformed(placed) => {
-            let mut nurbs = curve_nurbs(placed.basis(), range)?;
-            let transform = *placed.transform();
-            nurbs
-                .try_map_control_points(|_, pole| {
-                    transform
-                        .apply_point(pole.get())
-                        .ok_or_else(|| "the placed curve leaves the finite range".to_owned())
-                })
-                .map_err(|error| error.clone())?;
-            Ok(nurbs)
-        }
-        _ => Err("its curve kind has no NURBS form the writer builds".into()),
+    if let Some(hyperbolic) = hyperbolic {
+        exact::conic_arcs(range, hyperbolic)?;
     }
+    curve
+        .to_nurbs(range, exact::MAX_ARCS)
+        .map_err(|error| error.to_string())
 }
 
 /// The curves and compound constructions of the document. A joined curve
@@ -428,13 +361,14 @@ impl<'a> CompoundIndex<'a> {
                 gap.distance
             ));
         }
-        crate::curves::join_nurbs_segments(
-            ctx,
-            pieces.curves.into_iter().map(|(curve, _)| curve).collect(),
-            0,
-        )
-        .map(|join| (join.curve, widest))
-        .map_err(|error| format!("the components do not join into one NURBS curve: {error}"))
+        let curves = pieces
+            .curves
+            .into_iter()
+            .map(|(curve, _)| curve)
+            .collect::<Vec<_>>();
+        crate::curves::join_nurbs_segments(&curves, 0)
+            .map(|join| (join.curve, widest))
+            .map_err(|error| format!("the components do not join into one NURBS curve: {error}"))
     }
 
     /// Each component of `curve`, joined by `joint`, as a NURBS curve over
@@ -770,10 +704,10 @@ enum FaceSurface {
 
 /// The parameter box of `splines`: the hull of their control points, which
 /// holds each spline.
-fn parameter_hull(splines: &[Spline]) -> Option<([f64; 2], [f64; 2])> {
+fn parameter_hull(splines: &[HomogeneousSpline]) -> Option<([f64; 2], [f64; 2])> {
     let mut u = [f64::INFINITY, f64::NEG_INFINITY];
     let mut v = [f64::INFINITY, f64::NEG_INFINITY];
-    for point in splines.iter().flat_map(Spline::points) {
+    for point in splines.iter().flat_map(HomogeneousSpline::points) {
         u = [u[0].min(point.x), u[1].max(point.x)];
         v = [v[0].min(point.y), v[1].max(point.y)];
     }
@@ -801,7 +735,7 @@ pub(super) fn nurbs_surface_domain(
 /// over the parameter box `stated_hull` where it is given.
 fn face_surface(
     surface: &SurfaceGeometry,
-    splines: &[Spline],
+    splines: &[HomogeneousSpline],
     stated_hull: Option<([f64; 2], [f64; 2])>,
 ) -> Result<FaceSurface, String> {
     let solved = solved_surface(surface).ok_or("its surface has no solved form")?;
@@ -830,8 +764,10 @@ fn face_surface(
             let (u_hull, v_hull) = hull()?;
             let u = if nurbs.u_periodic() { u_hull } else { u_domain };
             let v = if nurbs.v_periodic() { v_hull } else { v_domain };
-            exact::clamped_surface(nurbs, u, v)
+            nurbs
+                .restricted(Some(u), Some(v), RANGE_ROUNDING)
                 .map(|patch| FaceSurface::Same(SolvedSurfaceGeometry::Nurbs(patch)))
+                .map_err(|error| error.to_string())
         }
         SolvedSurfaceGeometry::Cylinder(_)
         | SolvedSurfaceGeometry::Cone(_)
@@ -904,10 +840,10 @@ enum PcurveForm {
     /// The record as it is.
     AsIs,
     /// A spline in the stated surface parameters, running the coedge's way.
-    Stated(Spline),
+    Stated(HomogeneousSpline),
     /// A new record: a spline in the parameters of the face's NURBS patch,
     /// running the coedge's way.
-    Patch(Spline),
+    Patch(HomogeneousSpline),
 }
 
 /// How the face's surface takes its pcurves.
@@ -955,14 +891,14 @@ fn coedge_pcurve(
     if rule == PcurveRule::Plane {
         return Ok(None);
     }
-    let mut joined: Option<Spline> = None;
+    let mut joined: Option<HomogeneousSpline> = None;
     for (use_, pcurve) in &uses {
         let spline = use_interval(use_, pcurve, edge_range)
             .and_then(|interval| exact::pcurve_spline(ctx, &pcurve.geometry, interval))
             .map_err(|reason| format!("pcurve {}: {reason}", pcurve.id.as_str()))?;
         joined = Some(match joined {
             None => spline,
-            Some(previous) => previous.join(spline).map_err(|reason| {
+            Some(previous) => exact::joined(previous, spline).map_err(|reason| {
                 format!(
                     "the pcurves of coedge {} do not join into one NURBS curve: {reason}",
                     coedge.id.as_str()
@@ -1020,7 +956,7 @@ fn loop_join_tolerance(period: Option<f64>) -> f64 {
 
 /// Whether each spline ends where the next one, and the last where the first,
 /// starts in the surface parameters.
-fn loop_meets(splines: &[Spline], periods: [Option<f64>; 2]) -> bool {
+fn loop_meets(splines: &[HomogeneousSpline], periods: [Option<f64>; 2]) -> bool {
     (0..splines.len()).all(|index| {
         let [_, end] = spline_ends(&splines[index]);
         let [start, _] = spline_ends(&splines[(index + 1) % splines.len()]);
@@ -1029,10 +965,18 @@ fn loop_meets(splines: &[Spline], periods: [Option<f64>; 2]) -> bool {
 }
 
 /// The surface parameters at which a clamped spline starts and ends.
-fn spline_ends(spline: &Spline) -> [[f64; 2]; 2] {
-    let points = spline.points();
-    let at = |point: Option<&Point3>| point.map_or([f64::NAN; 2], |point| [point.x, point.y]);
-    [at(points.first()), at(points.last())]
+fn spline_ends(spline: &HomogeneousSpline) -> [[f64; 2]; 2] {
+    let at = |point: Option<Point3>| point.map_or([f64::NAN; 2], |point| [point.x, point.y]);
+    [at(spline.points().next()), at(spline.points().next_back())]
+}
+
+/// Moves `spline` by `shift` in its first two coordinates.
+fn shift_spline(spline: &mut HomogeneousSpline, shift: [f64; 2]) {
+    for pole in spline.poles_mut() {
+        for axis in 0..2 {
+            pole[axis] += shift[axis] * pole[3];
+        }
+    }
 }
 
 /// The splines of a loop on a periodic surface whose trims do not meet in
@@ -1048,7 +992,7 @@ fn close_loop_by_periods(
     surface: &SurfaceGeometry,
     periods: [Option<f64>; 2],
     trims: &LoopTrims<'_, '_>,
-) -> Result<Option<Vec<Spline>>, ResourceLimit> {
+) -> Result<Option<Vec<HomogeneousSpline>>, ResourceLimit> {
     let mut splines = Vec::with_capacity(trims.pcurves.len());
     for (_, pcurve) in trims.pcurves {
         let Some(CoedgePcurve {
@@ -1081,7 +1025,7 @@ fn close_loop_by_periods(
             _ => runs_against_closed_edge(ctx, spline, coedge.sense, edge, trims.curves, &image)?,
         };
         match against {
-            Some(true) => *spline = spline.reversed(),
+            Some(true) => *spline = spline.clone().reversed(),
             Some(false) => {}
             None => return Ok(None),
         }
@@ -1097,7 +1041,7 @@ fn close_loop_by_periods(
             }
         }
         if shift != [0.0; 2] {
-            splines[index] = splines[index].shifted(shift);
+            shift_spline(&mut splines[index], shift);
         }
     }
     Ok(loop_meets(&splines, periods).then_some(splines))
@@ -1120,9 +1064,11 @@ fn surface_image(
 }
 
 /// The bounds of the control points of `splines` in each surface parameter.
-fn parameter_bounds<'a>(splines: impl IntoIterator<Item = &'a Spline>) -> Option<[[f64; 2]; 2]> {
+fn parameter_bounds<'a>(
+    splines: impl IntoIterator<Item = &'a HomogeneousSpline>,
+) -> Option<[[f64; 2]; 2]> {
     let mut bounds = [[f64::INFINITY, f64::NEG_INFINITY]; 2];
-    for point in splines.into_iter().flat_map(Spline::points) {
+    for point in splines.into_iter().flat_map(HomogeneousSpline::points) {
         for (axis, value) in [point.x, point.y].into_iter().enumerate() {
             bounds[axis] = [bounds[axis][0].min(value), bounds[axis][1].max(value)];
         }
@@ -1137,9 +1083,9 @@ fn parameter_bounds<'a>(splines: impl IntoIterator<Item = &'a Spline>) -> Option
 /// period in a periodic direction.
 fn place_closed_loops(
     pcurves: &[(String, Option<CoedgePcurve>)],
-    closed: Vec<(std::ops::Range<usize>, Vec<Spline>)>,
+    closed: Vec<(std::ops::Range<usize>, Vec<HomogeneousSpline>)>,
     periods: [Option<f64>; 2],
-) -> Option<Vec<(std::ops::Range<usize>, Vec<Spline>)>> {
+) -> Option<Vec<(std::ops::Range<usize>, Vec<HomogeneousSpline>)>> {
     if closed.is_empty() {
         return None;
     }
@@ -1153,7 +1099,7 @@ fn place_closed_loops(
         })
         .collect::<Vec<_>>();
     let mut placed = Vec::with_capacity(closed.len());
-    for (range, splines) in closed {
+    for (range, mut splines) in closed {
         let mut shift = [0.0; 2];
         if let (Some(reference), Some(bounds)) = (
             parameter_bounds(&placed_splines),
@@ -1167,11 +1113,11 @@ fn place_closed_loops(
                 }
             }
         }
-        let splines = if shift == [0.0; 2] {
-            splines
-        } else {
-            splines.iter().map(|spline| spline.shifted(shift)).collect()
-        };
+        if shift != [0.0; 2] {
+            for spline in &mut splines {
+                shift_spline(spline, shift);
+            }
+        }
         placed_splines.extend(splines.iter().cloned());
         placed.push((range, splines));
     }
@@ -1180,7 +1126,10 @@ fn place_closed_loops(
 
 /// Whether the control points of `splines` span at most the bound of a
 /// written periodic patch in each periodic direction.
-fn spans_fit<'a>(splines: impl IntoIterator<Item = &'a Spline>, periods: [Option<f64>; 2]) -> bool {
+fn spans_fit<'a>(
+    splines: impl IntoIterator<Item = &'a HomogeneousSpline>,
+    periods: [Option<f64>; 2],
+) -> bool {
     parameter_bounds(splines).is_some_and(|bounds| {
         (0..2).all(|axis| {
             periods[axis].is_none_or(|period| {
@@ -1311,7 +1260,7 @@ fn trims_fit_edges(
 /// neither sum is less than half the other, or where an image or a vertex has
 /// no point.
 fn runs_against_vertices(
-    spline: &Spline,
+    spline: &HomogeneousSpline,
     sense: Sense,
     ends: &cadmpeg_ir::topology::EdgeEnds,
     vertices: &HashMap<&str, (Point3, Option<f64>)>,
@@ -1355,7 +1304,7 @@ fn decidedly_nearer(near: f64, far: f64) -> Option<bool> {
 /// distance is less than half the other, or where a point has no value.
 fn runs_against_closed_edge(
     ctx: &DecodeContext<'_>,
-    spline: &Spline,
+    spline: &HomogeneousSpline,
     sense: Sense,
     edge: &Edge,
     curves: &HashMap<&str, &Curve>,
@@ -2428,7 +2377,7 @@ pub(super) fn convert_scope(
                         )) = face_pcurves.get_mut(index)
                         {
                             if turns != 0.0 {
-                                *spline = spline.shifted([0.0, turns * std::f64::consts::TAU]);
+                                shift_spline(spline, [0.0, turns * std::f64::consts::TAU]);
                             }
                         }
                     }

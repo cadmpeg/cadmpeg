@@ -125,6 +125,16 @@ fn a_span_gives_the_wall_type_of_its_one_thin_wall_spec() {
 }
 
 #[test]
+fn a_span_gives_the_closing_word_of_its_one_combine() {
+    let mut exact = ExactProfiles::default();
+    exact.insert_combine_words("lane", vec![(20, 1), (60, 0)]);
+    assert_eq!(exact.combine_word("lane", &(10..50)), Some(1));
+    assert_eq!(exact.combine_word("lane", &(50..80)), Some(0));
+    assert_eq!(exact.combine_word("lane", &(10..80)), None);
+    assert_eq!(exact.combine_word("other", &(10..50)), None);
+}
+
+#[test]
 fn a_macro_feature_takes_the_mesh_of_one_feature_or_holds_its_own() {
     use crate::carchive::reader::MeshSource;
 
