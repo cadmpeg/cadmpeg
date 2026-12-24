@@ -48,22 +48,7 @@ pub(super) fn transfer_assembly_members(
         return Ok(());
     };
     record_table_stop(scan, table, transfer_losses);
-    let root = crate::identity::compose_checked::<ProductDefinitionId>(
-        &crate::identity::MODEL_PRODUCT_DEFINITION,
-        "root",
-    )?;
-    if !ir
-        .model
-        .product_definitions
-        .iter()
-        .any(|row| row.id == root)
-    {
-        ctx.charge_entities(1, "admit Creo model product_definitions")?;
-        ir.model.product_definitions.push(ProductDefinition::root(
-            root.clone(),
-            ExternalDocument::default(),
-        ));
-    }
+    let root = super::root_definition(ctx, ir)?.id.clone();
     let mut external_documents = BTreeMap::<String, ProductDefinitionId>::new();
     let mut definitions = Vec::new();
     let mut owned = Vec::new();

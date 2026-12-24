@@ -41,7 +41,7 @@ use cadmpeg_ir::codec::write::{
     edge_ranges::unstated_edge_ranges, target::ResolvedWrite, ArenaCoverage, ArenaDisposition,
     ArenaDispositions, Consumption, EncodeInput, ExportBody, NativeDispositions, WritePath,
 };
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
@@ -1732,14 +1732,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                         && (!has_binding || self.binding_path(&mesh.id).is_none()) =>
                 {
                     placement.hidden |= !self.display.is_shown(&mesh.id);
-                    let instance = OccurrencePath(
-                        path.iter()
-                            .map(|placed| PathStep {
-                                occurrence: StepRef::Occurrence(placed.id.clone()),
-                                configuration: None,
-                            })
-                            .collect(),
-                    );
+                    let instance = path.iter().map(|placed| placed.id.clone()).collect();
                     self.mesh(mesh, &name, None, &placement, None, Some(instance));
                     self.stack.pop();
                     self.occurrence_active.pop();
@@ -3285,8 +3278,8 @@ impl<'ir> Writer<'ir, '_> {
         }
         if unwritten.joints > 0 {
             losses.push(UsdLossCode::ExportJointNotWritten.note(format!(
-                "{} joints have no UsdPhysics joint type, or connect a body that is not a \
-                 written prim, and were not written",
+                "{} joints have no UsdPhysics joint type, connect a body that is not a written \
+                 prim, or are displaced by a parameter, and were not written",
                 unwritten.joints
             )));
         }

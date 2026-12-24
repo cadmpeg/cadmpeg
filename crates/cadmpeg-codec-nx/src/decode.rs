@@ -251,7 +251,8 @@ fn decoded(
         history,
     } = read;
     let mut annotations = if ctx.depth() >= DecodeDepth::Geometry {
-        let (definition, minted) = design_v11::root_definition(&mut ir)?;
+        let (definition, minted) = design_v11::root_definition(ctx, &mut ir)?;
+        *admitted_entities += u64::from(minted);
         let mut builder = AnnotationBuilder::resume(annotations);
         if ctx.depth() >= DecodeDepth::Design {
             design_v11::project(ctx, token, &mut ir, &definition, &history, &mut body.losses)?;

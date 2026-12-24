@@ -27,8 +27,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
-    Picks, Selection, StepRef, Witness,
+    Anchor, Members, OrderedSelection, PickContext, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -82,15 +81,7 @@ struct Placed {
 impl Placed {
     /// The context of a pick in the occurrence at the end of the path.
     fn context(&self) -> PickContext {
-        PickContext::Occurrence(OccurrencePath(
-            self.steps
-                .iter()
-                .map(|step| PathStep {
-                    occurrence: StepRef::Occurrence(step.clone()),
-                    configuration: None,
-                })
-                .collect(),
-        ))
+        PickContext::Occurrence(self.steps.iter().cloned().collect())
     }
 }
 

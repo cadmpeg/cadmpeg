@@ -1892,6 +1892,12 @@ fn build_document(
         .any(|feature| is_joint(feature) && !suppressed.contains(&feature.id));
     let mut omitted = BTreeSet::new();
     let mut joint_targets: BTreeMap<FeatureId, Vec<NonBlankString>> = BTreeMap::new();
+    let placements: BTreeMap<_, _> = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| (&occurrence.id, occurrence.transform))
+        .collect();
     for item in &lowered.features {
         if suppressed.contains(&item.feature.id) {
             continue;
@@ -1903,7 +1909,10 @@ fn build_document(
         }
         if let FeatureOperation::Joint(joint) = &item.feature.definition.operation {
             let name = item.feature.name.as_deref().unwrap_or("Joint");
-            let mut record = super::assembly::joint_record(joint, item.id, name, &assembly)?;
+            let mut record =
+                super::assembly::joint_record(joint, item.id, name, &assembly, |id| {
+                    placements.get(id).copied().flatten()
+                })?;
             record["suppressed"] = json!(item.suppressed);
             joints.push(record);
             joint_targets

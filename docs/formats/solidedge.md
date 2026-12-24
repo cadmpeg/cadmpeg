@@ -1965,6 +1965,12 @@ The values at offsets 12, 84 and 108 equal the placement words of the
 grounded occurrence (§9.2). An occurrence has a ground relation if and only
 if its state word is `2`. An assembly can ground several occurrences.
 
+A ground relation is the grounding of its occurrence and no joint. Where the
+relation and the state word disagree, the state word holds and the decode adds
+`assembly.ground-disagrees`. An occurrence whose state word is none of `1`, `2`
+and `4` is grounded where it has a ground relation, and an occurrence whose
+placement words do not read takes the placement of its ground relation.
+
 ### 9.7 Placement relations
 
 A planar, axial or tangent relation object starts with four `u32` values:
