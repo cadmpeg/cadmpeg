@@ -40,7 +40,8 @@
 //! sweep whose sweep vector is not a unit vector is named: the writers state
 //! the unit direction and scale the sweep parameter. An `OFFSET_SURF`
 //! continues a B-spline support linearly outside its knot rectangle, so an
-//! offset that ends a B-spline support at that rectangle is named. A face whose
+//! offset that ends a B-spline support at that rectangle is named. A cacheless
+//! procedural carrier whose construction has no record is opaque. A face whose
 //! surface rests on an opaque carrier is omitted, and an edge whose curve rests
 //! on one states no curve; the result names both. An XT EDGE bounds its curve
 //! by its vertices, so an edge with no interval on a degree-1 polynomial

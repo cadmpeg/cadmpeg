@@ -569,36 +569,9 @@ fn a_face_on_a_carrier_with_no_form_is_dropped_and_the_body_written_as_a_sheet()
 
 #[test]
 fn a_face_on_an_extrusion_without_the_native_interval_is_dropped() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
-    use cadmpeg_ir::geometry::{ProceduralSurface, SurfaceGeometry};
-    use cadmpeg_ir::units::FiniteVector3;
-
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
-    let construction =
-        cadmpeg_ir::ids::ProceduralSurfaceId::mint("generated:test:extrusion#0").expect("identity");
-    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-        construction.clone(),
-        ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
-            ir.geometry.curves[0].id.clone(),
-            None,
-            FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("finite direction"),
-            None,
-            None,
-        )),
-        None,
-    ));
-    let face = ir.geometry.faces[0].id.to_string();
+    let face = cadmpeg_test_support::cacheless::extrude_first_face(&mut ir);
     let surface = ir.geometry.faces[0].surface.clone();
-    ir.geometry
-        .surfaces
-        .iter_mut()
-        .find(|row| row.id == surface)
-        .expect("the face's surface")
-        .geometry = SurfaceGeometry::Procedural {
-        construction,
-        cache: None,
-    };
     let report = assert_written_with_loss(
         &ir,
         None,
@@ -664,6 +637,26 @@ fn a_face_on_an_edge_with_no_curve_form_is_dropped() {
         decoded.geometry.bodies[0].kind,
         cadmpeg_ir::topology::BodyKind::Sheet
     );
+}
+
+#[test]
+fn a_face_on_an_edge_with_a_cacheless_intersection_is_dropped() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+    let edge = cadmpeg_test_support::cacheless::intersect_first_edge(&mut ir);
+    let curve = ir.geometry.edges[0].curve().expect("the edge curve");
+    let report = assert_written_with_loss(
+        &ir,
+        None,
+        &F3dLossCode::WriterFaceOmitted.kind().to_string(),
+        &format!("edge {edge} on curve {curve}"),
+    );
+    assert!(
+        !charges(&report, &F3dLossCode::WriterBodyOmitted.kind().to_string()),
+        "{:#?}",
+        report.losses
+    );
+    let (_, decoded) = write(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 4);
 }
 
 #[test]

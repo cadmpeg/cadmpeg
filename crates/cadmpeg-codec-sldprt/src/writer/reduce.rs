@@ -24,6 +24,7 @@ use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::{Annotations, Exactness};
+use cadmpeg_parasolid::xt::encode::OpaqueOmission;
 
 use crate::design_read::configurations::Configuration;
 use crate::loss::SldprtLossCode;
@@ -760,6 +761,32 @@ pub(super) fn unwritable_carriers(
     )
     .into_iter()
     .collect())
+}
+
+/// The faces and the edge curves of one partition that no record states. A
+/// solid body that loses a face is written as a sheet body.
+pub(super) fn opaque_carriers(opaque: &OpaqueOmission) -> impl Iterator<Item = LossNote> {
+    let faces = opaque
+        .faces
+        .iter()
+        .map(|face| format!("{} ({})", face.face, face.kind))
+        .collect::<Vec<_>>();
+    [
+        note(
+            SldprtLossCode::WriterFacesOmitted,
+            "face or faces have a surface the SLDPRT writer has no record for, and are not \
+             written; a solid body that loses a face is written as a sheet body",
+            &faces,
+        ),
+        note(
+            SldprtLossCode::WriterEdgeCurvesOmitted,
+            "edge or edges have a curve the SLDPRT writer has no record for, and are written \
+             without it",
+            &opaque.edge_curves,
+        ),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// Faces whose topology names a record the document does not hold, and the

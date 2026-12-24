@@ -2,13 +2,13 @@
 //! Omission of the topology that rests on an opaque carrier.
 //!
 //! An opaque carrier holds no typed geometry, so no XT record states it. A
-//! cacheless procedural carrier whose construction names an opaque carrier
-//! has no record either. A face on such a surface is omitted with its loops
-//! and fins, and so are the edges and vertices that only that face uses. The
-//! body keeps its other faces; a solid body that loses a face is stated as a
-//! sheet body, the kind that an open face set gives a reader. An edge on such
-//! a curve states no curve, as an edge on a degenerate curve does, and keeps
-//! its vertices and fins.
+//! cacheless procedural carrier is opaque too, where no record states its
+//! construction or where the construction names an opaque carrier. A face on
+//! such a surface is omitted with its loops and fins, and so are the edges and
+//! vertices that only that face uses. The body keeps its other faces; a solid
+//! body that loses a face is stated as a sheet body, the kind that an open
+//! face set gives a reader. An edge on such a curve states no curve, as an
+//! edge on a degenerate curve does, and keeps its vertices and fins.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,6 +26,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, EdgeCarrier, Loop, Shell};
 
+use super::super::construction::{SurfaceCurveRecord, SurfaceRecord};
 use super::super::describe;
 use super::{CarrierFamily, OmissionReason, OmittedCarrier, ReducedProcedural};
 
@@ -34,7 +35,7 @@ use super::{CarrierFamily, OmissionReason, OmittedCarrier, ReducedProcedural};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OmittedFace {
     /// The face identity.
-    pub(crate) face: String,
+    pub face: String,
     /// The kind of the face surface.
     pub kind: String,
 }
@@ -60,8 +61,8 @@ pub struct OpaqueOmission {
 }
 
 /// The surfaces and curves that rest on an opaque carrier: the opaque
-/// carriers, and each cacheless procedural carrier whose construction names
-/// such a carrier.
+/// carriers, and each cacheless procedural carrier whose construction has no
+/// record or names such a carrier.
 struct OpaqueCarriers<'a> {
     surfaces: BTreeSet<&'a SurfaceId>,
     curves: BTreeSet<&'a CurveId>,
@@ -119,11 +120,13 @@ impl<'a> OpaqueCarriers<'a> {
                 let Some(definition) = surface_definitions.get(construction) else {
                     continue;
                 };
-                if names_carrier(
-                    definition,
-                    |surface| surfaces.contains(surface),
-                    |curve| curves.contains(curve),
-                ) {
+                if SurfaceRecord::of(definition).is_err()
+                    || names_carrier(
+                        definition,
+                        |surface| surfaces.contains(surface),
+                        |curve| curves.contains(curve),
+                    )
+                {
                     surfaces.insert(&surface.id);
                     surface_constructions.insert(construction);
                 }
@@ -139,9 +142,8 @@ impl<'a> OpaqueCarriers<'a> {
                 let Some(definition) = curve_definitions.get(construction) else {
                     continue;
                 };
-                if curve_supports(definition)
-                    .into_iter()
-                    .any(|surface| surfaces.contains(surface))
+                if SurfaceCurveRecord::of(definition)
+                    .is_none_or(|record| surfaces.contains(record.surface))
                 {
                     curves.insert(&curve.id);
                     curve_constructions.insert(construction);
@@ -297,7 +299,7 @@ pub(super) struct OpaqueRewrite<'a> {
     pub(super) ir: Cow<'a, CadIr>,
     /// The omitted and restated topology.
     pub(super) omission: OpaqueOmission,
-    /// The cacheless procedural carriers that rest on an opaque carrier.
+    /// The cacheless procedural carriers that no record states.
     pub(super) derived: Vec<OmittedCarrier>,
     /// The procedural curves on an opaque support stated as their caches.
     pub(super) reduced: Vec<ReducedProcedural>,
