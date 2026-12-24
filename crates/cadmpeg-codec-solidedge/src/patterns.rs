@@ -1269,26 +1269,30 @@ fn pattern_seed_name(
     }
 }
 
-/// Record non-timeline carrier and copy object links for `group_oid` in
+struct LinkContext<'a> {
+    cluster: &'a Cluster<'a>,
+    types: &'a TypeTable,
+    listed_ids: &'a BTreeSet<u32>,
+    listed_kinds: &'a BTreeMap<u32, &'a Kind>,
+    ir: &'a CadIr,
+    feature_indices: &'a BTreeMap<cadmpeg_ir::design::ids::FeatureId, usize>,
+}
+
+/// Record non-timeline carrier and copy object links for `group` in
 /// `producer_links`.
-#[allow(clippy::too_many_arguments)]
 fn record_group_links(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    listed_ids: &BTreeSet<u32>,
-    listed_kinds: &BTreeMap<u32, &Kind>,
+    ctx: &LinkContext<'_>,
     group: &Object<'_>,
     carrier: Option<&CarrierPart<'_>>,
     smart: Option<&SmartPattern>,
     own_mirror: bool,
-    ir: &CadIr,
-    feature_indices: &BTreeMap<cadmpeg_ir::design::ids::FeatureId, usize>,
     producer_links: &mut ProducerLinks,
 ) {
     let group_fid = feature_id(group.id);
-    let group_op = feature_indices
+    let group_op = ctx
+        .feature_indices
         .get(&group_fid)
-        .and_then(|&index| ir.design.features.get(index))
+        .and_then(|&index| ctx.ir.design.features.get(index))
         .map(|feature| &feature.definition.operation);
     let is_mirror_op = matches!(
         group_op,
@@ -1297,7 +1301,7 @@ fn record_group_links(
                 && matches!(pat.instances, PatternInstances::Implicit(_))
     );
     if let Some(carrier) = carrier {
-        if listed_ids.contains(&carrier.part.id) {
+        if ctx.listed_ids.contains(&carrier.part.id) {
             return;
         }
         let link = if carrier.function == FAST_MIRROR_FUNCTION && is_mirror_op {
@@ -1305,7 +1309,13 @@ fn record_group_links(
                 .seed_override
                 .or_else(|| View::u32_le_at(group.bytes, pattern_group::SEED));
             match seed_id.and_then(|id| {
-                pattern_seed_name(id, producer_links, listed_kinds, ir, feature_indices)
+                pattern_seed_name(
+                    id,
+                    producer_links,
+                    ctx.listed_kinds,
+                    ctx.ir,
+                    ctx.feature_indices,
+                )
             }) {
                 Some(of) => ProducerLink::Instance {
                     group: group_fid,
@@ -1324,24 +1334,30 @@ fn record_group_links(
         return;
     }
     if let Some(smart) = smart {
-        let arc_direction = smart_pattern_arc_direction(cluster, types, group, smart);
+        let arc_direction = smart_pattern_arc_direction(ctx.cluster, ctx.types, group, smart);
         for (result_idx, &result_id) in smart.results.iter().enumerate() {
-            if listed_ids.contains(&result_id) {
+            if ctx.listed_ids.contains(&result_id) {
                 continue;
             }
             let Some(parts) =
-                smart_pattern_result_parts(cluster, types, result_id, smart.seeds.len())
+                smart_pattern_result_parts(ctx.cluster, ctx.types, result_id, smart.seeds.len())
             else {
                 continue;
             };
             let instance = smart_pattern_instance_index(group_op, result_idx, arc_direction);
             for (&seed_id, &copy_id) in smart.seeds.iter().zip(&parts) {
-                if listed_ids.contains(&copy_id) {
+                if ctx.listed_ids.contains(&copy_id) {
                     continue;
                 }
                 let link = match (
                     instance.as_ref(),
-                    pattern_seed_name(seed_id, producer_links, listed_kinds, ir, feature_indices),
+                    pattern_seed_name(
+                        seed_id,
+                        producer_links,
+                        ctx.listed_kinds,
+                        ctx.ir,
+                        ctx.feature_indices,
+                    ),
                 ) {
                     (Some(instance), Some(of)) => ProducerLink::Instance {
                         group: group_fid.clone(),
@@ -1357,23 +1373,30 @@ fn record_group_links(
         }
         return;
     }
-    if let Some((seeds, copies)) = mirror_copies_ordered(cluster, types, listed_ids, group) {
+    if let Some((seeds, copies)) =
+        mirror_copies_ordered(ctx.cluster, ctx.types, ctx.listed_ids, group)
+    {
         let paired_by_function = seeds.iter().zip(&copies).all(|(&seed_id, &copy_id)| {
-            let Some(seed_obj) = cluster.object(seed_id) else {
+            let Some(seed_obj) = ctx.cluster.object(seed_id) else {
                 return false;
             };
-            if types.class_name(seed_obj.form, seed_obj.flags) != Some(PART_CLASS) {
+            if ctx.types.class_name(seed_obj.form, seed_obj.flags) != Some(PART_CLASS) {
                 return true;
             }
-            let Some(copy_obj) = cluster.object(copy_id) else {
+            let Some(copy_obj) = ctx.cluster.object(copy_id) else {
                 return false;
             };
             function_name(&seed_obj) == function_name(&copy_obj)
         });
         for (&seed_id, &copy_id) in seeds.iter().zip(&copies) {
             let link = if is_mirror_op && paired_by_function {
-                match pattern_seed_name(seed_id, producer_links, listed_kinds, ir, feature_indices)
-                {
+                match pattern_seed_name(
+                    seed_id,
+                    producer_links,
+                    ctx.listed_kinds,
+                    ctx.ir,
+                    ctx.feature_indices,
+                ) {
                     Some(of) => ProducerLink::Instance {
                         group: group_fid.clone(),
                         instance: InstanceIndex(vec![1]),
@@ -1545,17 +1568,20 @@ pub(crate) fn project(
                 entry.object
             ))),
         }
-        record_group_links(
+        let link_ctx = LinkContext {
             cluster,
             types,
-            &listed_ids,
-            &listed_kinds,
+            listed_ids: &listed_ids,
+            listed_kinds: &listed_kinds,
+            ir,
+            feature_indices: &feature_indices,
+        };
+        record_group_links(
+            &link_ctx,
             &group,
             carrier_for_link.as_ref(),
             smart_for_link.as_ref(),
             own_mirror.is_some(),
-            ir,
-            &feature_indices,
             &mut producer_links,
         );
     }
