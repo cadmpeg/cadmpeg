@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Where nonperiodic planar NURBS curves of positive weight meet lines, arcs,
-//! and each other, and which way and how far such a curve runs.
+//! Where planar curves held as Bezier pieces meet each other, and which way and
+//! how far such a curve runs. A nonperiodic NURBS curve of positive weight, a
+//! line, and a part of an ellipse have such pieces.
 //!
-//! A crossing is found by Bezier subdivision: the hull of a piece and the
-//! deviation of the piece from its chord certify that no crossing is lost.
+//! A crossing is found by halving: the hull of a piece and the most that the
+//! piece is off its chord certify that no crossing is lost.
 
-use std::f64::consts::TAU;
+use std::borrow::Cow;
+use std::f64::consts::FRAC_PI_2;
 
-use super::bezier::{homogeneous_spans, HomogeneousBezierSpan};
+use super::bezier::homogeneous_spans;
 use crate::geometry::pcurve::PcurveNurbs;
-use crate::math::planar::line_projection_parameter;
-use crate::math::planar::segment::{
-    chord_distance, directed_angle_parameter, point_chord_distance, PlanarSegment,
-};
+use crate::math::planar::segment::{on_circle, point_chord_distance, PlanarSegment};
 use crate::math::portable::Portable;
 use crate::math::Point2;
 use cadmpeg_core::convert::f64_from_index;
@@ -22,58 +21,52 @@ use cadmpeg_core::convert::f64_from_index;
 // resource-cap: MAX_PAIR_EVALS = 4
 pub const MAX_PAIR_EVALS: usize = 262_144;
 
-/// Maximum Bezier subdivision evaluations inside a single overlapping knot span.
+/// The most pairs of pieces to search for the crossings of two knot spans.
 // resource-cap: MAX_SPAN_EVALS = 4
 const MAX_SPAN_EVALS: usize = 16_384;
 
-/// Maximum Bezier subdivision evaluations when finding parameters for one node.
+/// The most pieces to search for the places of one point on a curve.
 // resource-cap: MAX_SPLIT_EVALS = 4
 const MAX_SPLIT_EVALS: usize = 8_192;
 
-/// Maximum distinct crossing clusters between one curve pair before treating
-/// the pair as coincident or degenerate.
+/// The most crossings of one pair of curves. A pair with more is degenerate.
 // resource-cap: MAX_CLUSTER_COUNT = 4
 const MAX_CLUSTER_COUNT: usize = 64;
 
-/// Angular tolerance in radians for treating an arc span as a full circle.
-const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
+/// The part of the tolerance up to which a piece off its chord counts as that
+/// chord.
+const FLAT_FACTOR: f64 = 0.0625;
 
-/// Minimum curve parameter width relative to full circle for `point_on_analytic_segment`
-/// endpoint margin when arc length is tiny.
-const LEAF_FLATTENING_FACTOR: f64 = 0.25;
+/// The least length, as a multiple of the tolerance, of a stretch where two
+/// curves run along each other.
+const STRETCH_LENGTH_FACTOR: f64 = 16.0;
 
-/// Minimum chord length multiple of `tolerance` before treating a curve segment
-/// as a leaf point.
-const LEAF_CHORD_FACTOR: f64 = 2.0;
+/// The distance, as a multiple of the tolerance, within which two curves run
+/// along each other.
+const STRETCH_BAND_FACTOR: f64 = 4.0;
 
-/// Minimum chord length multiple of `tolerance` for span-level coincidence
-/// checks so degenerate short spans are not treated as coincident overlaps.
-const COINCIDENT_SPAN_CHORD_FACTOR: f64 = 16.0;
-
-/// Coincidence distance band as a multiple of `tolerance` for span-level
-/// coincidence checks.
-const COINCIDENT_BAND_FACTOR: f64 = 4.0;
-
-/// Grazing-halo band as a multiple of `tolerance` within which adjacent same-band
-/// hits are collapsed to their closest-approach point.
+/// The distance, as a multiple of the tolerance, that two curves do not leave
+/// between two contacts that are one.
 const GRAZING_BAND_FACTOR: f64 = 1.5;
 
-/// Cluster merge distance as a multiple of `tolerance`.
-const CLUSTER_MERGE_FACTOR: f64 = 4.0;
+/// The distance between two contacts, as a multiple of the tolerance, up to
+/// which they are one.
+const MERGE_FACTOR: f64 = 4.0;
 
-/// Minimum leaf half-width floor in millimetres.
-const MIN_LEAF_FLOOR_MM: f64 = 1.0e-12;
+/// The least size in millimetres of a piece that is halved.
+const MIN_PIECE_MM: f64 = 1.0e-12;
 
-/// Floating-point slack multiple of coordinate scale added to Bezier chord
-/// deviation bounds.
-const BEZIER_DEVIATION_ROUNDING_SLACK: f64 = 64.0 * f64::EPSILON;
+/// The rounding of the distance of a piece from its chord, relative to its
+/// coordinates.
+const ROUNDING_SLACK: f64 = 64.0 * f64::EPSILON;
+
+/// The part of a turn by which rounding can lengthen the angle of a part of an
+/// ellipse.
+const EPS_TURN: f64 = 1.0e-9;
 
 /// Minimum tangent magnitude relative to coordinate scale for computing exact
 /// NURBS curvature at a departure parameter.
 const MIN_TANGENT_SPEED_FACTOR: f64 = 1.0e-12;
-
-/// Minimum denominator for nonzero weight check during rational Bezier projection.
-const MIN_WEIGHT_SCALE: f64 = 0.0;
 
 /// Greatest number of times a piece is halved to find how far it turns about a
 /// point off it.
@@ -88,27 +81,46 @@ const GAUSS: [(f64, f64); 4] = [
     (0.960_289_856_497_536_3, 0.101_228_536_290_376_3),
 ];
 
-/// Convex-hull bounding box and homogeneous Bezier representation for one
-/// active knot span of a nonperiodic positive-weight NURBS curve.
+/// A part of a curve as one Bezier polygon of positive weights.
 #[derive(Debug, Clone)]
-struct SpanBound {
-    span: HomogeneousBezierSpan<3>,
+struct Piece {
+    /// The parameters of the ends, in ascending order.
+    range: [f64; 2],
+    /// Each pole times its weight, and the weight.
+    controls: Vec<[f64; 3]>,
+    chord: (Point2, Point2),
+    /// The low and the high corner of a box that holds the poles.
     bounds: [Point2; 2],
+    /// The most that the piece is off its chord.
+    off_chord: f64,
+    /// The most that a point at a fraction of the parameters is from the point
+    /// at that fraction of the chord, for what the weights add to it.
+    uneven: f64,
 }
 
-/// Active domain `[knots[degree], knots[points.len()]]` of a nonperiodic
-/// positive-weight NURBS curve, with its overall control-hull bounds and per-span
-/// homogeneous Bezier polygons.
+/// A place where a curve comes near a point or another curve.
+#[derive(Debug, Clone, Copy)]
+struct Contact {
+    /// The parameter on the curve.
+    at: f64,
+    point: Point2,
+    /// The distance there. `None` at an end of a stretch where two curves run
+    /// along each other, which no nearer contact replaces.
+    gap: Option<f64>,
+}
+
+/// A planar curve as Bezier pieces of positive weights, in the order of its
+/// parameter.
 #[derive(Debug, Clone)]
 pub struct PlanarSpans {
     domain: [f64; 2],
-    overall_bounds: [Point2; 2],
-    spans: Vec<SpanBound>,
+    bounds: [Point2; 2],
+    pieces: Vec<Piece>,
 }
 
 impl PlanarSpans {
-    /// Builds span bounds for `curve`, returning `None` if periodic,
-    /// non-finite, or containing any non-positive weight.
+    /// The nonempty knot spans of `curve`. `None` for a periodic curve, a
+    /// weight that is not positive, and a pole that is not finite.
     pub fn build(curve: &PcurveNurbs) -> Option<Self> {
         if curve.periodic() {
             return None;
@@ -129,45 +141,108 @@ impl PlanarSpans {
         let mut max_weight = 0.0_f64;
         for index in 0..count {
             let weight = poles.weight_at(index).unwrap_or(1.0);
-            if !weight.is_finite() || weight <= MIN_WEIGHT_SCALE {
+            if !weight.is_finite() || weight <= 0.0 {
                 return None;
             }
             max_weight = max_weight.max(weight);
         }
-        let domain = [knots[degree], knots[count]];
-        if !domain[0].is_finite() || !domain[1].is_finite() || domain[0] >= domain[1] {
-            return None;
-        }
         let mut homogeneous = Vec::with_capacity(count);
         for index in 0..count {
-            let p = poles.point_at(index)?.get();
-            let w = poles.weight_at(index).unwrap_or(1.0) / max_weight;
-            if !p.u.is_finite() || !p.v.is_finite() || !w.is_finite() || w <= MIN_WEIGHT_SCALE {
-                return None;
-            }
-            let c = [w * p.u, w * p.v, w];
-            if c.iter().any(|v| !v.is_finite()) {
-                return None;
-            }
-            homogeneous.push(c);
+            let pole = poles.point_at(index)?.get();
+            let weight = poles.weight_at(index).unwrap_or(1.0) / max_weight;
+            homogeneous.push(weighted(pole, weight));
         }
-        let overall_bounds = control_box(curve, 0..count)?;
-        let bezier_spans = homogeneous_spans::<3>(degree, knots, &homogeneous)?;
-        let mut spans = Vec::with_capacity(bezier_spans.len());
-        for span in bezier_spans {
-            let (_, _, bounds, _) = bezier_hull_metrics(&span.controls)?;
-            spans.push(SpanBound { span, bounds });
+        Self::of_pieces(
+            homogeneous_spans::<3>(degree, knots, &homogeneous)?
+                .into_iter()
+                .map(|span| Piece::new(span.domain, span.controls)),
+        )
+    }
+
+    /// A line, with the parameter 0 at its start and 1 at its end.
+    pub fn of_line(start: Point2, end: Point2) -> Option<Self> {
+        let controls = [start, end].map(|end| weighted(end, 1.0)).to_vec();
+        Self::of_pieces([Piece::new([0.0, 1.0], controls)])
+    }
+
+    /// The part of an ellipse about `center` from one angle to another, a turn
+    /// at most, where `point_at` gives the point at an angle. Its parameter is
+    /// not the angle.
+    pub fn of_ellipse(
+        center: Point2,
+        [from, to]: [f64; 2],
+        point_at: impl Fn(f64) -> Point2,
+    ) -> Option<Self> {
+        let quarters = ((to - from).abs() / FRAC_PI_2 - EPS_TURN)
+            .ceil()
+            .clamp(1.0, 4.0);
+        let step = (to - from) / quarters;
+        let weight = (0.5 * step).portable_cos();
+        Self::of_pieces(
+            [0.0, 1.0, 2.0, 3.0]
+                .into_iter()
+                .filter(|at| *at < quarters)
+                .map(|at| {
+                    let [first, middle, last] =
+                        [at, at + 0.5, at + 1.0].map(|at| point_at(from + at * step));
+                    // The tangents at the ends meet at the middle pole, on the
+                    // way from the center through the middle of the piece.
+                    let pole = [
+                        middle.u - center.u + center.u * weight,
+                        middle.v - center.v + center.v * weight,
+                        weight,
+                    ];
+                    Piece::new(
+                        [at, at + 1.0],
+                        vec![weighted(first, 1.0), pole, weighted(last, 1.0)],
+                    )
+                }),
+        )
+    }
+
+    /// A line or an arc.
+    pub fn of_segment(segment: &PlanarSegment) -> Option<Self> {
+        match *segment {
+            PlanarSegment::Line { start, end } => Self::of_line(start, end),
+            PlanarSegment::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => Self::of_ellipse(center, [start_angle, end_angle], |angle| {
+                on_circle(center, radius.get(), angle)
+            }),
         }
-        (!spans.is_empty()).then_some(Self {
-            domain,
-            overall_bounds,
-            spans,
+    }
+
+    fn of_pieces(pieces: impl IntoIterator<Item = Option<Piece>>) -> Option<Self> {
+        let pieces = pieces.into_iter().collect::<Option<Vec<_>>>()?;
+        let (first, last) = (pieces.first()?, pieces.last()?);
+        Some(Self {
+            domain: [first.range[0], last.range[1]],
+            bounds: pieces.iter().map(|piece| piece.bounds).reduce(
+                |[low, high], [other_low, other_high]| {
+                    [
+                        Point2::new(low.u.min(other_low.u), low.v.min(other_low.v)),
+                        Point2::new(high.u.max(other_high.u), high.v.max(other_high.v)),
+                    ]
+                },
+            )?,
+            pieces,
         })
+    }
+
+    /// The pieces of the curve in a parameter interval.
+    fn part(&self, [from, to]: [f64; 2]) -> impl Iterator<Item = Cow<'_, Piece>> {
+        let range = [from.min(to), from.max(to)];
+        self.pieces
+            .iter()
+            .filter_map(move |piece| piece.within(range))
     }
 
     /// The low and the high corner of a box that holds the curve.
     pub fn bounds(&self) -> [Point2; 2] {
-        self.overall_bounds
+        self.bounds
     }
 
     /// The parameter interval of the whole curve.
@@ -177,16 +252,12 @@ impl PlanarSpans {
 
     /// The point of the curve at a parameter, taken into the domain.
     pub fn point_at(&self, parameter: f64) -> Point2 {
-        let [low, high] = self.domain;
-        let parameter = parameter.clamp(low, high);
         let at = self
-            .spans
-            .partition_point(|entry| entry.span.domain[1] < parameter);
-        let HomogeneousBezierSpan { domain, controls } =
-            &self.spans[at.min(self.spans.len() - 1)].span;
-        let alpha = ((parameter - domain[0]) / (domain[1] - domain[0])).clamp(0.0, 1.0);
-        let [u, v, weight] = bezier_eval(controls, alpha);
-        Point2::new(u / weight, v / weight)
+            .pieces
+            .partition_point(|piece| piece.range[1] < parameter);
+        let piece = &self.pieces[at.min(self.pieces.len() - 1)];
+        let [first, last] = piece.range;
+        piece.at(((parameter - first) / (last - first)).clamp(0.0, 1.0))
     }
 
     /// Twice the signed area under the curve from the parameter `from` to `to`, as
@@ -194,12 +265,10 @@ impl PlanarSpans {
     /// sum over eight Gauss points of each Bezier piece is exact for an unweighted
     /// curve of degree up to eight.
     pub fn doubled_area(&self, from: f64, to: f64, about: Point2) -> f64 {
-        let range = [from.min(to), from.max(to)];
         let area = self
-            .spans
-            .iter()
-            .filter_map(|span| trim_bezier_to_range(&span.span, range))
-            .map(|(_, mut controls)| {
+            .part([from, to])
+            .map(|piece| {
+                let mut controls = piece.into_owned().controls;
                 for [u, v, weight] in &mut controls {
                     *u -= about.u * *weight;
                     *v -= about.v * *weight;
@@ -217,20 +286,15 @@ impl PlanarSpans {
     /// The signed angle through which the direction from `at` to the curve turns
     /// from the parameter `from` to `to`. The point lies off the curve.
     pub fn turned(&self, from: f64, to: f64, at: Point2) -> f64 {
-        let range = [from.min(to), from.max(to)];
         let mut open = self
-            .spans
-            .iter()
-            .filter_map(|span| trim_bezier_to_range(&span.span, range))
-            .map(|(_, controls)| (controls, 0))
+            .part([from, to])
+            .map(|piece| (piece, 0))
             .collect::<Vec<_>>();
         let mut turned = 0.0;
-        while let Some((controls, depth)) = open.pop() {
-            let Some((first, last, bounds, _)) = bezier_hull_metrics(&controls) else {
-                return f64::NAN;
-            };
+        while let Some((piece, depth)) = open.pop() {
             // From outside the hull a piece turns by less than half a turn.
-            if depth == MAX_TURN_DEPTH || !point_in_box(at, bounds, 0.0) {
+            if depth == MAX_TURN_DEPTH || !point_in_box(at, piece.bounds, 0.0) {
+                let (first, last) = piece.chord;
                 let (first, last) = (
                     [first.u - at.u, first.v - at.v],
                     [last.u - at.u, last.v - at.v],
@@ -240,8 +304,10 @@ impl PlanarSpans {
                 turned += cross.portable_atan2(along);
                 continue;
             }
-            let (left, right) = split_bezier_at(&controls, 0.5);
-            open.extend([(left, depth + 1), (right, depth + 1)]);
+            let Some(halves) = piece.halves() else {
+                return f64::NAN;
+            };
+            open.extend(halves.map(|half| (Cow::Owned(half), depth + 1)));
         }
         if from <= to {
             turned
@@ -264,21 +330,21 @@ impl PlanarSpans {
             return None;
         }
         let t = if ascending { lo } else { hi };
-        let span = self.spans.iter().find(|entry| {
-            let [a, b] = entry.span.domain;
+        let piece = self.pieces.iter().find(|piece| {
+            let [a, b] = piece.range;
             if ascending {
                 a <= t && t < b
             } else {
                 a < t && t <= b
             }
         })?;
-        let [a, b] = span.span.domain;
+        let [a, b] = piece.range;
         let alpha = ((t - a) / (b - a)).clamp(0.0, 1.0);
         let mut oriented = if ascending {
-            let (_, right) = split_bezier_at(&span.span.controls, alpha);
+            let (_, right) = split_bezier_at(&piece.controls, alpha);
             right
         } else {
-            let (mut left, _) = split_bezier_at(&span.span.controls, alpha);
+            let (mut left, _) = split_bezier_at(&piece.controls, alpha);
             left.reverse();
             left
         };
@@ -288,7 +354,7 @@ impl PlanarSpans {
         }
         let b0 = oriented[0];
         let b1 = oriented[1];
-        let p0 = project_homogeneous(b0)?;
+        let p0 = projected(b0)?;
         let w0 = b0[2];
         let d_f = f64_from_index(degree)?;
         let nw1 = [
@@ -300,14 +366,14 @@ impl PlanarSpans {
         let speed = v.u.portable_hypot(v.v);
         let scale = oriented
             .iter()
-            .filter_map(|c| project_homogeneous(*c))
+            .filter_map(|c| projected(*c))
             .flat_map(|p| [p.u.abs(), p.v.abs()])
             .fold(1.0_f64, f64::max);
         if !speed.is_finite() || speed <= MIN_TANGENT_SPEED_FACTOR * scale {
             // Fallback when first derivative vanishes at a clamped endpoint leg.
             let mut pts = Vec::with_capacity(oriented.len());
             for c in oriented.drain(..) {
-                pts.push(project_homogeneous(c)?);
+                pts.push(projected(c)?);
             }
             let mut legs = pts
                 .windows(2)
@@ -337,96 +403,6 @@ impl PlanarSpans {
         Some((angle, curvature))
     }
 
-    /// The points where the curve, in the parameter interval `range` where one
-    /// is given, meets `segment`. A stretch that runs along the segment has none.
-    /// `None` where the pair is too close along its length to separate, or more
-    /// pieces than `work` holds are searched. The search takes each from it.
-    pub fn segment_crossings(
-        &self,
-        range: Option<[f64; 2]>,
-        segment: &PlanarSegment,
-        tolerance: f64,
-        work: &mut usize,
-    ) -> Option<Vec<Point2>> {
-        let seg_bounds = segment.bounds();
-        if !boxes_overlap(self.bounds(), seg_bounds, tolerance) {
-            return Some(Vec::new());
-        }
-        let range = range.map_or(self.domain, |[a, b]| [a.min(b), a.max(b)]);
-        let leaf_chord = (tolerance * LEAF_CHORD_FACTOR).max(MIN_LEAF_FLOOR_MM);
-        let mut hits: Vec<(f64, Point2, f64)> = Vec::new();
-        let mut trimmed_spans = Vec::new();
-
-        for span in &self.spans {
-            if !boxes_overlap(span.bounds, seg_bounds, tolerance) {
-                continue;
-            }
-            let Some(([a, b], controls)) = trim_bezier_to_range(&span.span, range) else {
-                continue;
-            };
-            let (p0, pd, _, _) = bezier_hull_metrics(&controls)?;
-            if point_distance(p0, pd) > COINCIDENT_SPAN_CHORD_FACTOR * tolerance
-                && span_coincident_with_analytic(&controls, segment, tolerance)
-            {
-                continue;
-            }
-            trimmed_spans.push(([a, b], controls.clone()));
-            let mut span_evals = 0usize;
-            let mut stack = vec![(a, b, controls)];
-            while let Some((lo, hi, ctrls)) = stack.pop() {
-                span_evals += 1;
-                *work = work.checked_sub(1)?;
-                if span_evals > MAX_SPAN_EVALS {
-                    return None;
-                }
-                let (p0, pd, bounds, dev) = bezier_hull_metrics(&ctrls)?;
-                if !boxes_overlap(bounds, seg_bounds, tolerance) {
-                    continue;
-                }
-                if segment.chord_distance((p0, pd)) > dev + tolerance {
-                    continue;
-                }
-                let mid = 0.5 * (lo + hi);
-                let (left, right) = split_bezier_at(&ctrls, 0.5);
-                let pm = project_homogeneous(*left.last().unwrap_or(&ctrls[0]))?;
-                let chord_len = point_distance(p0, pd);
-                if chord_len <= leaf_chord || mid == lo || mid == hi {
-                    let dist = segment.distance(pm);
-                    if dist <= dev + tolerance {
-                        hits.push((mid, pm, dist));
-                        if hits.len() > MAX_PAIR_EVALS / 2 {
-                            return None;
-                        }
-                    }
-                    continue;
-                }
-                if let Some(contact) =
-                    flat_grazing_contact(lo, hi, &ctrls, (p0, pm, pd), dev, segment, tolerance)
-                {
-                    hits.push(contact);
-                    if hits.len() > MAX_PAIR_EVALS / 2 {
-                        return None;
-                    }
-                    continue;
-                }
-                stack.push((mid, hi, right));
-                stack.push((lo, mid, left));
-            }
-        }
-        let grazing_band = GRAZING_BAND_FACTOR * tolerance;
-        let clustered =
-            cluster_analytic_hits(&mut hits, tolerance * CLUSTER_MERGE_FACTOR, |t1, t2| {
-                stay_in_analytic_band(&trimmed_spans, t1, t2, segment, grazing_band)
-            });
-        clustered.map(|clusters| {
-            clusters
-                .into_iter()
-                .map(|(_, point)| point)
-                .filter(|point| point_on_analytic_segment(*point, segment, tolerance))
-                .collect()
-        })
-    }
-
     /// The points where two curves meet, each in its parameter interval where
     /// one is given. A stretch where the curves run along each other has its
     /// ends. `None` where the pair is too close along its length to separate, or
@@ -440,102 +416,36 @@ impl PlanarSpans {
         tolerance: f64,
         work: &mut usize,
     ) -> Option<Vec<Point2>> {
-        if !boxes_overlap(self.bounds(), other.bounds(), tolerance) {
+        if !boxes_overlap(self.bounds, other.bounds, tolerance) {
             return Some(Vec::new());
         }
-        let l_range = range.map_or(self.domain, |[a, b]| [a.min(b), a.max(b)]);
-        let r_range = other_range.map_or(other.domain, |[a, b]| [a.min(b), a.max(b)]);
-        let leaf_chord = (tolerance * LEAF_CHORD_FACTOR).max(MIN_LEAF_FLOOR_MM);
-        let mut hits: Vec<(f64, Point2, f64)> = Vec::new();
-
-        for lspan in &self.spans {
-            if !boxes_overlap(lspan.bounds, other.bounds(), tolerance) {
-                continue;
-            }
-            let Some(([la, lb], l_ctrls)) = trim_bezier_to_range(&lspan.span, l_range) else {
-                continue;
-            };
-            for rspan in &other.spans {
-                if !boxes_overlap(lspan.bounds, rspan.bounds, tolerance) {
+        let other_range = other_range.unwrap_or(other.domain);
+        let others = other.part(other_range).collect::<Vec<_>>();
+        let mut stretches = Vec::new();
+        let mut contacts = Vec::new();
+        for piece in self.part(range.unwrap_or(self.domain)) {
+            for other in &others {
+                if !boxes_overlap(piece.bounds, other.bounds, tolerance) {
                     continue;
                 }
-                let Some(([ra, rb], r_ctrls)) = trim_bezier_to_range(&rspan.span, r_range) else {
-                    continue;
-                };
-                let mut span_evals = 0usize;
-                let mut stack = vec![(la, lb, l_ctrls.clone(), ra, rb, r_ctrls)];
-                while let Some((ulo, uhi, u_ctrls, vlo, vhi, v_ctrls)) = stack.pop() {
-                    span_evals += 1;
-                    *work = work.checked_sub(1)?;
-                    if span_evals > MAX_SPAN_EVALS {
-                        return None;
-                    }
-                    let (Some((pu0, pud, u_bounds, u_dev)), Some((pv0, pvd, v_bounds, v_dev))) =
-                        (bezier_hull_metrics(&u_ctrls), bezier_hull_metrics(&v_ctrls))
-                    else {
-                        return None;
-                    };
-                    if !boxes_overlap(u_bounds, v_bounds, tolerance) {
-                        continue;
-                    }
-                    let chord_dist = chord_distance((pu0, pud), (pv0, pvd));
-                    if chord_dist > u_dev + v_dev + tolerance {
-                        continue;
-                    }
-                    let u_len = point_distance(pu0, pud);
-                    let v_len = point_distance(pv0, pvd);
-                    let umid = 0.5 * (ulo + uhi);
-                    let vmid = 0.5 * (vlo + vhi);
-                    if u_len > COINCIDENT_SPAN_CHORD_FACTOR * tolerance
-                        && v_len > COINCIDENT_SPAN_CHORD_FACTOR * tolerance
-                        && (bezier_coincident_with_bezier(&u_ctrls, &v_ctrls, tolerance)
-                            || bezier_coincident_with_bezier(&v_ctrls, &u_ctrls, tolerance))
-                    {
-                        let band = COINCIDENT_BAND_FACTOR * tolerance;
-                        if point_in_bezier(&v_ctrls, pu0, band) {
-                            hits.push((ulo, pu0, 0.0));
-                        }
-                        if point_in_bezier(&v_ctrls, pud, band) {
-                            hits.push((uhi, pud, 0.0));
-                        }
-                        if point_in_bezier(&u_ctrls, pv0, band) {
-                            hits.push((umid, pv0, 0.0));
-                        }
-                        if point_in_bezier(&u_ctrls, pvd, band) {
-                            hits.push((umid, pvd, 0.0));
-                        }
-                        continue;
-                    }
-                    let u_done = u_len <= leaf_chord || umid == ulo || umid == uhi;
-                    let v_done = v_len <= leaf_chord || vmid == vlo || vmid == vhi;
-                    if u_done && v_done {
-                        let (u_left, _) = split_bezier_at(&u_ctrls, 0.5);
-                        let (v_left, _) = split_bezier_at(&v_ctrls, 0.5);
-                        let (Some(pu), Some(pv)) = (
-                            project_homogeneous(*u_left.last().unwrap_or(&u_ctrls[0])),
-                            project_homogeneous(*v_left.last().unwrap_or(&v_ctrls[0])),
-                        ) else {
-                            return None;
-                        };
-                        let mid_pt = Point2::new(0.5 * (pu.u + pv.u), 0.5 * (pu.v + pv.v));
-                        hits.push((umid, mid_pt, chord_dist));
-                        if hits.len() > MAX_PAIR_EVALS / 2 {
-                            return None;
-                        }
-                    } else if !u_done && (v_done || u_len + u_dev >= v_len + v_dev) {
-                        let (u_left, u_right) = split_bezier_at(&u_ctrls, 0.5);
-                        stack.push((umid, uhi, u_right, vlo, vhi, v_ctrls.clone()));
-                        stack.push((ulo, umid, u_left, vlo, vhi, v_ctrls));
-                    } else {
-                        let (v_left, v_right) = split_bezier_at(&v_ctrls, 0.5);
-                        stack.push((ulo, uhi, u_ctrls.clone(), vmid, vhi, v_right));
-                        stack.push((ulo, uhi, u_ctrls, vlo, vmid, v_left));
-                    }
+                if let Some(stretch) = piece.stretch_along(other, tolerance) {
+                    stretches.push(stretch);
+                } else {
+                    Halved::of(&piece, other).search(tolerance, work, &mut contacts)?;
                 }
             }
         }
-        cluster_hits(&mut hits, tolerance * CLUSTER_MERGE_FACTOR)
-            .map(|clusters| clusters.into_iter().map(|(_, point)| point).collect())
+        contacts.extend(join_stretches(stretches, tolerance).into_iter().flatten());
+        let stay_near = |before: &Contact, after: &Contact| {
+            (before.gap.is_some() || after.gap.is_some())
+                && [0.25, 0.5, 0.75].into_iter().all(|fraction| {
+                    let at = before.at + fraction * (after.at - before.at);
+                    let band = GRAZING_BAND_FACTOR * tolerance;
+                    other.passes(other_range, self.point_at(at), band)
+                })
+        };
+        let found = distinct(contacts, tolerance, stay_near)?;
+        Some(found.into_iter().map(|contact| contact.point).collect())
     }
 
     /// The parameters at which `nodes` that lie within `tolerance` of the curve
@@ -551,65 +461,25 @@ impl PlanarSpans {
         if r_lo >= r_hi {
             return None;
         }
-        let leaf_chord = (tolerance * LEAF_CHORD_FACTOR).max(MIN_LEAF_FLOOR_MM);
         let mut parameters = vec![r_lo, r_hi];
-        let mut trimmed = Vec::new();
-        let mut boxes = Vec::new();
-        for span in &self.spans {
-            if let Some(([a, b], controls)) = trim_bezier_to_range(&span.span, [r_lo, r_hi]) {
-                let (_, _, bounds, _) = bezier_hull_metrics(&controls)?;
-                boxes.push(bounds);
-                trimmed.push(([a, b], controls));
-            }
-        }
-
+        let pieces = self.part([r_lo, r_hi]).collect::<Vec<_>>();
         for &node in nodes {
-            if !point_in_box(node, self.bounds(), tolerance) {
-                continue;
+            let mut contacts = Vec::new();
+            let mut evals = 0;
+            for piece in &pieces {
+                piece.find(node, tolerance, &mut evals, &mut contacts)?;
             }
-            let mut evals = 0usize;
-            let mut node_hits: Vec<(f64, Point2, f64)> = Vec::new();
-            for (([a, b], controls), bounds) in trimmed.iter().zip(&boxes) {
-                if !point_in_box(node, *bounds, tolerance) {
-                    continue;
-                }
-                let mut stack = vec![(*a, *b, controls.clone())];
-                while let Some((lo, hi, ctrls)) = stack.pop() {
-                    evals += 1;
-                    if evals > MAX_SPLIT_EVALS {
-                        return None;
-                    }
-                    let (p0, pd, bounds, dev) = bezier_hull_metrics(&ctrls)?;
-                    if !point_in_box(node, bounds, tolerance) {
-                        continue;
-                    }
-                    if point_chord_distance(node, (p0, pd)) > dev + tolerance {
-                        continue;
-                    }
-                    let mid = 0.5 * (lo + hi);
-                    let (left, right) = split_bezier_at(&ctrls, 0.5);
-                    let pm = project_homogeneous(*left.last().unwrap_or(&ctrls[0]))?;
-                    if point_distance(p0, pd) <= leaf_chord || mid == lo || mid == hi {
-                        let dist = point_distance(pm, node);
-                        if dist <= dev + tolerance {
-                            node_hits.push((mid, pm, dist));
-                        }
-                    } else {
-                        stack.push((mid, hi, right));
-                        stack.push((lo, mid, left));
-                    }
-                }
-            }
-            let clusters = cluster_hits(&mut node_hits, tolerance * CLUSTER_MERGE_FACTOR)?;
-            for (t, point) in clusters {
-                if point_distance(point, node) <= tolerance && t > r_lo && t < r_hi {
-                    parameters.push(t);
-                }
-            }
+            parameters.extend(
+                distinct(contacts, tolerance, |_, _| false)?
+                    .into_iter()
+                    .filter(|contact| contact.gap.is_some_and(|gap| gap <= tolerance))
+                    .map(|contact| contact.at)
+                    .filter(|at| *at > r_lo && *at < r_hi),
+            );
         }
 
         parameters.sort_by(f64::total_cmp);
-        let near = |left: Point2, right: Point2| point_distance(left, right) <= tolerance;
+        let near = |left: Point2, right: Point2| distance(left, right) <= tolerance;
         let mut kept: Vec<(f64, Point2)> = Vec::with_capacity(parameters.len());
         for parameter in parameters {
             let point = self.point_at(parameter);
@@ -631,23 +501,11 @@ impl PlanarSpans {
 
     /// Whether the curve passes within `tolerance` of `point` in the parameter
     /// interval.
-    pub fn passes(&self, [r_lo, r_hi]: [f64; 2], point: Point2, tolerance: f64) -> bool {
-        let range = [r_lo.min(r_hi), r_lo.max(r_hi)];
-        if !point_in_box(point, self.bounds(), tolerance) {
-            return false;
-        }
-        for span in &self.spans {
-            if !point_in_box(point, span.bounds, tolerance) {
-                continue;
-            }
-            let Some((_, controls)) = trim_bezier_to_range(&span.span, range) else {
-                continue;
-            };
-            if point_in_bezier(&controls, point, tolerance) {
-                return true;
-            }
-        }
-        false
+    pub fn passes(&self, range: [f64; 2], point: Point2, tolerance: f64) -> bool {
+        point_in_box(point, self.bounds, tolerance)
+            && self
+                .part(range)
+                .any(|piece| piece.place(point, tolerance).is_some())
     }
 
     /// Whether the pieces of two curves in their parameter intervals run along
@@ -659,51 +517,315 @@ impl PlanarSpans {
         other_range: [f64; 2],
         tolerance: f64,
     ) -> bool {
-        if !boxes_overlap(self.bounds(), other.bounds(), tolerance) {
-            return false;
-        }
-        let trimmed = |spans: &Self, [first, last]: [f64; 2]| {
-            let range = [first.min(last), first.max(last)];
-            spans
-                .spans
-                .iter()
-                .filter_map(|span| trim_bezier_to_range(&span.span, range))
-                .collect::<Vec<_>>()
-        };
-        let along = |pieces: &[([f64; 2], Vec<[f64; 3]>)], spans: &Self, range: [f64; 2]| {
-            !pieces.is_empty()
-                && pieces.iter().all(|(_, controls)| {
-                    [0.1, 0.3, 0.5, 0.7, 0.9].into_iter().all(|fraction| {
-                        bezier_eval_point(controls, fraction)
-                            .is_some_and(|point| spans.passes(range, point, tolerance))
-                    })
+        let along = |spans: &Self, range: [f64; 2], other: &Self, other_range: [f64; 2]| {
+            let mut pieces = spans.part(range).peekable();
+            pieces.peek().is_some()
+                && pieces.all(|piece| {
+                    [0.1, 0.3, 0.5, 0.7, 0.9]
+                        .into_iter()
+                        .all(|fraction| other.passes(other_range, piece.at(fraction), tolerance))
                 })
         };
-        along(&trimmed(self, range), other, other_range)
-            && along(&trimmed(other, other_range), self, range)
+        boxes_overlap(self.bounds, other.bounds, tolerance)
+            && along(self, range, other, other_range)
+            && along(other, other_range, self, range)
     }
 }
 
-fn control_box(
-    curve: &PcurveNurbs,
-    indices: impl IntoIterator<Item = usize>,
-) -> Option<[Point2; 2]> {
-    let poles = curve.pole_rows();
-    let mut min_u = f64::INFINITY;
-    let mut min_v = f64::INFINITY;
-    let mut max_u = f64::NEG_INFINITY;
-    let mut max_v = f64::NEG_INFINITY;
-    let mut any = false;
-    for index in indices {
-        let p = poles.point_at(index)?.get();
-        min_u = min_u.min(p.u);
-        min_v = min_v.min(p.v);
-        max_u = max_u.max(p.u);
-        max_v = max_v.max(p.v);
-        any = true;
+impl Piece {
+    fn new(range: [f64; 2], controls: Vec<[f64; 3]>) -> Option<Self> {
+        let degree = controls.len().checked_sub(1)?;
+        let chord = (projected(controls[0])?, projected(controls[degree])?);
+        let mut low = Point2::new(chord.0.u.min(chord.1.u), chord.0.v.min(chord.1.v));
+        let mut high = Point2::new(chord.0.u.max(chord.1.u), chord.0.v.max(chord.1.v));
+        let mut off_chord = 0.0_f64;
+        let mut weights = [
+            controls[0][2].min(controls[degree][2]),
+            controls[0][2].max(controls[degree][2]),
+        ];
+        for (at, control) in controls.iter().enumerate().take(degree).skip(1) {
+            let pole = projected(*control)?;
+            low = Point2::new(low.u.min(pole.u), low.v.min(pole.v));
+            high = Point2::new(high.u.max(pole.u), high.v.max(pole.v));
+            let fraction = f64_from_index(at)? / f64_from_index(degree)?;
+            off_chord = off_chord.max(distance(pole, on_chord(chord, fraction)));
+            weights = [weights[0].min(control[2]), weights[1].max(control[2])];
+        }
+        let scale = [low.u, low.v, high.u, high.v]
+            .into_iter()
+            .fold(1.0_f64, |scale, value| scale.max(value.abs()));
+        Some(Self {
+            range,
+            controls,
+            chord,
+            bounds: [low, high],
+            off_chord: off_chord + ROUNDING_SLACK * scale,
+            uneven: distance(chord.0, chord.1) * (weights[1] / weights[0] - 1.0),
+        })
     }
-    (any && min_u.is_finite() && min_v.is_finite() && max_u.is_finite() && max_v.is_finite())
-        .then_some([Point2::new(min_u, min_v), Point2::new(max_u, max_v)])
+
+    /// The part of the piece in a parameter interval.
+    fn within(&self, [low, high]: [f64; 2]) -> Option<Cow<'_, Self>> {
+        let [first, last] = self.range;
+        if low <= first && last <= high {
+            return Some(Cow::Borrowed(self));
+        }
+        let [from, to] = [first.max(low), last.min(high)];
+        if from >= to {
+            return None;
+        }
+        let mut controls = Cow::Borrowed(&self.controls);
+        if from > first {
+            let (_, right) = split_bezier_at(&controls, (from - first) / (last - first));
+            controls = Cow::Owned(right);
+        }
+        if to < last {
+            let (left, _) = split_bezier_at(&controls, (to - from) / (last - from));
+            controls = Cow::Owned(left);
+        }
+        Self::new([from, to], controls.into_owned()).map(Cow::Owned)
+    }
+
+    fn halves(&self) -> Option<[Self; 2]> {
+        let [first, last] = self.range;
+        let middle = f64::midpoint(first, last);
+        let (left, right) = split_bezier_at(&self.controls, 0.5);
+        Some([
+            Self::new([first, middle], left)?,
+            Self::new([middle, last], right)?,
+        ])
+    }
+
+    fn at(&self, fraction: f64) -> Point2 {
+        let [u, v, weight] = bezier_eval(&self.controls, fraction);
+        Point2::new(u / weight, v / weight)
+    }
+
+    fn parameter(&self, fraction: f64) -> f64 {
+        let [first, last] = self.range;
+        first + fraction * (last - first)
+    }
+
+    /// Whether a search within `tolerance` takes the piece as its chord.
+    fn settled(&self, tolerance: f64) -> bool {
+        let [first, last] = self.range;
+        let middle = f64::midpoint(first, last);
+        self.off_chord.max(self.uneven) <= FLAT_FACTOR * tolerance
+            || distance(self.bounds[0], self.bounds[1]) <= tolerance.max(MIN_PIECE_MM)
+            || middle <= first
+            || middle >= last
+    }
+
+    /// Adds to `found` where the piece comes near `point`: each place within
+    /// `tolerance` of it, some more than once. `None` where the pieces that
+    /// `evals` counts are too many.
+    fn find(
+        &self,
+        point: Point2,
+        tolerance: f64,
+        evals: &mut usize,
+        found: &mut Vec<Contact>,
+    ) -> Option<()> {
+        let near = |piece: &Self| {
+            point_in_box(point, piece.bounds, tolerance)
+                && point_chord_distance(point, piece.chord) <= piece.off_chord + tolerance
+        };
+        let mut open = Vec::new();
+        open.extend(near(self).then_some(Cow::Borrowed(self)));
+        while let Some(piece) = open.pop() {
+            *evals += 1;
+            if *evals > MAX_SPLIT_EVALS {
+                return None;
+            }
+            if piece.settled(tolerance) {
+                let fraction = nearest_fraction(point, piece.chord);
+                let on = piece.at(fraction);
+                found.push(Contact {
+                    at: piece.parameter(fraction),
+                    point: on,
+                    gap: Some(distance(on, point)),
+                });
+                continue;
+            }
+            let [left, right] = piece.halves()?;
+            open.extend([right, left].into_iter().filter(near).map(Cow::Owned));
+        }
+        Some(())
+    }
+
+    /// The parameter at which the piece comes nearest to `point`, within
+    /// `tolerance` of it.
+    fn place(&self, point: Point2, tolerance: f64) -> Option<f64> {
+        let mut found = Vec::new();
+        self.find(point, tolerance, &mut 0, &mut found)?;
+        found
+            .into_iter()
+            .filter_map(|contact| Some((contact.at, contact.gap.filter(|gap| *gap <= tolerance)?)))
+            .min_by(|left, right| left.1.total_cmp(&right.1))
+            .map(|(at, _)| at)
+    }
+
+    /// The ends of the stretch where two pieces run along each other. Two
+    /// Bezier pieces that do so part only at an end of one of them.
+    fn stretch_along(&self, other: &Self, tolerance: f64) -> Option<[Contact; 2]> {
+        let band = STRETCH_BAND_FACTOR * tolerance;
+        let ends = |piece: &Self| [piece.chord.0, piece.chord.1];
+        let own = self
+            .range
+            .into_iter()
+            .zip(ends(self))
+            .filter(|(_, end)| other.place(*end, band).is_some());
+        let met = ends(other)
+            .into_iter()
+            .filter_map(|end| Some((self.place(end, band)?, end)));
+        let mut shared = own.chain(met).collect::<Vec<_>>();
+        shared.sort_by(|left, right| left.0.total_cmp(&right.0));
+        let [first, .., last] = shared[..] else {
+            return None;
+        };
+        let [from, to] = [first.0, last.0].map(|at| {
+            let [low, high] = self.range;
+            (at - low) / (high - low)
+        });
+        let between = [0.25, 0.5, 0.75].map(|part| self.at(from + part * (to - from)));
+        let long = between
+            .iter()
+            .chain([&last.1])
+            .any(|point| distance(first.1, *point) > STRETCH_LENGTH_FACTOR * tolerance);
+        (long
+            && between
+                .iter()
+                .all(|point| other.place(*point, band).is_some()))
+        .then(|| {
+            [first, last].map(|(at, point)| Contact {
+                at,
+                point,
+                gap: None,
+            })
+        })
+    }
+}
+
+/// Two pieces and the halves that a search made of them, each made once.
+struct Halved<'a> {
+    pieces: Vec<Cow<'a, Piece>>,
+    /// The first of the two halves of each piece, which follow each other.
+    halves: Vec<Option<usize>>,
+}
+
+impl<'a> Halved<'a> {
+    fn of(left: &'a Piece, right: &'a Piece) -> Self {
+        Self {
+            pieces: vec![Cow::Borrowed(left), Cow::Borrowed(right)],
+            halves: vec![None; 2],
+        }
+    }
+
+    fn halve(&mut self, at: usize) -> Option<[usize; 2]> {
+        let first = if let Some(first) = self.halves[at] {
+            first
+        } else {
+            let first = self.pieces.len();
+            let halves = self.pieces[at].halves()?;
+            self.pieces.extend(halves.map(Cow::Owned));
+            self.halves.extend([None; 2]);
+            self.halves[at] = Some(first);
+            first
+        };
+        Some([first, first + 1])
+    }
+
+    /// Adds to `found` where the first piece comes near the second: each place
+    /// within `tolerance` of it, some more than once. `None` where too many pairs
+    /// of halves are searched.
+    fn search(mut self, tolerance: f64, work: &mut usize, found: &mut Vec<Contact>) -> Option<()> {
+        let mut evals = 0;
+        let mut open = vec![[0, 1]];
+        while let Some([left, right]) = open.pop() {
+            evals += 1;
+            *work = work.checked_sub(1)?;
+            if evals > MAX_SPAN_EVALS {
+                return None;
+            }
+            let (piece, other) = (&self.pieces[left], &self.pieces[right]);
+            if !boxes_overlap(piece.bounds, other.bounds, tolerance) {
+                continue;
+            }
+            let ([along, across], gap) = nearest_fractions(piece.chord, other.chord);
+            if gap > piece.off_chord + other.off_chord + tolerance {
+                continue;
+            }
+            let settled = [piece, other].map(|piece| piece.settled(tolerance));
+            if settled == [true; 2] {
+                let (on, met) = (piece.at(along), other.at(across));
+                found.push(Contact {
+                    at: piece.parameter(along),
+                    point: Point2::new(f64::midpoint(on.u, met.u), f64::midpoint(on.v, met.v)),
+                    gap: Some(distance(on, met)),
+                });
+            } else if !settled[0] && (settled[1] || piece.off_chord >= other.off_chord) {
+                let [first, last] = self.halve(left)?;
+                open.extend([[last, right], [first, right]]);
+            } else {
+                let [first, last] = self.halve(right)?;
+                open.extend([[left, last], [left, first]]);
+            }
+        }
+        Some(())
+    }
+}
+
+/// The stretches, in the order of the parameter, where each that goes on from
+/// another is one with it.
+fn join_stretches(mut stretches: Vec<[Contact; 2]>, tolerance: f64) -> Vec<[Contact; 2]> {
+    stretches.sort_by(|left, right| left[0].at.total_cmp(&right[0].at));
+    let mut found = Vec::<[Contact; 2]>::new();
+    for [first, last] in stretches {
+        match found.last_mut() {
+            Some([_, end])
+                if first.at <= end.at
+                    || distance(first.point, end.point) <= MERGE_FACTOR * tolerance =>
+            {
+                if last.at > end.at {
+                    *end = last;
+                }
+            }
+            _ => found.push([first, last]),
+        }
+    }
+    found
+}
+
+/// The nearest of each group of contacts that are one: they lie together, or
+/// `same` says so. `None` where there are too many groups.
+fn distinct(
+    mut contacts: Vec<Contact>,
+    tolerance: f64,
+    same: impl Fn(&Contact, &Contact) -> bool,
+) -> Option<Vec<Contact>> {
+    contacts.sort_by(|left, right| left.at.total_cmp(&right.at));
+    let mut found = Vec::<Contact>::new();
+    for contact in contacts {
+        if let Some(last) = found.last_mut() {
+            if distance(last.point, contact.point) <= MERGE_FACTOR * tolerance
+                || same(last, &contact)
+            {
+                if contact.gap < last.gap {
+                    *last = contact;
+                }
+                continue;
+            }
+        }
+        found.push(contact);
+        if found.len() > MAX_CLUSTER_COUNT {
+            return None;
+        }
+    }
+    Some(found)
+}
+
+fn weighted(point: Point2, weight: f64) -> [f64; 3] {
+    [weight * point.u, weight * point.v, weight]
 }
 
 fn boxes_overlap(left: [Point2; 2], right: [Point2; 2], tolerance: f64) -> bool {
@@ -771,39 +893,9 @@ fn bezier_doubled_area(controls: &[[f64; 3]]) -> f64 {
         .sum()
 }
 
-fn trim_bezier_to_range(
-    span: &HomogeneousBezierSpan<3>,
-    [r_lo, r_hi]: [f64; 2],
-) -> Option<([f64; 2], Vec<[f64; 3]>)> {
-    let a = span.domain[0].max(r_lo);
-    let b = span.domain[1].min(r_hi);
-    if a >= b {
-        return None;
-    }
-    let mut lo = span.domain[0];
-    let mut hi = span.domain[1];
-    let mut controls = span.controls.clone();
-    if a > lo {
-        let alpha = ((a - lo) / (hi - lo)).clamp(0.0, 1.0);
-        let (_, right) = split_bezier_at(&controls, alpha);
-        controls = right;
-        lo = a;
-    }
-    if b < hi {
-        let alpha = ((b - lo) / (hi - lo)).clamp(0.0, 1.0);
-        let (left, _) = split_bezier_at(&controls, alpha);
-        controls = left;
-        hi = b;
-    }
-    (lo < hi).then_some(([lo, hi], controls))
-}
-
-fn project_homogeneous(c: [f64; 3]) -> Option<Point2> {
-    if !c[2].is_finite() || c[2] <= MIN_WEIGHT_SCALE {
-        return None;
-    }
-    let p = Point2::new(c[0] / c[2], c[1] / c[2]);
-    (p.u.is_finite() && p.v.is_finite()).then_some(p)
+fn projected([u, v, weight]: [f64; 3]) -> Option<Point2> {
+    let point = Point2::new(u / weight, v / weight);
+    (weight > 0.0 && point.is_finite()).then_some(point)
 }
 
 fn bezier_eval(controls: &[[f64; 3]], alpha: f64) -> [f64; 3] {
@@ -820,313 +912,58 @@ fn bezier_eval(controls: &[[f64; 3]], alpha: f64) -> [f64; 3] {
     rows[0]
 }
 
-fn bezier_eval_point(controls: &[[f64; 3]], alpha: f64) -> Option<Point2> {
-    project_homogeneous(bezier_eval(controls, alpha))
-}
-
-/// Computes `(p0, pd, aabb_bounds, chord_deviation_bound)` for a homogeneous
-/// Bezier segment. Because all weights are positive, every point of the
-/// rational Bezier curve lies inside the convex hull of its projected control
-/// points and within `chord_deviation_bound` of `segment(p0, pd)`.
-fn bezier_hull_metrics(controls: &[[f64; 3]]) -> Option<(Point2, Point2, [Point2; 2], f64)> {
-    let last = controls.len().checked_sub(1)?;
-    let p0 = project_homogeneous(controls[0])?;
-    let pd = project_homogeneous(controls[last])?;
-    let mut min_u = p0.u.min(pd.u);
-    let mut min_v = p0.v.min(pd.v);
-    let mut max_u = p0.u.max(pd.u);
-    let mut max_v = p0.v.max(pd.v);
-    let mut max_dev = 0.0_f64;
-    if last >= 2 {
-        let denom = f64_from_index(last)?;
-        for (i, c) in controls.iter().enumerate().take(last).skip(1) {
-            let p = project_homogeneous(*c)?;
-            min_u = min_u.min(p.u);
-            min_v = min_v.min(p.v);
-            max_u = max_u.max(p.u);
-            max_v = max_v.max(p.v);
-            let frac = f64_from_index(i)? / denom;
-            let on_chord = Point2::new(p0.u + (pd.u - p0.u) * frac, p0.v + (pd.v - p0.v) * frac);
-            max_dev = max_dev.max(point_distance(p, on_chord));
-        }
-    }
-    let scale = [min_u.abs(), min_v.abs(), max_u.abs(), max_v.abs(), 1.0]
-        .into_iter()
-        .fold(0.0_f64, f64::max);
-    let dev = max_dev + BEZIER_DEVIATION_ROUNDING_SLACK * scale;
-    Some((
-        p0,
-        pd,
-        [Point2::new(min_u, min_v), Point2::new(max_u, max_v)],
-        dev,
-    ))
-}
-
-fn point_distance(a: Point2, b: Point2) -> f64 {
+fn distance(a: Point2, b: Point2) -> f64 {
     (a.u - b.u).portable_hypot(a.v - b.v)
 }
 
-fn signed_distance_to_carrier(point: Point2, segment: &PlanarSegment) -> f64 {
-    match segment {
-        PlanarSegment::Line { start, end } => {
-            let len = point_distance(*start, *end);
-            if len == 0.0 {
-                return point_distance(point, *start);
-            }
-            ((end.u - start.u) * (point.v - start.v) - (end.v - start.v) * (point.u - start.u))
-                / len
-        }
-        PlanarSegment::Arc { center, radius, .. } => point_distance(point, *center) - radius.get(),
+fn on_chord((start, end): (Point2, Point2), fraction: f64) -> Point2 {
+    Point2::new(
+        start.u + (end.u - start.u) * fraction,
+        start.v + (end.v - start.v) * fraction,
+    )
+}
+
+/// The fraction of the chord at its point nearest to `point`.
+fn nearest_fraction(point: Point2, (start, end): (Point2, Point2)) -> f64 {
+    let (du, dv) = (end.u - start.u, end.v - start.v);
+    let length_squared = du * du + dv * dv;
+    if length_squared > 0.0 {
+        (((point.u - start.u) * du + (point.v - start.v) * dv) / length_squared).clamp(0.0, 1.0)
+    } else {
+        0.0
     }
 }
 
-fn point_on_analytic_segment(point: Point2, segment: &PlanarSegment, tolerance: f64) -> bool {
-    match segment {
-        PlanarSegment::Line { start, end } => {
-            point_chord_distance(point, (*start, *end)) <= tolerance
-                && line_projection_parameter(*start, *end, point).is_some_and(|parameter| {
-                    let length = point_distance(*start, *end).max(tolerance);
-                    let margin = tolerance / length;
-                    parameter.get() >= -margin && parameter.get() <= 1.0 + margin
-                })
+/// The fractions of two chords at which they come nearest to each other, and
+/// their distance there.
+fn nearest_fractions(left: (Point2, Point2), right: (Point2, Point2)) -> ([f64; 2], f64) {
+    let to = |from: Point2, to: Point2| (to.u - from.u, to.v - from.v);
+    let cross = |a: (f64, f64), b: (f64, f64)| a.0 * b.1 - a.1 * b.0;
+    let (along, across) = (to(left.0, left.1), to(right.0, right.1));
+    let between = to(left.0, right.0);
+    let turn = cross(along, across);
+    let met = [across, along].map(|chord| cross(between, chord) / turn);
+    if met.iter().all(|fraction| (0.0..=1.0).contains(fraction)) {
+        return (met, 0.0);
+    }
+    [
+        [0.0, nearest_fraction(left.0, right)],
+        [1.0, nearest_fraction(left.1, right)],
+        [nearest_fraction(right.0, left), 0.0],
+        [nearest_fraction(right.1, left), 1.0],
+    ]
+    .map(|at| {
+        let gap = distance(on_chord(left, at[0]), on_chord(right, at[1]));
+        (at, gap)
+    })
+    .into_iter()
+    .fold(([0.0; 2], f64::INFINITY), |found, next| {
+        if next.1 < found.1 {
+            next
+        } else {
+            found
         }
-        PlanarSegment::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-        } => {
-            let r = radius.get();
-            if (point_distance(point, *center) - r).abs() > tolerance {
-                return false;
-            }
-            let span = (end_angle - start_angle).abs();
-            if span >= TAU - FULL_CIRCLE_SPAN_TOLERANCE {
-                return true;
-            }
-            let angle = (point.v - center.v).portable_atan2(point.u - center.u);
-            let arc_length = (r * span).max(tolerance);
-            let margin = tolerance / arc_length;
-            directed_angle_parameter(angle, *start_angle, *end_angle)
-                .is_some_and(|parameter| parameter >= -margin && parameter <= 1.0 + margin)
-        }
-    }
-}
-
-/// Returns `Some(best_hit)` when `[lo, hi]` is flat within `0.25 * tolerance`,
-/// `segment` is flat across `chord(p0, pd)` within `0.25 * tolerance`, and the
-/// segment stays in a single-sign grazing contact inside `tolerance` (so there
-/// is at most one closest-approach point, without subdividing a G1/G2 tangency
-/// halo into thousands of leaves).
-fn flat_grazing_contact(
-    lo: f64,
-    hi: f64,
-    controls: &[[f64; 3]],
-    (p0, pm, pd): (Point2, Point2, Point2),
-    dev: f64,
-    segment: &PlanarSegment,
-    tolerance: f64,
-) -> Option<(f64, Point2, f64)> {
-    let flat_limit = LEAF_FLATTENING_FACTOR * tolerance;
-    if dev > flat_limit {
-        return None;
-    }
-    let chord_len = point_distance(p0, pd);
-    let s0 = signed_distance_to_carrier(p0, segment);
-    let sd = signed_distance_to_carrier(pd, segment);
-    if s0 * sd < 0.0 {
-        return None;
-    }
-    let sagitta_ok = match segment {
-        PlanarSegment::Line { .. } => true,
-        PlanarSegment::Arc { radius, .. } => {
-            let r = radius.get();
-            r > 0.0 && (chord_len * chord_len) / (8.0 * r) <= flat_limit
-        }
-    };
-    if !sagitta_ok {
-        return None;
-    }
-    let d0 = segment.distance(p0);
-    let dm = segment.distance(pm);
-    let dd = segment.distance(pd);
-    if d0 > tolerance || dm > tolerance || dd > tolerance {
-        return None;
-    }
-    let mut best = if d0 <= dd { (lo, p0, d0) } else { (hi, pd, dd) };
-    let mid = 0.5 * (lo + hi);
-    if dm < best.2 {
-        best = (mid, pm, dm);
-    }
-    if let PlanarSegment::Arc { center, .. } = *segment {
-        if let Some(foot_alpha) = line_projection_parameter(p0, pd, center) {
-            let alpha = foot_alpha.get();
-            if alpha > 0.0 && alpha < 1.0 {
-                if let Some(pf) = bezier_eval_point(controls, alpha) {
-                    let df = segment.distance(pf);
-                    if df < best.2 {
-                        best = (lo + (hi - lo) * alpha, pf, df);
-                    }
-                }
-            }
-        }
-    }
-    (best.2 <= tolerance).then_some(best)
-}
-
-fn stay_in_analytic_band(
-    spans: &[([f64; 2], Vec<[f64; 3]>)],
-    t1: f64,
-    t2: f64,
-    segment: &PlanarSegment,
-    band: f64,
-) -> bool {
-    if (t2 - t1).abs() <= MIN_LEAF_FLOOR_MM {
-        return true;
-    }
-    for frac in [0.25, 0.5, 0.75] {
-        let t = t1 + (t2 - t1) * frac;
-        let Some(pt) = eval_trimmed_spans(spans, t) else {
-            return false;
-        };
-        if segment.distance(pt) > band {
-            return false;
-        }
-    }
-    true
-}
-
-fn eval_trimmed_spans(spans: &[([f64; 2], Vec<[f64; 3]>)], t: f64) -> Option<Point2> {
-    if let Some(([a, b], controls)) = spans.get(spans.partition_point(|(domain, _)| domain[1] < t))
-    {
-        if t >= *a && t <= *b {
-            let alpha = if *b > *a { (t - *a) / (*b - *a) } else { 0.0 };
-            return bezier_eval_point(controls, alpha);
-        }
-    }
-    None
-}
-
-/// Whether `point` lies within `tolerance` of the homogeneous Bezier segment
-/// `controls`.
-fn point_in_bezier(controls: &[[f64; 3]], point: Point2, tolerance: f64) -> bool {
-    let leaf_chord = (tolerance * LEAF_CHORD_FACTOR).max(MIN_LEAF_FLOOR_MM);
-    let mut evals = 0usize;
-    let mut stack = vec![controls.to_vec()];
-    while let Some(ctrls) = stack.pop() {
-        evals += 1;
-        if evals > MAX_SPLIT_EVALS {
-            return false;
-        }
-        let Some((p0, pd, bounds, dev)) = bezier_hull_metrics(&ctrls) else {
-            return false;
-        };
-        if !point_in_box(point, bounds, tolerance) {
-            continue;
-        }
-        if point_chord_distance(point, (p0, pd)) > dev + tolerance {
-            continue;
-        }
-        let (left, right) = split_bezier_at(&ctrls, 0.5);
-        let Some(pm) = project_homogeneous(*left.last().unwrap_or(&ctrls[0])) else {
-            return false;
-        };
-        if point_distance(pm, point) <= tolerance {
-            return true;
-        }
-        if point_distance(p0, pd) <= leaf_chord {
-            continue;
-        }
-        stack.push(right);
-        stack.push(left);
-    }
-    false
-}
-
-fn cluster_hits(
-    hits: &mut [(f64, Point2, f64)],
-    merge_distance: f64,
-) -> Option<Vec<(f64, Point2)>> {
-    cluster_analytic_hits(hits, merge_distance, |_, _| false)
-}
-
-fn cluster_analytic_hits(
-    hits: &mut [(f64, Point2, f64)],
-    merge_distance: f64,
-    same_grazing_band: impl Fn(f64, f64) -> bool,
-) -> Option<Vec<(f64, Point2)>> {
-    if hits.is_empty() {
-        return Some(Vec::new());
-    }
-    hits.sort_by(|left, right| left.0.total_cmp(&right.0));
-    let mut clusters: Vec<(f64, Point2, f64)> = Vec::new();
-    for &(t, point, dist) in hits.iter() {
-        if let Some(last) = clusters.last_mut() {
-            if point_distance(last.1, point) <= merge_distance || same_grazing_band(last.0, t) {
-                if dist < last.2 {
-                    *last = (t, point, dist);
-                }
-                continue;
-            }
-        }
-        clusters.push((t, point, dist));
-        if clusters.len() > MAX_CLUSTER_COUNT {
-            return None;
-        }
-    }
-    Some(clusters.into_iter().map(|(t, p, _)| (t, p)).collect())
-}
-
-/// Whether `controls` lies coincidently along `segment` (nonzero chord length
-/// with 5 sample points all on `segment` within `4 * tolerance`).
-fn span_coincident_with_analytic(
-    controls: &[[f64; 3]],
-    segment: &PlanarSegment,
-    tolerance: f64,
-) -> bool {
-    let Some(p0) = bezier_eval_point(controls, 0.0) else {
-        return false;
-    };
-    let Some(p4) = bezier_eval_point(controls, 1.0) else {
-        return false;
-    };
-    if point_distance(p0, p4) <= COINCIDENT_SPAN_CHORD_FACTOR * tolerance {
-        return false;
-    }
-    let band = COINCIDENT_BAND_FACTOR * tolerance;
-    if !point_on_analytic_segment(p0, segment, band)
-        || !point_on_analytic_segment(p4, segment, band)
-    {
-        return false;
-    }
-    for fraction in [0.25, 0.5, 0.75] {
-        let Some(p) = bezier_eval_point(controls, fraction) else {
-            return false;
-        };
-        if !point_on_analytic_segment(p, segment, band) {
-            return false;
-        }
-    }
-    true
-}
-
-/// Whether 5 sample points along `controls` lie within `4 * tolerance` of
-/// `other`.
-fn bezier_coincident_with_bezier(
-    controls: &[[f64; 3]],
-    other: &[[f64; 3]],
-    tolerance: f64,
-) -> bool {
-    let band = COINCIDENT_BAND_FACTOR * tolerance;
-    for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
-        let Some(p) = bezier_eval_point(controls, fraction) else {
-            return false;
-        };
-        if !point_in_bezier(other, p, band) {
-            return false;
-        }
-    }
-    true
+    })
 }
 
 #[cfg(test)]

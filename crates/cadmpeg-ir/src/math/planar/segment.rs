@@ -214,7 +214,8 @@ fn gap(a: Point2, b: Point2) -> f64 {
     (a.u - b.u).portable_hypot(a.v - b.v)
 }
 
-fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
+/// The point of a circle at an angle.
+pub(crate) fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
     let (sin, cos) = angle.portable_sin_cos();
     Point2::new(center.u + radius * cos, center.v + radius * sin)
 }

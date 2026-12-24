@@ -10,7 +10,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
+use std::f64::consts::{PI, TAU};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use crate::design::ids::{SketchEntityId, SketchId};
@@ -18,7 +18,6 @@ use crate::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEn
 use crate::design::selection::{BoundaryUse, Fragment, SketchRegion};
 use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use crate::geometry::pcurve::PcurveNurbs;
-use crate::math::planar::segment::PlanarSegment;
 use crate::math::portable::Portable;
 use crate::math::Point2;
 use crate::scalar::PositiveLength;
@@ -629,69 +628,38 @@ impl Curve {
         true
     }
 
-    /// The points where the curve meets `other`, one of them a spline or an
-    /// ellipse. `None` where they are not all found.
+    /// The points where the curve meets `other`, by their Bezier pieces. `None`
+    /// where they are not all found.
     fn meet_along_spans(
         &self,
         other: &Self,
         near: Nearness,
         work: &mut usize,
     ) -> Option<Vec<Point2>> {
-        match (self.spans(), other.spans()) {
-            (Some(first), Some(second)) => {
-                let same = first
-                    .bounds()
-                    .iter()
-                    .zip(second.bounds())
-                    .all(|(left, right)| distance(*left, right) <= near.gap)
-                    && first.runs_along(first.domain(), &second, second.domain(), near.cut);
-                if same {
-                    return Some(Vec::new());
-                }
-                first.crossings(None, &second, None, near.cut, work)
-            }
-            (Some(spans), None) => spans.segment_crossings(None, &other.segment()?, near.cut, work),
-            (None, Some(spans)) => spans.segment_crossings(None, &self.segment()?, near.cut, work),
-            (None, None) => None,
+        let (first, second) = (self.spans()?, other.spans()?);
+        let same = first
+            .bounds()
+            .iter()
+            .zip(second.bounds())
+            .all(|(left, right)| distance(*left, right) <= near.gap)
+            && first.runs_along(first.domain(), &second, second.domain(), near.cut);
+        if same {
+            return Some(Vec::new());
         }
+        first.crossings(None, &second, None, near.cut, work)
     }
 
-    /// The Bezier pieces of a spline or an ellipse.
     fn spans(&self) -> Option<Cow<'_, PlanarSpans>> {
         match self {
             Self::Spline(spans) => Some(Cow::Borrowed(spans)),
-            Self::EllipticalArc {
-                center,
-                major,
-                radii,
-                ..
+            Self::Line { start, end } => PlanarSpans::of_line(*start, *end).map(Cow::Owned),
+            Self::Arc { center, .. }
+            | Self::Circle { center, .. }
+            | Self::EllipticalArc { center, .. }
+            | Self::Ellipse { center, .. } => {
+                PlanarSpans::of_ellipse(*center, self.domain(), |angle| self.point_at(angle))
+                    .map(Cow::Owned)
             }
-            | Self::Ellipse {
-                center,
-                major,
-                radii,
-            } => ellipse_spans(*center, *major, *radii, self.domain()).map(Cow::Owned),
-            Self::Line { .. } | Self::Arc { .. } | Self::Circle { .. } => None,
-        }
-    }
-
-    /// The line, arc, or circle.
-    fn segment(&self) -> Option<PlanarSegment> {
-        match self {
-            Self::Line { start, end } => Some(PlanarSegment::Line {
-                start: *start,
-                end: *end,
-            }),
-            Self::Arc { center, radius, .. } | Self::Circle { center, radius } => {
-                let [start_angle, end_angle] = self.domain();
-                Some(PlanarSegment::Arc {
-                    center: *center,
-                    radius: PositiveLength::new(*radius)?,
-                    start_angle,
-                    end_angle,
-                })
-            }
-            Self::EllipticalArc { .. } | Self::Ellipse { .. } | Self::Spline(_) => None,
         }
     }
 
@@ -758,45 +726,6 @@ impl Curve {
 fn ellipse_speed([a, b]: [f64; 2], parameter: f64) -> f64 {
     let (sin, cos) = parameter.portable_sin_cos();
     (a * sin).portable_hypot(b * cos)
-}
-
-/// The part of an ellipse between two parameters as conic Bezier pieces, each
-/// of a quarter turn at most.
-fn ellipse_spans(
-    center: Point2,
-    major: [f64; 2],
-    radii: [f64; 2],
-    [from, to]: [f64; 2],
-) -> Option<PlanarSpans> {
-    let quarters = [1.0, 2.0, 3.0, 4.0]
-        .into_iter()
-        .find(|count| to - from <= count * FRAC_PI_2 * (1.0 + f64::EPSILON))?;
-    let step = (to - from) / quarters;
-    let weight = if step == FRAC_PI_2 {
-        FRAC_1_SQRT_2
-    } else {
-        (0.5 * step).portable_cos()
-    };
-    let mut knots = vec![0.0];
-    let mut poles = vec![ellipse_point(center, major, radii, from)];
-    let mut weights = vec![1.0];
-    let mut at = 0.0;
-    while at < quarters {
-        // The middle pole is the point where the tangents at the ends meet.
-        let middle = ellipse_point(
-            center,
-            major,
-            radii.map(|radius| radius / weight),
-            from + (at + 0.5) * step,
-        );
-        let end = ellipse_point(center, major, radii, from + (at + 1.0) * step);
-        knots.extend([at, at]);
-        poles.extend([middle, end]);
-        weights.extend([weight, 1.0]);
-        at += 1.0;
-    }
-    knots.extend([at, at, at]);
-    PlanarSpans::build(&PcurveNurbs::from_lanes(2, knots, poles, Some(weights), false).ok()?)
 }
 
 fn ellipse_point(center: Point2, [ux, uy]: [f64; 2], [a, b]: [f64; 2], parameter: f64) -> Point2 {

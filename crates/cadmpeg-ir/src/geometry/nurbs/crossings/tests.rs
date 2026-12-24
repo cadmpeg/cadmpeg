@@ -24,12 +24,7 @@ fn curve(degree: u32, knots: &[f64], poles: &[(f64, f64)], weights: Option<&[f64
 
 /// The parabola v = u * u from u = 0 to u = 1, with u as its parameter.
 fn parabola() -> PlanarSpans {
-    curve(
-        2,
-        &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        &[(0.0, 0.0), (0.5, 0.0), (1.0, 1.0)],
-        None,
-    )
+    parabola_part(0.0, 1.0)
 }
 
 /// The unit circle about the origin as four quarters, from angle 0.
@@ -53,11 +48,40 @@ fn round() -> PlanarSpans {
     )
 }
 
-fn line(start: (f64, f64), end: (f64, f64)) -> PlanarSegment {
-    PlanarSegment::Line {
+/// The parabola v = u * u from u = `from` to u = `to`.
+fn parabola_part(from: f64, to: f64) -> PlanarSpans {
+    curve(
+        2,
+        &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        &[
+            (from, from * from),
+            (0.5 * (from + to), from * to),
+            (to, to * to),
+        ],
+        None,
+    )
+}
+
+fn line(start: (f64, f64), end: (f64, f64)) -> PlanarSpans {
+    PlanarSpans::of_segment(&PlanarSegment::Line {
         start: Point2::new(start.0, start.1),
         end: Point2::new(end.0, end.1),
-    }
+    })
+    .expect("line")
+}
+
+fn arc(center: (f64, f64), radius: f64, angles: [f64; 2]) -> PlanarSpans {
+    PlanarSpans::of_segment(&PlanarSegment::Arc {
+        center: Point2::new(center.0, center.1),
+        radius: PositiveLength::new(radius).expect("radius"),
+        start_angle: angles[0],
+        end_angle: angles[1],
+    })
+    .expect("arc")
+}
+
+fn meet(first: &PlanarSpans, second: &PlanarSpans) -> Option<Vec<Point2>> {
+    first.crossings(None, second, None, EPS_FOUND, &mut { WORK })
 }
 
 #[track_caller]
@@ -73,8 +97,19 @@ fn assert_points(found: Option<Vec<Point2>>, wanted: &[(f64, f64)]) {
     let found = found.expect("crossings");
     assert_eq!(found.len(), wanted.len(), "{found:?} against {wanted:?}");
     for (found, wanted) in found.iter().zip(wanted) {
-        let gap = point_distance(*found, Point2::new(wanted.0, wanted.1));
-        assert!(gap <= 4.0 * EPS_FOUND, "{found:?} against {wanted:?}");
+        let gap = distance(*found, Point2::new(wanted.0, wanted.1));
+        assert!(gap <= EPS_FOUND, "{found:?} against {wanted:?}");
+    }
+}
+
+#[track_caller]
+fn assert_parameters(found: &[f64], wanted: &[f64]) {
+    assert_eq!(found.len(), wanted.len(), "{found:?} against {wanted:?}");
+    for (at, wanted_at) in found.iter().zip(wanted) {
+        assert!(
+            (at - wanted_at).abs() <= EPS_FOUND,
+            "{found:?} against {wanted:?}"
+        );
     }
 }
 
@@ -135,40 +170,121 @@ fn a_curve_leaves_either_end_along_its_tangent() {
 #[test]
 fn a_curve_meets_a_line_and_an_arc_where_their_equations_agree() {
     let parabola = parabola();
+    let level = line((-1.0, 0.25), (1.0, 0.25));
+    assert_points(meet(&parabola, &level), &[(0.5, 0.25)]);
+    // Outside the parameter interval, and beyond the end of the line.
     let mut work = WORK;
     assert_points(
-        parabola.segment_crossings(None, &line((-1.0, 0.25), (1.0, 0.25)), EPS_FOUND, &mut work),
-        &[(0.5, 0.25)],
-    );
-    // Outside the parameter interval, and beyond the end of the line.
-    for (range, end) in [([0.6, 1.0], 1.0), ([0.0, 1.0], 0.4)] {
-        assert_points(
-            parabola.segment_crossings(
-                Some(range),
-                &line((-1.0, 0.25), (end, 0.25)),
-                EPS_FOUND,
-                &mut work,
-            ),
-            &[],
-        );
-    }
-    // On the unit circle u * u + v * v = 1, so v * v + v = 1.
-    let v = 0.5 * (5.0_f64.sqrt() - 1.0);
-    let arc = |start_angle, end_angle| PlanarSegment::Arc {
-        center: Point2::new(0.0, 0.0),
-        radius: PositiveLength::new(1.0).expect("radius"),
-        start_angle,
-        end_angle,
-    };
-    assert_points(
-        parabola.segment_crossings(None, &arc(0.0, TAU), EPS_FOUND, &mut work),
-        &[(v.sqrt(), v)],
-    );
-    assert_points(
-        parabola.segment_crossings(None, &arc(FRAC_PI_4, FRAC_PI_2), EPS_FOUND, &mut work),
+        parabola.crossings(Some([0.6, 1.0]), &level, None, EPS_FOUND, &mut work),
         &[],
     );
     assert!(work < WORK);
+    assert_points(meet(&parabola, &line((-1.0, 0.25), (0.4, 0.25))), &[]);
+    // On the unit circle u * u + v * v = 1, so v * v + v = 1.
+    let v = 0.5 * (5.0_f64.sqrt() - 1.0);
+    let origin = (0.0, 0.0);
+    for angles in [[0.0, TAU], [FRAC_PI_4, 0.0]] {
+        assert_points(meet(&parabola, &arc(origin, 1.0, angles)), &[(v.sqrt(), v)]);
+    }
+    let off = arc(origin, 1.0, [FRAC_PI_4, FRAC_PI_2]);
+    assert_points(meet(&parabola, &off), &[]);
+}
+
+#[test]
+fn a_part_of_a_circle_has_its_points_and_its_area() {
+    for (angles, area) in [([0.0, TAU], TAU), ([2.0, 0.5], -1.5), ([0.0, 0.1], 0.1)] {
+        let arc = arc((0.0, 0.0), 1.0, angles);
+        let [low, high] = arc.domain();
+        assert_near(arc.doubled_area(low, high, Point2::new(0.0, 0.0)), area);
+        for (at, angle) in [(low, angles[0]), (high, angles[1])] {
+            let found = arc.point_at(at);
+            assert_near(found.u, angle.cos());
+            assert_near(found.v, angle.sin());
+        }
+    }
+}
+
+#[test]
+fn curves_that_cross_at_a_small_angle_meet_once() {
+    for slope in [1.0e-3, 0.03, 0.1, 0.3] {
+        let level = curve(1, &[0.0, 0.0, 1.0, 1.0], &[(-3.1, 0.0), (2.3, 0.0)], None);
+        let steep = [(-1.7, -1.7 * slope), (4.4, 4.4 * slope)];
+        let steep = curve(1, &[0.0, 0.0, 1.0, 1.0], &steep, None);
+        assert_points(meet(&level, &steep), &[(0.0, 0.0)]);
+        assert_points(meet(&steep, &level), &[(0.0, 0.0)]);
+    }
+}
+
+#[test]
+fn curves_that_touch_meet_once() {
+    let large = arc((0.0, 0.0), 5.0, [0.0, TAU]);
+    for (center, radius) in [((0.0, 1.0), 4.0), ((0.0, 9.0), 4.0)] {
+        let small = arc(center, radius, [0.0, TAU]);
+        assert_points(meet(&large, &small), &[(0.0, 5.0)]);
+        assert_points(meet(&small, &large), &[(0.0, 5.0)]);
+    }
+    assert_points(
+        meet(&parabola_part(-1.0, 1.0), &line((-3.0, 0.0), (4.0, 0.0))),
+        &[(0.0, 0.0)],
+    );
+}
+
+#[test]
+fn a_stretch_that_two_curves_share_has_its_ends() {
+    let whole = parabola();
+    let ends = [(0.25, 0.0625), (0.75, 0.5625)];
+    assert_points(meet(&whole, &parabola_part(0.25, 0.75)), &ends);
+    assert_points(meet(&whole, &parabola_part(0.75, 0.25)), &ends);
+    // The part from 0.25 to 0.75 in two knot spans.
+    let parted = curve(
+        2,
+        &[0.0, 0.0, 0.0, 1.0, 1.0, 3.0, 3.0, 3.0],
+        &[
+            (0.25, 0.0625),
+            (0.375, 0.125),
+            (0.5, 0.25),
+            (0.625, 0.375),
+            (0.75, 0.5625),
+        ],
+        None,
+    );
+    assert_points(meet(&whole, &parted), &ends);
+    assert_points(meet(&parted, &whole), &ends);
+}
+
+#[test]
+fn a_curve_that_ends_where_it_starts_is_searched() {
+    // u = 9 t (1 - t) (1 - 2 t) and v = 9 t (1 - t).
+    let drop = curve(
+        3,
+        &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        &[(0.0, 0.0), (3.0, 3.0), (-3.0, 3.0), (0.0, 0.0)],
+        None,
+    );
+    let wanted = [(0.843_75, 1.6875), (-0.843_75, 1.6875)];
+    let found = meet(&drop, &line((-2.0, 1.6875), (2.0, 1.6875)));
+    assert_points(found.clone(), &wanted);
+    let parameters = drop
+        .split_parameters([0.0, 1.0], &found.expect("crossings"), EPS_FOUND)
+        .expect("parameters");
+    assert_parameters(&parameters, &[0.0, 0.25, 0.75, 1.0]);
+}
+
+#[test]
+fn a_weighted_line_is_not_even_in_its_parameter() {
+    // u = 12 t / (1 + 2 t).
+    let weighted = curve(
+        1,
+        &[0.0, 0.0, 1.0, 1.0],
+        &[(0.0, 0.0), (4.0, 0.0)],
+        Some(&[1.0, 3.0]),
+    );
+    let found = meet(&weighted, &line((1.0, -1.0), (1.0, 1.0)));
+    assert_points(found.clone(), &[(1.0, 0.0)]);
+    let parameters = weighted
+        .split_parameters([0.0, 1.0], &found.expect("crossings"), EPS_FOUND)
+        .expect("parameters");
+    assert_parameters(&parameters, &[0.0, 0.1, 1.0]);
 }
 
 #[test]
@@ -180,13 +296,9 @@ fn two_curves_meet_where_their_equations_agree() {
         &[(0.0, 0.0), (0.0, 0.5), (1.0, 1.0)],
         None,
     );
-    let mut work = WORK;
+    assert_points(meet(&parabola(), &turned), &[(0.0, 0.0), (1.0, 1.0)]);
     assert_points(
-        parabola().crossings(None, &turned, None, EPS_FOUND, &mut work),
-        &[(0.0, 0.0), (1.0, 1.0)],
-    );
-    assert_points(
-        parabola().crossings(Some([0.5, 1.0]), &turned, None, EPS_FOUND, &mut work),
+        parabola().crossings(Some([0.5, 1.0]), &turned, None, EPS_FOUND, &mut { WORK }),
         &[(1.0, 1.0)],
     );
 }
@@ -194,14 +306,10 @@ fn two_curves_meet_where_their_equations_agree() {
 #[test]
 fn two_curves_meet_where_both_are_halved() {
     let across = |poles: [(f64, f64); 2]| curve(1, &[0.0, 0.0, 1.0, 1.0], &poles, None);
-    let mut work = WORK;
     assert_points(
-        across([(-1.0, 0.0), (1.0, 0.0)]).crossings(
-            None,
+        meet(
+            &across([(-1.0, 0.0), (1.0, 0.0)]),
             &across([(0.0, -1.0), (0.0, 1.0)]),
-            None,
-            EPS_FOUND,
-            &mut work,
         ),
         &[(0.0, 0.0)],
     );
@@ -209,9 +317,9 @@ fn two_curves_meet_where_both_are_halved() {
 
 #[test]
 fn a_search_beyond_its_work_has_no_answer() {
-    let mut work = 3;
+    let level = line((-1.0, 0.25), (1.0, 0.25));
     assert_eq!(
-        parabola().segment_crossings(None, &line((-1.0, 0.25), (1.0, 0.25)), EPS_FOUND, &mut work),
+        parabola().crossings(None, &level, None, EPS_FOUND, &mut 3),
         None
     );
 }
@@ -226,10 +334,7 @@ fn nodes_on_a_curve_divide_its_interval() {
             EPS_FOUND,
         )
         .expect("parameters");
-    assert_eq!(parameters.len(), 4, "{parameters:?}");
-    for (found, wanted) in parameters.iter().zip([0.0, 0.25, 0.75, 1.0]) {
-        assert!((found - wanted).abs() <= 2.0 * EPS_FOUND, "{parameters:?}");
-    }
+    assert_parameters(&parameters, &[0.0, 0.25, 0.75, 1.0]);
 }
 
 #[test]
@@ -247,11 +352,7 @@ fn a_closed_curve_keeps_both_ends_of_its_interval() {
     };
     assert_eq!(split(&[]), [0.0, 3.0]);
     assert_eq!(split(&[Point2::new(0.0, 0.0)]), [0.0, 3.0]);
-    let [start, corner, end] = split(&[Point2::new(4.0, 0.0)])[..] else {
-        panic!("one node");
-    };
-    assert_eq!([start, end], [0.0, 3.0]);
-    assert!((corner - 1.0).abs() <= 2.0 * EPS_FOUND);
+    assert_parameters(&split(&[Point2::new(4.0, 0.0)]), &[0.0, 1.0, 3.0]);
 }
 
 #[test]

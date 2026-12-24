@@ -3583,7 +3583,9 @@ impl ArrangementCurveKind {
             }
             (Self::Nurbs { spans, range }, Self::Analytic(segment))
             | (Self::Analytic(segment), Self::Nurbs { spans, range }) => {
-                spans.segment_crossings(*range, segment, tolerance, &mut work)
+                PlanarSpans::of_segment(segment).and_then(|segment| {
+                    spans.crossings(*range, &segment, None, tolerance, &mut work)
+                })
             }
             (
                 Self::Nurbs { spans, range },

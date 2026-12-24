@@ -1201,7 +1201,7 @@ fn an_elliptical_arc_and_a_line_cut_each_other() {
 }
 
 /// Agreement of a parameter that a crossing found by subdivision gives.
-const EPS_TEST_FOUND: f64 = 1.0e-5;
+const EPS_TEST_FOUND: f64 = 1.0e-6;
 
 #[track_caller]
 fn assert_found(actual: Projected<&[f64]>, expected: &[f64]) {
