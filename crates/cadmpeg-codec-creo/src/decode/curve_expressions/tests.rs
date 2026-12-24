@@ -67,49 +67,6 @@ fn curve_expression_parameter_order_resolves_a_unique_dependency() {
 }
 
 #[test]
-fn curve_expression_dependency_components_join_exactly_the_mutual_dependencies() {
-    // Each assignment depends on up to two of four, so the walk meets self
-    // loops, nested cycles and cycles entered from outside.
-    let rows = (0..4usize)
-        .flat_map(|first| (first..4).map(move |second| vec![first, second]))
-        .chain([Vec::new(), vec![0], vec![3]])
-        .collect::<Vec<_>>();
-    crate::decode::with_service_context(|ctx| {
-        for case in 0..rows.len().pow(4) {
-            let dependencies = (0u32..4)
-                .map(|index| rows[case / rows.len().pow(index) % rows.len()].clone())
-                .collect::<Vec<_>>();
-            let mut reaches = [[false; 4]; 4];
-            for (index, row) in dependencies.iter().enumerate() {
-                reaches[index][index] = true;
-                for &dependency in row {
-                    reaches[index][dependency] = true;
-                }
-            }
-            for via in 0..4 {
-                for from in 0..4 {
-                    for to in 0..4 {
-                        reaches[from][to] |= reaches[from][via] && reaches[via][to];
-                    }
-                }
-            }
-            let components = super::expression_dependency_components(ctx, &dependencies)?;
-            for left in 0..4 {
-                for right in 0..4 {
-                    assert_eq!(
-                        components[left] == components[right],
-                        reaches[left][right] && reaches[right][left],
-                        "{dependencies:?}"
-                    );
-                }
-            }
-        }
-        Ok::<_, cadmpeg_core::CodecError>(())
-    })
-    .expect("compute the expression dependency components");
-}
-
-#[test]
 fn curve_expression_parameter_order_takes_the_lowest_ready_assignment() {
     let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
         \xe0\x0aexpression\0\xf8\x05a=e\0b=c+d\0c=d\0d=c\0e=1\0";

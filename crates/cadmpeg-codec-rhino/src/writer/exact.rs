@@ -315,10 +315,9 @@ impl Spline {
 
     /// The spline traversed backward over the same domain.
     pub(super) fn reversed(&self) -> Self {
-        let [lo, hi] = self.domain();
         Self {
             degree: self.degree,
-            knots: self.knots.iter().rev().map(|knot| lo + hi - knot).collect(),
+            knots: cadmpeg_ir::math::reflected_knots(&self.knots, self.domain()),
             poles: self.poles.iter().rev().copied().collect(),
             rational: self.rational,
         }

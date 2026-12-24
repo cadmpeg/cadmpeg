@@ -2,6 +2,7 @@
 //! Component-path world poses applied to expanded nested occurrences.
 
 mod superseded;
+mod under_operations;
 
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};

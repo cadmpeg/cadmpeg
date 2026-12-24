@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Revolved-circle pcurve derivation on a self-intersecting torus.
+//! Revolved-circle pcurve derivation on a cone and a self-intersecting torus.
 
 use std::f64::consts::PI;
 
-use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, TorusSurface};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -16,6 +16,11 @@ use crate::xt::identity::XtScopeRole;
 
 /// One torus with a face on it and one coedge on a coaxial circle.
 fn coaxial_circle_fixture(torus: TorusSurface, circle: CircleCurve) -> ProjectedBrep {
+    face_circle_fixture(SolvedSurfaceGeometry::Torus(torus), circle)
+}
+
+/// One face on `surface` with one coedge on `circle`.
+fn face_circle_fixture(surface: SolvedSurfaceGeometry, circle: CircleCurve) -> ProjectedBrep {
     let surface_id = SurfaceId::mint("test:revolved:surface#1").expect("identity grammar");
     let curve_id = CurveId::mint("test:revolved:curve#1").expect("identity grammar");
     let face_id = FaceId::mint("test:revolved:face#1").expect("identity grammar");
@@ -26,7 +31,7 @@ fn coaxial_circle_fixture(torus: TorusSurface, circle: CircleCurve) -> Projected
     ProjectedBrep {
         surfaces: vec![Surface {
             id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)),
+            geometry: SurfaceGeometry::Solved(surface),
             source_object: None,
         }],
         curves: vec![Curve {
@@ -235,4 +240,47 @@ fn a_reversed_parameter_frame_mirrors_the_latitude_and_moves_the_azimuth() {
             assert!(gap <= 1.0e-12, "the pcurve leaves the circle: {gap}");
         }
     }
+}
+
+#[test]
+fn a_circle_on_the_far_nappe_of_a_cone_takes_the_opposite_azimuth() {
+    // The radius 1 + v at v = -3 is -2, so the angle u states the point at
+    // u + pi of the circle.
+    let cone = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+        1.0,
+        std::f64::consts::FRAC_PI_4,
+    )
+    .expect("valid cone fixture");
+    let circle = coaxial_circle(-3.0, 2.0);
+    let brep = face_circle_fixture(SolvedSurfaceGeometry::Cone(cone), circle);
+    let lines = derived_lines(&brep);
+    assert_eq!(lines.len(), 1);
+    let (u, v, du, dv) = lines[0];
+    for t in [0.0, 0.4, 1.0, 3.0, 2.0 * PI] {
+        let (azimuth, height) = (u + t * du, v + t * dv);
+        let ring = 1.0 + height;
+        let image = Point3::new(ring * azimuth.cos(), ring * azimuth.sin(), height);
+        let gap = image.distance(circle_point(&circle, t));
+        assert!(
+            gap <= 1.0e-12,
+            "the pcurve leaves the circle at t={t}: {gap}"
+        );
+    }
+}
+
+#[test]
+fn a_circle_through_the_tube_of_a_torus_has_no_revolved_pcurve() {
+    let tube = CircleCurve::try_new(
+        Point3::new(5.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+    )
+    .expect("valid tube circle fixture");
+    let brep = coaxial_circle_fixture(torus(5.0, 2.0), tube);
+    assert!(derived_lines(&brep).is_empty());
 }

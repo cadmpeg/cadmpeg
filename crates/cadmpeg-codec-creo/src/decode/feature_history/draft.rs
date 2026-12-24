@@ -31,8 +31,7 @@ use super::super::uniqueness::{
 use super::axes::{model_feature_ids, section_profile_ref};
 use super::knit::{
     draft_neutral_plane_selection, feature_result_surface_ids_by_feature,
-    feature_surface_transitions, fill_operation, generated_surface_face_refs, merge_operation,
-    thicken_plane_offset,
+    feature_surface_transitions, fill_operation, merge_operation, thicken_plane_offset,
 };
 use super::named::{
     extrude_operation, named_or_referenced_operation, reference_named_operation, revolve_operation,
@@ -42,7 +41,7 @@ use super::outputs::{
     sweep_output_kind, sweep_solid, CommaList,
 };
 use super::round::{chamfer_constant_distance, round_constant_radius};
-use super::selections::feature_edge_selection;
+use super::selections::{feature_edge_selection, generated_entity_refs};
 use crate::container::ContainerScan;
 use crate::decode::analytic::planes::{
     placed_plane_surfaces, placed_planes, reconciled_model_plane,
@@ -68,17 +67,6 @@ use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, NonZeroLength, Posit
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The tolerance a feature definition's `local_sys` parameter frame is written to.
-///
-/// [`crate::placement::unique_complete_local_system`] yields twelve finite values, and every
-/// reader of that record normalizes the columns it takes, so a column's length states nothing
-/// and only the mutual orthogonality of the columns and the sign of their determinant remain.
-/// This bound gates both: each pairwise dot against zero, and the determinant against one.
-/// `placement.rs` reads the same record at the same value under `EPS_PLACEMENT_EXACT_GEOMETRY`.
-///
-/// [`PlaneFrame::new`] and [`CoordinateFrame::new`] restate these conditions at the
-/// tolerances the design layer checks, so this narrower bound is what decides which matrices become a datum plane or a coordinate system.
-const EPS_FEATURE_LOCAL_SYSTEM_ORTHOGONAL: f64 = 1.0e-12;
 /// Agreement of independently inferred sweep travel directions.
 const EPS_SWEEP_DIRECTION_AGREEMENT: f64 = 1.0e-9;
 
@@ -120,11 +108,11 @@ pub(super) fn thicken_operation(
                 entities: faces,
                 native,
             }
-        } else if let Some(faces) = generated_surface_face_refs(
+        } else if let Some(faces) = generated_entity_refs(
             &source_ids,
             &scan.surfaces.rows,
-            &result_surface_ids,
             &available_features,
+            &result_surface_ids,
         )? {
             Faces::generated(faces, native)
         } else {
@@ -173,11 +161,11 @@ fn hole_face_selection(
     {
         return Ok(Faces::Native(native));
     }
-    if let Some(faces) = generated_surface_face_refs(
+    if let Some(faces) = generated_entity_refs(
         &[surface_id],
         &scan.surfaces.rows,
-        result_surface_ids,
         available_features,
+        result_surface_ids,
     )? {
         return Ok(Faces::generated(faces, native));
     }
@@ -761,15 +749,13 @@ pub(in super::super) fn schema_operation(
                 let raw_u_axis = [values[0], values[1], values[2]];
                 if let (Some(normal), Some(u_axis)) = (normalize(raw_normal), normalize(raw_u_axis))
                 {
-                    if dot(normal, u_axis).abs() <= EPS_FEATURE_LOCAL_SYSTEM_ORTHOGONAL {
-                        let origin = [values[9], values[10], values[11]];
-                        if let Some(frame) = PlaneFrame::new(
-                            Point3::from(origin),
-                            Vector3::from(normal),
-                            Vector3::from(u_axis),
-                        ) {
-                            return Ok(Operation::DatumPlane(Some(frame)));
-                        }
+                    let origin = [values[9], values[10], values[11]];
+                    if let Some(frame) = PlaneFrame::new(
+                        Point3::from(origin),
+                        Vector3::from(normal),
+                        Vector3::from(u_axis),
+                    ) {
+                        return Ok(Operation::DatumPlane(Some(frame)));
                     }
                 }
             }
@@ -795,26 +781,13 @@ pub(in super::super) fn schema_operation(
                 let z_axis = normalize([values[6], values[7], values[8]]);
                 let origin = [values[9], values[10], values[11]];
                 if let (Some(x_axis), Some(y_axis), Some(z_axis)) = (x_axis, y_axis, z_axis) {
-                    let right_handed = dot(
-                        <[f64; 3]>::from(
-                            cadmpeg_ir::math::Vector3::from(x_axis)
-                                .cross(cadmpeg_ir::math::Vector3::from(y_axis)),
-                        ),
-                        z_axis,
-                    ) >= 1.0 - EPS_FEATURE_LOCAL_SYSTEM_ORTHOGONAL;
-                    let orthogonal = dot(x_axis, y_axis).abs()
-                        <= EPS_FEATURE_LOCAL_SYSTEM_ORTHOGONAL
-                        && dot(x_axis, z_axis).abs() <= EPS_FEATURE_LOCAL_SYSTEM_ORTHOGONAL
-                        && dot(y_axis, z_axis).abs() <= EPS_FEATURE_LOCAL_SYSTEM_ORTHOGONAL;
-                    if orthogonal && right_handed {
-                        if let Some(frame) = CoordinateFrame::new(
-                            Point3::from(origin),
-                            Vector3::from(x_axis),
-                            Vector3::from(y_axis),
-                            Vector3::from(z_axis),
-                        ) {
-                            return Ok(Operation::CoordinateSystem(Some(frame)));
-                        }
+                    if let Some(frame) = CoordinateFrame::new(
+                        Point3::from(origin),
+                        Vector3::from(x_axis),
+                        Vector3::from(y_axis),
+                        Vector3::from(z_axis),
+                    ) {
+                        return Ok(Operation::CoordinateSystem(Some(frame)));
                     }
                 }
             }

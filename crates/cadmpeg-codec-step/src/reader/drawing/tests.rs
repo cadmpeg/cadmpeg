@@ -645,6 +645,36 @@ fn a_view_draws_segments_circles_and_arcs() {
 }
 
 #[test]
+fn a_trim_of_one_turn_draws_the_complete_curve() {
+    let result = decode_inline(&format!(
+        "{UNITS}#1=CARTESIAN_POINT('',(0.,0.));
+#2=AXIS2_PLACEMENT_2D('',#1,$);
+#3=CIRCLE('',#2,4.);
+#4=TRIMMED_CURVE('',#3,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(6.283185307179586)),.T.,.PARAMETER.);
+#5=ANNOTATION_CURVE_OCCURRENCE('',(),#4);
+#6=TRIMMED_CURVE('',#3,(PARAMETER_VALUE(6.2831853072)),(PARAMETER_VALUE(0.)),.F.,.PARAMETER.);
+#7=ANNOTATION_CURVE_OCCURRENCE('',(),#6);
+#8=ELLIPSE('',#2,4.,3.);
+#9=CARTESIAN_POINT('',(4.,0.));
+#10=TRIMMED_CURVE('',#8,(#9),(#9),.T.,.CARTESIAN.);
+#11=ANNOTATION_CURVE_OCCURRENCE('',(),#10);
+#12=PRESENTATION_VIEW('View',(#5,#7,#11),#904);"
+    ));
+    let view = definition(drawing(&result, "View"));
+    let circle = cadmpeg_core::json!({"geometry": {
+        "kind": "circle", "center": [0.0, 0.0], "radius": 40.0
+    }});
+    let ellipse = cadmpeg_core::json!({"geometry": {
+        "kind": "ellipse", "center": [0.0, 0.0], "major": [1.0, 0.0], "radii": [40.0, 30.0]
+    }});
+    assert_eq!(
+        view["curves"],
+        cadmpeg_core::json!([circle.clone(), circle, ellipse])
+    );
+    assert_eq!(unstated(&result), Vec::<&str>::new());
+}
+
+#[test]
 fn a_view_draws_ellipses_and_complete_nurbs_curves() {
     let result = decode_inline(&format!(
         "{UNITS}#1=CARTESIAN_POINT('',(1.,2.));

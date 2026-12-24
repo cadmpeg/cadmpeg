@@ -196,7 +196,7 @@ fn side_loops(
         return None;
     }
     let arrangement = profile_check::arrange(sketch, &side_curves, |_| true).ok()?;
-    let chains = profile_check::whole_chains(&arrangement, &side_curves)?;
+    let chains = profile_check::whole_chains(&arrangement)?;
     Some(
         chains
             .into_iter()

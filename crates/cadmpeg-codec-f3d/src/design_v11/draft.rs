@@ -2,7 +2,7 @@
 //! Drafts in the v11 design layer (§6.4).
 
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, InputRole, PlaneValue, PostStep, Relation, Subject,
+    kinds, Construction, ConstructionInput, InputRole, PlaneValue, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -11,7 +11,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::SlopeAngle;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::Exactness;
 
 use super::body::{expanded, input, Source};
 use crate::loss::F3dLossCode;
@@ -20,6 +20,9 @@ use crate::records::feature::direct_face::{
 };
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
+
+const PARTING_CONTROLS: &str = "the anchor controls are read as a pull direction, a parting tool and drafted faces, the draft does not state which side of the line a single angle drafts, and the other controls are native options";
+const FLIPPED_PARTING_CONTROLS: &str = "the anchor controls are read as a pull direction, a parting tool and drafted faces, the angles of the two sides are read with the flipped pull as those of a neutral plane, and the other controls are native options";
 
 /// The groups that fix a draft.
 enum Anchor<'a> {
@@ -56,9 +59,18 @@ pub(super) fn draft(
                 .fixed_edges
                 .map(|group| source.listed([group.value], "the fixed edges"));
             native_options.extend(controls_of(stored, controls, source));
-            angle(stored.angle.get(), stored.angle_record_index, source).map(DraftAngle::One)
+            match controls.two_sided() {
+                Some(two_sided) => angles(stored, Some(two_sided), flipped, source),
+                None => angle(stored.angle.get(), stored.angle_record_index, source)
+                    .map(DraftAngle::One),
+            }
         }
-        (Some(stored), None) => angles(stored, flipped, source),
+        (Some(stored), None) => angles(
+            stored,
+            flags.and_then(|flags| flags.two_sided),
+            flipped,
+            source,
+        ),
         (None, _) => source
             .read
             .local_owner(source.scope, 0)
@@ -68,10 +80,14 @@ pub(super) fn draft(
     if angle.is_none() {
         source.unstated("the angle");
     }
-    if parting.is_some() {
+    if let Some(controls) = &parting {
         source.assume(
             F3dLossCode::DraftPartingControlsPartial,
-            "the anchor controls are read as a pull direction, a parting tool and drafted faces, and the other controls are not interpreted",
+            if flipped && controls.two_sided().is_some() {
+                FLIPPED_PARTING_CONTROLS
+            } else {
+                PARTING_CONTROLS
+            },
         );
     } else if matches!(anchor, Anchor::Parting { .. }) {
         source.assume(
@@ -81,23 +97,26 @@ pub(super) fn draft(
     }
     let (pull, neutral, parting) = match anchor {
         Anchor::Neutral(group) => {
-            let neutral = plane(group, "the neutral plane", source);
+            let mut neutral = plane(group, "the neutral plane", source);
+            if neutral.resolved.is_none() && flags.is_some() {
+                neutral.resolved = group.and_then(|g| source.read.face_plane(source.scope, g));
+                if neutral.resolved.is_some() {
+                    source.mark("value.neutral.resolved", Exactness::Derived);
+                    source.mark("value.pull.resolved", Exactness::Derived);
+                }
+            }
             if group.is_some() && (neutral.resolved.is_none() || stored.is_none()) {
                 source.assume(
                     F3dLossCode::DraftNeutralAnchorAssumed,
                     "the one anchor group is read as the neutral plane, and its plane or the operation frame is not read",
                 );
             }
-            let mut pull = direction(&neutral);
-            turn(&mut pull, flipped);
-            (pull, Some(neutral), None)
+            (direction(&neutral, flipped), Some(neutral), None)
         }
         Anchor::Parting { pull, tool } => {
             let plane = plane(pull, "the pull direction", source);
-            let mut pull = direction(&plane);
-            turn(&mut pull, flipped);
             let tool: SetSelection = source.members(tool, "the parting tool");
-            (pull, None, Some(tool))
+            (direction(&plane, flipped), None, Some(tool))
         }
     };
     FeatureOperation::Draft(Box::new(Draft {
@@ -165,7 +184,7 @@ fn plane_of(group: &DesignConstructionOperandGroup, source: &Source<'_>) -> Opti
 }
 
 /// The plane that the one member of `group` selects.
-fn plane(
+pub(super) fn plane(
     group: Option<&DesignConstructionOperandGroup>,
     operand: &'static str,
     source: &mut Source<'_>,
@@ -182,8 +201,8 @@ fn plane(
 }
 
 /// The normal of `plane`.
-fn direction(plane: &Construction<kinds::Plane>) -> Construction<kinds::Direction> {
-    Construction::new(
+fn direction(plane: &Construction<kinds::Plane>, flipped: bool) -> Construction<kinds::Direction> {
+    let normal = Construction::<kinds::Direction>::new(
         plane
             .inputs
             .iter()
@@ -197,13 +216,11 @@ fn direction(plane: &Construction<kinds::Plane>) -> Construction<kinds::Directio
             })
             .collect(),
         plane.resolved.as_ref().map(|plane| plane.normal),
-    )
-}
-
-fn turn(pull: &mut Construction<kinds::Direction>, flipped: bool) {
+    );
     if flipped {
-        pull.after = vec![PostStep::Flip(Dimension::Literal(true))];
-        pull.resolved = pull.resolved.map(UnitVector3::negated);
+        normal.flipped(Dimension::Literal(true))
+    } else {
+        normal
     }
 }
 
@@ -212,13 +229,19 @@ fn angle(value: f64, record: u32, source: &Source<'_>) -> Option<Dimension<Slope
     Some(source.owned(angle, value, Quantity::ANGLE, record))
 }
 
-/// The angles of a draft about a plane. The first lane drafts the side that
-/// the plane normal points to. A flipped pull points to the other side.
-fn angles(stored: &DesignDraftOperation, flipped: bool, source: &Source<'_>) -> Option<DraftAngle> {
+/// The angles of a draft about a plane or a fixed parting line. The first lane
+/// drafts the side that the plane normal points to. A flipped pull points to
+/// the other side.
+fn angles(
+    stored: &DesignDraftOperation,
+    two_sided: Option<DesignDraftTwoSided>,
+    flipped: bool,
+    source: &Source<'_>,
+) -> Option<DraftAngle> {
     let sign = if flipped { -1.0 } else { 1.0 };
     let first = (stored.angle.get(), stored.angle_record_index);
     let lane = |(value, record): (f64, u32)| angle(0.0 + sign * value, record, source);
-    Some(match stored.flags.and_then(|flags| flags.two_sided) {
+    Some(match two_sided {
         None => DraftAngle::One(angle(first.0, first.1, source)?),
         Some(DesignDraftTwoSided::Symmetric) => DraftAngle::Symmetric(lane(first)?),
         Some(DesignDraftTwoSided::TwoAngles) => {
@@ -252,10 +275,6 @@ fn controls_of(
             integer(controls.form),
         ),
         (
-            cadmpeg_ir::codec_name!("f3d:draft_mode"),
-            integer(controls.mode),
-        ),
-        (
             cadmpeg_ir::codec_name!("f3d:draft_boundary"),
             NativeOption::Bool(Dimension::Literal(controls.boundary_flag)),
         ),
@@ -269,7 +288,23 @@ fn controls_of(
             ),
         ),
     ]);
-    if let Some(opposite) = stored.opposite_angle {
+    if let Some(direction) = controls.moving_direction {
+        options.insert(
+            cadmpeg_ir::codec_name!("f3d:draft_moving_direction"),
+            integer(direction),
+        );
+    }
+    let two_sided = controls.two_sided();
+    if two_sided.is_none() {
+        options.insert(
+            cadmpeg_ir::codec_name!("f3d:draft_mode"),
+            integer(controls.mode),
+        );
+    }
+    let untyped = stored
+        .opposite_angle
+        .filter(|_| two_sided != Some(DesignDraftTwoSided::TwoAngles));
+    if let Some(opposite) = untyped {
         let value = opposite.get();
         options.insert(
             cadmpeg_ir::codec_name!("f3d:draft_opposite_angle"),

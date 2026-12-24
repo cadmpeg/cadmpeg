@@ -62,6 +62,28 @@ fn generated_source_less_unit_cube_writes_body_and_face_colors() {
         .all(|(ordinal, face)| ordinal == 2 || face.color.is_none()));
 }
 
+/// The colour attributes state the colours that bindings alone state.
+#[test]
+fn generated_source_less_unit_cube_writes_bound_colors() {
+    use cadmpeg_ir::appearance::AppearanceTarget;
+    use cadmpeg_ir::topology::Color;
+    use cadmpeg_test_support::appearance::bind_color;
+
+    let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
+    let body_color = Color::new(0.1, 0.2, 0.3, 1.0);
+    let face_color = Color::new(0.65, 0.45, 0.25, 1.0);
+    source_less.geometry.bodies[0].color = None;
+    let body = AppearanceTarget::Body(source_less.geometry.bodies[0].id.clone());
+    let face = AppearanceTarget::Face(source_less.geometry.faces[2].id.clone());
+    bind_color(&mut source_less, body, "body", body_color);
+    bind_color(&mut source_less, face, "face", face_color);
+
+    let encoded = write(&source_less, "source-less bound cube encode");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
+    assert_eq!(round_trip.ir().geometry.bodies[0].color, body_color);
+    assert_eq!(round_trip.ir().geometry.faces[2].color, face_color);
+}
+
 #[test]
 fn generated_source_less_writes_translucent_direct_color_opaque() {
     let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
@@ -140,6 +162,7 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
             selector: 1,
             token: cadmpeg_core::text::NonBlankString::new("8").unwrap(),
             token_integer: 4012,
+            discriminator: 0,
             design_references: vec![301, -314, 411],
             ordinal: 0,
         },
@@ -149,6 +172,7 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
             selector: 2,
             token: cadmpeg_core::text::NonBlankString::new("-1").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: vec![511],
             ordinal: 0,
         },
@@ -158,6 +182,7 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
             selector: 3,
             token: cadmpeg_core::text::NonBlankString::new("42").unwrap(),
             token_integer: 0,
+            discriminator: 0,
             design_references: Vec::new(),
             ordinal: 1,
         },

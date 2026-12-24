@@ -1209,12 +1209,13 @@ When both parameters are present, `directionOne` selects the first direction.
 `oppositeDirectionTwo` and `isCenteredTwo` control the second run.
 A first or second direction that selects a default plane uses its normal.
 The normals of `Top`, `Front`, and `Right` are +Z, -Y, and +X.
-The direction retains its selection and reversal flag.
+The direction retains its selection. A true opposite-direction flag reverses the
+selected direction; the reader states a `Flip` step and the reversed value.
 A circular pattern stores `axis`, `angle`, and `instanceCount`.
-`equalSpace: true` makes `angle` the total angular extent;
+`equalSpace: true` makes `angle` the total angular extent, a `Span`;
 a full turn distributes the instances around the axis without a repeated
-endpoint. With `equalSpace` false, `angle` is the increment between instances.
-`oppositeDirection` reverses the angular sense.
+endpoint. With `equalSpace` false, `angle` is the increment between instances, a
+`Pitch`. `oppositeDirection` reverses the angular sense, a `Flip` step of the axis.
 A pattern or revolve `axis` query that selects one cylindrical face takes the
 axis of that face's cylinder: the stored surface `origin` and `axis` in the
 rollback state before the feature. A revolve that takes its axis from a face
@@ -1636,19 +1637,18 @@ reader records a parameter loss. Thin extrudes use `wallShape`; an empty
 inactive `entities` query list does not select a body-face profile.
 Other scripts outside the stated query forms refuse with their own reason.
 
-Source loops can tie: more than two non-construction curves end at one
-vertex, as where rectangles share a corner and overlap along a line. The
-curves then form no separate rings. A query `qSketchRegion(sketch, true)` that
-stores deterministic ids reads such a sketch as follows. All non-construction
-curves must be lines. Lines split where another line crosses, meets or overlaps
-them. The resulting net must be one connected piece, no line end may lie
-free, and each line piece must bound a face. A line piece that bounds no
-face can join an inner loop to an outer loop, and the filter then removes the
-face of the inner loop. The query selects the whole sketch when the
-count of stored ids equals the count of bounded faces, `edges - vertices + 1`. A
-different count, a curve other than a line, a free line end, a line piece that
-bounds no face, several separate nets, or no stored ids keep the feature
-native. The count is the only check of
+A non-construction curve with a free end is in no source loop, and neither is
+a curve whose end is free when such curves are left out. Source loops can tie:
+more than two of the other curves end at one vertex, as where rectangles share
+a corner and overlap along a line. The curves then form no separate rings. A query `qSketchRegion(sketch, true)` that
+stores deterministic ids reads such a sketch as follows. The non-construction
+curves split where another curve crosses, meets or overlaps them. Each piece
+must bound a face, so no curve end may lie free. A piece that bounds no face
+can join an inner loop to an outer loop. No face may lie inside another,
+because the filter removes the inner one. The query selects the whole sketch
+when the count of stored ids equals the count of bounded faces. A different
+count, a curve that is not solved, a piece that bounds no face, a face inside
+another, or no stored ids keep the feature native. The count is the only check of
 the reading, so the decoder charges `sketch.region-tied-loops-assumed`. The
 decoder does not map a single id to a face.
 

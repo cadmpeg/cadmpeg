@@ -33,8 +33,9 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
-    AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
     Vertex,
 };
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, OrthonormalFrame3, UnitVector3};
@@ -43,16 +44,16 @@ use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::assemble::{
-    annotate, circle_parameter_range_from_surface_branch, insert_unresolved_carrier_loss,
-    link_payload_carriers, neutral_model_is_admissible, ordered_range, preserve_raw_payload,
-    quintic_jet_pcurve,
+    annotate, circle_parameter_range_from_surface_branch, clear_trial_topology, give_up_faces,
+    insert_unresolved_carrier_loss, link_payload_carriers, neutral_model_is_admissible,
+    ordered_range, preserve_raw_payload, quintic_jet_pcurve,
 };
 use crate::container::ContainerScan;
+use crate::face_groups::face_groups;
 use crate::families::e5::graph::{E5Face, E5LoopMember, E5Topology};
 use crate::families::e5::records::E5Surface;
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
 use crate::loss::CatiaLossCode;
-use crate::solve::union_find::UnionFind;
 
 const EPS_E5_DECODE_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_E5_DECODE_POSITION: f64 = 1.0e-8;
@@ -416,14 +417,7 @@ parameter_range: None,
             annotations = topology_annotations.into_retained();
         } else {
             if topology.is_some() {
-                topology_ir.geometry.bodies.clear();
-                topology_ir.geometry.regions.clear();
-                topology_ir.geometry.shells.clear();
-                topology_ir.geometry.faces.clear();
-                topology_ir.geometry.loops.clear();
-                topology_ir.geometry.coedges.clear();
-                topology_ir.geometry.edges.clear();
-                topology_ir.geometry.pcurves.clear();
+                clear_trial_topology(&mut topology_ir);
                 topology_ir.geometry.procedural_curves.clear();
                 topology_ir.geometry.curves = original_curves;
                 topology_ir.geometry.surfaces.append(&mut unused_surfaces);
@@ -557,8 +551,8 @@ parameter_range: None,
                         ))
                         .with_count(u64_from_index(unread_faces.len())),
                 );
-                losses.extend(given_up_faces(
-                    unread_faces.iter().copied(),
+                losses.extend(give_up_faces(
+                    unread_faces.iter().copied().map(e5_face_identity),
                     CatiaLossCode::TopologyE5FaceUnread,
                     "the boundary of the face has no complete reading that agrees with its neighbours",
                 ));
@@ -643,8 +637,8 @@ parameter_range: None,
                 }
                 losses.push(note);
             }
-            losses.extend(given_up_faces(
-                face_records,
+            losses.extend(give_up_faces(
+                face_records.into_iter().map(e5_face_identity),
                 CatiaLossCode::TopologyE5GraphUnclosed,
                 cause,
             ));
@@ -671,24 +665,11 @@ body
     .transpose()
 }
 
-/// One give-up for each face record.
-fn given_up_faces(
-    records: impl IntoIterator<Item = u32>,
-    code: CatiaLossCode,
-    cause: &'static str,
-) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> {
-    let code = code.kind();
-    records.into_iter().map(move |record_id| {
-        cadmpeg_ir::unknown::part::GivenUpRecord::new(
-            cadmpeg_ir::ids::Identity::compose(
-                &cadmpeg_ir::identity_namespace!("catia", "e5", "face"),
-                record_id,
-            ),
-            cadmpeg_ir::unknown::part::Cause::Undecoded,
-            format_args!("{code}: {cause}"),
-        )
-        .loss()
-    })
+fn e5_face_identity(record_id: u32) -> cadmpeg_ir::ids::Identity {
+    cadmpeg_ir::ids::Identity::compose(
+        &cadmpeg_ir::identity_namespace!("catia", "e5", "face"),
+        record_id,
+    )
 }
 
 fn e5_source_ordinal(id: &str) -> (bool, usize) {
@@ -1626,37 +1607,24 @@ fn attach_e5_free_vertices(
             Exactness::Inferred,
         )?;
     }
-    let shells = vec![shell_id.clone()];
     let free_vertices = ir
         .geometry
         .vertices
         .iter()
         .map(|vertex| vertex.id.clone())
         .collect::<Vec<_>>();
-    admission.charge()?;
-    ir.geometry.bodies.push(Body {
-        id: body_id.clone(),
-        kind: BodyKind::Wire,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-    admission.charge()?;
-    ir.geometry
-        .regions
-        .push(Region::new(region_id.clone(), body_id, shells));
-    admission.charge()?;
-    if free_vertices.is_empty() {
-        return Ok(());
+    for _ in 0..3 {
+        admission.charge()?;
     }
-    ir.geometry.shells.push(Shell::with_members(
-        shell_id,
-        region_id,
+    ir.geometry.push_wire_body(
+        WireBodyIds {
+            body: body_id,
+            region: region_id,
+            shell: shell_id,
+        },
         Vec::new(),
         free_vertices,
-    ));
+    );
     Ok(())
 }
 
@@ -1923,20 +1891,15 @@ fn transfer_e5_topology(
             _ => Ok(false),
         };
     }
-    if !emit_e5_faces_loops_coedges(crate::families::e5::decode::EmitE5FacesLoopsCoedgesInputs {
+    emit_e5_faces_loops_coedges(
         ir,
         annotations,
-        topology,
         surface_for_ref,
-        face_shell: &face_shell,
-        edge_ids: &edge_ids,
-        vertex_for_ref: &vertex_for_ref,
-        boundary: &boundary,
+        &face_shell,
+        &edge_ids,
+        &boundary,
         admission,
-    })? {
-        return Ok(false);
-    }
-    Ok(true)
+    )
 }
 
 /// The sense that the root record states. A neutral chart that reverses the
@@ -3060,65 +3023,16 @@ fn emit_e5_bodies(
 ///
 /// Returns `false` when the lowering plan is not total for a serialized loop
 /// member.
-struct EmitE5FacesLoopsCoedgesInputs<
-    'input0,
-    'input1,
-    'input2,
-    'input3,
-    'input4,
-    'input5,
-    'input6,
-    'input7,
-    'input8,
-    'input9,
-    'input10,
-    'input11,
-    'input12,
-    AnnotationAccount,
-> {
-    ir: &'input0 mut CadIr,
-    annotations: &'input1 mut AnnotationBuilder<AnnotationAccount>,
-    topology: &'input2 crate::families::e5::graph::E5Topology,
-    surface_for_ref:
-        &'input3 HashMap<u32, (SurfaceId, &'input4 crate::families::e5::records::E5Surface)>,
-    face_shell: &'input5 HashMap<u32, ShellId>,
-    edge_ids: &'input6 HashMap<u32, EdgeId>,
-    vertex_for_ref: &'input7 HashMap<u32, VertexId>,
-    boundary: &'input9 E5BoundaryPlan<'input8>,
-    admission: &'input12 mut FamilyEntityAdmission<'input10, 'input11>,
-}
-
 fn emit_e5_faces_loops_coedges(
-    inputs: EmitE5FacesLoopsCoedgesInputs<
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        '_,
-        impl cadmpeg_ir::annotations::AnnotationStorage,
-    >,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    surface_for_ref: &HashMap<u32, (SurfaceId, &crate::families::e5::records::E5Surface)>,
+    face_shell: &HashMap<u32, ShellId>,
+    edge_ids: &HashMap<u32, EdgeId>,
+    boundary: &E5BoundaryPlan<'_>,
+    admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
-    let EmitE5FacesLoopsCoedgesInputs {
-        ir,
-        annotations,
-        topology,
-        surface_for_ref,
-        face_shell,
-        edge_ids,
-        vertex_for_ref,
-        boundary,
-        admission,
-    } = inputs;
-
-    let mut coedges_by_edge = HashMap::<u32, Vec<usize>>::new();
+    let first_coedge = ir.geometry.coedges.len();
     for face_plan in &boundary.faces {
         let face = face_plan.source;
         let face_id = crate::resource::compose_u32_id(
@@ -3177,29 +3091,7 @@ fn emit_e5_faces_loops_coedges(
                 LoopId::mint,
             )?;
             let members = &loop_plan.members;
-            let mut coedge_ids = Vec::new();
-            let mut vertex_uses = Vec::new();
-            for member in members {
-                coedge_ids.push(member.id.clone());
-                let edge_ref = member.source.edge_use;
-                let Some(edge) = topology.edges.get(&edge_ref) else {
-                    return Ok(false);
-                };
-                let endpoint_ref = if member.orientation.reversed {
-                    edge.start_vertex
-                } else {
-                    edge.end_vertex
-                };
-                let Some(vertex_id) = vertex_for_ref.get(&endpoint_ref) else {
-                    return Ok(false);
-                };
-                let vertex_use = AnchoredVertexUse {
-                    vertex: vertex_id.clone(),
-                    after: member.id.clone(),
-                    pcurves: Vec::new(),
-                };
-                vertex_uses.push(vertex_use);
-            }
+            let coedge_ids = members.iter().map(|member| member.id.clone()).collect();
             annotate(
                 annotations,
                 &loop_id,
@@ -3208,10 +3100,10 @@ fn emit_e5_faces_loops_coedges(
                 "09_loop",
                 Exactness::ByteExact,
             )?;
-            for field in ["face", "boundary.coedges", "boundary.vertex_uses"] {
+            for field in ["face", "boundary.coedges"] {
                 annotations.derived(&loop_id, field)?;
             }
-            let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(coedge_ids, vertex_uses) else {
+            let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()) else {
                 return Ok(false);
             };
             admission.charge()?;
@@ -3241,15 +3133,9 @@ fn emit_e5_faces_loops_coedges(
                     "serialized_loop_member",
                     Exactness::ByteExact,
                 )?;
-                for field in ["owner_loop", "edge", "sense", "pcurves"] {
+                for field in ["owner_loop", "edge", "radial_next", "sense", "pcurves"] {
                     annotations.derived(&id, field)?;
                 }
-                let arena_index = ir.geometry.coedges.len();
-
-                coedges_by_edge
-                    .entry(edge_ref)
-                    .or_default()
-                    .push(arena_index);
                 admission.charge()?;
                 ir.geometry.coedges.push(Coedge {
                     id: id.clone(),
@@ -3267,13 +3153,7 @@ fn emit_e5_faces_loops_coedges(
             }
         }
     }
-    for occurrences in coedges_by_edge.values() {
-        for (position, &arena_index) in occurrences.iter().enumerate() {
-            let radial = occurrences[(position + 1) % occurrences.len()];
-            let next = ir.geometry.coedges[radial].id.clone();
-            ir.geometry.coedges[arena_index].radial_next = next;
-        }
-    }
+    radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
     Ok(true)
 }
 
@@ -3282,30 +3162,19 @@ fn e5_pcurve_use(
     boundary: &E5BoundaryPlan<'_>,
     occurrence: (u32, usize),
     member: &E5MemberPlan<'_>,
-) -> Result<Option<cadmpeg_ir::topology::PcurveUse>, cadmpeg_core::CodecError> {
+) -> Result<Option<PcurveUse>, cadmpeg_core::CodecError> {
     let (Some(&reversed), Some(&range)) = (
         boundary.pcurve_use_reversed.get(&occurrence),
         boundary.occurrence_ranges.get(&occurrence),
     ) else {
         return Ok(None);
     };
-    let oriented = if member.orientation.reversed ^ reversed {
-        [range[1], range[0]]
-    } else {
-        range
-    };
-    let Ok(parameter_range) = DirectedParameterRange::new(oriented) else {
-        return Ok(None);
-    };
-    Ok(Some(cadmpeg_ir::topology::PcurveUse {
-        pcurve: crate::resource::compose_u32_id(
-            &cadmpeg_ir::identity_namespace!("catia", "e5", "pcurve"),
-            member.source.pcurve,
-            PcurveId::mint,
-        )?,
-        isoparametric: None,
-        parameter_range: Some(parameter_range),
-    }))
+    let pcurve = crate::resource::compose_u32_id(
+        &cadmpeg_ir::identity_namespace!("catia", "e5", "pcurve"),
+        member.source.pcurve,
+        PcurveId::mint,
+    )?;
+    Ok(PcurveUse::over(pcurve, range, member.orientation.reversed ^ reversed).ok())
 }
 
 /// Whether an edge runs against `native_range`, from the stored parameters of
@@ -4010,49 +3879,8 @@ pub(super) fn e5_lift_plane_nurbs(
     surface_record_id: u32,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<NurbsCurve> {
-    use cadmpeg_ir::geometry::nurbs::{NurbsPoles3, WeightedPole3};
-    use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
-
-    let origin = plane.origin().get();
-    let normal = plane.frame().axis().as_raw();
-    let u_axis = plane.frame().reference().as_raw();
-    let v_axis = (*normal).cross(*u_axis);
-    if !v_axis.is_finite() {
-        return None;
-    }
-    let lift = |point: FinitePoint2| {
-        let point = point.get();
-        FinitePoint3::new(
-            origin
-                .translated(*u_axis, point.u)
-                .translated(v_axis, point.v),
-        )
-    };
-    let poles = match nurbs.pole_rows() {
-        PcurveNurbsPoles::Polynomial { points } => {
-            let points = points
-                .iter()
-                .copied()
-                .map(lift)
-                .collect::<Option<Vec<_>>>()?;
-            NurbsPoles3::Polynomial { points }
-        }
-        PcurveNurbsPoles::Rational { points } => {
-            let points = points
-                .iter()
-                .map(|pole| {
-                    Some(WeightedPole3 {
-                        point: lift(pole.point)?,
-                        weight: pole.weight,
-                    })
-                })
-                .collect::<Option<Vec<_>>>()?;
-            NurbsPoles3::Rational { points }
-        }
-    };
-    let knots = nurbs.knots().clone();
     crate::nurbs::note_refusal(
-        NurbsCurve::new(nurbs.degree(), knots, poles, nurbs.periodic()),
+        nurbs.lift(|uv| plane.point(uv)),
         refusal,
         format_args!(
             "e5 boundary curve lifted from the pcurve on surface record {surface_record_id}"
@@ -4699,11 +4527,6 @@ fn e5_ownership_plan(
             body_by_face.insert(*face, body);
         }
     }
-    let mut uses = ctx.alloc_filled(
-        body_faces.len(),
-        HashMap::<u32, usize>::new(),
-        "catia_e5_body_uses",
-    )?;
     let mut faces_by_body =
         ctx.alloc_filled(body_faces.len(), Vec::new(), "catia_e5_body_faces")?;
     let mut bodies_by_edge = HashMap::new();
@@ -4724,11 +4547,6 @@ fn e5_ownership_plan(
                 return Ok(None);
             };
             edge_bodies.insert(body);
-            if let Some(count) = uses[body].get_mut(&edge) {
-                *count += 1;
-            } else {
-                uses[body].insert(edge, 1usize);
-            }
         }
     }
     if body_by_face.len() != topology.faces.len()
@@ -4745,68 +4563,26 @@ fn e5_ownership_plan(
         if face_indices.len() != faces.len() {
             return Ok(None);
         }
-        let mut parents = UnionFind::new(faces.len());
-        let mut first_face_by_edge = HashMap::<u32, usize>::new();
+        let mut edge_uses = Vec::new();
         for face in &faces_by_body[body] {
             let face_index = face_indices[&face.record_id];
-            for edge in face
-                .loops
-                .iter()
-                .flat_map(|loop_| loop_.members.iter().map(|member| member.edge_use))
-            {
-                if let Some(other) = first_face_by_edge.get_mut(&edge) {
-                    parents.union(face_index, *other)?;
-                    *other = face_index;
-                } else {
-                    first_face_by_edge.insert(edge, face_index);
-                }
+            for loop_ in &face.loops {
+                edge_uses.extend(
+                    loop_
+                        .members
+                        .iter()
+                        .map(|member| (face_index, member.edge_use)),
+                );
             }
         }
-        let mut labels = HashMap::<usize, usize>::new();
-        let mut components = Vec::<Vec<u32>>::new();
-        let mut face_components = Vec::new();
-        for (face_index, face) in faces.iter().copied().enumerate() {
-            let root = parents.find(face_index)?;
-            let component = if let Some(&existing) = labels.get(&root) {
-                existing
-            } else {
-                let next = labels.len();
-                labels.insert(root, next);
-                next
-            };
-            face_components.push(component);
-            if component == components.len() {
-                components.push(Vec::new());
-            }
-            components[component].push(face);
-        }
-        let body_uses = &uses[body];
-        let mut closed_components =
-            ctx.alloc_filled(components.len(), true, "catia_e5_closed_components")?;
-        let mut component_has_edges =
-            ctx.alloc_filled(components.len(), false, "catia_e5_component_edges")?;
-        for (&edge, &count) in body_uses {
-            let component = face_components[first_face_by_edge[&edge]];
-            component_has_edges[component] = true;
-            closed_components[component] &= count == 2;
-        }
-        let closed_component_count = closed_components
-            .iter()
-            .zip(component_has_edges)
-            .filter(|(closed, has_edges)| **closed && *has_edges)
-            .count();
-        let kind = if body_uses.values().any(|count| *count > 2)
-            || (closed_component_count != 0 && closed_component_count != components.len())
-        {
-            BodyKind::General
-        } else if closed_component_count == components.len() && !components.is_empty() {
-            BodyKind::Solid
-        } else {
-            BodyKind::Sheet
-        };
+        let groups = face_groups(ctx, faces.len(), &edge_uses)?;
+        let components = cadmpeg_ir::disjoint_set::groups(&groups.labels)
+            .into_iter()
+            .map(|group| group.into_iter().map(|face| faces[face]).collect())
+            .collect();
         plans.push(E5BodyPlan {
             record_id: *record_id,
-            kind,
+            kind: groups.kind,
             components,
         });
     }
@@ -5862,14 +5638,8 @@ mod route_tests {
                 .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
             Some([1.0, 0.0])
         );
-        let vertex_uses = ir.geometry.loops[0].anchored_vertex_uses();
-        assert_eq!(vertex_uses.len(), 3);
-        let vertex_use = &vertex_uses[0];
-        assert_eq!(
-            vertex_use.vertex,
-            VertexId::mint("catia:e5:v#1".to_string()).expect("identity grammar")
-        );
-        assert_eq!(vertex_use.after.as_str(), "catia:e5:coedge#2-0");
+        assert_eq!(ir.geometry.loops[0].coedges().len(), 3);
+        assert!(ir.geometry.loops[0].anchored_vertex_uses().is_empty());
     }
 
     #[test]

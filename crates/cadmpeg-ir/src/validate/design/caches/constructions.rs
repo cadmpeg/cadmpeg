@@ -21,19 +21,17 @@
 use std::cell::OnceCell;
 use std::f64::consts::PI;
 
-use super::super::dimensions::Bound;
 use super::super::frames::{self, held_by, relative, Placement};
 use super::super::matching::StateTopology;
 use super::super::records::DesignRecords;
-use super::super::walk::ConstructionView;
 use super::super::warning;
 use super::dimension_value;
 use crate::design::configuration::DesignConfiguration;
 use crate::design::construction::{
-    AnyConstruction, AxisValue, ConstructionInput, CurveValue, FrameValue, InputReference,
-    PlaneValue, PostStep, Relation, ScalarDimension, Subject,
+    AnyConstruction, AxisValue, ConstructionInput, ConstructionView, CurveValue, FrameValue,
+    InputReference, PlaneValue, PostStep, Relation, ScalarDimension, Subject,
 };
-use crate::design::dimension::Dimension;
+use crate::design::dimension::{Bound, Dimension};
 use crate::design::refs::EntityRef;
 use crate::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
@@ -93,14 +91,10 @@ pub(in crate::validate::design) fn check_construction<'a>(
     at: &str,
     findings: &mut Vec<Finding>,
 ) {
-    let after = match construction {
-        ConstructionView::Point(c) => &c.after,
-        ConstructionView::Direction(c) => &c.after,
-        ConstructionView::Axis(c) => &c.after,
-        ConstructionView::Plane(c) => &c.after,
-        ConstructionView::Frame(c) => &c.after,
-        ConstructionView::Curve(_) => return,
-    };
+    if matches!(construction, ConstructionView::Curve(_)) {
+        return;
+    }
+    let after = construction.after();
     if after.iter().any(|step| !matches!(step, PostStep::Flip(_))) {
         return;
     }
@@ -372,13 +366,8 @@ impl Reader<'_, '_> {
     }
 
     fn built(&self, built: &AnyConstruction) -> Option<Locus> {
-        let view = match built {
-            AnyConstruction::Point(c) => ConstructionView::Point(c),
-            AnyConstruction::Direction(c) => ConstructionView::Direction(c),
-            AnyConstruction::Axis(c) => ConstructionView::Axis(c),
-            AnyConstruction::Plane(c) => ConstructionView::Plane(c),
-            AnyConstruction::Frame(c) => ConstructionView::Frame(c),
-            AnyConstruction::Curve(c) => {
+        let view = match built.view() {
+            ConstructionView::Curve(c) => {
                 let value = match self.configuration {
                     None => c.resolved.as_ref(),
                     Some(configuration) => c
@@ -398,6 +387,7 @@ impl Reader<'_, '_> {
                     }
                 };
             }
+            view => view,
         };
         Some(match value_of(view, self.configuration)? {
             Value::Point(point) => Locus::Point(point),

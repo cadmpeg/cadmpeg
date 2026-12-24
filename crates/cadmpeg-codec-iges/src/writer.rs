@@ -15,13 +15,13 @@ use crate::entities::surfaces::surface_boundary_is_closed;
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::edge_ranges::open_edge_ranges;
 use cadmpeg_ir::codec::write::required_edge_ends;
 use cadmpeg_ir::codec::write::{
     output_empty, record_invalid, ArenaCoverage, ArenaDisposition, ArenaDispositions, ExportBody,
     NativeDispositions, WritePath,
 };
+use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
 use cadmpeg_ir::eval::EvaluationFailure;
@@ -35,7 +35,9 @@ use cadmpeg_ir::geometry::sampled::{GeometryLayoutError, PolylineCurve};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, FaceId, PointId, ShellId, SurfaceId, VertexId};
+use cadmpeg_ir::ids::{
+    BodyId, CoedgeId, CurveId, FaceId, Identity, PointId, ShellId, SurfaceId, VertexId,
+};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{
@@ -44,6 +46,7 @@ use cadmpeg_ir::report::{
 };
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
     BodyKind, Coedge, Color, Edge, FaceBoundary, IncreasingParameterInterval, Loop,
     LoopBoundaryRole, PcurveUse, Region, Sense,
@@ -333,16 +336,12 @@ enum DirectoryColor {
 fn body_presentation(
     token: NativeToken,
     ir: &CadIr,
+    display: &DisplayIndex<'_>,
     body: &cadmpeg_ir::topology::Body,
 ) -> Presentation {
     let name = body.name.as_deref().filter(|name| writable_name(name));
     let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
-    let (color, color_definition) = directory_color(
-        token,
-        ir,
-        &AppearanceTarget::Body(body.id.clone()),
-        body.color,
-    );
+    let (color, color_definition) = directory_color(token, ir, display, &body.id, body.color);
     Presentation {
         label: label.map(str::to_owned),
         name: name.map(str::to_owned),
@@ -359,14 +358,10 @@ fn body_presentation(
 fn face_presentation(
     token: NativeToken,
     ir: &CadIr,
+    display: &DisplayIndex<'_>,
     face: &cadmpeg_ir::topology::Face,
 ) -> Presentation {
-    let (color, color_definition) = directory_color(
-        token,
-        ir,
-        &AppearanceTarget::Face(face.id.clone()),
-        face.color,
-    );
+    let (color, color_definition) = directory_color(token, ir, display, &face.id, face.color);
     let name = face.name.as_deref().filter(|name| writable_name(name));
     let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
     Presentation {
@@ -387,17 +382,13 @@ fn face_presentation(
 fn trimmed_face_presentation(
     token: NativeToken,
     ir: &CadIr,
+    display: &DisplayIndex<'_>,
     body: &cadmpeg_ir::topology::Body,
     face: &cadmpeg_ir::topology::Face,
 ) -> Presentation {
-    let mut presentation = body_presentation(token, ir, body);
+    let mut presentation = body_presentation(token, ir, display, body);
     if face.color.is_some() {
-        let (color, color_definition) = directory_color(
-            token,
-            ir,
-            &AppearanceTarget::Face(face.id.clone()),
-            face.color,
-        );
+        let (color, color_definition) = directory_color(token, ir, display, &face.id, face.color);
         presentation.color = color;
         presentation.color_definition = color_definition;
     }
@@ -411,7 +402,8 @@ fn trimmed_face_presentation(
 fn directory_color(
     token: NativeToken,
     ir: &CadIr,
-    target: &AppearanceTarget,
+    display: &DisplayIndex<'_>,
+    target: &impl AsRef<Identity>,
     color: Option<Color>,
 ) -> (DirectoryColor, Option<ColorDefinition>) {
     let Some(color) = color else {
@@ -428,7 +420,7 @@ fn directory_color(
         (1.0, 1.0, 1.0) => 8,
         _ => 0,
     };
-    let definition = bound_color_definition(token, ir, target, color);
+    let definition = bound_color_definition(token, ir, display, target, color);
     if number == 0 || definition.is_some() {
         (DirectoryColor::Custom(color), definition)
     } else {
@@ -443,20 +435,14 @@ fn directory_color(
 fn bound_color_definition(
     token: NativeToken,
     ir: &CadIr,
-    target: &AppearanceTarget,
+    display: &DisplayIndex<'_>,
+    target: &impl AsRef<Identity>,
     color: Color,
 ) -> Option<ColorDefinition> {
-    let appearance = ir
-        .model
-        .appearance_bindings
+    let appearance = display
+        .bindings(target)
         .iter()
-        .filter(|binding| binding.target.path.is_none() && binding.target.entity == *target)
-        .filter_map(|binding| {
-            ir.model
-                .appearances
-                .iter()
-                .find(|appearance| appearance.id == binding.appearance)
-        })
+        .filter_map(|binding| display.appearance(binding))
         .find(|appearance| {
             appearance.base_color == Some(color)
                 && (dispositions::color_definition_sequence(appearance.id.as_str()).is_some()
@@ -1144,7 +1130,7 @@ fn append_free_edge(
             reference_offset: 0,
         },
     )?;
-    mark_curve_descendants(ir, curve_id, consumed_curves, &mut BTreeSet::new())?;
+    mark_curve_descendants(ir, curve_id, consumed_curves)?;
     let mut restated = vec![edge.id.as_str().to_owned()];
     for vertex in edge.vertices() {
         let point = vertex_point_id(index, vertex)?;
@@ -2257,6 +2243,7 @@ fn brep_entities(
 ) -> Result<Vec<Entity>, Unwritten> {
     let index = topology.index;
     let ir = index.ir;
+    let display = DisplayIndex::of(ir);
     let ownership = ownership::SourceOwnership::build(token, ir);
     let version = topology.version;
     let mut topology_point_ids = std::collections::BTreeSet::new();
@@ -2356,7 +2343,7 @@ fn brep_entities(
                 },
             )?;
             edge_curve_indices.insert(edge.id.as_str().to_owned(), index);
-            mark_curve_descendants(ir, curve_id, &mut consumed_curve_ids, &mut BTreeSet::new())?;
+            mark_curve_descendants(ir, curve_id, &mut consumed_curve_ids)?;
             Ok(())
         })?;
     }
@@ -2462,6 +2449,17 @@ fn brep_entities(
         .map(|body| body.id.as_str().to_owned())
         .collect::<Vec<_>>();
     body_ids.sort_by(Ord::cmp);
+    let face_groups = if bodies.iter().any(|body| body.kind != BodyKind::Solid) {
+        connected_faces(
+            &ir.geometry.faces,
+            &ir.geometry.loops,
+            &ir.geometry.coedges,
+            &ir.geometry.edges,
+            Join::EdgeOrVertex,
+        )
+    } else {
+        Vec::new()
+    };
     for body_id in body_ids {
         named(&body_id, || {
             let body = bodies
@@ -2797,7 +2795,7 @@ fn brep_entities(
                     restates: vec![face_id.as_str().to_owned()],
                     spline_claims: None,
                 });
-                presentations.insert(index, face_presentation(token, ir, face));
+                presentations.insert(index, face_presentation(token, ir, &display, face));
                 face_indices.insert(face_id.as_str().to_owned(), index);
             }
 
@@ -2822,7 +2820,7 @@ fn brep_entities(
                 let groups = if body.kind == BodyKind::Solid {
                     vec![shell_faces]
                 } else {
-                    shell_groups::joined_groups(ir, &shell_faces)
+                    shell_groups::joined_groups(&ir.geometry.faces, &face_groups, &shell.id)
                 };
                 if groups.len() > 1 {
                     losses.push(IgesLossCode::WriterShellSplit.note(format!(
@@ -2860,7 +2858,7 @@ fn brep_entities(
                         spline_claims: None,
                     });
                     if body.kind == BodyKind::Sheet {
-                        presentations.insert(index, body_presentation(token, ir, body));
+                        presentations.insert(index, body_presentation(token, ir, &display, body));
                     }
                     shell_indices.insert(shell.id.as_str(), index);
                 }
@@ -2905,7 +2903,7 @@ fn brep_entities(
                     restates: vec![body.id.as_str().to_owned()],
                     spline_claims: None,
                 });
-                presentations.insert(index, body_presentation(token, ir, body));
+                presentations.insert(index, body_presentation(token, ir, &display, body));
             }
             Ok(())
         })?;
@@ -3323,6 +3321,7 @@ fn topology_entities(
 ) -> Result<Vec<Entity>, Unwritten> {
     let index = topology.index;
     let ir = index.ir;
+    let display = DisplayIndex::of(ir);
     let ownership = ownership::SourceOwnership::build(token, ir);
     let version = topology.version;
     let topology_edge_ids = topology
@@ -3458,7 +3457,7 @@ fn topology_entities(
                     ))
                 })?;
             let geometry = flatten_curve(solved_curve(curve)?)?;
-            mark_curve_descendants(ir, curve_id, &mut consumed_curves, &mut BTreeSet::new())?;
+            mark_curve_descendants(ir, curve_id, &mut consumed_curves)?;
             let mut restated = vec![edge.id.as_str().to_owned()];
             for vertex in edge.vertices() {
                 let point = vertex_point_id(index, vertex)?.as_str().to_owned();
@@ -3660,7 +3659,10 @@ fn topology_entities(
                 restates: vec![face.id.as_str().to_owned()],
                 spline_claims: None,
             });
-            presentations.insert(index, trimmed_face_presentation(token, ir, body, face));
+            presentations.insert(
+                index,
+                trimmed_face_presentation(token, ir, &display, body, face),
+            );
             Ok(())
         })?;
     }
@@ -4865,17 +4867,8 @@ fn oriented_curve_entity(
             )?
         }
         CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola_curve)) => {
-            // Reversing the frame axis maps p(u) to p(-u).
-            let mut frame = *hyperbola_curve.frame();
-            frame.reverse_axis();
-            let reversed_geometry = CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
-                cadmpeg_ir::geometry::analytic::HyperbolaCurve::new(
-                    hyperbola_curve.center(),
-                    frame,
-                    hyperbola_curve.major_radius(),
-                    hyperbola_curve.minor_radius(),
-                ),
-            ));
+            let mut reversed = *hyperbola_curve;
+            reversed.reverse_parameterization();
             let reversed_range =
                 FiniteVector::new([-span.range[1], -span.range[0]]).ok_or_else(|| {
                     CodecError::Malformed("IGES curve parameter range is invalid".into())
@@ -4887,9 +4880,7 @@ fn oriented_curve_entity(
             };
             curve_entity(
                 ctx,
-                reversed_geometry.solved().ok_or_else(|| {
-                    CodecError::NotImplemented("IGES carrier has no solved geometry".into())
-                })?,
+                &SolvedCurveGeometry::Hyperbola(reversed),
                 Some(&reversed_span),
                 version,
             )?
@@ -5109,22 +5100,16 @@ fn reverse_nurbs(
     if range_start > range_end || range_start < start || range_end > end {
         return Err(invalid());
     }
+    let non_finite =
+        || CodecError::malformed("IGES reversed NURBS knot or parameter is non-finite");
     let reflect = |parameter| {
-        cadmpeg_ir::math::reflect_parameter(parameter, start, end).ok_or_else(|| {
-            CodecError::malformed("IGES reversed NURBS knot or parameter is non-finite")
-        })
+        cadmpeg_ir::math::reflect_parameter(parameter, start, end).ok_or_else(non_finite)
     };
-    let knots = nurbs
-        .knots()
-        .finite_knots()
-        .rev()
-        .map(|parameter| reflect(parameter).map(FiniteReal::get))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut reversed = nurbs.clone();
+    reversed
+        .reverse_parameterization_in_range(start, end)
+        .ok_or_else(non_finite)?;
     let reversed_range = FiniteVector::from([reflect(range_end)?, reflect(range_start)?]);
-    let mut poles = nurbs.pole_rows().clone();
-    poles.reverse();
-    let reversed = NurbsCurve::new(nurbs.degree(), knots, poles, nurbs.periodic())
-        .map_err(|error| CodecError::malformed(format_args!("reversed NURBS: {error}")))?;
     Ok((reversed, reversed_range))
 }
 
@@ -5442,10 +5427,7 @@ impl<'a> PcurveOrientationContext<'a, '_> {
             return Ok(traversal);
         }
         if against {
-            return Ok(match traversal {
-                Sense::Forward => Sense::Reversed,
-                Sense::Reversed => Sense::Forward,
-            });
+            return Ok(traversal.reversed());
         }
         Err(CodecError::malformed(format_args!(
             "IGES {} pcurve chain endpoints disagree with its directed support edge",
@@ -6999,6 +6981,9 @@ fn vertex_position(records: &impl ModelRecords, vertex_id: &VertexId) -> Option<
         .map(cadmpeg_ir::topology::Point::position)
 }
 
+/// The operation that a composite curve nested past the depth limit refuses.
+const NESTED_COMPOSITE: &str = "IGES writer composite curve";
+
 #[derive(Clone, Copy)]
 struct CurveEntityRequest<'a> {
     version: crate::IgesVersion,
@@ -7134,6 +7119,8 @@ impl CurveEntityEmitter<'_> {
         segments: &[cadmpeg_ir::geometry::CompositeCurveSegment],
         sense: Sense,
     ) -> Result<Vec<usize>, CodecError> {
+        let ctx = self.ctx;
+        let _nested = ctx.enter_nested(NESTED_COMPOSITE)?;
         let ordered = if sense == Sense::Forward {
             segments.iter().collect::<Vec<_>>()
         } else {
@@ -7218,6 +7205,7 @@ fn curve_reference_span_inner(
             "IGES composite curve graph contains a cycle at {curve_id}"
         )));
     }
+    let _nested = ctx.enter_nested(NESTED_COMPOSITE)?;
     let result = match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) => {
             let mut child_spans = Vec::new();
@@ -7495,7 +7483,7 @@ fn native_construction_curves(
         }
     }
     for curve in curves {
-        mark_curve_descendants(ir, curve, &mut found, &mut BTreeSet::new())?;
+        mark_curve_descendants(ir, curve, &mut found)?;
     }
     Ok(found)
 }
@@ -7614,7 +7602,7 @@ fn append_unowned_curves(
                     (curve.parameter_range, &geometry, form)
                 {
                     append_unbounded_line(entities, &curve.id, line, form, status, version)?;
-                    mark_curve_descendants(ir, &curve.id, consumed, &mut BTreeSet::new())?;
+                    mark_curve_descendants(ir, &curve.id, consumed)?;
                     return Ok(());
                 }
                 let span = curve
@@ -7635,7 +7623,7 @@ fn append_unowned_curves(
                         reference_offset: 0,
                     },
                 )?;
-                mark_curve_descendants(ir, &curve.id, consumed, &mut BTreeSet::new())?;
+                mark_curve_descendants(ir, &curve.id, consumed)?;
                 Ok(())
             },
         )?;
@@ -7752,37 +7740,45 @@ fn append_unbounded_line(
     Ok(index)
 }
 
+/// Adds to `consumed` the curve `curve_id` and the curves that it is composed
+/// of, at any depth.
 fn mark_curve_descendants(
     ir: &CadIr,
     curve_id: &CurveId,
     consumed: &mut BTreeSet<String>,
-    active: &mut BTreeSet<CurveId>,
 ) -> Result<(), CodecError> {
-    if !active.insert(curve_id.clone()) {
-        return Err(CodecError::malformed(format_args!(
-            "IGES composite curve graph contains a cycle at {curve_id}"
-        )));
-    }
-    if !consumed.insert(curve_id.as_str().to_owned()) {
-        active.remove(curve_id);
-        return Ok(());
-    }
-    let curve = ir
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id == *curve_id)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "IGES curve reference points to missing curve {curve_id}"
-            ))
-        })?;
-    if let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() {
-        for segment in segments {
-            mark_curve_descendants(ir, &segment.curve, consumed, active)?;
+    let mut active = BTreeSet::new();
+    // A curve to enter, or to leave once the curves above it are done.
+    let mut pending = vec![(curve_id, true)];
+    while let Some((curve_id, enters)) = pending.pop() {
+        if !enters {
+            active.remove(curve_id);
+            continue;
+        }
+        if active.contains(curve_id) {
+            return Err(CodecError::malformed(format_args!(
+                "IGES composite curve graph contains a cycle at {curve_id}"
+            )));
+        }
+        if !consumed.insert(curve_id.as_str().to_owned()) {
+            continue;
+        }
+        let curve = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| curve.id == *curve_id)
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "IGES curve reference points to missing curve {curve_id}"
+                ))
+            })?;
+        if let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() {
+            active.insert(curve_id);
+            pending.push((curve_id, false));
+            pending.extend(segments.iter().rev().map(|segment| (&segment.curve, true)));
         }
     }
-    active.remove(curve_id);
     Ok(())
 }
 

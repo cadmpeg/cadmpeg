@@ -697,6 +697,39 @@ fn datum_places_its_owned_nonvisible_plane_from_the_prototype_local_system() {
     );
 }
 
+/// A scan of feature 4 with one definition whose `local_sys` turns the first
+/// axis of the model frame by `skew` toward the third.
+fn skewed_local_system_scan(skew: f64) -> crate::container::ContainerScan<'static> {
+    use crate::feature::definitions::{
+        FeatureParameterFrame, FeatureParameterFrameKind, FeatureParameterFrameOwner,
+    };
+    let mut definition = crate::test_support::blank_definition(923, Some(4));
+    definition.parameter_frames.push(FeatureParameterFrame {
+        kind: FeatureParameterFrameKind::LocalSystem,
+        owner: FeatureParameterFrameOwner::Other,
+        body: Vec::new(),
+        decoded_values: cadmpeg_ir::units::FiniteVector::new([
+            1.0, 0.0, skew, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 4.0, 5.0, 6.0,
+        ]),
+        offset: 0,
+    });
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features.definitions.push(definition);
+    scan
+}
+
+#[test]
+fn a_datum_takes_a_local_system_within_the_document_angle() {
+    assert!(matches!(
+        datum_operation(&skewed_local_system_scan(1.0e-11), 4),
+        Operation::DatumPlane(Some(_))
+    ));
+    assert_eq!(
+        datum_operation(&skewed_local_system_scan(1.0e-9), 4),
+        Operation::DatumPlane(None)
+    );
+}
+
 #[test]
 fn datum_without_an_owned_nonvisible_plane_row_stays_unplaced() {
     let scan = nonvisible_plane_scan();
