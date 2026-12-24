@@ -64,6 +64,7 @@ impl Record {
         ExtraRecord {
             type_guid: TYPE_GUID,
             version: self.version,
+            module: "Component",
             entity,
             payload: self.payload(),
         }
