@@ -2093,7 +2093,7 @@ fn face_from_results<'a>(
         .get(topology, VertexBoundaryIndex::new);
     results.face(
         &faces,
-        &topology.faces,
+        &topology.faces.to_vec(),
         &boundaries.boundaries,
         traces,
         &WorkBudget::new(MAX_RESULT_COMPARISONS),
@@ -2165,7 +2165,7 @@ fn named_slots(
 fn live_family_slots<'a, 'c>(
     slot: &'c mut Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
     topology: &'a AsmHistoricalTopology,
-    family: &'a [i64],
+    family: &'a crate::history_records::PagedSlots,
 ) -> &'c FamilySlots<'a> {
     let key = std::ptr::from_ref(topology);
     if slot.as_ref().is_none_or(|(cached, _)| *cached != key) {
@@ -2459,12 +2459,12 @@ mod tests {
             end_vertex,
         };
         AsmHistoricalTopology {
-            faces: vec![10, 20, 30],
-            loops: vec![200, 201, 202],
-            coedges: vec![300, 301, 302, 303, 304, 305],
-            edges: vec![100, 101, 102, 103],
-            vertices: vec![1000, 1001, 1002, 1003],
-            points: vec![50],
+            faces: vec![10, 20, 30].into(),
+            loops: vec![200, 201, 202].into(),
+            coedges: vec![300, 301, 302, 303, 304, 305].into(),
+            edges: vec![100, 101, 102, 103].into(),
+            vertices: vec![1000, 1001, 1002, 1003].into(),
+            points: vec![50].into(),
             face_loops: vec![
                 relation(10, vec![200]),
                 relation(20, vec![201]),
@@ -3196,8 +3196,8 @@ mod tests {
         // The edge 100 runs from (1, 0, 5) to (4, 0, 5) + `shift`.
         let with_edge = |mut history: AsmHistory, shift: f64| {
             crate::test_support::history::edit(&mut history, 0, |topology, _| {
-                topology.points = vec![50, 51];
-                topology.curves = vec![60];
+                topology.points = vec![50, 51].into();
+                topology.curves = vec![60].into();
                 topology.vertex_points = [(1000, 50), (1001, 51)]
                     .map(|(entity, carrier)| AsmHistoricalCarrierBinding { entity, carrier })
                     .to_vec()
@@ -3464,7 +3464,7 @@ mod tests {
         use crate::history_records::AsmDeltaState;
         let make_topo = |bodies: Vec<i64>| {
             let mut topology = box_corner_topology();
-            topology.bodies = bodies;
+            topology.bodies = bodies.into();
             topology.faces.sort_unstable();
             topology.face_loops.sort_by_key(|row| row.owner_ref);
             topology
@@ -3513,7 +3513,7 @@ mod tests {
     fn body_slot_in_state_requires_single_live_inserted_body_and_matching_history() {
         let history = body_state_with_inserted("h_a", 5, vec![1]);
         let mut live_topology = box_corner_topology();
-        live_topology.bodies = vec![1];
+        live_topology.bodies = vec![1].into();
         assert_eq!(
             resolve_body_slot_in_state(Some("h_a"), 5, &history, &live_topology),
             Some(1)
@@ -3525,7 +3525,7 @@ mod tests {
         );
         // Body no longer live in entering state -> rejected.
         let mut dead_topology = box_corner_topology();
-        dead_topology.bodies = vec![2];
+        dead_topology.bodies = vec![2].into();
         assert_eq!(
             resolve_body_slot_in_state(Some("h_a"), 5, &history, &dead_topology),
             None

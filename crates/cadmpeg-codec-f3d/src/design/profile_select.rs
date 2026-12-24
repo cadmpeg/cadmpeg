@@ -289,24 +289,28 @@ pub(crate) fn bind_extrude_profile_selections(
                 ctx,
             } = resolution;
             let extrusion_keys: Vec<(Option<usize>, Option<usize>)> = if extrusions.len() >= 2 {
-                let history_indices: HashMap<&str, usize> = histories
-                    .iter()
-                    .enumerate()
-                    .map(|(i, history)| (history.id.as_str(), i))
-                    .collect();
-                let history_ranks: Vec<HashMap<i64, usize>> = histories
-                    .iter()
-                    .map(|history| {
-                        let Some(order) = history.states_oldest_first() else {
-                            return HashMap::new();
-                        };
-                        order
-                            .into_iter()
-                            .enumerate()
-                            .map(|(rank, state_idx)| (history.states()[state_idx].state_id, rank))
-                            .collect()
-                    })
-                    .collect();
+                let history_indices: crate::history_records::fast_map::FastMap<&str, usize> =
+                    histories
+                        .iter()
+                        .enumerate()
+                        .map(|(i, history)| (history.id.as_str(), i))
+                        .collect();
+                let history_ranks: Vec<crate::history_records::fast_map::FastMap<i64, usize>> =
+                    histories
+                        .iter()
+                        .map(|history| {
+                            let Some(order) = history.states_oldest_first() else {
+                                return crate::history_records::fast_map::FastMap::default();
+                            };
+                            order
+                                .into_iter()
+                                .enumerate()
+                                .map(|(rank, state_idx)| {
+                                    (history.states()[state_idx].state_id, rank)
+                                })
+                                .collect()
+                        })
+                        .collect();
                 extrusions
                     .iter()
                     .map(|extrusion| {

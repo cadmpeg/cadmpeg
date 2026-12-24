@@ -5,8 +5,8 @@ use crate::carchive::reader::{ForeignEntity, WalkedEndSpec, WalkedEndTarget, Wal
 use crate::resolved_features::extrusion_start::WalkedStartTags;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::terminations::{
-    end_spec, extrusion_end_specs, reversed_end_specs, single_face_reference, walked_target,
-    FaceCondition, FaceReference, SecondEnd, Termination,
+    end_spec, extrusion_end_specs, reversed_end_specs, single_face_reference, walked_face,
+    walked_target, FaceCondition, FaceReference, SecondEnd, Termination,
 };
 
 /// Where the end type of the lane's end spec stands.
@@ -231,6 +231,32 @@ fn a_compact_face_takes_the_walked_face_of_another_part_at_its_reference() {
 }
 
 /// Each direction whose end needs a target takes the next reference after the header.
+/// The surface selection beside a face of another part holds identifiers of that part.
+#[test]
+fn a_walked_face_of_another_part_stands_beside_a_surface_selection() {
+    let list = vec![81, 255, 7, 0, 1];
+    let walked = |foreign: Option<&ForeignEntity>| {
+        let vote = Termination::Face {
+            condition: FaceCondition::ToFace,
+            reference: FaceReference::Lane {
+                reference: single_face_reference("7", 120),
+                canonical: None,
+            },
+            selection: Some("selection".into()),
+            walked: None,
+            identity: "component ids".into(),
+        };
+        let Termination::Face { walked, .. } = walked_face(vote, Some(&list), foreign) else {
+            panic!("an end at a face")
+        };
+        walked
+    };
+    let foreign = ForeignEntity::default();
+    let face = walked(Some(&foreign)).expect("the face of the other part");
+    assert_eq!((face.list, face.foreign), (list.clone(), Some(foreign)));
+    assert_eq!(walked(None), None);
+}
+
 #[test]
 fn two_walked_directions_take_their_references_in_order() {
     let face = |marker: usize| WalkedEndTarget::Face {

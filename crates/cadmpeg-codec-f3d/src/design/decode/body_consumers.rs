@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bodies that a `Combine`, Remove, `MeshTessellate`, `SurfaceStitch`,
-//! `Extrude`, or `CylinderPrimitive` scope names as consumed.
+//! `Extrude`, solid primitive, Coil, or `Pipe` scope names as consumed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -33,7 +33,17 @@ pub(crate) const MESH_TESSELLATE_TYPE_GUID: &str = "86133A9B-B604-4283-B9BA-C5D3
 pub(crate) const SURFACE_STITCH_TYPE_GUID: &str = "16722593-7399-4963-9EB3-656FE1949577";
 pub(crate) const EXTRUDE_TYPE_GUID: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7";
 const EXTRUDE_TYPE_VERSION: u32 = 8;
-pub(crate) const CYLINDER_TYPE_GUID: &str = "6AA4C36C-52A2-48D2-A062-69FE123B84D1";
+/// The `BoxPrimitive`, `CylinderPrimitive`, `SpherePrimitive`,
+/// `TorusPrimitive`, `CoilPrimitive`, and `Pipe` scopes, which name the bodies
+/// that they consume in their consumed-node run alone.
+const RUN_CONSUMER_TYPE_GUIDS: [&str; 6] = [
+    "F193B033-8CB7-4CC9-B18E-D1E06A07D72E",
+    "6AA4C36C-52A2-48D2-A062-69FE123B84D1",
+    "04A353F2-AA37-4163-9D4D-A07A7AA9AFA5",
+    "13BE0EF0-467B-4F5A-BFFB-E0976171B678",
+    "DB2E4EDC-ADC2-4220-8A0C-011B6FE41C4F",
+    "73615646-8752-4EE6-AD02-0B90804B7CD7",
+];
 pub(super) const OPERAND_GROUP_TYPE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 const BOUNDARY_FILL_TYPE_GUID: &str = "49004167-470D-4892-B50E-5C589B1486D2";
 /// The paste and body-to-component objects, each of which owns a `Base
@@ -184,16 +194,18 @@ struct ConsumedNode {
 }
 
 /// The hidden browser nodes that consuming scopes name. An `Extrude`, a
-/// `CylinderPrimitive`, or a `SurfaceStitch` names them in its consumed-node
-/// run. A join `Extrude` of type version `8` names its hidden participants too
-/// when another participant that it names stores hidden flag `0` or is `listed`
-/// in a Body container. A `Combine`, a `SurfaceStitch`, or a join whose runs
-/// read ends a named body that its consumed-node run omits only where no other
-/// scope that stands at a timeline item ends the body: a timeline lists the
-/// scope, or the item that links it or creates its component. Each `RemoveBody`
-/// scope consumes for the item that owns it too, and each scope for the item
-/// that links it or creates its component. A `SurfaceStitch` that made no body
-/// ends only a body that no other timeline item ends.
+/// `SurfaceStitch`, or a scope of [`RUN_CONSUMER_TYPE_GUIDS`] names them in its
+/// consumed-node run. A join `Extrude` of type version `8` names its hidden
+/// participants too when another participant that it names stores hidden flag
+/// `0` or is `listed` in a Body container. A `Combine`, a `SurfaceStitch`, or a
+/// join whose runs read ends a named body that its consumed-node run omits only
+/// where no other scope that stands at a timeline item ends the body: a
+/// timeline lists the scope, or the item that links it or creates its
+/// component.
+/// Each `RemoveBody` scope consumes for the item that owns it too, and each
+/// other scope for the item that links it or creates its component. A
+/// `SurfaceStitch` that made no body ends only a body that no other timeline
+/// item ends.
 fn consumed_nodes(
     root: View<'_>,
     meta: &MetaStream,
@@ -222,8 +234,12 @@ fn consumed_nodes(
         })
         .flat_map(|kind| kind.entities.values().map(|entity| (*entity, kind.version)))
         .collect();
-    let cylinders = entities_of(meta, |guid| CYLINDER_TYPE_GUID.eq_ignore_ascii_case(guid));
-    if consumers.is_empty() && extrudes.is_empty() && cylinders.is_empty() {
+    let run_consumers = entities_of(meta, |guid| {
+        RUN_CONSUMER_TYPE_GUIDS
+            .iter()
+            .any(|consumer| consumer.eq_ignore_ascii_case(guid))
+    });
+    if consumers.is_empty() && extrudes.is_empty() && run_consumers.is_empty() {
         return Ok(Vec::new());
     }
     let frames: HashMap<_, _> = primary_record_frames(meta, root.remaining())?
@@ -262,7 +278,7 @@ fn consumed_nodes(
     let extrudes = extrudes
         .into_iter()
         .map(|(scope, version)| (scope, Some(version)));
-    let others = cylinders.into_iter().chain(stitches);
+    let others = run_consumers.into_iter().chain(stitches);
     for (scope, version) in extrudes.chain(others.map(|scope| (scope, None))) {
         let Some(frame) = frames.get(&scope) else {
             continue;
@@ -586,12 +602,12 @@ struct BodyRuns {
     consumed: Vec<u64>,
 }
 
-/// The body runs of an `Extrude`, `CylinderPrimitive`, `Combine`, or
-/// `SurfaceStitch` scope. Three counted runs end where the counted GUID of the
-/// scope starts: the created browser `nodes`, the consumed browser `nodes`, and
-/// the body-operand `groups`. The ordered-reference table of the scope follows
-/// the GUID. `None` unless exactly one counted GUID of the scope stands between
-/// three such runs and a table.
+/// The body runs of an `Extrude`, `Combine`, or `SurfaceStitch` scope or a
+/// scope of [`RUN_CONSUMER_TYPE_GUIDS`]. Three counted runs end where the
+/// counted GUID of the scope starts: the created browser `nodes`, the consumed
+/// browser `nodes`, and the body-operand `groups`. The ordered-reference table
+/// of the scope follows the GUID. `None` unless exactly one counted GUID of the
+/// scope stands between three such runs and a table.
 fn body_runs(record: &[u8], nodes: &HashSet<u64>, groups: &HashSet<u64>) -> Option<BodyRuns> {
     let mut runs = record
         .windows(size_of::<u32>())

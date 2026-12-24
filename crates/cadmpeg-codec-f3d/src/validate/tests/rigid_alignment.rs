@@ -325,7 +325,7 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
         assert!(crate::validate::assembly::valid_assembly_operand_path_link(
             &assemble, path, 41, &types,
         ));
-        types.get_mut(&64).unwrap().1 = 1;
+        types.get_mut(64).unwrap().1 = 1;
         assert!(
             !crate::validate::assembly::valid_assembly_operand_path_link(
                 &assemble, path, 41, &types,

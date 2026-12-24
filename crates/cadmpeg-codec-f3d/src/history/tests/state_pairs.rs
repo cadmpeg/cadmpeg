@@ -651,7 +651,7 @@ fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
     };
     let origin = cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0);
     let topology = AsmHistoricalTopology {
-        faces: vec![11],
+        faces: vec![11].into(),
         face_surfaces: SharedVec::from(vec![AsmHistoricalCarrierBinding {
             entity: 11,
             carrier: 41,
@@ -761,7 +761,7 @@ fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
                     ..history.states()[0].clone()
                 },
                 Some(AsmHistoricalTopology {
-                    faces: vec![11],
+                    faces: vec![11].into(),
                     ..Default::default()
                 }),
                 Vec::new(),
@@ -869,10 +869,10 @@ fn snapshot_edge_identity_requires_one_edge_record_and_positive_revision() {
 #[test]
 fn historical_identity_edge_requires_unique_incidence() {
     let mut topology = AsmHistoricalTopology {
-        edges: vec![7, 8],
-        coedges: vec![17, 18],
-        curves: vec![27],
-        pcurves: vec![37],
+        edges: vec![7, 8].into(),
+        coedges: vec![17, 18].into(),
+        curves: vec![27].into(),
+        pcurves: vec![37].into(),
         coedge_topology: SharedVec::from(vec![
             crate::history_records::AsmHistoricalCoedge {
                 coedge: 17,
@@ -1093,7 +1093,7 @@ fn result_face_support_maps_only_to_one_preceding_owner() {
 
     let result_faces = [FaceId::mint("f3d:brep:entity#40").expect("identity grammar")];
     let result = AsmHistoricalTopology {
-        faces: vec![40],
+        faces: vec![40].into(),
         face_surfaces: SharedVec::from(vec![AsmHistoricalCarrierBinding {
             entity: 40,
             carrier: 20,
@@ -1101,7 +1101,7 @@ fn result_face_support_maps_only_to_one_preceding_owner() {
         ..AsmHistoricalTopology::default()
     };
     let preceding = AsmHistoricalTopology {
-        faces: vec![4, 5],
+        faces: vec![4, 5].into(),
         face_surfaces: SharedVec::from(vec![
             AsmHistoricalCarrierBinding {
                 entity: 4,
@@ -1160,7 +1160,7 @@ fn active_face_support_retains_invariant_preceding_owners() {
         )
     };
     let active = AsmHistoricalTopology {
-        faces: vec![40],
+        faces: vec![40].into(),
         face_surfaces: SharedVec::from(vec![AsmHistoricalCarrierBinding {
             entity: 40,
             carrier: 20,
@@ -1175,7 +1175,7 @@ fn active_face_support_retains_invariant_preceding_owners() {
         vec![state(2, active.clone()), state(3, active)],
     );
     let preceding = AsmHistoricalTopology {
-        faces: vec![4, 5],
+        faces: vec![4, 5].into(),
         face_surfaces: SharedVec::from(vec![
             AsmHistoricalCarrierBinding {
                 entity: 4,
@@ -1250,8 +1250,8 @@ fn topology_changes_span_only_complete_acyclic_state_chains() {
         (
             change_state(id),
             Some(AsmHistoricalTopology {
-                faces: faces.to_vec(),
-                edges: edges.to_vec(),
+                faces: faces.to_vec().into(),
+                edges: edges.to_vec().into(),
                 ..Default::default()
             }),
             versions

@@ -450,7 +450,7 @@ reader!(
 reader!(
     EDRAWINGS,
     cadmpeg_ir::format_id!("edrawings"),
-    &["easm", "eprt"],
+    &["easm", "edrw", "eprt"],
     || Box::new(cadmpeg_codec_edrawings::EdrawingsCodec)
 );
 #[cfg(feature = "onshape")]
