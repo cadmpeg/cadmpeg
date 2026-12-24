@@ -80,8 +80,8 @@ pub(super) enum ThreadRefusal {
     Prefix,
     /// The members after the side byte read in no layout.
     Members,
-    /// The scope reference table does not list a named group, or the record
-    /// names a group twice.
+    /// Neither the record nor the scope reference table gives the face-selection
+    /// groups.
     References,
 }
 
@@ -91,10 +91,10 @@ impl std::fmt::Display for ThreadRefusal {
             Self::NotThread => f.write_str("the scope is not a Thread scope"),
             Self::Prefix => f.write_str("the bytes before its thread class do not read"),
             Self::Members => f.write_str(
-                "its members from the thread class through the face-selection groups do not read",
+                "its members from the thread class through the right-handed flag do not read",
             ),
             Self::References => f.write_str(
-                "its face-selection groups disagree with the reference table of the scope",
+                "neither the record nor the reference table of the scope gives its face-selection groups",
             ),
         }
     }
@@ -136,11 +136,35 @@ pub(super) fn thread_construction_loss(
     )))
 }
 
-/// A Thread construction and the count of its 16-byte entries.
+/// A Thread construction and what its record states of it.
 pub(super) struct StoredThread {
     pub(super) construction: DesignThreadConstruction,
-    /// `None` in a record without that member.
+    /// The count of the 16-byte entries; `None` in a record without that member.
     pub(super) entries: Option<usize>,
+    /// Whether an owner reference that the full-length flag requires is null, or
+    /// one of the two is.
+    owner_missing: bool,
+    /// Whether the scope reference table gives the face-selection groups in
+    /// place of the record.
+    groups_from_table: bool,
+}
+
+/// The type of a Thread scope record.
+const THREAD_TYPE_GUID: &str = "584D9526-EF22-4F6F-9FE1-5FCF1F3CE575";
+
+/// The type version whose member order the specification states.
+const STATED_TYPE_VERSION: u32 = 5;
+
+/// The type version that `row` registers for a Thread scope record.
+pub(super) fn thread_type_version(
+    row: Option<&crate::records::entity_header::SegmentType>,
+) -> Option<u32> {
+    row.filter(|row| {
+        row.type_guid
+            .as_str()
+            .eq_ignore_ascii_case(THREAD_TYPE_GUID)
+    })
+    .map(|row| row.version)
 }
 
 /// Which of the members that depend on the type version a Thread record stores.
@@ -178,9 +202,20 @@ const LAYOUTS: [Layout; 4] = [
     },
 ];
 
+/// The place in [`LAYOUTS`] of the layout that `type_version` is known to have.
+fn known_layout(type_version: Option<u32>) -> Option<usize> {
+    match type_version? {
+        0 => Some(0),
+        1 | 2 => Some(1),
+        STATED_TYPE_VERSION => Some(3),
+        _ => None,
+    }
+}
+
 pub(super) fn stored_thread(
     bytes: &[u8],
     scope: &DesignParameterScope,
+    type_version: Option<u32>,
 ) -> Result<StoredThread, ThreadRefusal> {
     if scope.kind() != scope::DesignFeatureKind::Thread {
         return Err(ThreadRefusal::NotThread);
@@ -193,23 +228,65 @@ pub(super) fn stored_thread(
     .ok_or(ThreadRefusal::Prefix)?;
     let (angle, side_at) = thread_prologue(record).ok_or(ThreadRefusal::Prefix)?;
     let external = flag_at(record, side_at).ok_or(ThreadRefusal::Prefix)?;
-    let stored = LAYOUTS
-        .into_iter()
-        .find_map(|layout| {
-            thread_members(
-                record,
-                scope.byte_offset(),
-                side_at + 1,
-                layout,
-                external,
-                angle,
-            )
+    let read = LAYOUTS.map(|layout| {
+        let mut stored = thread_members(
+            record,
+            scope.byte_offset(),
+            side_at + 1,
+            layout,
+            external,
+            angle,
+        )?;
+        stored.construction.layout_assumed |= type_version != Some(STATED_TYPE_VERSION);
+        stored.groups_from_table |= !stored.construction.groups_hold(scope);
+        Some(stored)
+    });
+    let place = |holds: &dyn Fn(&StoredThread) -> bool| {
+        read.iter()
+            .position(|stored| stored.as_ref().is_some_and(holds))
+    };
+    let place = place(&|stored| !stored.groups_from_table && !stored.owner_missing)
+        .or_else(|| place(&|stored| !stored.groups_from_table))
+        .or_else(|| match known_layout(type_version) {
+            Some(place) => read[place].is_some().then_some(place),
+            None => read.iter().rposition(Option::is_some),
         })
         .ok_or(ThreadRefusal::Members)?;
-    if !stored.construction.groups_hold(scope) {
-        return Err(ThreadRefusal::References);
+    let mut stored = read
+        .into_iter()
+        .nth(place)
+        .flatten()
+        .ok_or(ThreadRefusal::Members)?;
+    if stored.groups_from_table {
+        stored.construction.face_group_record_indices =
+            table_groups(&stored, scope).ok_or(ThreadRefusal::References)?;
     }
     Ok(stored)
+}
+
+/// The first record of each pair of references that `scope` lists beside the
+/// owners and the Hole of `stored`.
+fn table_groups(stored: &StoredThread, scope: &DesignParameterScope) -> Option<Vec<u32>> {
+    let construction = &stored.construction;
+    let named = |record: &u32| {
+        construction.owners.is_some_and(|owners| {
+            [owners.length_record_index, owners.offset_record_index].contains(record)
+        }) || construction
+            .hole
+            .is_some_and(|hole| hole.value.get() == *record)
+    };
+    let pairs = scope
+        .reference_members()
+        .values()
+        .copied()
+        .filter(|record| !named(record))
+        .collect::<Vec<_>>();
+    let groups = pairs.iter().step_by(2).copied().collect::<Vec<_>>();
+    let entries = stored.entries.filter(|count| *count != 0);
+    (!groups.is_empty()
+        && pairs.len().is_multiple_of(2)
+        && entries.is_none_or(|count| count == groups.len()))
+    .then_some(groups)
 }
 
 /// The angle between the flanks and the offset of the side byte.
@@ -252,7 +329,8 @@ const PARAMETER_OWNER_TYPE_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
 const OPERAND_GROUP_TYPE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 
 /// Read the members of `record` after its side byte in the order that
-/// `layout` gives.
+/// `layout` gives. A record whose face-selection groups do not read leaves them
+/// to the scope reference table.
 fn thread_members(
     record: &[u8],
     record_offset: u64,
@@ -316,13 +394,16 @@ fn thread_members(
     };
     let length = take(PARAMETER_OWNER_TYPE_GUID)?;
     let offset = take(PARAMETER_OWNER_TYPE_GUID)?;
-    let owners = match (length, offset) {
-        (None, None) if full_length => None,
-        (Some(length), Some(offset)) => Some(thread::DesignThreadOwners {
-            length_record_index: length.value.get(),
-            offset_record_index: offset.value.get(),
-        }),
-        _ => return None,
+    let (owners, owner_missing) = match (length, offset) {
+        (Some(length), Some(offset)) => (
+            Some(thread::DesignThreadOwners {
+                length_record_index: length.value.get(),
+                offset_record_index: offset.value.get(),
+            }),
+            false,
+        ),
+        (None, None) => (None, !full_length),
+        _ => (None, true),
     };
     let hand = if flag_at(record, at)? {
         Hand::Right
@@ -330,28 +411,30 @@ fn thread_members(
         Hand::Left
     };
     at += 1;
-    let zero_block = View::u32_le_at(record, at)? == 0;
+    let zero_block =
+        record.get(at..at.checked_add(GROUP_LIST_ZERO_BLOCK)?) == Some(&[0; GROUP_LIST_ZERO_BLOCK]);
     if zero_block {
-        if record.get(at..at.checked_add(GROUP_LIST_ZERO_BLOCK)?)? != [0; GROUP_LIST_ZERO_BLOCK] {
-            return None;
-        }
         at += GROUP_LIST_ZERO_BLOCK;
     }
-    let group_count = View::u32_le_at(record, at)?;
-    at += 4;
-    let face_group_record_indices = (0..group_count)
-        .map(|_| {
-            let group =
-                take_thread_reference(record, record_offset, &mut at, OPERAND_GROUP_TYPE_GUID)??;
-            typed |= group.typed;
-            Some(group.target.value.get())
-        })
-        .collect::<Option<Vec<_>>>()?;
-    if face_group_record_indices.is_empty()
-        || entries.is_some_and(|count| count != 0 && count != face_group_record_indices.len())
-    {
-        return None;
-    }
+    let groups = (|| {
+        let count = View::u32_le_at(record, at)?;
+        at += 4;
+        (0..count)
+            .map(|_| {
+                let group = take_thread_reference(
+                    record,
+                    record_offset,
+                    &mut at,
+                    OPERAND_GROUP_TYPE_GUID,
+                )??;
+                typed |= group.typed;
+                Some(group.target.value.get())
+            })
+            .collect::<Option<Vec<_>>>()
+    })()
+    .filter(|groups| {
+        !groups.is_empty() && entries.is_none_or(|count| count == 0 || count == groups.len())
+    });
     Some(StoredThread {
         construction: DesignThreadConstruction {
             external,
@@ -369,11 +452,14 @@ fn thread_members(
             owners,
             layout_assumed: typed
                 || !zero_block
+                || owners.is_none()
                 || !(layout.entries && layout.designation_copy && layout.hole),
             hand,
-            face_group_record_indices,
+            face_group_record_indices: groups.clone().unwrap_or_default(),
         },
         entries,
+        owner_missing,
+        groups_from_table: groups.is_none(),
     })
 }
 
@@ -431,7 +517,7 @@ pub(super) fn thread_losses(
     let construction = &stored.construction;
     let assumed = if construction.layout_assumed {
         Some(crate::loss::F3dLossCode::ThreadLayoutAssumed.note(format!(
-            "Thread scope {} has another layout than type version 5; its members, with its side, full-length and modeled flags, and its hand where no helical face states it, are read with the assumption that they have the order and the meaning of that version (DR-142).",
+            "Thread scope {} does not have the stated layout of type version 5; its members, with its side, full-length and modeled flags, and its hand where no helical face states it, are read with the assumption that they have the order and the meaning of that version (DR-142).",
             scope.id
         )))
     } else {
@@ -442,14 +528,31 @@ pub(super) fn thread_losses(
             ))
         })
     };
-    let owner = (!construction.owners_hold(scope, owners)).then(|| {
+    let hand = (construction.modeled
+        && construction.hole.is_some()
+        && !construction.layout_assumed)
+        .then(|| {
+            crate::loss::F3dLossCode::ThreadHandAssumed.note(format!(
+                "Thread scope {} is a modeled thread that names a Hole; its helical faces are read with the hand of its right-handed flag, as in a thread without a Hole (DR-142).",
+                scope.id
+            ))
+        });
+    let groups = stored.groups_from_table.then(|| {
+        crate::loss::F3dLossCode::ThreadFaceGroupsAssumed.note(format!(
+            "Thread scope {} stores face-selection groups that do not read or that disagree with its reference table; the groups are read as the first record of each pair of references that the table lists beside the owners and the Hole (DR-142).",
+            scope.id
+        ))
+    });
+    let owner = (stored.owner_missing || !construction.owners_hold(scope, owners)).then(|| {
         crate::loss::F3dLossCode::ThreadOwnerUnresolved.note(format!(
-            "Thread scope {} names a length or an offset owner that its reference table does not list, or whose record is absent or does not have the ordinal and the value of its member; the length and the start of the thread come from the owner with the ordinal of each, or are not stated.",
+            "Thread scope {} stores a null owner that its full-length flag or its other owner requires, or names an owner that its reference table does not list, or whose record is absent or does not have the ordinal and the value of its member; the length and the start of the thread come from the owner with the ordinal of each, or are not stated.",
             scope.id
         ))
     });
     assumed
         .into_iter()
+        .chain(hand)
+        .chain(groups)
         .chain(owner)
         .chain(thread_modeled_flag_loss(scope, stored))
         .chain(thread_modeled_entries_loss(scope, stored))

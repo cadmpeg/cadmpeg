@@ -91,12 +91,13 @@ fn a_hole_reference_needs_its_record_and_its_offset() {
 }
 
 #[test]
-fn a_thread_without_owners_has_the_full_length() {
-    let mut wire = thread_wire();
-    wire["full_length"] = cadmpeg_core::json!(false);
-    assert!(json::from_value::<DesignThreadConstruction>(wire.clone()).is_err());
+fn a_thread_keeps_its_owners_and_its_full_length_flag() {
     for full_length in [false, true] {
+        let mut wire = thread_wire();
         wire["full_length"] = cadmpeg_core::json!(full_length);
+        let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
+        assert_eq!(construction.owners, None);
+        assert_eq!(json::to_value(&construction).unwrap(), wire);
         wire["owners"] =
             cadmpeg_core::json!({"length_record_index": 123, "offset_record_index": 120});
         let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();

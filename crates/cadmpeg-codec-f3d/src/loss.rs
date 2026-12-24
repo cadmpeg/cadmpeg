@@ -525,8 +525,15 @@ pub(crate) enum F3dLossCode {
     /// A member of a Thread scope is read as in type version `5` in a record that
     /// does not settle it.
     ThreadLayoutAssumed,
-    /// A Thread scope names a length or an offset owner that its reference
-    /// table or the owner records do not confirm.
+    /// The helical faces of a modeled Thread that names a Hole are read with the
+    /// hand of its right-handed flag.
+    ThreadHandAssumed,
+    /// The face-selection groups of a Thread scope come from its reference table
+    /// in place of its record.
+    ThreadFaceGroupsAssumed,
+    /// A Thread scope stores a null owner that its other members require, or
+    /// names a length or an offset owner that its reference table or the owner
+    /// records do not confirm.
     ThreadOwnerUnresolved,
     /// The stored radius of the face an external Thread names exceeds half its
     /// major diameter; it is read as the radius before the operation resizes the
@@ -2091,6 +2098,8 @@ impl F3dLossCode {
             Self::ThreadModeledFlagAssumed => "feature.thread-modeled-flag-assumed",
             Self::ThreadModeledEntriesAbsent => "feature.thread-modeled-entries-absent",
             Self::ThreadLayoutAssumed => "feature.thread-layout-assumed",
+            Self::ThreadHandAssumed => "feature.thread-hand-assumed",
+            Self::ThreadFaceGroupsAssumed => "feature.thread-face-groups-assumed",
             Self::ThreadOwnerUnresolved => "feature.thread-owner-unresolved",
             Self::ThreadFaceRadiusAboveMajorAssumed => {
                 "feature.thread-face-radius-above-major-assumed"
@@ -3155,6 +3164,8 @@ impl F3dLossCode {
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
             | Self::ThreadLayoutAssumed
+            | Self::ThreadHandAssumed
+            | Self::ThreadFaceGroupsAssumed
             | Self::ThreadOwnerUnresolved
             | Self::ThreadFaceRadiusAboveMajorAssumed
             | Self::ThreadHoleNative
@@ -3874,6 +3885,8 @@ impl F3dLossCode {
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
             | Self::ThreadLayoutAssumed
+            | Self::ThreadHandAssumed
+            | Self::ThreadFaceGroupsAssumed
             | Self::ThreadOwnerUnresolved
             | Self::ThreadFaceRadiusAboveMajorAssumed
             | Self::ThreadHoleNative
@@ -4680,6 +4693,8 @@ mod tests {
                 "feature.thread-modeled-flag-assumed",
                 "feature.thread-modeled-entries-absent",
                 "feature.thread-layout-assumed",
+                "feature.thread-hand-assumed",
+                "feature.thread-face-groups-assumed",
                 "feature.thread-owner-unresolved",
                 "feature.thread-face-radius-above-major-assumed",
                 "feature.thread-hole-native",

@@ -353,9 +353,6 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
                     .into(),
             ),
         };
-        if value.owners.is_none() && !value.full_length {
-            return Err("a thread without owners must have the full length".into());
-        }
         Ok(Self {
             external: value.external,
             class: cadmpeg_core::text::NonBlankString::new(value.class).ok_or("class must not be empty")?,
