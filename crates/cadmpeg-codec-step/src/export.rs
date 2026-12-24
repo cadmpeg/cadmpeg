@@ -3451,7 +3451,7 @@ impl<'a> Builder<'a> {
 
     /// Write the item over the written shells of a region, then its wire edges
     /// and the geometry that no shell holds.
-    pub(super) fn finish_brep_region(
+    fn finish_brep_region(
         &mut self,
         brep: &face_emit::BrepRegion<'a, '_>,
         written: face_emit::WrittenShells,
