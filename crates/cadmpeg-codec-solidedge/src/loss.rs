@@ -171,9 +171,15 @@ pub(crate) enum SolidEdgeLossCode {
     SurfaceSweptVectorUnsupported,
     CurveUnsupported,
     EdgeTrimUnresolved,
+    DialectLayerCollision,
     KernelUnverified,
     KernelSchemaFieldsAssumed,
     AttributesPending,
+    MaterialRecordUnread,
+    MaterialDensityUnread,
+    MaterialDensityDisagrees,
+    MaterialPropertyUnread,
+    MaterialPropertyUntyped,
     BodyKindAssumed,
     IntersectionChartReduced,
     IntersectionSupportDropped,
@@ -757,6 +763,10 @@ impl SolidEdgeLossCode {
             Self::EdgeTrimUnresolved => {
                 ("edge.trim-unresolved", LossTaxonomy::GeometryNotTransferred)
             }
+            Self::DialectLayerCollision => (
+                "source.dialect-layer-collision",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::KernelUnverified => ("kernel.unverified", LossTaxonomy::SourceDialectUnverified),
             Self::KernelSchemaFieldsAssumed => (
                 "kernel.schema-fields-assumed",
@@ -765,6 +775,25 @@ impl SolidEdgeLossCode {
             Self::AttributesPending => (
                 "attributes.decode-pending",
                 LossTaxonomy::AttributesNotTransferred,
+            ),
+            Self::MaterialRecordUnread => (
+                "material.record-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::MaterialDensityUnread => (
+                "material.density-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::MaterialDensityDisagrees => {
+                ("material.density-disagrees", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::MaterialPropertyUnread => (
+                "material.property-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::MaterialPropertyUntyped => (
+                "material.property-untyped",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::IntersectionPlanarSupportAssumed => (
                 "curve.intersection-planar-support-assumed",

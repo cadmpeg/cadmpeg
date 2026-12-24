@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 
 mod accounting;
 mod body_drop;
+mod body_records;
 mod default_properties;
 mod envelope;
 pub(crate) mod keywords_text;
@@ -33,14 +34,13 @@ use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{index_from_u32, DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationTarget;
-use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
 use cadmpeg_ir::codec::write::{edit_dropped_note, ArenaDisposition, ArenaDispositions};
-use cadmpeg_ir::design::edit::ExtentIndex;
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::display::DisplayIndex;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -49,7 +49,7 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::tessellation::Meshed;
-use cadmpeg_ir::topology::{BodyKind, Color};
+use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::Annotations;
 use cadmpeg_parasolid::precision;
 
@@ -60,6 +60,7 @@ use cadmpeg_parasolid::xt::encode::{
     SchemaDiscriminant,
 };
 
+use self::body_records::BodyRecords;
 use crate::container::MARKER;
 
 /// BODY `resolution_size` the SLDPRT emitter states, in native metres.
@@ -1582,7 +1583,8 @@ pub(crate) fn configuration_partitions(
         .iter()
         .map(|body| &body.id)
         .collect::<HashSet<_>>();
-    let extents = ExtentIndex::new(&ir.geometry).map_err(CodecError::malformed)?;
+    let records = BodyRecords::new(&ir.geometry);
+    let display = DisplayIndex::of(ir);
     for configuration in configurations {
         let stored = match configuration.bodies.as_deref() {
             Some(_) => None,
@@ -1611,7 +1613,7 @@ pub(crate) fn configuration_partitions(
             }
             None if !bodies.is_empty() => {
                 let section = partition(
-                    &partition_document(ir, &extents, &bodies)?,
+                    &partition_document(ir, &records, &display, &bodies)?,
                     index,
                     length_scale,
                     linear_resolution,
@@ -1760,8 +1762,7 @@ fn bodiless_partition(
 
 /// `ir` with the geometry of the `selected` bodies only.
 fn body_subset(ir: &CadIr, selected: &[cadmpeg_ir::ids::BodyId]) -> Result<CadIr, CodecError> {
-    let extents = ExtentIndex::new(&ir.geometry).map_err(CodecError::malformed)?;
-    let geometry = geometry_subset(&ir.geometry, &extents, selected)?;
+    let geometry = BodyRecords::new(&ir.geometry).subset(selected)?;
     let selected = selected.iter().collect::<HashSet<_>>();
     let mut subset = ir.clone();
     subset.geometry = geometry;
@@ -1773,16 +1774,20 @@ fn body_subset(ir: &CadIr, selected: &[cadmpeg_ir::ids::BodyId]) -> Result<CadIr
 }
 
 /// A document of what [`partition`] reads of the `selected` bodies: their
-/// geometry, the document tolerances, and the tessellations that a MESH record
-/// can state.
+/// geometry with the colour stated on each face, the document tolerances, and
+/// the tessellations that a MESH record can state.
 fn partition_document(
     ir: &CadIr,
-    extents: &ExtentIndex<'_>,
+    records: &BodyRecords<'_>,
+    display: &DisplayIndex<'_>,
     selected: &[cadmpeg_ir::ids::BodyId],
 ) -> Result<CadIr, CodecError> {
     let mut document = CadIr::empty();
     document.tolerances = ir.tolerances;
-    document.geometry = geometry_subset(&ir.geometry, extents, selected)?;
+    document.geometry = records.subset(selected)?;
+    for face in &mut document.geometry.faces {
+        face.color = display.stated(&face.id).and_then(|look| look.color);
+    }
     let polygonal = document
         .geometry
         .surfaces
@@ -1816,18 +1821,6 @@ fn partition_document(
     }
     document.finalize();
     Ok(document)
-}
-
-/// The records of `extents` that the `selected` bodies reach, and every
-/// subdivision surface.
-fn geometry_subset(
-    geometry: &Topology,
-    extents: &ExtentIndex<'_>,
-    selected: &[cadmpeg_ir::ids::BodyId],
-) -> Result<Topology, CodecError> {
-    let mut subset = extents.records(selected).map_err(CodecError::malformed)?;
-    subset.subds.clone_from(&geometry.subds);
-    Ok(subset)
 }
 
 /// The bytes of each retained source block of `section`, `None` for a block
@@ -3650,49 +3643,6 @@ fn descriptor(
     out.extend_from_slice(&count.to_le_bytes());
     out.extend_from_slice(data);
     Ok(())
-}
-
-/// The colour of each face that states one: its own colour, else that of its
-/// first face appearance binding with a base colour.
-pub(crate) fn face_colors(ir: &CadIr) -> HashMap<cadmpeg_ir::ids::FaceId, Color> {
-    face_colors_and_unwritten_bindings(ir).0
-}
-
-/// The face colours, and the face appearance bindings the colours do not
-/// hold: one whose appearance is missing or states no base colour, or whose
-/// colour differs from one the face already states.
-pub(super) fn face_colors_and_unwritten_bindings(
-    ir: &CadIr,
-) -> (HashMap<cadmpeg_ir::ids::FaceId, Color>, Vec<String>) {
-    let appearances = ir
-        .model
-        .appearances
-        .iter()
-        .map(|appearance| (&appearance.id, appearance))
-        .collect::<HashMap<_, _>>();
-    let mut colors = ir
-        .geometry
-        .faces
-        .iter()
-        .filter_map(|face| face.color.map(|color| (face.id.clone(), color)))
-        .collect::<HashMap<_, _>>();
-    let mut unwritten = Vec::new();
-    for binding in &ir.model.appearance_bindings {
-        let AppearanceTarget::Face(face) = &binding.target.entity else {
-            continue;
-        };
-        let Some(color) = appearances
-            .get(&binding.appearance)
-            .and_then(|appearance| appearance.base_color)
-        else {
-            unwritten.push(binding.id.as_str().to_owned());
-            continue;
-        };
-        if *colors.entry(face.clone()).or_insert(color) != color {
-            unwritten.push(binding.id.as_str().to_owned());
-        }
-    }
-    (colors, unwritten)
 }
 
 pub(crate) fn block(payload: &[u8], section: &str, type_id: u32) -> Result<Vec<u8>, CodecError> {

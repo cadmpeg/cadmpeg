@@ -2,12 +2,13 @@
 //! Unit tests for the coedge-local curve transfer.
 
 use super::{attach_coedge_curves, stream_coedge_curves, CoedgeCurveFact, StreamCoedgeCurves};
+use crate::records::PrimaryRecords;
 use crate::test_support::transmit::transmit_header;
 use crate::xt::graph::ParsedStreams;
 use crate::xt::identity::{ParasolidAnnotationProfile, ParasolidIdentityProfile, XtProfiles};
 use crate::xt::issue::XtLoss;
 use crate::xt::layout_profile::ParasolidFixedLayout;
-use crate::xt::transfer::extras::primary_extras;
+use crate::xt::transfer::extras::extras_from_records;
 use crate::xt::{XtKind, XtOrigin, XtStream};
 use crate::Carrier;
 use cadmpeg_ir::document::CadIr;
@@ -81,7 +82,10 @@ fn local_curve_stream() -> Vec<u8> {
 #[test]
 fn a_trimmed_local_curve_resolves_to_a_coedge_curve_fact() {
     let stream = finish_transmit_stream(local_curve_stream());
-    let extras = primary_extras(&stream);
+    let primary = PrimaryRecords::read(&stream)
+        .expect("the stream reads")
+        .expect("the stream frames");
+    let extras = extras_from_records(&primary);
     assert_eq!(extras.coedge_curves, [(7, 6)]);
     let carrier = Carrier::new("jt:xt#test".to_owned());
     let streams = [XtStream {

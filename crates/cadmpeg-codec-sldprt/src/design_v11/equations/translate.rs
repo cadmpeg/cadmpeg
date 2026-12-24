@@ -18,11 +18,11 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{ExpressionToken, Function, MulOp, Node, UnaryOp};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::DesignParameter;
-use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use std::collections::HashMap;
 
 use super::Names;
-use crate::design_v11::parameters::{canonical, number_node, LITERAL_UNITS};
+use crate::design_v11::parameters::LITERAL_UNITS;
 use crate::equation::{self, Token, Tree};
 
 /// What a tree is typed against.
@@ -81,12 +81,10 @@ pub(super) fn literal(expression: &str) -> Option<(Node<ParameterRef>, Quantity,
         _ => return None,
     };
     let (value, unit) = number(word)?;
-    let (quantity, scale) = match unit {
-        Some(unit) => canonical(unit)?,
-        None => (Quantity::REAL, 1.0),
-    };
+    let unit = unit.map(Unit::from).unwrap_or_default();
+    let (scale, quantity) = unit.canonical()?;
     let signed = sign * value;
-    Some((number_node(signed, unit)?, quantity, signed * scale))
+    Some((Node::literal(signed, unit)?, quantity, signed * scale))
 }
 
 /// The number that `word` is, with the unit its suffix names.
@@ -184,13 +182,16 @@ impl Typing<'_> {
     ) -> Option<(Node<ParameterRef>, Quantity)> {
         match tree {
             Tree::Word(word) => match number(word)? {
-                (value, Some(unit)) => Some((number_node(value, Some(unit))?, canonical(unit)?.0)),
+                (value, Some(unit)) => {
+                    let (_, quantity) = unit.canonical();
+                    Some((Node::literal(value, unit.into())?, quantity))
+                }
                 (value, None) => {
                     let unit = match self.blind(place)? {
-                        Blind::Dimensionless => None,
-                        Blind::Unit(unit) => Some(unit),
+                        Blind::Dimensionless => Unit::default(),
+                        Blind::Unit(unit) => unit.into(),
                     };
-                    Some((number_node(value, unit)?, place))
+                    Some((Node::literal(value, unit)?, place))
                 }
             },
             Tree::Name(index) => {
@@ -202,7 +203,7 @@ impl Typing<'_> {
                 if self.is_global(*index) {
                     return Some(match self.blind(place)? {
                         Blind::Unit(unit) => (
-                            Node::mul(reference, MulOp::Multiply, number_node(1.0, Some(unit))?),
+                            Node::mul(reference, MulOp::Multiply, Node::literal(1.0, unit.into())?),
                             place,
                         ),
                         Blind::Dimensionless => (reference, Quantity::REAL),

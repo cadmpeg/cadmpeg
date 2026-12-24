@@ -17,8 +17,8 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::scope_joint::ScopeJoint;
 use crate::records::xref::{XrefOwnedPose, XrefReference};
+use crate::tree::{pose_below, InstanceTree};
 use crate::xref::operation_pose::agree;
-use crate::xref::{OccurrencePlacementFailure, XrefTable};
 use crate::xref_compose::operation_pose::Projection;
 
 /// The local owners of an instance, innermost first.
@@ -39,8 +39,7 @@ impl Owners {
 /// The instance tree of a document and the record of each local occurrence.
 struct Tree<'a> {
     occurrences: &'a [Occurrence],
-    index: BTreeMap<&'a OccurrenceId, usize>,
-    parents: BTreeMap<OccurrenceId, OccurrenceId>,
+    instances: InstanceTree,
     records: HashMap<String, u64>,
 }
 
@@ -48,45 +47,35 @@ impl<'a> Tree<'a> {
     fn new(model: &'a Model, records: HashMap<String, u64>) -> Self {
         Self {
             occurrences: &model.occurrences,
-            index: model
-                .occurrences
-                .iter()
-                .enumerate()
-                .map(|(position, occurrence)| (&occurrence.id, position))
-                .collect(),
-            parents: crate::tree::parent_ids(&model.product_definitions, &model.occurrences),
+            instances: InstanceTree::new(
+                &model.product_definitions,
+                &model.occurrences,
+                &BTreeMap::new(),
+            ),
             records,
         }
     }
 
-    fn owners(&self, instance: &OccurrenceId) -> Result<Owners, CodecError> {
+    /// The owners of the instance at `position`.
+    fn owners(&self, position: usize) -> Result<Owners, CodecError> {
         let mut owners = Owners {
             records: Vec::new(),
             complete: true,
-            world: Transform::identity(),
+            world: self
+                .instances
+                .owner_world(self.occurrences, position, None)?,
         };
         let mut listed = true;
-        let mut at = self.parents.get(instance);
-        let mut steps = 0;
-        while let Some(owner) = at.and_then(|id| self.index.get(id)) {
-            steps += 1;
-            if steps > self.occurrences.len() {
-                return Err(CodecError::malformed("F3D occurrence owner cycle"));
-            }
-            let owner = &self.occurrences[*owner];
-            owners.world = owner
-                .transform
-                .unwrap_or_default()
-                .compose(owners.world)
-                .map_err(|_| CodecError::malformed("F3D own pose owner overflow"))?;
-            at = self.parents.get(&owner.id);
-            let native_ref = owner.native_ref.as_ref();
+        for at in self.instances.owners(position) {
+            let native_ref = self.occurrences[at].native_ref.as_ref();
             match native_ref.and_then(|id| self.records.get(id.as_str())) {
                 Some(record) if listed => owners.records.push(*record),
                 record => {
                     listed = false;
                     // The root occurrence has no record.
-                    owners.complete &= record.is_none() && native_ref.is_none() && at.is_none();
+                    owners.complete &= record.is_none()
+                        && native_ref.is_none()
+                        && self.instances.parent(at).is_none();
                 }
             }
         }
@@ -115,7 +104,7 @@ struct Placed {
 
 /// Places the external occurrences at the poses of their own component paths,
 /// then the members of the rigid groups. `operations` is what the operation
-/// tables placed.
+/// tables placed. Returns the occurrences that a stored pose places.
 pub(crate) fn place_with_rigid_groups(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -123,7 +112,7 @@ pub(crate) fn place_with_rigid_groups(
     joints: &mut [ScopeJoint],
     operations: Projection,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeSet<OccurrenceId>, CodecError> {
     let mut placed = place(ctx, token, ir, operations.occurrences, losses)?;
     placed.own.extend(operations.own_placed);
     keep_own_poses(ir, &BTreeMap::new(), &placed.own, |ir| {
@@ -136,7 +125,8 @@ pub(crate) fn place_with_rigid_groups(
             &BTreeMap::new(),
             losses,
         )
-    })
+    })?;
+    Ok(placed.protected)
 }
 
 /// Runs `place_groups`, which places the members of the rigid groups. An
@@ -148,10 +138,17 @@ pub(crate) fn keep_own_poses(
     placed: &[OwnPlaced],
     place_groups: impl FnOnce(&mut cadmpeg_ir::CadIr) -> Result<usize, CodecError>,
 ) -> Result<(), CodecError> {
-    let parents = if placed.is_empty() {
-        Vec::new()
-    } else {
-        parent_positions(&ir.model, instance_scopes)
+    if placed.is_empty() {
+        place_groups(ir)?;
+        return Ok(());
+    }
+    let tree = InstanceTree::new(
+        &ir.model.product_definitions,
+        &ir.model.occurrences,
+        instance_scopes,
+    );
+    let owner_pose = |occurrences: &[Occurrence], own: OwnPlaced| {
+        tree.owner_world(occurrences, own.position, own.frame)
     };
     let local_of = |occurrences: &[Occurrence], own: OwnPlaced| {
         occurrences
@@ -163,79 +160,28 @@ pub(crate) fn keep_own_poses(
         .iter()
         .map(|&own| {
             let occurrences = &ir.model.occurrences;
-            let owner = owner_pose(occurrences, &parents, own)?;
-            Ok((own, owner, local_of(occurrences, own)))
+            Ok((
+                own,
+                owner_pose(occurrences, own)?,
+                local_of(occurrences, own),
+            ))
         })
         .collect::<Result<Vec<_>, CodecError>>()?;
     place_groups(ir)?;
     for (own, owner, local) in before {
-        let moved = owner_pose(&ir.model.occurrences, &parents, own)?;
+        let moved = owner_pose(&ir.model.occurrences, own)?;
         if moved == owner || local_of(&ir.model.occurrences, own) != local {
             continue;
         }
         let pose = owner
             .compose(local)
             .map_err(|_| CodecError::malformed("F3D own pose overflow"))?;
-        let local = below(moved, pose)?;
+        let local = pose_below(moved, pose)?;
         if let Some(occurrence) = ir.model.occurrences.get_mut(own.position) {
             occurrence.transform = Some(local);
         }
     }
     Ok(())
-}
-
-/// The position of the occurrence that holds each occurrence.
-fn parent_positions(
-    model: &Model,
-    instance_scopes: &BTreeMap<OccurrenceId, String>,
-) -> Vec<Option<usize>> {
-    let index = model
-        .occurrences
-        .iter()
-        .enumerate()
-        .map(|(position, occurrence)| (&occurrence.id, position))
-        .collect::<BTreeMap<_, _>>();
-    let parents = crate::tree::parent_ids_in_members(
-        &model.product_definitions,
-        &model.occurrences,
-        instance_scopes,
-    );
-    model
-        .occurrences
-        .iter()
-        .map(|occurrence| index.get(parents.get(&occurrence.id)?).copied())
-        .collect()
-}
-
-/// The pose of the owner of an instance in the frame of its stored pose.
-fn owner_pose(
-    occurrences: &[Occurrence],
-    parents: &[Option<usize>],
-    own: OwnPlaced,
-) -> Result<Transform, CodecError> {
-    let mut pose = Transform::identity();
-    let mut at = own.position;
-    for _ in 0..=occurrences.len() {
-        let owner = parents.get(at).copied().flatten();
-        let Some(owner) = owner.filter(|owner| Some(*owner) != own.frame) else {
-            return Ok(pose);
-        };
-        pose = occurrences
-            .get(owner)
-            .and_then(|occurrence| occurrence.transform)
-            .unwrap_or_default()
-            .compose(pose)
-            .map_err(|_| CodecError::malformed("F3D own pose owner overflow"))?;
-        at = owner;
-    }
-    Err(CodecError::malformed("F3D occurrence owner cycle"))
-}
-
-fn below(owner: Transform, world: Transform) -> Result<Transform, CodecError> {
-    owner
-        .try_inverse_affine()
-        .and_then(|inverse| inverse.compose(world))
-        .map_err(|_| CodecError::malformed("F3D own pose is not invertible"))
 }
 
 /// Places the external occurrences at the poses of their own component paths,
@@ -278,7 +224,7 @@ fn place(
         let Some(reference) = native_ref.and_then(|id| references.get(id.as_str())) else {
             continue;
         };
-        let owners = tree.owners(&occurrence.id)?;
+        let owners = tree.owners(position)?;
         if at_chain_pose(reference, occurrence, &owners) {
             let chain = reference
                 .owned_poses
@@ -313,7 +259,11 @@ fn place(
             continue;
         }
         let lists_every_owner = owners.complete && most == Some(owners.records.len());
-        posed.push((position, below(owners.world, world)?, lists_every_owner));
+        posed.push((
+            position,
+            pose_below(owners.world, world)?,
+            lists_every_owner,
+        ));
     }
     let own_poses = references
         .values()
@@ -365,54 +315,4 @@ fn at_chain_pose(reference: &XrefReference, instance: &Occurrence, owners: &Owne
     owners.complete
         && owners.records.is_empty()
         && super::stands_at_chain_pose(reference, instance.transform)
-}
-
-/// The compact legacy placements of `table` whose own component paths all name
-/// owners and leave an instance at the insertion frame.
-pub(crate) fn unreached_placements<'t>(
-    model: &Model,
-    table: &'t XrefTable,
-    carriers: &[DesignComponentOccurrence],
-) -> Result<Vec<&'t OccurrencePlacementFailure>, CodecError> {
-    if table.path_posed.is_empty() {
-        return Ok(Vec::new());
-    }
-    let records = carriers
-        .iter()
-        .map(|carrier| (carrier.id.clone(), u64::from(carrier.record_index)))
-        .collect();
-    let tree = Tree::new(model, records);
-    let mut unreached = Vec::new();
-    for (stream, failure) in &table.path_posed {
-        let reference = table.references.iter().find(|reference| {
-            reference.placement_source.as_ref().is_some_and(|source| {
-                source.stream == *stream
-                    && Some(source.carrier_record_index) == failure.carrier_record_index
-            })
-        });
-        let Some(reference) = reference.filter(|reference| {
-            reference.current_pose.is_none() && super::chain_poses(reference).next().is_some()
-        }) else {
-            continue;
-        };
-        for instance in model.occurrences.iter().filter(|instance| {
-            let native_ref = instance.native_ref.as_ref();
-            native_ref.is_some_and(|id| id.as_str() == reference.id)
-        }) {
-            let owners = tree.owners(&instance.id)?;
-            let reached = reference
-                .owned_poses
-                .iter()
-                .any(|pose| owners.reached_by(pose))
-                || reference
-                    .contained_poses
-                    .iter()
-                    .any(|pose| owners.records.starts_with(&pose.owner_record_indices));
-            if !reached && !at_chain_pose(reference, instance, &owners) {
-                unreached.push(failure);
-                break;
-            }
-        }
-    }
-    Ok(unreached)
 }

@@ -21,7 +21,7 @@
 //! restrictions. This replaces the separate zero check used before checked
 //! constructor composition; callers must not depend on the old error precedence.
 
-use crate::math::{Point3, Vector3};
+use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
 use crate::units::FinitePoint3;
 use crate::units::{OrthonormalFrame3, UnitVector3};
@@ -104,6 +104,31 @@ impl PlaneSurface {
     #[must_use]
     pub const fn frame(&self) -> &OrthonormalFrame3 {
         &self.frame
+    }
+
+    /// The point at the parameters `uv`.
+    #[must_use]
+    pub fn point(&self, uv: Point2) -> Point3 {
+        let x = *self.frame.reference().as_raw();
+        let y = self.frame.axis().as_raw().cross(x);
+        self.origin.get().translated(x, uv.u).translated(y, uv.v)
+    }
+
+    /// The parameters of the foot of the perpendicular from `point`, and the
+    /// signed height of `point` over the plane.
+    #[must_use]
+    pub fn project(&self, point: Point3) -> (Point2, f64) {
+        let relative = point.vector_from(self.origin.get());
+        let height = relative.dot(*self.frame.axis().as_raw());
+        (self.project_direction(relative), height)
+    }
+
+    /// The components of `direction` along the parameter axes.
+    #[must_use]
+    pub fn project_direction(&self, direction: Vector3) -> Point2 {
+        let x = *self.frame.reference().as_raw();
+        let y = self.frame.axis().as_raw().cross(x);
+        Point2::new(direction.dot(x), direction.dot(y))
     }
 }
 
@@ -1211,6 +1236,53 @@ impl EllipseCurve {
         let minor_radius = PositiveLength::new(minor_radius)
             .ok_or("EllipseCurve.minor_radius must be positive and finite")?;
         Self::try_from_parts(center, frame, major_radius, minor_radius)
+    }
+
+    /// Build an ellipse from two semiaxes in either order: `radii[0]` along
+    /// the frame's reference direction and `radii[1]` along its binormal.
+    ///
+    /// The second value is the shift of the parameters. The point
+    /// `center + radii[0]·cos(t)·reference + radii[1]·sin(t)·binormal` is the
+    /// point of the ellipse at `t` plus the shift.
+    #[must_use]
+    pub fn from_semiaxes(
+        center: FinitePoint3,
+        frame: OrthonormalFrame3,
+        radii: [PositiveLength; 2],
+    ) -> (Self, f64) {
+        let [first, second] = radii;
+        if let Some(radii) = OrderedMajorRadius::new(first, second) {
+            return (Self::new(center, frame, radii), 0.0);
+        }
+        let radii = OrderedMajorRadius {
+            major: second,
+            minor: first,
+        };
+        (
+            Self::new(center, frame.quarter_turn(), radii),
+            -std::f64::consts::FRAC_PI_2,
+        )
+    }
+
+    /// Admit the parts of [`Self::from_semiaxes`]: the axis and the direction
+    /// of the first semiaxis, and the two radii.
+    pub fn try_from_semiaxes(
+        center: Point3,
+        axis: Vector3,
+        first_direction: Vector3,
+        radii: [f64; 2],
+    ) -> Result<(Self, f64), &'static str> {
+        let frame = OrthonormalFrame3::new(axis, first_direction)
+            .ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")?;
+        let center = FinitePoint3::new(center).ok_or("EllipseCurve.center must be finite")?;
+        let [Some(first), Some(second)] = radii.map(PositiveLength::new) else {
+            return Err(if PositiveLength::new(radii[0].max(radii[1])).is_none() {
+                "EllipseCurve.major_radius must be positive and finite"
+            } else {
+                "EllipseCurve.minor_radius must be positive and finite"
+            });
+        };
+        Ok(Self::from_semiaxes(center, frame, [first, second]))
     }
 
     /// Return the center.

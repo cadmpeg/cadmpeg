@@ -711,10 +711,7 @@ fn limit_parameter(
         name: name.to_owned(),
         dimension,
         value: stored.value,
-        definition: expression::Definition {
-            expression: text,
-            dependencies: Vec::new(),
-        },
+        definition: expression::Definition::stated(text),
         kind: parameter::Kind::Quantity("mate-limit"),
         row: stored,
     })

@@ -84,8 +84,7 @@ fn configuration_empty_table_preserves_discriminator_five_user_parameters() {
             ..Default::default()
         },
         &mut Vec::new(),
-    )
-    .unwrap();
+    );
     let width_id = crate::record_ids::neutral_parameter_id(width);
     let width = stated
         .iter()

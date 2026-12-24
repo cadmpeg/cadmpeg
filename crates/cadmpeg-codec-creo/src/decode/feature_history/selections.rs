@@ -9,6 +9,7 @@ use super::outputs::CommaList;
 use crate::container::ContainerScan;
 use crate::decode::operation::Edges;
 use crate::feature::rows::agreed_feature_affected_ids;
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
@@ -110,7 +111,7 @@ pub(in super::super) fn feature_edge_selection(
     // from it, or that has no edge in it, names each member by the unique
     // curve row that generates it, whether the edge survives or not.
     Ok(Some(
-        match generated_curve_edge_refs(
+        match generated_entity_refs(
             ids,
             &scan.curves.topology_rows,
             &model_feature_ids(scan)?,
@@ -134,7 +135,7 @@ pub(in super::super) fn feature_face_selection(
     scan: &ContainerScan,
     feature_id: u32,
 ) -> Result<crate::decode::operation::Faces, CodecError> {
-    use super::knit::{feature_result_surface_ids_by_feature, generated_surface_face_refs};
+    use super::knit::feature_result_surface_ids_by_feature;
     use crate::decode::operation::Faces;
     let Some(ids) = agreed_feature_geometry_ids(
         &scan.features.affected_ids,
@@ -150,14 +151,14 @@ pub(in super::super) fn feature_face_selection(
             .is_some_and(|row| row.feature_id != feature_id)
     });
     if unique && preceding && !ids.is_empty() {
-        if let Some(faces) = generated_surface_face_refs(
+        if let Some(faces) = generated_entity_refs(
             ids,
             &scan.surfaces.rows,
+            &model_feature_ids(scan)?,
             &feature_result_surface_ids_by_feature(
                 &scan.features.entity_tables,
                 &scan.surfaces.rows,
             ),
-            &model_feature_ids(scan)?,
         )? {
             return Ok(Faces::generated(faces, native));
         }
@@ -165,45 +166,57 @@ pub(in super::super) fn feature_face_selection(
     Ok(Faces::Native(native))
 }
 
-pub(in super::super) fn generated_curve_edge_refs(
-    curve_ids: &[u32],
-    rows: &[crate::curve::CurveTopologyRow],
+/// A topology row that names one generated entity and its producing feature.
+pub(in super::super) trait GeneratedRow {
+    fn entity_and_feature(&self) -> (u32, u32);
+}
+
+impl GeneratedRow for crate::surface::SurfaceRow {
+    fn entity_and_feature(&self) -> (u32, u32) {
+        (self.id, self.feature_id)
+    }
+}
+
+impl GeneratedRow for crate::curve::CurveTopologyRow {
+    fn entity_and_feature(&self) -> (u32, u32) {
+        (self.id, self.feature_id)
+    }
+}
+
+/// Names each id by the one row that states it and the feature whose result
+/// shows it. `None` where an id repeats or one of them has no such name.
+pub(in super::super) fn generated_entity_refs<R: GeneratedRow>(
+    ids: &[u32],
+    rows: &[R],
     available_features: &BTreeSet<IrFeatureId>,
-    result_edge_ids: &BTreeMap<u32, Vec<u32>>,
+    result_ids: &BTreeMap<u32, Vec<u32>>,
 ) -> Result<Option<Vec<(IrFeatureId, u32)>>, CodecError> {
-    let mut unique_curve_ids = BTreeSet::new();
-    for &curve_id in curve_ids {
-        if unique_curve_ids.contains(&curve_id) {
+    let mut wanted = BTreeSet::new();
+    for &id in ids {
+        if !wanted.insert(id) {
             return Ok(None);
         }
-        unique_curve_ids.insert(curve_id);
     }
-    let mut counts = BTreeMap::<u32, usize>::new();
-    for row in rows.iter().filter(|row| unique_curve_ids.contains(&row.id)) {
-        *counts.entry(row.id).or_default() += 1;
-    }
-    let mut unique_rows = BTreeMap::new();
-    for row in rows {
-        if counts.get(&row.id) == Some(&1) {
-            unique_rows.insert(row.id, row);
-        }
-    }
+    let producers = unique_index(
+        rows.iter()
+            .map(GeneratedRow::entity_and_feature)
+            .filter(|(id, _)| wanted.contains(id)),
+    );
     let mut generated = Vec::new();
-    for &curve_id in curve_ids {
-        let Some(row) = unique_rows.get(&curve_id) else {
+    for &id in ids {
+        let Some(&Some(feature_id)) = producers.get(&id) else {
             return Ok(None);
         };
-        let feature_text = format!("creo:model:feature#{}", row.feature_id);
-        let feature = IrFeatureId::mint(feature_text)
+        let feature = IrFeatureId::mint(format!("creo:model:feature#{feature_id}"))
             .map_err(|_| CodecError::Malformed("constructed Creo feature ID is invalid".into()))?;
         if !available_features.contains(&feature)
-            || !result_edge_ids
-                .get(&row.feature_id)
-                .is_some_and(|ids| ids.contains(&curve_id))
+            || !result_ids
+                .get(&feature_id)
+                .is_some_and(|ids| ids.contains(&id))
         {
             return Ok(None);
         }
-        generated.push((feature, curve_id));
+        generated.push((feature, id));
     }
     Ok(Some(generated))
 }

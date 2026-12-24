@@ -6,9 +6,9 @@
 //! A dimension whose text is one literal holds a `Neutral` expression that
 //! keeps the literal's authored unit. A parameter whose text is one
 //! reference to a parameter of its kind holds that reference as a `Neutral`
-//! link (§5.13). [`link_bare_references`] keeps as one `Text` token a text
-//! that is one reference to a parameter whose kind differs or is not read,
-//! and `equations::bare_references` states its unit-blind tree where that
+//! link (§5.13). [`link_bare_references`] keeps as text, beside its unplaced
+//! reference, a text that is one reference to a parameter whose kind differs
+//! or is not read, and `equations::bare_references` states its unit-blind tree where that
 //! tree is one reference or the document's values confirm it. Any other
 //! text is a `Source` expression in the `SolidWorks` dialect, its references
 //! to parameters as reference tokens. A value is the cache the file stores:
@@ -68,24 +68,22 @@
 //! record keeps their values.
 
 use std::collections::{HashMap, HashSet};
-use std::num::NonZeroI8;
+use std::ops::Range;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{
-    Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
-};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
+use cadmpeg_ir::scalar::FiniteReal;
 
 use super::tree::Timeline;
 use crate::design_read::parameters::Parameter;
@@ -573,9 +571,10 @@ const UNSTATED_UNIT_MM: [f64; 3] = [1.0, 25.4, 1000.0];
 /// Where the document's `unit` is known, the record's value in that unit,
 /// rounded to the places the text shows (and no coarser than the part's
 /// `places`), is the number. Where it is unknown, exactly one of the
-/// millimetre, inch and metre readings is. `None` where the text is not a
-/// nonzero bare number without an exponent, the record is zero, or the
-/// readings do not decide one unit.
+/// millimetre, inch and metre readings is. A zero shows a zero record where
+/// the unit is known. `None` where the text is not a bare number without an
+/// exponent, only one of the two is zero, or the readings do not decide one
+/// unit.
 pub(crate) fn displayed_length(
     text: &str,
     metres: f64,
@@ -587,6 +586,16 @@ pub(crate) fn displayed_length(
         return None;
     }
     let shown = Shown::of(text)?.at_places(places);
+    if shown.number == 0.0 && metres == 0.0 {
+        // Zero is zero in each unit, so the text shows the record's value.
+        return match unit?.canonical() {
+            (mm_per_unit, Quantity::LENGTH) => Some(DisplayedLength {
+                number: 0.0,
+                mm_per_unit,
+            }),
+            _ => None,
+        };
+    }
     if shown.number == 0.0 || metres == 0.0 {
         return None;
     }
@@ -594,8 +603,8 @@ pub(crate) fn displayed_length(
     // The exact form: the number is the record's metres, or its value in the
     // document's unit (in any of the three units where that is not read).
     let document_mm = match unit {
-        Some(unit) => match canonical(unit)? {
-            (Quantity::LENGTH, factor) => Some(factor),
+        Some(unit) => match unit.canonical() {
+            (factor, Quantity::LENGTH) => Some(factor),
             _ => return None,
         },
         None => None,
@@ -658,7 +667,7 @@ fn agrees(
 ) -> Option<bool> {
     let (shown, display) = match stated {
         StatedParameter::Length(metres) => (
-            metres * MM_PER_M / canonical(unit?)?.1,
+            metres * MM_PER_M / unit?.canonical().0,
             display.at_places(places),
         ),
         StatedParameter::Angle(radians) => (radians.to_degrees(), display),
@@ -726,7 +735,7 @@ fn reads_display(value: &crate::design_read::parameters::ParameterValue, display
 
 /// The cache of the decoder's `value` for a parameter of `kind`, or `None`
 /// where the value is not of that kind.
-pub(super) fn typed_cache(
+pub(crate) fn typed_cache(
     kind: &ValueKind,
     value: crate::design_read::parameters::ParameterValue,
 ) -> Option<ParameterValue> {
@@ -759,7 +768,7 @@ pub(crate) fn bare_display_number(text: &str) -> Option<f64> {
 
 /// The number text of a dimension display, after its count, its diameter or
 /// radius modifier, and a parenthesized comment.
-fn display_body(text: &str) -> &str {
+pub(crate) fn display_body(text: &str) -> &str {
     let mut body = text.trim();
     if let Some((count, rest)) = body.split_once(['X', 'x']) {
         if !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -1100,9 +1109,7 @@ impl<'a> Entries<'a> {
             .collect::<HashSet<_>>();
         for entry in &self.list {
             if !unvalued.contains(&entry.id)
-                || !source_tokens(entry.text, entry.owner.as_ref(), &names)
-                    .iter()
-                    .any(|token| matches!(token, ExpressionToken::Reference(_)))
+                || named_parameters(entry.text, entry.owner.as_ref(), &names).is_empty()
             {
                 continue;
             }
@@ -1254,11 +1261,9 @@ impl<'a> Entries<'a> {
                 let mut parameter = parameter(entry, reading, scope, readings);
                 if !active {
                     configuration_only.push(entry.id.as_str());
-                    parameter.definition = ParameterDefinition::Expression(Expression::Source {
-                        dialect: ExpressionDialect::SolidWorks,
-                        tokens: Vec::new(),
-                        unplaced: Vec::new(),
-                    });
+                    parameter.definition = ParameterDefinition::Expression(Expression::unread(
+                        ExpressionDialect::SolidWorks,
+                    ));
                     parameter.value = None;
                     parameter.native_ref = None;
                 }
@@ -1574,9 +1579,7 @@ impl Reading {
     /// text of the other dimension can be another parameter.
     fn repeats(&self) -> bool {
         let named = match &self.expression {
-            Expression::Source { tokens, .. } => tokens
-                .iter()
-                .any(|token| matches!(token, ExpressionToken::Reference(_))),
+            source @ Expression::Source { .. } => !source.references().is_empty(),
             Expression::Neutral(_) => false,
         };
         self.value.is_none() && !named
@@ -1684,7 +1687,7 @@ fn conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>) -> Option<Reading> {
     let number = conic_rho_number(entry.text)?;
     Some(Reading {
         kind: ValueKind::Quantity(Quantity::REAL),
-        expression: Expression::Neutral(Neutral(number_node(number, None)?)),
+        expression: Expression::Neutral(Neutral(Node::literal(number, Unit::default())?)),
         value: Some(ParameterValue::Number(FiniteReal::new(number)?)),
         display: None,
         origin: Origin::Records,
@@ -1731,10 +1734,8 @@ fn read(
             unvalued: None,
         };
     }
-    let tokens = source_tokens(text, entry.owner.as_ref(), names);
-    let references = tokens
-        .iter()
-        .any(|token| matches!(token, ExpressionToken::Reference(_)));
+    let named = named_parameters(text, entry.owner.as_ref(), names);
+    let references = !named.is_empty();
     let shown = Shown::of(text);
     let bare = shown.map(|shown| shown.number);
     let parsed = bare
@@ -1968,11 +1969,7 @@ fn read(
         readings,
         Reading {
             kind,
-            expression: Expression::Source {
-                dialect: ExpressionDialect::SolidWorks,
-                tokens,
-                unplaced: Vec::new(),
-            },
+            expression: Expression::source(ExpressionDialect::SolidWorks, text, named, []),
             value,
             display,
             origin,
@@ -2036,20 +2033,17 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
             assumed = from_lane;
             Some((kind, value))
         });
-    let unread = || Expression::Source {
-        dialect: ExpressionDialect::SolidWorks,
-        tokens: Vec::new(),
-        unplaced: Vec::new(),
-    };
     let (kind, expression, value) = match typed {
         Some((kind, value)) => {
-            let expression = stored_literal(&kind, &value, readings.length_unit)
-                .map_or_else(unread, |node| Expression::Neutral(Neutral(node)));
+            let expression = stored_literal(&kind, &value, readings.length_unit).map_or_else(
+                || Expression::unread(ExpressionDialect::SolidWorks),
+                |node| Expression::Neutral(Neutral(node)),
+            );
             (kind, expression, Some(value))
         }
         None => (
             ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND)),
-            unread(),
+            Expression::unread(ExpressionDialect::SolidWorks),
             None,
         ),
     };
@@ -2153,35 +2147,21 @@ pub(super) fn literal_like(
     let Expression::Neutral(Neutral(node)) = expression else {
         return None;
     };
-    let node = match node {
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand,
-        } => operand.as_ref(),
-        node => node,
-    };
-    let Node::Number { unit, .. } = node else {
-        return None;
-    };
-    let symbol = match unit.0.as_slice() {
-        [] => None,
-        [UnitFactor { symbol, power }] if power.get() == 1 => Some(*symbol),
-        _ => return None,
-    };
-    let (number, scale) = match (value, symbol) {
-        (ParameterValue::Number(number), Some(symbol)) => (number.get(), canonical(symbol)?.1),
-        (ParameterValue::Number(number), None) => (number.get(), 1.0),
-        (ParameterValue::Integer(integer), None) => (exact_integer_f64(*integer)?, 1.0),
-        _ => return None,
-    };
-    number_node(significant(number / scale)?, symbol)
+    let (_, unit) = node.as_literal()?;
+    match value {
+        ParameterValue::Number(number) => Node::stored(number.get(), unit.clone()),
+        ParameterValue::Integer(integer) if unit.0.is_empty() => {
+            Node::literal(exact_integer_f64(*integer)?, Unit::default())
+        }
+        _ => None,
+    }
 }
 
 /// The literal of the canonical `value` of a parameter of kind `kind` that
 /// a record stores with no text: a length in the definition's length unit
 /// `length_unit`, else in metres, the unit the records store it in; an angle
 /// in degrees; a real or a count with no unit; a flag or a text as itself.
-/// Its number is the value in that unit to 15 significant digits (§5.12).
+/// Its number is the shortest decimal of the value in that unit (§5.12).
 pub(super) fn stored_literal(
     kind: &ValueKind,
     value: &ParameterValue,
@@ -2189,20 +2169,16 @@ pub(super) fn stored_literal(
 ) -> Option<Node<ParameterRef>> {
     match (kind, value) {
         (ValueKind::Quantity(quantity), ParameterValue::Number(number)) => {
-            let symbol = match *quantity {
-                Quantity::LENGTH => Some(length_unit.unwrap_or(UnitSymbol::M)),
-                Quantity::ANGLE => Some(UnitSymbol::Deg),
-                Quantity::REAL => None,
+            let unit = match *quantity {
+                Quantity::LENGTH => length_unit.unwrap_or(UnitSymbol::M).into(),
+                Quantity::ANGLE => UnitSymbol::Deg.into(),
+                Quantity::REAL => Unit::default(),
                 _ => return None,
             };
-            let scale = match symbol {
-                Some(symbol) => canonical(symbol)?.1,
-                None => 1.0,
-            };
-            number_node(significant(number.get() / scale)?, symbol)
+            Node::stored(number.get(), unit)
         }
         (ValueKind::Integer, ParameterValue::Integer(integer)) => {
-            number_node(exact_integer_f64(*integer)?, None)
+            Node::literal(exact_integer_f64(*integer)?, Unit::default())
         }
         (ValueKind::Boolean, ParameterValue::Boolean(flag)) => Some(Node::Boolean(*flag)),
         (ValueKind::Text, ParameterValue::Text(text)) => Some(Node::Text(text.clone())),
@@ -2215,10 +2191,9 @@ pub(super) fn stored_literal(
 /// neutral (§5.13), and returns the parameters whose reference is kept as
 /// text. A parameter that `driven` holds states no expression.
 ///
-/// Where the kinds differ or are `Native`, the expression is one `Text`
-/// token, the whole text, until `equations::bare_references` tests the
-/// text's unit-blind tree (§5.13). Interim: part 10 refuses a `Source`
-/// expression that is the reference token alone.
+/// Where the kinds differ or are `Native`, the expression stays the text with
+/// its unplaced reference until `equations::bare_references` tests the text's
+/// unit-blind tree (§5.13).
 fn link_bare_references(
     entries: &[Entry<'_>],
     readings: &mut [Reading],
@@ -2245,29 +2220,24 @@ fn link_bare_references(
             // expression, of the parameter's kind.
             RefTarget::External { .. } => true,
         };
-        reading.expression = if linked {
-            Expression::Neutral(Neutral(Node::Reference(reference)))
+        if linked {
+            reading.expression = Expression::Neutral(Neutral(Node::Reference(reference)));
         } else {
             as_text.push(entry.id.clone());
-            Expression::Source {
-                dialect: ExpressionDialect::SolidWorks,
-                tokens: vec![ExpressionToken::Text(entry.text.to_owned())],
-                unplaced: Vec::new(),
-            }
-        };
+        }
     }
     as_text
 }
 
-/// The reference of a `Source` expression that is one reference token.
+/// The reference of a `Source` expression whose text is that reference alone.
 fn bare_reference(expression: &Expression) -> Option<&ParameterRef> {
-    let Expression::Source { tokens, .. } = expression else {
+    let Expression::Source { unplaced, .. } = expression else {
         return None;
     };
-    let [ExpressionToken::Reference(reference)] = tokens.as_slice() else {
-        return None;
-    };
-    Some(reference)
+    match unplaced.as_slice() {
+        [reference] => Some(reference),
+        _ => None,
+    }
 }
 
 /// The length the equation manager's `stored` metres give a dimension whose
@@ -2276,7 +2246,7 @@ fn bare_reference(expression: &Expression) -> Option<&ParameterRef> {
 /// metres and is not the stored number itself, which a count, a ratio, or
 /// radians store (`docs/formats/sldprt.md`).
 fn manager_length(number: f64, stored: f64, unit: Option<UnitSymbol>) -> Option<ParameterValue> {
-    let metres = number * canonical(unit?)?.1 / MM_PER_M;
+    let metres = number * unit?.canonical().0 / MM_PER_M;
     (number != 0.0 && same_stored(metres, stored) && !same_stored(number, stored))
         .then(|| FiniteReal::new(stored * MM_PER_M).map(ParameterValue::Number))
         .flatten()
@@ -2297,8 +2267,8 @@ fn manager_rounded(
     places: Option<u32>,
 ) -> Option<ParameterValue> {
     let allowed = shown.at_places(places);
-    let shows = |symbol| Some(allowed.shows(stored * MM_PER_M / canonical(symbol)?.1));
-    let (millimetres, inches) = (shows(UnitSymbol::Mm)?, shows(UnitSymbol::In)?);
+    let shows = |symbol: UnitSymbol| allowed.shows(stored * MM_PER_M / symbol.canonical().0);
+    let (millimetres, inches) = (shows(UnitSymbol::Mm), shows(UnitSymbol::In));
     let in_unit = match unit? {
         UnitSymbol::Mm => millimetres && !inches,
         UnitSymbol::In => inches && !millimetres,
@@ -2313,8 +2283,7 @@ fn manager_rounded(
 /// The literal of a dimension whose text is the bare display `number`, and
 /// its value: a length in the definition's length unit `length_unit`, an
 /// angle in degrees. The literal's number is the stored value `cache` in that
-/// unit, to 15 significant digits, where a record stores one, else the
-/// displayed number (§5.12).
+/// unit where a record stores one, else the displayed number (§5.12).
 fn displayed_literal(
     number: f64,
     kind: &ValueKind,
@@ -2326,19 +2295,18 @@ fn displayed_literal(
         ValueKind::Quantity(Quantity::ANGLE) => UnitSymbol::Deg,
         _ => return None,
     };
-    let (_, scale) = canonical(symbol)?;
-    let (number, value) = match cache {
-        Some(ParameterValue::Number(value)) => (significant(value.get() / scale)?, value.get()),
+    let (node, value) = match cache {
+        Some(ParameterValue::Number(value)) => (Node::stored(value.get(), symbol.into())?, *value),
         Some(_) => return None,
-        None => (number, number * scale),
+        None => (
+            Node::literal(number, symbol.into())?,
+            FiniteReal::new(number * symbol.canonical().0)?,
+        ),
     };
-    Some((
-        number_node(number, Some(symbol))?,
-        ParameterValue::Number(FiniteReal::new(value)?),
-    ))
+    Some((node, ParameterValue::Number(value)))
 }
 
-/// Significant decimal digits of a literal read from a stored value (§5.12).
+/// Significant decimal digits of one stored value (§5.12).
 const LITERAL_DIGITS: usize = 15;
 
 /// `value` rounded to [`LITERAL_DIGITS`] significant decimal digits.
@@ -2347,29 +2315,6 @@ fn significant(value: f64) -> Option<f64> {
         .parse::<f64>()
         .ok()
         .filter(|rounded| rounded.is_finite())
-}
-
-/// The tree of the literal `signed` with the unit `symbol`.
-pub(super) fn number_node(signed: f64, symbol: Option<UnitSymbol>) -> Option<Node<ParameterRef>> {
-    let unit = match symbol {
-        Some(symbol) => Unit(vec![UnitFactor {
-            symbol,
-            power: NonZeroI8::new(1)?,
-        }]),
-        None => Unit::default(),
-    };
-    let number = Node::Number {
-        value: NonNegativeReal::new(signed.abs())?,
-        unit,
-    };
-    Some(if signed.is_sign_negative() && signed != 0.0 {
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand: Box::new(number),
-        }
-    } else {
-        number
-    })
 }
 
 /// The kind and canonical cache of a value the v10 literal reader parsed. A
@@ -2455,7 +2400,7 @@ fn literal(text: &str, user: bool) -> Option<(Node<ParameterRef>, ValueKind, Par
         .filter(|value| value.is_finite())?;
     let (kind, value) = match unit {
         Some(symbol) => {
-            let (quantity, scale) = canonical(symbol)?;
+            let (scale, quantity) = symbol.canonical();
             (
                 ValueKind::Quantity(quantity),
                 ParameterValue::Number(FiniteReal::new(signed * scale)?),
@@ -2467,79 +2412,40 @@ fn literal(text: &str, user: bool) -> Option<(Node<ParameterRef>, ValueKind, Par
         ),
         None => return None,
     };
-    Some((number_node(signed, unit)?, kind, value))
+    let unit = unit.map(Unit::from).unwrap_or_default();
+    Some((Node::literal(signed, unit)?, kind, value))
 }
 
-/// Millimetres in one nanometre.
-const MM_PER_NM: f64 = 1.0e-6;
-
-/// The quantity of a literal unit and its factor to the canonical unit.
-pub(super) fn canonical(symbol: UnitSymbol) -> Option<(Quantity, f64)> {
-    Some(match symbol {
-        UnitSymbol::Nm => (Quantity::LENGTH, MM_PER_NM),
-        UnitSymbol::Um => (Quantity::LENGTH, 1.0e-3),
-        UnitSymbol::Mm => (Quantity::LENGTH, 1.0),
-        UnitSymbol::Cm => (Quantity::LENGTH, 10.0),
-        UnitSymbol::M => (Quantity::LENGTH, 1000.0),
-        UnitSymbol::Km => (Quantity::LENGTH, 1.0e6),
-        UnitSymbol::In => (Quantity::LENGTH, 25.4),
-        UnitSymbol::Ft => (Quantity::LENGTH, 304.8),
-        UnitSymbol::Rad => (Quantity::ANGLE, 1.0),
-        UnitSymbol::Deg => (Quantity::ANGLE, std::f64::consts::PI / 180.0),
-        _ => return None,
-    })
-}
-
-/// The source text as tokens, each name that resolves to one parameter a
-/// reference.
-fn source_tokens(
+/// The names in the source text that resolve to one parameter, with their
+/// byte ranges.
+fn named_parameters(
     text: &str,
     owner: Option<&FeatureId>,
     names: &ParameterNames,
-) -> Vec<ExpressionToken<ParameterRef>> {
+) -> Vec<(Range<usize>, ParameterRef)> {
+    let reference = |parameter: &ParameterId| ParameterRef {
+        target: RefTarget::Parameter(parameter.clone()),
+        through: None,
+    };
     // A plain phrase is not an expression merely because one word happens
     // to be another parameter's name. A whole bare name can still be a link.
     if is_text(text) {
         let name = text.trim();
-        let Some(parameter) = names.resolve(name, owner) else {
-            return vec![ExpressionToken::Text(text.to_owned())];
-        };
         let start = text.len() - text.trim_start().len();
-        let end = start + name.len();
-        let mut tokens = Vec::new();
-        if start != 0 {
-            tokens.push(ExpressionToken::Text(text[..start].to_owned()));
-        }
-        tokens.push(ExpressionToken::Reference(ParameterRef {
-            target: RefTarget::Parameter(parameter.clone()),
-            through: None,
-        }));
-        if end != text.len() {
-            tokens.push(ExpressionToken::Text(text[end..].to_owned()));
-        }
-        return tokens;
+        return names
+            .resolve(name, owner)
+            .map(|parameter| (start..start + name.len(), reference(parameter)))
+            .into_iter()
+            .collect();
     }
-    let mut tokens = Vec::new();
-    let mut cursor = 0;
-    for name in equation::names(text).into_iter().flatten() {
-        let Some(parameter) = names.resolve(&name.text, owner) else {
-            continue;
-        };
-        if name.at.start > cursor {
-            tokens.push(ExpressionToken::Text(
-                text[cursor..name.at.start].to_owned(),
-            ));
-        }
-        tokens.push(ExpressionToken::Reference(ParameterRef {
-            target: RefTarget::Parameter(parameter.clone()),
-            through: None,
-        }));
-        cursor = name.at.end;
-    }
-    if cursor < text.len() {
-        tokens.push(ExpressionToken::Text(text[cursor..].to_owned()));
-    }
-    tokens
+    equation::names(text)
+        .into_iter()
+        .flatten()
+        .filter_map(|name| {
+            let parameter = names.resolve(&name.text, owner)?;
+            Some((name.at, reference(parameter)))
+        })
+        .collect()
 }
 
 /// The names by which the texts of `entries` reach their parameters.

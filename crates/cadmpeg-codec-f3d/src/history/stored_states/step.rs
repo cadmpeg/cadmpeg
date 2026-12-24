@@ -8,7 +8,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::{
-    state_task, task, wants_at, Ambiguous, Head, HeadBodies, Read, Sink, SlotVersions,
+    state_task, stored_id, task, wants_at, Ambiguous, Head, HeadBodies, Read, Sink, SlotVersions,
     StateDecoder, StateRecords, Want,
 };
 
@@ -88,7 +88,7 @@ impl Refusals {
             return self.stopped.clone();
         }
         let (slot, by) = ambiguous.first()?;
-        let reason = format!("slot {slot} is updated twice by state {by}");
+        let reason = format!("slot {slot} is updated twice by state {}", stored_id(by));
         self.note(&reason, false);
         Some(reason)
     }

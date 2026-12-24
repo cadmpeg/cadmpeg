@@ -188,7 +188,7 @@ pub enum DescriptionKind {
 }
 
 /// The node-sequence terminator: node type `1` and the encoded null index `1`.
-const NODE_SEQUENCE_TERMINATOR: [u8; 4] = [0, 1, 0, 1];
+pub(crate) const NODE_SEQUENCE_TERMINATOR: [u8; 4] = [0, 1, 0, 1];
 
 /// Whether `stream` is a neutral-binary transmit stream whose node sequence
 /// holds no node: the transmit header, zero user fields, and the terminator at
