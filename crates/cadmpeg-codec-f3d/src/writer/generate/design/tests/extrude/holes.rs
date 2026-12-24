@@ -674,7 +674,7 @@ fn an_extrude_that_states_another_nesting_or_the_outside_is_not_written() {
 }
 
 /// The `Extrude` operation of `ir`.
-fn extrude_of(ir: &mut CadIr) -> &mut Extrude {
+pub(super) fn extrude_of(ir: &mut CadIr) -> &mut Extrude {
     ir.design
         .features
         .iter_mut()

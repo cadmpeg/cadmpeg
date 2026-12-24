@@ -815,6 +815,16 @@ pub(super) fn plan_with_expressions<'a>(
                 _ => Vec::new(),
             }),
     ));
+    losses.extend(named_loss(
+        F3dLossCode::WriterDesignRecordOmitted,
+        "direction or axis input",
+        "the document does not state the role of the input, so the item is built from the resolved value",
+        item.items()
+            .iter()
+            .chain(&rolled_items)
+            .filter_map(|item| records.get(item.feature()))
+            .flat_map(|record| item::unwritten_inputs(record)),
+    ));
     losses.extend(unwritten_records(
         target,
         scope,

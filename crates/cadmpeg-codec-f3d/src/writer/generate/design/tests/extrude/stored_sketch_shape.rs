@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `Extrude` of a source that stores a shape for each object, keeps its
-//! objects in a group, and places a sketch by its frame alone (the `FreeCAD`
-//! Part workbench).
+//! objects in a group, and states a sketch's frame and an extrusion's
+//! direction by value (the `FreeCAD` Part workbench).
 
+use std::collections::BTreeMap;
+
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
@@ -13,14 +17,14 @@ use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, Identity, PointId, RegionId, Shel
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{Body, BodyKind, Point, Region, Shell, Vertex};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector2};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector2, UnitVector3};
 use cadmpeg_ir::SourceObjectAssociation;
 use cadmpeg_test_support::model::id;
 use cadmpeg_test_support::solids::closed_edge;
 
 use super::super::sketch::{feature_id, point2};
 use super::super::{loss, write};
-use super::holes::plate;
+use super::holes::{extrude_of, plate};
 use super::{kinds, SIDE};
 
 const SKETCH_OBJECT: &str = "test:native:object#profile";
@@ -174,4 +178,30 @@ fn a_sketch_with_no_support_lies_on_the_origin_plane_of_its_frame() {
         report.losses
     );
     assert!(loss(&report, "f3d/writer.sketch-support-substituted").is_empty());
+}
+
+#[test]
+fn a_fixed_direction_along_the_normal_of_an_origin_plane_is_the_profile_normal() {
+    for (direction, written) in [([0.0, 0.0, 1.0], true), ([0.0, 0.6, 0.8], false)] {
+        let mut ir = plate();
+        let [x, y, z] = direction;
+        extrude_of(&mut ir).direction = Some(ExtrudeDirection::Along {
+            direction: Box::new(Construction {
+                inputs: Vec::new(),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: UnitVector3::normalized(Vector3::new(x, y, z)),
+                resolved_in: BTreeMap::new(),
+            }),
+            lengths_along_normal: None,
+        });
+        let (report, decoded) = write(&ir);
+        assert_eq!(
+            kinds(&decoded).contains(&"extrude"),
+            written,
+            "{direction:?}: {:#?}",
+            report.losses
+        );
+    }
 }

@@ -653,8 +653,8 @@ fn each_row_outside_the_slice_names_its_reason() {
         with(|revolve| revolve.loops = Some(LoopNesting::Independent)),
         reason("the profile's loop nesting is not established as alternating")
     );
-    // An axis whose one input another decoder did not read, beside its
-    // resolved value.
+    // An axis whose one input another decoder did not read, with no resolved
+    // value.
     assert_eq!(
         with(|revolve| {
             if let Some(axis) = &mut revolve.axis {
@@ -668,6 +668,7 @@ fn each_row_outside_the_slice_names_its_reason() {
                     value: None,
                     reversed: None,
                 };
+                axis.resolved = None;
             }
         }),
         reason("its axis input is not read")
@@ -739,6 +740,29 @@ fn a_revolve_that_states_the_default_nesting_is_written() {
     assert_eq!(unstated, Ok(4));
     assert_eq!(with(Some(LoopNesting::Alternate)), unstated);
     assert_eq!(with(Some(LoopNesting::OneLevel)), unstated);
+}
+
+#[test]
+fn a_revolve_whose_axis_input_has_no_role_is_built_from_the_axis_value() {
+    let mut operation = revolve(Some(axis("axis")));
+    if let Some(axis) = &mut operation.axis {
+        axis.inputs[0].role = None;
+        axis.inputs[0].reference = Some(InputReference::Picks(design::picked(
+            PickTarget::SketchFrame {
+                sketch: super::sketch::sketch_id("profile"),
+                entity: PrincipalEntity::YAxis,
+            },
+        )));
+    }
+    let ir = design(revolved(&tube()), profile(&tube(), Some(0.0)), operation);
+    assert_eq!(decided(&ir), Ok(4));
+    let (report, _) = write(&ir);
+    let omitted = loss(
+        &report,
+        &F3dLossCode::WriterDesignRecordOmitted.kind().to_string(),
+    )
+    .join("\n");
+    assert!(omitted.contains("1 direction or axis input"), "{omitted}");
 }
 
 #[test]

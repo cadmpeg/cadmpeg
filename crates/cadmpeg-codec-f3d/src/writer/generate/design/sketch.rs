@@ -40,7 +40,7 @@ use super::parameters::{OwnedParameter, ParameterPlan};
 use cadmpeg_ir::design::units::UnitSymbol;
 
 /// The largest departure of a sketch normal from its origin plane's axis.
-const NORMAL_TOLERANCE: f64 = 1e-9;
+pub(super) const NORMAL_TOLERANCE: f64 = 1e-9;
 /// The largest component of a mapped source sketch axis across the Fusion
 /// sketch axis it lies along.
 const AXIS_TOLERANCE: f64 = 1e-9;
