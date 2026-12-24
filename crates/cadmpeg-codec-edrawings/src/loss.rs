@@ -65,6 +65,15 @@ pub(crate) enum EdrawingsLossCode {
     StructureDisplayStatesDropped,
     /// An instance left no occurrence because none of its bodies was built.
     StructureOccurrenceDropped,
+    /// An exchange-writer stream omitted or wrote an invalid `model_units=`
+    /// option; metres were assumed.
+    StructureUnitsAssumed,
+    /// Inactive saved configurations were not duplicated as separate model
+    /// geometry.
+    StructureConfigurationsReduced,
+    /// Multiple configurations had no unique visibility marker selecting the
+    /// active configuration.
+    StructureConfigurationAmbiguous,
 }
 }
 
@@ -91,6 +100,9 @@ impl EdrawingsLossCode {
             Self::StructureSubassemblyPlacementAssumed => "structure.subassembly-placement-assumed",
             Self::StructureDisplayStatesDropped => "structure.display-states-dropped",
             Self::StructureOccurrenceDropped => "structure.occurrence-dropped",
+            Self::StructureUnitsAssumed => "structure.units-assumed",
+            Self::StructureConfigurationsReduced => "structure.configurations-reduced",
+            Self::StructureConfigurationAmbiguous => "structure.configuration-ambiguous",
         }
     }
 
@@ -115,7 +127,10 @@ impl EdrawingsLossCode {
             | Self::AnnotationNotTransferred
             | Self::StructureSubassemblyPlacementAssumed
             | Self::StructureDisplayStatesDropped
-            | Self::StructureOccurrenceDropped => Severity::Warning,
+            | Self::StructureOccurrenceDropped
+            | Self::StructureUnitsAssumed
+            | Self::StructureConfigurationsReduced
+            | Self::StructureConfigurationAmbiguous => Severity::Warning,
         }
     }
 
@@ -126,9 +141,10 @@ impl EdrawingsLossCode {
             Self::ModelNoGeometry | Self::ModelShellInvalid | Self::GeometryDegenerateTriangles => {
                 LossTaxonomy::GeometryNotTransferred
             }
-            Self::ModelObjectInvalid | Self::StructureVisibilityInferred => {
-                LossTaxonomy::DecodeDiagnostic
-            }
+            Self::ModelObjectInvalid
+            | Self::StructureVisibilityInferred
+            | Self::StructureUnitsAssumed
+            | Self::StructureConfigurationAmbiguous => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryReconstructedFromMesh
             | Self::GeometryOpenBody
             | Self::GeometryBodyReversed => LossTaxonomy::TopologyGaugeSubstituted,
@@ -136,7 +152,9 @@ impl EdrawingsLossCode {
             | Self::StructureSubassemblyPlacementAssumed
             | Self::StructureOccurrenceDropped => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::AnnotationNotTransferred => LossTaxonomy::ObjectRecordsUntransferred,
-            Self::StructureDisplayStatesDropped => LossTaxonomy::AttributesNotTransferred,
+            Self::StructureDisplayStatesDropped | Self::StructureConfigurationsReduced => {
+                LossTaxonomy::AttributesNotTransferred
+            }
             Self::AppearanceFaceColourReduced => LossTaxonomy::AppearanceReduced,
             Self::AppearanceOverrideDropped => LossTaxonomy::MaterialNotTransferred,
             Self::StreamTrailingBytes => LossTaxonomy::RecordNotTyped,
@@ -199,6 +217,9 @@ mod tests {
                 "structure.subassembly-placement-assumed",
                 "structure.display-states-dropped",
                 "structure.occurrence-dropped",
+                "structure.units-assumed",
+                "structure.configurations-reduced",
+                "structure.configuration-ambiguous",
             ]
         );
     }

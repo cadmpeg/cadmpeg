@@ -29,7 +29,6 @@ pub(super) const MAX_SLOTS: usize = 8_000_000;
 // resource-cap: MAX_OBJECTS = 2
 pub(super) const MAX_OBJECTS: usize = 8_000_000;
 /// ASCII bytes of the `UserIndexData` key that carries a UTF-8 name.
-#[allow(dead_code)]
 const INDEX_KEY_NAME: &[u8; 4] = b"name";
 
 /// Byte range within the inflated model stream.
@@ -296,6 +295,8 @@ pub(super) struct SegmentTree<'a> {
     pub(super) duplicate_objects: Vec<(u32, Span)>,
     #[allow(dead_code)]
     pub(super) records: usize,
+    /// The error that stopped the walk early, if the stream was only read in part.
+    pub(super) stop: Option<WalkError>,
 }
 
 /// Decodes Latin-1 bytes into text.
@@ -348,7 +349,6 @@ pub(super) fn option_fields(text: &str) -> Vec<(&str, &str)> {
 }
 
 /// Reads the UTF-8 `name` entry from a `UserIndexData` (`m`) payload.
-#[allow(dead_code)]
 pub(super) fn user_index_name(count: u32, entries: &[u8]) -> Option<String> {
     let mut view = View::over_retained(entries);
     for _ in 0..count {
@@ -391,8 +391,11 @@ enum Frame {
 }
 
 impl<'a> SegmentTree<'a> {
-    /// Walks `view` once and returns its segment tree and object store.
-    pub(super) fn collect(view: View<'a>, grammar: Grammar) -> Result<Self, WalkError> {
+    /// Walks `view` once and returns its segment tree and object store. When
+    /// the walk or a resource cap stops before the end of the stream, the
+    /// segments and objects read so far are kept and [`Self::stop`] records
+    /// the stop.
+    pub(super) fn collect(view: View<'a>, grammar: Grammar) -> Self {
         let stream = view.window();
         let mut builder = TreeBuilder {
             tree: SegmentTree {
@@ -415,6 +418,7 @@ impl<'a> SegmentTree<'a> {
                 texts: BTreeMap::new(),
                 duplicate_objects: Vec::new(),
                 records: 0,
+                stop: None,
             },
             stack: vec![Frame::Segment(SegmentId(0))],
             next_slot: 0,
@@ -423,7 +427,14 @@ impl<'a> SegmentTree<'a> {
         };
         let mut walker = Walker::new(view, grammar);
         loop {
-            let record = walker.next()?;
+            let record = match walker.next() {
+                Ok(record) => record,
+                Err(error) => {
+                    builder.close_open_frames(error.offset);
+                    builder.tree.stop = Some(error);
+                    break;
+                }
+            };
             if matches!(record, Record::End) {
                 break;
             }
@@ -431,15 +442,21 @@ impl<'a> SegmentTree<'a> {
                 start: walker.offset(),
                 end: walker.end(),
             };
-            builder.record(record, span).map_err(|reason| WalkError {
-                offset: walker.offset(),
-                opcode: 0,
-                flag: None,
-                reason,
-                cause: Cause::Undecoded,
-            })?;
+            if let Err(reason) = builder.record(record, span) {
+                let offset = walker.offset();
+                let opcode = stream.get(offset).copied().unwrap_or(0);
+                builder.close_open_frames(offset);
+                builder.tree.stop = Some(WalkError {
+                    offset,
+                    opcode,
+                    flag: None,
+                    reason,
+                    cause: Cause::Undecoded,
+                });
+                break;
+            }
         }
-        Ok(builder.tree)
+        builder.tree
     }
 
     /// Returns the virtual root segment id.
@@ -527,6 +544,24 @@ struct TreeBuilder<'a> {
 }
 
 impl<'a> TreeBuilder<'a> {
+    fn close_open_frames(&mut self, end: usize) {
+        while let Some(frame) = self.stack.pop() {
+            match frame {
+                Frame::Segment(id) => {
+                    if let Some(segment) = self.tree.segments.get_mut(id.0) {
+                        segment.span.end = end;
+                    }
+                }
+                Frame::Reopen(id) => {
+                    if let Some(object) = self.tree.reopened.get_mut(&id) {
+                        object.span.end = end;
+                    }
+                }
+                Frame::DuplicateReopen => {}
+            }
+        }
+    }
+
     fn has_object_id(&self, id: u32) -> bool {
         self.tree.objects.contains_key(&id)
             || self.tree.texts.contains_key(&id)

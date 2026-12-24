@@ -53,7 +53,8 @@ fn segments_preserve_hierarchy_spans_and_object_store() {
         state: None,
     }
     .stream();
-    let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10)).unwrap();
+    let tree = SegmentTree::collect(View::over_retained(&bytes), Grammar::new(19, 10));
+    assert!(tree.stop.is_none());
     let root = tree.segment(tree.root()).unwrap();
     assert!(!root.children.is_empty());
     assert!(tree.header.is_some());
@@ -74,7 +75,8 @@ fn repeated_object_ids_are_recorded_and_first_object_is_kept() {
     s.shell(0, &[[0.0; 3]; 3], &[vec![0, 1, 2]]);
     s.shell(0, &[[0.0; 3]; 3], &[vec![0, 1, 2]]);
     s.raw(b"z");
-    let tree = SegmentTree::collect(View::over_retained(s.bytes()), Grammar::new(19, 10)).unwrap();
+    let tree = SegmentTree::collect(View::over_retained(s.bytes()), Grammar::new(19, 10));
+    assert!(tree.stop.is_none());
     let [(id, later)] = tree.duplicate_objects.as_slice() else {
         panic!("expected one repeated object: {:?}", tree.duplicate_objects);
     };
@@ -97,8 +99,8 @@ fn repeated_object_ids_are_recorded_and_first_object_is_kept() {
 fn walk_failures_carry_the_offset() {
     let mut s = Stream::new();
     s.open("a").raw(&[0x99]);
-    let error =
-        SegmentTree::collect(View::over_retained(s.bytes()), Grammar::new(19, 10)).unwrap_err();
+    let tree = SegmentTree::collect(View::over_retained(s.bytes()), Grammar::new(19, 10));
+    let error = tree.stop.unwrap();
     assert_eq!(error.offset, 3);
 }
 
@@ -106,8 +108,8 @@ fn walk_failures_carry_the_offset() {
 fn instance_ids_beyond_32_bits_stop_collection() {
     let mut s = Stream::new();
     s.instance(0, u64::MAX, &[0.0; 12]).raw(b"z");
-    let error =
-        SegmentTree::collect(View::over_retained(s.bytes()), Grammar::new(19, 10)).unwrap_err();
+    let tree = SegmentTree::collect(View::over_retained(s.bytes()), Grammar::new(19, 10));
+    let error = tree.stop.unwrap();
     assert_eq!(error.reason, "shell instance id exceeds 32 bits");
 }
 
@@ -132,7 +134,8 @@ fn geometry_side_objects_count_once_per_reopened_scope() {
         .close()
         .close()
         .raw(b"z");
-    let tree = SegmentTree::collect(View::over_retained(s.bytes()), Grammar::new(19, 10)).unwrap();
+    let tree = SegmentTree::collect(View::over_retained(s.bytes()), Grammar::new(19, 10));
+    assert!(tree.stop.is_none());
     assert_eq!(tree.text(1), Some("after"));
     assert_eq!(tree.annotation_object_count(), 1);
     assert!(tree.duplicate_objects.is_empty());

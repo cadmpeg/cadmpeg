@@ -55,7 +55,7 @@ fn every_record_of(grammar: Grammar) -> Vec<u8> {
     s.shell_placeholder()
         .slot()
         .shell(0, &[[0.0; 3]; 3], &[vec![0, 1, 2]]);
-    if grammar.solidworks_layout() {
+    if matches!(grammar.version(), (18 | 19, 0)) {
         s.solidworks_material_extra([1, 2, 3, 0, 4, 5, 6])
             .solidworks_h_name()
             .solidworks_r_run(36);

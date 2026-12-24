@@ -61,12 +61,6 @@ impl Grammar {
     pub(crate) const fn version(self) -> (u16, u16) {
         (self.major, self.minor)
     }
-
-    /// Whether scene collection uses the `SolidWorks` material, default
-    /// visibility, and default display-state rules.
-    pub(crate) const fn solidworks_layout(self) -> bool {
-        matches!(self.version(), (18 | 19, 0))
-    }
 }
 
 /// A completed classification whose recovery state cannot drift from its match.

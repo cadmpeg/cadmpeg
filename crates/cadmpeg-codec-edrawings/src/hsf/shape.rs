@@ -177,12 +177,14 @@ fn resolve<'a>(
     Err(ShellError::NotShell)
 }
 
-/// Appends the shell of object `id` to `mesh`. `world` is applied after the
-/// instance affine. Triangles flip when `world` mirrors.
+/// Appends the shell of object `id` to `mesh`, multiplying coordinates by
+/// `unit_scale` (millimetres per stored length unit). `world` is applied after
+/// the instance affine. Triangles flip when `world` mirrors.
 pub(super) fn append_shell(
     tree: &SegmentTree<'_>,
     id: u32,
     world: Option<&[f32; 12]>,
+    unit_scale: f64,
     limits: (usize, usize),
     mesh: &mut MeshData,
 ) -> Result<(), ShellError> {
@@ -225,8 +227,7 @@ pub(super) fn append_shell(
             Some(matrix) => apply(matrix, local),
             None => local,
         };
-        mesh.positions
-            .push(placed.map(|v| v * MILLIMETRES_PER_METRE));
+        mesh.positions.push(placed.map(|v| v * unit_scale));
     }
     for [a, b, c] in triangles {
         let shifted = |index: u32| base.checked_add(index).ok_or(ShellError::TooLarge);

@@ -31,6 +31,8 @@ use tree::{Object, SegmentTree, Span};
 const OBJECT_PART: &str = "model-object";
 /// Part kind of a tree node segment.
 const NODE_PART: &str = "tree-node";
+/// Part kind of the unread tail after a mid-stream stop.
+const TAIL_PART: &str = "model-stream-tail";
 
 /// Gives up the record or segment at `span` of the model stream.
 fn give_up_span(
@@ -69,16 +71,10 @@ pub(crate) fn decode_body(
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Result<bool, (Cause, CodecError)>, CodecError> {
-    let tree = match SegmentTree::collect(body, grammar) {
-        Ok(tree) => tree,
-        Err(error) => {
-            return Ok(Err((
-                error.cause,
-                CodecError::malformed(format_args!("the model stream walk stopped: {error}")),
-            )));
-        }
-    };
+    let tree = SegmentTree::collect(body, grammar);
     let structure = Structure::from_tree(&tree);
+    let saved_losses = losses.len();
+    let saved_given_up = given_up.len();
     let code = EdrawingsLossCode::ModelObjectInvalid.kind();
     let sources: BTreeSet<u64> = tree
         .objects
@@ -134,6 +130,26 @@ pub(crate) fn decode_body(
         )));
     }
     let transferred = emit::emit(ctx, &tree, &structure, ir, losses, given_up)?;
+    if let Some(error) = tree.stop {
+        if !transferred {
+            losses.truncate(saved_losses);
+            given_up.truncate(saved_given_up);
+            return Ok(Err((
+                error.cause,
+                CodecError::malformed(format_args!("the model stream walk stopped: {error}")),
+            )));
+        }
+        let end = tree.stream.len();
+        let start = error.offset.min(end);
+        given_up.push(give_up_span(
+            ctx,
+            &tree,
+            TAIL_PART,
+            Span { start, end },
+            error.cause,
+            CodecError::malformed(format_args!("the model stream walk stopped: {error}")),
+        )?);
+    }
     ir.finalize();
     Ok(Ok(transferred))
 }

@@ -2,7 +2,22 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "configurations": [],
+      "configurations": [
+        {
+          "active_arrangements": [],
+          "id": "edrawings:model:configuration#config0",
+          "materials": [],
+          "name": "empty",
+          "overrides": {
+            "definitions": {},
+            "features": {},
+            "occurrences": {},
+            "parameters": {}
+          },
+          "position": 0,
+          "scope": "edrawings:model:definition#0"
+        }
+      ],
       "containers": [],
       "evaluations": [],
       "features": [],
@@ -10,7 +25,19 @@
       "parameters": [],
       "programs": [],
       "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "active_configuration": "edrawings:model:configuration#config0",
+          "current": [],
+          "definition": "edrawings:model:definition#0",
+          "occurrences": {},
+          "roots": [],
+          "unproduced": [
+            "edrawings:model:body#body0"
+          ]
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
       "sketch_entities": [],
@@ -1075,6 +1102,9 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "mm"
           }
         }
       ],

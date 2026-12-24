@@ -1,8 +1,47 @@
 {
   "ir": {
     "design": {
-      "arrangements": [],
-      "configurations": [],
+      "arrangements": [
+        {
+          "appearances": [],
+          "configuration": "edrawings:model:configuration#config0",
+          "id": "edrawings:model:arrangement#disp0",
+          "kind": {
+            "kind": "display"
+          },
+          "moves": [],
+          "name": "disp0",
+          "nested": [],
+          "overrides": {
+            "definitions": {},
+            "features": {},
+            "occurrences": {
+              "edrawings:model:occurrence#4": {
+                "nested": [],
+                "visible": false
+              }
+            },
+            "parameters": {}
+          },
+          "scope": "edrawings:model:definition#2"
+        }
+      ],
+      "configurations": [
+        {
+          "active_arrangements": [],
+          "id": "edrawings:model:configuration#config0",
+          "materials": [],
+          "name": "empty",
+          "overrides": {
+            "definitions": {},
+            "features": {},
+            "occurrences": {},
+            "parameters": {}
+          },
+          "position": 0,
+          "scope": "edrawings:model:definition#2"
+        }
+      ],
       "containers": [],
       "evaluations": [],
       "features": [],
@@ -10,7 +49,22 @@
       "parameters": [],
       "programs": [],
       "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [
+            "edrawings:model:arrangement#disp0"
+          ],
+          "active_configuration": "edrawings:model:configuration#config0",
+          "current": [],
+          "definition": "edrawings:model:definition#2",
+          "occurrences": {},
+          "roots": [],
+          "unproduced": [
+            "edrawings:model:body#body0",
+            "edrawings:model:body#body1"
+          ]
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
       "sketch_entities": [],
@@ -2317,6 +2371,9 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "mm"
           }
         },
         {

@@ -146,12 +146,16 @@ A segment has a name and holds records and other segments. The reader keeps the 
 
 The instance tree is below the segment `includes`. It has these nodes:
 
-- `assempart<N>` and `instance<N>` are placed instances. Each holds a `part` segment. The `part` segment holds the matrix `%` and one or more includes `<` of body paths. A `part` without a matrix is placed at the identity.
-- `subassem<N>` is a sub-assembly. It holds nodes. A matrix on a sub-assembly is open item EDR-09.
+- `assempart<N>` and `instance<N>` are placed instances. Each holds a `part` segment or a direct include record `<` of a body path. The `part` segment (or the node itself when no `part` segment is present) holds the matrix `%` and one or more includes `<` of body paths. A node without a matrix is placed at the identity.
+- `subassem<N>` is a sub-assembly. It holds nodes. Sub-assemblies carry no matrix in standard model streams; if a sub-assembly carries a matrix, the decoder records it on the sub-assembly occurrence and reports `edrawings/structure.subassembly-placement-assumed`.
 
-A node may hold a `U` record with a `name=` field, and a `reference` segment. The `reference` segment holds the segments `refname` and `path`. Each of them holds a text slot. A node may hold a segment `name` with a text slot. A `reference` segment outside every node names the document.
+A top-level `config<N>` segment (with `N` a canonical non-negative integer) holds one saved configuration. A configuration segment with a direct visibility record whose low 26 mask bits are set and whose value is `0` is inactive. When multiple configurations exist, the single configuration without that marker is active. The leading application block also stores an internal configuration identifier (such as `Config-<k>`), which can differ from both the segment number and the saved configuration name; the decoder uses it only as a fallback when visibility records do not select a unique configuration and it matches exactly one configuration name.
 
-A library body is a segment whose name holds `/shared/body` and starts with `/include library/` or with `../`. The relative form is a chain of `../` components that ends in `<name>_include/shared/body<N>`. The first instance that uses a body defines it inside its `part` segment. The definition holds the colour `~` and sub-segments. Each sub-segment holds shell placeholders. The further instances of a body hold only the include. The include path and the definition name are equal.
+A node may hold a `U` record with `name=`, `mbd_comp_name=`, or `display name=` fields, a `UserIndexData` (`m`) record with key `name`, and a `reference` segment. The `reference` segment holds the segments `refname` and `path`, and may hold a `refname=` option. Each slot segment holds a text slot. A node may hold a segment `name` with a text slot. A `reference` segment outside every node, or a `UserIndexData` (`m`) record on the root or `model_root` segment, names the document.
+
+A library body is a segment whose name holds `/shared/body` (with an optional trailing `/sub<N>` component) and starts with `/include library/` or with `../`. The relative form is a chain of `../` components that ends in `<name>_include/shared/body<N>`. A path whose leading `../` count equals the depth of the enclosing segment plus one resolves under `/include library/`. Otherwise it resolves against the open segment path stack and the header include base. The first instance that uses a body defines it inside its `part` segment (or directly inside the node). The definition holds the colour `~` and sub-segments. Each sub-segment holds shell placeholders. Further instances of a body hold only the include.
+
+In a drawing with more than one `sheet<M>/view<K>` whose `3dmodel/includes` subtree holds assembly or instance nodes, each such view becomes a group node owning the nodes below it. In a single-view drawing, part, or assembly, the nodes below `includes` sit directly below the root definition.
 
 ### 3.6 Object slots and shells
 
@@ -189,15 +193,28 @@ An `&` record has the opcode, a `u64` source id, a `u64` own id, one byte, and a
 
 ### 3.8 Matrices
 
-A matrix `%` or `&` is applied to a row vector: `p' = p * R + t`, where R is the 3x3 block and t is the translation. The rows of R are the images of the basis vectors. The matrices of `part` segments are absolute in the assembly, so the decoder does not compose them with a parent node. The decoder keeps a matrix of a sub-assembly as the transform of the sub-assembly occurrence and reports it (open item EDR-09).
+A matrix `%` or `&` is applied to a row vector: `p' = p * R + t`, where R is the 3x3 block and t is the translation. The rows of R are the images of the basis vectors. The matrices of `part` segments are absolute in the assembly, so the decoder does not compose them with a parent node. Sub-assembly nodes carry no matrix in standard streams; if one does, the decoder keeps it as the transform of the sub-assembly occurrence and charges `edrawings/structure.subassembly-placement-assumed`.
+
+Streams store lengths in metres by default (`1000.0` millimetres per unit). An exchange-based writer stores lengths in the authored unit and declares the factor in `model_units=` (millimetres per unit) on the root segment or on `includes`. The decoder multiplies vertices and translations by `model_units=` when a valid positive finite value is present, and otherwise by `1000.0`. If an exchange-based writer (build string starting with `HoopsExchange`, or a stream carrying `hefiletype=`) omits or writes an invalid `model_units=`, the decoder charges `edrawings/structure.units-assumed`. The `length=` option (`3` for `mm`, `8` for `in`, `10` for `ft`) sets only the declared document unit symbol; coordinates remain in metres unless `model_units=` is present.
 
 ### 3.9 Reopened segments, colours, names, and display states
 
 A reopened segment is `s` and a `u32` id; it opens a scope that the next `)` closes. Inside it, text records (`x` with encoding `5` UTF-16LE, `10` UTF-8, or `T`) supply the stored text for `id`. Image records (`i`) and geometry primitives (`X`, `l`, `L`, `G`, `C`, `c`, `E`, `e`, `0x10`, `M`) inside a reopened segment count as annotation objects (at most one per reopened segment).
 
-The colour of a body is the `~` record directly in its library segment. The display name of an instance is the text of its `refname` slot, then the text of its `name` slot, then its `name=` option, then its segment name. The document name is the text of the `refname` slot of the `reference` segment outside every node. The decoder does not read the `path` slots, because they hold file paths of the author.
+The colour of a body is the `~` record directly in its library segment. The display name of an instance uses the first non-empty value from:
 
-The segment `displaystates` holds a `U` record with a `current=` field and one segment per display state. A display state holds one segment per node with a `U` record of `path=` and `vis=on` or `vis=off`. The decoder applies the current state to the nodes whose segment name is the last component of the path.
+1. `refname` text slot inside `reference`;
+2. `name` text slot inside the node;
+3. UTF-8 `name` entry inside a `UserIndexData` (`m`) record on the node or its `part` child (`count: u32` LE, then `count` entries of `(key: [u8; 4], len: u32 LE, value: [u8; len])`, key `name`, optional trailing NUL byte);
+4. `name=` user option on the node (preserving commas inside backticks);
+5. `refname=` user option on `reference`;
+6. last `/`-separated component before `@` of `mbd_comp_name=` on the node;
+7. `display name=` user option on the node;
+8. the node segment name.
+
+The document name is the text of the `refname` slot of the top-level `reference` segment, else the UTF-8 `name` entry of `UserIndexData` (`m`) on the root or `model_root` segment. The decoder does not read the `path` slots, because they hold file paths of the author.
+
+The segment `displaystates` holds a `U` record naming the active state with `current=`, else `current_linked=`, else `default=`, else `default_linked=`, and one child segment per display state. Each state segment may carry a display name in its `name=` option or a child `name` text slot. A display state holds one component segment per node with a `U` record of `path=` and `vis=on` or `vis=off`. The decoder normalizes `path=` to the suffix after `/includes/`, matches it against each node's `/`-joined path from `includes`, and falls back to the bare segment name only when that segment name is unique in the active configuration.
 
 ### 3.9.1 Text options
 
@@ -207,20 +224,22 @@ A user option is a list of `key=value` fields separated by commas. A value that 
 
 The reader refuses a stream that exceeds these limits: segment depth 256; 100000 tree nodes; 100000 library bodies; 8000000 object slots; 8000000 objects; 200000 display components; 2^24 vertices in a shell, grid, curve, or primitive; 65536 colour map entries; 16777216 image pixels; 1000000 user-index or poly-polyline items; 64 terminal trailer bitmaps. The B-rep builder limits the mesh of one body to 5000000 triangles and 15000000 points. The decoder charges the entities and the retained mesh bytes to the session.
 
-### 3.11 Scene rules for `edrawings:hsf-18-00` and `edrawings:hsf-19-00`
+### 3.11 Uniform scene extraction
 
-Record framing follows the general version-driven rules of §3.1–§3.9 for every stream version. In scene collection, `edrawings:hsf-18-00` and `edrawings:hsf-19-00` additionally take body, sub-segment, and part colours from `"` diffuse material text, honour `defaultvisibility=off` and `defaultcolor=`, and fall back to the `default=` display state when `current=` is absent.
+Record framing follows the general version-driven rules of §3.1–§3.9 for every stream version. Structure extraction applies one rule set to every stream version and writer without version switches: it reads `"` diffuse material text, `defaultvisibility=off`, `defaultcolor=`, `model_units=`, `UserIndexData` names, and `current=` / `current_linked=` / `default=` / `default_linked=` display-state selection whenever present.
 
 ## 4. Mapping to CADIR
 
 The stream holds display meshes and no exact surfaces. The decoder builds a faceted B-rep for each library body that an instance uses.
 
-1. All shells of the body are joined. Their points are in millimetres in the frame of the body, and the strips give counter-clockwise triangles.
+1. All shells of the body are joined. Their points are multiplied by `model_units=` (or `1000.0` when absent) into millimetres in the frame of the body, and the strips give counter-clockwise triangles. A trailing `/sub<N>` segment after a `body*` segment is removed when naming the body.
 2. The B-rep builder welds points that are closer than 1 micrometre (or 8 single-precision steps of the largest coordinate when that is larger), drops degenerate triangles, splits every unpaired edge at the unpaired-edge vertices that lie on it (within 10 micrometres) so that T-junctions close, merges unpaired-edge end points that are closer than 25 micrometres so that cracks close, pairs the triangles around an edge that more than two triangles share when they alternate in direction, joins the triangles into components through paired edges, drops closed components of zero volume, reverses a closed component whose signed volume has the wrong sign for its nesting, merges coplanar triangles into planar faces with straight edges (a planar patch that covers part of its plane twice becomes one face per triangle), and groups the faces of each component into one shell. A closed component that lies inside no other closed component is an outer shell with a positive signed volume and its own region. A closed component that lies inside one other closed component is a void shell with a negative signed volume; it is a further shell of the region of the component that holds it. Containment counts the closed components that enclose a point of the component, so a solid inside a void is an outer shell of a further region. A body whose edges are all shared by two triangles of opposite direction is a solid. Any other body is a sheet. Features smaller than 50 micrometres need the finer weld, because a coarser weld collapses them into degenerate triangles. A body that is a sheet after this build is built a second time with a weld distance of 1 nanometre (raised to 8 single-precision steps of the largest coordinate when that is larger), and the second build replaces the first only when it is a solid. A plate as thin as 1 micrometre welds flat at the first build, and the second build keeps it. The decoder does not join sheet bodies and does not add the missing faces (open item EDR-19).
 3. A file with one instance and no sub-assembly is a plain part. It has one part definition that holds the body, and no occurrence. The matrix of the instance moves the points of the body. A matrix with a negative determinant reverses the triangles.
 4. Any other file is an assembly. Each distinct list of bodies (body set) of an instance has one part definition that holds one CADIR body for each body of the list, and all instances with that list use the definition. A body that more than one body set lists has one CADIR body for each such set, built from the same shells, with the same name and colour, so that each CADIR body has one owning definition. The assembly has one group definition, and each sub-assembly has one group definition. A sub-assembly occurrence has the transform of its matrix when it holds one (§3.8), and the identity transform otherwise. An instance occurrence has its absolute matrix with the translation in millimetres. The CADIR transform has the column-vector form, so row i of its linear part holds the i-th element of each row of R.
-5. The names of the occurrences are the display names. An occurrence that the current display state hides has `visible` set to false. In `edrawings:hsf-18-00` and `edrawings:hsf-19-00` the `visible` value of an unlisted part follows the reading of EDR-14.
-6. In `edrawings:hsf-18-00` the colour of a body is its body material. The colours of sub-segments that differ from it, the colour and transparency overrides of parts, and those of display states are reported and not transferred.
+5. Geometry, definitions, and occurrences come only from the active configuration. Every saved `config<N>` segment is listed in `design.configurations` with its name and stream position, and the active configuration is stored in the design scope's `active_configuration`. Bodies owned by definitions spanned by the scope are listed in `unproduced` because the stream has no feature history. When more than one configuration exists, the decoder charges `edrawings/structure.configurations-reduced`.
+6. The names of the occurrences follow the precedence of §3.9. In the base model, an occurrence's `visible` value comes from its own listing in the active display state (charging `edrawings/structure.visibility-inferred` if a listed ancestor states the opposite value), else for a leaf from `defaultvisibility=off` (inferred), else from a node-level visibility record hiding all geometry, else for a leaf from the nearest listed ancestor (inferred). For assemblies, each saved display state of the active configuration becomes a `display` arrangement in `design.arrangements` with per-occurrence `visible` overrides, and the active display state is added to the scope's `active_arrangements`. Non-visibility fields in display states or display states belonging to inactive configurations are charged with `edrawings/structure.display-states-dropped`.
+7. The colour of a body is its body material. The colours of sub-segments that differ from it, the colour and transparency overrides of parts, and those of display states are reported and not transferred.
+8. When the model-stream walk or a resource cap stops after at least one complete body was built, the decoder keeps all complete bodies read so far and gives up the unread remainder (`model-stream-tail`) with the byte offset, opcode, and reason. If no body was built before the stop, the decoder gives up the `eModel` archive entry.
 
 Body ids come from the scope `body<k>`, with k the order of first use. An occurrence id comes from the index of its tree node in stream order, so an instance that has no occurrence keeps the id that it would have.
 
@@ -233,6 +252,7 @@ The decoder gives up these units of the package as parts. The part kind names th
 | `archive-entry` | The `eModel` member, when its zlib stream does not open or the walk of its model stream stops | The ZIP entry (§1.2) |
 | `model-object` | One shell, shell instance, or text object record that the decoder does not transfer | The record (§3.6, §3.7, §3.9) |
 | `tree-node` | One instance node whose includes name no library body | The node segment, from its open record to its close record (§3.5) |
+| `model-stream-tail` | The unread bytes after a mid-stream walk stop or resource cap when at least one complete body was built before the stop | From the failing record offset to the end of the inflated stream (§4) |
 
 The decoder gives up a `model-object` part for a shell or shell instance that does not decode, for the object of a shell slot outside every library body, and for each later object whose id an earlier object has. The object of a shell slot outside every library body is not given up when a shell instance names it as its source.
 
@@ -250,7 +270,7 @@ The cause of a give-up sets its code. The charge is the one loss of the given-up
 | A body mesh has a triangle that names a point that does not exist, or a point that is not finite. Every triangle of a body mesh repeats a point index or has three collinear stored points. A body has no triangle because a shell slot of the body names an object that the store does not hold. | `record.unreadable` |
 | A body has no shell slot, or its shells hold no triangle. The weld and the repairs of the B-rep builder (§4) leave no triangle of a body mesh. | `record.undecoded` |
 | An object repeats an earlier id. | `record.unreadable` |
-| A shell slot lies outside every library body, or an instance node names no library body. The library body rule of §3.5 holds for the include path forms of open item EDR-10, and a slot or include of another path form is a form that the decoder does not read. | `record.undecoded` |
+| A shell slot lies outside every library body, or an instance node names no library body. | `record.undecoded` |
 
 ## 5. Detection
 
@@ -271,12 +291,15 @@ Detection reads the byte prefix only. A prefix that starts with the ZIP local he
 | `edrawings/geometry.body-reversed` | Closed components whose signed volume had the wrong sign for their nesting had their triangles reversed. |
 | `edrawings/geometry.degenerate-triangles` | Degenerate triangles were dropped, and closed components without a usable volume (zero-volume pieces and cavities thinner than the plane tolerance) were dropped. Open slivers below the part size and closed shells of fewer than four faces were dropped, and faces without an area were removed with their neighbours joined. The message counts each kind and the triangles of the dropped components. |
 | `edrawings/structure.placement-invalid` | An instance matrix has a value that is not finite. The identity replaced it. |
-| `edrawings/appearance.face-colour-reduced` | The materials of sub-segments differ from the material of their body. The body colour replaced them (`edrawings:hsf-18-00`, `edrawings:hsf-19-00`). |
-| `edrawings/appearance.override-dropped` | Part-level colour overrides and the colour or transparency overrides of display states were not transferred (`edrawings:hsf-18-00`, `edrawings:hsf-19-00`). |
-| `edrawings/structure.visibility-inferred` | Occurrences take their visibility from `defaultvisibility=off` or from a listed ancestor, or keep their own listing against a listed ancestor with the other value (EDR-14). |
+| `edrawings/appearance.face-colour-reduced` | The materials of sub-segments differ from the material of their body. The body colour replaced them. |
+| `edrawings/appearance.override-dropped` | Part-level colour overrides and the colour or transparency overrides of display states were not transferred. |
+| `edrawings/structure.visibility-inferred` | Occurrences take their visibility from `defaultvisibility=off` or from a listed ancestor, or keep their own listing against a listed ancestor with the other value. |
 | `edrawings/annotation.not-transferred` | Geometry and image records inside reopened segments (§3.9) were read and not transferred. The message counts them. |
-| `edrawings/structure.subassembly-placement-assumed` | A sub-assembly holds a matrix, and the decoder took it as the transform of the sub-assembly occurrence (§3.8, EDR-09). |
-| `edrawings/structure.display-states-dropped` | Display states other than the current state were not applied (§3.9, EDR-09). |
+| `edrawings/structure.subassembly-placement-assumed` | A sub-assembly holds a matrix, and the decoder took it as the transform of the sub-assembly occurrence (§3.8). |
+| `edrawings/structure.display-states-dropped` | Display states carry untransferred non-visibility fields, belong to an inactive configuration, or sit in a single-part model without occurrences (§3.9). |
 | `edrawings/structure.occurrence-dropped` | An instance has no occurrence because none of its bodies was built. Its placement was not transferred. |
+| `edrawings/structure.units-assumed` | An exchange-writer stream omitted or wrote an invalid `model_units=` option; metres were assumed (§3.8). |
+| `edrawings/structure.configurations-reduced` | Inactive saved configurations were named in `design.configurations` without duplicating their geometry (§4). |
+| `edrawings/structure.configuration-ambiguous` | Multiple configurations carried no unique visibility marker selecting the active configuration (§3.5). |
 
 All codes are Warning except `edrawings/stream.trailing-bytes` (Info). `edrawings/container.directory-recovered` carries strict floor Warning (CADIR §3.2): the decoder reads the members from their local headers. No other eDrawings code carries a strict floor.

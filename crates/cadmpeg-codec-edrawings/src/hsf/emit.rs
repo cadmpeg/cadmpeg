@@ -1,25 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Emission of a [`Structure`] into CADIR.
 //!
-//! Each library body that an instance references becomes one body, built from
-//! the triangles of all its shells by the mesh B-rep module. An instance
-//! references a list of bodies, its body set. A library body that several body
-//! sets list becomes one body for each set, so that each body has one owning
-//! definition. A file with one instance and no
+//! Each library body that an active-configuration instance references becomes
+//! one body, built from the triangles of all its shells by the mesh B-rep
+//! module. An instance references a list of bodies, its body set. A library
+//! body that several body sets list becomes one body for each set, so that
+//! each body has one owning definition. A file with one instance and no
 //! sub-assembly is a plain part: one part definition holds the bodies, and the
 //! instance matrix moves the points. Any other file is an assembly: one part
 //! definition per distinct body set, one group definition for the assembly and
-//! one per sub-assembly, and one occurrence per tree node. A leaf occurrence
-//! carries its world matrix. A sub-assembly occurrence takes its own matrix
-//! when it has one, with `structure.subassembly-placement-assumed`, and the
-//! identity otherwise.
+//! one per sub-assembly (and per drawing view when multiple views hold 3D
+//! model nodes), and one occurrence per tree node. A leaf occurrence carries
+//! its absolute matrix in millimetres. A sub-assembly occurrence takes its own
+//! matrix when it has one, with `structure.subassembly-placement-assumed`,
+//! and the identity otherwise.
 
-use std::collections::{btree_map, BTreeMap, BTreeSet};
+use std::collections::{btree_map, BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::configuration::{
+    Arrangement, ArrangementKind, DesignConfiguration, OccurrenceOverride, Overrides,
+};
+use cadmpeg_ir::design::ids::ConfigurationId;
+use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, IdentityKey, UnknownId};
+use cadmpeg_ir::ids::{BodyId, IdentityKey, OccurrenceId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
@@ -28,10 +36,9 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpPart, GivenUpRecord};
 
-use super::shape::{append_shell, MeshData, MILLIMETRES_PER_METRE};
+use super::shape::{append_shell, MeshData};
 use super::structure::{Component, Structure};
 use super::tree::SegmentTree;
-use crate::dialect::Grammar;
 use crate::loss::EdrawingsLossCode;
 use crate::mesh_brep::{
     add_mesh_body, MeshBrepError, MeshBrepOptions, MeshInput, MAX_POSITIONS, MAX_TRIANGLES,
@@ -123,6 +130,10 @@ fn dropped_message(totals: &Totals) -> Option<String> {
 }
 
 /// The display name of tree node `index`.
+///
+/// Precedence: `refname` text slot, `name` text slot, UTF-8 `UserIndexData`
+/// `name`, `name=` option, `refname=` option, leaf of `mbd_comp_name=`,
+/// `display name=` option, then segment name.
 fn display_name(tree: &SegmentTree<'_>, structure: &Structure, index: usize) -> String {
     let Some(node) = structure.nodes.get(index) else {
         return String::new();
@@ -134,58 +145,98 @@ fn display_name(tree: &SegmentTree<'_>, structure: &Structure, index: usize) -> 
         .map(str::trim)
         .find(|text| !text.is_empty())
         .map(str::to_owned)
+        .or_else(|| node.index_name.clone().filter(|name| !name.is_empty()))
         .or_else(|| node.user_name.clone().filter(|name| !name.is_empty()))
+        .or_else(|| node.refname_option.clone().filter(|name| !name.is_empty()))
+        .or_else(|| node.mbd_name.clone().filter(|name| !name.is_empty()))
+        .or_else(|| {
+            node.display_name_option
+                .clone()
+                .filter(|name| !name.is_empty())
+        })
         .unwrap_or_else(|| node.segment.clone())
 }
 
-/// First active listing per node, including multi-segment suffix matches.
-fn listings(structure: &Structure) -> Vec<Option<&Component>> {
-    let mut by_segment = BTreeMap::new();
-    for component in &structure.components {
-        if Some(&component.state) != structure.current_state.as_ref() {
-            continue;
+/// Normalizes a display-state component path to the portion after `/includes/`.
+fn normalize_component_path(raw: &str) -> &str {
+    let trimmed = raw.trim().trim_matches('/');
+    trimmed
+        .split_once("/includes/")
+        .map_or(trimmed, |(_, tail)| tail.trim_matches('/'))
+}
+
+/// Lookup table mapping display-state component paths to active-config nodes
+/// without collapsing duplicate segment names across sub-assemblies.
+struct NodeMatcher<'a> {
+    by_includes_path: HashMap<&'a str, usize>,
+    unique_segment: HashMap<&'a str, Option<usize>>,
+}
+
+impl<'a> NodeMatcher<'a> {
+    fn new(structure: &'a Structure) -> Self {
+        let mut by_includes_path: HashMap<&'a str, usize> =
+            HashMap::with_capacity(structure.nodes.len());
+        let mut unique_segment: HashMap<&'a str, Option<usize>> =
+            HashMap::with_capacity(structure.nodes.len());
+        for (index, node) in structure.nodes.iter().enumerate() {
+            by_includes_path
+                .entry(node.includes_path.as_str())
+                .or_insert(index);
+            unique_segment
+                .entry(node.segment.as_str())
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(index));
         }
-        let mut path = component.path.as_str();
-        loop {
-            by_segment.entry(path).or_insert(component);
-            let Some((_, suffix)) = path.split_once('/') else {
-                break;
-            };
-            path = suffix;
+        Self {
+            by_includes_path,
+            unique_segment,
         }
     }
-    structure
-        .nodes
-        .iter()
-        .map(|node| by_segment.get(node.segment.as_str()).copied())
-        .collect()
+
+    fn resolve(&self, raw_path: &str) -> Option<usize> {
+        let norm = normalize_component_path(raw_path);
+        if norm.is_empty() {
+            return None;
+        }
+        if let Some(&index) = self.by_includes_path.get(norm) {
+            return Some(index);
+        }
+        let mut cursor = norm;
+        while let Some((_, suffix)) = cursor.split_once('/') {
+            if let Some(&index) = self.by_includes_path.get(suffix) {
+                return Some(index);
+            }
+            cursor = suffix;
+        }
+        self.unique_segment.get(cursor).copied().flatten()
+    }
+}
+
+/// First active display-state listing per node.
+fn listings<'a>(structure: &'a Structure, matcher: &NodeMatcher<'_>) -> Vec<Option<&'a Component>> {
+    let mut out = vec![None; structure.nodes.len()];
+    let Some(current) = structure.current_state.as_deref() else {
+        return out;
+    };
+    for component in &structure.components {
+        if component.state != current {
+            continue;
+        }
+        if let Some(index) = matcher.resolve(&component.path) {
+            if let Some(slot) = out.get_mut(index) {
+                if slot.is_none() {
+                    *slot = Some(component);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Visibility of tree node `index` in the active display state, and whether
 /// the value comes from an inference (`defaultvisibility=off` or a listed
-/// ancestor) and not from the listing of the node itself.
+/// ancestor, or a listing contested by an ancestor with the opposite value).
 fn visibility(
-    structure: &Structure,
-    listed: &[Option<&Component>],
-    index: usize,
-) -> (Option<bool>, bool) {
-    if structure.grammar.is_some_and(Grammar::solidworks_layout) {
-        return inherited_visibility(structure, listed, index);
-    }
-    (
-        listed.get(index).copied().flatten().map(|c| c.visible),
-        false,
-    )
-}
-
-/// Visibility under the rules of `SolidWorks` streams. A leaf follows its own
-/// listing, then its own `defaultvisibility=off`, then the nearest listed
-/// ancestor. A sub-assembly shows only its own listing. The second element is
-/// true when the value comes from `defaultvisibility` or from an ancestor, or
-/// when a listed ancestor holds the other value than the node's own listing.
-/// This order is one reading of the two that the observed files allow
-/// (EDR-14).
-fn inherited_visibility(
     structure: &Structure,
     listed: &[Option<&Component>],
     index: usize,
@@ -194,17 +245,22 @@ fn inherited_visibility(
         return (None, false);
     };
     if let Some(component) = listed.get(index).copied().flatten() {
-        // A listed ancestor with the other value contests the node's own listing; the
-        // listing wins, and the choice is an inference (EDR-14).
         let contested = ancestor_listing(structure, listed, node.parent)
             .is_some_and(|ancestor| ancestor.visible != component.visible);
         return (Some(component.visible), contested);
     }
     if !node.is_instance {
-        return (None, false);
+        return if node.hidden_by_visibility {
+            (Some(false), false)
+        } else {
+            (None, false)
+        };
     }
     if node.hidden_by_default {
         return (Some(false), true);
+    }
+    if node.hidden_by_visibility {
+        return (Some(false), false);
     }
     match ancestor_listing(structure, listed, node.parent) {
         Some(component) => (Some(component.visible), true),
@@ -229,22 +285,34 @@ fn ancestor_listing<'s>(
 
 /// The occurrence transform of a stream matrix: the column-vector form, in
 /// millimetres. `None` when a value is not finite.
-fn placement(matrix: Option<&[f32; 12]>) -> Option<Transform> {
+fn placement(matrix: Option<&[f32; 12]>, unit_scale: f64) -> Option<Transform> {
     let Some(matrix) = matrix else {
         return Some(Transform::identity());
     };
     let [r0, r1, r2, r3, r4, r5, r6, r7, r8, tx, ty, tz] = matrix.map(f64::from);
-    let scale = MILLIMETRES_PER_METRE;
     Transform::affine([
-        [r0, r3, r6, tx * scale],
-        [r1, r4, r7, ty * scale],
-        [r2, r5, r8, tz * scale],
+        [r0, r3, r6, tx * unit_scale],
+        [r1, r4, r7, ty * unit_scale],
+        [r2, r5, r8, tz * unit_scale],
     ])
 }
 
-/// The last path component of a library body path.
+/// The body name extracted from a canonical library body path. Strips a
+/// trailing `/sub<digits>` component when preceded by a `body*` segment.
 fn body_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
+    let mut parts = path.rsplit('/');
+    let last = parts.next().unwrap_or(path);
+    if last
+        .strip_prefix("sub")
+        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+    {
+        if let Some(prev) = parts.next() {
+            if prev.starts_with("body") {
+                return prev;
+            }
+        }
+    }
+    last
 }
 
 fn lead(items: &[String]) -> String {
@@ -263,7 +331,7 @@ struct BodySets {
     /// Distinct body sets in order of first use.
     sets: Vec<Vec<usize>>,
     /// Index into `sets` by instance node.
-    of_instance: BTreeMap<usize, usize>,
+    of_instance: HashMap<usize, usize>,
     /// Instance nodes that name no library body.
     unresolved: Vec<usize>,
     /// Include references that name no library body in instances that name
@@ -272,27 +340,32 @@ struct BodySets {
 }
 
 fn body_sets(structure: &Structure, instances: &[usize]) -> BodySets {
-    let mut by_path: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut by_path: HashMap<&str, usize> = HashMap::with_capacity(structure.bodies.len());
     for (index, body) in structure.bodies.iter().enumerate() {
         by_path.entry(body.path.as_str()).or_insert(index);
     }
     let mut result = BodySets {
         sets: Vec::new(),
-        of_instance: BTreeMap::new(),
+        of_instance: HashMap::with_capacity(instances.len()),
         unresolved: Vec::new(),
         dangling: 0,
     };
-    let mut known: BTreeMap<Vec<usize>, usize> = BTreeMap::new();
+    let mut known: HashMap<Vec<usize>, usize> = HashMap::new();
+    let mut seen: HashSet<usize> = HashSet::new();
     for &index in instances {
         let Some(node) = structure.nodes.get(index) else {
             continue;
         };
-        let mut set: Vec<usize> = Vec::new();
+        let mut set: Vec<usize> = Vec::with_capacity(node.body_paths.len());
+        seen.clear();
         let mut missing = 0_usize;
         for path in &node.body_paths {
             match by_path.get(path.as_str()) {
-                Some(&body) if !set.contains(&body) => set.push(body),
-                Some(_) => {}
+                Some(&body) => {
+                    if seen.insert(body) {
+                        set.push(body);
+                    }
+                }
                 None => missing += 1,
             }
         }
@@ -314,9 +387,6 @@ fn body_sets(structure: &Structure, instances: &[usize]) -> BodySets {
 /// Appearance that the stream holds and the output cannot carry: the colour
 /// precedence between body, sub-segment, and part is open item EDR-13.
 fn appearance_losses(structure: &Structure, built: &[usize], losses: &mut Vec<LossNote>) {
-    if !structure.grammar.is_some_and(Grammar::solidworks_layout) {
-        return;
-    }
     let mut faces = 0_usize;
     let mut bodies = 0_usize;
     for library in built.iter().filter_map(|&i| structure.bodies.get(i)) {
@@ -361,9 +431,182 @@ fn body_id(scope: &str) -> BodyId {
     )
 }
 
-/// Emits `structure` into `ir`, and gives up into `given_up` the object records
-/// and the tree nodes it does not transfer. Returns whether any body was
-/// built.
+/// Emits configuration and unit losses that apply to both parts and assemblies.
+fn structure_losses(structure: &Structure, losses: &mut Vec<LossNote>) {
+    if structure.units_assumed {
+        losses.push(EdrawingsLossCode::StructureUnitsAssumed.note(
+            "an exchange-writer stream stated no valid model_units option; metres were assumed",
+        ));
+    }
+    if structure.configuration_ambiguous {
+        losses.push(EdrawingsLossCode::StructureConfigurationAmbiguous.note(
+            "multiple configurations carried no unique visibility marker selecting the active \
+             configuration; the first candidate was used",
+        ));
+    }
+    if structure.configurations.len() > 1 {
+        let inactive = structure.configurations.len() - 1;
+        losses.push(
+            EdrawingsLossCode::StructureConfigurationsReduced.note(format!(
+            "{inactive} inactive saved configurations were named without duplicating their geometry"
+        )),
+        );
+    }
+}
+
+/// Emits the [`DesignScope`], all [`DesignConfiguration`] records, and (for
+/// assemblies) one [`ArrangementKind::Display`] per saved display state of the
+/// active configuration.
+fn emit_design(
+    structure: &Structure,
+    root_def_id: &ProductDefinitionId,
+    matcher: Option<&NodeMatcher<'_>>,
+    emitted_occurrences: Option<&HashMap<usize, OccurrenceId>>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let has_configs = !structure.configurations.is_empty();
+    let emit_arrangements = emitted_occurrences.is_some() && !structure.states.is_empty();
+    if !has_configs && !emit_arrangements {
+        if emitted_occurrences.is_none() && !structure.states.is_empty() {
+            let names: Vec<String> = structure
+                .states
+                .iter()
+                .map(|s| s.name.clone().unwrap_or_else(|| s.segment.clone()))
+                .collect();
+            losses.push(
+                EdrawingsLossCode::StructureDisplayStatesDropped.note(format!(
+                    "{} display states could not be attached to a single-part model without \
+                 occurrences: {}",
+                    names.len(),
+                    lead(&names)
+                )),
+            );
+        }
+        return Ok(());
+    }
+
+    let mut active_config_id: Option<ConfigurationId> = None;
+    for (position, config) in structure.configurations.iter().enumerate() {
+        let id = crate::ids::configuration(&config.segment);
+        if config.active {
+            active_config_id = Some(id.clone());
+        }
+        ir.design.configurations.push(DesignConfiguration {
+            id,
+            scope: root_def_id.clone(),
+            name: config.name.clone().and_then(NonBlankString::new),
+            position: u32::try_from(position).ok(),
+            parent: None,
+            comment: None,
+            overrides: Overrides::default(),
+            active_arrangements: BTreeSet::new(),
+            materials: Vec::new(),
+            unstated: None,
+            native_ref: None,
+        });
+    }
+
+    let mut active_arrangements = BTreeSet::new();
+    let mut untransferred_states: Vec<String> = Vec::new();
+    if let (Some(matcher), Some(emitted)) = (matcher, emitted_occurrences) {
+        let mut by_state: HashMap<&str, Vec<&Component>> = HashMap::new();
+        for component in &structure.components {
+            by_state
+                .entry(component.state.as_str())
+                .or_default()
+                .push(component);
+        }
+        for state in &structure.states {
+            let mut overrides = Overrides::default();
+            if let Some(components) = by_state.get(state.segment.as_str()) {
+                for component in components {
+                    let Some(node_index) = matcher.resolve(&component.path) else {
+                        continue;
+                    };
+                    let Some(occ_id) = emitted.get(&node_index) else {
+                        continue;
+                    };
+                    overrides
+                        .occurrences
+                        .entry(occ_id.clone())
+                        .or_insert_with(|| OccurrenceOverride {
+                            visible: Some(component.visible),
+                            ..OccurrenceOverride::default()
+                        });
+                }
+            }
+            let arrangement_id = crate::ids::arrangement(&state.segment)?;
+            if structure.current_state.as_deref() == Some(state.segment.as_str()) {
+                active_arrangements.insert(arrangement_id.clone());
+            }
+            let label = state.name.clone().unwrap_or_else(|| state.segment.clone());
+            if state.has_untransferred_props {
+                untransferred_states.push(label.clone());
+            }
+            ir.design.arrangements.push(Arrangement {
+                id: arrangement_id,
+                scope: root_def_id.clone(),
+                name: NonBlankString::new(label),
+                kind: Some(ArrangementKind::Display),
+                configuration: active_config_id.clone(),
+                overrides,
+                appearances: Vec::new(),
+                moves: Vec::new(),
+                nested: Vec::new(),
+                unstated: None,
+                native_ref: None,
+            });
+        }
+    }
+
+    let spanned = ir.spanned_definitions(root_def_id);
+    let unproduced: BTreeSet<BodyId> = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| spanned.contains(definition.id.as_str()))
+        .flat_map(|definition| definition.bodies.iter().cloned())
+        .collect();
+    ir.design.scopes.push(DesignScope {
+        definition: root_def_id.clone(),
+        roots: Vec::new(),
+        active_configuration: active_config_id,
+        active_arrangements,
+        occurrences: BTreeMap::new(),
+        current: Vec::new(),
+        unproduced,
+        unstated: None,
+    });
+
+    let inactive_states: usize = structure
+        .configurations
+        .iter()
+        .filter(|c| !c.active)
+        .map(|c| c.display_states)
+        .sum();
+    if !untransferred_states.is_empty() || inactive_states > 0 {
+        let mut parts = Vec::new();
+        if !untransferred_states.is_empty() {
+            parts.push(format!(
+                "{} display states carry non-visibility fields that were not transferred: {}",
+                untransferred_states.len(),
+                lead(&untransferred_states)
+            ));
+        }
+        if inactive_states > 0 {
+            parts.push(format!(
+                "{inactive_states} display states of inactive configurations were not transferred"
+            ));
+        }
+        losses.push(EdrawingsLossCode::StructureDisplayStatesDropped.note(parts.join("; ")));
+    }
+    Ok(())
+}
+
+/// Emits `structure` into `ir`, and gives up into `given_up` the object
+/// records and the tree nodes it does not transfer. Returns whether any body
+/// was built.
 pub(super) fn emit(
     ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
@@ -372,6 +615,13 @@ pub(super) fn emit(
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<bool, CodecError> {
+    let unit_scale = structure.unit_scale;
+    let unit_system = structure.unit_symbol.map(|length| UnitSystem {
+        length,
+        angle: None,
+        mass: None,
+        time: None,
+    });
     let instances: Vec<usize> = (0..structure.nodes.len())
         .filter(|&i| structure.nodes.get(i).is_some_and(|n| n.is_instance))
         .collect();
@@ -381,9 +631,9 @@ pub(super) fn emit(
     // The library bodies in order of first use, each built for the first set
     // that lists it; every later set that lists it gets a copy of its own.
     let mut order: Vec<usize> = Vec::new();
-    let mut position: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut position: HashMap<usize, usize> = HashMap::new();
     let mut builds: Vec<(usize, String)> = Vec::new();
-    let mut build_of: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    let mut build_of: HashMap<(usize, usize), usize> = HashMap::new();
     for (set_index, set) in sets.sets.iter().enumerate() {
         for &body in set {
             position.entry(body).or_insert_with(|| {
@@ -402,9 +652,11 @@ pub(super) fn emit(
             }
         }
     }
-    let mut first_instances = BTreeMap::new();
-    for (&node, &set) in &sets.of_instance {
-        first_instances.entry(set).or_insert(node);
+    let mut first_instances = HashMap::new();
+    for &node in &instances {
+        if let Some(&set) = sets.of_instance.get(&node) {
+            first_instances.entry(set).or_insert(node);
+        }
     }
     let first_instance_of_set = |set: usize| first_instances.get(&set).copied();
     let single_node = single
@@ -441,6 +693,7 @@ pub(super) fn emit(
                 tree,
                 slot,
                 world.as_ref(),
+                unit_scale,
                 (MAX_POSITIONS, MAX_TRIANGLES),
                 &mut mesh,
             ) {
@@ -630,9 +883,11 @@ pub(super) fn emit(
         .into_iter()
         .collect();
     appearance_losses(structure, &built_libraries, losses);
+    structure_losses(structure, losses);
 
     // Definitions: one part per body set with at least one built body.
-    let mut part_definition: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut part_definition: HashMap<usize, usize> = HashMap::new();
+    let mut root_def_id: Option<ProductDefinitionId> = None;
     for (set_index, set) in sets.sets.iter().enumerate() {
         let bodies: Vec<BodyId> = set
             .iter()
@@ -657,6 +912,7 @@ pub(super) fn emit(
         let index = ir.model.product_definitions.len();
         let id = crate::ids::definition(index);
         let mut definition = if single {
+            root_def_id = Some(id.clone());
             ProductDefinition::root(id, ExternalDocument::default())
         } else {
             ProductDefinition::new(id, Storage::Embedded)
@@ -665,33 +921,43 @@ pub(super) fn emit(
         definition.source_name = source_name;
         definition.label = label;
         definition.bodies = bodies;
+        if single {
+            definition.units.clone_from(&unit_system);
+        }
         ir.model.product_definitions.push(definition);
         part_definition.insert(set_index, index);
     }
     if single {
-        display_states_dropped(structure, losses);
+        if let Some(root_id) = root_def_id.as_ref() {
+            emit_design(structure, root_id, None, None, ir, losses)?;
+        }
         return finish(ctx, ir, &mut admitted);
     }
 
     // The assembly root and sub-assemblies.
     let root_definition = ir.model.product_definitions.len();
+    let root_id = crate::ids::definition(root_definition);
     let document = structure
         .document_slot
         .and_then(|slot| tree.text(slot))
         .map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty());
+        .filter(|text| !text.is_empty())
+        .or_else(|| {
+            structure
+                .document_index_name
+                .clone()
+                .filter(|name| !name.is_empty())
+        });
     ir.model.product_definitions.push(ProductDefinition {
-        id: crate::ids::definition(root_definition),
+        id: root_id.clone(),
         kind: Some(ProductDefinitionKind::Group),
         source_name: document,
         label: None,
         bodies: Vec::new(),
-        ..ProductDefinition::root(
-            crate::ids::definition(root_definition),
-            ExternalDocument::default(),
-        )
+        units: unit_system,
+        ..ProductDefinition::root(root_id.clone(), ExternalDocument::default())
     });
-    let mut assembly_definition: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut assembly_definition: HashMap<usize, usize> = HashMap::new();
     for (index, node) in structure.nodes.iter().enumerate() {
         if node.is_instance {
             continue;
@@ -708,10 +974,13 @@ pub(super) fn emit(
         assembly_definition.insert(index, definition);
     }
 
+    let matcher = NodeMatcher::new(structure);
+    let listed = listings(structure, &matcher);
     let mut invalid_placements = Vec::new();
-    let listed = listings(structure);
     let mut inferred_visibility = Vec::new();
     let mut dropped_occurrences = Vec::new();
+    let mut emitted_occurrences: HashMap<usize, OccurrenceId> =
+        HashMap::with_capacity(structure.nodes.len());
     for (index, node) in structure.nodes.iter().enumerate() {
         let definition = if node.is_instance {
             sets.of_instance
@@ -730,12 +999,13 @@ pub(super) fn emit(
             .parent
             .and_then(|parent| assembly_definition.get(&parent).copied())
             .unwrap_or(root_definition);
-        let transform = placement(node.matrix.as_ref()).unwrap_or_else(|| {
+        let transform = placement(node.matrix.as_ref(), unit_scale).unwrap_or_else(|| {
             invalid_placements.push(display_name(tree, structure, index));
             Transform::identity()
         });
+        let occ_id = crate::ids::occurrence(index);
         let mut occurrence = Occurrence::new(
-            crate::ids::occurrence(index),
+            occ_id.clone(),
             crate::ids::definition(definition),
             Some(transform),
         );
@@ -749,6 +1019,7 @@ pub(super) fn emit(
             .occurrences
             .push(occurrence.id.clone());
         ir.model.occurrences.push(occurrence);
+        emitted_occurrences.insert(index, occ_id);
     }
     if !invalid_placements.is_empty() {
         losses.push(EdrawingsLossCode::StructurePlacementInvalid.note(format!(
@@ -780,7 +1051,6 @@ pub(super) fn emit(
             }
         }
     }
-    // EDR-09: a matrix on a sub-assembly has no observed case.
     let matrixed: Vec<String> = structure
         .nodes
         .iter()
@@ -798,7 +1068,14 @@ pub(super) fn emit(
             )),
         );
     }
-    display_states_dropped(structure, losses);
+    emit_design(
+        structure,
+        &root_id,
+        Some(&matcher),
+        Some(&emitted_occurrences),
+        ir,
+        losses,
+    )?;
     if !inferred_visibility.is_empty() {
         losses.push(EdrawingsLossCode::StructureVisibilityInferred.note(format!(
             "{} occurrences take their visibility from defaultvisibility=off or from a listed \
@@ -809,25 +1086,6 @@ pub(super) fn emit(
         )));
     }
     finish(ctx, ir, &mut admitted)
-}
-
-/// Charges the display states other than the applied one (EDR-09).
-fn display_states_dropped(structure: &Structure, losses: &mut Vec<LossNote>) {
-    let unapplied: Vec<String> = structure
-        .states
-        .iter()
-        .filter(|state| structure.current_state.as_ref() != Some(*state))
-        .cloned()
-        .collect();
-    if !unapplied.is_empty() {
-        losses.push(
-            EdrawingsLossCode::StructureDisplayStatesDropped.note(format!(
-                "{} display states other than the current one were not applied: {}",
-                unapplied.len(),
-                lead(&unapplied)
-            )),
-        );
-    }
 }
 
 fn finish(ctx: &DecodeContext<'_>, ir: &mut CadIr, admitted: &mut u64) -> Result<bool, CodecError> {

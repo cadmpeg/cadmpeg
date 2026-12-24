@@ -618,21 +618,23 @@ fn broken_streams_give_up_the_model_member_with_offsets() {
     let mut bytes = cube_part().stream();
     bytes.push(0);
     let result = decode(&part_package(&bytes));
-    let [note] = result.report().losses.as_slice() else {
-        panic!("one charge: {:?}", result.report().losses);
+    let unreadable: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+        .collect();
+    let [note] = unreadable.as_slice() else {
+        panic!("one unreadable charge: {:?}", result.report().losses);
     };
-    assert_eq!(
-        note.code,
-        cadmpeg_ir::unknown::part::record_unreadable_kind()
-    );
     assert_eq!(note.severity, Severity::Error);
     assert!(
         note.message.contains("bytes follow the end record"),
         "{}",
         note.message
     );
-    assert!(result.ir().geometry.bodies.is_empty());
-    assert!(!result.report().geometry_transferred());
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert!(result.report().geometry_transferred());
 
     let mut cut = cube_part().stream();
     cut.truncate(cut.len() / 2);
@@ -698,7 +700,6 @@ fn a_solidworks_assembly_decodes_under_its_own_dialect() {
             EdrawingsLossCode::GeometryReconstructedFromMesh.kind(),
             EdrawingsLossCode::AppearanceFaceColourReduced.kind(),
             EdrawingsLossCode::AppearanceOverrideDropped.kind(),
-            EdrawingsLossCode::StructureDisplayStatesDropped.kind(),
             EdrawingsLossCode::StructureVisibilityInferred.kind(),
         ]
     );
@@ -938,7 +939,7 @@ fn the_default_display_state_decides_visibility() {
     assert_eq!(visible("Group A"), None);
     assert_eq!(visible("Box-1"), None);
     // Pair-2 takes its value from `defaultvisibility=off` and Cube-3 from its
-    // listed ancestor (EDR-14). The other values come from the listing of the
+    // listed ancestor. The other values come from the listing of the
     // node itself and are not charged.
     let note = note_of(&result, EdrawingsLossCode::StructureVisibilityInferred);
     assert_eq!(note.severity, Severity::Warning);
@@ -962,7 +963,7 @@ fn a_listing_against_a_hidden_ancestor_is_kept_and_charged() {
     ));
     let result = decode_solidworks(&model);
     let ir = result.ir();
-    // Cube-3 keeps its own `vis=on` listing under `vis=off` Group C (EDR-14).
+    // Cube-3 keeps its own `vis=on` listing under `vis=off` Group C.
     assert_eq!(occurrence_named(ir, "Group C").visible, Some(false));
     assert_eq!(occurrence_named(ir, "Cube-3").visible, Some(true));
     let note = note_of(&result, EdrawingsLossCode::StructureVisibilityInferred);
@@ -1164,20 +1165,33 @@ fn a_matrix_on_a_sub_assembly_is_the_occurrence_transform_and_is_charged() {
 
 #[test]
 fn display_states_other_than_the_current_one_are_charged() {
-    // The model names three states and applies `disp0`.
+    // The model names three display states and emits all three as display
+    // arrangements, with `disp0` active on the scope.
     let result = decode_solidworks(&solidworks_assembly());
-    let note = note_of(&result, EdrawingsLossCode::StructureDisplayStatesDropped);
-    assert_eq!(note.severity, Severity::Warning);
-    assert!(
-        note.message.starts_with("2 display states"),
-        "{}",
-        note.message
-    );
-    assert!(note.message.contains("disp1") && note.message.contains("disp2"));
-    assert!(!note.message.contains("disp0"));
-    // A model with one state, which is the current one, loses none.
-    assert!(!codes(&decode(&assembly_package(&assembly().stream())))
-        .contains(&EdrawingsLossCode::StructureDisplayStatesDropped.kind()));
+    let ir = result.ir();
+    let names: Vec<_> = ir
+        .design
+        .arrangements
+        .iter()
+        .map(|a| {
+            a.name
+                .as_ref()
+                .map_or("", cadmpeg_core::text::NonBlankString::as_str)
+        })
+        .collect();
+    assert_eq!(names, ["State disp0", "State disp1", "State disp2"]);
+    assert!(ir
+        .design
+        .arrangements
+        .iter()
+        .all(|a| { a.kind == Some(cadmpeg_ir::design::configuration::ArrangementKind::Display) }));
+    let scope = ir.design.scopes.first().unwrap();
+    assert_eq!(scope.active_arrangements.len(), 1);
+    assert!(scope
+        .active_arrangements
+        .contains(&crate::ids::arrangement("disp0").unwrap()));
+    assert!(!codes(&result).contains(&EdrawingsLossCode::StructureDisplayStatesDropped.kind()));
+    assert_valid(ir);
 }
 
 #[test]
@@ -1206,4 +1220,214 @@ fn an_instance_whose_bodies_all_failed_charges_its_placement() {
         .occurrences
         .iter()
         .any(|o| o.name.as_deref() == Some("Box-1")));
+}
+
+#[test]
+fn partial_stream_stop_keeps_complete_first_body_and_charges_tail() {
+    let mut s = crate::test_support::hsf::Stream::new();
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("assempart0")
+        .open("part");
+    s.open("/include library/shared/body0").open("body0sub0");
+    let mut slot = 0_u32;
+    for item in box_shells([0.01; 3]) {
+        if let Item::Shell { points, strips } = item {
+            s.shell_placeholder().slot().shell(slot, &points, &strips);
+            slot += 1;
+        }
+    }
+    s.close()
+        .close()
+        .include("/include library/shared/body0")
+        .close()
+        .close();
+    // Second body followed immediately by an unassigned opcode (0x7f).
+    s.open("assempart1")
+        .open("part")
+        .open("/include library/shared/body1")
+        .open("body1sub0")
+        .shell_placeholder()
+        .slot()
+        .raw(&[0x7f, 0x00, 0x01]);
+    let result = decode(&assembly_package(s.bytes()));
+    assert!(result.report().geometry_transferred());
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_valid(result.ir());
+    let tail: Vec<_> = undecoded(&result)
+        .into_iter()
+        .filter(|loss| loss.message.contains("model-stream-tail"))
+        .collect();
+    assert_eq!(tail.len(), 1, "{:?}", result.report().losses);
+    assert!(tail[0].message.contains("0x7f"), "{}", tail[0].message);
+    assert!(tail[0].message.contains("byte "), "{}", tail[0].message);
+}
+
+#[test]
+fn multi_config_selects_active_config_and_excludes_inactive_bodies() {
+    let mut s = crate::test_support::hsf::Stream::new();
+    s.open("config0")
+        .user_option("config name=Closed")
+        .raw(&[b'V', 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x03, 0x00])
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("assempart0")
+        .open("part")
+        .open("/include library/shared/body0")
+        .open("body0sub0");
+    let mut slot = 0_u32;
+    for item in box_shells([0.01; 3]) {
+        if let Item::Shell { points, strips } = item {
+            s.shell_placeholder().slot().shell(slot, &points, &strips);
+            slot += 1;
+        }
+    }
+    s.close()
+        .close()
+        .include("/include library/shared/body0")
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close();
+    s.open("config1")
+        .user_option("config name=Open")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("assempart1")
+        .open("part")
+        .open("/include library/shared/body1")
+        .open("body1sub0");
+    for item in box_shells([0.02; 3]) {
+        if let Item::Shell { points, strips } = item {
+            s.shell_placeholder().slot().shell(slot, &points, &strips);
+            slot += 1;
+        }
+    }
+    s.close()
+        .close()
+        .include("/include library/shared/body1")
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .raw(b"z");
+    let result = decode(&assembly_package(s.bytes()));
+    let ir = result.ir();
+    assert_valid(ir);
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.bodies[0].name.as_deref(), Some("assempart1"));
+    let cfg_names: Vec<_> = ir
+        .design
+        .configurations
+        .iter()
+        .map(|c| {
+            c.name
+                .as_ref()
+                .map_or("", cadmpeg_core::text::NonBlankString::as_str)
+        })
+        .collect();
+    assert_eq!(cfg_names, ["Closed", "Open"]);
+    let scope = ir.design.scopes.first().unwrap();
+    assert_eq!(
+        scope.active_configuration,
+        Some(crate::ids::configuration("config1"))
+    );
+    let note = note_of(&result, EdrawingsLossCode::StructureConfigurationsReduced);
+    assert!(note.message.contains("1 inactive"), "{}", note.message);
+}
+
+#[test]
+fn model_units_scale_geometry_and_set_root_units() {
+    let mut s = crate::test_support::hsf::Stream::new();
+    s.user_option("model_units=25.400000")
+        .open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .open("assempart0")
+        .open("part")
+        .open("/include library/shared/body0")
+        .open("body0sub0");
+    let mut slot = 0_u32;
+    for item in box_shells([1.0; 3]) {
+        if let Item::Shell { points, strips } = item {
+            s.shell_placeholder().slot().shell(slot, &points, &strips);
+            slot += 1;
+        }
+    }
+    s.close()
+        .close()
+        .include("/include library/shared/body0")
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .raw(b"z");
+    let result = decode(&part_package(s.bytes()));
+    let ir = result.ir();
+    assert_valid(ir);
+    let (_, high) = bounds(ir);
+    assert!((high[0] - 25.4).abs() < 1e-4, "high={high:?}");
+    assert_eq!(
+        ir.model.product_definitions[0]
+            .units
+            .as_ref()
+            .map(|u| u.length),
+        Some(cadmpeg_ir::design::units::UnitSymbol::In)
+    );
+    assert!(!codes(&result).contains(&EdrawingsLossCode::StructureUnitsAssumed.kind()));
+}
+
+#[test]
+fn missing_model_units_on_hefiletype_stream_charges_loss() {
+    let mut s = crate::test_support::hsf::Stream::new();
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes")
+        .user_option("hefiletype=18")
+        .open("assempart0")
+        .open("part")
+        .open("/include library/shared/body0")
+        .open("body0sub0");
+    let mut slot = 0_u32;
+    for item in box_shells([0.01; 3]) {
+        if let Item::Shell { points, strips } = item {
+            s.shell_placeholder().slot().shell(slot, &points, &strips);
+            slot += 1;
+        }
+    }
+    s.close()
+        .close()
+        .include("/include library/shared/body0")
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .raw(b"z");
+    let result = decode(&part_package(s.bytes()));
+    assert!(codes(&result).contains(&EdrawingsLossCode::StructureUnitsAssumed.kind()));
+    let (_, high) = bounds(result.ir());
+    assert!((high[0] - 10.0).abs() < 1e-4, "high={high:?}");
 }
