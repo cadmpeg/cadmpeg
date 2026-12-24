@@ -4,6 +4,7 @@
 
 use std::io::Cursor;
 
+use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point3;
@@ -696,20 +697,20 @@ fn a_solidworks_assembly_decodes_under_its_own_dialect() {
         codes(&result),
         [
             EdrawingsLossCode::GeometryReconstructedFromMesh.kind(),
-            EdrawingsLossCode::AppearanceFaceColourReduced.kind(),
-            EdrawingsLossCode::AppearanceOverrideDropped.kind(),
             EdrawingsLossCode::StructureDisplayStatesDropped.kind(),
             EdrawingsLossCode::StructureVisibilityInferred.kind(),
         ]
     );
-    let messages: Vec<&str> = result
-        .report()
-        .losses
+    assert!(ir
+        .model
+        .appearance_bindings
         .iter()
-        .map(|loss| loss.message.as_str())
-        .collect();
-    assert!(messages[1].starts_with("1 face group colours in 1 bodies"));
-    assert!(messages[2].starts_with("1 part colour overrides and 0 display state"));
+        .any(|b| matches!(b.target.entity, AppearanceTarget::Face(_))));
+    assert!(ir
+        .model
+        .appearance_bindings
+        .iter()
+        .any(|b| matches!(b.target.entity, AppearanceTarget::Occurrence(_))));
     // Three library bodies; two of them are also listed by a second body set,
     // whose definition holds a copy of each.
     assert_eq!(ir.geometry.bodies.len(), 5);
