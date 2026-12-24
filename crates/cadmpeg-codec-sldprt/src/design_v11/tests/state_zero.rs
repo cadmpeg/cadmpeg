@@ -53,13 +53,14 @@ pub(crate) fn read_fixture(diameter: f64) -> (CadIr, DesignRead) {
 pub(crate) fn read_fixture_for(ir: CadIr) -> (CadIr, DesignRead) {
     use crate::design_read::nodes::{Node, Profile, Role};
     use crate::design_read::relations::{
-        SketchConstraint, SketchConstraintDefinitionInput as Kind, SketchLocus, SketchNativeOperand,
+        SketchConstraint, SketchConstraintDefinitionInput as Kind, SketchNativeOperand,
     };
     use crate::design_read::sketches::{
         Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
         SketchPlacement, SketchProfiles,
     };
     use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
     use cadmpeg_ir::scalar::Length;
 

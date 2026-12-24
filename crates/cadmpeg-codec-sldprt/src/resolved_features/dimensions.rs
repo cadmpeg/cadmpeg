@@ -810,19 +810,9 @@ pub(crate) fn project_dimensioned_sketch_geometry(
             let Some(parameter) = relation_parameter(relation) else {
                 continue;
             };
-            let Some(value) = parameter.length() else {
+            let Some(radius) = parameter.radius() else {
                 continue;
             };
-            let radius = match parameter.display {
-                Some(crate::design_read::parameters::DimensionDisplay::Radius) => value.get(),
-                Some(crate::design_read::parameters::DimensionDisplay::Diameter) => {
-                    value.get() * 0.5
-                }
-                None => continue,
-            };
-            if !(radius.is_finite() && radius > 0.0) {
-                continue;
-            }
             let Some(carrier) = indexed_relation_carrier(
                 lanes,
                 &records,
@@ -880,21 +870,11 @@ pub(crate) fn project_dimensioned_sketch_geometry(
                 continue;
             };
             let parameter = relation_parameter(relation);
-            let Some(crate::design_read::parameters::ParameterValue::Length(value)) =
-                parameter.and_then(|parameter| parameter.value.as_ref())
+            let Some(radius) =
+                parameter.and_then(crate::design_read::parameters::Parameter::radius)
             else {
                 continue;
             };
-            let radius = match parameter.and_then(|parameter| parameter.display) {
-                Some(crate::design_read::parameters::DimensionDisplay::Radius) => value.get(),
-                Some(crate::design_read::parameters::DimensionDisplay::Diameter) => {
-                    value.get() * 0.5
-                }
-                None => continue,
-            };
-            if !(radius.is_finite() && radius > 0.0) {
-                continue;
-            }
             let carrier = indexed_relation_carrier(
                 lanes,
                 &records,
@@ -1061,7 +1041,7 @@ pub(crate) fn project_relation_point_dimensioned_circles(
             let Some(parameter) = parameters_by_id.get(parameter_id) else {
                 continue;
             };
-            let Some(radius) = radial_dimension_radius(parameter) else {
+            let Some(radius) = parameter.radius() else {
                 continue;
             };
             let marker_id = if let Some(reference) = operand.entity_ref.as_deref() {
@@ -1341,19 +1321,6 @@ pub(super) fn extended_radial_circle_index(payload: &[u8], offset: usize) -> Opt
     supported.then_some(usize::from(index))
 }
 
-fn radial_dimension_radius(parameter: &crate::design_read::parameters::Parameter) -> Option<f64> {
-    let crate::design_read::parameters::ParameterValue::Length(value) = parameter.value.as_ref()?
-    else {
-        return None;
-    };
-    let radius = match parameter.display {
-        Some(crate::design_read::parameters::DimensionDisplay::Radius) => value.get(),
-        Some(crate::design_read::parameters::DimensionDisplay::Diameter) => value.get() * 0.5,
-        None => return None,
-    };
-    (radius.is_finite() && radius > 0.0).then_some(radius)
-}
-
 /// Remove a native circular marker after its exact circle-dimension relation
 /// has materialized the same geometry.
 ///
@@ -1587,9 +1554,7 @@ impl<'a> MarkerCircleInputs<'a> {
     ) -> Self {
         let mut radial_dimensions = HashMap::<_, Vec<_>>::new();
         for parameter in parameters {
-            if let (Some(owner), Some(radius)) =
-                (parameter.owner.as_ref(), radial_dimension_radius(parameter))
-            {
+            if let (Some(owner), Some(radius)) = (parameter.owner.as_ref(), parameter.radius()) {
                 radial_dimensions
                     .entry(owner)
                     .or_default()

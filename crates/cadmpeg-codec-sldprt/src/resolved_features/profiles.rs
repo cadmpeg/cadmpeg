@@ -1012,17 +1012,8 @@ fn declared_entity_handle_circular_carriers(
             else {
                 continue;
             };
-            let Some(crate::design_read::parameters::ParameterValue::Length(value)) =
-                &parameter.value
-            else {
+            let Some(radius) = parameter.radius() else {
                 continue;
-            };
-            let radius = match parameter.display {
-                Some(crate::design_read::parameters::DimensionDisplay::Radius) => value.get(),
-                Some(crate::design_read::parameters::DimensionDisplay::Diameter) => {
-                    value.get() * 0.5
-                }
-                None => continue,
             };
             let Some((center, encoded_radius)) = declared_entity_handle_circular_marker(
                 lanes,

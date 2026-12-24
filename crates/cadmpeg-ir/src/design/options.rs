@@ -91,6 +91,27 @@ impl NativeOption {
         })
     }
 
+    /// The literal option of `text`, a blank text where it holds white space
+    /// only.
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        let text = text.into();
+        match NonBlankString::new(text.as_str()) {
+            Some(text) => Self::Text(Dimension::Literal(text)),
+            None => Self::Blank(BlankText(text)),
+        }
+    }
+
+    /// The literal integer `value`, else its decimal text where it is above
+    /// the range of an integer.
+    #[must_use]
+    pub fn unsigned(value: u64) -> Self {
+        match i64::try_from(value) {
+            Ok(value) => Self::Integer(Dimension::Literal(value)),
+            Err(_) => Self::text(value.to_string()),
+        }
+    }
+
     /// The literal option of a measured value. A ratio and an area are reals.
     #[must_use]
     pub fn measured(value: PmiValue) -> Self {
