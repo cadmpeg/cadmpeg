@@ -45295,6 +45295,11 @@
             "third": {
               "description": "Third support side of the intersection.",
               "$ref": "#/$defs/IntcurveSupportSide"
+            },
+            "cache": {
+              "description": "Solved-cache fit contract this construction states itself.",
+              "default": null,
+              "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
@@ -45350,6 +45355,11 @@
             "light_direction": {
               "description": "Native model-space light direction.",
               "$ref": "#/$defs/Vector3"
+            },
+            "cache": {
+              "description": "Solved-cache fit contract this construction states itself.",
+              "default": null,
+              "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
@@ -45555,6 +45565,11 @@
             "tail": {
               "description": "Native projection tail.",
               "$ref": "#/$defs/ProjectionTail"
+            },
+            "cache": {
+              "description": "Solved-cache fit contract this construction states itself.",
+              "default": null,
+              "$ref": "#/$defs/LegacyCache"
             }
           },
           "additionalProperties": false,
