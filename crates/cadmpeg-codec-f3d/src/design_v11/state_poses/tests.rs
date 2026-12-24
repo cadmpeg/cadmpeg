@@ -31,6 +31,7 @@ fn track(stored: f64, exists_from: usize, entries: &[(usize, f64)], current: usi
             .map(|(position, x)| (*position, shifted(*x)))
             .collect(),
         current,
+        unsettled: 0,
     }
 }
 

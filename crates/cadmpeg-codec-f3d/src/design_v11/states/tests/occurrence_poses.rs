@@ -133,6 +133,8 @@ struct Posed {
     loss: Option<String>,
     /// The losses of the states with the pose of a table that is not used.
     unproven: Vec<String>,
+    /// The loss of the entries with the flag pair `00 00`.
+    flags: Option<String>,
 }
 
 /// Reads one operation table, whose entries give the occurrence the X
@@ -141,6 +143,16 @@ struct Posed {
 fn posed(evaluated: (Design, Outcome), entries: &[(&str, f64)]) -> Posed {
     let (_, current) = entries.last().expect("an entry");
     posed_at(evaluated, Some(entries), *current, None)
+}
+
+/// [`posed_with`] where every entry has the flag pair `01 00`.
+fn posed_at(
+    evaluated: (Design, Outcome),
+    entries: Option<&[(&str, f64)]>,
+    current: f64,
+    inner: Option<Inner<'_>>,
+) -> Posed {
+    posed_with(evaluated, entries, current, inner, &[])
 }
 
 /// The entries of the table of an occurrence inside the placed one, in the
@@ -153,11 +165,13 @@ fn inner_occurrence() -> OccurrenceId {
 
 /// [`posed`] with the current placement `current` in millimetres, a table only
 /// where `entries` has one, and an occurrence `inner` inside the placed one.
-fn posed_at(
+/// The entries of the items `unsettled` have the flag pair `00 00`.
+fn posed_with(
     (mut design, outcome): (Design, Outcome),
     entries: Option<&[(&str, f64)]>,
     current: f64,
     inner: Option<Inner<'_>>,
+    unsettled: &[&str],
 ) -> Posed {
     const INNER_NATIVE: &str = "f3d:design:occurrence#501";
     let part = ProductDefinitionId::mint("test:design:definition#part").expect("identity grammar");
@@ -188,7 +202,12 @@ fn posed_at(
             .map(|(name, x)| {
                 let (_, record) = &design.scope.items[&feature_id(name)];
                 // The table stores centimetres.
-                PoseEntry::of_operation(*record, shifted(x / 10.0))
+                let entry = PoseEntry::of_operation(*record, shifted(x / 10.0));
+                if unsettled.contains(name) {
+                    entry.with_unsettled_flags()
+                } else {
+                    entry
+                }
             })
             .collect(),
     };
@@ -245,7 +264,12 @@ fn posed_at(
     let (found, kept) = losses
         .into_iter()
         .partition::<Vec<_>, _>(|loss| loss.code == assumed);
+    let (mut flags, kept) = kept
+        .into_iter()
+        .partition::<Vec<_>, _>(|loss| loss.code == F3dLossCode::OperationPoseFlagsAssumed.kind());
     assert_eq!(kept, others);
+    let flags_loss = flags.pop().map(|loss| loss.message);
+    assert!(flags.is_empty(), "{flags:#?}");
     let (mut found, unproven) = found
         .into_iter()
         .map(|loss| loss.message)
@@ -256,6 +280,7 @@ fn posed_at(
         evaluations,
         loss,
         unproven,
+        flags: flags_loss,
     }
 }
 
@@ -342,6 +367,29 @@ fn assert_moves(operation: FeatureOperation) {
     );
     posed.assert_poses(&[("a", Some(50.0)), ("moved", None), ("b", None)]);
     assert_eq!(posed.loss, None);
+}
+
+#[test]
+fn an_entry_with_the_flag_pair_00_00_gives_its_pose_and_charges_the_pair() {
+    let items = [
+        ("part", place("NewComponent")),
+        ("a", extrude()),
+        ("moved", operation("joint")),
+        ("b", extrude()),
+        ("c", extrude()),
+    ];
+    let entries: &[(&str, f64)] = &[("part", 50.0), ("moved", 4.0)];
+    let posed = posed_with(evaluated(&items), Some(entries), 4.0, None, &["part"]);
+    posed.assert_poses(&[("a", Some(50.0)), ("moved", None), ("b", None)]);
+    assert_eq!(posed.loss, None);
+    let flags = posed.flags.expect("the loss of the flag pair");
+    assert!(flags.contains("00 00 in 1 of their entries"), "{flags}");
+
+    // The states take no pose of a table that is not used.
+    let unused = posed_with(evaluated(&items), Some(entries), 9.0, None, &["part"]);
+    assert_eq!(unused.flags, None);
+    let settled = posed_with(evaluated(&items), Some(entries), 4.0, None, &[]);
+    assert_eq!(settled.flags, None);
 }
 
 #[test]
