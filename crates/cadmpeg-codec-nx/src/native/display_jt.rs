@@ -34,11 +34,11 @@ use crate::loss::NxLossCode;
 use cadmpeg_container::compression::inflate_zlib_member_owned;
 use cadmpeg_core::bytes::{assemble_f32_le, assemble_u32_le, assemble_u64_le};
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteBinary32, UnitBinary32};
+use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal, PositiveReal, UnitBinary32};
 use cadmpeg_ir::tessellation::{Tessellation, TessellationChannel};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::{topology::Color, SourceObjectAssociation};
 
@@ -1291,6 +1291,15 @@ impl JtTransformMatrix {
 
     fn get(self) -> [[f32; 4]; 4] {
         self.0.map(|row| row.map(FiniteBinary32::get))
+    }
+
+    /// The map of the column vectors in metres that the matrix states for row
+    /// vectors.
+    fn placement(self) -> Option<Transform> {
+        let matrix = self.get().map(|row| row.map(f64::from));
+        Transform::affine(std::array::from_fn(|row| {
+            std::array::from_fn(|column| matrix[column][row])
+        }))
     }
 }
 
@@ -4916,10 +4925,9 @@ fn jt_channel_kind(name: &str) -> Option<cadmpeg_ir::design::names::CodecName> {
     cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("nx"), name)
 }
 
-type DisplayJtMatrix = [[f64; 4]; 4];
-
 struct DisplayJtPath {
-    matrix: DisplayJtMatrix,
+    /// From the coordinates of the node to those of the scene, in metres.
+    placement: Transform,
     final_transform: bool,
     diffuse: [Option<UnitBinary32>; 4],
     override_vertex_colors: Option<bool>,
@@ -4990,21 +4998,6 @@ fn display_jt_path_color(path: &DisplayJtPath) -> Option<Color> {
         path.diffuse[2]?,
         path.diffuse[3]?,
     ]))
-}
-
-fn multiply_jt_matrices(left: DisplayJtMatrix, right: DisplayJtMatrix) -> Option<DisplayJtMatrix> {
-    let mut product = [[0.0; 4]; 4];
-    for (row, values) in product.iter_mut().enumerate() {
-        for (column, value) in values.iter_mut().enumerate() {
-            *value = (0..4)
-                .map(|inner| left[row][inner] * right[inner][column])
-                .sum();
-            if !value.is_finite() {
-                return None;
-            }
-        }
-    }
-    Some(product)
 }
 
 /// The Display-JT node graph of one scene segment.
@@ -5249,12 +5242,7 @@ fn resolve_display_jt_node_paths(
         }
     } else {
         parent_states.push(DisplayJtPath {
-            matrix: [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
+            placement: Transform::identity(),
             final_transform: false,
             diffuse: [None; 4],
             override_vertex_colors: None,
@@ -5281,11 +5269,14 @@ fn resolve_display_jt_node_paths(
                 if attribute.state_flags & 0x04 == 0
                     && (!path.final_transform || attribute.state_flags & 0x02 != 0)
                 {
-                    let local = attribute.matrix.get().map(|row| row.map(f64::from));
-                    let Some(matrix) = multiply_jt_matrices(local, path.matrix) else {
+                    let Some(placement) = attribute
+                        .matrix
+                        .placement()
+                        .and_then(|local| path.placement.compose(local).ok())
+                    else {
                         return Ok(None);
                     };
-                    path.matrix = matrix;
+                    path.placement = placement;
                     path.final_transform |= attribute.state_flags & 0x01 != 0;
                 }
             }
@@ -5303,51 +5294,12 @@ fn resolve_display_jt_node_paths(
     Ok(Some(results))
 }
 
-fn transform_jt_point(matrix: [[f64; 4]; 4], point: [f32; 3]) -> Option<FinitePoint3> {
-    let point = point.map(f64::from);
-    let coordinate = |column| {
-        (matrix[3][column]
-            + (0..3)
-                .map(|row| point[row] * matrix[row][column])
-                .sum::<f64>())
-            * 1000.0
-    };
-    let point = Point3::new(coordinate(0), coordinate(1), coordinate(2));
-    FinitePoint3::new(point)
-}
+const MM_PER_METRE: f64 = 1000.0;
 
-fn transform_jt_normal(matrix: [[f64; 4]; 4], normal: [f32; 3]) -> Option<UnitVector3> {
-    let a = matrix;
-    let determinant = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
-        - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
-        + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
-    if !determinant.is_finite() || determinant == 0.0 {
-        return None;
-    }
-    let inverse = [
-        [
-            (a[1][1] * a[2][2] - a[1][2] * a[2][1]) / determinant,
-            (a[0][2] * a[2][1] - a[0][1] * a[2][2]) / determinant,
-            (a[0][1] * a[1][2] - a[0][2] * a[1][1]) / determinant,
-        ],
-        [
-            (a[1][2] * a[2][0] - a[1][0] * a[2][2]) / determinant,
-            (a[0][0] * a[2][2] - a[0][2] * a[2][0]) / determinant,
-            (a[0][2] * a[1][0] - a[0][0] * a[1][2]) / determinant,
-        ],
-        [
-            (a[1][0] * a[2][1] - a[1][1] * a[2][0]) / determinant,
-            (a[0][1] * a[2][0] - a[0][0] * a[2][1]) / determinant,
-            (a[0][0] * a[1][1] - a[0][1] * a[1][0]) / determinant,
-        ],
-    ];
-    let normal = normal.map(f64::from);
-    let transformed = Vector3::new(
-        (0..3).map(|index| normal[index] * inverse[0][index]).sum(),
-        (0..3).map(|index| normal[index] * inverse[1][index]).sum(),
-        (0..3).map(|index| normal[index] * inverse[2][index]).sum(),
-    );
-    UnitVector3::normalized_with_length(transformed).map(|(direction, _)| direction)
+/// A stored position in metres as one in millimetres.
+fn jt_point([x, y, z]: [FiniteBinary32; 3]) -> Option<FinitePoint3> {
+    let millimetres = |metres: FiniteBinary32| f64::from(metres.get()) * MM_PER_METRE;
+    FinitePoint3::new(Point3::new(millimetres(x), millimetres(y), millimetres(z)))
 }
 
 /// Every Display-JT tessellation the shape graph states.
@@ -5515,7 +5467,8 @@ pub(super) fn display_jt_tessellations(
             continue;
         }
         for path in paths {
-            let transform = path.matrix;
+            let placement = required!(PositiveReal::new(MM_PER_METRE)
+                .and_then(|scale| path.placement.scaled_translation(scale)));
             let color = if color_array.is_none() || path.override_vertex_colors == Some(true) {
                 display_jt_path_color(&path)
             } else {
@@ -5528,10 +5481,8 @@ pub(super) fn display_jt_tessellations(
                 .map(u32::to_string)
                 .collect::<Vec<_>>()
                 .join("-");
-            let convert_point = |index: u32| {
-                let point = coordinates.points_m.get(usize::try_from(index).ok()?)?;
-                transform_jt_point(transform, point.map(FiniteBinary32::get))
-            };
+            let convert_point =
+                |index: u32| jt_point(*coordinates.points_m.get(usize::try_from(index).ok()?)?);
             let has_vertex_attributes = normal_array.is_some()
                 || color_array.is_some()
                 || !texture_arrays.is_empty()
@@ -5568,9 +5519,8 @@ pub(super) fn display_jt_tessellations(
                             (normal_array, normal_vectors.as_mut())
                         {
                             let normal = required!(normal_array.normals.get(attribute));
-                            normal_vectors.push(FiniteVector3::from(required!(
-                                transform_jt_normal(transform, normal.map(FiniteBinary32::get),)
-                            )));
+                            let [x, y, z] = normal.map(FiniteReal::from);
+                            normal_vectors.push(FiniteVector3::from_components(x, y, z));
                         }
                         if let Some(color_array) = color_array {
                             for component in required!(color_array.colors.get(attribute)) {
@@ -5683,6 +5633,7 @@ pub(super) fn display_jt_tessellations(
                 .map_err(|error| {
                     CodecError::malformed(format_args!("display-jt tessellation: {error}"))
                 }))?;
+            let tessellation = required!(tessellation.placed(placement).ok());
             ctx.charge_entities(1, "nx JT tessellations")?;
             mesh_tessellations.push((
                 tessellation.with_source_object(Some(SourceObjectAssociation {
