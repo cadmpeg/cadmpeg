@@ -1237,7 +1237,7 @@ pub(crate) mod fillet_set_asymmetric {
 /// Spec §3.1. Record length 21 B.
 ///
 /// ```text
-/// Offsets are relative to the primary indexed header. The prologue marker and the optional flag byte place the result operation at offset 21, 22, 25, or 26.
+/// Offsets are relative to the primary indexed header. The prologue marker and the optional corner byte place the result operation at offset 21, 22, 25, or 26.
 /// ```
 pub(crate) mod thicken_scope_prologue {
     /// Record length in bytes. Spec §3.1.
@@ -1246,6 +1246,26 @@ pub(crate) mod thicken_scope_prologue {
     pub(crate) const ZERO_RUN_9: usize = 11;
     /// Offset of `prologue_marker` (`u8`). Spec §3.1.
     pub(crate) const PROLOGUE_MARKER: usize = 20;
+}
+
+/// Byte offsets for the `mirror_settings_prefix` record.
+///
+/// Spec §Assembly operands. Record length 44 B.
+///
+/// ```text
+/// Offsets are relative to the record's indexed header. Further fields follow the prefix.
+/// ```
+pub(crate) mod mirror_settings_prefix {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 44;
+    /// Offset of `zero_run_10` (`bytes[10]`). Spec §Assembly operands.
+    pub(crate) const ZERO_RUN_10: usize = 11;
+    /// Offset of `combine` (`u8`). Spec §Assembly operands.
+    pub(crate) const COMBINE: usize = 21;
+    /// Offset of `stitch_tolerance_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const STITCH_TOLERANCE_REFERENCE: usize = 22;
+    /// Offset of `plane_group_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const PLANE_GROUP_REFERENCE: usize = 33;
 }
 
 /// Byte offsets for the `design_mirror_scope_class441_count_owner` record.
@@ -1618,7 +1638,7 @@ pub(crate) mod mesh_convert_output_prefix {
 /// Spec §3.1. Record length 69 B.
 ///
 /// ```text
-/// The counted operand references, byte 01, the refinement selector, and four zero bytes follow the count.
+/// The counted operand references, the quad flag, the refinement selector, and four zero bytes follow the count.
 /// ```
 pub(crate) mod mesh_tessellate_scope_prefix {
     /// Record length in bytes. Spec §3.1.

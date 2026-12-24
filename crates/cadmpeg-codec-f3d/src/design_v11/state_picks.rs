@@ -19,7 +19,7 @@ type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::evaluation::StateBase;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NameKind, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::body::{
@@ -6340,6 +6340,14 @@ impl FeatureWalker<'_, '_> {
                 }
                 self.spine_limits("limits", &mut sweep.limits);
                 self.native_options(&mut sweep.native_options);
+            }
+            FeatureOperation::Stored {
+                origin: StoredOrigin::Linked(link),
+                ..
+            } => {
+                if let Some(source) = &mut link.source {
+                    self.copied_bodies("origin.source", source);
+                }
             }
             FeatureOperation::Extract(extract) => {
                 self.copied_bodies("source", &mut extract.source);

@@ -507,6 +507,10 @@ pub(crate) struct DesignTimelineItemTail {
     /// Design record index of the item.
     pub(crate) record_index: u64,
     pub(crate) flags: DesignScopeTailFlags,
+    /// The parameter owner records that the ordered reference table of the
+    /// item names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) parameter_owner_record_indices: Vec<u64>,
 }
 
 #[cfg(test)]
@@ -611,6 +615,16 @@ impl DesignFeatureTimeline {
     /// Drop the stored state of each item that `stated` names.
     pub(crate) fn drop_item_tails(&mut self, stated: impl Fn(u64) -> bool) {
         self.item_tails.retain(|tail| !stated(tail.record_index));
+    }
+
+    /// The item record and the owner record of each parameter owner that an
+    /// item without a parameter scope names.
+    pub(crate) fn item_parameter_owners(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.item_tails.iter().flat_map(|tail| {
+            tail.parameter_owner_record_indices
+                .iter()
+                .map(move |owner| (tail.record_index, *owner))
+        })
     }
 
     /// The stored state of the item `record`, where its parameter scope

@@ -4,9 +4,10 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, View};
 
-use crate::bytes::{take_reference, Reference};
+use crate::bytes::{lp_utf16_bounded_view_no_control, take_reference, Reference};
+use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
 use crate::metastream::{primary_record_frames, MetaStream};
 use crate::records::body_ownership::roster::OWNER_GUID;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
@@ -20,6 +21,10 @@ const TIMESTAMPS_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 const LOCAL_REFERENCE_LEN: usize = 11;
 /// The preceding history state, the evaluation epoch and the duration.
 const ONE_EPOCH: usize = 4 + 4 + 8;
+/// The history-state identity between the ordered reference table and the kind.
+const STATE_LEN: usize = 4;
+/// The most code units of a kind.
+const KIND_UNITS: usize = 256;
 /// `ONE_EPOCH` and the second evaluation epoch.
 const TWO_EPOCHS: usize = ONE_EPOCH + 4;
 
@@ -86,12 +91,41 @@ impl<'a> ItemTails<'a> {
             .items()
             .iter()
             .filter_map(|item| {
+                let flags = self.flags(item.value)?;
                 Some(DesignTimelineItemTail {
                     record_index: item.value,
-                    flags: self.flags(item.value)?,
+                    flags,
+                    parameter_owner_record_indices: self.parameter_owners(item.value),
                 })
             })
             .collect()
+    }
+
+    /// The parameter owners that the ordered reference table of `item` names:
+    /// a u32 count and that many references, before a history-state identity
+    /// and an LP-UTF16 kind. A record with several tables that name an owner
+    /// states none.
+    fn parameter_owners(&self, item: u64) -> Vec<u64> {
+        let Some(record) = self
+            .frames
+            .get(&item)
+            .and_then(|(start, end)| self.bytes.get(*start..*end))
+        else {
+            return Vec::new();
+        };
+        let mut tables = (0..record.len())
+            .filter_map(|at| reference_table(record, at))
+            .map(|table| {
+                table
+                    .into_iter()
+                    .filter(|target| self.registers(*target, PARAMETER_OWNER_TYPE_GUID))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|owners| !owners.is_empty());
+        match (tables.next(), tables.next()) {
+            (Some(owners), None) => owners,
+            _ => Vec::new(),
+        }
     }
 
     /// The state of the only tail form that fits the end of the record. A
@@ -192,14 +226,33 @@ impl<'a> ItemTails<'a> {
     fn names(&self, mut at: usize, type_guid: &str) -> Option<()> {
         let end = at.checked_add(LOCAL_REFERENCE_LEN)?;
         let target = take_reference(self.bytes, &mut at)?.into_local()?.0;
-        (at == end
-            && self
-                .types
-                .get(&target)?
-                .iter()
-                .any(|registered| registered.eq_ignore_ascii_case(type_guid)))
-        .then_some(())
+        (at == end && self.registers(target, type_guid)).then_some(())
     }
+
+    /// Whether the type table registers `record` with `type_guid`.
+    fn registers(&self, record: u64, type_guid: &str) -> bool {
+        self.types.get(&record).is_some_and(|registered| {
+            registered
+                .iter()
+                .any(|registered| registered.eq_ignore_ascii_case(type_guid))
+        })
+    }
+}
+
+/// The local references of the ordered reference table whose count is at
+/// `at`: a u32 count, that many references, a history-state identity, and an
+/// LP-UTF16 kind.
+fn reference_table(record: &[u8], at: usize) -> Option<Vec<u64>> {
+    let count = usize::try_from(View::u32_le_at(record, at)?).ok()?;
+    let mut cursor = at.checked_add(4)?;
+    let room = record.len().checked_sub(cursor)?;
+    (count != 0 && count <= room / LOCAL_REFERENCE_LEN).then_some(())?;
+    let mut targets = Vec::new();
+    for _ in 0..count {
+        targets.push(take_reference(record, &mut cursor)?.into_local()?.0);
+    }
+    lp_utf16_bounded_view_no_control(record, cursor.checked_add(STATE_LEN)?, 1..=KIND_UNITS)?;
+    Some(targets)
 }
 
 #[cfg(test)]
