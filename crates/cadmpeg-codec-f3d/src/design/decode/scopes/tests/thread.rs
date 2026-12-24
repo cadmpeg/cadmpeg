@@ -3,11 +3,13 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::bytes::{take_reference, Reference};
-use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
-use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
+use crate::design::decode::scopes::parameter_scope::{
+    decode_parameter_scopes, parse_parameter_scope, parse_parameter_scope_with_type_guid,
+    ParameterScopeSources,
+};
 use crate::design::decode::scopes::thread::{
     stored_thread, thread_construction_loss, thread_losses, thread_type_version, StoredThread,
-    ThreadRefusal,
+    ThreadRefusal, ThreadVersion,
 };
 use crate::loss::F3dLossCode;
 use crate::records::decal::DesignRecordHeader;
@@ -34,7 +36,8 @@ fn codes(record: &Record, table: &[u32], owners: &[DesignParameterOwner]) -> Vec
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let stored = stored_thread(&record.bytes(), &scope, record.version).unwrap();
+    let version = ThreadVersion::new(record.version);
+    let stored = stored_thread(&record.bytes(), &scope, version, owners).unwrap();
     thread_losses(&scope, &stored, owners)
         .map(|loss| loss.code.local_code().to_owned())
         .collect()
@@ -233,7 +236,17 @@ impl Record {
     }
 
     fn decode_in(&self, bytes: &[u8], table: &[u32]) -> Result<StoredThread, ThreadRefusal> {
-        stored_thread(bytes, &scope(table), self.version)
+        self.decode_with(bytes, table, &[])
+    }
+
+    fn decode_with(
+        &self,
+        bytes: &[u8],
+        table: &[u32],
+        owners: &[DesignParameterOwner],
+    ) -> Result<StoredThread, ThreadRefusal> {
+        let version = ThreadVersion::new(self.version);
+        stored_thread(bytes, &scope(table), version, owners)
     }
 
     /// The bytes with the marker of the last group reference set to `marker`.
@@ -350,9 +363,9 @@ fn the_designation_offset_follows_the_members_before_it() {
 fn the_side_and_hand_bytes_are_flags_in_every_type_version() {
     for layout in Record::layouts() {
         for (byte, flag, sense) in [
-            (0, Some(false), Some(Hand::Left)),
-            (1, Some(true), Some(Hand::Right)),
-            (2, None, None),
+            (0, Some(false), (Hand::Left, false)),
+            (1, Some(true), (Hand::Right, false)),
+            (2, None, (Hand::Right, true)),
         ] {
             let side = Record {
                 side: byte,
@@ -373,11 +386,12 @@ fn the_side_and_hand_bytes_are_flags_in_every_type_version() {
                     full_length,
                     ..layout.clone()
                 };
-                assert_eq!(
-                    hand.decode().ok().map(|stored| stored.construction.hand),
-                    sense,
-                    "{hand:?}"
-                );
+                let stored = hand.decode().unwrap();
+                let assumed = thread_losses(&scope(&hand.table()), &stored, &[])
+                    .any(|loss| loss.code == F3dLossCode::ThreadHandAssumed.kind());
+                assert_eq!((stored.construction.hand, assumed), sense, "{hand:?}");
+                assert_eq!(stored.construction.owners.is_some(), owners != [0, 0]);
+                assert_eq!(stored.construction.face_group_record_indices, [101]);
             }
         }
     }
@@ -565,6 +579,8 @@ fn the_reference_table_gives_the_groups_that_it_does_not_list() {
             read(&owned([200, 102, 105, 106])),
             Ok((vec![200, 105], true))
         );
+        let more = [&owned([101, 102, 105, 106])[..], &[109, 110]].concat();
+        assert_eq!(read(&more), Ok((vec![101, 105, 109], true)));
         let trailing = [101, 102, 200, 106, OFFSET_OWNER, LENGTH_OWNER];
         assert_eq!(read(&trailing), Ok((vec![101, 200], true)));
         assert_eq!(
@@ -670,7 +686,7 @@ fn the_paired_header_ends_the_record() {
                 draft.layout_fixture_tail();
             })
             .unwrap();
-        stored_thread(&bytes, &scope, record.version)
+        stored_thread(&bytes, &scope, ThreadVersion::new(record.version), &[])
             .map(|stored| groups(&stored).1)
             .ok()
     };
@@ -697,7 +713,7 @@ fn the_offsets_count_from_the_start_of_the_stream() {
         })
         .unwrap();
     let bytes = [vec![7; 50], record.bytes()].concat();
-    let moved = stored_thread(&bytes, &scope, record.version)
+    let moved = stored_thread(&bytes, &scope, ThreadVersion::new(record.version), &[])
         .unwrap()
         .construction;
     assert_eq!(moved.designation_offset, at_start.designation_offset + 50);
@@ -719,12 +735,16 @@ fn a_reference_target_is_a_nonzero_record_index() {
     for refused in [0, u64::from(u32::MAX) + 1 + u64::from(LENGTH_OWNER)] {
         let mut damaged = bytes.clone();
         damaged[target..target + 8].copy_from_slice(&refused.to_le_bytes());
-        assert_eq!(
-            record.decode_bytes(&damaged).err(),
-            Some(ThreadRefusal::Members),
-            "{refused}"
-        );
+        let stored = record.decode_bytes(&damaged).unwrap();
+        assert_eq!(stored.construction.owners, None, "{refused}");
+        assert_eq!(groups(&stored), (vec![101], false), "{refused}");
+        assert!(owner_unresolved(&stored), "{refused}");
     }
+}
+
+fn owner_unresolved(stored: &StoredThread) -> bool {
+    thread_losses(&scope(&[]), stored, &[])
+        .any(|loss| loss.code == F3dLossCode::ThreadOwnerUnresolved.kind())
 }
 
 #[test]
@@ -776,24 +796,127 @@ fn an_inline_type_names_the_role_of_its_reference() {
             owner_guid,
             ..Record::version_one()
         };
-        assert_eq!(record.decode().err(), Some(ThreadRefusal::Members));
+        let stored = record.decode().unwrap();
+        assert_eq!(stored.construction.owners, None);
+        assert_eq!(groups(&stored), (vec![101], false));
+        assert!(owner_unresolved(&stored));
     }
     let record = Record {
         hole: Some(HOLE),
         ..Record::version_one()
     };
     let bytes = record.bytes();
-    for guid in [HOLE_GUID, GROUP_GUID] {
+    let read = |guid: &str| {
         let at = bytes
             .windows(guid.len())
             .position(|window| window == guid.as_bytes())
             .unwrap();
         let mut other = bytes.clone();
         other[at..at + guid.len()].copy_from_slice(OWNER_GUID.as_bytes());
-        assert_eq!(
-            record.decode_bytes(&other).err(),
-            Some(ThreadRefusal::Members)
-        );
+        let stored = record.decode_bytes(&other).unwrap();
+        (
+            stored.construction.hole.map(|hole| hole.value.get()),
+            stored.construction.owners.is_some(),
+            groups(&stored),
+        )
+    };
+    assert_eq!(read(HOLE_GUID), (None, true, (vec![101], false)));
+    assert_eq!(read(GROUP_GUID), (Some(HOLE), true, (vec![101], true)));
+}
+
+#[test]
+fn the_reference_table_gives_no_owner_of_the_scope_as_a_group() {
+    let table = [OFFSET_OWNER, LENGTH_OWNER, 101, 102];
+    let owners = owners(0.0, 1.0);
+    for layout in Record::layouts() {
+        let null_owners = Record {
+            full_length: 1,
+            owners: [0, 0],
+            ..layout.clone()
+        };
+        let read = |owners: &[DesignParameterOwner]| {
+            let stored = null_owners.decode_with(&null_owners.bytes(), &table, owners);
+            groups(&stored.unwrap())
+        };
+        assert_eq!(read(&owners), (vec![101], false));
+        let other = owners.clone().map(|owner| {
+            let mut wire = DesignParameterOwnerWire::from(owner);
+            wire.scope_record_index = THREAD + 1;
+            DesignParameterOwner::try_from(wire).unwrap()
+        });
+        assert_eq!(read(&other), (vec![OFFSET_OWNER, 101], true));
+
+        let one_owner = Record {
+            owners: [LENGTH_OWNER, 0],
+            ..layout.clone()
+        };
+        let stored = one_owner.decode_bytes(&one_owner.with_group_marker(2));
+        assert_eq!(groups(&stored.unwrap()), (vec![101], true));
+    }
+}
+
+#[test]
+fn the_decoded_scope_states_its_thread_and_charges_its_losses() {
+    const THREAD_GUID: &str = "584D9526-EF22-4F6F-9FE1-5FCF1F3CE575";
+    let record = Record {
+        full_length: 1,
+        owners: [0, 0],
+        ..Record::version_two()
+    };
+    let header = |tag: [u8; 3]| {
+        let mut bytes = 3u32.to_le_bytes().to_vec();
+        bytes.extend(tag);
+        bytes.extend(THREAD.to_le_bytes());
+        bytes
+    };
+    let mut bulk = header(*b"256");
+    bulk.extend(&record.bytes()[11..]);
+    bulk.extend(2u32.to_le_bytes());
+    for target in record.table() {
+        bulk.push(1);
+        bulk.extend(target.to_le_bytes());
+        bulk.extend([0; 6]);
+    }
+    bulk.extend(u32::MAX.to_le_bytes());
+    lp_utf16(&mut bulk, "Thread");
+    let mut tail = [0; 87];
+    tail[0..4].copy_from_slice(&3u32.to_le_bytes());
+    tail[31..35].copy_from_slice(&9u32.to_le_bytes());
+    bulk.extend(tail);
+    bulk.extend(header(*b"256"));
+    let thread = u64::from(THREAD);
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(THREAD_GUID, "", 2, "Fusion", &[thread])],
+        &[(thread, 0)],
+    );
+    let archive = crate::test_support::zip_fixture::manifest_archive(&[
+        ("FusionAssetName[Active]/Design1/MetaStream.dat", &meta),
+        ("FusionAssetName[Active]/Design1/BulkStream.dat", &bulk),
+    ]);
+    let decoded = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        let types = crate::design::decode::meta::decode_types(scan).unwrap();
+        decode_parameter_scopes(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            scan,
+            &ParameterScopeSources {
+                types: &types,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    });
+    let [scope] = decoded.scopes.as_slice() else {
+        panic!("one scope")
+    };
+    let thread = scope.thread_construction().unwrap();
+    assert_eq!(thread.face_group_record_indices, [101]);
+    assert!(thread.full_length && thread.layout_assumed);
+    let codes = crate::test_support::loss_codes(&decoded.losses);
+    for code in [
+        F3dLossCode::ThreadLayoutAssumed,
+        F3dLossCode::ThreadModeledFlagAssumed,
+    ] {
+        assert!(codes.contains(&code.kind()), "{codes:?}");
     }
 }
 
@@ -972,19 +1095,25 @@ fn the_prologue_and_the_marker_bytes_are_checked() {
 }
 
 #[test]
-fn a_record_that_ends_before_its_group_list_is_refused() {
+fn a_record_that_ends_before_its_pitch_diameter_is_refused() {
+    let table = [OFFSET_OWNER, LENGTH_OWNER, 101, 102];
+    let owners = owners(0.0, 1.0);
     for layout in Record::layouts() {
         let bytes = layout.bytes();
-        let reference = if layout.typed { 51 } else { 11 };
-        let list = reference + 4 + if layout.zero_block { 40 } else { 0 };
+        let required = layout.through_scalars().len();
         for length in 0..bytes.len() {
-            let read = layout.decode_bytes(&bytes[..length]);
+            let read = layout.decode_with(&bytes[..length], &table, &owners);
             assert_eq!(
-                read.is_ok(),
-                length >= bytes.len() - list,
+                read.ok().map(|stored| groups(&stored)),
+                (length >= required).then(|| (vec![101], true)),
                 "{length} bytes of {layout:?}"
             );
         }
+        let stored = layout
+            .decode_with(&bytes[..required], &table, &owners)
+            .unwrap();
+        assert_eq!(stored.construction.owners, None);
+        assert!(stored.construction.layout_assumed && owner_unresolved(&stored));
     }
     let empty = Record {
         groups: Vec::new(),
@@ -1021,7 +1150,9 @@ fn each_refused_stage_names_its_cause_in_the_unresolved_loss() {
         assert!(loss.message.contains(cause), "{}", loss.message);
     }
     let sketch = DesignParameterScope::empty("f3d:scope#sketch", DesignFeatureKind::Sketch, 7);
-    let refusal = stored_thread(&bytes, &sketch, None).err().unwrap();
+    let refusal = stored_thread(&bytes, &sketch, ThreadVersion::Other, &[])
+        .err()
+        .unwrap();
     assert_eq!(refusal, ThreadRefusal::NotThread);
     assert!(thread_construction_loss(&bytes, &sketch, refusal).is_none());
 }

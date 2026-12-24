@@ -99,7 +99,30 @@ fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
         spec.length,
         PositiveLength::new(12.0).map(|length| ThreadLength::Blind(Dimension::Literal(length)))
     );
-    assert!(document(&stored).stated().lost("the length"));
+    let unowned = document(&stored).stated();
+    assert!(unowned.lost("the length"));
+    assert!(!unowned.noted(F3dLossCode::ThreadFullLengthAssumed));
+
+    let groups_alone = |stored: &DesignThreadConstruction| {
+        Document::new([referring(
+            scope(DesignScopePayload::Thread(Some(stored.clone()))),
+            &[100, 101],
+        )])
+        .groups([group(0, 100, &[101], FACES)])
+        .stated()
+    };
+    let unlisted = groups_alone(&stored);
+    assert!(unlisted.lost("the length"));
+    assert!(!unlisted.noted(F3dLossCode::ThreadFullLengthAssumed));
+    stored.owners = None;
+    let ownerless = groups_alone(&stored);
+    assert!(ownerless.complete());
+    assert!(ownerless.noted(F3dLossCode::ThreadFullLengthAssumed));
+    assert_eq!(
+        stated_thread(&ownerless).spec.length,
+        Some(ThreadLength::Full)
+    );
+    stored.owners = Some(OWNERS);
 
     stored.full_length = true;
     let full = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();

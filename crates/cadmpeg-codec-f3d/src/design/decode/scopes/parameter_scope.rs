@@ -72,7 +72,9 @@ use super::surfaces::exact_surface_stitch_operation;
 use super::surfaces::exact_surface_untrim_operation;
 use super::surfaces::surface_extend_loss;
 use super::thicken_shell::exact_thicken_operation;
-use super::thread::{stored_thread, thread_construction_loss, thread_losses, thread_type_version};
+use super::thread::{
+    stored_thread, thread_construction_loss, thread_losses, thread_type_version, ThreadVersion,
+};
 use super::work_geometry::{
     direct_joint_origin_frame, exact_joint_origin_frame, exact_work_plane_frame,
     ScopePlacementFrame,
@@ -1236,7 +1238,8 @@ fn decode_header_chunk(
         }
         {
             let row = class_types.get(&scope.class_tag.code()).copied();
-            let stored = stored_thread(bytes, &scope, thread_type_version(row))
+            let version = ThreadVersion::new(thread_type_version(row));
+            let stored = stored_thread(bytes, &scope, version, parameter_owners)
                 .map_err(|refusal| {
                     losses.extend(thread_construction_loss(bytes, &scope, refusal));
                 })

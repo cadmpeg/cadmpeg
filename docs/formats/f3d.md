@@ -1934,8 +1934,8 @@ A `Thread` scope record has the type `584D9526-EF22-4F6F-9FE1-5FCF1F3CE575`. The
 | Designation, nominal-size text, profile name | three LP-UTF16 |
 | Construction scalars | 38 bytes |
 | Hole reference | reference or null |
-| Length-owner reference | reference or null |
-| Offset-owner reference | reference or null |
+| Length-owner reference | reference |
+| Offset-owner reference | reference |
 | Right-handed flag | u8: `1` for a right-handed thread, `0` for a left-handed thread |
 | Zero block | forty zero bytes |
 | Face-selection groups | u32 count, then one reference for each group in selection order |
@@ -1948,7 +1948,7 @@ The thread class, such as `6g`, `4g6g`, `6H`, `2A`, or `3B`, has 1 through 16 un
 
 The construction scalars start with the full-length flag: `1` for a thread along the full face length and `0` for a thread of the length-owner length. A second marker byte follows. It states the end of its face that a thread of the length-owner length is measured from: `1` for the high end and `2` for the low end. Which end of the face is the high end is open ([DR-142](f3d-open-items.md#dr-142-thread-construction-option-bytes)). Three zero bytes follow it. Major diameter is at scalar-relative offset 5, minor diameter at 13, the modeled flag at 21, pitch at 22, and pitch diameter at 30.
 
-The two owner references are non-null. The offset owner has local ordinal `0`. Its evaluated value is the nonnegative distance in centimetres from the face end to the thread start. The length owner has local ordinal `1`. Its evaluated value is positive when the full-length flag is `0`. When the flag is `1`, its evaluated value is zero or positive and does not bound the thread. Full-length flag `1` gives the `Through` extent and flag `0` gives the `Blind` extent of the length owner. The scope reference table lists each owner and each face-selection group with its members. The owners precede or follow the groups. The decoder charges `feature.thread-owner-unresolved` for a thread with a null owner reference and full-length flag `0`, with one null owner reference, or whose table does not list an owner that it names, or whose owner record is absent or does not have the ordinal and the value of its member.
+The offset owner has local ordinal `0`. Its evaluated value is the nonnegative distance in centimetres from the face end to the thread start. The length owner has local ordinal `1`. Its evaluated value is positive when the full-length flag is `0`. When the flag is `1`, its evaluated value is zero or positive and does not bound the thread. Full-length flag `1` gives the `Through` extent and flag `0` gives the `Blind` extent of the length owner. The scope reference table lists each owner and each face-selection group with its members. The owners precede or follow the groups. The decoder charges `feature.thread-owner-unresolved` for a thread with a null owner reference and full-length flag `0`, with one null owner reference, with an owner reference that does not read, or whose table does not list an owner that it names, or whose owner record is absent or does not have the ordinal and the value of its member.
 
 The modeled flag is `1` for a modeled thread, whose body geometry contains the helical form. It is `0` for a cosmetic thread and for a modeled thread whose scope has a null current history-state identity. A nonzero face-entry count also states a modeled thread.
 

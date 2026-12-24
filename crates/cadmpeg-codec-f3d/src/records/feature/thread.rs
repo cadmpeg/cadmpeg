@@ -103,6 +103,25 @@ impl DesignThreadConstruction {
             .all(|group| table.contains(group) && groups.insert(*group))
     }
 
+    /// Whether `groups` are the face-selection groups that the construction
+    /// names, in any order.
+    pub(crate) fn names_the_groups(&self, groups: &[u32]) -> bool {
+        self.face_group_record_indices
+            .iter()
+            .collect::<HashSet<_>>()
+            == groups.iter().collect::<HashSet<_>>()
+    }
+
+    /// Whether the scope reference table lists one pair for each face-selection
+    /// group and nothing else.
+    pub(crate) fn table_lists_groups_alone(
+        &self,
+        scope: &super::scope::DesignParameterScope,
+    ) -> bool {
+        let groups = self.face_group_record_indices.len();
+        groups != 0 && groups.checked_mul(2) == Some(scope.reference_members().len())
+    }
+
     /// Whether the scope reference table lists the two owners, and each has a
     /// record of `scope` with the local ordinal and a value that its member
     /// admits. A thread along the full face length can store length zero.

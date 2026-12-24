@@ -69,7 +69,7 @@ pub(super) fn thread(
             PositiveLength::new(value * MM_PER_CM)
         })
     });
-    let length = extent(stored, length);
+    let length = extent(stored, length, source.scope, source);
     if length.is_none() {
         source.unstated("the length");
     }
@@ -109,7 +109,8 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
         let literal = PositiveLength::new(value)?;
         Some(source.listed_in(literal, value, Quantity::LENGTH, scope.record_index, record))
     });
-    let thread = spec(stored, extent(stored, length), hand(stored, source.read));
+    let length = extent(stored, length, scope, source);
+    let thread = spec(stored, length, hand(stored, source.read));
     if let HoleShape::Bore(Bore { diameter, .. }) = &mut hole.shape {
         if diameter.is_none() && thread.minor_diameter.is_some() {
             diameter.clone_from(&thread.minor_diameter);
@@ -181,16 +182,28 @@ fn length_owner(scope: &DesignParameterScope, read: &Read<'_>) -> Option<u32> {
     Some(read.local_owner(scope, 1)?.record_index())
 }
 
-/// The full length where the thread stores that choice, else `length`.
+/// The full length where the thread stores that choice, else `length`. A
+/// thread of `scope` that names no two owners, and whose reference table lists
+/// face-selection groups alone, is assumed to have the full length.
 fn extent(
     stored: &DesignThreadConstruction,
     length: Option<Dimension<PositiveLength>>,
+    scope: &DesignParameterScope,
+    source: &mut Source<'_>,
 ) -> Option<ThreadLength> {
     if stored.full_length {
-        Some(ThreadLength::Full)
-    } else {
-        length.map(ThreadLength::Blind)
+        return Some(ThreadLength::Full);
     }
+    if let Some(length) = length {
+        return Some(ThreadLength::Blind(length));
+    }
+    (stored.owners.is_none() && stored.table_lists_groups_alone(scope)).then(|| {
+        source.assume(
+            F3dLossCode::ThreadFullLengthAssumed,
+            "its thread stores full-length flag 0 and its scope reference table lists face-selection groups alone; it is read as a thread along the full face length (DR-142)",
+        );
+        ThreadLength::Full
+    })
 }
 
 /// The end of its face that a thread of a stored length is measured from.

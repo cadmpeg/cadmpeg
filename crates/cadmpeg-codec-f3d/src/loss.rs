@@ -525,7 +525,8 @@ pub(crate) enum F3dLossCode {
     /// Feature scopes have no complete neutral feature definition.
     FeatureDefinitionIncomplete,
     /// The full-length flag of an external Thread that names a Hole is read as
-    /// in every other Thread.
+    /// in every other Thread, or a Thread with flag `0` and no owner is read as
+    /// one along the full face length.
     ThreadFullLengthAssumed,
     /// The second marker byte of a Thread in an assumed layout is read as the
     /// end of the face that its length starts from.
@@ -540,12 +541,14 @@ pub(crate) enum F3dLossCode {
     /// does not settle it.
     ThreadLayoutAssumed,
     /// The helical faces of a modeled Thread that names a Hole are read with the
-    /// hand of its right-handed flag.
+    /// hand of its right-handed flag, or that flag does not read and the Thread
+    /// is read as right-handed.
     ThreadHandAssumed,
     /// The face-selection groups of a Thread scope come from its reference table
     /// in place of its record.
     ThreadFaceGroupsAssumed,
-    /// A Thread scope stores a null owner that its other members require, or
+    /// A Thread scope stores a null owner that its other members require, or an
+    /// owner reference that does not read, or
     /// names a length or an offset owner that its reference table or the owner
     /// records do not confirm.
     ThreadOwnerUnresolved,
