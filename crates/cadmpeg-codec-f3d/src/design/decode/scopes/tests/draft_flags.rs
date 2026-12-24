@@ -271,6 +271,59 @@ fn parting_prefixes_retain_both_angles_and_explicit_group_roles() {
     }
 }
 
+/// A later form stores u32 one before the marker of the fixed edges.
+#[test]
+fn a_word_before_the_fixed_edge_marker_moves_the_groups() {
+    for form in [2, 3] {
+        let mut fixture = parting_fixture(form);
+        fixture.tail.splice(17..17, 1u32.to_le_bytes());
+        let parting = fixture.decode().unwrap().flags.unwrap().parting.unwrap();
+        assert_eq!(
+            parting.fixed_edges.map(|value| (value.value, value.offset)),
+            (form == 3).then_some((94, 78))
+        );
+        assert_eq!(
+            [parting.pull, parting.tool, parting.faces].map(|group| group.value),
+            [93, 92, 91]
+        );
+        assert_eq!(parting.pull.offset, if form == 2 { 79 } else { 89 });
+        fixture.tail[17] = 2;
+        assert!(fixture.decode().is_none());
+    }
+}
+
+/// The word at offset 21 is the side of a moving parting line. A neutral plane
+/// and a fixed parting line store three.
+#[test]
+fn the_direction_of_a_moving_parting_line_is_kept() {
+    for (form, direction, expected) in [
+        (3, 1, Some(Some(1))),
+        (3, 2, Some(Some(2))),
+        (3, 3, Some(Some(3))),
+        (3, 4, None),
+        (2, 3, Some(None)),
+        (2, 1, None),
+        (2, 2, None),
+    ] {
+        let mut fixture = parting_fixture(form);
+        fixture.form = direction;
+        fixture.opposite_value = 0.0;
+        let parting = fixture
+            .decode()
+            .unwrap()
+            .flags
+            .and_then(|flags| flags.parting);
+        assert_eq!(
+            parting.map(|parting| parting.moving_direction),
+            expected,
+            "kind {form}, direction {direction}"
+        );
+    }
+    let mut neutral = Fixture::new();
+    neutral.form = 1;
+    assert_eq!(neutral.decode().unwrap().flags, None);
+}
+
 #[test]
 fn rejected_parting_controls_leave_the_single_angle_available() {
     for form in [2, 3] {
