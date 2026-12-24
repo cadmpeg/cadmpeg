@@ -24,7 +24,6 @@ use cadmpeg_ir::design::selection::{
     Members, OrderedSelection, PickTarget, Picks, RuleTerm, SelectionRule, SetSelection,
 };
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, FinitePoint3, FiniteReal, Length, NonNegativeLength, PositiveLength, PositiveReal, UnitVector3};
 
 use super::picks;

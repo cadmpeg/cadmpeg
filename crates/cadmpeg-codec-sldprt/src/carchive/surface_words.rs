@@ -31,6 +31,8 @@ pub(crate) struct PieceBox {
     pub(crate) center_m: [f64; 3],
     /// The number of the body that the piece belongs to, from one.
     pub(crate) body: u32,
+    /// How many pieces the list counts that this one starts.
+    pub(crate) count: Option<u16>,
 }
 
 /// What the walk of one stream read of its surface features.
@@ -132,12 +134,22 @@ fn offset(reader: &Reader<'_>, end: usize) -> Option<SurfaceWords> {
 }
 
 /// The boxes of pieces that the walk of `reader` read, in stream order: u32
-/// `1`, the center, a size and the number of the body.
+/// `1`, the center, a size and the number of the body. The u16 before the
+/// chooser of the first piece of a list counts the pieces, and u16 `0` stands
+/// before the chooser of each other piece.
 fn boxes(reader: &Reader<'_>) -> Vec<PieceBox> {
-    let read = reader.trace.iter();
-    let boxes = read.filter(|object| &*object.class == "moBBoxCenterData_c");
-    boxes
+    let mut count = None;
+    reader
+        .trace
+        .iter()
         .filter_map(|object| {
+            if &*object.class == "moPerBodyChooserData_c" {
+                let lead = object.at.checked_sub(2).and_then(|at| reader.pu16(at).ok());
+                count = lead.filter(|count| *count > 0);
+            }
+            if &*object.class != "moBBoxCenterData_c" {
+                return None;
+            }
             let value = |index: usize| {
                 let value = reader.pf64(object.body + 4 + 8 * index).ok();
                 value.filter(|value| value.is_finite())
@@ -146,6 +158,7 @@ fn boxes(reader: &Reader<'_>) -> Vec<PieceBox> {
                 at: object.at,
                 center_m: [value(0)?, value(1)?, value(2)?],
                 body: reader.pu32(object.body + 36).ok()?,
+                count: count.take(),
             })
         })
         .collect()
@@ -224,7 +237,8 @@ mod tests {
 
     #[test]
     fn a_box_states_its_center_and_the_number_of_its_body() {
-        let mut bytes = words(&[1]);
+        let mut bytes = vec![3, 0];
+        bytes.extend(words(&[1]));
         bytes.extend(
             [0.1, 0.2, 0.3, 5.0_f64]
                 .iter()
@@ -232,17 +246,20 @@ mod tests {
         );
         bytes.extend(words(&[2]));
         let read = read_with(&bytes, None, |reader| {
-            reader.trace.push(Trace {
-                class: "moBBoxCenterData_c".into(),
-                body: 0,
-                at: 0,
-            });
+            for class in ["moPerBodyChooserData_c", "moBBoxCenterData_c"] {
+                reader.trace.push(Trace {
+                    class: class.into(),
+                    body: 2,
+                    at: 2,
+                });
+            }
             surfaces(reader)
         });
         let piece = PieceBox {
-            at: 0,
+            at: 2,
             center_m: [0.1, 0.2, 0.3],
             body: 2,
+            count: Some(3),
         };
         assert_eq!((read.boxes, read.words), (vec![piece], Vec::new()));
     }

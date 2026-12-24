@@ -28,6 +28,18 @@ fn surface(
     boxes: &[([f64; 3], u32)],
     check: impl FnOnce(&Operation, &dyn Fn(SldprtLossCode) -> bool, &str),
 ) {
+    let pieces = u16::try_from(boxes.len()).unwrap();
+    surface_of(class, lists, words, (boxes, pieces), check);
+}
+
+/// [`surface`], with a list that counts `pieces` pieces.
+fn surface_of(
+    class: &str,
+    lists: Vec<Vec<WalkedEntity>>,
+    words: Option<SurfaceWords>,
+    (boxes, pieces): (&[([f64; 3], u32)], u16),
+    check: impl FnOnce(&Operation, &dyn Fn(SldprtLossCode) -> bool, &str),
+) {
     let ir = part_with_history(
         br#"<Keywords Name="Part"><Feature Name="Plane1" id="3"/><Feature Name="Sheet1" id="5"/><Feature Name="Sheet2" id="7"/><Feature Name="Last" id="9"><Dimension Name="D1">4mm</Dimension></Feature></Keywords>"#,
         &[
@@ -61,6 +73,7 @@ fn surface(
         at: after + index,
         center_m: *center_m,
         body: *body,
+        count: (index == 0).then_some(pieces),
     });
     let surfaces = WalkedSurfaces {
         words: words.into_iter().map(|words| (end, words)).collect(),
@@ -85,6 +98,39 @@ fn count<O: cadmpeg_ir::design::selection::MemberOrder>(picks: &Picks<O>) -> usi
     match picks {
         Picks::Named(members) => Members::as_slice(members).len(),
         _ => 0,
+    }
+}
+
+/// A list that counts more pieces than the walk read keeps those that it read,
+/// and the loss names the others.
+#[test]
+fn a_trim_whose_list_counts_more_pieces_reports_them() {
+    let boxes = [([0.001, 0.0, 0.0], 1)];
+    for (pieces, missing) in [(1, false), (3, true)] {
+        surface_of(
+            "moTrimRefSurface_c",
+            vec![vec![body(5)], vec![body(7)]],
+            None,
+            (&boxes, pieces),
+            |operation, _, unread| {
+                let Operation::Split(split) = operation else {
+                    panic!("expected split")
+                };
+                let SplitMode::ByTools {
+                    kept:
+                        Some(Kept::Pieces {
+                            keep: Some(keep), ..
+                        }),
+                    ..
+                } = &split.mode
+                else {
+                    panic!("expected kept pieces")
+                };
+                assert_eq!(count(&keep.picks), 1);
+                let clause = "some of the pieces that a trim keeps";
+                assert_eq!(unread.contains(clause), missing);
+            },
+        );
     }
 }
 
