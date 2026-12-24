@@ -48,6 +48,7 @@ use crate::records::feature::assembly::{
     DesignAssemblyLimitKind, DesignJointFrameSense, DesignQualifiedAssemblyOperand,
 };
 use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointMotion};
+use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::feature::scope_joint::{
     first_by_scope, Connector, JointForm, Operand, OperandContainer, ScopeJoint, ScopeLimits,
 };
@@ -488,16 +489,22 @@ pub(super) fn project(
     let mut assumed_ranges = Vec::new();
     let mut driven = Vec::new();
     for feature in features.iter_mut() {
-        if !matches!(
-            feature.definition.operation,
-            FeatureOperation::Unresolved {
-                family: OperationFamily::Joint,
-                ..
-            }
-        ) {
+        let link = is_motion_link(&feature.definition.operation);
+        if !link
+            && !matches!(
+                feature.definition.operation,
+                FeatureOperation::Unresolved {
+                    family: OperationFamily::Joint,
+                    ..
+                }
+            )
+        {
             continue;
         }
         let Some(joint) = inputs.bound(feature) else {
+            if link {
+                continue;
+            }
             if let Some(scope) = inputs.geometric.scope(feature) {
                 match geometric_relationship::project_feature(
                     feature,
@@ -729,6 +736,15 @@ pub(super) fn motion_suppression(
     }
 }
 
+/// Whether `operation` is a motion link that no coupling states yet.
+fn is_motion_link(operation: &FeatureOperation) -> bool {
+    matches!(
+        operation,
+        FeatureOperation::Native { kind, .. }
+            if kind.as_str().strip_prefix("f3d:") == Some(DesignFeatureKind::MotionLink.as_str())
+    )
+}
+
 /// The loss that names each of `joints` whose scope has no joint feature in
 /// `design`, the design's features.
 pub(super) fn unbound<'a>(
@@ -945,6 +961,18 @@ impl<'a> Site<'_, 'a> {
                     coupling: Coupling::Gear {
                         ratio: Some(Dimension::Literal(*ratio)),
                         radii: [None, None],
+                    },
+                    joints: Some(self.coupled(joints)?),
+                },
+                Unturn::None,
+                NativeOptions::new(),
+                NativeOptions::new(),
+            ),
+            JointForm::RackPinion { ratio, joints } => (
+                JointKind::Coupling {
+                    coupling: Coupling::RackPinion {
+                        ratio: Some(Dimension::Literal(*ratio)),
+                        pitch_radius: None,
                     },
                     joints: Some(self.coupled(joints)?),
                 },
@@ -1377,7 +1405,7 @@ fn offset(form: &JointForm) -> JointOffset {
         JointForm::Slider { offset } => (*offset, zero),
         JointForm::Cylindrical { angle, offset } => (*offset, *angle),
         JointForm::Ball => ([zero; 3], zero),
-        JointForm::Gears { .. } => {
+        JointForm::Gears { .. } | JointForm::RackPinion { .. } => {
             return JointOffset {
                 x: None,
                 y: None,
