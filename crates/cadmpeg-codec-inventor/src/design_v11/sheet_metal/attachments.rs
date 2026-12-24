@@ -85,8 +85,6 @@ pub(crate) fn definition<'a>(
             return Ok(None);
         };
         picks.push(Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
             native: Some(NativeName {
                 codec: cadmpeg_ir::codec_id!("inventor"),
                 value: NativeNameValue::Integers(vec![
@@ -98,10 +96,8 @@ pub(crate) fn definition<'a>(
                     revision,
                 ]),
             }),
-            domain: None,
             witness: witness(edge.selector_source),
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         });
     }
     let native = |text: String| -> Result<_, CodecError> {

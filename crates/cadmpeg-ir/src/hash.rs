@@ -1203,15 +1203,7 @@ mod tests {
             id: design::id("publication", "entry"),
             scope: design::id("definition", "part"),
             name: NonBlankString::new("entry").unwrap(),
-            target: Some(Picked {
-                target: PickTarget::Native { within: None },
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }),
+            target: Some(Picked::new(PickTarget::Native { within: None })),
         });
         assert_ne!(local(&publications), base_local);
         assert_ne!(content(&publications), base_content);

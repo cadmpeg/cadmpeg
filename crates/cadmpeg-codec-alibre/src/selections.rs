@@ -422,13 +422,8 @@ impl Selections {
             }
         }
         Some(Picked {
-            target: PickTarget::Entity(entry.name.clone()),
-            context: None,
             native: native(&format!("#{record}")),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Entity(entry.name.clone()))
         })
     }
 
@@ -494,18 +489,10 @@ impl Selections {
         if caps.next().is_some() {
             return None;
         }
-        Some(Picked {
-            target: PickTarget::Entity(TopoName::Meeting {
-                faces: BTreeSet::from([a.name.clone(), b.name.clone(), cap.name.clone()]),
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
+        Some(Picked::new(PickTarget::Entity(TopoName::Meeting {
+            faces: BTreeSet::from([a.name.clone(), b.name.clone(), cap.name.clone()]),
+            index: None,
+        })))
     }
 
     /// The edge that `signature` selects, as a pick of the edge by the names
@@ -519,17 +506,12 @@ impl Selections {
             return None;
         }
         Some(Picked {
-            target: PickTarget::Entity(TopoName::Bounded {
+            native: native(signature),
+            ..Picked::new(PickTarget::Entity(TopoName::Bounded {
                 faces: BTreeSet::from([first.name.clone(), second.name.clone()]),
                 ends: BTreeSet::new(),
                 index: None,
-            }),
-            context: None,
-            native: native(signature),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            }))
         })
     }
 }

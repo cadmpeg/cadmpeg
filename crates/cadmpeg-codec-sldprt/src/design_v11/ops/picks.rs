@@ -20,7 +20,6 @@ use cadmpeg_ir::math::Point3;
 
 use super::super::names::native;
 use super::super::read::selections::Stored;
-use super::super::sketch::pick;
 use super::Reader;
 use crate::carchive::reader::{ComponentPath, ForeignEntity, ForeignVertex, WalkedEntity};
 use crate::classification::{classify, FeatureClass};
@@ -59,7 +58,7 @@ impl<'a> Reader<'a> {
             }
             let target = bounded_edge(edge.hops, |list| self.name(list))
                 .map_or(PickTarget::Native { within: None }, PickTarget::Entity);
-            let mut picked = pick(target);
+            let mut picked = Picked::new(target);
             picked.native = Some(native(&edge.hops.concat()));
             Some(picked)
         });
@@ -73,14 +72,14 @@ impl<'a> Reader<'a> {
     /// The pick of `edge` by the names of its faces.
     pub(super) fn bounded(&self, edge: &Stored<'_>) -> Option<Picked> {
         let name = bounded_edge(edge.hops, |list| self.name(list))?;
-        let mut picked = pick(PickTarget::Entity(name));
+        let mut picked = Picked::new(PickTarget::Entity(name));
         picked.native = Some(native(&edge.hops.concat()));
         Some(picked)
     }
 
     /// The pick of the face of `list` by its name.
     pub(super) fn named_face(&self, list: &[u32]) -> Option<Picked> {
-        let mut picked = pick(PickTarget::Entity(self.name(list)?));
+        let mut picked = Picked::new(PickTarget::Entity(self.name(list)?));
         picked.native = Some(native(list));
         Some(picked)
     }
@@ -107,7 +106,7 @@ impl<'a> Reader<'a> {
                     Some(FeatureClass::ReferencePlane | FeatureClass::ReferenceAxis)
                 )
                 .then(|| {
-                    pick(PickTarget::Datum {
+                    Picked::new(PickTarget::Datum {
                         feature: feature.clone(),
                         part: None,
                     })
@@ -118,12 +117,12 @@ impl<'a> Reader<'a> {
             WalkedEntity::SketchPoint { .. } => return None,
             WalkedEntity::Sketch(source) => {
                 let (record, _) = self.preceding(*source)?;
-                return Some(pick(PickTarget::Sketch(self.sketch_of(&record.id)?)));
+                return Some(Picked::new(PickTarget::Sketch(self.sketch_of(&record.id)?)));
             }
             WalkedEntity::Body(list) => {
                 let list = list.as_ref()?;
                 let (_, feature) = self.preceding(*list.get(1)?)?;
-                let mut picked = pick(PickTarget::Entity(TopoName::Generated {
+                let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
                     kind: NameKind::Body,
                     feature: feature.clone(),
                     role: None,
@@ -143,7 +142,7 @@ impl<'a> Reader<'a> {
                 (TopoName::Meeting { faces, index: None }, lists)
             }
         };
-        let mut picked = pick(PickTarget::Entity(name));
+        let mut picked = Picked::new(PickTarget::Entity(name));
         picked.native = Some(native(&native_lists.concat()));
         Some(picked)
     }
@@ -216,7 +215,7 @@ impl<'a> Reader<'a> {
                 )
         });
         let point = points.next().filter(|_| points.next().is_none())?;
-        Some(pick(PickTarget::SketchEntity(point.id.clone())))
+        Some(Picked::new(PickTarget::SketchEntity(point.id.clone())))
     }
 
     /// The picks of `faces`: each by its name, else by its path in the result
@@ -244,7 +243,7 @@ impl<'a> Reader<'a> {
             .map_or(PickTarget::Native { within: None }, |faces| {
                 PickTarget::Entity(TopoName::Meeting { faces, index: None })
             });
-        let mut picked = pick(target);
+        let mut picked = Picked::new(target);
         picked.native = Some(native(&faces.concat()));
         let picks = named(std::iter::once(Some(picked)))?;
         Some(self.selection(picks))
@@ -307,7 +306,7 @@ impl<'a> Reader<'a> {
             .as_deref()
             .filter(|own| own.assembly == target.assembly)
             .and_then(path);
-        let mut picked = pick(PickTarget::Native { within: None });
+        let mut picked = Picked::new(PickTarget::Native { within: None });
         picked.native = Some(name);
         picked.context = Some(PickContext::InContext {
             assembly: DefinitionRef {
@@ -357,7 +356,7 @@ impl<'a> Reader<'a> {
     pub(super) fn picked<O: MemberOrder>(target: PickTarget) -> Selection<O> {
         Selection {
             at: Anchor::Input,
-            picks: Members::new(vec![pick(target)]).map_or(Picks::Unread, Picks::Named),
+            picks: Members::new(vec![Picked::new(target)]).map_or(Picks::Unread, Picks::Named),
             native: None,
         }
     }
@@ -461,7 +460,7 @@ impl<'a> Reader<'a> {
 
 /// The pick whose native name is the text `name` in the result of `within`.
 pub(super) fn text(name: &str, within: Option<NativeOwner>) -> Option<Picked> {
-    let mut picked = pick(PickTarget::Native { within });
+    let mut picked = Picked::new(PickTarget::Native { within });
     picked.native = Some(NativeName {
         codec: cadmpeg_ir::codec_id!("sldprt"),
         value: NativeNameValue::Text(NonBlankString::new(name)?),

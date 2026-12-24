@@ -4,7 +4,7 @@
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::Extrude;
-use cadmpeg_ir::design::selection::{Anchor, PickTarget};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked};
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -212,11 +212,7 @@ fn assert_takes_whole_sketch(result: &EditableDecodeResult) {
     let (object_ref, extrude) = extrudes(result)[0];
     assert_eq!(
         extrude.profile,
-        selections::named(
-            Anchor::Input,
-            vec![selections::picked(PickTarget::Sketch(sketch))]
-        )
-        .unwrap()
+        selections::named(Anchor::Input, vec![Picked::new(PickTarget::Sketch(sketch))]).unwrap()
     );
     assert!(has_loss(
         result,
@@ -286,7 +282,7 @@ fn a_sketch_that_two_features_select_gives_both_the_profile() {
     let sketch = &result.ir().design.sketches[0];
     let expected = selections::named(
         Anchor::Input,
-        vec![selections::picked(PickTarget::Sketch(sketch.id.clone()))],
+        vec![Picked::new(PickTarget::Sketch(sketch.id.clone()))],
     )
     .unwrap();
     for (object_ref, extrude) in extrudes {

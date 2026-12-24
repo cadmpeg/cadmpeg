@@ -14,7 +14,7 @@ use cadmpeg_ir::design::options::{
     ThinWall, WallSide,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picks, Selection,
+    Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
@@ -295,7 +295,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
                         .entities
                         .iter()
                         .any(|entity| entity.id == *id)
-                        .then(|| super::super::sketch::pick(PickTarget::SketchEntity(id.clone())))
+                        .then(|| Picked::new(PickTarget::SketchEntity(id.clone())))
                 });
                 Some(named(picks).map(|picks| reader.selection(picks)))
             }
@@ -306,9 +306,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
                         .iter()
                         .flat_map(|sketch| &sketch.entities)
                         .any(|entity| entity.id == *id)
-                        .then(|| {
-                            super::super::sketch::pick(PickTarget::SpatialSketchEntity(id.clone()))
-                        })
+                        .then(|| Picked::new(PickTarget::SpatialSketchEntity(id.clone())))
                 });
                 Some(named(picks).map(|picks| reader.selection(picks)))
             }

@@ -86,15 +86,7 @@ fn picks(targets: Vec<PickTarget>) -> Picks<cadmpeg_ir::design::selection::Order
         Members::new(
             targets
                 .into_iter()
-                .map(|target| Picked {
-                    target,
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                })
+                .map(|target| Picked::new(target))
                 .collect(),
         )
         .expect("distinct picks"),
