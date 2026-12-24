@@ -7,7 +7,7 @@ use cadmpeg_ir::design::ops::body::{Heal, Kept, SplitMode, SplitTool, TransformS
 use cadmpeg_ir::design::ops::dressup::OffsetResult;
 use cadmpeg_ir::design::ops::surface::Knit;
 use cadmpeg_ir::design::ops::swept::SectionForm;
-use cadmpeg_ir::design::options::Solidify;
+use cadmpeg_ir::design::options::{Solidify, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Members, PickDomain, Picks};
 
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
@@ -395,6 +395,36 @@ fn a_loft_takes_the_sections_that_its_object_lists() {
                 let picks: Vec<_> = picks.collect();
                 assert_eq!(picks, if read { [2, 1] } else { [0, 0] });
                 assert_eq!(unread.contains("the sections of a loft"), !read);
+            },
+        );
+    }
+}
+
+#[test]
+fn a_shell_with_zero_closing_bytes_has_its_wall_inside() {
+    for words in [Some(SurfaceWords::Shell), None] {
+        surface(
+            "moShell_c",
+            Vec::new(),
+            words,
+            &[],
+            |operation, noted, unread| {
+                let Operation::Shell(shell) = operation else {
+                    panic!("expected shell")
+                };
+                let Some(Thickness::OneSide {
+                    value: Some(_),
+                    side,
+                }) = &shell.thickness
+                else {
+                    panic!("expected a wall on one side")
+                };
+                assert_eq!(*side, words.map(|_| WallSide::Inside));
+                assert_eq!(
+                    noted(SldprtLossCode::DesignShellSideAssumed),
+                    words.is_some()
+                );
+                assert_eq!(unread.contains("the side of a shell"), words.is_none());
             },
         );
     }

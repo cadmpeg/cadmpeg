@@ -17,7 +17,7 @@ use cadmpeg_ir::design::ops::dressup::{
     DraftSet, Emboss, EmbossEffect, EmbossMapping, FaceSide, Fillet, FilletProfile, FilletSection,
     FilletSet, FilletSize, RoundSide, ShellFeature, StationAt, Stations, ValueStation,
 };
-use cadmpeg_ir::design::options::{Targets, Thickness};
+use cadmpeg_ir::design::options::{Targets, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, OrderedSelection, Picked, Picks, RuleTerm, Selection,
     SelectionRule, SetSelection,
@@ -32,6 +32,7 @@ use super::super::read::selections::{Stored, StoredEdges};
 use super::sizes::{Value, ANGLE, LENGTH, REAL};
 use super::{picks, Reader};
 use crate::carchive::reader::{RadiusForm, WalkedEntity, WalkedRadius, WalkedWrap};
+use crate::carchive::surface_words::SurfaceWords;
 use crate::history::literals::parse_angle_rad;
 use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::{DraftAnchor, DraftOperands};
@@ -507,13 +508,19 @@ fn removed_faces(reader: &mut Reader<'_>) -> SetSelection {
 }
 
 pub(super) fn shell(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the side of a shell");
+    let words = reader.context.read.surface_words(reader.record);
+    let side = (words == Some(SurfaceWords::Shell)).then_some(WallSide::Inside);
+    if side.is_some() {
+        reader.out.shell_sides.push(reader.feature.id.clone());
+    } else {
+        reader.unread("the side of a shell");
+    }
     FeatureOperation::Shell(Box::new(ShellFeature {
         bodies: None,
         removed: removed_faces(&mut reader),
         thickness: Some(Thickness::OneSide {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a shell"),
-            side: None,
+            side,
         }),
         faces: Vec::new(),
         join: None,

@@ -70,6 +70,8 @@ pub(super) struct Out {
     surface_words: Vec<FeatureId>,
     /// The offsets of faces whose side rests on their reversal flag.
     offset_sides: Vec<FeatureId>,
+    /// The shells taken to have their walls inside.
+    shell_sides: Vec<FeatureId>,
     draft_roles: Vec<FeatureId>,
     /// The drafts whose pull runs along the normal of its reference.
     draft_pulls: Vec<FeatureId>,
@@ -397,6 +399,16 @@ impl Out {
                 NamedCount::of(features)
             )),
             );
+        }
+        if !self.shell_sides.is_empty() {
+            let features = self.shell_sides.iter();
+            notes.push(SldprtLossCode::DesignShellSideAssumed.note(format!(
+                "{} shells have zero bytes after their thickness and are taken to have their \
+                 walls inside the body, as the stored solids of such shells show; no field that \
+                 states the side is known: {}",
+                self.shell_sides.len(),
+                NamedCount::of(features)
+            )));
         }
         if !self.offset_sides.is_empty() {
             let features = self.offset_sides.iter();
