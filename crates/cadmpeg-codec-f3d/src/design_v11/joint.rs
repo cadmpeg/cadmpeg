@@ -696,7 +696,7 @@ pub(super) fn project(
     }
 }
 
-/// Give each `Assemble` feature of `stored` the suppression its joint's
+/// Give each joint feature of `stored` the suppression its joint's
 /// motion record stores, where its scope tail or the active configuration
 /// states none.
 pub(super) fn motion_suppression(

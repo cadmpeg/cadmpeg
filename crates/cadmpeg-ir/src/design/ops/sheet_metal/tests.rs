@@ -326,6 +326,10 @@ fn sheet_metal_kind_samples() -> Vec<SheetMetalKind> {
             relief: None,
             rule: None,
         },
+        SheetMetalKind::CornerRelief {
+            corners: vec![[selection(1), selection(2)], [selection(3), selection(4)]],
+            relief: corner_relief_samples().remove(1),
+        },
         SheetMetalKind::ExtendWall {
             edge: selection(1),
             to: plane(),
@@ -1069,6 +1073,29 @@ fn a_bend_table_grid_is_rows_of_angles() {
         json!({"thickness": 1.0, "radii": [0.0, 2.0], "angles": [0.5], "values": [[0.1, 0.2]]})
     );
     round_trip(&block).unwrap();
+}
+
+/// A corner relief always states its relief.
+#[test]
+fn a_corner_relief_has_one_spelling() {
+    let kind = SheetMetalKind::CornerRelief {
+        corners: vec![[selection(1), selection(2)]],
+        relief: CornerRelief::Tear,
+    };
+    let written = to_value(&kind);
+    assert_eq!(written["kind"], json!("corner_relief"));
+    assert_eq!(written["value"]["relief"], json!({"kind": "tear"}));
+    round_trip(&kind).unwrap();
+
+    let mut one = written.clone();
+    one["value"]["corners"][0].as_array_mut().unwrap().pop();
+    refuses::<SheetMetalKind>(&one.to_string());
+    let mut absent = written.clone();
+    absent["value"].as_object_mut().unwrap().remove("relief");
+    refuses::<SheetMetalKind>(&absent.to_string());
+    let mut extra = written;
+    extra["value"]["rule"] = json!(null);
+    refuses::<SheetMetalKind>(&extra.to_string());
 }
 
 /// A corner seam's corner is a fixed pair of selections, and its optional
