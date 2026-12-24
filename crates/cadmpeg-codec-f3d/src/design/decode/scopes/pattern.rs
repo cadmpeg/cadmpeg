@@ -6,8 +6,9 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::rigid_transform_at;
+use crate::bytes::finite_reals_at;
 use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::{f64s_at, finite_reals_at};
 use crate::design::decode::operands::entity_selections::{
     parse_compact_three_record_entity_selection_frame, parse_entity_selection_frame,
 };
@@ -185,14 +186,9 @@ fn active_direction_records(
     if directions.len() != 2 {
         return directions;
     }
-    let active = [
-        (construction.u_count(), construction.u_extent()),
-        (construction.v_count(), construction.v_extent()),
-    ]
-    .map(|(count, extent)| count > 1 && extent != 0.0);
     directions
         .into_iter()
-        .zip(active)
+        .zip(construction.active_directions())
         .filter_map(|(direction, active)| active.then_some(direction))
         .collect()
 }
@@ -663,7 +659,7 @@ fn exact_rectangular_pattern_secondary_direction(
     let [direction] = directions else {
         return None;
     };
-    if !construction.direction_two_active() {
+    if !construction.active_directions()[1] {
         return None;
     }
     let mut found = None;
@@ -884,16 +880,7 @@ fn exact_rectangular_pattern_instances(
     limit: fn(RectangularPatternSearchCap) -> usize,
 ) -> InstanceSearch {
     (|| {
-        let mut active = [
-            (construction.u_count(), construction.u_extent()),
-            (construction.v_count(), construction.v_extent()),
-        ]
-        .into_iter()
-        .filter(|(count, _)| *count > 1);
-        let (count, extent) = active.next()?;
-        if active.next().is_some() {
-            return None;
-        }
+        let (count, extent) = construction.single_run()?;
         let count = usize::try_from(count).ok()?;
         if count > limit(RectangularPatternSearchCap::Instances) {
             return Some(InstanceSearch::Capped(
@@ -1073,14 +1060,7 @@ fn exact_rigid_transform_candidates(
         if !zero_lanes_valid {
             continue;
         }
-        let values = f64s_at::<16>(bytes, offset)?;
-        let mut transform = [[0.0; 4]; 4];
-        for (ordinal, value) in values.into_iter().enumerate() {
-            transform[ordinal / 4][ordinal % 4] = value;
-        }
-        if let Ok(transform) =
-            crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform)
-        {
+        if let Some(transform) = rigid_transform_at(bytes, offset) {
             candidates.push((transform, u64::try_from(offset).ok()?));
         }
     }

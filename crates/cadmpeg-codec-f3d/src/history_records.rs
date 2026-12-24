@@ -7,28 +7,28 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::UnitVector3;
 
-const EPS_HISTORY_SAME_AXIS_LINE_E9: f64 = 1.0e-9;
-const EPS_HISTORY_SAME_AXIS_LINE_E8: f64 = 1.0e-8;
+/// The sine of the angle whose cosine is `1 - 1e-9`.
+const SAME_AXIS_LINE_DIRECTION_SINE: f64 = 4.472_135_953_881_546e-5;
+/// Millimetres between two lines that are one axis.
+const SAME_AXIS_LINE_DISTANCE: f64 = 1.0e-8;
 
-pub(crate) fn same_axis_line(left: (Point3, Vector3), right: (Point3, Vector3)) -> bool {
-    same_axis_line_within(left, right, EPS_HISTORY_SAME_AXIS_LINE_E8)
+pub(crate) fn same_axis_line(left: (Point3, UnitVector3), right: (Point3, UnitVector3)) -> bool {
+    same_axis_line_within(left, right, SAME_AXIS_LINE_DISTANCE)
 }
 
-/// Whether two axes, each with a unit direction, lie on one line within
-/// `linear` millimetres. The senses of the directions can differ.
+/// Whether two axes lie on one line within `linear` millimetres. The senses of
+/// the directions can differ.
 pub(crate) fn same_axis_line_within(
-    left: (Point3, Vector3),
-    right: (Point3, Vector3),
+    left: (Point3, UnitVector3),
+    right: (Point3, UnitVector3),
     linear: f64,
 ) -> bool {
-    let direction_dot = left.1.dot(right.1);
-    if (direction_dot.abs() - 1.0).abs() > EPS_HISTORY_SAME_AXIS_LINE_E9 {
-        return false;
-    }
-    let distance = right.0.vector_from(left.0).cross(left.1).norm();
-    distance.is_finite() && distance <= linear
+    parallel::lines(left, right, SAME_AXIS_LINE_DIRECTION_SINE)
+        .is_some_and(|(_, distance)| distance <= linear)
 }
 
 /// Stream-size and history-entry-count pair from an ASM history preamble.
@@ -863,6 +863,13 @@ pub(crate) struct AsmHistoricalCylinder {
     pub(crate) radius: f64,
 }
 
+impl AsmHistoricalCylinder {
+    /// The axis line, or `None` where the stored axis has no length.
+    pub(crate) fn axis_line(&self) -> Option<(Point3, UnitVector3)> {
+        Some((self.origin, UnitVector3::normalized(self.axis)?))
+    }
+}
+
 /// Stable geometry of one circular cone carrier with a nonzero half angle.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct AsmHistoricalCone {
@@ -881,6 +888,14 @@ pub(crate) struct AsmHistoricalPlane {
     pub(crate) surface: i64,
     pub(crate) origin: Point3,
     pub(crate) normal: Vector3,
+}
+
+impl AsmHistoricalPlane {
+    /// The point and the normal, or `None` where the stored normal has no
+    /// length.
+    pub(crate) fn point_normal(&self) -> Option<(Point3, UnitVector3)> {
+        Some((self.origin, UnitVector3::normalized(self.normal)?))
+    }
 }
 
 /// Stable point-carrier value in one historical B-rep state.

@@ -12,12 +12,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::sketch_lists::{curve_list_header, curve_side_tail, CurveSideTail, SketchRecordLists};
+use crate::carchive::word::CLASS_TAG_BIT;
 use crate::layout::profile_line_side_words as side_words;
 use cadmpeg_core::decode::View;
 
 use crate::design_read::nodes::{Profile, Role};
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::design_read::DesignRead;
+use crate::sole::sole;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
@@ -38,9 +40,6 @@ const INLINE_IDENTITY_GAP: u64 = 2;
 
 const SIDE_CLASSES: [&str; 2] = ["moFromSktEntSurfIdRep_c", "moFromSktEnt3IntSurfIdRep_c"];
 const END_CLASSES: [&str; 2] = ["moEndFaceSurfIdRep_c", "moEndFace3IntSurfIdRep_c"];
-
-/// Bit 15 of a class tag word (§2.2).
-const CLASS_TAG_BIT: u16 = 0x8000;
 
 /// The class each identity-hop tag of a lane names, by the tag's map index
 /// (bit 15 clear), by lane id ([`crate::resolved_features::hops::SelectionHops`]).
@@ -304,44 +303,82 @@ fn join(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> {
     if last.sides.state == 0 && last.sides.next_side.is_some_and(|face| face != 0) {
         return none;
     }
-    let mut faces = vec![None; records.len()];
-    let mut named = BTreeSet::new();
-    for (index, record) in others.iter().enumerate() {
-        if record.sides.state != 0 {
-            continue;
-        }
-        let face = match record.sides.next_side {
-            Some(face) => face,
-            // The word `1` beside an identity reads as the direct-form
-            // selector of §2. It is the identifier of side face 1 where the
-            // extrusion has that side face and no other record names it.
-            None if sides.contains(&DIRECT_FORM_FACE) && !names_direct_form_face(others) => {
-                DIRECT_FORM_FACE
-            }
-            None => continue,
-        };
-        if !sides.contains(&face) || !named.insert(face) {
-            return none;
-        }
-        faces[index + 1] = Some(face);
+    let stated = std::iter::once(None)
+        .chain(others.iter().map(|record| stated_face(record.sides)))
+        .collect::<Vec<_>>();
+    let mut named = NamedFaces::read(&stated, sides);
+    if !named.sound {
+        return none;
     }
-    let unnamed = faces.iter().filter(|face| face.is_none()).count();
-    let mut remaining = sides.difference(&named);
-    if let (1, Some(&face), None) = (unnamed, remaining.next(), remaining.next()) {
-        faces[0] = Some(face);
+    if let Some((record, face)) = named.last(sides) {
+        named.faces[record] = Some(face);
     }
-    faces
+    named.faces
 }
 
-/// The side identifier that a `+84` word of `1` beside an identity states.
+/// The side identifier that a side word of `1` beside an identity states.
 const DIRECT_FORM_FACE: u32 = 1;
 
-/// Whether a record of `records` names side face 1 by a word that is not the
-/// direct-form selector.
-fn names_direct_form_face(records: &[Record]) -> bool {
-    records
-        .iter()
-        .any(|record| record.sides.state == 0 && record.sides.next_side == Some(DIRECT_FORM_FACE))
+/// The side face that the words of a curve record state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatedFace {
+    Explicit(u32),
+    /// The word `1` beside an identity, which reads as the direct-form
+    /// selector of §2. It is the identifier of side face 1 where the extrusion
+    /// has that side face and no other record names it.
+    DirectFormOne,
+}
+
+fn stated_face(sides: LineSides) -> Option<StatedFace> {
+    (sides.state == 0).then(|| {
+        sides
+            .next_side
+            .map_or(StatedFace::DirectFormOne, StatedFace::Explicit)
+    })
+}
+
+/// The side faces that the curve records of an extrusion name.
+struct NamedFaces {
+    /// The face of each record.
+    faces: Vec<Option<u32>>,
+    /// Whether each record that names a face names one of the extrusion's, and
+    /// no two name the same.
+    sound: bool,
+}
+
+impl NamedFaces {
+    fn read(stated: &[Option<StatedFace>], sides: &BTreeSet<u32>) -> Self {
+        let direct = sides.contains(&DIRECT_FORM_FACE)
+            && !stated.contains(&Some(StatedFace::Explicit(DIRECT_FORM_FACE)));
+        let mut named = BTreeSet::new();
+        let mut sound = true;
+        let faces = stated
+            .iter()
+            .map(|stated| {
+                let face = match (*stated)? {
+                    StatedFace::Explicit(face) => face,
+                    StatedFace::DirectFormOne if direct => DIRECT_FORM_FACE,
+                    StatedFace::DirectFormOne => return None,
+                };
+                let own = sides.contains(&face);
+                sound &= own && named.insert(face);
+                own.then_some(face)
+            })
+            .collect();
+        Self { faces, sound }
+    }
+
+    /// The one record that names no face and the one side face that no record
+    /// names.
+    fn last(&self, sides: &BTreeSet<u32>) -> Option<(usize, u32)> {
+        if !self.sound {
+            return None;
+        }
+        let named = self.faces.iter().flatten().copied().collect();
+        let records = self.faces.iter().enumerate();
+        let record = sole(records.filter_map(|(record, face)| face.is_none().then_some(record)))?;
+        Some((record, sole(sides.difference(&named).copied())?))
+    }
 }
 
 /// Whether the read lines of consecutive records share a corner, the last
@@ -472,15 +509,6 @@ fn tail_line_sides(tail: CurveSideTail) -> LineSides {
     }
 }
 
-/// Candidate side-face resolution for a curve record in a sketch list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FaceCandidate {
-    /// Side face explicitly stated by `prev.next_side` or a 14-byte list header.
-    Explicit(u32),
-    /// Side word `1` alongside a nonzero, non-null identity word.
-    DirectFormOne,
-}
-
 /// Extracts `(lane_key, record_offset)` from a `:record:{offset}` entity id.
 fn record_id_lane_and_offset(id: &SketchEntityId) -> Option<(&str, usize)> {
     let rest = id
@@ -500,10 +528,7 @@ fn record_lane<'l>(
         .iter()
         .find_map(|entity| record_id_lane_and_offset(entity.id()))?;
     lanes.iter().find(|lane| {
-        let key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, tail)| tail);
+        let key = lane.key();
         key == want_key
     })
 }
@@ -835,10 +860,9 @@ impl SideGenerators {
         if tails.iter().all(Option::is_none) {
             return false;
         }
-        let mut active_slots = Vec::<Option<&SketchEntity>>::with_capacity(raw_offsets.len());
-        let mut raw_candidates = Vec::<Option<FaceCandidate>>::with_capacity(raw_offsets.len());
+        let mut curves = Vec::<&SketchEntity>::with_capacity(raw_offsets.len());
+        let mut stated = Vec::<Option<StatedFace>>::with_capacity(raw_offsets.len());
         let mut at_list_boundary = Vec::<bool>::with_capacity(raw_offsets.len());
-        let mut duplicate_offset = false;
         for (index, &offset) in raw_offsets.iter().enumerate() {
             let mut active = by_offset
                 .get(&offset)
@@ -853,35 +877,21 @@ impl SideGenerators {
                                 | SketchGeometryDefinition::Arc { .. }
                                 | SketchGeometryDefinition::Circle { .. }
                         )
-                })
-                .collect::<Vec<_>>();
-            let entity = match active.len() {
-                1 => Some(active.swap_remove(0)),
-                0 => None,
-                _ => {
-                    duplicate_offset = true;
-                    None
-                }
+                });
+            let Some(curve) = active.next() else {
+                continue;
             };
-            active_slots.push(entity);
+            if active.next().is_some() {
+                return true;
+            }
+            curves.push(curve);
             let prev_tail = index
                 .checked_sub(1)
                 .and_then(|prev| tails[prev])
                 .filter(|prev| prev.full_end == offset);
             at_list_boundary.push(prev_tail.is_none());
-            let candidate = if let Some(prev) = prev_tail {
-                if prev.state == 0 && prev.next_side != 0 {
-                    if prev.next_side == DIRECT_FORM_FACE
-                        && prev.identity != 0
-                        && prev.identity != u32::MAX
-                    {
-                        Some(FaceCandidate::DirectFormOne)
-                    } else {
-                        Some(FaceCandidate::Explicit(prev.next_side))
-                    }
-                } else {
-                    None
-                }
+            stated.push(if let Some(prev) = prev_tail {
+                stated_face(tail_line_sides(prev)).filter(|face| *face != StatedFace::Explicit(0))
             } else {
                 let header_start = offset.checked_sub(14);
                 let header_clear = index == 0
@@ -898,94 +908,43 @@ impl SideGenerators {
                             && sides.contains(&first_side)
                             && (first_side != DIRECT_FORM_FACE
                                 || (first_id != 0 && first_id != u32::MAX)))
-                            .then_some(FaceCandidate::Explicit(first_side))
+                            .then_some(StatedFace::Explicit(first_side))
                     })
-            };
-            raw_candidates.push(candidate);
-        }
-        if duplicate_offset {
-            return true;
-        }
-        let has_explicit_one = active_slots
-            .iter()
-            .zip(&raw_candidates)
-            .any(|(entity, cand)| {
-                entity.is_some() && matches!(cand, Some(FaceCandidate::Explicit(DIRECT_FORM_FACE)))
             });
-        let mut resolved = vec![None; raw_offsets.len()];
-        let mut claimed = BTreeSet::new();
-        let mut duplicate_claim = false;
-        let mut outside_sides = false;
-        for (index, (entity, cand)) in active_slots.iter().zip(&raw_candidates).enumerate() {
-            if entity.is_none() {
-                continue;
-            }
-            let face = match cand {
-                Some(FaceCandidate::Explicit(face)) => Some(*face),
-                Some(FaceCandidate::DirectFormOne)
-                    if !has_explicit_one && sides.contains(&DIRECT_FORM_FACE) =>
-                {
-                    Some(DIRECT_FORM_FACE)
-                }
-                Some(FaceCandidate::DirectFormOne) | None => None,
-            };
-            if let Some(face) = face {
-                if !sides.contains(&face) {
-                    outside_sides = true;
-                    continue;
-                }
-                if !claimed.insert(face) {
-                    duplicate_claim = true;
-                }
-                resolved[index] = Some(face);
-            }
         }
-        let unnamed = active_slots
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entity)| {
-                (entity.is_some() && resolved[index].is_none()).then_some(index)
-            })
-            .collect::<Vec<_>>();
-        let mut remaining = sides.difference(&claimed).copied();
-        let active_curves = active_slots.iter().flatten().copied().collect::<Vec<_>>();
-        let open_end_records = active_curves
-            .iter()
-            .filter_map(|entity| {
-                let (start, end) = curve_endpoints(&entity.geometry)?;
-                Some(Record {
-                    sides: LineSides {
-                        state: 0,
-                        next_side: None,
-                    },
-                    read: Some((start, end, entity.id().clone())),
+        let mut named = NamedFaces::read(&stated, sides);
+        if let Some((last, face)) = named.last(sides) {
+            let ends = curves
+                .iter()
+                .filter_map(|entity| {
+                    let (start, end) = curve_endpoints(&entity.geometry)?;
+                    Some(Record {
+                        sides: LineSides {
+                            state: 0,
+                            next_side: None,
+                        },
+                        read: Some((start, end, entity.id().clone())),
+                    })
                 })
-            })
-            .collect::<Vec<_>>();
-        let only_circle = active_curves.len() == 1
-            && matches!(
-                active_curves[0].geometry.definition(),
-                SketchGeometryDefinition::Circle { .. }
-            );
-        let first_active = active_slots.iter().position(Option::is_some);
-        if !outside_sides && !duplicate_claim {
-            if let ([only_idx], Some(only_face), None) =
-                (unnamed.as_slice(), remaining.next(), remaining.next())
+                .collect::<Vec<_>>();
+            let only_circle = curves.len() == 1
+                && matches!(
+                    curves[0].geometry.definition(),
+                    SketchGeometryDefinition::Circle { .. }
+                );
+            if all_curves_mapped
+                && curves.len() == sides.len()
+                && (at_list_boundary[last] || last == 0)
+                && (only_circle || contour_closes(&ends))
             {
-                if all_curves_mapped
-                    && active_curves.len() == sides.len()
-                    && (at_list_boundary[*only_idx] || first_active == Some(*only_idx))
-                    && (only_circle || contour_closes(&open_end_records))
-                {
-                    resolved[*only_idx] = Some(only_face);
-                }
+                named.faces[last] = Some(face);
             }
         }
-        if resolved.iter().all(Option::is_none) {
+        if named.faces.iter().all(Option::is_none) {
             return false;
         }
-        for (entity, face) in active_slots.into_iter().zip(resolved) {
-            if let (Some(entity), Some(face)) = (entity, face) {
+        for (entity, face) in curves.into_iter().zip(named.faces) {
+            if let Some(face) = face {
                 self.by_face
                     .entry((source, face))
                     .or_default()

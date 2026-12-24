@@ -414,7 +414,7 @@ fn axis_input(
         }
     };
     let linear = source.read.tolerances.linear.get();
-    let along = |axis: &AxisValue| (axis.origin.get(), Vector3::from(axis.direction));
+    let along = |axis: &AxisValue| (axis.origin.get(), axis.direction);
     let lines = own
         .as_ref()
         .zip(line)
@@ -422,7 +422,7 @@ fn axis_input(
     let agrees = lines.map(|(own, line)| same_axis_line_within(own, line, linear));
     let reversed = lines
         .filter(|_| agrees == Some(true) && relation.is_some())
-        .map(|(own, line)| own.1.dot(line.1) < 0.0);
+        .map(|(own, line)| own.1.as_raw().dot(*line.1.as_raw()) < 0.0);
     let picks = if agrees == Some(false) && !by_identity {
         Vec::new()
     } else {
@@ -659,7 +659,7 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane);
     let (pick, resolved) = match plane {
         Some(plane) => {
-            let resolved = super::datum::work_plane(plane);
+            let resolved = super::datum::work_plane(plane, &source.read.tolerances);
             if resolved.is_some()
                 && stored.plane_scope_record_index.is_none()
                 && stored.construction_plane_scope.is_none()
