@@ -43,7 +43,7 @@ use super::draft::exact_draft_operation_with_owners;
 use super::emboss::exact_emboss_construction;
 use super::extrude::place_words::exact_extrude_target_words;
 use super::extrude::side_controls::exact_extrude_side_controls;
-use super::extrude::walls::{exact_extrude_walls, stores_wall_block};
+use super::extrude::walls::{exact_extrude_walls, stores_wall_block, withhold_absent_walls};
 use super::extrude::{
     exact_extrude_prologue_with_canonical_length, exact_typed_extrude_prologue, ExtrudeScopeSpan,
 };
@@ -85,6 +85,7 @@ use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::property_block::PropertyBlock;
 use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
+use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
 use crate::design::decode::canvas::typed_canvas_reference;
 use crate::design::decode::operands::construction_groups::RecordFrame;
 use crate::design::decode::text::design_record_id;
@@ -612,6 +613,15 @@ fn decode_header_chunk(
         if !should_keep_scope(mode, &scope.kind(), header.record_index, owner_targets) {
             continue;
         }
+        let extrude_version = class_types
+            .get(&scope.class_tag.code())
+            .filter(|row| {
+                row.type_guid
+                    .as_str()
+                    .eq_ignore_ascii_case(EXTRUDE_TYPE_GUID)
+            })
+            .map(|row| row.version);
+        withhold_absent_walls(&mut scope, extrude_version);
         losses.extend(super::assembly_v3::unverified_slot_reference(
             bytes,
             &scope,
@@ -656,21 +666,27 @@ fn decode_header_chunk(
             ":design-parameter-scope#",
             scope.byte_offset(),
         );
-        if scope.kind() == scope::DesignFeatureKind::Extrude && scope.extrude_prologue().is_none() {
+        if scope.kind() == scope::DesignFeatureKind::Extrude {
             let start = usize::try_from(scope.byte_offset())
                 .map_err(|_| CodecError::malformed("F3D Extrude scope offset"))?;
-            let count_at = usize::try_from(scope.reference_count_offset())
-                .map_err(|_| CodecError::malformed("F3D Extrude reference-count offset"))?;
-            losses.push(super::extrude::extrude_prologue_loss(
-                bytes,
-                start,
-                count_at,
-                &scope
-                    .reference_members()
-                    .values()
-                    .copied()
-                    .collect::<Vec<_>>(),
-            ));
+            if let Some(prologue) = scope.extrude_prologue() {
+                losses.extend(super::extrude::decoded_prologue_losses(
+                    bytes, start, &scope.id, prologue,
+                ));
+            } else {
+                let count_at = usize::try_from(scope.reference_count_offset())
+                    .map_err(|_| CodecError::malformed("F3D Extrude reference-count offset"))?;
+                losses.push(super::extrude::extrude_prologue_loss(
+                    bytes,
+                    start,
+                    count_at,
+                    &scope
+                        .reference_members()
+                        .values()
+                        .copied()
+                        .collect::<Vec<_>>(),
+                ));
+            }
         }
         if scope.companion_suppressed.is_some() {
             losses.extend(reciprocal_hole_suppression_loss(bytes, &scope));
@@ -2407,6 +2423,12 @@ fn typed_scope_tail(
     })
 }
 
+/// The bytes before the paired header in which the feature-family name of a
+/// scope starts: the longest typed tail, a label of 256 UTF-16 code units, and
+/// an LP-UTF16 name of 256 code units.
+const SCOPE_NAME_SCAN_LEN: usize =
+    typed_tail::LEN + crate::bytes::TYPED_LOCAL_REFERENCE_LEN + 2 * 256 + 4 + 2 * 256;
+
 #[cfg(test)]
 pub(crate) fn parse_parameter_scope(
     bytes: &[u8],
@@ -2470,7 +2492,7 @@ pub(super) fn parse_registered_parameter_scope(
         let kind_scan_end = paired_at.checked_sub(72)?;
         let kind_offsets = (start.checked_add(11)?..paired_at)
             .rev()
-            .take(590 + 4 + 2 * 256)
+            .take(SCOPE_NAME_SCAN_LEN)
             .rev()
             .take_while(|at| *at < kind_scan_end);
         let move_face_frame = type_family.as_ref().map_or_else(
@@ -2572,9 +2594,10 @@ pub(super) fn parse_registered_parameter_scope(
             let extended_named =
                 kind == "Combine" || (registered_boundary_fill && kind == "BoundaryFill");
             let named_tail = label_units > 0
-                && tail_length <= 590
                 && (plain_scope_tail(bytes, kind_end, paired_at, None).is_some_and(|tail| {
-                    extended_named || tail.references.extra_bytes() == Some(0)
+                    extended_named
+                        || tail.references.associated.is_empty()
+                            && tail.references.closing.is_none()
                 }) || (kind == "Hole"
                     && named_reciprocal_hole_history(
                         bytes.get(kind_end..paired_at)?,
@@ -2956,7 +2979,7 @@ pub(super) fn parse_registered_parameter_scope(
         };
         let extrude_walls = extrude_prologue
             .as_ref()
-            .filter(|prologue| stores_wall_block(prologue, typed_references))
+            .filter(|prologue| stores_wall_block(prologue, typed_references, None))
             .and_then(|prologue| {
                 exact_extrude_walls(bytes, prologue, *reference_count_at, reference_members)
             });
@@ -3543,8 +3566,10 @@ fn plain_scope_tail(
     assemble: Option<u32>,
 ) -> Option<PlainScopeTail> {
     let bytes = bytes.get(..paired_at)?;
-    let label_end = if View::u32_le_at(bytes, kind_end.checked_add(named_tail::LABEL_LENGTH)?)? == 0
-    {
+    let labeled = View::u32_le_at(bytes, kind_end.checked_add(named_tail::LABEL_LENGTH)?)? != 0;
+    let label_end = if labeled {
+        tail_label(bytes, kind_end)?.1
+    } else {
         if View::u32_le_at(bytes, kind_end)? == 0
             || bytes.get(
                 kind_end.checked_add(named_tail::ZERO_WORD)?
@@ -3554,8 +3579,6 @@ fn plain_scope_tail(
             return None;
         }
         named_tail::ASSOCIATED_COUNT
-    } else {
-        tail_label(bytes, kind_end)?.1
     };
     let mut cursor = kind_end.checked_add(label_end)?;
     let count = usize::try_from(View::u32_le_at(bytes, cursor)?).ok()?;
@@ -3573,18 +3596,28 @@ fn plain_scope_tail(
     cursor = state_end;
     named_scope_reference(bytes, &mut cursor)?.into_local()?;
     let head = PlainScopeTailHead {
+        labeled,
         associated,
         state_at,
         state,
         slot_at: cursor,
     };
-    sole(OptionalTailReference::ALL.into_iter().filter_map(|slot| {
-        plain_scope_tail_after_slot(bytes, kind_end, paired_at, assemble, &head, slot)
-    }))
+    let without_second_epoch = labeled.then_some((OptionalTailReference::Absent, false));
+    sole(
+        OptionalTailReference::ALL
+            .into_iter()
+            .map(|slot| (slot, true))
+            .chain(without_second_epoch)
+            .filter_map(|form| {
+                plain_scope_tail_after_slot(bytes, kind_end, paired_at, assemble, &head, form)
+            }),
+    )
 }
 
 /// The fields of a plain scope tail before the reference slot.
 struct PlainScopeTailHead<'a> {
+    /// The tail stores a custom label.
+    labeled: bool,
     associated: Vec<crate::records::identity::Located<u32>>,
     state_at: usize,
     state: &'a [u8],
@@ -3592,16 +3625,18 @@ struct PlainScopeTailHead<'a> {
 }
 
 /// The rest of a plain scope tail after the first tail reference, read with
-/// the reference slot form `slot`.
+/// the reference slot form `slot`, and with a second evaluation epoch where
+/// `second_epoch` holds.
 fn plain_scope_tail_after_slot(
     bytes: &[u8],
     kind_end: usize,
     paired_at: usize,
     assemble: Option<u32>,
     head: &PlainScopeTailHead<'_>,
-    slot: OptionalTailReference,
+    (slot, second_epoch): (OptionalTailReference, bool),
 ) -> Option<PlainScopeTail> {
     let PlainScopeTailHead {
+        labeled,
         associated,
         state_at,
         state,
@@ -3630,10 +3665,12 @@ fn plain_scope_tail_after_slot(
     if !View::f64_le_at(bytes, duration_at)?.is_finite() {
         return None;
     }
-    let second_epoch_at = duration_at
+    cursor = duration_at
         .checked_add(named_tail::SECOND_EVALUATION_EPOCH - named_tail::EVALUATION_DURATION)?;
-    cursor = second_epoch_at
-        .checked_add(named_tail::SECOND_REFERENCE - named_tail::SECOND_EVALUATION_EPOCH)?;
+    if second_epoch {
+        cursor = cursor
+            .checked_add(named_tail::SECOND_REFERENCE - named_tail::SECOND_EVALUATION_EPOCH)?;
+    }
     named_scope_reference(bytes, &mut cursor)?.into_local()?;
     let flags = named_tail::THIRD_REFERENCE - named_tail::LANE_FLAGS;
     let flag = |at: usize| bytes.get(at).is_some_and(|flag| *flag <= 1);
@@ -3643,9 +3680,11 @@ fn plain_scope_tail_after_slot(
         (bytes.get(at) == Some(&0) && at.checked_add(1)? == paired_at).then_some(closing)
     };
     // The 78-byte form stores `01` before the no-result and rolled-back
-    // flags; the 77-byte form omits it and has no extra references, except in
-    // the short closing form of an `Assemble` scope. Only the 78-byte form and
-    // that form store a reference in the slot, and only that form omits it.
+    // flags; the 77-byte form omits it and has no associated and no closing
+    // reference, except in the short closing form of an `Assemble` scope. A
+    // labeled tail and that form can store a reference in the slot of the
+    // 77-byte form or omit the slot. An unlabeled tail with either is a fixed
+    // tail.
     let long_form = (slot != OptionalTailReference::Absent
         && bytes.get(cursor) == Some(&1)
         && flag(cursor + 1)
@@ -3659,15 +3698,16 @@ fn plain_scope_tail_after_slot(
                 return None;
             }
             let closing = close(cursor + flags - 1)?;
-            let assemble_closing = assemble.is_some_and(|scope| {
-                matches!(associated, [first, _] if first.value == scope)
-                    && closing
-                        .as_ref()
-                        .is_some_and(|closing| closing.value == scope)
-            });
+            let assemble_closing = second_epoch
+                && assemble.is_some_and(|scope| {
+                    matches!(associated, [first, _] if first.value == scope)
+                        && closing
+                            .as_ref()
+                            .is_some_and(|closing| closing.value == scope)
+                });
             if !((associated.is_empty()
                 && closing.is_none()
-                && slot == OptionalTailReference::Null)
+                && (*labeled || slot == OptionalTailReference::Null))
                 || assemble_closing)
             {
                 return None;

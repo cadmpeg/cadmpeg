@@ -24,6 +24,7 @@ pub(crate) mod work_constructions;
 pub(crate) mod extrude_extent;
 mod fillet_variable_groups;
 mod split_groups;
+mod tail_marker;
 
 pub(crate) mod compact_owner;
 mod tracking_registration;
