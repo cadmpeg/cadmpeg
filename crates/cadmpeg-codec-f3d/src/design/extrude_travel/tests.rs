@@ -5,6 +5,7 @@ use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
 use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 use crate::test_support::extrusion::{distance, group, parameter, prologue};
+use cadmpeg_core::serde_erase::json;
 
 /// The travel of an extrusion with the extent, the parameters (in their
 /// stored units) and the limit groups.
@@ -13,10 +14,21 @@ fn stated(
     parameters: &[(&str, &str, f64)],
     limits: &[(u32, DesignExtrudeFaceRole)],
 ) -> ExtrudeTravel {
+    with_lanes(prologue, None, parameters, limits)
+}
+
+/// The travel of an extrusion that also stores numbers in fixed lanes.
+fn with_lanes(
+    prologue: DesignExtrudePrologue,
+    lanes: Option<DesignFixedExtrudeParameters>,
+    parameters: &[(&str, &str, f64)],
+    limits: &[(u32, DesignExtrudeFaceRole)],
+) -> ExtrudeTravel {
     let scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_prologue: Some(prologue),
+            fixed_extrude_parameters: lanes,
             ..DesignExtrudeScope::default()
         })),
         7,
@@ -40,6 +52,17 @@ fn stated(
         groups.iter(),
         &parameters.iter().collect::<Vec<_>>(),
     )
+    .unwrap()
+}
+
+/// The lanes of a first distance with `carrier` and of a second distance, in
+/// their stored unit.
+fn distances(carrier: &str, along: f64, against: f64) -> DesignFixedExtrudeParameters {
+    let scalar = |value: f64, record: u32| cadmpeg_core::json!({ "value": value, "record_index": record, "value_offset": 0 });
+    json::from_value(cadmpeg_core::json!({
+        "along_distance": { "carrier": carrier, "scalar": scalar(along, 11) },
+        "against_distance": scalar(against, 17)
+    }))
     .unwrap()
 }
 
@@ -217,4 +240,84 @@ fn an_extrusion_through_all_to_a_face_ends_at_its_face_group() {
     let extent = to(DesignExtrudeExtent::TwoSidedThroughAllToFace);
     let read = LimitGroups::read(extent, groups.iter());
     assert_eq!(read.end(), Some(&groups[0]));
+}
+
+/// A parameter and its fixed lane hold one number, so a pair that differs
+/// states none.
+#[test]
+fn a_distance_that_disagrees_with_its_lane_is_unread() {
+    let along = |stored| {
+        with_lanes(
+            to(DesignExtrudeExtent::TwoSidedDistance),
+            Some(distances("fixed_scalar", 0.5, 0.2)),
+            &[("AlongDistance", "mm", stored)],
+            &[],
+        )
+    };
+    let agrees = along(0.5);
+    assert_eq!(agrees.sides, TravelSides::Two(distance(5.0), distance(2.0)));
+    assert_ne!(along(0.6).sides, agrees.sides);
+    assert_eq!(along(0.6).heights(), None);
+}
+
+/// A distance construction stores a magnitude, and the prologue its side.
+#[test]
+fn two_distances_without_a_sign_run_on_the_stored_side() {
+    for reversed in [false, true] {
+        let mut prologue = to(DesignExtrudeExtent::TwoSidedDistance);
+        let DesignExtrudePrologue::ReferenceAware {
+            direction_reversed, ..
+        } = &mut prologue
+        else {
+            panic!("reference-aware prologue");
+        };
+        *direction_reversed = reversed;
+        let lanes = distances("distance_construction", 0.5, 0.2);
+        let travel = with_lanes(prologue, Some(lanes), &[], &[]);
+        assert_eq!(travel.reversed, Some(reversed));
+        assert_eq!(travel.sides, TravelSides::Two(distance(5.0), distance(2.0)));
+        let ends = if reversed { [-5.0, 2.0] } else { [5.0, -2.0] };
+        assert_eq!(travel.heights(), Some(ends));
+    }
+}
+
+#[test]
+fn an_extrusion_with_one_of_two_distances_has_no_heights() {
+    for role in ["AlongDistance", "AgainstDistance"] {
+        let travel = stated(
+            to(DesignExtrudeExtent::TwoSidedDistance),
+            &[(role, "mm", 0.5)],
+            &[],
+        );
+        assert_eq!(travel.heights(), None);
+    }
+}
+
+#[test]
+fn the_heights_are_the_two_ends_above_the_plane_of_the_profile() {
+    let moved = prologue(
+        DesignExtrudeExtent::OneSidedDistance,
+        DesignExtrudeStart::OffsetProfilePlane,
+    );
+    for (along, heights) in [(0.5, [1.0, 6.0]), (-0.5, [1.0, -4.0])] {
+        let parameters = [("AlongDistance", "mm", along), ("ProfileOffset", "mm", 0.1)];
+        assert_eq!(stated(moved, &parameters, &[]).heights(), Some(heights));
+    }
+    let same_side = stated(
+        to(DesignExtrudeExtent::TwoSidedDistance),
+        &[
+            ("AlongDistance", "mm", -0.2),
+            ("AgainstDistance", "mm", 0.5),
+        ],
+        &[],
+    );
+    assert_eq!(same_side.heights(), Some([-2.0, -5.0]));
+    let through = stated(to(DesignExtrudeExtent::OneSidedThroughAll), &[], &[]);
+    assert_eq!(through.heights(), None);
+    let drafted = stated(
+        to(DesignExtrudeExtent::OneSidedDistance),
+        &[("AlongDistance", "mm", 0.5), ("TaperAngle", "deg", 0.1)],
+        &[],
+    );
+    assert_eq!(drafted.heights(), None);
 }
