@@ -85,6 +85,7 @@ mod pipe;
 mod placed;
 mod primitive;
 pub(crate) mod primitive_placement;
+mod refold;
 pub(crate) mod resolve;
 mod revolve;
 mod shape_copy;

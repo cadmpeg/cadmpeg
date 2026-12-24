@@ -5327,6 +5327,18 @@ sha256 = "acbd87b4062229b0be8b1c8ecc8c01ffd2363b2eb0ca9e7aeecf98306dbb1d29"
 notes = "CC0 recipe S02f, SheetMetal add-on. S02a with gaps 30 and 20, which cut rectangular reliefs."
 
 [[file]]
+filename = "freecad_fcstd/fixtures/recipes/1.0.2-S12a.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "CAD Fixture Recipes contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.0.2"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "0b72512576b787279e93f99f4ceeaaf07b2658273690b1c5f61f641bdab0509e"
+notes = "CC0 recipe S12a, SheetMetal add-on. flattened 2 mm sheet with a cutout, folded 90 degrees along a sketched line, bend radius 1 mm."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/recipes/1.1.4-S02a.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
