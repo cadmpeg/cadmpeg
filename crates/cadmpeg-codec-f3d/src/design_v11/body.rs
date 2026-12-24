@@ -767,6 +767,9 @@ fn operation(
             .as_ref()
             .and_then(|stored| super::mesh::mesh(stored, source)),
         DesignScopePayload::Native(_) if scope.stores_inline_mesh() => stored::inline_mesh(source),
+        DesignScopePayload::GenerateFaceGroups(Some(stored)) => {
+            super::mesh::face_groups(stored, source)
+        }
         DesignScopePayload::BaseFeature(stored) => stored::base(stored.as_ref(), source),
         DesignScopePayload::BaseMeshFeature => stored::meshes(source),
         DesignScopePayload::Form => stored::form(source),

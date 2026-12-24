@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::decode::joint_descent::bind_linked_operand;
-use crate::design::assembly::operand_keys::KeyedChildren;
 use crate::records::feature::scope_joint::{Operand, OperandContainer};
+use crate::tree::operand_keys::KeyedChildren;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::ids::OccurrenceId;
 use std::collections::BTreeMap;

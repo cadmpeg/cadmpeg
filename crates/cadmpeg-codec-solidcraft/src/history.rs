@@ -33,7 +33,7 @@ use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, F
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
-use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, NameTable, TopoName};
@@ -57,7 +57,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeReal};
+use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
@@ -629,7 +629,8 @@ fn unit_of(kind: Kind, declared: Option<&str>) -> Option<Unit> {
         Kind::Angle => UnitSymbol::Rad,
         Kind::Unitless => return None,
     };
-    expr::single_unit(declared.and_then(expr::symbol).unwrap_or(default))
+    let symbol = declared.and_then(expr::symbol).unwrap_or(default);
+    Some(Unit::from(symbol))
 }
 
 fn value_kind(kind: Kind) -> ValueKind {
@@ -640,49 +641,29 @@ fn value_kind(kind: Kind) -> ValueKind {
     })
 }
 
-/// A native expression must carry text, so a lone reference goes in `unplaced`.
-fn source_expression(text: &str, references: &BTreeSet<String>) -> Result<Expression, CodecError> {
+/// The source text `text`, which reads the parameters `references`.
+fn source_expression(text: &str, references: &BTreeSet<String>) -> Expression {
+    let reference = |name: &str| ParameterRef {
+        target: RefTarget::Parameter(make::parameter_id(name)),
+        through: None,
+    };
     let word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut tokens = Vec::new();
-    let mut literal = String::new();
-    let mut rest = text;
-    while let Some(first) = rest.chars().next() {
-        let length = if word(first) {
-            rest.find(|c| !word(c)).unwrap_or(rest.len())
-        } else {
-            first.len_utf8()
-        };
-        let (token, tail) = rest.split_at(length);
-        if references.contains(token) {
-            if !literal.is_empty() {
-                tokens.push(ExpressionToken::Text(std::mem::take(&mut literal)));
-            }
-            tokens.push(ExpressionToken::Reference(ParameterRef {
-                target: RefTarget::Parameter(make::parameter_id(token)),
-                through: None,
-            }));
-        } else {
-            literal.push_str(token);
-        }
-        rest = tail;
-    }
-    if !literal.is_empty() {
-        tokens.push(ExpressionToken::Text(literal));
-    }
-    let mut unplaced = Vec::new();
-    if matches!(tokens.as_slice(), [ExpressionToken::Reference(_)]) {
-        if let Some(ExpressionToken::Reference(reference)) = tokens.pop() {
-            tokens.push(ExpressionToken::Text(text.to_owned()));
-            unplaced.push(reference);
+    let mut placed = Vec::new();
+    let mut at = 0;
+    while let Some(start) = text[at..].find(word).map(|offset| at + offset) {
+        at = text[start..]
+            .find(|c| !word(c))
+            .map_or(text.len(), |offset| start + offset);
+        if references.contains(&text[start..at]) {
+            placed.push((start..at, reference(&text[start..at])));
         }
     }
-    Ok(Expression::Source {
-        dialect: ExpressionDialect::Native(
-            make::text("solidcraft").ok_or_else(|| malformed("the dialect name is blank"))?,
-        ),
-        tokens,
-        unplaced,
-    })
+    Expression::source(
+        ExpressionDialect::Native(cadmpeg_core::nonblank_const!("solidcraft")),
+        text,
+        placed,
+        references.iter().map(|name| reference(name)),
+    )
 }
 
 impl Walk<'_, '_> {
@@ -797,7 +778,7 @@ impl Walk<'_, '_> {
                 },
                 definition: ParameterDefinition::Expression(match node {
                     Some(node) => Expression::Neutral(Neutral(node)),
-                    None => source_expression(text, &references)?,
+                    None => source_expression(text, &references),
                 }),
                 value: if let Some(integer) = integer {
                     Some(ParameterValue::Integer(integer))
@@ -834,12 +815,9 @@ impl Walk<'_, '_> {
                     "definition",
                     Exactness::Inferred,
                 )?;
-                ParameterDefinition::Expression(match NonNegativeReal::new(parameter.value) {
-                    Some(value) => Expression::Neutral(Neutral(Node::Number {
-                        value,
-                        unit: unit.clone(),
-                    })),
-                    None => source_expression(&parameter.value.to_string(), &BTreeSet::new())?,
+                ParameterDefinition::Expression(match Node::stored(parameter.value, unit.clone()) {
+                    Some(literal) => Expression::Neutral(Neutral(literal)),
+                    None => source_expression(&parameter.value.to_string(), &BTreeSet::new()),
                 })
             };
             self.ir.design.parameters.push(DesignParameter {

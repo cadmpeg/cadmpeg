@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod motion_link;
-pub(crate) mod operand_keys;
 pub(crate) mod rigid_group_poses;
 pub(crate) mod separate_joint;
 
@@ -3330,7 +3329,7 @@ mod tests {
             for depth in [DecodeDepth::Geometry, DecodeDepth::Design] {
                 let projection = project(std::slice::from_ref(&unmapped));
                 assert!(matches!(kind(&projection), JointMotion::Native(_)));
-                assert_eq!(at(projection, depth), [undecoded.clone()]);
+                assert_eq!(at(projection, depth), std::slice::from_ref(&undecoded));
             }
         }
     }
