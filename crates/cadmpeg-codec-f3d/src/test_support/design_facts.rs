@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 use serde_json::Value;
 
@@ -31,6 +32,24 @@ pub(crate) fn feature<'a>(ir: &'a Value, name: &str) -> &'a Value {
 pub(crate) fn operation<'a>(feature: &'a Value, kind: &str) -> &'a Value {
     let operation = &feature["definition"]["operation"];
     assert_eq!(operation["kind"], kind, "{feature}");
+    &operation["value"]
+}
+
+/// The value of the one operation of kind `kind` that the features of `ir`
+/// state. A failure lists the features and `losses`.
+#[track_caller]
+pub(crate) fn sole_operation<'a>(ir: &'a Value, kind: &str, losses: &[LossNote]) -> &'a Value {
+    let mut operations = rows(&ir["design"]["features"])
+        .iter()
+        .map(|feature| &feature["definition"]["operation"])
+        .filter(|operation| operation["kind"] == kind);
+    let operation = operations.next().unwrap_or_else(|| {
+        panic!(
+            "no {kind} operation: {} {losses:#?}",
+            ir["design"]["features"]
+        )
+    });
+    assert!(operations.next().is_none(), "one {kind} operation");
     &operation["value"]
 }
 
@@ -99,6 +118,7 @@ pub(crate) fn history_graph(
         },
         &native.design_component_naming_spaces,
         &native.asm_histories,
+        &native.design_feature_timelines,
     )
 }
 

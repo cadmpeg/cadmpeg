@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::{operand_groups::validate_edge_identity_operands, Ctx};
+use super::super::operand_groups::validate_edge_identity_operands;
 use std::collections::HashMap;
 
 fn native() -> crate::native::F3dNative {
@@ -37,12 +37,7 @@ fn edge_identity_valid_slot_has_no_finding() {
                 ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
             )
             .unwrap();
-        let ctx = Ctx::new(
-            &ir,
-            &native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let ctx = super::validation_ctx(&ir, &native, service_ctx);
         let mut findings = Vec::new();
         let records =
             validate_edge_identity_operands(&ctx, &mut findings, &[], &HashMap::new()).unwrap();
@@ -73,12 +68,7 @@ fn edge_identity_rechecks_stored_candidates_under_the_depth_limit() {
     let mut policy = DecodePolicy::service();
     policy.limits.max_recursion_depth = 1;
     let limited = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    let ctx = Ctx::new(
-        &ir,
-        &native,
-        &limited,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-    );
+    let ctx = super::validation_ctx(&ir, &native, &limited);
     let mut findings = Vec::new();
     assert!(matches!(
         validate_edge_identity_operands(&ctx, &mut findings, &[], &HashMap::new()),
@@ -88,12 +78,7 @@ fn edge_identity_rechecks_stored_candidates_under_the_depth_limit() {
 
     policy.limits.max_recursion_depth = 2;
     let admitted = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    let ctx = Ctx::new(
-        &ir,
-        &native,
-        &admitted,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-    );
+    let ctx = super::validation_ctx(&ir, &native, &admitted);
     let records =
         validate_edge_identity_operands(&ctx, &mut findings, &[], &HashMap::new()).unwrap();
     assert!(records.is_empty());

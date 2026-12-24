@@ -9,6 +9,7 @@ use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::CadIr;
 
 use crate::export::Builder;
+use crate::test_support::assert_valid;
 use crate::test_support::exchange::{decode_inline, export};
 use crate::StepSchema;
 
@@ -110,8 +111,7 @@ fn defaulted_spline_curve_subtypes_derive_knot_vectors() {
     let rational = nurbs("step:data:curve#7");
     assert_eq!(rational.knots().as_slice(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
     assert_eq!(rational.pole_rows().weights(), Some(vec![1.0, 0.5, 1.0]));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -168,8 +168,7 @@ fn defaulted_spline_surface_subtypes_derive_axis_knot_vectors() {
         nurbs("step:data:surface#12").v_knots().as_slice(),
         [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -202,8 +201,7 @@ fn complex_rational_quasi_uniform_surface_decodes_with_weight_grid() {
         nurbs.pole_grid().weights().map(|rows| rows.concat()),
         Some(vec![1.0, 0.5, 1.0, 0.5, 1.0, 1.0])
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -277,8 +275,7 @@ fn deferred_surface_dependencies_resolve_independent_of_record_order() {
         .iter()
         .any(|surface| surface.id.as_str() == "step:data:surface#7"));
     assert_eq!(result.ir().geometry.bodies.len(), 1);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]

@@ -18,9 +18,11 @@ use cadmpeg_asm::asm_header;
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
+use crate::test_support::native_fixture::{decode_full, f3d_native, update_f3d_native};
+use crate::test_support::round_trip::{decode_smbh, into_source_less, write, write_and_decode};
 use crate::test_support::smbh_blends_fixture::synthetic_full_rolling_ball_smbh;
 use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_procedural_curve_smbh;
+use crate::test_support::smbh_geometry_fixture::dangle_last_reference;
 use crate::test_support::smbh_geometry_fixture::{
     synthetic_free_vertex_body_smbh, synthetic_geometry_smbh,
     synthetic_geometry_with_degenerate_curve_smbh, synthetic_geometry_with_face_attribute_smbh,
@@ -31,13 +33,53 @@ use crate::test_support::smbh_surfaces_fixture::synthetic_exact_spl_sur_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 
+/// `ir` again, with its decoded ids moved under `prefix`.
+#[track_caller]
+fn renamed_copy(ir: &cadmpeg_ir::CadIr, prefix: &str, context: &str) -> cadmpeg_ir::CadIr {
+    let json = ir
+        .to_canonical_json()
+        .expect("canonical JSON")
+        .replace("f3d:brep:", prefix);
+    cadmpeg_ir::document::CadIr::from_json(&json).expect(context)
+}
+
+/// Move the edges, vertices, points, and curves of `from` into `ir`.
+fn append_wire_carriers(ir: &mut cadmpeg_ir::CadIr, from: &mut cadmpeg_ir::CadIr) {
+    ir.geometry.edges.append(&mut from.geometry.edges);
+    ir.geometry.vertices.append(&mut from.geometry.vertices);
+    ir.geometry.points.append(&mut from.geometry.points);
+    ir.geometry.curves.append(&mut from.geometry.curves);
+}
+
+/// The generated model of `smbh`, with no source image and its first wire on
+/// the inward side.
+#[track_caller]
+fn inward_wire(smbh: &[u8]) -> cadmpeg_ir::CadIr {
+    let mut source_less = into_source_less(decode_full(&f3d_with_smbh(smbh)));
+    update_f3d_native(&mut source_less, |native| {
+        native.wire_topologies[0].side = cadmpeg_asm::brep::records::WireSide::In;
+    });
+    source_less
+}
+
+#[track_caller]
+fn assert_valid(ir: &cadmpeg_ir::CadIr, label: &str) {
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(ir).expect("validate the neutral model");
+    assert!(
+        validation.is_ok(),
+        "{label} findings: {:?}",
+        validation.findings
+    );
+}
+
 #[test]
 fn decode_builds_valid_topology_and_geometry() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
 
     let f3d = f3d_with_smbh(&synthetic_geometry_smbh());
-    let result = EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&f3d));
+    let result = EditableDecodeResult::from(decode_full(&f3d));
 
     assert!(result.report().geometry_transferred());
     assert!(result
@@ -166,9 +208,7 @@ fn history_topology_decode_matches_full_brep_graph() {
 
 #[test]
 fn decode_transfers_generated_wire_body_topology() {
-    let result = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
-        &synthetic_wire_body_smbh(),
-    ));
+    let result = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
     let mut result = EditableDecodeResult::from(result);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
@@ -205,7 +245,7 @@ fn decode_transfers_generated_wire_body_topology() {
     let mut edited = Vec::new();
     crate::test_support::plan_inherited_write(result.ir(), result.source_fidelity(), &mut edited)
         .expect("wire-side retained edit");
-    let edited = crate::test_support::native_fixture::decode_full(&edited);
+    let edited = decode_full(&edited);
     assert_eq!(
         f3d_native(edited.ir()).wire_topologies[0].side,
         cadmpeg_asm::brep::records::WireSide::In
@@ -219,11 +259,10 @@ fn decode_transfers_generated_wire_body_topology() {
     );
 }
 
-#[test]
-fn decode_transfers_isolated_vertex_wire_topology() {
-    let result = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
-        &synthetic_free_vertex_body_smbh(),
-    ));
+/// The one wire body of `result` holds its one vertex, at the generated point,
+/// as a free vertex of its shell.
+#[track_caller]
+fn assert_free_vertex_wire(result: &cadmpeg_ir::codec::DecodeResult) {
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
         result.ir().geometry.bodies[0].kind,
@@ -232,7 +271,6 @@ fn decode_transfers_isolated_vertex_wire_topology() {
     assert!(result.ir().geometry.shells[0].wire_edges().next().is_none());
     assert_eq!(result.ir().geometry.shells[0].free_vertices().count(), 1);
     assert_eq!(result.ir().geometry.vertices.len(), 1);
-    assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(
         result.ir().geometry.points[0].position().get(),
         cadmpeg_ir::math::Point3::new(10.0, 20.0, 30.0)
@@ -244,6 +282,13 @@ fn decode_transfers_isolated_vertex_wire_topology() {
         wire.members.free_vertex().cloned(),
         Some(result.ir().geometry.vertices[0].id.clone())
     );
+}
+
+#[test]
+fn decode_transfers_isolated_vertex_wire_topology() {
+    let result = decode_full(&f3d_with_smbh(&synthetic_free_vertex_body_smbh()));
+    assert_free_vertex_wire(&result);
+    assert_eq!(result.ir().geometry.points.len(), 1);
     let validation =
         cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
@@ -424,34 +469,20 @@ fn generated_source_less_writes_general_face_wire_body() {
 
 #[test]
 fn generated_source_less_writes_general_face_and_point_wire_body() {
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_mixed_face_wire_body_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("generated mixed body decode");
-    let free = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_free_vertex_body_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("generated free-vertex body decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let renamed = free
-        .ir()
-        .to_canonical_json()
-        .expect("canonical free-vertex JSON")
-        .replace("f3d:brep:", "generated:general_point_wire:");
-    let mut free =
-        cadmpeg_ir::document::CadIr::from_json(&renamed).expect("renamed free-vertex IR");
+    let decoded = decode_smbh(
+        &synthetic_mixed_face_wire_body_smbh(),
+        "generated mixed body decode",
+    );
+    let free = decode_smbh(
+        &synthetic_free_vertex_body_smbh(),
+        "generated free-vertex body decode",
+    );
+    let mut source_less = into_source_less(decoded);
+    let mut free = renamed_copy(
+        free.ir(),
+        "generated:general_point_wire:",
+        "renamed free-vertex IR",
+    );
     source_less.geometry.shells[0].add_free_vertex(free.geometry.vertices[0].id.clone());
     source_less
         .geometry
@@ -462,12 +493,10 @@ fn generated_source_less_writes_general_face_and_point_wire_body() {
         .points
         .append(&mut free.geometry.points);
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less face-and-point-wire body encode");
-    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
+    let round_trip = decode_full(&write(
+        &source_less,
+        "source-less face-and-point-wire body encode",
+    ));
     assert_eq!(round_trip.ir().geometry.bodies.len(), 1);
     assert_eq!(
         round_trip.ir().geometry.bodies[0].kind,
@@ -484,31 +513,18 @@ fn generated_source_less_writes_general_face_and_point_wire_body() {
         .wire_topologies
         .iter()
         .any(|wire| wire.members.edges().is_empty() && wire.members.free_vertex().is_some()));
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
-        .expect("validate the neutral model");
-    assert!(
-        validation.is_ok(),
-        "face-and-point-wire findings: {:?}",
-        validation.findings
-    );
+    assert_valid(round_trip.ir(), "face-and-point-wire");
 }
 
 #[test]
 fn generated_source_less_writes_solid_and_wire_bodies_together() {
     let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let decoded_wire = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_wire_body_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("generated wire body decode");
-    let wire_json = decoded_wire
-        .ir()
-        .to_canonical_json()
-        .expect("canonical wire JSON")
-        .replace("f3d:brep:", "generated:combined_wire:");
-    let mut wire =
-        cadmpeg_ir::document::CadIr::from_json(&wire_json).expect("renamed combined wire IR");
+    let decoded_wire = decode_smbh(&synthetic_wire_body_smbh(), "generated wire body decode");
+    let mut wire = renamed_copy(
+        decoded_wire.ir(),
+        "generated:combined_wire:",
+        "renamed combined wire IR",
+    );
     source_less
         .geometry
         .bodies
@@ -521,28 +537,13 @@ fn generated_source_less_writes_solid_and_wire_bodies_together() {
         .geometry
         .shells
         .append(&mut wire.geometry.shells);
-    source_less.geometry.edges.append(&mut wire.geometry.edges);
-    source_less
-        .geometry
-        .vertices
-        .append(&mut wire.geometry.vertices);
-    source_less
-        .geometry
-        .points
-        .append(&mut wire.geometry.points);
-    source_less
-        .geometry
-        .curves
-        .append(&mut wire.geometry.curves);
+    append_wire_carriers(&mut source_less, &mut wire);
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less solid-plus-wire encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less solid-plus-wire round trip");
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less solid-plus-wire encode",
+        "source-less solid-plus-wire round trip",
+    );
     assert_eq!(round_trip.ir().geometry.bodies.len(), 2);
     assert_eq!(
         round_trip
@@ -559,32 +560,12 @@ fn generated_source_less_writes_solid_and_wire_bodies_together() {
     );
     assert_eq!(round_trip.ir().geometry.faces.len(), 6);
     assert_eq!(round_trip.ir().geometry.shells[1].wire_edges().count(), 1);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
-        .expect("validate the neutral model");
-    assert!(
-        validation.is_ok(),
-        "combined-body findings: {:?}",
-        validation.findings
-    );
+    assert_valid(round_trip.ir(), "combined-body");
 }
 
 #[test]
 fn generated_source_less_writes_wire_body_topology() {
-    let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
-        &synthetic_wire_body_smbh(),
-    ));
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    update_f3d_native(&mut source_less, |native| {
-        native.wire_topologies[0].side = cadmpeg_asm::brep::records::WireSide::In;
-    });
+    let source_less = inward_wire(&synthetic_wire_body_smbh());
     let expected_curve = source_less.geometry.curves[0].geometry.clone();
     let expected_points = source_less
         .geometry
@@ -593,12 +574,7 @@ fn generated_source_less_writes_wire_body_topology() {
         .map(|point| point.position().get())
         .collect::<Vec<_>>();
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less wire body encode");
-    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
+    let round_trip = decode_full(&write(&source_less, "source-less wire body encode"));
     assert_eq!(round_trip.ir().geometry.bodies.len(), 1);
     assert_eq!(
         round_trip.ir().geometry.bodies[0].kind,
@@ -621,80 +597,23 @@ fn generated_source_less_writes_wire_body_topology() {
         expected_points
     );
     assert_eq!(round_trip.ir().geometry.curves[0].geometry, expected_curve);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
-        .expect("validate the neutral model");
-    assert!(
-        validation.is_ok(),
-        "wire findings: {:?}",
-        validation.findings
-    );
+    assert_valid(round_trip.ir(), "wire");
 }
 
 #[test]
 fn generated_source_less_writes_isolated_vertex_wire() {
-    let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
-        &synthetic_free_vertex_body_smbh(),
-    ));
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    update_f3d_native(&mut source_less, |native| {
-        native.wire_topologies[0].side = cadmpeg_asm::brep::records::WireSide::In;
-    });
-
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less free-vertex wire encode");
-    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
-    assert_eq!(round_trip.ir().geometry.bodies.len(), 1);
-    assert_eq!(
-        round_trip.ir().geometry.bodies[0].kind,
-        cadmpeg_ir::topology::BodyKind::Wire
-    );
-    assert!(round_trip.ir().geometry.shells[0]
-        .wire_edges()
-        .next()
-        .is_none());
-    assert_eq!(
-        round_trip.ir().geometry.shells[0].free_vertices().count(),
-        1
-    );
+    let source_less = inward_wire(&synthetic_free_vertex_body_smbh());
+    let round_trip = decode_full(&write(&source_less, "source-less free-vertex wire encode"));
+    assert_free_vertex_wire(&round_trip);
     assert!(round_trip.ir().geometry.edges.is_empty());
-    assert_eq!(round_trip.ir().geometry.vertices.len(), 1);
-    assert_eq!(
-        round_trip.ir().geometry.points[0].position().get(),
-        cadmpeg_ir::math::Point3::new(10.0, 20.0, 30.0)
-    );
-    assert!(f3d_native(round_trip.ir()).vertex_ownerships.is_empty());
     let wire = &f3d_native(round_trip.ir()).wire_topologies[0];
-    assert!(wire.members.edges().is_empty());
-    assert_eq!(
-        wire.members.free_vertex().cloned(),
-        Some(round_trip.ir().geometry.vertices[0].id.clone())
-    );
     assert_eq!(wire.side, cadmpeg_asm::brep::records::WireSide::In);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
-        .expect("validate the neutral model");
-    assert!(
-        validation.is_ok(),
-        "free-vertex findings: {:?}",
-        validation.findings
-    );
+    assert_valid(round_trip.ir(), "free-vertex");
 }
 
 #[test]
 fn generated_source_less_writes_edge_and_point_wires_on_one_shell() {
-    let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
-        &synthetic_wire_body_smbh(),
-    ));
+    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
     let free = F3dCodec
         .decode(
             &mut Cursor::new(f3d_with_smbh(&synthetic_free_vertex_body_smbh())),
@@ -734,7 +653,7 @@ fn generated_source_less_writes_edge_and_point_wires_on_one_shell() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less mixed-wire shell encode");
-    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
+    let round_trip = decode_full(&encoded);
     assert_eq!(round_trip.ir().geometry.shells[0].wire_edges().count(), 1);
     assert_eq!(
         round_trip.ir().geometry.shells[0].free_vertices().count(),
@@ -770,24 +689,13 @@ fn generated_source_less_writes_edge_and_point_wires_on_one_shell() {
 
 #[test]
 fn generated_source_less_writes_two_independent_wire_bodies() {
-    let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
-        &synthetic_wire_body_smbh(),
-    ));
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let second_json = source_less
-        .to_canonical_json()
-        .expect("canonical wire JSON")
-        .replace("f3d:brep:", "generated:wire_two:");
-    let mut second =
-        cadmpeg_ir::document::CadIr::from_json(&second_json).expect("renamed second wire IR");
+    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
+    let mut source_less = into_source_less(decoded);
+    let mut second = renamed_copy(
+        &source_less,
+        "generated:wire_two:",
+        "renamed second wire IR",
+    );
     second.geometry.bodies[0].transform = Some(
         cadmpeg_ir::transform::Transform::affine([
             [1.0, 0.0, 0.0, 25.0],
@@ -808,31 +716,13 @@ fn generated_source_less_writes_two_independent_wire_bodies() {
         .geometry
         .shells
         .append(&mut second.geometry.shells);
-    source_less
-        .geometry
-        .edges
-        .append(&mut second.geometry.edges);
-    source_less
-        .geometry
-        .vertices
-        .append(&mut second.geometry.vertices);
-    source_less
-        .geometry
-        .points
-        .append(&mut second.geometry.points);
-    source_less
-        .geometry
-        .curves
-        .append(&mut second.geometry.curves);
+    append_wire_carriers(&mut source_less, &mut second);
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less two-wire-body encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less two-wire-body round trip");
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less two-wire-body encode",
+        "source-less two-wire-body round trip",
+    );
     assert_eq!(round_trip.ir().geometry.bodies.len(), 2);
     assert!(round_trip
         .ir()
@@ -851,94 +741,42 @@ fn generated_source_less_writes_two_independent_wire_bodies() {
             .rows()[0][3],
         25.0
     );
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
-        .expect("validate the neutral model");
-    assert!(
-        validation.is_ok(),
-        "wire findings: {:?}",
-        validation.findings
-    );
+    assert_valid(round_trip.ir(), "wire");
 }
 
 #[test]
 fn generated_source_less_writes_multi_edge_wire_ring() {
-    let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
-        &synthetic_wire_body_smbh(),
-    ));
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let second_json = source_less
-        .to_canonical_json()
-        .expect("canonical wire JSON")
-        .replace("f3d:brep:", "generated:wire_edge_two:");
-    let mut second =
-        cadmpeg_ir::document::CadIr::from_json(&second_json).expect("renamed second wire edge IR");
+    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
+    let mut source_less = into_source_less(decoded);
+    let mut second = renamed_copy(
+        &source_less,
+        "generated:wire_edge_two:",
+        "renamed second wire edge IR",
+    );
     let second_edge = second.geometry.edges[0].id.clone();
     source_less.geometry.shells[0].add_wire_edge(second_edge);
-    source_less
-        .geometry
-        .edges
-        .append(&mut second.geometry.edges);
-    source_less
-        .geometry
-        .vertices
-        .append(&mut second.geometry.vertices);
-    source_less
-        .geometry
-        .points
-        .append(&mut second.geometry.points);
-    source_less
-        .geometry
-        .curves
-        .append(&mut second.geometry.curves);
+    append_wire_carriers(&mut source_less, &mut second);
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less multi-edge wire encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less multi-edge wire round trip");
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less multi-edge wire encode",
+        "source-less multi-edge wire round trip",
+    );
     assert_eq!(round_trip.ir().geometry.shells[0].wire_edges().count(), 2);
     assert_eq!(round_trip.ir().geometry.edges.len(), 2);
     assert_eq!(round_trip.ir().geometry.curves.len(), 2);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
-        .expect("validate the neutral model");
-    assert!(
-        validation.is_ok(),
-        "wire findings: {:?}",
-        validation.findings
-    );
+    assert_valid(round_trip.ir(), "wire");
 }
 
 #[test]
 fn generated_source_less_writes_multi_region_wire_body() {
-    let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
-        &synthetic_wire_body_smbh(),
-    ));
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let second_json = source_less
-        .to_canonical_json()
-        .expect("canonical wire JSON")
-        .replace("f3d:brep:", "generated:wire_region_two:");
-    let mut second = cadmpeg_ir::document::CadIr::from_json(&second_json)
-        .expect("renamed second wire region IR");
+    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
+    let mut source_less = into_source_less(decoded);
+    let mut second = renamed_copy(
+        &source_less,
+        "generated:wire_region_two:",
+        "renamed second wire region IR",
+    );
     let body_id = source_less.geometry.bodies[0].id.clone();
     second.geometry.regions[0].body = body_id;
     source_less
@@ -949,31 +787,13 @@ fn generated_source_less_writes_multi_region_wire_body() {
         .geometry
         .shells
         .append(&mut second.geometry.shells);
-    source_less
-        .geometry
-        .edges
-        .append(&mut second.geometry.edges);
-    source_less
-        .geometry
-        .vertices
-        .append(&mut second.geometry.vertices);
-    source_less
-        .geometry
-        .points
-        .append(&mut second.geometry.points);
-    source_less
-        .geometry
-        .curves
-        .append(&mut second.geometry.curves);
+    append_wire_carriers(&mut source_less, &mut second);
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less multi-region wire encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less multi-region wire round trip");
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less multi-region wire encode",
+        "source-less multi-region wire round trip",
+    );
     assert_eq!(round_trip.ir().geometry.bodies.len(), 1);
     assert_eq!(
         round_trip
@@ -992,35 +812,18 @@ fn generated_source_less_writes_multi_region_wire_body() {
         .iter()
         .all(|region| region.body == round_trip.ir().geometry.bodies[0].id));
     assert_eq!(round_trip.ir().geometry.edges.len(), 2);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
-        .expect("validate the neutral model");
-    assert!(
-        validation.is_ok(),
-        "wire findings: {:?}",
-        validation.findings
-    );
+    assert_valid(round_trip.ir(), "wire");
 }
 
 #[test]
 fn generated_source_less_writes_multi_shell_wire_region() {
-    let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
-        &synthetic_wire_body_smbh(),
-    ));
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let second_json = source_less
-        .to_canonical_json()
-        .expect("canonical wire JSON")
-        .replace("f3d:brep:", "generated:wire_shell_two:");
-    let mut second =
-        cadmpeg_ir::document::CadIr::from_json(&second_json).expect("renamed second wire shell IR");
+    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
+    let mut source_less = into_source_less(decoded);
+    let mut second = renamed_copy(
+        &source_less,
+        "generated:wire_shell_two:",
+        "renamed second wire shell IR",
+    );
     let region_id = source_less.geometry.regions[0].id.clone();
     let shell_id = second.geometry.shells[0].id.clone();
     second.geometry.shells[0].region = region_id;
@@ -1029,31 +832,13 @@ fn generated_source_less_writes_multi_shell_wire_region() {
         .geometry
         .shells
         .append(&mut second.geometry.shells);
-    source_less
-        .geometry
-        .edges
-        .append(&mut second.geometry.edges);
-    source_less
-        .geometry
-        .vertices
-        .append(&mut second.geometry.vertices);
-    source_less
-        .geometry
-        .points
-        .append(&mut second.geometry.points);
-    source_less
-        .geometry
-        .curves
-        .append(&mut second.geometry.curves);
+    append_wire_carriers(&mut source_less, &mut second);
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less multi-shell wire encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less multi-shell wire round trip");
+    let round_trip = write_and_decode(
+        &source_less,
+        "source-less multi-shell wire encode",
+        "source-less multi-shell wire round trip",
+    );
     assert_eq!(round_trip.ir().geometry.bodies.len(), 1);
     assert_eq!(round_trip.ir().geometry.regions.len(), 1);
     assert_eq!(
@@ -1068,13 +853,7 @@ fn generated_source_less_writes_multi_shell_wire_region() {
         .iter()
         .all(|shell| shell.region == round_trip.ir().geometry.regions[0].id));
     assert_eq!(round_trip.ir().geometry.edges.len(), 2);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
-        .expect("validate the neutral model");
-    assert!(
-        validation.is_ok(),
-        "wire findings: {:?}",
-        validation.findings
-    );
+    assert_valid(round_trip.ir(), "wire");
 }
 
 #[test]
@@ -1517,26 +1296,12 @@ fn decode_reports_undecoded_edge_curve_kinds() {
 #[test]
 fn decode_reports_dangling_edge_curve_references() {
     let mut smbh = synthetic_geometry_smbh();
-    let start = asm_header::record_stream_start(&smbh).unwrap();
-    let limit = asm_header::solved_record_limit(&smbh).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &smbh,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
-    let edge = &records[10];
-    let record = &mut smbh[edge.offset..edge.offset + edge.len];
-    let curve_ref = record.iter().rposition(|byte| *byte == 0x0c).unwrap();
-    record[curve_ref + 1..curve_ref + 9].copy_from_slice(&999i64.to_le_bytes());
+    dangle_last_reference(&mut smbh, 10);
 
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("dangling curve reference remains a successful topology decode");
+    let result = decode_smbh(
+        &smbh,
+        "dangling curve reference remains a successful topology decode",
+    );
     let note = result
         .report()
         .losses

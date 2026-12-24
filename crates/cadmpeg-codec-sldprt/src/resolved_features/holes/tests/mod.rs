@@ -1,10 +1,13 @@
 //! Tests for the `holes` module.
 
+use crate::test_support::design::{line_entity, project_marker_sketches};
+use crate::test_support::history::history;
+use crate::test_support::records::history_feature;
 use std::collections::BTreeMap;
 
-use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+use crate::design_read::sketches::SketchEntity;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 
 use crate::records::FeatureSource;
@@ -47,30 +50,11 @@ fn profile_reference_plane_payload(with_component_frame: bool) -> Vec<u8> {
 }
 
 fn native_history() -> FeatureHistory {
-    FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::default(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![crate::records::Feature {
-            id: "native-hole".into(),
-            parent: "history".into(),
-            xml_tag: "HoleWizard".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(7),
-            ordinal: 0,
-            name: "Hole".into(),
-            kind: "HoleWizard".into(),
-            input_class: Some("moHoleWzd_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::default(),
-            dimension_properties: BTreeMap::default(),
-            properties: BTreeMap::default(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }
+    history(vec![crate::records::Feature {
+        xml_tag: "HoleWizard".into(),
+        source_id: FeatureSource::from_value(7),
+        ..history_feature("native-hole", "Hole", "HoleWizard", Some("moHoleWzd_c"))
+    }])
 }
 
 fn lane() -> FeatureInputLane {
@@ -208,49 +192,12 @@ fn table_top_position_sketch() -> (
     (history, vec![record_lane, marker_lane], position)
 }
 
-/// Runs the marker-backed sketch projection over `lanes`.
-fn project_marker_sketches(
-    nodes: &mut [crate::design_read::nodes::Node],
-    history: &FeatureHistory,
-    lanes: &[FeatureInputLane],
-) -> (Vec<crate::design_read::sketches::Sketch>, Vec<SketchEntity>) {
-    use crate::resolved_features::profiles::{
-        project_marker_backed_sketches, HeldMarkerGeometry, MarkerSketchEntities, MarkerSources,
-    };
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("fixture fits service policy");
-    let mut sketches = Vec::new();
-    let mut entities = Vec::new();
-    project_marker_backed_sketches(
-        &ctx,
-        nodes,
-        &mut sketches,
-        MarkerSketchEntities {
-            projected: &mut entities,
-            held: &mut HeldMarkerGeometry::default(),
-            texts: &mut Vec::new(),
-        },
-        MarkerSources {
-            histories: std::slice::from_ref(history),
-            lanes,
-            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-        },
-        &mut Vec::new(),
-    )
-    .expect("marker projection fits service policy");
-    (sketches, entities)
-}
-
 fn profile_line(sketch: &SketchId, ordinal: usize, start: Point2, end: Point2) -> SketchEntity {
-    SketchEntity::new(
-        SketchEntityId::mint(format!("synthetic:test:id#profile-line-{ordinal}")).unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+    line_entity(
+        format!("synthetic:test:id#profile-line-{ordinal}"),
+        sketch,
+        start,
+        end,
     )
 }
 

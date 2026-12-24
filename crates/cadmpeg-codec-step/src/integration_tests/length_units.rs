@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Integration tests for STEP length-unit reporting and assumed-default losses.
 
-use std::io::Cursor;
-
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::report::Severity;
 use serde_json::Value;
 
 use crate::loss::StepLossCode;
+use crate::test_support::exchange::decode_source;
 use crate::StepCodec;
 
 fn decode_exchange(data_section: &str) -> DecodeResult {
@@ -19,12 +18,7 @@ fn decode_exchange(data_section: &str) -> DecodeResult {
          FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\n\
          ENDSEC;\nDATA;\n{data_section}\nENDSEC;\nEND-ISO-10303-21;\n"
     );
-    StepCodec::default()
-        .decode(
-            &mut Cursor::new(source.as_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode inline STEP exchange")
+    decode_source(source.as_bytes())
 }
 
 fn step_length_unit_json(result: &DecodeResult) -> Value {

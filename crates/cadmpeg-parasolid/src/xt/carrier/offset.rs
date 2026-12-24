@@ -14,6 +14,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
+use cadmpeg_ir::eval::nurbs_domain_knots;
 use cadmpeg_ir::eval::{
     analytic_surface_parameters, finite_or_refusal, nurbs_surface_closest_parameter_with_budget,
     nurbs_surface_partials,
@@ -424,20 +425,9 @@ fn offset_candidate_sample_error<'a>(
 }
 
 fn nurbs_active_domain(surface: &NurbsSurface) -> Option<[[u64; 2]; 2]> {
-    let u_degree = usize::try_from(surface.u_degree()).ok()?;
-    let v_degree = usize::try_from(surface.v_degree()).ok()?;
-    let u_count = surface.u_count();
-    let v_count = surface.v_count();
-    Some([
-        [
-            surface.u_knots().get(u_degree)?.to_bits(),
-            surface.u_knots().get(u_count)?.to_bits(),
-        ],
-        [
-            surface.v_knots().get(v_degree)?.to_bits(),
-            surface.v_knots().get(v_count)?.to_bits(),
-        ],
-    ])
+    let u = nurbs_domain_knots(surface.u_degree(), surface.u_knots(), surface.u_count())?;
+    let v = nurbs_domain_knots(surface.v_degree(), surface.v_knots(), surface.v_count())?;
+    Some([u.map(f64::to_bits), v.map(f64::to_bits)])
 }
 
 struct HomogeneousSurfaceNet {
@@ -1562,15 +1552,8 @@ fn initial_surface_parameters_with_index_and_budget(
                 .map(|parameter| parameter.map(FinitePoint2::get))
             },
             |tolerance| {
-                fit_nurbs_surface_parameter(
-                    geometry_budget.ctx,
-                    nurbs,
-                    point,
-                    seed,
-                    tolerance,
-                    geometry_budget,
-                )
-                .map(|parameter| parameter.map(FinitePoint2::get))
+                fit_nurbs_surface_parameter(surface, nurbs, point, seed, tolerance, geometry_budget)
+                    .map(|parameter| parameter.map(FinitePoint2::get))
             },
         ),
         SurfaceGeometry::Procedural { construction, .. } => {
@@ -1842,7 +1825,7 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
         match geometry {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                 fit_nurbs_surface_parameter(
-                    geometry_budget.ctx,
+                    surface,
                     nurbs,
                     point,
                     seed,

@@ -6,6 +6,7 @@
 //! completion-budget facts a host reports; it constructs no loss note and
 //! carries no host vocabulary.
 
+use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::ids::{BodyId, FaceId, LoopId};
@@ -762,18 +763,14 @@ pub struct UnresolvedLaneCauses<'a>(&'a [(LaneSupportClass, LaneGeometryFailure,
 
 impl std::fmt::Display for UnresolvedLaneCauses<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (position, (class, failure, count)) in self.0.iter().enumerate() {
-            if position > 0 {
-                f.write_str("; ")?;
-            }
+        write_separated(f, self.0, "; ", |f, (class, failure, count)| {
             write!(
                 f,
                 "{count} on {} supports ({})",
                 class.label(),
                 failure.label()
-            )?;
-        }
-        Ok(())
+            )
+        })
     }
 }
 

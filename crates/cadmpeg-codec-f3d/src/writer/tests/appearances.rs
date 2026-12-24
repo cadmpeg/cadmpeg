@@ -16,8 +16,9 @@ use cadmpeg_ir::codec::write::EncodeInput;
 
 use cadmpeg_ir::codec::write::Encoder;
 
-use crate::test_support::native_fixture::{f3d_native_mut, update_f3d_native};
+use crate::test_support::native_fixture::f3d_native_mut;
 use crate::test_support::protein_fixture::generated_prism_instance_properties;
+use crate::test_support::round_trip::{rewrite_and_decode_full, write};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_instance_properties, f3d_with_smbh_and_protein,
@@ -59,11 +60,7 @@ fn generated_source_less_writes_unassigned_protein_appearance() {
         ]),
         textures: Vec::new(),
     }];
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less Protein appearance encode");
+    let encoded = write(&source_less, "source-less Protein appearance encode");
     let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(round_trip.ir().model.appearances.len(), 1);
     let appearance = &round_trip.ir().model.appearances[0];
@@ -200,33 +197,23 @@ fn generated_source_less_charges_the_second_visibility_of_a_body() {
 
 #[test]
 fn generated_f3d_regenerates_on_material_assignment_divergence() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = crate::test_support::native_fixture::decode_full(&source);
-    let (mut edited, _, fidelity) = decoded.into_parts();
-    update_f3d_native(&mut edited, |native| {
+    super::assert_protein_native_edit_declined("", |native| {
         native.design_material_assignments[0]
             .physical_token
             .as_mut()
             .expect("material field")
             .value = "PrismMaterial-019".into();
     });
-
-    crate::test_support::assert_patch_declined(&edited, Some(&fidelity), "");
 }
 
 #[test]
 fn generated_f3d_regenerates_on_partial_material_assignment_identity_edit() {
-    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
-    let decoded = crate::test_support::native_fixture::decode_full(&source);
-    let (mut edited, _, fidelity) = decoded.into_parts();
-    update_f3d_native(&mut edited, |native| {
+    super::assert_protein_native_edit_declined("", |native| {
         let assignment = &mut native.design_material_assignments[0];
         assignment.entity_id =
             crate::records::identity::DesignEntityId::try_from("0_986".to_owned())
                 .expect("valid entity ID");
     });
-
-    crate::test_support::assert_patch_declined(&edited, Some(&fidelity), "");
 }
 
 #[test]
@@ -275,10 +262,8 @@ fn generated_f3d_routes_appearance_edits_across_multiple_protein_assets() {
     edited.model.appearances[1].base_color =
         Some(cadmpeg_ir::topology::Color::new(0.6, 0.7, 0.8, 1.0).expect("valid color"));
 
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
-        .expect("multi-Protein appearance regeneration");
-    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
+    let round_trip =
+        rewrite_and_decode_full(&edited, &fidelity, "multi-Protein appearance regeneration");
     assert_eq!(round_trip.ir().model.appearances, edited.model.appearances);
 }
 
@@ -372,10 +357,7 @@ fn generated_f3d_rewrites_prism_scalar_properties() {
         cadmpeg_ir::scalar::FiniteReal::new(2.25).expect("finite scalar"),
     );
 
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
-        .expect("Prism scalar regeneration");
-    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
+    let round_trip = rewrite_and_decode_full(&edited, &fidelity, "Prism scalar regeneration");
     assert!(round_trip.ir().model.appearances.iter().any(|appearance| {
         appearance.schema.as_deref() == Some("PrismOpaqueSchema")
             && appearance

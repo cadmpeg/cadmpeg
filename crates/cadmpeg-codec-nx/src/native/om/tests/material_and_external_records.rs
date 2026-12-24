@@ -1,5 +1,7 @@
 use crate::container;
 use crate::om::reference_value::{DirectReference, RecordReference};
+use crate::test_support::decode_prt;
+use crate::test_support::nx_arena;
 use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_prt::assembly_with_external_paths;
 use crate::test_support::test_prt::prt_with_arrangements;
@@ -9,13 +11,9 @@ use crate::test_support::test_prt::prt_with_size_framed_om_section;
 use crate::test_support::test_prt::prt_with_two_bodies_and_rmfastload;
 use crate::test_support::test_prt::rmfastload_prt;
 use crate::test_support::test_streams::partition_stream;
-use crate::NxCodec;
 use cadmpeg_core::decode::ResourceDimension;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::Codec;
-use cadmpeg_ir::codec::DecodeOptions;
-use std::io::Cursor;
 fn native_fastload_result(
     adjust: impl FnOnce(&mut cadmpeg_core::decode::DecodePolicy),
 ) -> Result<
@@ -27,7 +25,7 @@ fn native_fastload_result(
 > {
     let file = rmfastload_prt();
 
-    crate::test_support::with_decode_context_over(&file, adjust, |ctx| {
+    cadmpeg_core::decode::test_support::with_decode_context_over(&file, adjust, |ctx| {
         let container = container::scan_bytes(file.as_slice())?;
         super::super::rmfastload_object_id_table(ctx, &container)
     })
@@ -51,18 +49,11 @@ fn decode_retains_strict_tiff_material_texture_assets() {
         ("/Root/materialsTif/Truncated", malformed.to_vec()),
     ]);
 
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("required invariant");
-    let assets = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<crate::native::om::material_texture::MaterialTextureAsset>(
-            "material_texture_assets",
-        )
-        .expect("required invariant");
+    let result = decode_prt(file);
+    let assets = nx_arena::<crate::native::om::material_texture::MaterialTextureAsset>(
+        result.ir(),
+        "material_texture_assets",
+    );
 
     assert_eq!(assets.len(), 1);
     assert_eq!(assets[0].name(), "AISI Steel 4340");
@@ -100,22 +91,15 @@ fn decode_joins_qaf_material_names_to_texture_assets() {
         ("/Root/qafmetadata", qaf.to_vec()),
     ]);
 
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("required invariant");
-    let namespace = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant");
-    let assets = namespace
-        .arena_as::<crate::native::om::material_texture::MaterialTextureAsset>(
-            "material_texture_assets",
-        )
-        .expect("required invariant");
-    let catalog = namespace
-        .arena_as::<super::super::MaterialTextureCatalogEntry>("material_texture_catalog_entries")
-        .expect("required invariant");
+    let result = decode_prt(file);
+    let assets = nx_arena::<crate::native::om::material_texture::MaterialTextureAsset>(
+        result.ir(),
+        "material_texture_assets",
+    );
+    let catalog = nx_arena::<super::super::MaterialTextureCatalogEntry>(
+        result.ir(),
+        "material_texture_catalog_entries",
+    );
 
     assert_eq!(assets.len(), 1);
     assert_eq!(catalog.len(), 1);
@@ -140,8 +124,7 @@ fn decode_rejects_ambiguous_nx_arrangement_table_atomically() {
             ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
             ("/Root/part/arrangements", arrangements.to_vec()),
         ]);
-        let mut cur = Cursor::new(file);
-        let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).expect("required invariant");
+        let result = decode_prt(file);
         assert!(result.ir().native.namespace_any("nx").is_none_or(|namespace| {
             namespace
                 .arena_as::<super::super::Configuration>("configurations")
@@ -163,9 +146,7 @@ fn decode_rejects_duplicate_nx_configuration_stream_paths_atomically() {
         ("/Root/part/arrangements", arrangements.clone()),
         ("/Root/part/attrs", attributes.clone()),
     ]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("required invariant");
+    let result = decode_prt(file);
     assert!(result.ir().design.arrangements.is_empty());
 
     let file = prt_with_named_payloads(&[
@@ -174,9 +155,7 @@ fn decode_rejects_duplicate_nx_configuration_stream_paths_atomically() {
         ("/Root/part/attrs", attributes.clone()),
         ("/Root/part/attrs", attributes),
     ]);
-    let result = NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("required invariant");
+    let result = decode_prt(file);
     assert_eq!(result.ir().design.arrangements.len(), 1);
     assert!(result.ir().design.scopes[0].active_arrangements.is_empty());
     assert!(result
@@ -193,10 +172,7 @@ fn decode_rejects_duplicate_nx_configuration_stream_paths_atomically() {
 
 #[test]
 fn assembly_metadata_lists_external_child_paths() {
-    let mut cur = Cursor::new(assembly_with_external_paths());
-    let result = NxCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .expect("required invariant");
+    let result = decode_prt(assembly_with_external_paths());
     let attrs = &result.ir().source.as_ref().expect("source").attributes;
     assert_eq!(
         attrs.get("external_reference.0").map(String::as_str),
@@ -206,13 +182,8 @@ fn assembly_metadata_lists_external_child_paths() {
         attrs.get("external_reference.1").map(String::as_str),
         Some("nested/b.prt")
     );
-    let references = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX native namespace")
-        .arena_as::<super::super::ExternalReference>("external_references")
-        .expect("typed external references");
+    let references =
+        nx_arena::<super::super::ExternalReference>(result.ir(), "external_references");
     assert_eq!(references.len(), 2);
     assert_eq!(references[0].ordinal, 0);
     assert_eq!(references[0].path, "child.prt");
@@ -221,44 +192,34 @@ fn assembly_metadata_lists_external_child_paths() {
     assert!(references[0].source_offset < references[1].source_offset);
 }
 
-fn native_external_record_result() -> Result<Vec<super::super::ExternalReferenceRecord>, CodecError>
-{
+/// Run `read` over the scanned external-reference fixture.
+fn with_external_reference_container<T>(
+    read: impl FnOnce(&crate::container::Container<'_>) -> T,
+) -> T {
     let file = prt_with_named_payloads(&[(
         "/Root/ExternalReferences",
         crate::test_support::test_streams::external_reference_stream(),
     )]);
     let container = crate::container::scan_bytes(file.as_slice())
         .expect("indexed external-reference container");
-
-    {
-        super::super::external_reference_records(&container)
-    }
+    read(&container)
 }
 
 #[test]
 fn native_external_record_route_preserves_indexed_record() {
-    let records = native_external_record_result().expect("native indexed record");
+    let records = with_external_reference_container(super::super::external_reference_records)
+        .expect("native indexed record");
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].record_id, 6);
 }
 
-fn native_external_indexed_result() -> Vec<super::super::ExternalReferenceIndexedRecord> {
-    let file = prt_with_named_payloads(&[(
-        "/Root/ExternalReferences",
-        crate::test_support::test_streams::external_reference_stream(),
-    )]);
-    let container = crate::container::scan_bytes(file.as_slice())
-        .expect("indexed external-reference container");
-    let decoded = super::super::external_reference_records(&container).expect("handle-set record");
-
-    {
-        super::super::external_reference_indexed_records(&container, &decoded)
-    }
-}
-
 #[test]
 fn native_external_indexed_route_preserves_record_links() {
-    let records = native_external_indexed_result();
+    let records = with_external_reference_container(|container| {
+        let decoded =
+            super::super::external_reference_records(container).expect("handle-set record");
+        super::super::external_reference_indexed_records(container, &decoded)
+    });
     assert_eq!(records.len(), 2);
     assert_eq!(records[0].record_id, 7);
     assert_eq!(records[1].record_id, 6);
@@ -269,22 +230,14 @@ fn native_external_indexed_route_preserves_record_links() {
     );
 }
 
-fn native_external_empty_result() -> Vec<crate::native::om::ExternalReferenceEmptyRecord> {
-    let file = prt_with_named_payloads(&[(
-        "/Root/ExternalReferences",
-        crate::test_support::test_streams::external_reference_stream(),
-    )]);
-    let container = crate::container::scan_bytes(file.as_slice())
-        .expect("indexed external-reference container");
-    let records = super::super::external_reference_records(&container)
-        .expect("native external-reference records");
-    let indexed = super::super::external_reference_indexed_records(&container, &records);
-    super::super::external_reference_empty_records(&container, &indexed)
-}
-
 #[test]
 fn native_external_empty_route_preserves_record() {
-    let records = native_external_empty_result();
+    let records = with_external_reference_container(|container| {
+        let records = super::super::external_reference_records(container)
+            .expect("native external-reference records");
+        let indexed = super::super::external_reference_indexed_records(container, &records);
+        super::super::external_reference_empty_records(container, &indexed)
+    });
     assert_eq!(records.len(), 1);
     assert_eq!(
         records[0].id,
@@ -293,49 +246,28 @@ fn native_external_empty_route_preserves_record() {
     assert!(!records[0].closing_marker);
 }
 
-fn native_external_tail_result(
-) -> Result<Vec<super::super::ExternalReferenceTailReferencePair>, CodecError> {
-    let file = prt_with_named_payloads(&[(
-        "/Root/ExternalReferences",
-        crate::test_support::test_streams::external_reference_stream(),
-    )]);
-    let container = crate::container::scan_bytes(file.as_slice())
-        .expect("indexed external-reference container");
-    let records = super::super::external_reference_records(&container).expect("handle-set record");
-
-    {
-        super::super::external_reference_tail_reference_pairs(&container, &records)
-    }
-}
-
 #[test]
 fn native_external_tail_route_preserves_pair() {
-    let pairs = native_external_tail_result().expect("external tail pair");
+    let pairs = with_external_reference_container(|container| {
+        let records =
+            super::super::external_reference_records(container).expect("handle-set record");
+        super::super::external_reference_tail_reference_pairs(container, &records)
+    })
+    .expect("external tail pair");
     assert_eq!(pairs.len(), 1);
     assert_eq!(pairs[0].ordinal, 0);
     assert_eq!(pairs[0].persistent_handle, 5);
 }
 
-fn native_external_string_uses_result(
-) -> Result<Vec<super::super::ExternalReferenceRecordStringUse>, CodecError> {
-    let file = prt_with_named_payloads(&[(
-        "/Root/ExternalReferences",
-        crate::test_support::test_streams::external_reference_stream(),
-    )]);
-    let container = crate::container::scan_bytes(file.as_slice())
-        .expect("indexed external-reference container");
-    let records =
-        super::super::external_reference_records(&container).expect("external-reference records");
-    let references = super::super::external_references(&container).expect("external references");
-
-    {
-        super::super::external_reference_record_string_uses(&records, &references)
-    }
-}
-
 #[test]
 fn native_external_string_uses_route_preserves_slots() {
-    let uses = native_external_string_uses_result().expect("external string uses");
+    let uses = with_external_reference_container(|container| {
+        let records = super::super::external_reference_records(container)
+            .expect("external-reference records");
+        let references = super::super::external_references(container).expect("external references");
+        super::super::external_reference_record_string_uses(&records, &references)
+    })
+    .expect("external string uses");
     assert_eq!(uses.len(), 4);
     assert_eq!(
         uses.iter()
@@ -343,24 +275,6 @@ fn native_external_string_uses_route_preserves_slots() {
             .collect::<Vec<_>>(),
         [0, 1, 2, 3]
     );
-}
-
-fn native_external_children_result() -> Vec<crate::native::om::ExternalReferenceRecordChild> {
-    let file = prt_with_named_payloads(&[(
-        "/Root/ExternalReferences",
-        crate::test_support::test_streams::external_reference_stream(),
-    )]);
-    let container = crate::container::scan_bytes(file.as_slice())
-        .expect("indexed external-reference container");
-    let records =
-        super::super::external_reference_records(&container).expect("external-reference records");
-    let references = super::super::external_references(&container).expect("external references");
-    let uses = super::super::external_reference_record_string_uses(&records, &references)
-        .expect("external-reference string uses");
-
-    {
-        super::super::external_reference_record_children(&records, &references, &uses)
-    }
 }
 
 #[test]
@@ -400,7 +314,14 @@ fn native_external_references_keep_empty_strings_at_their_ordinals() {
 
 #[test]
 fn native_external_children_route_preserves_child() {
-    let children = native_external_children_result();
+    let children = with_external_reference_container(|container| {
+        let records = super::super::external_reference_records(container)
+            .expect("external-reference records");
+        let references = super::super::external_references(container).expect("external references");
+        let uses = super::super::external_reference_record_string_uses(&records, &references)
+            .expect("external-reference string uses");
+        super::super::external_reference_record_children(&records, &references, &uses)
+    });
     assert_eq!(children.len(), 1);
     assert_eq!(
         children[0].id,
@@ -685,21 +606,13 @@ fn fastload_native_records_refuse_entity_limit_before_creation() {
 
 #[test]
 fn decode_selects_dominant_rmfastload_body() {
-    let mut cur = Cursor::new(prt_with_two_bodies_and_rmfastload());
-    let result = NxCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .expect("required invariant");
-    let namespace = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("NX namespace");
-    let tables = namespace
-        .arena_as::<super::super::RmFastLoadObjectIdTable>("rmfastload_object_id_tables")
-        .expect("RMFastLoad tables");
-    let object_ids = namespace
-        .arena_as::<super::super::RmFastLoadObjectId>("rmfastload_object_ids")
-        .expect("RMFastLoad object IDs");
+    let result = decode_prt(prt_with_two_bodies_and_rmfastload());
+    let tables = nx_arena::<super::super::RmFastLoadObjectIdTable>(
+        result.ir(),
+        "rmfastload_object_id_tables",
+    );
+    let object_ids =
+        nx_arena::<super::super::RmFastLoadObjectId>(result.ir(), "rmfastload_object_ids");
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(tables.len(), 1);

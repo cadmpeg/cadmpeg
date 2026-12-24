@@ -11,12 +11,14 @@
 //! of a face's outer loop in its pcurve domain relates the loop direction to
 //! the domain normal.
 
+use cadmpeg_ir::disjoint_set;
+use cadmpeg_ir::math::array::cross;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 
-use super::eval::{cross, distance, dot, norm, scale, sub, NEAREST_POINT_WORK};
+use super::eval::{distance, dot, norm, scale, sub, NEAREST_POINT_WORK};
 use super::model::{CurveGeometry, ExactModel, Vec2, Vec3};
 use super::resolve::{
     closure_gap, coedge_geometry, domain_periods, domain_point, edges_along, encloses,
@@ -851,7 +853,7 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
         }
     }
     for edge in &topology.singular_edges {
-        union(&mut parent, 2 * edge, 2 * edge + 1);
+        disjoint_set::union_to_least(&mut parent, 2 * edge, 2 * edge + 1);
     }
     for (edge, (class, same)) in &topology.partners {
         let (start, end) = if *same {
@@ -859,8 +861,8 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
         } else {
             (2 * class + 1, 2 * class)
         };
-        union(&mut parent, 2 * edge, start);
-        union(&mut parent, 2 * edge + 1, end);
+        disjoint_set::union_to_least(&mut parent, 2 * edge, start);
+        disjoint_set::union_to_least(&mut parent, 2 * edge + 1, end);
     }
     let mut split = 0;
     for face in &topology.faces {
@@ -879,7 +881,7 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
                     _ => true,
                 };
                 if joined {
-                    union(&mut parent, here.end, there.start);
+                    disjoint_set::union_to_least(&mut parent, here.end, there.start);
                 } else {
                     split += 1;
                 }
@@ -890,7 +892,7 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
     let mut slot_vertex = vec![0; parent.len()];
     let mut members: Vec<Vec<Vec3>> = Vec::new();
     for slot in 0..parent.len() {
-        let root = find(&mut parent, slot);
+        let root = disjoint_set::root(&mut parent, slot);
         let vertex = *vertex_of_root[root].get_or_insert_with(|| {
             members.push(Vec::new());
             members.len() - 1
@@ -922,27 +924,6 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
     topology.vertices = positions;
     topology.vertex_spread = spread;
     topology.split_junctions = split;
-}
-
-fn find(parent: &mut [usize], slot: usize) -> usize {
-    let mut root = slot;
-    while parent[root] != root {
-        root = parent[root];
-    }
-    let mut current = slot;
-    while parent[current] != root {
-        let next = parent[current];
-        parent[current] = root;
-        current = next;
-    }
-    root
-}
-
-fn union(parent: &mut [usize], a: usize, b: usize) {
-    let (a, b) = (find(parent, a), find(parent, b));
-    if a != b {
-        parent[a.max(b)] = a.min(b);
-    }
 }
 
 #[cfg(test)]

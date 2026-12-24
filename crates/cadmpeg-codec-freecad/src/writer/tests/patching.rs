@@ -5,7 +5,10 @@
 
 use super::super::target::retained_baseline;
 use crate::native::{PropertyRecord, ValueRecord};
-use crate::test_support::test_archive::{archive_entries, CORE_DESIGN_PRODUCT};
+use crate::test_support::native_arena;
+use crate::test_support::test_archive::{
+    archive_entries, decode_entries, entry_payloads, CORE_DESIGN_PRODUCT,
+};
 use crate::writer::{entry_order, serialize_property, serialize_value};
 use crate::FcstdCodec;
 use cadmpeg_core::serde_erase::json;
@@ -103,17 +106,6 @@ pub(super) fn write_and_read_back(
     (report, bytes, decoded)
 }
 
-pub(super) fn native_arena<T: serde::de::DeserializeOwned>(
-    ir: &cadmpeg_ir::CadIr,
-    arena: &str,
-) -> Vec<T> {
-    ir.native
-        .namespace_any("fcstd")
-        .expect("namespace")
-        .arena_as::<T>(arena)
-        .expect("typed arena")
-}
-
 pub(super) fn replace_arena<T: serde::Serialize>(
     ir: &mut cadmpeg_ir::CadIr,
     arena: &str,
@@ -156,7 +148,7 @@ fn a_repeated_entry_name_is_written_once_and_reported() {
     replace_arena(&mut ir, "entries", &entries);
 
     let (report, bytes, _) = write_and_read_back(&ir);
-    let payloads = archive_payloads(&bytes);
+    let payloads = entry_payloads(&bytes);
     assert_eq!(payloads[source.name()], source.data());
     assert_eq!(payloads.len(), entries.len() - 1);
     let omitted = export_messages(&report, "native.records-omitted");
@@ -192,7 +184,7 @@ fn a_removed_entry_is_left_out_and_its_member_is_reported() {
     assert!(!payload_spans.is_empty());
 
     let (report, bytes, round_trip) = write_and_read_back(&ir);
-    assert!(!archive_payloads(&bytes).contains_key(removed.name()));
+    assert!(!entry_payloads(&bytes).contains_key(removed.name()));
     let omitted = export_messages(&report, "native.records-omitted");
     for id in &payload_spans {
         assert!(
@@ -267,20 +259,6 @@ pub(super) fn assert_unheld_entry_reported(
             expected.owner
         );
     }
-}
-
-/// Names every archive entry with its payload.
-pub(super) fn archive_payloads(archive: &[u8]) -> std::collections::BTreeMap<String, Vec<u8>> {
-    let mut zip = zip::ZipArchive::new(Cursor::new(archive.to_vec())).expect("readable ZIP");
-    (0..zip.len())
-        .map(|index| {
-            let mut entry = zip.by_index(index).expect("archive entry");
-            let name = entry.name().expect("entry name").into_owned();
-            let mut payload = Vec::new();
-            std::io::Read::read_to_end(&mut entry, &mut payload).expect("inflate entry");
-            (name, payload)
-        })
-        .collect()
 }
 
 #[test]
@@ -833,7 +811,7 @@ pub(crate) fn writes_around_declaration_edits_and_unreadable_entries() {
     let naming = properties_naming(&stale_entry, &stale_name);
     replace_arena(&mut stale_entry, "entries", &entries);
     let (report, bytes, round_trip) = write_and_read_back(&stale_entry);
-    let payloads = archive_payloads(&bytes);
+    let payloads = entry_payloads(&bytes);
     assert!(!payloads.contains_key(&stale_name));
     for source in source_entries
         .iter()
@@ -916,16 +894,14 @@ fn retaining_writes_preserve_physical_restoration_order_after_cadir_finalization
         let xml = format!(
             r#"<Document SchemaVersion="{schema}" FileVersion="1"><Properties Count="1"><Property name="Label" type="App::PropertyString"><String value="original"/></Property></Properties><{objects_tag} Count="0"/><{data_tag} Count="0"/></Document>"#
         );
-        let source = archive_entries(&[
+        let decoded = decode_entries(&[
             ("Document.xml", xml.as_bytes()),
             ("ZFirst.brp", b"first"),
             ("ASecond.brp", b"second"),
             ("GuiDocument.xml", br#"<Document SchemaVersion="1"><ViewProviderData Count="0"/><Camera settings=""/></Document>"#),
             ("ZGui.bin", b"gui"),
             ("AOpaque.bin", b"opaque"),
-        ]);
-        let decoded = FcstdCodec
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        ])
             .expect("required invariant");
         for edit in [false, true] {
             let mut ir = decoded.ir().clone();
@@ -1078,7 +1054,7 @@ fn schema_two_input_edits_are_written_and_reported_stale() {
                 .map(String::as_str),
             Some(value)
         );
-        let document = String::from_utf8(archive_payloads(&bytes)["Document.xml"].clone())
+        let document = String::from_utf8(entry_payloads(&bytes)["Document.xml"].clone())
             .expect("UTF-8 Document.xml");
         assert!(!document.contains("Touched"), "{document}");
         let box_id = crate::native::native_id("object", "Box");

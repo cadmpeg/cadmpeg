@@ -18,20 +18,12 @@ const BOUNDARY_MESSAGE: &str =
 fn state(state_id: i64, byte_offset: u64) -> crate::test_support::history::State {
     (
         AsmDeltaState {
-            id: format!("f3d:test:asm-delta-state#{byte_offset:010}"),
-            parent: "f3d:test:asm-history#0000000000".into(),
             byte_offset,
-            state_id,
-            version_flag: 1,
-            state_flag: 0,
-            previous_ref: None,
-            next_ref: None,
-            node_index: state_id,
-            partner_ref: None,
-            owner_ref: 0,
-            bulletin_boards: Vec::new(),
-            records: Vec::new(),
-            transition: None,
+            ..crate::test_support::history::delta_state(
+                format!("f3d:test:asm-delta-state#{byte_offset:010}"),
+                "f3d:test:asm-history#0000000000",
+                state_id,
+            )
         },
         None,
         Vec::new(),
@@ -143,21 +135,13 @@ fn findings(
     native: &crate::native::F3dNative,
     expected: Option<&[AsmFaceBoundary]>,
 ) -> Vec<(String, String)> {
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::edge_operands::validate_face_boundaries(&ctx, &mut findings, expected);
-        findings
-            .into_iter()
-            .map(|finding| (finding.message, finding.entity.unwrap_or_default()))
-            .collect()
-    })
+    let findings = super::findings_of(native, |ctx, findings| {
+        super::super::edge_operands::validate_face_boundaries(ctx, findings, expected);
+    });
+    findings
+        .into_iter()
+        .map(|finding| (finding.message, finding.entity.unwrap_or_default()))
+        .collect()
 }
 
 #[test]

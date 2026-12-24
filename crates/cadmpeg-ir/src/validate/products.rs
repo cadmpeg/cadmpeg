@@ -330,4 +330,18 @@ mod tests {
     mod admission;
     mod body_owners;
     mod root;
+
+    use crate::document::CadIr;
+    use crate::report::Severity;
+
+    /// The severity and entity of each finding whose message holds `fragment`.
+    pub(super) fn found(ir: &CadIr, fragment: &str) -> Vec<(Severity, Option<String>)> {
+        crate::validate::validate_neutral(ir)
+            .unwrap()
+            .findings
+            .into_iter()
+            .filter(|finding| finding.message.contains(fragment))
+            .map(|finding| (finding.severity, finding.entity))
+            .collect()
+    }
 }

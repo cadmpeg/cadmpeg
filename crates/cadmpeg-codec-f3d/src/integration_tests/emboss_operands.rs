@@ -4,10 +4,9 @@ use crate::design::decode::operands::extrude_selections::{
     decode_extrude_selection_groups, decode_extrude_selection_members,
 };
 use crate::records::decal::DesignRecordHeader;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
-use crate::records::identity::ReferenceRun;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::test_support::read_emboss_construction;
 use crate::test_support::{indexed_header, push_marked_reference};
-use cadmpeg_core::serde_erase::json;
 
 fn scope(stream: &str) -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
@@ -15,29 +14,7 @@ fn scope(stream: &str) -> DesignParameterScope {
         DesignFeatureKind::Emboss,
         40,
     );
-    let construction = json::from_value(cadmpeg_core::json!({
-        "control_words": [7, 9], "native_pair": [17, 23],
-        "depth_owner": {"value": 60, "offset": 29},
-        "auxiliary_group": {"value": 72, "offset": 40},
-        "horizontal_owner": {"value": 63, "offset": 51},
-        "rotation_owner": {"value": 69, "offset": 82},
-        "face_group": {"value": 48, "offset": 93},
-        "vertical_owner": {"value": 66, "offset": 104},
-        "profile_group": {"value": 41, "offset": 119}
-    }))
-    .unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 430;
-            draft.paired_byte_offset = 430;
-            draft.reference_count_offset = 235;
-            draft.reference_members =
-                ReferenceRun::unlocated(vec![41, 44, 48, 51, 60, 63, 66, 69, 72]);
-            draft.payload = DesignScopePayload::Emboss(Some(construction));
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    read_emboss_construction(&mut scope, [7, 9]);
     scope
 }
 

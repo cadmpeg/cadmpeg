@@ -129,7 +129,8 @@ impl<'c, 'a> StateViews<'c, 'a> {
     }
 
     /// Decode the state of `ordinal`. The walk that finds its record map
-    /// stops at the state and charges every state it passes.
+    /// charges the changes of each state it passes and stops at the state,
+    /// which charges its records.
     fn decode(
         &self,
         ctx: &DecodeContext<'_>,
@@ -146,20 +147,25 @@ impl<'c, 'a> StateViews<'c, 'a> {
         let mut visited = 0_usize;
         let mut bounded = false;
         let mut versions = None;
-        let walk = walk_entity_versions_until(views, *active_count, archived_ids, |_, map| {
-            if !self.work.charge_by(work_units(map.len())) {
-                bounded = true;
-                return false;
-            }
+        let walk = walk_entity_versions_until(views, *active_count, archived_ids, |view, map| {
             let at = state_count
                 .checked_sub(visited + 1)
                 .and_then(|at| u32::try_from(at).ok());
             visited += 1;
-            if at == Some(ordinal) {
-                versions = Some(map.clone());
+            let found = at == Some(ordinal);
+            let records = if found {
+                map.len()
+            } else {
+                views[view].changes.len()
+            };
+            if !self.work.charge_by(work_units(records)) {
+                bounded = true;
                 return false;
             }
-            true
+            if found {
+                versions = Some(map.clone());
+            }
+            !found
         });
         if bounded {
             return Ok(StateModel::Bounded(StateLimit::Work));
@@ -349,6 +355,20 @@ impl StateViews<'_, '_> {
         );
         Ok(model)
     }
+
+    /// The model of the state at `ordinal`, and no model without one.
+    fn at(
+        &self,
+        ctx: &DecodeContext<'_>,
+        ordinal: Option<u32>,
+    ) -> Result<Rc<StateModel>, CodecError> {
+        // Bind the state and the header first: a source that no state lists
+        // never builds the archive.
+        let (Some(ordinal), Ok(header)) = (ordinal, self.carrier.header.as_ref()) else {
+            return Ok(Rc::new(StateModel::Unavailable));
+        };
+        self.model_at(ctx, header, ordinal)
+    }
 }
 
 impl ResultStates for StateViews<'_, '_> {
@@ -357,15 +377,7 @@ impl ResultStates for StateViews<'_, '_> {
         ctx: &DecodeContext<'_>,
         source_index: u32,
     ) -> Result<Rc<StateModel>, CodecError> {
-        // Bind the state and the header first: a source that no state lists
-        // never builds the archive.
-        let (Some(&ordinal), Ok(header)) = (
-            self.closed.index.first.get(&source_index),
-            self.carrier.header.as_ref(),
-        ) else {
-            return Ok(Rc::new(StateModel::Unavailable));
-        };
-        self.model_at(ctx, header, ordinal)
+        self.at(ctx, self.closed.index.first.get(&source_index).copied())
     }
 
     fn before(
@@ -373,17 +385,8 @@ impl ResultStates for StateViews<'_, '_> {
         ctx: &DecodeContext<'_>,
         source_index: u32,
     ) -> Result<Rc<StateModel>, CodecError> {
-        let (Some(ordinal), Ok(header)) = (
-            self.closed
-                .index
-                .first
-                .get(&source_index)
-                .and_then(|ordinal| ordinal.checked_sub(1)),
-            self.carrier.header.as_ref(),
-        ) else {
-            return Ok(Rc::new(StateModel::Unavailable));
-        };
-        self.model_at(ctx, header, ordinal)
+        let first = self.closed.index.first.get(&source_index);
+        self.at(ctx, first.and_then(|ordinal| ordinal.checked_sub(1)))
     }
 
     fn chain(&self) -> Option<&Closed<'_>> {

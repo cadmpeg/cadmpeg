@@ -116,6 +116,19 @@ fn tilted(tilt: f64) -> Frame {
     }
 }
 
+/// `frame` places the marker `(10, 20)` of a support-frame sketch at `expected`.
+#[track_caller]
+fn assert_reads_markers_locally(frame: &Frame, expected: (f64, f64, f64)) {
+    let transform = frame.transform(MARKER_SKETCH);
+    assert_eq!(transform, MarkerTransform::identity());
+    let expected = Point3::new(expected.0, expected.1, expected.2);
+    assert!(
+        frame.place(transform, (10.0, 20.0)).distance(expected) <= TOLERANCE,
+        "{:?}",
+        frame.normal
+    );
+}
+
 /// On the frame of its support plane, a marker sketch reads the pair `(a, b)`
 /// as the local sketch coordinate (`sldprt.md` §2): the model point
 /// `origin + a * U + b * V` with `V = N x U`, whatever the normal, u-axis and
@@ -164,14 +177,7 @@ fn support_frames_read_markers_as_sketch_coordinates() {
             (-10.0, 20.0, 4.0),
         ),
     ] {
-        let transform = frame.transform(MARKER_SKETCH);
-        assert_eq!(transform, MarkerTransform::identity());
-        let expected = Point3::new(expected.0, expected.1, expected.2);
-        assert!(
-            frame.place(transform, (10.0, 20.0)).distance(expected) <= TOLERANCE,
-            "{:?}",
-            frame.normal
-        );
+        assert_reads_markers_locally(&frame, expected);
     }
 }
 
@@ -262,9 +268,6 @@ fn local_pair_frame_families_read_markers_as_sketch_coordinates() {
             (-10.0, 20.0, 4.0),
         ),
     ] {
-        let transform = frame.transform(MARKER_SKETCH);
-        assert_eq!(transform, MarkerTransform::identity());
-        let expected = Point3::new(expected.0, expected.1, expected.2);
-        assert!(frame.place(transform, (10.0, 20.0)).distance(expected) <= TOLERANCE);
+        assert_reads_markers_locally(&frame, expected);
     }
 }

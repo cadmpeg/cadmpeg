@@ -27,11 +27,11 @@ use crate::records::feature::scope::DesignParameterScope;
 const TRANSFERRED_DESIGN: DecodeTransfer = DecodeTransfer::at(DecodeDepth::Design, true);
 
 fn with_test_ctx<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("test decode context");
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        &[0],
+        &cadmpeg_core::decode::DecodePolicy::default(),
+        run,
+    )
 }
 
 fn report_gaps(report: &mut cadmpeg_ir::codec::DecodeBody, native: &F3dNative) {
@@ -378,31 +378,7 @@ fn emboss_native_and_refused_prefixes_have_exact_scope_losses() {
             .count(),
         1
     );
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 430;
-            draft.paired_byte_offset = 430;
-            draft.reference_count_offset = 235;
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
-                41, 44, 48, 51, 60, 63, 66, 69, 72,
-            ]);
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-            draft.payload = crate::records::feature::scope::DesignScopePayload::Emboss(Some(
-                json_wire::from_value(cadmpeg_core::json!({
-                    "control_words": [7, 9], "native_pair": [17, 23],
-                    "depth_owner": {"value": 60, "offset": 29},
-                    "auxiliary_group": {"value": 72, "offset": 40},
-                    "horizontal_owner": {"value": 63, "offset": 51},
-                    "rotation_owner": {"value": 69, "offset": 82},
-                    "face_group": {"value": 48, "offset": 93},
-                    "vertical_owner": {"value": 66, "offset": 104},
-                    "profile_group": {"value": 41, "offset": 119}
-                }))
-                .unwrap(),
-            ));
-        })
-        .unwrap();
+    crate::test_support::read_emboss_construction(&mut scope, [7, 9]);
     native.design_parameter_scopes = vec![scope];
     let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
     report_gaps(&mut report, &native);
