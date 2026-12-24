@@ -1147,7 +1147,6 @@ fn kinds_agree(left: &ResolvedParameter, right: &ResolvedParameter) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
-    use std::num::NonZeroI8;
     use std::path::Path;
 
     use cadmpeg_core::serde_erase::json::to_value;
@@ -1170,7 +1169,7 @@ mod tests {
     };
     use cadmpeg_ir::design::refs::Member;
     use cadmpeg_ir::design::scope::DesignScope;
-    use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol, ValueKind};
+    use cadmpeg_ir::design::units::{Unit, UnitSymbol, ValueKind};
     use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::{CadIr, ProductDefinition, Storage};
@@ -2226,24 +2225,15 @@ mod tests {
     }
 
     fn millimeters() -> Unit {
-        Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Mm,
-            power: NonZeroI8::new(1).unwrap(),
-        }])
+        Unit::from(UnitSymbol::Mm)
     }
 
     fn metres() -> Unit {
-        Unit(vec![UnitFactor {
-            symbol: UnitSymbol::M,
-            power: NonZeroI8::new(1).unwrap(),
-        }])
+        Unit::from(UnitSymbol::M)
     }
 
     fn degrees() -> Unit {
-        Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Deg,
-            power: NonZeroI8::new(1).unwrap(),
-        }])
+        Unit::from(UnitSymbol::Deg)
     }
 
     fn real(value: f64) -> FiniteReal {

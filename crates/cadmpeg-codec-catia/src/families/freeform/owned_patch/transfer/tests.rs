@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod lens;
 mod native_accuracy;
 mod shared_recovery;
 use crate::families::freeform::owned_patch::{

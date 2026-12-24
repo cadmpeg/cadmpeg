@@ -535,7 +535,7 @@ fn a_concentric_mate_without_readable_placements_stays_unresolved() {
     assert!(joints(&result).is_empty());
     let losses = unresolved(&result);
     assert_eq!(losses.len(), 1);
-    assert!(losses[0].contains("no rigid placement to state the axes in"));
+    assert!(losses[0].contains("no placement to state the axes in"));
 }
 
 /// The logicals at attributes 3 to 6 and 8 that a joint retains, as `T` and

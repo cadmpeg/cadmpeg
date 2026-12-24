@@ -2,7 +2,7 @@
 use super::*;
 use crate::feature::node::Node;
 use crate::feature::{PmDcFeatureEnumFamily as EnumFamily, PmDcFeaturePropertyKind as Kind};
-use crate::test_support::sheet_metal::{feature, reference, ContourFixture};
+use crate::test_support::sheet_metal::{feature, feature_in_version, reference, ContourFixture};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 
@@ -262,6 +262,26 @@ fn contour_attachment_without_an_extension_reads_its_operands() {
     let values = fixture.operands().expect("contour operands");
     assert_eq!(values.thickness.get(), 7.0);
     assert_eq!(values.inside_radius.get(), 11.0);
+}
+
+#[test]
+fn contour_bend_without_a_control_state_reads_only_in_save_version_20() {
+    let slots = [6, 25, 4, 5, 9, 0, 7, 10, 44, 13, 45];
+    let unstated = |version| {
+        let mut fixture = ContourFixture::new();
+        fixture.edit(44, |kind| {
+            *kind = Kind::SheetMetal {
+                definition: SheetMetalProperty::BendControl {
+                    value: 0,
+                    state: None,
+                },
+            };
+        });
+        fixture.bend = feature_in_version(200, &slots, version);
+        fixture.operands().map(|values| values.thickness.get())
+    };
+    assert_eq!(unstated(20), Ok(7.0));
+    assert_eq!(unstated(29), Err(ContourRefusal::Bend));
 }
 
 #[test]

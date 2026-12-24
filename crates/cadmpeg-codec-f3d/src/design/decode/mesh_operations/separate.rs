@@ -3,6 +3,7 @@ use crate::bytes::{take_reference, Reference};
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::mesh_separate_common_envelope as envelope;
 use crate::layout::mesh_separate_scope_tail as tail;
+use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
@@ -59,13 +60,41 @@ pub(crate) struct SeparateScope<'a> {
     pub(crate) flag: Option<u8>,
     pub(crate) prefix_word: Option<u32>,
     pub(crate) outputs: Run<'a>,
-    pub(crate) selector: Option<u32>,
-    pub(crate) lane: &'a [u8],
+    /// The bytes before the source group reference.
+    pub(crate) settings: &'a [u8],
     pub(crate) source: Option<Slot<'a>>,
     pub(crate) separator: Option<u8>,
     pub(crate) envelope: &'a [u8],
     pub(crate) common: Run<'a>,
     pub(crate) framing: Option<MeshOperationFraming>,
+}
+
+impl SeparateScope<'_> {
+    /// The source group and the operation of a scope whose fields all parse.
+    pub(crate) fn operation(&self) -> Option<(u32, DesignMeshOperation)> {
+        let source = self.source?.admitted()?;
+        let null = |at: usize| self.settings.get(at) == Some(&0);
+        if self.framing.is_some()
+            || self.separator != Some(0)
+            || !null(tail::OUTPUT_GEOMETRY)
+            || !null(tail::INPUT_GEOMETRY)
+            || View::u32_le_at(self.settings, tail::ZERO) != Some(0)
+        {
+            return None;
+        }
+        let operation = DesignMeshOperation {
+            prefix_word: self.prefix_word,
+            input_geometry: None,
+            output_geometry: None,
+            settings: DesignMeshSettings::Separate {
+                multiple_bodies: *self.settings.get(tail::MULTIPLE_BODIES)?,
+                keep_body: *self.settings.get(tail::KEEP_BODY)?,
+                separation: View::u32_le_at(self.settings, tail::SEPARATION)?,
+            },
+            deviations: Vec::new(),
+        };
+        Some((source, operation))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -392,8 +421,7 @@ fn read_scope<'a>(
         flag: None,
         prefix_word: None,
         outputs: Run::default(),
-        selector: None,
-        lane: &[],
+        settings: &[],
         source: None,
         separator: None,
         envelope: &[],
@@ -430,15 +458,13 @@ fn read_scope<'a>(
             return Ok(Err(error));
         }
         let tail = (|| {
-            parsed.selector = Some(cursor.word("Separate selector")?);
             let at = cursor.0.position() - frame.start();
-            let lane_width = tail::SOURCE_GROUP - tail::RAW_LANE;
-            let count = cursor.0.remaining().min(lane_width);
-            parsed.lane = &frame.window()[at..at + count];
+            let count = cursor.0.remaining().min(tail::SOURCE_GROUP);
+            parsed.settings = &frame.window()[at..at + count];
             cursor
                 .0
-                .skip(lane_width)
-                .ok_or(MeshOperationFraming("Separate raw lane"))?;
+                .skip(tail::SOURCE_GROUP)
+                .ok_or(MeshOperationFraming("Separate settings"))?;
             let (slot, framed) = cursor.slot(records, Role::Source(SourceRecord::Group));
             parsed.source = Some(slot);
             if !framed {

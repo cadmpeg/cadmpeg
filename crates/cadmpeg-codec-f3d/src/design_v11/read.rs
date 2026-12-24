@@ -68,7 +68,7 @@ use crate::records::parameters::DesignParameterOwner;
 use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
-use crate::records::sketch_placement::DesignSketchPlacement;
+use crate::records::sketch_placement::{DesignSketchPlacement, SketchPlacementMatrix};
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection, DesignMemberEvidence,
@@ -150,7 +150,7 @@ pub(super) struct FeatureOrder {
     /// `(container_index, member_index)` for each feature placed in a container.
     features: HashMap<FeatureId, (usize, usize)>,
     /// `(parent_container_index, member_index)` for each child container.
-    containers: HashMap<usize, (usize, usize)>,
+    containers: crate::history_records::fast_map::FastMap<usize, (usize, usize)>,
     /// Ordering kind and rollback cutoff for each container index.
     kinds: Vec<ContainerOrder>,
 }
@@ -169,7 +169,7 @@ impl FeatureOrder {
             .map(|(index, container)| (container.id(), index))
             .collect();
         let mut features = HashMap::new();
-        let mut container_places = HashMap::new();
+        let mut container_places = crate::history_records::fast_map::FastMap::default();
         let mut kinds = Vec::with_capacity(containers.len());
         for (index, container) in containers.iter().enumerate() {
             let mut register = |member_index: usize, member: &Member| match member {
@@ -271,6 +271,19 @@ impl FeatureOrder {
         }
         false
     }
+}
+
+/// How the frame of a profile sketch lies in the frame of the bodies that its
+/// extrusion works on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum ProfileFrame {
+    /// The sketch and the bodies have one frame.
+    Shared,
+    /// The placement of the sketch's component in the component of the bodies,
+    /// in centimetres, at the pick of the profile.
+    Placed(SketchPlacementMatrix),
+    /// The sketch belongs to another component, whose placement is not read.
+    Unknown,
 }
 
 /// The operands of one design scope.
@@ -1686,6 +1699,27 @@ impl<'a> Read<'a> {
         self.sketch_entity(&curve.id)
     }
 
+    /// The sketch curve whose own record is `identity`, when its owning sketch
+    /// strictly precedes `holder`.
+    pub(super) fn sketch_curve_record_target(
+        &self,
+        scope: &'a DesignParameterScope,
+        identity: u64,
+        holder: &FeatureId,
+    ) -> Option<PickTarget> {
+        let record = u32::try_from(identity).ok()?;
+        let curve = (*self
+            .index
+            .curves_by_record
+            .get(&(native_stream(&scope.id)?, record))?)?;
+        self.sketch_curve_target(
+            scope,
+            u64::from(curve.owner_reference?),
+            curve.primary_id.get(),
+            holder,
+        )
+    }
+
     /// The unit normal of the stored plane of the spatial sketch that holds the
     /// curve `pick`.
     pub(super) fn spatial_curve_normal(&self, pick: &Picked) -> Option<UnitVector3> {
@@ -1945,6 +1979,26 @@ impl<'a> Read<'a> {
             .copied()
     }
 
+    /// Whether the operand of `scope` at `record` selects an origin plane that
+    /// is not found as an origin of `scope`'s own component, so its frame can
+    /// differ from the frame of that component.
+    pub(super) fn is_foreign_origin_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> bool {
+        let (Some(stream), Some(selection)) =
+            (native_stream(&scope.id), self.entity(scope, record))
+        else {
+            return false;
+        };
+        let identity = selection.primary_identity;
+        matches!(
+            classify_origin_entity(self.index.design_types, stream, identity),
+            OriginClassification::Origin(OriginEntity::Plane(_))
+        ) && self.origin_entity(scope, identity).is_none()
+    }
+
     /// The origin entity of the stream's root component (smallest
     /// `component_record_index` in `design_component_naming_spaces`) whose
     /// entity identity is `identity` in a multi-component stream.
@@ -2057,11 +2111,13 @@ impl<'a> Read<'a> {
         ))
     }
 
+    /// The registered origin plane that the support selection of a coil names,
+    /// with its plane in the frame of the component.
     pub(super) fn coil_support(
         &self,
         scope: &'a DesignParameterScope,
         placement: &crate::records::feature::coil::DesignCoilPlacement,
-    ) -> Option<Picked> {
+    ) -> Option<(Picked, PlaneValue)> {
         use crate::records::feature::coil::DesignCoilSelection;
         let DesignCoilSelection::Persistent {
             primary_identity,
@@ -2075,10 +2131,13 @@ impl<'a> Read<'a> {
         if origins.len() != 6 {
             return None;
         }
-        let entity @ OriginEntity::Plane(_) = *origins.get(primary_identity)? else {
+        let entity @ OriginEntity::Plane(ordinal) = *origins.get(primary_identity)? else {
             return None;
         };
-        Some(origin_pick(placement.selection_record_index, entity))
+        Some((
+            origin_pick(placement.selection_record_index, entity),
+            principal_plane(ordinal)?,
+        ))
     }
 
     /// The work plane that the operand at `record` names.
@@ -2105,17 +2164,7 @@ impl<'a> Read<'a> {
         else {
             return None;
         };
-        let [x, y, z] = [
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        ];
-        let (normal, x_axis) = [(z, x), (y, z), (x, y)][ordinal];
-        Some(PlaneValue {
-            origin: FinitePoint3::ZERO,
-            normal: UnitVector3::normalized(normal)?,
-            x_axis: UnitVector3::normalized(x_axis)?,
-        })
+        principal_plane(ordinal)
     }
 
     /// The scalar owner of `scope` at `ordinal` of its local order.
@@ -2221,7 +2270,7 @@ impl<'a> Read<'a> {
     }
 
     /// The face slot that the face selection of the Hole `scope` at `record`
-    /// names in the state before the Hole, with whether its placement supplies it.
+    /// names in the state before the Hole, with whether the decoder assumes it.
     pub(super) fn hole_start_face(
         &self,
         scope: &DesignParameterScope,
@@ -2238,27 +2287,18 @@ impl<'a> Read<'a> {
                 &self.index.scope_histories,
             );
         }
-        let (selected, slot) =
+        let (selected, placed) =
             crate::history::input_states::direct_hole_start_face(scope, self.index.face_operands)?;
-        (selected == record).then_some((slot, true))
+        (selected == record).then_some((placed.slot, !placed.drilled))
     }
 
-    /// The outward normal of the one plane face that `group` selects.
-    pub(super) fn outward(
+    /// The plane of the one plane face that `group` selects in the state before
+    /// the feature, whose normal points out of the body.
+    pub(super) fn face_plane(
         &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
-    ) -> Option<Vector3> {
-        Some(self.plane_face(scope, group)?.1)
-    }
-
-    /// A point and the outward normal of the one plane face that `group`
-    /// selects.
-    pub(super) fn plane_face(
-        &self,
-        scope: &'a DesignParameterScope,
-        group: &DesignConstructionOperandGroup,
-    ) -> Option<(Point3, Vector3)> {
+    ) -> Option<PlaneValue> {
         let [member] = group.members() else {
             return None;
         };
@@ -2270,13 +2310,16 @@ impl<'a> Read<'a> {
         let Some(InlineSurface::Plane(plane)) = &face.witness.surface else {
             return None;
         };
-        let normal = Vector3::from(*plane.frame().axis());
-        let outward = if face.reversed {
-            normal.scale(-1.0)
-        } else {
-            normal
-        };
-        Some((plane.origin().get(), outward))
+        let normal = *plane.frame().axis();
+        Some(PlaneValue {
+            origin: plane.origin(),
+            normal: if face.reversed {
+                normal.negated()
+            } else {
+                normal
+            },
+            x_axis: *plane.frame().reference(),
+        })
     }
 
     /// The geometry of the entity `slot` of `state`.
@@ -2481,9 +2524,58 @@ impl<'a> Read<'a> {
             .collect()
     }
 
-    /// The unit normal of the sketch that holds the profile of `scope`.
-    pub(super) fn profile_normal(&self, scope: &'a DesignParameterScope) -> Option<Vector3> {
-        Some(self.profile_plane(scope)?.1)
+    /// How the component of the profile sketch of `scope` lies in the component
+    /// that `scope` works in.
+    pub(super) fn profile_frame(&self, scope: &'a DesignParameterScope) -> ProfileFrame {
+        let group = match scope.extrude_profile() {
+            Some(profile) => self
+                .groups(scope)
+                .iter()
+                .find(|group| {
+                    group.role() == DesignOperandRole::PROFILE
+                        && group
+                            .members()
+                            .iter()
+                            .any(|member| member.value == profile.record_index)
+                })
+                .copied(),
+            None => self.group(scope, DesignOperandRole::PROFILE),
+        };
+        let carrier = group.map(|group| &group.frame);
+        // The matrix relates the components that the two auxiliary records name.
+        let placed = carrier
+            .filter(|frame| frame.auxiliary_records.len() == 2)
+            .and_then(|frame| frame.trailing_transforms().first());
+        if let Some(carried) = placed {
+            return ProfileFrame::Placed(carried.transform);
+        }
+        let identity = carrier
+            .and_then(|frame| frame.trailing_flags().first())
+            .is_some_and(|flag| flag.value);
+        if identity || self.shares_profile_component(scope, scope) {
+            ProfileFrame::Shared
+        } else {
+            ProfileFrame::Unknown
+        }
+    }
+
+    /// The unit normal of the profile sketch of `scope` in the frame of the
+    /// bodies that `scope` works on. A placement that is not read is taken not to
+    /// turn the normal.
+    pub(super) fn profile_normal_at_bodies(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<Vector3> {
+        let (_, normal) = self.profile_plane(scope)?;
+        match self.profile_frame(scope) {
+            ProfileFrame::Shared | ProfileFrame::Unknown => Some(normal),
+            ProfileFrame::Placed(placement) => {
+                let [x, y, z, _] = placement
+                    .rows()
+                    .map(|[x, y, z, _]| Vector3::new(x, y, z).dot(normal));
+                Vector3::new(x, y, z).unit()
+            }
+        }
     }
 
     /// A point and the unit normal of the plane of the profile sketch.
@@ -2711,6 +2803,21 @@ fn principal(entity: OriginEntity) -> PickTarget {
     }
 }
 
+/// The origin plane at `ordinal` of its component, in the frame of the component.
+fn principal_plane(ordinal: usize) -> Option<PlaneValue> {
+    let [x, y, z] = [
+        Vector3::new(1.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    ];
+    let (normal, x_axis) = *[(z, x), (y, z), (x, y)].get(ordinal)?;
+    Some(PlaneValue {
+        origin: FinitePoint3::ZERO,
+        normal: UnitVector3::normalized(normal)?,
+        x_axis: UnitVector3::normalized(x_axis)?,
+    })
+}
+
 /// The pick of the operand at `record`, which names the origin `entity`.
 pub(super) fn origin_pick(record: u32, entity: OriginEntity) -> Picked {
     named(principal(entity), record)
@@ -2802,7 +2909,7 @@ mod tests {
         let places = crate::design_v11::joint::Places::new(
             &[],
             &[],
-            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+            &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
         );
         let index = Index::new(
             &document.records,
@@ -2990,7 +3097,7 @@ mod tests {
         let places = crate::design_v11::joint::Places::new(
             &[],
             &[],
-            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+            &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
         );
         let mut index = Index::new(
             &document.records,

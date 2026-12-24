@@ -44,7 +44,40 @@
       "appearances": [],
       "articulations": [],
       "assets": [],
-      "attributes": [],
+      "attributes": [
+        {
+          "id": "pvz:model:definition-attribute#0-0",
+          "name": "PART_NUMBER",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "pvz:model:definition#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "TOP-001"
+            }
+          ]
+        },
+        {
+          "id": "pvz:model:definition-attribute#2-0",
+          "name": "MATERIAL",
+          "target": {
+            "entity": {
+              "kind": "product_definition",
+              "value": "pvz:model:definition#2"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "STEEL"
+            }
+          ]
+        }
+      ],
       "colliders": [],
       "declared_measures": [],
       "drawings": [],
@@ -137,9 +170,7 @@
       "product_definitions": [
         {
           "bodies": [],
-          "bom_properties": {
-            "PART_NUMBER": "TOP-001"
-          },
+          "bom_properties": {},
           "id": "pvz:model:definition#0",
           "instance_bodies": [],
           "kind": "part",
@@ -168,9 +199,7 @@
         },
         {
           "bodies": [],
-          "bom_properties": {
-            "MATERIAL": "STEEL"
-          },
+          "bom_properties": {},
           "id": "pvz:model:definition#2",
           "instance_bodies": [],
           "kind": "part",

@@ -918,7 +918,7 @@ pub(crate) fn frame_carrier(
     ctx: &DecodeContext<'_>,
     carrier: &crate::kernel::ActiveCarrier<'_>,
 ) -> Result<Framing, CodecError> {
-    if carrier.family != crate::kernel::KernelFamily::Asm {
+    if carrier.family != cadmpeg_asm::kernel_header::KernelFamily::Asm {
         return Ok(Framing::Absent);
     }
     let Ok(header) = carrier.header.as_ref() else {

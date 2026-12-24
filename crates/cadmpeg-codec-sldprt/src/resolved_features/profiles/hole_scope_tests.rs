@@ -44,13 +44,32 @@ fn a_span_gives_the_one_face_of_this_part_that_its_references_name() {
         std::collections::HashMap::new(),
     );
     exact.insert_face_details("lane", refs, planes, tags);
-    exact.insert_contexts("lane", vec![450]);
+    let place = |at, own, instance: &str| crate::carchive::reader::WalkedContext {
+        at,
+        own,
+        path: std::sync::Arc::new(crate::carchive::reader::ComponentPath {
+            assembly: "Rig.SLDASM".to_owned(),
+            instances: vec![instance.to_owned()],
+            configuration: None,
+        }),
+    };
+    let contexts = vec![place(405, false, "Frame-1"), place(450, true, "Plate-1")];
+    exact.insert_contexts("lane", contexts);
     let list = exact.sole_face("lane", &(0..100)).expect("one face");
     assert_eq!(list[1..3], [5, 3]);
     // Two faces, no face, and the face of another part.
     assert_eq!(exact.sole_face("lane", &(0..300)), None);
     assert_eq!(exact.sole_face("lane", &(100..180)), None);
     assert_eq!(exact.sole_face("lane", &(390..500)), None);
+    let foreign = exact
+        .sole_foreign_face("lane", &(390..500))
+        .expect("one face");
+    assert_eq!(foreign.list[1..3], [7, 3]);
+    let foreign = foreign.foreign.expect("a place");
+    assert_eq!(foreign.target.expect("a target").instances, ["Frame-1"]);
+    assert_eq!(foreign.own.expect("the part").instances, ["Plate-1"]);
+    // A face of this part has no place.
+    assert_eq!(exact.sole_foreign_face("lane", &(0..100)), None);
 }
 
 /// The bodies of a feature are the first run of body components in its object, each once.
@@ -106,6 +125,16 @@ fn a_span_gives_the_wall_type_of_its_one_thin_wall_spec() {
 }
 
 #[test]
+fn a_span_gives_the_closing_word_of_its_one_combine() {
+    let mut exact = ExactProfiles::default();
+    exact.insert_combine_words("lane", vec![(20, 1), (60, 0)]);
+    assert_eq!(exact.combine_word("lane", &(10..50)), Some(1));
+    assert_eq!(exact.combine_word("lane", &(50..80)), Some(0));
+    assert_eq!(exact.combine_word("lane", &(10..80)), None);
+    assert_eq!(exact.combine_word("other", &(10..50)), None);
+}
+
+#[test]
 fn a_macro_feature_takes_the_mesh_of_one_feature_or_holds_its_own() {
     use crate::carchive::reader::MeshSource;
 
@@ -121,4 +150,22 @@ fn a_macro_feature_takes_the_mesh_of_one_feature_or_holds_its_own() {
     assert_eq!(exact.mesh_source("lane", 25), Some(MeshSource::Held));
     assert_eq!(exact.mesh_source("lane", 31), None);
     assert_eq!(exact.mesh_source("lane", 32), None);
+}
+
+#[test]
+fn a_mirror_plane_requires_one_walked_mirror_of_the_name() {
+    use crate::carchive::reader::{WalkedEntity, WalkedMirror};
+
+    let mirror = |name: &str, number| WalkedMirror {
+        name: name.into(),
+        plane: WalkedEntity::Datum(number),
+    };
+    let mut exact = ExactProfiles::default();
+    exact.insert_mirrors("lane", vec![mirror("A", 3), mirror("B", 4), mirror("B", 5)]);
+    assert_eq!(
+        exact.mirror_plane("lane", "A"),
+        Some(&WalkedEntity::Datum(3))
+    );
+    assert_eq!(exact.mirror_plane("lane", "B"), None);
+    assert_eq!(exact.mirror_plane("other", "A"), None);
 }
