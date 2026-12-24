@@ -2054,12 +2054,14 @@ fn sketch_block_compact_local_id(
 }
 
 /// What the object of each reference axis stores, by the id of its record.
-/// `planes` holds the frame of each plane by the source id of its record: the
-/// axis of two planes is their intersection.
+/// `planes` holds the frame of each plane by the index of its history and the
+/// source id of its record: the axis of two planes is the intersection of the
+/// planes that its own history has with these ids. `None` marks an id that
+/// more than one record states.
 pub(super) fn reference_axes(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
-    planes: &HashMap<u32, PlaneFrame>,
+    planes: &HashMap<(usize, u32), Option<Option<PlaneFrame>>>,
 ) -> HashMap<String, Axis> {
     let mut axes = HashMap::<String, Axis>::new();
     let mut known_sources = HashSet::new();
@@ -2149,14 +2151,17 @@ pub(super) fn reference_axes(
             axis.planes = axis.planes.or(Some(*planes));
         }
     }
-    for axis in axes.values_mut() {
+    for ((history, _), record) in crate::records::indexed_features(histories) {
+        let Some(axis) = axes.get_mut(&record.id) else {
+            continue;
+        };
         let (None, Some([first, second])) = (axis.line, axis.planes) else {
             continue;
         };
-        axis.line = planes
-            .get(&first)
-            .zip(planes.get(&second))
-            .and_then(|(first, second)| plane_intersection_axis_frame(*first, *second));
+        let frame = |source| planes.get(&(history, source)).copied().flatten().flatten();
+        axis.line = frame(first)
+            .zip(frame(second))
+            .and_then(|(first, second)| plane_intersection_axis_frame(first, second));
     }
     let completions = triads
         .iter()

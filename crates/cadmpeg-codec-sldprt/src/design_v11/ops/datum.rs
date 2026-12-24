@@ -307,7 +307,9 @@ fn element(record: &records::Feature, read: &Read<'_>) -> Option<DatumElement> {
                 }
             })
         }
-        FeatureClass::ReferenceAxis => DatumElement::Axis(axis(datums.axes.get(&record.id), read)),
+        FeatureClass::ReferenceAxis => {
+            DatumElement::Axis(axis(record, datums.axes.get(&record.id), read))
+        }
         FeatureClass::ReferencePoint => DatumElement::Points(vec![following(
             datums
                 .points
@@ -450,7 +452,11 @@ fn offset_plane(
 }
 
 /// The line of a reference axis, coincident with the two planes it names.
-fn axis(axis: Option<&Axis>, read: &Read<'_>) -> Construction<kinds::Axis> {
+fn axis(
+    record: &records::Feature,
+    axis: Option<&Axis>,
+    read: &Read<'_>,
+) -> Construction<kinds::Axis> {
     let value = axis
         .and_then(|axis| axis.line)
         .and_then(|(origin, direction)| {
@@ -464,7 +470,7 @@ fn axis(axis: Option<&Axis>, read: &Read<'_>) -> Construction<kinds::Axis> {
         .and_then(|planes| {
             planes
                 .map(|source| {
-                    let plane = read.record_of_source(source)?;
+                    let plane = read.record_beside(record, source)?;
                     datum_pick(&plane.id)
                 })
                 .into_iter()

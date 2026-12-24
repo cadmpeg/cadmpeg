@@ -842,7 +842,7 @@ A detailed curve record is immediately followed by a curve-detail marker of the 
 
 A profile-locus marker with role u16 `2` and body `00 00 80 bf 00 00 0c 00` is an auxiliary curve record rather than an independent sketch entity. It may supply detail, selection, or display state to another curve. It defines independent neutral geometry only when its complete record matches a construction-axis or construction-circle layout.
 
-Keywords feature attributes that contain object identifiers use the feature's `id` namespace. A document that holds more than one feature tree can repeat an `id` across the trees; a reference to a repeated `id` does not resolve. `DissectableChildren` is a separator-delimited ordered list of child object identifiers. A single sketch child of an extrusion is that extrusion's profile dependency.
+Keywords feature attributes that contain object identifiers use the feature's `id` namespace. A document that holds more than one feature tree can repeat an `id` across the trees; a reference to a repeated `id` does not resolve. The two plane identifiers of a reference-axis object name planes of the axis's own tree, so only an `id` that this tree repeats does not resolve. `DissectableChildren` is a separator-delimited ordered list of child object identifiers. A single sketch child of an extrusion is that extrusion's profile dependency.
 
 The decimal `id` of a Keywords `Layer` element indexes the layers of its document and shares no namespace with feature object identifiers. The reserved `id` `-1` names no object. Several elements can carry `-1`, and none of them takes part in the uniqueness of feature object identifiers.
 
