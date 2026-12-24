@@ -79,6 +79,19 @@ fn a_construction_use_takes_the_chart_of_its_result() {
 }
 
 #[test]
+fn a_construction_use_that_names_its_support_twice_is_an_offset() {
+    let mut wrapper = vec![0x05, 0x05];
+    scalars(&mut wrapper, &[-2.0]);
+    wrapper.push(0x05);
+    scalars(&mut wrapper, &[0.0, 24.0 * PI, -5.0, 5.0]);
+    let stream = [cylinder(12.0), b2_frame(0x30, 0x05, &wrapper)].concat();
+    assert_close(
+        point_on_last_record(&stream, [12.0 * FRAC_PI_2, 3.0]),
+        [0.0, 10.0, 3.0],
+    );
+}
+
+#[test]
 fn a_computed_offset_keeps_the_chart_of_its_support() {
     let stream = [
         cylinder(12.0),

@@ -752,11 +752,10 @@ pub(super) fn unwrap_surface_alias_record<'a>(
 struct OffsetRecord<'a> {
     /// The record that states the offset surface itself.
     result: Option<&'a ConsolidatedRecord>,
-    /// The surface that `distance` applies to.
     support: Option<&'a ConsolidatedRecord>,
-    distance: f64,
-    /// The U and V limits in the chart of the support.
-    limits: [[f64; 2]; 2],
+    /// The distance from the support, and the U and V limits in its chart. The
+    /// result does not need them.
+    offset: Option<(f64, [[f64; 2]; 2])>,
 }
 
 impl<'a> OffsetRecord<'a> {
@@ -776,15 +775,19 @@ impl<'a> OffsetRecord<'a> {
             None
         };
         let support = allocation_reference(&payload, &mut at)?;
-        let (distance, result_class, limits) = parse_offset_tail(payload.get(at..)?)?;
+        let support = journal.resolve_reference(index, support);
+        let tail = parse_offset_tail(payload.get(at..)?);
+        let stated_class = tail.and_then(|(_, class, _)| class);
         let result = result
             .and_then(|reference| journal.resolve_reference(index, reference))
-            .filter(|record| result_class == Some((record.family(), record.class())));
+            .filter(|record| {
+                support.is_none_or(|support| !std::ptr::eq(support, *record))
+                    && stated_class.is_none_or(|class| class == (record.family(), record.class()))
+            });
         Some(Self {
             result,
-            support: journal.resolve_reference(index, support),
-            distance,
-            limits,
+            support,
+            offset: tail.map(|(distance, _, limits)| (distance, limits)),
         })
     }
 }
@@ -1124,16 +1127,13 @@ impl<'a> CarrierResolver<'a> {
         &self,
         carrier: &ConsolidatedRecord,
         &OffsetRecord {
-            support,
-            distance,
-            limits: [u_range, v_range],
-            ..
+            support, offset, ..
         }: &OffsetRecord<'a>,
         chart: Option<&LoopChart>,
         refusal: &mut crate::nurbs::LaneRefusals,
         depth: usize,
     ) -> Result<Option<(OffsetSurface, ConsolidatedCarrierChart<'a>)>, CodecError> {
-        let Some(base_record) = support else {
+        let (Some(base_record), Some((distance, [u_range, v_range]))) = (support, offset) else {
             return Ok(None);
         };
         let base_index = self
@@ -2889,9 +2889,10 @@ fn resolve_b2_plane<'a>(
         (ConsolidatedFamily::B, 0x30 | 0x31) => {
             let offset = OffsetRecord::read(data, sources, journal, index, carrier)?;
             offset.result.and_then(plane).or_else(|| {
+                let (distance, _) = offset.offset?;
                 let support = plane(offset.support?)?;
                 let axis = *support.frame().axis().as_raw();
-                let origin = support.origin().get().translated(axis, offset.distance);
+                let origin = support.origin().get().translated(axis, distance);
                 Some(PlaneSurface::new(
                     FinitePoint3::new(origin)?,
                     *support.frame(),
