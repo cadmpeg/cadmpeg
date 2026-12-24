@@ -12,7 +12,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
 use crate::test_support::only_match;
-use crate::test_support::test_cards::{card, card_with_ending};
+use crate::test_support::test_cards::{card, card_with_ending, global_payloads};
 use crate::IgesCodec;
 
 const GLOBAL: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
@@ -63,8 +63,7 @@ struct Outcome {
 }
 
 fn synthetic() -> Synthetic {
-    let global_payloads =
-        crate::global::layout_global_cards(GLOBAL).expect("the Global record lays out");
+    let global_payloads = global_payloads(GLOBAL);
     let mut cards = vec![Card {
         bytes: card(b"generated fixture", b'S', 1),
         section: Section::Start,
@@ -675,7 +674,7 @@ fn prohibited_delimiter_global() -> &'static [u8] {
 }
 
 fn start_and_global(global: &[u8]) -> Vec<u8> {
-    let cards = crate::global::layout_global_cards(global).expect("the Global record lays out");
+    let cards = global_payloads(global);
     let mut bytes = card(b"generated fixture", b'S', 1);
     for (index, payload) in cards.iter().enumerate() {
         let sequence = u32::try_from(index + 1).expect("global sequence");

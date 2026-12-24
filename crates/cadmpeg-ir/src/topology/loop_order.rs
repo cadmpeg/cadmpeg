@@ -21,6 +21,19 @@ pub enum LoopOrderError {
     Exhausted,
 }
 
+/// The positions of the coedges that do not end where the next coedge of their
+/// loop starts. `ends` gives the start and the end of each coedge in the order
+/// of the loop, and the first coedge follows the last.
+pub fn open_joints<K: PartialEq>(
+    ends: impl Iterator<Item = (K, K)> + Clone,
+) -> impl Iterator<Item = usize> {
+    ends.clone()
+        .zip(ends.cycle().skip(1))
+        .enumerate()
+        .filter(|(_, (current, next))| current.1 != next.0)
+        .map(|(position, _)| position)
+}
+
 /// The positions in walking order of coedges that are listed in any order,
 /// where coedge `i` runs from `ends[i].0` to `ends[i].1`.
 ///
@@ -45,11 +58,8 @@ pub fn loop_order_within<K: Eq + Hash>(
     if ends.is_empty() {
         return (Err(LoopOrderError::Failed), 0);
     }
-    let continuous = ends
-        .iter()
-        .zip(ends.iter().cycle().skip(1))
-        .all(|(current, next)| current.1 == next.0);
-    if continuous {
+    let listed = ends.iter().map(|(start, end)| (start, end));
+    if open_joints(listed).next().is_none() {
         return (Ok((0..ends.len()).collect()), 0);
     }
     let mut taken = 0;

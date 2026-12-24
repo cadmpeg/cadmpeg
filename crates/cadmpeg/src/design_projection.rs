@@ -8,7 +8,7 @@
 //! unknown.
 //!
 //! Numbers print in the parameter's stated unit, rounded to
-//! [`SIGNIFICANT_DIGITS`] significant digits.
+//! twelve significant digits.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
@@ -29,10 +29,8 @@ use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
 use cadmpeg_ir::ids::{AttributeId, ProductDefinitionId};
 use cadmpeg_ir::CadIr;
 
+use crate::digits::number;
 use crate::selection::{select, Candidate, Selector};
-
-/// Significant digits of a printed number.
-pub(crate) const SIGNIFICANT_DIGITS: i32 = 12;
 
 /// One scope resolved in one configuration.
 pub(crate) struct ScopeProjection<'a> {
@@ -341,43 +339,16 @@ pub(crate) fn value_in_unit(value: &ParameterValue, unit: Option<&Unit>) -> Opti
     (factor.is_finite() && factor != 0.0).then(|| number.get() / factor)
 }
 
-/// `value` rounded to [`SIGNIFICANT_DIGITS`] significant digits.
-pub(crate) fn rounded(value: f64) -> f64 {
-    number_text(value).parse().unwrap_or(value)
-}
-
-/// The decimal text of `value`, rounded to [`SIGNIFICANT_DIGITS`]
-/// significant digits, with no trailing zeros.
-pub(crate) fn number_text(value: f64) -> String {
-    if !value.is_finite() {
-        return value.to_string();
-    }
-    if value == 0.0 {
-        return "0".to_owned();
-    }
-    let magnitude = value.abs().log10().floor();
-    let decimals = (f64::from(SIGNIFICANT_DIGITS) - 1.0 - magnitude).clamp(0.0, 20.0);
-    let Some(decimals) = cadmpeg_core::convert::truncate_f64_to_usize(decimals) else {
-        return value.to_string();
-    };
-    let text = format!("{value:.decimals$}");
-    let text = if text.contains('.') {
-        text.trim_end_matches('0').trim_end_matches('.').to_owned()
-    } else {
-        text
-    };
-    if text == "-0" {
-        "0".to_owned()
-    } else {
-        text
-    }
+/// `value` as [`number`] rounds it.
+fn rounded(value: f64) -> f64 {
+    number(value).parse().unwrap_or(value)
 }
 
 /// A parameter value as text, numbers in `unit`.
 pub(crate) fn value_text(value: &ParameterValue, unit: Option<&Unit>) -> String {
     match value {
-        ParameterValue::Number(number) => {
-            number_text(value_in_unit(value, unit).unwrap_or_else(|| number.get()))
+        ParameterValue::Number(stated) => {
+            number(value_in_unit(value, unit).unwrap_or_else(|| stated.get()))
         }
         ParameterValue::Integer(value) => value.to_string(),
         ParameterValue::Boolean(value) => value.to_string(),
@@ -841,7 +812,7 @@ mod tests {
     use cadmpeg_ir::products::{ProductDefinition, Storage};
     use cadmpeg_ir::CadIr;
 
-    use super::{definition_name, number_text, substitute};
+    use super::{definition_name, substitute};
 
     #[test]
     fn substitute_keeps_a_quoted_reference() {
@@ -855,17 +826,6 @@ mod tests {
             substitute(text, &[reference], &CadIr::empty()),
             r#"if(test:query:parameter#w > 0[mm], "$0", "ok")"#
         );
-    }
-
-    #[test]
-    fn numbers_print_twelve_significant_digits() {
-        assert_eq!(number_text(-6.000_000_000_000_001), "-6");
-        assert_eq!(number_text(3.600_000_000_000_000_5), "3.6");
-        assert_eq!(number_text(20.0), "20");
-        assert_eq!(number_text(0.1 + 0.2), "0.3");
-        assert_eq!(number_text(1.0e-7), "0.0000001");
-        assert_eq!(number_text(123_456_789.123_456), "123456789.123");
-        assert_eq!(number_text(-0.0), "0");
     }
 
     #[test]

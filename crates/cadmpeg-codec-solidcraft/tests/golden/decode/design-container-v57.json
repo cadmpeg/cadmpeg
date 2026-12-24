@@ -315,9 +315,7 @@
       "exactness": {},
       "provenance": {}
     },
-    "codec_digests": {
-      "solidcraft_document_local_sha256": "ef48eebad78d3305d5322051516a96e27c1a43f5cf6b5e18e8c156bed30ae2c0"
-    },
+    "codec_digests": {},
     "content_digest": "703f1b790e7b793b4d761edad82db3a8020ec7b08e7176c54f3a0a420e3fd051",
     "decode_digest": "8be201fb990b8e924e58ead03792d6903fb80ab25c21bd3c9c2658b3857225a5",
     "file_digests": {},

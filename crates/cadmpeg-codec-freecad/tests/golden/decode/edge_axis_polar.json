@@ -839,8 +839,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          15.0
+                          15.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:8%3A2%3A1"
                       }
@@ -855,8 +855,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          30.0
+                          30.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:7%3A2%3A1"
                       }
@@ -903,8 +903,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          30.0
+                          30.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:3%3A3%3A1"
                       }
@@ -919,8 +919,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          20.0
+                          20.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:15%3A2%3A1"
                       }
@@ -967,8 +967,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          20.0
+                          20.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:19%3A2%3A1"
                       }
@@ -983,8 +983,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          30.0
+                          30.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:21%3A3%3A1"
                       }
@@ -1023,8 +1023,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          6.316738098185365
+                          6.316738098185365,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:26%3A2%3A1"
                       }
@@ -1071,8 +1071,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          30.0
+                          30.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:14%3A2%3A1"
                       }
@@ -1087,8 +1087,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          30.0
+                          30.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:14%3A2%3A1"
                       }
@@ -1103,8 +1103,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          15.0
+                          15.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:32%3A2%3A1"
                       }
@@ -1151,8 +1151,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          0.0,
-                          30.0
+                          30.0,
+                          0.0
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:28%3A3%3A1"
                       }
@@ -1167,8 +1167,8 @@
                     "pcurves": [
                       {
                         "parameter_range": [
-                          15.824001935525207,
-                          20.0
+                          20.0,
+                          15.824001935525207
                         ],
                         "pcurve": "fcstd:model:pcurve#PolarPatternReversedEdge:Shape:PolarPatternReversedEdge.Shape.brp:37%3A2%3A1"
                       }

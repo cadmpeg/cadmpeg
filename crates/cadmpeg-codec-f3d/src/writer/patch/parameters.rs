@@ -6,7 +6,9 @@ use std::ops::Range;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeArena, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::kept_source::read_back;
 use cadmpeg_ir::codec::write::{evaluation_stale, value_unwritable};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -31,7 +33,6 @@ use crate::writer::generate::design::parameters::{
 };
 use crate::writer::generate::design::position;
 use crate::writer::primitives::f3d_native;
-use crate::writer::RetainedArchive;
 
 use super::design::Edit;
 
@@ -73,7 +74,7 @@ impl Parameters {
     pub(super) fn plan(
         ctx: &DecodeContext<'_>,
         archive: &[u8],
-        baseline: &RetainedArchive<'_>,
+        baseline: &DecodeResult,
         edits: &[Edit<'_>],
         native: Option<&F3dNative>,
     ) -> Result<Self, CodecError> {
@@ -94,7 +95,7 @@ impl Parameters {
             }
         }
         if !changes.is_empty()
-            && baseline.decoded.report().dialects().is_some_and(|layers| {
+            && baseline.report().dialects().is_some_and(|layers| {
                 crate::dialect::REPLAY_ROWS.contains(layers.primary().dialect())
             })
         {
@@ -123,7 +124,7 @@ impl Parameters {
                 },
             )?;
             let scan = crate::container::scan_configurations(local, root)?;
-            plan.locate(&scan, native, &baseline.decoded.ir().design)
+            plan.locate(&scan, native, &baseline.ir().design)
         });
         match result {
             Ok(()) => {}
@@ -245,13 +246,13 @@ impl Parameters {
         if self.changes.is_empty() {
             return Ok(());
         }
-        let arena = DecodeArena::new();
-        let decoded = ctx.with_arena(&arena, |ctx| {
-            let decoded = RetainedArchive::read(ctx, token, archive)?.decoded;
+        let read = read_back(archive, ctx.policy().limits, |ctx, root| {
+            let scan = crate::container::scan_for_write(ctx, root)?;
+            let decoded = crate::writer::decoded(ctx, token, &scan)?;
             let native = f3d_native(ctx, token, decoded.ir())?.unwrap_or_default();
             Ok((decoded, native))
         });
-        let (decoded, native) = match decoded {
+        let (decoded, native) = match read {
             Ok((decoded, native)) => (Some(decoded), native),
             Err(error) if is_fatal(&error) => return Err(error),
             Err(_) => (None, F3dNative::default()),

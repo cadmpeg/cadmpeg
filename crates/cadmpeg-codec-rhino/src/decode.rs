@@ -20,7 +20,6 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::NativeToken;
@@ -54,13 +53,9 @@ use crate::container::{OpaqueRecord, Scan};
 use crate::history::v11::{NativeObject, PendingNative};
 use crate::loss::RhinoLossCode;
 use crate::objects::{ObjectDescriptor, ObjectRecord, UserdataDescriptor};
+use crate::retention::{self, SourceRetention};
 use crate::settings::MillimeterScale;
 use crate::views::layouts::Layouts;
-
-/// Maximum bytes retained for one Rhino object record.
-pub(crate) const RETAINED_RECORD_CAP: usize = 16 * 1024 * 1024;
-/// Maximum bytes retained across all Rhino object records in one document.
-pub(crate) const RETAINED_DOCUMENT_CAP: usize = 256 * 1024 * 1024;
 
 #[derive(Debug)]
 enum CandidateError {
@@ -376,8 +371,7 @@ pub(crate) struct DecodeContext<'a> {
     annotations: cadmpeg_ir::Annotations,
     opaque_records: Vec<UnknownRecord>,
     statuses: Vec<Option<GeometryOutcome>>,
-    retained_bytes: usize,
-    retention_limits: [usize; 2],
+    retention: SourceRetention,
     mesh_budget: crate::mesh::MeshBudget,
     geometry_transferred: bool,
     /// Transactional report buckets produced by semantic decode phases.
@@ -448,8 +442,7 @@ impl<'a> DecodeContext<'a> {
             annotations: cadmpeg_ir::Annotations::default(),
             opaque_records: Vec::new(),
             statuses: Vec::new(),
-            retained_bytes: 0,
-            retention_limits: [RETAINED_RECORD_CAP, RETAINED_DOCUMENT_CAP],
+            retention: SourceRetention::new(),
             mesh_budget: crate::mesh::MeshBudget::new(),
             geometry_transferred: false,
             report,
@@ -489,11 +482,10 @@ impl<'a> DecodeContext<'a> {
         record: usize,
         document: usize,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        self.retention_limits = [record, document];
+        self.retention = SourceRetention::within(record, document);
         self.session.replace_unknowns(Vec::new())?;
         self.opaque_records.clear();
         self.statuses.clear();
-        self.retained_bytes = 0;
         self.retain_object_records()?;
         self.retain_opaque_records()
     }
@@ -2478,8 +2470,8 @@ impl<'a> DecodeContext<'a> {
             format!("decoded {decoded}/{total} Rhino object records; retained metadata/digests for {} \
              records and complete bytes for {byte_records}; document cap {} bytes, per-record cap {} bytes",
             self.session.unknowns().len(),
-            RETAINED_DOCUMENT_CAP,
-            RETAINED_RECORD_CAP)
+            retention::DOCUMENT_CAP,
+            retention::RECORD_CAP)
         } else {
             format!(
                 "decoded {decoded}/{total} Rhino object records; retained metadata/digests for {} \
@@ -2487,8 +2479,8 @@ impl<'a> DecodeContext<'a> {
              document cap {} bytes, per-record cap {} bytes",
                 self.session.unknowns().len(),
                 self.opaque_records.len(),
-                RETAINED_DOCUMENT_CAP,
-                RETAINED_RECORD_CAP
+                retention::DOCUMENT_CAP,
+                retention::RECORD_CAP
             )
         };
         let notes = vec![note];
@@ -2521,7 +2513,7 @@ impl<'a> DecodeContext<'a> {
         if let Some(loss) = crate::dialect::admission_loss(&primary) {
             losses.push(loss);
         }
-        let attributes = full_source_attributes(self.scan)?;
+        let attributes = full_source_attributes(self.scan, &mut losses)?;
         ir.source = Some(crate::container::source_meta(
             primary,
             crate::container::SourceMetaDetail::Full {
@@ -2673,29 +2665,13 @@ impl<'a> DecodeContext<'a> {
         id: UnknownId,
         range: std::ops::Range<usize>,
     ) -> Result<UnknownRecord, cadmpeg_core::CodecError> {
-        let bytes = &self.scan.data[range.clone()];
-        let byte_len = cadmpeg_core::decode::u64_from_index(bytes.len());
-        let retained_end = self.retained_bytes.checked_add(bytes.len()).filter(|end| {
-            bytes.len() <= self.retention_limits[0] && *end <= self.retention_limits[1]
-        });
-        let offset = cadmpeg_core::decode::u64_from_index(range.start);
-        match retained_end {
-            Some(end) => {
-                self.expand
-                    .ctx()
-                    .retain_bytes(byte_len, "Rhino source record bytes")?;
-                let data = bytes.to_vec();
-                self.retained_bytes = end;
-                Ok(UnknownRecord::retained(id, offset, data, Vec::new()))
-            }
-            None => Ok(UnknownRecord::unavailable(
-                id,
-                offset,
-                byte_len,
-                sha256_hex(bytes),
-                Vec::new(),
-            )),
-        }
+        self.retention.record(
+            self.expand.ctx(),
+            id,
+            self.scan.data,
+            range,
+            "Rhino source record bytes",
+        )
     }
 
     fn scan_warning(&mut self, source_order: usize, message: std::fmt::Arguments<'_>) {
@@ -6081,18 +6057,12 @@ fn build_ir(scan: &Scan<'_>) -> CadIr {
     ir
 }
 
-fn insert_full_source_attribute(
-    attributes: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
+fn source_attribute_key(
     key: std::fmt::Arguments<'_>,
-    value: std::fmt::Arguments<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let key = key.to_string();
-    let key = cadmpeg_core::text::NonBlankString::new(key).ok_or_else(|| {
+) -> Result<cadmpeg_core::text::NonBlankString, cadmpeg_core::CodecError> {
+    cadmpeg_core::text::NonBlankString::new(key.to_string()).ok_or_else(|| {
         cadmpeg_core::CodecError::malformed("generated Rhino source attribute key is blank")
-    })?;
-    let value = value.to_string();
-    attributes.insert(key, value);
-    Ok(())
+    })
 }
 
 struct LayerAttributePrefix {
@@ -6110,19 +6080,30 @@ impl std::fmt::Display for LayerAttributePrefix {
     }
 }
 
-/// Builds the path-specific facts available after full decoding.
+/// Builds the path-specific facts available after full decoding, and charges
+/// the control characters that a source text loses.
 fn full_source_attributes(
     scan: &Scan<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<cadmpeg_core::text::NonBlankString, String>, cadmpeg_core::CodecError> {
     let mut attributes = BTreeMap::new();
     macro_rules! attribute {
-        ($key:literal, $value:expr) => {
-            insert_full_source_attribute(
-                &mut attributes,
-                format_args!($key),
-                format_args!("{}", $value),
-            )?
-        };
+        ($key:literal, $value:expr) => {{
+            attributes.insert(
+                source_attribute_key(format_args!($key))?,
+                $value.to_string(),
+            );
+        }};
+    }
+    macro_rules! text_attribute {
+        ($key:literal, $value:expr) => {{
+            let key = source_attribute_key(format_args!($key))?;
+            if cadmpeg_core::text::insert_attribute_text(&mut attributes, key.clone(), $value) {
+                losses.push(RhinoLossCode::HeaderControlsOmitted.note(format_args!(
+                    "source attribute {key} contained control characters that were omitted"
+                )));
+            }
+        }};
     }
     let settings = &scan.metadata.settings;
     if let Some(units) = &settings.units {
@@ -6134,11 +6115,11 @@ fn full_source_attributes(
                 attribute!("unit_system", format_args!("standard:{}", value.value()));
             }
             crate::settings::UnitSystem::Custom(unit) => {
-                attribute!("unit_system", format_args!("custom:{}", unit.name()));
+                text_attribute!("unit_system", &format!("custom:{}", unit.name()));
             }
         }
         if let crate::settings::UnitSystem::Custom(unit) = &units.unit {
-            attribute!("custom_unit_name", unit.name());
+            text_attribute!("custom_unit_name", unit.name());
             attribute!("custom_meters_per_unit", unit.meters_per_unit().get());
         }
         if let Some(scale) = units.millimeters_per_unit() {
@@ -6158,9 +6139,9 @@ fn full_source_attributes(
         }
     }
     if let Some(application) = &scan.metadata.properties.application {
-        attribute!("application_name", application.name);
-        attribute!("application_url", application.url);
-        attribute!("application_details", application.details);
+        text_attribute!("application_name", &application.name);
+        text_attribute!("application_url", &application.url);
+        text_attribute!("application_details", &application.details);
     }
     if let Some(current) = settings.current_layer {
         attribute!("current_layer", current);
@@ -6189,7 +6170,7 @@ fn full_source_attributes(
         attribute!("current_dimstyle", current);
     }
     if let Some(url) = &settings.model_url {
-        attribute!("model_url", url);
+        text_attribute!("model_url", url);
     }
     let mut layer_index_counts = BTreeMap::<i32, usize>::new();
     for layer in &scan.metadata.layers {
@@ -6212,7 +6193,7 @@ fn full_source_attributes(
         if duplicate.is_some() {
             attribute!("{prefix}.index", layer.index);
         }
-        attribute!("{prefix}.name", layer.name);
+        text_attribute!("{prefix}.name", &layer.name);
         attribute!("{prefix}.visible", layer.visible);
         attribute!("{prefix}.locked", layer.locked);
         if let Some(id) = layer.id {

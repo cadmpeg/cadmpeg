@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
 
@@ -166,11 +167,8 @@ impl BodySlotIndex {
                 states: states.collect(),
             }
         };
-        let indexed = if cadmpeg_core::parallelism() > 1 && histories.len() > 1 {
-            crate::scoped::ordered(histories.len(), |index| build_history(&histories[index]))
-        } else {
-            histories.iter().map(build_history).collect()
-        };
+        let indexed = Schedule::at_once(cadmpeg_core::parallelism())
+            .map(histories.len(), |index| build_history(&histories[index]));
         let mut out = Self {
             populated: true,
             histories: indexed,

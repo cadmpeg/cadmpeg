@@ -813,7 +813,7 @@ fn operation_pose_reads_typed_local_tables_without_a_redirections_entry() {
     use std::io::{Cursor, Write};
     for version in [0, 3, 4] {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+        let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
         crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, options);
         let mut body = frame(2, true);
         body[4..7].copy_from_slice(if version == 0 { b"256" } else { b"bad" });
@@ -888,6 +888,7 @@ fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
         (&[13], false, below, None, false, &[10], false),
         (&[13], false, below, None, false, &[12, 10], true),
         (&[12], false, below, None, false, &[12, 10], false),
+        (&[12], false, below, None, false, &[10], false),
         (&[], true, below, None, false, &[10], false),
         (&[], true, below, None, false, &[12, 10], true),
         // At the document root. Entity 50 is the root component.

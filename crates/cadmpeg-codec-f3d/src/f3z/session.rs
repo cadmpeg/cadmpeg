@@ -146,7 +146,7 @@ impl MemberPoses {
     }
 }
 
-type MemberDecoded = (
+pub(super) type MemberDecoded = (
     Decoded,
     MemberPoses,
     crate::scene::Sources,

@@ -2,6 +2,7 @@
 //! Exact `UP_TO_NEXT` target proof: the first stored planar input face that every
 //! ray of a closed convex line profile meets. Face footprints are line boundaries;
 //! no sample, area or bounding box decides coverage.
+use cadmpeg_ir::math::planar::encloses;
 use serde_json::Value;
 
 use super::super::selection::{Picked, Profile as Selected};
@@ -183,13 +184,8 @@ impl Ring {
     }
 
     /// Even-odd containment; callers apply it only to points off every boundary.
-    fn contains(&self, [x, y]: Point) -> bool {
-        self.edges()
-            .filter(|&([_, ay], [_, by])| (ay > y) != (by > y))
-            .filter(|&([ax, ay], [bx, by])| x < ax + (y - ay) / (by - ay) * (bx - ax))
-            .count()
-            % 2
-            == 1
+    fn contains(&self, point: Point) -> bool {
+        encloses(self.0.iter().copied(), point)
     }
 
     fn first(&self) -> Mapping<Point> {

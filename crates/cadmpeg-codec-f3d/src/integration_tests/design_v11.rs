@@ -94,7 +94,7 @@ fn timeline_design_on(
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(&rows, &index);
     let mut source = zip::ZipArchive::new(Cursor::new(base)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
         let name = entry.name().unwrap().into_owned();
@@ -119,7 +119,7 @@ fn geometry_depth_keeps_the_model_without_projecting_the_design_timeline() {
     let mut zip = zip::ZipWriter::new_append(Cursor::new(position_design())).unwrap();
     zip.start_file(
         "FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
-        crate::zip_write::file_options(zip::CompressionMethod::Stored),
+        cadmpeg_container::member_options(zip::CompressionMethod::Stored),
     )
     .unwrap();
     zip.write_all(&crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh())
@@ -470,7 +470,7 @@ fn reciprocal_hole_design(
         &[(12, 0), (35, timeline_at)],
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
     for (name, bytes) in [("BulkStream.dat", bulk), ("MetaStream.dat", meta)] {
         zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)

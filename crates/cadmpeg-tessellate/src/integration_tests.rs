@@ -25,6 +25,7 @@ mod derived_pcurves;
 mod face_records;
 mod lune;
 mod placed_carriers;
+mod pole_edges;
 
 /// Agreement of an area with its closed form.
 const AREA_TOLERANCE: f64 = 1e-9;

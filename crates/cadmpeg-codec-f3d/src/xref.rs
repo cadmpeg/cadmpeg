@@ -359,10 +359,7 @@ impl XrefFailure {
         scan: &ContainerScan<'_>,
     ) -> Result<Option<GivenUpPart>, CodecError> {
         let cause = Cause::Unreadable.of(&self.error);
-        let error = crate::loss::give_up_error(
-            cause,
-            format_args!("F3D external-reference table: {}", self.error),
-        );
+        let error = cause.error(format!("F3D external-reference table: {}", self.error));
         match &self.source {
             XrefSource::Entry(entry) => scan.give_up_entry(ctx, entry, cause, error),
             XrefSource::ManifestReferences => {

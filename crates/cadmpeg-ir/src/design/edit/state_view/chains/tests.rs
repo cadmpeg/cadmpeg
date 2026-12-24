@@ -104,8 +104,7 @@ fn a_chain_gives_its_root_and_its_deltas_in_order() {
     let found = chains.chain(2, &limits).unwrap();
     assert_eq!(found.root, Some('c'));
     let added = found
-        .deltas
-        .iter()
+        .deltas()
         .map(|delta| delta.records.bodies[0].id.clone())
         .collect::<Vec<_>>();
     assert_eq!(added, [id("body", 0), id("body", 1), id("body", 2)]);
