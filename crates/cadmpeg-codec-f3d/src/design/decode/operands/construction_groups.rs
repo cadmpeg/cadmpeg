@@ -55,7 +55,7 @@ use std::collections::{HashMap, HashSet};
 /// zero words can pass for the fields of an empty group, so it is no unclosed
 /// group. Any other record, registered or not, is parsed.
 pub(super) fn reference_group_parse(
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record_index: u32,
     parse: impl FnOnce() -> ConstructionOperandGroupParse,
 ) -> ConstructionOperandGroupParse {

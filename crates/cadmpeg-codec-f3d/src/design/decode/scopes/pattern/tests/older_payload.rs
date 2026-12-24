@@ -42,7 +42,7 @@ fn parse(
         scope,
         construction,
         directions,
-        &std::collections::HashMap::new(),
+        &crate::design::decode::meta::StreamTypes::default(),
     )
 }
 
