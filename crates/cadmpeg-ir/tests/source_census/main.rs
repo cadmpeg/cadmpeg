@@ -42,12 +42,6 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "ProceduralCurveDefinitionWire::Exact",
     ),
     (
-        "crates/cadmpeg-ir/src/geometry/nurbs.rs",
-        "NurbsSurface",
-        "cache_fit_tolerance",
-        "NurbsSurfaceWire",
-    ),
-    (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
         "ProceduralCurveDefinition",
         "version",

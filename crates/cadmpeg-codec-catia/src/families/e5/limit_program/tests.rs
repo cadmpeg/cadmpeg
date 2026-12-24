@@ -64,8 +64,8 @@ fn surface_program_keeps_every_independent_field() {
     assert_eq!(value.extrapolation_flags, [13, 17, 19]);
     assert_eq!(value.continuation_bits, [21, 22, 23, 24, 25, 26, 27, 28]);
     assert_eq!(
-        value.suffix_controls.map(|control| control.0),
-        [31, 37, 41, 43, 47, 53]
+        value.suffix_controls,
+        [31, 37, 41, 43, 47, 53].map(SuffixControl)
     );
     assert!(!value.is_disabled_identity());
 }
@@ -96,7 +96,7 @@ fn disabled_geometry_guards_admit_signed_zero_without_normalizing() {
         affine_bits: [1.0_f64.to_bits(), minus_zero, 1.0_f64.to_bits(), minus_zero],
         extrapolation_flags: [0; 3],
         continuation_bits: [minus_zero; 8],
-        suffix_controls: [SuffixControl(0); 6],
+        suffix_controls: [SuffixControl(0); 6].to_vec(),
     };
     assert!(surface.is_disabled_identity());
     assert_eq!(surface.locals().map(f64::to_bits), [minus_zero; 4]);
@@ -130,10 +130,35 @@ fn program_readers_require_exact_trailers() {
         assert!(CurveLimits::read(&mut View::over_retained(&curve[..length])).is_none());
     }
     for length in 0..surface.len() {
-        assert!(SurfaceLimits::read(&mut View::over_retained(&surface[..length])).is_none());
+        let read = SurfaceLimits::read(&mut View::over_retained(&surface[..length]));
+        assert_eq!(read.is_some(), length == SurfaceLimits::LEN - 6);
     }
     curve.push(0);
     surface.push(0);
     assert!(CurveLimits::read(&mut View::over_retained(&curve)).is_none());
     assert!(SurfaceLimits::read(&mut View::over_retained(&surface)).is_none());
+}
+
+#[test]
+fn a_surface_suffix_stores_one_descriptor_per_axis() {
+    let mut fixed = surface_bytes();
+    fixed.truncate(SurfaceLimits::LEN - 6);
+    let read = |suffix: &[u8]| {
+        let mut bytes = fixed.clone();
+        bytes.extend_from_slice(suffix);
+        SurfaceLimits::read(&mut View::over_retained(&bytes)).map(|limits| limits.suffix_controls)
+    };
+    for suffix in [
+        &[][..],
+        &[2, 0, 0, 2, 0, 0],
+        &[1, 0, 0, 3, 0, 1, 1, 0],
+        &[1, 0, 1, 3, 0, 2, 0, 0],
+        &[1, 0, 1, 3, 0, 2, 0, 1, 4, 0],
+    ] {
+        let controls = read(suffix).expect("complete descriptors");
+        assert!(controls.iter().map(|control| &control.0).eq(suffix));
+    }
+    assert!(read(&[1, 0, 0]).is_none());
+    assert!(read(&[1, 0, 0, 3, 0, 0, 1, 0]).is_none());
+    assert!(read(&[1, 0, 2, 3, 0, 0, 1, 0]).is_none());
 }

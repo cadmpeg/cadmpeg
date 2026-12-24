@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Framed curve representations selected by consolidated parameter relations.
 
-use crate::wire::bytes::{AllocationReference, AllocationReferenceEncoding};
+use crate::wire::bytes::AllocationReference;
 use crate::wire::compact_unsigned::CompactUnsigned;
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
 
@@ -20,8 +20,8 @@ pub(crate) fn class25_representations<'a>(
     relation: &Class25ParameterMap,
 ) -> Class25Representations<'a> {
     Class25Representations {
-        target: curve_representation(journal, origin, relation.source_operand),
-        source: curve_representation(journal, origin, relation.target_operand),
+        target: curve_representation(journal, origin, relation.target_operand),
+        source: curve_representation(journal, origin, relation.source_operand),
     }
 }
 
@@ -37,19 +37,14 @@ fn curve_representation<'a>(
                 | (ConsolidatedFamily::B, 0x18 | 0x19 | 0x20 | 0x21)
         )
     };
-    match operand.encoding {
-        AllocationReferenceEncoding::TaggedU8
-        | AllocationReferenceEncoding::TaggedU16
-        | AllocationReferenceEncoding::TaggedU24 => None,
-        _ => journal.resolve_matching(
-            origin,
-            AllocationReference {
-                value: operand.value,
-                encoding: operand.encoding,
-            },
-            is_curve_rep,
-        ),
-    }
+    let target = journal.resolve_reference(
+        origin,
+        AllocationReference {
+            value: operand.value,
+            encoding: operand.encoding,
+        },
+    )?;
+    is_curve_rep(target).then_some(target)
 }
 
 pub(crate) fn b18_support<'a>(

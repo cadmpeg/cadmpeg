@@ -3,7 +3,7 @@
 
 #![allow(clippy::doc_markdown)]
 
-use super::{tokenize, InlineBytes, InlineBytesWire, ValueBlock, ValueField};
+use super::{groups, tokenize, InlineBytes, InlineBytesWire, Property, ValueBlock, ValueField};
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -210,4 +210,78 @@ fn serialized_inline_code_must_match_the_inline_byte_count() {
 fn inline_bytes_serialization_refuses_wrapped_length() {
     let bytes = InlineBytes(vec![0; 256].into());
     assert!(json::to_value(&bytes).is_err());
+}
+
+fn property<'b>(key: usize, value: &'b [u8], inline: Option<&'b [u8]>) -> Property<'b> {
+    Property { key, value, inline }
+}
+
+#[test]
+fn a_group_holds_the_counted_properties_of_one_entity() {
+    let payload = [
+        0x82, 0x38, 0x8e, 0xe8, 0x84, 0x09, 0x81, 0x83, 0x32, 0x06, 0, 0, 0, 0x8e, 0xeb, 0x97, 1,
+        2, 3, 4, 0x39, 0x81,
+    ];
+    assert_eq!(
+        groups(&payload),
+        Some(vec![
+            vec![property(4, &[0x8e, 0xe8, 0x84, 0x09], Some(&[0x09]))],
+            vec![],
+            vec![
+                property(5, &[0x8e, 0xeb, 0x97, 1, 2, 3, 4], Some(&[1, 2, 3, 4])),
+                property(5, &[0x81], None)
+            ],
+        ])
+    );
+    assert_eq!(groups(&[]), Some(vec![]));
+}
+
+#[test]
+fn each_property_value_form_has_one_length() {
+    let mut double = vec![0x87, 0xe6];
+    double.extend(2.5_f64.to_le_bytes());
+    for value in [
+        &[0x81][..],
+        &[0x83, 0xd1, 0x90],
+        &[0x86, 0x80, 1, 0, 0, 0],
+        &double,
+        &[0x87, 0xe7],
+        &[0x87, 0xe9],
+        &[0x8c, 0x34],
+        &[0x8f, 0x32, 1, 0, 0, 0],
+        &[0x8d, 0x83, 0x87, 0xe8, 0x8d, 0x82, 0x81],
+        &[0x8e, 0xe5, 2, 0, 0, 0, 0xaa, 0xbb],
+        &[0xe5, 1, 0, 0, 0, 0xaa],
+    ] {
+        let payload = [&[0x83, 0x38], value, &[0x39, 0x81]].concat();
+        assert_eq!(
+            groups(&payload),
+            Some(vec![vec![
+                property(4, value, None),
+                property(5, &[0x81], None)
+            ]]),
+            "{value:02x?}"
+        );
+        assert_eq!(
+            groups(&payload[..=value.len()]),
+            None,
+            "a value without its last byte: {value:02x?}"
+        );
+    }
+}
+
+#[test]
+fn a_byte_outside_the_groups_leaves_the_block_unread() {
+    for payload in [
+        &[0x82][..],
+        &[0x82, 0x38],
+        &[0x82, 0x38, 0x90],
+        &[0x82, 0x38, 0x8e, 0xeb, 0x84, 1, 2, 3],
+        &[0x82, 0x38, 0x81, 0x38],
+        &[0x82, 0x38, 0xe5, 0xff, 0xff, 0xff, 0xff],
+    ] {
+        assert_eq!(groups(payload), None, "{payload:02x?}");
+    }
+    let nested = [&[0x82, 0x38][..], &[0x8d, 0x82].repeat(40), &[0x81]].concat();
+    assert_eq!(groups(&nested), None);
 }
