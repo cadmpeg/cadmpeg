@@ -5,24 +5,24 @@
 //! PVS placements and OL coordinates are in metres (§8.21). The model stores
 //! millimetres, so every length is scaled by [`MILLIMETRES_PER_METRE`].
 
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh, TessellationTriangleGroup};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, ProperRigidTransform};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use cadmpeg_ir::CadIr;
 
@@ -31,9 +31,10 @@ use crate::loss::PvzLossCode;
 use crate::ol::{MemberGeometry, Mesh};
 use crate::pvs::{DefinitionRole, Placement, Structure};
 
-/// Relative tolerance on the perpendicularity and the common length of the
-/// three placement basis vectors (§3.10).
-const EPS_BASIS_SIMILARITY: f64 = 1e-5;
+/// Largest rounding of the three placement basis vectors (§3.10), as
+/// [`Transform::similarity`] measures it: an error `e` in the length of a
+/// vector is a deviation of `2e`.
+const EPS_BASIS_SIMILARITY: f64 = 2e-5;
 /// Distance of a basis length from 1 below which the placement is rigid.
 const EPS_UNIT_SCALE: f64 = 1e-6;
 /// Operation that charges the text a definition carries into the model.
@@ -41,73 +42,46 @@ const RETAIN_DEFINITION_TEXT: &str = "pvz_definition_text";
 /// Operation that charges the name an occurrence carries into the model.
 const RETAIN_OCCURRENCE_NAME: &str = "pvz_occurrence_name";
 
-/// Adds one product definition per structure definition.
+/// Adds one product definition per structure definition, with its general
+/// `Title` property as its title and every other property as an attribute.
 pub(crate) fn definitions(
     ctx: &DecodeContext<'_>,
     structure: &Structure,
     ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let mut admitted = u64_from_index(ir.entity_count());
-    let mut dropped = Vec::new();
     for (index, definition) in structure.definitions.iter().enumerate() {
-        let mut bom_properties = BTreeMap::new();
-        let mut title = None;
-        for property in &definition.properties {
-            let key = if property.stream.is_empty() {
-                property.name.to_string()
+        let mut title: Option<&str> = None;
+        let mut stated = BTreeSet::new();
+        for (ordinal, property) in definition.properties.iter().enumerate() {
+            let (stream, name, value) = (
+                property.stream.as_ref(),
+                property.name.as_ref(),
+                property.value.as_ref(),
+            );
+            if !stated.insert((stream, name, value)) {
+                continue;
+            }
+            if title.is_none() && stream.is_empty() && name == "Title" {
+                ctx.retain_bytes(u64_from_index(value.len()), RETAIN_DEFINITION_TEXT)?;
+                title = Some(value);
+                continue;
+            }
+            let name = if stream.is_empty() {
+                name.to_owned()
             } else {
-                format!("{}/{}", property.stream, property.name)
+                format!("{stream}/{name}")
             };
-            let Some(key) = NonBlankString::new(key.clone()) else {
-                let note = format!("{key:?} on definition {index}");
-                ctx.retain_bytes(u64_from_index(note.len()), RETAIN_DEFINITION_TEXT)?;
-                dropped.push(note);
-                continue;
-            };
-            if key.as_str() == "Title" {
-                match &title {
-                    None => {
-                        ctx.retain_bytes(
-                            u64_from_index(key.as_str().len() + property.value.len()),
-                            RETAIN_DEFINITION_TEXT,
-                        )?;
-                        title = Some(property.value.to_string());
-                    }
-                    Some(kept) if kept.as_str() == property.value.as_ref() => {}
-                    Some(kept) => {
-                        let note = format!(
-                            "{:?} = {:?} on definition {index}, which keeps {:?}",
-                            key.as_str(),
-                            property.value,
-                            kept
-                        );
-                        ctx.retain_bytes(u64_from_index(note.len()), RETAIN_DEFINITION_TEXT)?;
-                        dropped.push(note);
-                    }
-                }
-                continue;
-            }
-            match bom_properties.entry(key) {
-                Entry::Vacant(slot) => {
-                    ctx.retain_bytes(
-                        u64_from_index(slot.key().as_str().len() + property.value.len()),
-                        RETAIN_DEFINITION_TEXT,
-                    )?;
-                    slot.insert(property.value.to_string());
-                }
-                Entry::Occupied(kept) if *kept.get() == *property.value => {}
-                Entry::Occupied(kept) => {
-                    let note = format!(
-                        "{:?} = {:?} on definition {index}, which keeps {:?}",
-                        kept.key().as_str(),
-                        property.value,
-                        kept.get()
-                    );
-                    ctx.retain_bytes(u64_from_index(note.len()), RETAIN_DEFINITION_TEXT)?;
-                    dropped.push(note);
-                }
-            }
+            ctx.retain_bytes(
+                u64_from_index(name.len() + value.len()),
+                RETAIN_DEFINITION_TEXT,
+            )?;
+            ir.model.attributes.push(SourceAttribute {
+                id: crate::ids::definition_attribute(index, ordinal),
+                target: AttributeTarget::ProductDefinition(crate::ids::definition(index)).into(),
+                name,
+                values: vec![Some(AttributeValue::String(value.to_owned()))],
+            });
         }
         ctx.retain_bytes(
             u64_from_index(definition.name.len()),
@@ -123,8 +97,8 @@ pub(crate) fn definitions(
             label: None,
             description: None,
             part_number: None,
-            title,
-            bom_properties,
+            title: title.map(str::to_owned),
+            bom_properties: BTreeMap::new(),
             bodies: Vec::new(),
             native_ref: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
@@ -143,14 +117,6 @@ pub(crate) fn definitions(
             &mut admitted,
             "pvz_definition",
         )?;
-    }
-    if !dropped.is_empty() {
-        losses.push(PvzLossCode::StructurePropertyKeyDropped.note(format!(
-            "{} properties with a blank name, or with the name of a kept property and another \
-             value, were not transferred: {}",
-            dropped.len(),
-            dropped.join(", ")
-        )));
     }
     Ok(())
 }
@@ -271,16 +237,18 @@ pub(crate) fn occurrences(
                 continue;
             }
             let transform = match placement(&child.placement) {
-                Placed::Similarity(transform, scale) => transform
-                    .compose(uniform_scale_transform(scale)?)
-                    .map_err(|error| CodecError::malformed(error.to_string()))?,
+                Placed::Similarity(transform, scale) => Some(
+                    transform
+                        .compose(uniform_scale_transform(scale)?)
+                        .map_err(|error| CodecError::malformed(error.to_string()))?,
+                ),
                 Placed::Affine(transform) => {
                     not_similar += 1;
-                    transform
+                    Some(transform)
                 }
                 Placed::Invalid => {
                     invalid += 1;
-                    Transform::identity()
+                    None
                 }
             };
             ctx.retain_bytes(
@@ -291,7 +259,7 @@ pub(crate) fn occurrences(
             let mut occurrence = Occurrence::new(
                 id.clone(),
                 crate::ids::definition(child.definition),
-                Some(transform),
+                transform,
             );
             occurrence.name = (!child.feature_id.is_empty()).then(|| child.feature_id.to_string());
             ir.model.occurrences.push(occurrence);
@@ -362,8 +330,7 @@ pub(crate) fn occurrences(
     }
     if invalid > 0 {
         losses.push(PvzLossCode::StructurePlacementInvalid.note(format!(
-            "{invalid} placements hold non-finite values; each occurrence was placed at the \
-             identity"
+            "{invalid} placements hold non-finite values; each occurrence states no placement"
         )));
     }
     Ok(())
@@ -394,7 +361,7 @@ fn set_root(ir: &mut CadIr, id: &cadmpeg_ir::ids::ProductDefinitionId) {
 }
 
 /// The uniform scale a similarity applies before its rigid transform.
-fn uniform_scale_transform(scale: FiniteReal) -> Result<Transform, CodecError> {
+fn uniform_scale_transform(scale: PositiveReal) -> Result<Transform, CodecError> {
     let s = scale.get();
     Transform::affine([[s, 0.0, 0.0, 0.0], [0.0, s, 0.0, 0.0], [0.0, 0.0, s, 0.0]])
         .ok_or_else(|| CodecError::malformed("occurrence scale must be finite"))
@@ -403,7 +370,7 @@ fn uniform_scale_transform(scale: FiniteReal) -> Result<Transform, CodecError> {
 /// A placement in model terms.
 enum Placed {
     /// A rigid transform and the uniform scale applied before it.
-    Similarity(Transform, FiniteReal),
+    Similarity(ProperRigidTransform, PositiveReal),
     /// A general affine transform.
     Affine(Transform),
     /// The placement holds a non-finite value.
@@ -416,58 +383,20 @@ fn placement(placement: &Placement) -> Placed {
         .translation
         .unwrap_or_default()
         .map(|value| value * MILLIMETRES_PER_METRE);
-    let Some(basis) = placement.basis else {
-        return Transform::affine([
-            [1.0, 0.0, 0.0, tx],
-            [0.0, 1.0, 0.0, ty],
-            [0.0, 0.0, 1.0, tz],
-        ])
-        .map_or(Placed::Invalid, |transform| {
-            Placed::Similarity(transform, FiniteReal::ONE)
-        });
-    };
-    let [xx, xy, xz, yx, yy, yz, zx, zy, zz] = basis;
-    let affine = [[xx, yx, zx, tx], [xy, yy, zy, ty], [xz, yz, zz, tz]];
-    let Some(general) = Transform::affine(affine) else {
+    let [xx, xy, xz, yx, yy, yz, zx, zy, zz] = placement
+        .basis
+        .unwrap_or([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    let Some(general) = Transform::affine([[xx, yx, zx, tx], [xy, yy, zy, ty], [xz, yz, zz, tz]])
+    else {
         return Placed::Invalid;
     };
-    let Some(scale) = uniform_scale([[xx, xy, xz], [yx, yy, yz], [zx, zy, zz]]) else {
-        return Placed::Affine(general);
-    };
-    if (scale - 1.0).abs() <= EPS_UNIT_SCALE {
-        return Placed::Similarity(general, FiniteReal::ONE);
+    match general.scaled_rigid(EPS_BASIS_SIMILARITY) {
+        Some((rigid, scale)) if (scale.get() - 1.0).abs() <= EPS_UNIT_SCALE => {
+            Placed::Similarity(rigid, PositiveReal::ONE)
+        }
+        Some((rigid, scale)) => Placed::Similarity(rigid, scale),
+        None => Placed::Affine(general),
     }
-    let rigid = affine.map(|[a, b, c, t]| [a / scale, b / scale, c / scale, t]);
-    match (Transform::affine(rigid), FiniteReal::new(scale)) {
-        (Some(rigid), Some(scale)) => Placed::Similarity(rigid, scale),
-        _ => Placed::Affine(general),
-    }
-}
-
-/// The common length of three mutually perpendicular, right-handed axes, or
-/// `None` when the axes are not a uniformly scaled rotation.
-fn uniform_scale(axes: [[f64; 3]; 3]) -> Option<f64> {
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let [x, y, z] = axes;
-    let lengths = [dot(x, x).sqrt(), dot(y, y).sqrt(), dot(z, z).sqrt()];
-    let scale = (lengths[0] + lengths[1] + lengths[2]) / 3.0;
-    if !scale.is_finite() || scale <= 0.0 {
-        return None;
-    }
-    let square = scale * scale;
-    let equal = lengths
-        .iter()
-        .all(|length| (length - scale).abs() <= EPS_BASIS_SIMILARITY * scale);
-    let perpendicular = [dot(x, y), dot(y, z), dot(z, x)]
-        .iter()
-        .all(|product| product.abs() <= EPS_BASIS_SIMILARITY * square);
-    let cross = [
-        x[1] * y[2] - x[2] * y[1],
-        x[2] * y[0] - x[0] * y[2],
-        x[0] * y[1] - x[1] * y[0],
-    ];
-    let right_handed = dot(cross, z) > 0.0;
-    (equal && perpendicular && right_handed).then_some(scale)
 }
 
 /// Adds the display geometry of one geometry member: one tessellation per

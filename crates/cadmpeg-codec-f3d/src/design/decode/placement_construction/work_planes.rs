@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::design::decode::property_block::PropertyBlock;
+use crate::bytes::property_block::PropertyBlock;
 use crate::ids::{document_prefix, native_stream};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut, DesignWorkPlaneTransform,

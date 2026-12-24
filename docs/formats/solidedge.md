@@ -2288,6 +2288,8 @@ uses.
 The mirror plane is a `ReferencePlaneObject`, the plane about which the seed
 is mirrored. Its object stores three `f64` at offset 13, a point on the plane,
 and three `f64` at offset 37, the unit plane normal. The point is in metres.
+When the navigator lists the plane before the mirror group, the mirror states
+that datum plane as its reference beside the stored point and normal.
 
 A pattern or mirror whose seed identifier does not name a readable feature that
 the navigator lists before the group stays unresolved and reports
@@ -4911,8 +4913,9 @@ Parameters carry no declared per-parameter unit (`unit` is omitted), because
 value objects store a quantity code and SI value rather than a display unit.
 Neutral literals use the document authoring unit (§2.2) for length and angle
 when present (else `m` and `rad`), and storage units `kg`, `m²`, and `m³` for
-mass, area, and volume, rounded to 15 significant digits. Cached parameter
-values remain in canonical units.
+mass, area, and volume. The number of a literal is the shortest decimal whose
+canonical value equals the stored value to 15 significant digits. Cached
+parameter values remain in canonical units.
 
 ### 17.2 Variable value objects
 

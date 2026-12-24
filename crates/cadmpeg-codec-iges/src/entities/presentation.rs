@@ -13,6 +13,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::ids::AppearanceId;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
@@ -160,15 +161,15 @@ fn directory_line_weight_is_semantic(entry: &DirectoryEntry, global_table: Globa
 }
 
 fn appearance(
-    ir: &mut CadIr,
+    model: &mut Model,
     id: AppearanceId,
     name: Option<String>,
     color: Color,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
-    if ir.model.appearances.iter().all(|item| item.id != id) {
+    if model.appearances.iter().all(|item| item.id != id) {
         ctx.charge_entities(1, "iges_geometry_presentation")?;
-        ir.model.appearances.push(Appearance {
+        model.appearances.push(Appearance {
             id,
             name,
             asset_guid: None,
@@ -518,7 +519,7 @@ pub(super) fn project(
         };
         defined.insert(entry.sequence, color);
         appearance(
-            ir,
+            &mut ir.model,
             crate::ids::appearance_color(&crate::ids::Stem::directory(entry.sequence)),
             name,
             color,
@@ -611,22 +612,17 @@ pub(super) fn project(
     }
 
     for index in 0..ir.geometry.bodies.len() {
-        let Some((sequence, color_number, visible)) = (|| {
-            let body = &ir.geometry.bodies[index];
-            let sequence = sequences.body(&body.id)?;
-            let entry = entries.get(&sequence)?;
-            Some((sequence, entry.color?, entry.status.is_visible()))
-        })() else {
+        let body_id = ir.geometry.bodies[index].id.clone();
+        let Some((sequence, color_number)) = sequences
+            .body(&body_id)
+            .and_then(|sequence| Some((sequence, entries.get(&sequence)?.color?)))
+        else {
             continue;
         };
         let Some((appearance_id, color)) = resolve(color_number)? else {
             continue;
         };
-        let body = &mut ir.geometry.bodies[index];
-        let body_id = body.id.clone();
-        body.color = Some(color);
-        body.visible = Some(visible);
-        appearance(ir, appearance_id.clone(), None, color, ctx)?;
+        appearance(&mut ir.model, appearance_id.clone(), None, color, ctx)?;
 
         ctx.charge_entities(1, "iges_geometry_presentation")?;
         ir.model.appearance_bindings.push(AppearanceBinding {
@@ -644,15 +640,12 @@ pub(super) fn project(
         });
     }
     for body in &mut ir.geometry.bodies {
-        if body.visible.is_none() {
-            body.visible = sequences
-                .body(&body.id)
-                .and_then(|sequence| entries.get(&sequence))
-                .map(|entry| entry.status.is_visible());
-        }
         let Some(sequence) = sequences.body(&body.id) else {
             continue;
         };
+        body.visible = entries
+            .get(&sequence)
+            .map(|entry| entry.status.is_visible());
         match name_property(sequence, &entries, &records, trailing_pointer_analysis) {
             NameProperty::Conflicting => {
                 if let Some(entry) = entries.get(&sequence) {
@@ -691,21 +684,17 @@ pub(super) fn project(
     }
 
     for index in 0..ir.geometry.faces.len() {
-        let Some((sequence, color_number)) = (|| {
-            let face = &ir.geometry.faces[index];
-            let sequence = sequences.face(&face.id)?;
-            let entry = entries.get(&sequence)?;
-            Some((sequence, entry.color?))
-        })() else {
+        let face_id = ir.geometry.faces[index].id.clone();
+        let Some((sequence, color_number)) = sequences
+            .face(&face_id)
+            .and_then(|sequence| Some((sequence, entries.get(&sequence)?.color?)))
+        else {
             continue;
         };
         let Some((appearance_id, color)) = resolve(color_number)? else {
             continue;
         };
-        let face = &mut ir.geometry.faces[index];
-        let face_id = face.id.clone();
-        face.color = Some(color);
-        appearance(ir, appearance_id.clone(), None, color, ctx)?;
+        appearance(&mut ir.model, appearance_id.clone(), None, color, ctx)?;
 
         ctx.charge_entities(1, "iges_geometry_presentation")?;
         ir.model.appearance_bindings.push(AppearanceBinding {

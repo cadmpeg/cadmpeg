@@ -131,12 +131,12 @@ fn placed_plane(
 
 #[test]
 fn a_surface_placement_chain_past_the_bound_is_unwritable() {
-    use super::{emitted_basis, surface, surface_is_supported};
+    use super::{surface, surface_is_supported};
 
     let accepted = placed_plane(ACCEPTED_PLACEMENTS).expect("admitted nesting");
     assert!(surface_is_supported(&accepted));
     assert!(matches!(
-        emitted_basis(&accepted),
+        accepted.unplaced(),
         cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(_)
     ));
     let mut emitter = crate::writer::Emitter::new();
@@ -225,11 +225,11 @@ fn small_shears_are_not_similarities() {
         ])
         .unwrap();
         let shear2 = Transform2::affine([[a, 0.5 * a, 0.], [0., 0.75_f64.sqrt() * a, 0.]]).unwrap();
-        assert!(super::similarity_transform(&shear).is_none());
+        assert!(!super::states_similarity(&shear));
         assert!(!super::similarity_transform_2d(&shear2));
         let uniform =
             Transform::affine([[a, 0., 0., 0.], [0., a, 0., 0.], [0., 0., a, 0.]]).unwrap();
-        assert!(super::similarity_transform(&uniform).is_some());
+        assert!(super::states_similarity(&uniform));
     }
 }
 

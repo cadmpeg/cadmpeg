@@ -23,8 +23,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edge_ranges::{open_edge_ranges, vertex_positions};
-use cadmpeg_ir::codec::write::subset_lowering::UnloweredSubset;
+use cadmpeg_ir::codec::write::edge_ranges::{unstated_edge_ranges, vertex_positions};
+use cadmpeg_ir::codec::write::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
+use cadmpeg_ir::codec::write::subset_lowering::{lower_subset_curves, SubsetLowering};
 use cadmpeg_ir::codec::write::{
     leave_out, output_empty, partial_topology_omitted, record_invalid, MissingStateForm,
     NativeDisposition, NativeDispositions,
@@ -34,14 +35,12 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
-use cadmpeg_ir::eval::EvaluationFailure;
-use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
-use cadmpeg_ir::geometry::placement::{curve_in_model, surface_in_model};
+use cadmpeg_ir::eval::edge_range::closure;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{EdgeId, Identity, IdentityKeyTail, PointId, ShellId, VertexId};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
@@ -373,6 +372,9 @@ pub(super) struct Reduction<'a> {
     native: NativeDispositions,
     design_dropped: bool,
     neutral_dropped: bool,
+    /// Whether each trimmed curve is restated on the curve it trims
+    /// ([`Self::lower_trims`]).
+    trims_lowered: bool,
     /// The keys of the dropped records that other records name: no written
     /// record names them (W1).
     dropped: DroppedRecords,
@@ -383,8 +385,8 @@ pub(super) struct Reduction<'a> {
     /// The faces omitted from each opened body, charged at [`Self::finish`]
     /// for the bodies still written.
     opened: BTreeMap<String, Vec<String>>,
-    /// The open edges written over one arc of a curve that passes a vertex
-    /// twice, charged at [`Self::finish`] for the edges still written.
+    /// The open edges written over one of two arcs of their curve that join
+    /// their vertices, charged at [`Self::finish`] for the edges still written.
     assumed_arcs: Vec<(EdgeId, LossNote)>,
     /// The reduction before the first held state, which the writer takes
     /// again where it no longer writes the held items.
@@ -413,6 +415,7 @@ impl<'a> Reduction<'a> {
             native,
             design_dropped: false,
             neutral_dropped: false,
+            trims_lowered: false,
             dropped: DroppedRecords::default(),
             fallback: super::design::Fallback::default(),
             opened: BTreeMap::new(),
@@ -576,9 +579,12 @@ impl<'a> Reduction<'a> {
         self.complete_vertex_free_edges()?;
         self.drop_pole_loops();
         self.write_point_edges_curveless();
-        self.state_open_edge_ranges()?;
+        if !self.trims_lowered {
+            self.state_edge_ranges()?;
+            self.lower_trims();
+        }
         self.write_attributes_in_their_native_form();
-        self.reduce_procedural_carriers();
+        self.reduce_procedural_carriers()?;
         self.open_shells_over_unwritable_carriers()?;
         self.drop_unwritable_pcurves();
         self.allocate_appearance_guids();
@@ -792,13 +798,19 @@ impl<'a> Reduction<'a> {
             .surfaces
             .iter()
             .enumerate()
-            .filter_map(|(at, row)| Some((at, surface_in_model(row.geometry.solved()?)?)))
+            .filter_map(|(at, row)| match row.geometry.solved()?.flattened()? {
+                Cow::Owned(written) => Some((at, written)),
+                Cow::Borrowed(_) => None,
+            })
             .collect::<Vec<_>>();
         let curves = geometry
             .curves
             .iter()
             .enumerate()
-            .filter_map(|(at, row)| Some((at, curve_in_model(row.geometry.solved()?)?)))
+            .filter_map(|(at, row)| match row.geometry.solved()?.flattened()? {
+                Cow::Owned(written) => Some((at, written)),
+                Cow::Borrowed(_) => None,
+            })
             .collect::<Vec<_>>();
         if surfaces.is_empty() && curves.is_empty() {
             return;
@@ -905,12 +917,7 @@ impl<'a> Reduction<'a> {
         let points = geometry
             .curves
             .iter()
-            .filter_map(|curve| match curve.geometry.solved() {
-                Some(SolvedCurveGeometry::Degenerate(point)) => {
-                    Some((curve.id.as_str(), point.point().get()))
-                }
-                _ => None,
-            })
+            .filter_map(|curve| Some((curve.id.as_str(), curve.geometry.solved()?.single_point()?)))
             .collect::<HashMap<_, _>>();
         let collapsed = geometry
             .edges
@@ -949,9 +956,9 @@ impl<'a> Reduction<'a> {
         }
     }
 
-    /// An open edge that states no parameter range spans its vertices; the
+    /// An edge that states no parameter range spans its vertices; the
     /// F3D edge record stores the range, so the writer states the vertices'
-    /// parameters on the carrier ([`open_edge_ranges`], with the coincidence
+    /// parameters on the carrier ([`unstated_edge_ranges`], with the coincidence
     /// allowance of f3d.md §2: the edge's, the vertex's own and the cache-fit
     /// tolerances). A raised vertex tolerance is charged
     /// `geometry.vertex-tolerance-widened`, and an edge over one arc of a
@@ -960,78 +967,45 @@ impl<'a> Reduction<'a> {
     /// its vertices' feet charges a loss naming the distance and, because the
     /// output's validation finds the vertex off its curve,
     /// `export:record.invalid` naming the edge (cadir-v11.md §3.4).
-    fn state_open_edge_ranges(&mut self) -> Result<(), CodecError> {
-        let owners = ProceduralOwners::new(&self.ir);
+    fn state_edge_ranges(&mut self) -> Result<(), CodecError> {
         let named = std::cell::LazyCell::new(|| self.named_edge_uses());
-        let Some(plan) = open_edge_ranges(
+        let Some(plan) = unstated_edge_ranges(
             self.ctx,
-            &self.ir,
-            |curve| {
-                owners
-                    .curve(curve)
-                    .last()
-                    .and_then(|construction| construction.cache_fit_tolerance())
-                    .map(FitTolerance::get)
-            },
+            &ModelIndex::new_model_only(&self.ir),
+            &self.ir.geometry,
             |edge| named.contains(&edge.id.to_string()),
         )?
         else {
             return Ok(());
         };
-        drop(owners);
-        let widened = plan
-            .widened
-            .iter()
-            .map(|(vertex, tolerance)| {
-                F3dLossCode::VertexToleranceWidened.note(format!(
-                    "vertex {vertex}: tolerance raised to {:.6} mm, its distance from the end of an edge's curve",
-                    tolerance.get()
-                ))
-            })
-            .collect::<Vec<_>>();
-        let feet = plan
-            .off_curve
-            .iter()
-            .map(|(edge, off)| {
+        self.losses
+            .extend(plan.widened_texts(" mm").map(|(vertex, text)| {
+                F3dLossCode::VertexToleranceWidened.note(format!("vertex {vertex}: {text}"))
+            }));
+        self.losses
+            .extend(plan.off_curve_texts(" mm").map(|(edge, text)| {
                 F3dLossCode::WriterGeometryOmitted.note(format!(
-                    "edge {edge}: {}; its range is stated from the vertices' feet on the curve",
-                    off.iter()
-                        .map(|(vertex, distance)| format!(
-                            "vertex {vertex} lies {distance:.6} mm off its curve"
-                        ))
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    "edge {edge}: {text}; its range is stated from the vertices' feet on the curve"
                 ))
-            })
-            .collect::<Vec<_>>();
-        let arcs = plan
-            .assumed_arcs
-            .iter()
-            .map(|(edge, [first, last])| {
+            }));
+        self.assumed_arcs
+            .extend(plan.assumed_arc_texts().map(|(edge, text)| {
                 (
                     edge.clone(),
-                    F3dLossCode::WriterEdgeRangeAssumed.note(format!(
-                        "edge {edge}: its curve passes a vertex of the edge on two arcs; the \
-                         edge runs from {first:.6} to {last:.6} on it, the shortest arc \
-                         the writer can state that passes neither vertex between its ends"
-                    )),
+                    F3dLossCode::WriterEdgeRangeAssumed.note(format!("edge {edge}: {text}")),
                 )
-            })
-            .collect::<Vec<_>>();
+            }));
         let invalid = plan
             .off_curve
             .iter()
             .map(|(edge, _)| edge.to_string())
             .collect::<Vec<_>>();
         plan.apply(self.ir.to_mut());
-        self.losses.extend(widened);
-        self.losses.extend(feet);
-        self.assumed_arcs.extend(arcs);
         if !invalid.is_empty() {
             self.losses.push(record_invalid(
                 EntityKind::Edge,
                 format!(
-                    "{} open edge(s) are written with a vertex off their curve, ranged between the vertices' feet: {}",
+                    "{} edge(s) are written with a vertex off their curve, ranged between the vertices' feet: {}",
                     invalid.len(),
                     invalid.join(", ")
                 ),
@@ -1297,10 +1271,16 @@ impl<'a> Reduction<'a> {
         Ok(())
     }
 
-    /// A subset curve that cannot be restated on the parameter of the curve
-    /// it trims is written as the solved geometry its cache holds, and the
-    /// construction is dropped.
-    pub(super) fn reduce_unlowered_subsets(&mut self, unlowered: Vec<UnloweredSubset>) {
+    /// Restate each trimmed curve on the curve it trims: `subset_int_cur`
+    /// states its interval and cache on that curve's parameter. The edges and
+    /// uses on it follow. A trimmed curve that cannot be restated is written as
+    /// the solved geometry its cache holds, and the construction is dropped.
+    fn lower_trims(&mut self) {
+        self.trims_lowered = true;
+        let SubsetLowering { ir, unlowered } = lower_subset_curves(&self.ir, |_| true);
+        if let Cow::Owned(lowered) = ir {
+            self.ir = Cow::Owned(lowered);
+        }
         if unlowered.is_empty() {
             return;
         }
@@ -1330,15 +1310,16 @@ impl<'a> Reduction<'a> {
 
     /// A procedural carrier whose construction has no native encoding is
     /// written as the solved geometry its cache holds, and the construction is
-    /// dropped. Repeats until every remaining construction encodes, since a
-    /// reduced support changes how its dependents encode.
-    fn reduce_procedural_carriers(&mut self) {
+    /// dropped. The parameter-space curves on a reduced surface are redrawn in
+    /// the parameters of that geometry. Repeats until every remaining
+    /// construction encodes, since a reduced support changes how its dependents
+    /// encode.
+    fn reduce_procedural_carriers(&mut self) -> Result<(), CodecError> {
         loop {
             let reductions = procedural_reductions(&self.ir);
             if reductions.is_empty() {
-                return;
+                return Ok(());
             }
-            let geometry = &mut self.ir.to_mut().geometry;
             let mut surfaces = HashSet::new();
             let mut curves = HashSet::new();
             for reduction in &reductions {
@@ -1356,6 +1337,18 @@ impl<'a> Reduction<'a> {
                 .iter()
                 .map(|reduction| reduction.construction.as_str())
                 .collect::<HashSet<_>>();
+            let redrawn = redrawn_pcurves(
+                EvaluationAdmission::Write(self.ctx),
+                &self.ir,
+                |surface, _| surfaces.contains(surface.id.as_str()),
+            )?;
+            let ir = self.ir.to_mut();
+            let undrawn = redrawn.apply(ir);
+            self.losses.extend(
+                undrawn_message("F3D", &undrawn)
+                    .map(|message| F3dLossCode::WriterPcurveOmitted.note(message)),
+            );
+            let geometry = &mut ir.geometry;
             for surface in &mut geometry.surfaces {
                 if surfaces.contains(surface.id.as_str()) {
                     if let Some(solved) = surface.geometry.solved_cache().cloned() {
@@ -2202,26 +2195,18 @@ fn closed_curve_start(
     else {
         return Ok(Err(format!("its curve {curve} has no solved form")));
     };
-    let [start, end] = match edge.param_range() {
+    let range = match edge.param_range() {
         Some(range) => range.get(),
         None => match solved.closed_traversal_range() {
             Some(range) => range.endpoints(),
             None => return Ok(Err(format!("its curve {curve} has no closed traversal"))),
         },
     };
-    let point =
-        |parameter| match curve_point_solved(EvaluationAdmission::Write(ctx), solved, parameter) {
-            Ok(point) => Ok(Some(point)),
-            Err(EvaluationFailure::ResourceLimit(limit)) => Err(CodecError::ResourceLimit(limit)),
-            Err(_) => Ok(None),
-        };
-    let (Some(first), Some(last)) = (point(start)?, point(end)?) else {
+    let Some((first, gap)) = closure(EvaluationAdmission::Write(ctx), solved, range)? else {
         return Ok(Err(format!(
             "its curve {curve} does not evaluate at its ends"
         )));
     };
-    let (a, b) = (first.get(), last.get());
-    let gap = ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt();
     if gap > tolerance {
         return Ok(Err(format!(
             "its curve {curve} does not close over the edge"

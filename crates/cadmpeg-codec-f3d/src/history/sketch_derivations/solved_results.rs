@@ -585,17 +585,15 @@ mod tests {
                 .enumerate()
                 .map(|(index, [start, end])| {
                     let (start, end) = (positions[*start], positions[*end]);
-                    AsmHistoricalEdgeSample {
-                        edge: 100 + id(index),
-                        interior: Point3::new(
+                    AsmHistoricalEdgeSample::compact(
+                        100 + id(index),
+                        Point3::new(
                             f64::midpoint(start.x, end.x),
                             f64::midpoint(start.y, end.y),
                             f64::midpoint(start.z, end.z),
                         ),
-                        tangent: end.vector_from(start).unit(),
-                        bounds: None,
-                        carrier: None,
-                    }
+                        end.vector_from(start).unit(),
+                    )
                 })
                 .collect::<Vec<_>>()
                 .into(),
@@ -721,13 +719,11 @@ mod tests {
                 .map(|(point, position)| AsmHistoricalPoint { point, position })
                 .to_vec()
                 .into(),
-            edge_samples: vec![AsmHistoricalEdgeSample {
-                edge: 100,
-                interior: middle,
-                tangent: Vector3::new(tangent[0], tangent[1], tangent[2]).unit(),
-                bounds: None,
-                carrier: None,
-            }]
+            edge_samples: vec![AsmHistoricalEdgeSample::compact(
+                100,
+                middle,
+                Vector3::new(tangent[0], tangent[1], tangent[2]).unit(),
+            )]
             .into(),
             ..AsmHistoricalTopology::default()
         }

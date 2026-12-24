@@ -14,7 +14,6 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::indexed_header;
 use crate::test_support::lp_utf16;
 use crate::test_support::push_reference_u64;
-use std::collections::HashMap;
 
 #[test]
 fn external_reference_text_fields_keep_link_and_version() {
@@ -124,7 +123,10 @@ fn combine_tools_keep_first_and_additional_records() {
         &bytes,
         &records,
         &scope,
-        (&HashMap::new(), MiddleLists::Unstated),
+        (
+            &crate::design::decode::meta::StreamTypes::default(),
+            MiddleLists::Unstated,
+        ),
         &mut losses,
     )
     .unwrap()
@@ -227,7 +229,10 @@ fn combine_scope_projects_ordered_target_tools_and_retention() {
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
         &scope,
-        (&HashMap::new(), MiddleLists::Unstated),
+        (
+            &crate::design::decode::meta::StreamTypes::default(),
+            MiddleLists::Unstated,
+        ),
         &mut Vec::new(),
     )
     .unwrap()
@@ -289,7 +294,10 @@ fn combine_scope_projects_ordered_target_tools_and_retention() {
         &compact_bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&compact_bytes),
         &compact_scope,
-        (&HashMap::new(), MiddleLists::Unstated),
+        (
+            &crate::design::decode::meta::StreamTypes::default(),
+            MiddleLists::Unstated,
+        ),
         &mut Vec::new(),
     )
     .unwrap()
@@ -317,7 +325,10 @@ fn combine_scope_projects_ordered_target_tools_and_retention() {
         &malformed_compact_tail,
         &crate::design::test_support::indexed_record_offsets_for_test(&malformed_compact_tail),
         &compact_scope,
-        (&HashMap::new(), MiddleLists::Unstated),
+        (
+            &crate::design::decode::meta::StreamTypes::default(),
+            MiddleLists::Unstated
+        ),
         &mut Vec::new()
     )
     .unwrap()
@@ -446,7 +457,10 @@ fn combine_extended_reference_scope_retains_external_tool_identity() {
         &bytes,
         &records,
         &scope,
-        (&HashMap::new(), MiddleLists::Unstated),
+        (
+            &crate::design::decode::meta::StreamTypes::default(),
+            MiddleLists::Unstated,
+        ),
         &mut Vec::new(),
     )
     .unwrap()
@@ -500,7 +514,10 @@ fn combine_extended_reference_scope_retains_external_tool_identity() {
             &changed,
             &records,
             &scope,
-            (&HashMap::new(), MiddleLists::Unstated),
+            (
+                &crate::design::decode::meta::StreamTypes::default(),
+                MiddleLists::Unstated,
+            ),
             &mut Vec::new(),
         )
         .unwrap()
@@ -522,7 +539,10 @@ fn combine_extended_reference_scope_retains_external_tool_identity() {
             &changed,
             &records,
             &scope,
-            (&HashMap::new(), MiddleLists::Unstated),
+            (
+                &crate::design::decode::meta::StreamTypes::default(),
+                MiddleLists::Unstated,
+            ),
             &mut Vec::new(),
         )
         .unwrap()
@@ -542,7 +562,10 @@ fn combine_extended_reference_scope_retains_external_tool_identity() {
         &bytes,
         &records,
         &malformed_scope,
-        (&HashMap::new(), MiddleLists::Unstated),
+        (
+            &crate::design::decode::meta::StreamTypes::default(),
+            MiddleLists::Unstated
+        ),
         &mut Vec::new()
     )
     .unwrap()
@@ -553,7 +576,10 @@ fn combine_extended_reference_scope_retains_external_tool_identity() {
         &malformed_reference,
         &crate::design::test_support::indexed_record_offsets_for_test(&malformed_reference),
         &scope,
-        (&HashMap::new(), MiddleLists::Unstated),
+        (
+            &crate::design::decode::meta::StreamTypes::default(),
+            MiddleLists::Unstated
+        ),
         &mut Vec::new()
     )
     .unwrap()
@@ -565,7 +591,10 @@ fn combine_extended_reference_scope_retains_external_tool_identity() {
         &malformed_external_asset,
         &crate::design::test_support::indexed_record_offsets_for_test(&malformed_external_asset),
         &scope,
-        (&HashMap::new(), MiddleLists::Unstated),
+        (
+            &crate::design::decode::meta::StreamTypes::default(),
+            MiddleLists::Unstated,
+        ),
         &mut Vec::new(),
     )
     .unwrap()
@@ -661,7 +690,10 @@ fn combine_compact_and_extended_reference_accept_localized_and_non_387_tags() {
             &bytes,
             &records,
             &scope,
-            (&HashMap::new(), MiddleLists::Unstated),
+            (
+                &crate::design::decode::meta::StreamTypes::default(),
+                MiddleLists::Unstated,
+            ),
             &mut Vec::new(),
         )
         .unwrap()
