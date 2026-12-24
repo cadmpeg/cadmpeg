@@ -5154,7 +5154,9 @@ pub(super) fn exact_coincident_loci(
                 loci.push((SketchLocus::Entity(entity.id().clone()), position.get()));
             }
             SketchGeometry::Curve(
-                PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. },
+                PlanarCurve::Circle { center, .. }
+                | PlanarCurve::Arc { center, .. }
+                | PlanarCurve::Ellipse { center, .. },
             ) => {
                 loci.push((SketchLocus::Center(entity.id().clone()), center.get()));
             }

@@ -18,6 +18,7 @@ mod metadata_members;
 mod normalization;
 mod nurbs_edges;
 mod parameters_extrude;
+mod partial_writes;
 mod patterns_history;
 mod record_losses;
 mod reductions;

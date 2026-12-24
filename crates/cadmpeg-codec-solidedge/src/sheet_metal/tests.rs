@@ -422,6 +422,14 @@ fn part_and_assembly_physical_keys_with_renumbered_indices_state_no_rule() {
         assert!(result.ir().design.sheet_metal_rules.is_empty());
         assert!(!codes(&result).contains(&"sheet-metal.rule-unread".to_owned()));
     }
+    assert_eq!(
+        super::density(&keyed_variable_table(&[
+            (0x0100_0002, 4, 16, 7800.0),
+            (0x0200_0002, 5, 58, 0.99),
+        ])),
+        Ok(Some(7800.0))
+    );
+    assert!(super::density(&keyed_variable_table(&[(0x0100_0002, 4, 1, 7800.0)])).is_err());
 }
 
 fn tab_document(

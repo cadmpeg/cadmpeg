@@ -7,6 +7,7 @@ use crate::test_support::indexed_header;
 use crate::test_support::optional_reference;
 
 mod extended_tails;
+mod fixed_spans;
 mod owner_runs;
 mod separate_joint;
 mod short_closing;

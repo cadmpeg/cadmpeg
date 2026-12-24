@@ -8,6 +8,7 @@
 //! lengths are metres; the design states millimetres.
 
 mod open_side;
+mod sheet_cut;
 
 use std::collections::BTreeMap;
 
@@ -1456,6 +1457,20 @@ pub(crate) fn project(
                 let has_draft = draft_note.is_some();
                 losses.extend(limit_note);
                 losses.extend(draft_note);
+                if function == crate::features::SHEET_CUTOUT_FUNCTION {
+                    let shifted = extrude_profile_shift(profiles.len())
+                        .and_then(|shift| end.checked_add(shift))
+                        .ok_or_else(|| "the parameter offset overflows".to_owned())?;
+                    losses.extend(sheet_cut::state(
+                        cluster,
+                        types,
+                        &object,
+                        shifted,
+                        ir,
+                        &id,
+                        &mut operation,
+                    ));
+                }
                 let side = open_side::read(ir, cluster, types, &object, end, &profiles, &run);
                 let all_closed = profiles.len() > 1
                     && profiles.len() == stated_profiles.len()

@@ -237,7 +237,7 @@ fn plane_side(
     plane: &PlaneFrame,
 ) -> PlaneSide {
     let travel = *travel.as_raw();
-    if plane.normal.get().dot(travel).abs() < 1.0 - EPS_PLANE_PARALLEL {
+    if plane.normal.as_raw().dot(travel).abs() < 1.0 - EPS_PLANE_PARALLEL {
         return PlaneSide::Slanted;
     }
     let offset = plane
@@ -652,7 +652,7 @@ fn surface_extent(
             }),
         ) => {
             let travel = *travel.as_raw();
-            let (from_normal, to_normal) = (from.normal.get(), to.normal.get());
+            let (from_normal, to_normal) = (*from.normal.as_raw(), *to.normal.as_raw());
             let (from_origin, to_origin) = (from.origin.get(), to.origin.get());
             let (from_toward, to_toward) = (from_normal.dot(travel), to_normal.dot(travel));
             if from_toward.abs() <= EPS_TRAVEL_CROSSING || to_toward.abs() <= EPS_TRAVEL_CROSSING {
