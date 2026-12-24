@@ -4138,6 +4138,18 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Note.** The decoder keeps each nonzero field in the native scope record and as a native option of the feature. It reads control prefix `1`, and control word `2` with other side extents or in the typed-reference and legacy shifted spellings, as through all, and charges `feature.extrude-side-control-assumed`. It charges the same loss for a block with thin flag `1` behind a nonzero control field of the second side. A field with a value outside `f3d.md` §3.1 leaves a reference-aware prologue unread on the first side, and on the second side with target option `1`. On the second side with target option `0` or in a typed-reference scope, and on the first side of a legacy shifted prologue, the decoder keeps the value and charges the same loss.
 
+### DR-4683. Target option and second extent word of a legacy Extrude
+
+**Question.** What does a nonzero target option of a through-next or through-all side encode in the shifted and compact legacy `Extrude` layouts? What does a nonzero word 13 bytes after the first-side extent of a one-sided form encode, and a word greater than `1` there in a symmetric distance form?
+
+**Known.** `f3d.md` §3.1 "A symmetric distance form of the shifted and compact legacy Extrude layouts" gives the places of both fields and their stated values. In the current reference-aware layout the word 13 bytes after the first-side extent is the second-side extent, and a one-sided form stores `0` in it.
+
+**Need.** One-sided legacy `Extrude` scopes that store a nonzero value in each field, with their evaluated extents.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the travel direction and the first-side extent, and keeps the value of the field in the native scope record and as a native option of the feature, with `feature.extrude-side-control-assumed`. It charges a target option other than `0` and `1` of a distance side in the same way where the distance tail does not read. Where the second-side extent lane is at offset 130 or 140, a word greater than `255` at offset 129 or 139 leaves the prologue unread, with `feature.extrude-prologue-unparsed`.
+
 ### DR-4208A. Shape target at scope-reference ordinal 4
 
 **Question.** Does an `Extrude` to a body store a scope-reference ordinal before its first-side value `2`, and can that ordinal be `4`?

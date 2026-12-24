@@ -29,6 +29,12 @@ cadmpeg_core::named_optional_field!(
     DesignExtrudeTargetOrdinal,
     "shape_target"
 );
+cadmpeg_core::named_optional_field!(deserialize_target_option, NonZeroU32, "target_option");
+cadmpeg_core::named_optional_field!(
+    deserialize_second_extent_word,
+    NonZeroU32,
+    "second_extent_word"
+);
 cadmpeg_core::named_optional_field!(deserialize_first_target_word, u32, "first");
 cadmpeg_core::named_optional_field!(deserialize_second_target_word, u32, "second");
 /// Boolean result operation stored by an Extrude parameter scope.
@@ -190,7 +196,7 @@ pub(crate) struct DesignExtrudeTargetOrdinal {
 
 /// Control fields beside the side extents of an Extrude, stated where one of
 /// them is nonzero.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DesignExtrudeSideControls {
     /// Control word five bytes after the first-side extent value.
     pub(crate) first: u32,
@@ -205,12 +211,33 @@ pub(crate) struct DesignExtrudeSideControls {
         deserialize_with = "deserialize_shape_target"
     )]
     pub(crate) shape_target: Option<DesignExtrudeTargetOrdinal>,
+    /// Target option nine bytes after the first-side extent value of a legacy
+    /// shifted prologue, when no reading takes its value.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_target_option"
+    )]
+    pub(crate) target_option: Option<NonZeroU32>,
+    /// Word thirteen bytes after the first-side extent value of a legacy shifted
+    /// prologue whose second-side extent lane is elsewhere, when no reading takes
+    /// its value.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_second_extent_word"
+    )]
+    pub(crate) second_extent_word: Option<NonZeroU32>,
 }
 
 impl DesignExtrudeSideControls {
     /// Whether one of the stored fields is nonzero.
     pub(crate) fn is_stated(self) -> bool {
-        self.first != 0 || self.second_prefix != 0 || self.second != 0
+        self.first != 0
+            || self.second_prefix != 0
+            || self.second != 0
+            || self.target_option.is_some()
+            || self.second_extent_word.is_some()
     }
 }
 

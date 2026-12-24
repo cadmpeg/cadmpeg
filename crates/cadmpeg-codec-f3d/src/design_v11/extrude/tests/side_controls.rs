@@ -5,6 +5,7 @@ use super::*;
 use crate::records::feature::extrude::{DesignExtrudeSideControls, DesignExtrudeWall};
 use crate::records::feature::scope::DesignScopePayloadMut;
 use crate::test_support::typed_reference_scopes::{parse, typed_scope_frame};
+use std::num::NonZeroU32;
 
 const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeSideControlAssumed;
 
@@ -31,9 +32,8 @@ fn controlled(sides: u32) -> DesignExtrudeScope {
     *side_extent_discriminator_offsets = [77, 90];
     stored.extrude_side_controls = Some(DesignExtrudeSideControls {
         first: 2,
-        second_prefix: 0,
         second: if both { 2 } else { 0 },
-        shape_target: None,
+        ..DesignExtrudeSideControls::default()
     });
     stored
 }
@@ -75,10 +75,9 @@ fn the_typed_spelling_charges_control_word_two() {
     assert!(message.contains("typed-reference spelling (DR-4208)"));
 }
 
-#[test]
-fn the_legacy_shifted_spelling_charges_control_word_two() {
-    let mut stored = controlled(1);
-    stored.extrude_prologue = Some(DesignExtrudePrologue::LegacyShifted {
+/// A one-sided through-all prologue in the widened legacy lane.
+fn legacy_through_all() -> DesignExtrudePrologue {
+    DesignExtrudePrologue::LegacyShifted {
         operation_prefix_marker_offset: None,
         operation: DesignExtrudeOperation::Cut,
         operation_offset: 27,
@@ -94,13 +93,46 @@ fn the_legacy_shifted_spelling_charges_control_word_two() {
         solid_operation_offset: 40,
         start: DesignExtrudeStart::ProfilePlane,
         start_offset: 41,
-    });
+    }
+}
+
+#[test]
+fn the_legacy_shifted_spelling_charges_control_word_two() {
+    let mut stored = controlled(1);
+    stored.extrude_prologue = Some(legacy_through_all());
     let stated = with(extrusion(stored)).stated();
     assert!(keeps_the_word(&stated));
     let [message] = messages(&stated)[..] else {
         panic!("one assumption: {:?}", stated.losses)
     };
     assert!(message.contains("legacy shifted spelling (DR-4208)"));
+}
+
+#[test]
+fn an_unread_legacy_word_is_charged_and_keeps_the_extent() {
+    let mut stored = controlled(1);
+    stored.extrude_prologue = Some(legacy_through_all());
+    stored.extrude_side_controls = Some(DesignExtrudeSideControls {
+        target_option: NonZeroU32::new(3),
+        second_extent_word: NonZeroU32::new(7),
+        ..DesignExtrudeSideControls::default()
+    });
+    let stated = with(extrusion(stored)).stated();
+    assert_eq!(*limits(&stated).1, Limit::ThroughAll);
+    for (key, value) in [
+        (cadmpeg_ir::codec_name!("f3d:first_side_target_option"), 3),
+        (cadmpeg_ir::codec_name!("f3d:second_side_extent_word"), 7),
+    ] {
+        assert_eq!(
+            extrude(&stated).native_options.get(&key),
+            Some(&NativeOption::Integer(Dimension::Literal(value)))
+        );
+    }
+    let [message] = messages(&stated)[..] else {
+        panic!("one assumption: {:?}", stated.losses)
+    };
+    assert!(message.contains("target option 3, second-side extent word 7"));
+    assert!(message.contains("(DR-4683)"));
 }
 
 #[test]

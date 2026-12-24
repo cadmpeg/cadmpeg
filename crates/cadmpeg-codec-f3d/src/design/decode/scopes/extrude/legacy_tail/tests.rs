@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::side_controls::{exact_extrude_side_controls, extrude_side_controls_admitted};
 use super::*;
-use crate::records::feature::extrude::{DesignExtrudeMeasurement, DesignExtrudeStart};
+use crate::records::feature::extrude::{
+    DesignExtrudeMeasurement, DesignExtrudeSideControls, DesignExtrudeStart,
+};
+use std::num::NonZeroU32;
 
 /// The sixth reference, whose three high bytes are the u32 `4`.
 const TAPER: u32 = 0x047d;
@@ -382,5 +386,144 @@ fn a_moved_or_sided_tail_is_refused() {
         };
         change(tail);
         assert!(!distance_tail_admitted(changed, count), "{changed:?}");
+    }
+}
+
+/// The side extent offsets and the control fields of a shifted Extrude whose
+/// first-side extent is `extent` with the control word `control`.
+fn side_words(
+    (direction, start, slots): (u32, u8, [Option<u32>; 7]),
+    tail: Tail,
+    [extent, control]: [u32; 2],
+) -> ([u64; 2], Option<DesignExtrudeSideControls>) {
+    let (mut bytes, first, count) = frame(direction, start, slots, tail);
+    bytes[first..first + 4].copy_from_slice(&extent.to_le_bytes());
+    bytes[first + 5..first + 9].copy_from_slice(&control.to_le_bytes());
+    let prologue = read(&bytes, count).expect("a shifted prologue");
+    let (legacy, offsets) = side_offsets(prologue);
+    assert!(legacy, "{prologue:?}");
+    assert_eq!(
+        prologue.extent(),
+        Some(match (direction, extent) {
+            (ONE_SIDED, 1) => DesignExtrudeExtent::OneSidedDistance,
+            (ONE_SIDED, 4) => DesignExtrudeExtent::OneSidedThroughAll,
+            _ => DesignExtrudeExtent::SymmetricDistance,
+        })
+    );
+    let controls = exact_extrude_side_controls(&bytes, prologue, false, &MEMBERS);
+    assert!(controls.is_none_or(|controls| {
+        extrude_side_controls_admitted(controls, prologue, MEMBERS.len())
+    }));
+    (offsets, controls)
+}
+
+/// Each lane that the reference slots select against the reference count, with
+/// its side extent offsets. The first one needs a present taper slot.
+const SLOT_LANES: [(u8, [Option<u32>; 7], bool, [u64; 2]); 3] = [
+    (1, THREE_SLOTS, true, [106, 110]),
+    (2, FOUR_SLOTS, false, [116, 130]),
+    (2, FIVE_SLOTS, false, [126, 140]),
+];
+
+#[test]
+fn a_nonzero_word_in_the_place_of_the_second_extent_is_kept_beside_the_extent() {
+    for (start, slots, taper, lane) in SLOT_LANES {
+        for extent in [1, 4] {
+            for word in [1, 7, 255] {
+                let tail = Tail {
+                    second: word,
+                    taper,
+                    ..PLAIN
+                };
+                let (offsets, controls) = side_words((ONE_SIDED, start, slots), tail, [extent, 0]);
+                assert_eq!(offsets, lane);
+                assert_eq!(
+                    controls,
+                    Some(DesignExtrudeSideControls {
+                        second_extent_word: NonZeroU32::new(word),
+                        ..DesignExtrudeSideControls::default()
+                    }),
+                    "{lane:?}, extent {extent}, word {word}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_target_option_that_no_reading_takes_is_kept() {
+    const OPAQUE: u32 = 0x3b68_9d7b;
+    let kept = |extent, option, second| {
+        let tail = Tail {
+            option,
+            second,
+            ..PLAIN
+        };
+        side_words((ONE_SIDED, 2, FOUR_SLOTS), tail, [extent, 0])
+            .1
+            .map(|controls| controls.target_option.map(NonZeroU32::get))
+    };
+    for option in [1, 3, OPAQUE] {
+        assert_eq!(kept(4, option, 0), Some(Some(option)));
+    }
+    assert_eq!(kept(1, OPAQUE, 0), None);
+    assert_eq!(kept(1, 1, 0), None);
+    assert_eq!(kept(1, OPAQUE, 7), Some(Some(OPAQUE)));
+}
+
+#[test]
+fn a_control_word_that_the_current_layout_refuses_is_kept() {
+    for (start, slots, taper, control) in [
+        (1, THREE_SLOTS, true, 0x0300_0000),
+        (2, FOUR_SLOTS, false, 3),
+        (2, FIVE_SLOTS, false, 3),
+    ] {
+        let tail = Tail { taper, ..PLAIN };
+        let (_, controls) = side_words((ONE_SIDED, start, slots), tail, [4, control]);
+        assert_eq!(
+            controls,
+            Some(DesignExtrudeSideControls {
+                first: control,
+                ..DesignExtrudeSideControls::default()
+            })
+        );
+    }
+}
+
+#[test]
+fn a_symmetric_distance_reads_one_in_the_place_of_the_second_extent() {
+    for (second, word) in [(0, None), (1, None), (2, NonZeroU32::new(2))] {
+        let tail = Tail {
+            second,
+            measurement: 2,
+            ..PLAIN
+        };
+        let (offsets, controls) = side_words((SYMMETRIC, 0, THREE_SLOTS), tail, [1, 0]);
+        assert_eq!(offsets, [106, 110]);
+        assert_eq!(
+            controls.and_then(|controls| controls.second_extent_word),
+            word
+        );
+        assert_eq!(controls.is_some(), word.is_some());
+    }
+}
+
+#[test]
+fn words_that_the_prologue_reads_are_no_side_control() {
+    let (bytes, _, count) = frame(1, 2, FOUR_SLOTS, Tail { option: 7, ..PLAIN });
+    let prologue = read(&bytes, count).expect("a shifted prologue");
+    assert!(prologue.distance_tail().is_some());
+    for controls in [
+        DesignExtrudeSideControls {
+            target_option: NonZeroU32::new(7),
+            ..DesignExtrudeSideControls::default()
+        },
+        DesignExtrudeSideControls::default(),
+    ] {
+        assert!(!extrude_side_controls_admitted(
+            controls,
+            prologue,
+            MEMBERS.len()
+        ));
     }
 }

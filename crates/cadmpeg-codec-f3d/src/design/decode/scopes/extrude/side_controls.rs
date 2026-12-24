@@ -3,14 +3,18 @@
 
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
 
-use super::reference_slots;
+use super::{reference_slots, COMPACT_LANE};
 use crate::layout::current_extrude_non_target_extent_pair as extent_pair;
 use crate::layout::current_extrude_tapered_through_all_tail as tapered_all;
 use crate::layout::shifted_extrude_offset_profile_extent_lane as offset_lane;
 use crate::records::feature::extrude::{
     DesignExtrudePrologue, DesignExtrudeSideControls, DesignExtrudeTargetOrdinal,
 };
+use std::num::NonZeroU32;
 
+const ONE_SIDED: u32 = 1;
+const SYMMETRIC: u32 = 3;
+const DISTANCE: u32 = 1;
 const TO_TARGET: u32 = 2;
 const THROUGH_ALL: u32 = 4;
 /// The nonzero control word of a through-all side.
@@ -22,8 +26,12 @@ const SECOND_CONTROL: usize = tapered_all::SECOND_CONTROL - tapered_all::SECOND_
 /// The offset, after the first-side extent, of the byte that follows the control
 /// word of the second side.
 pub(super) const SECOND_FIELDS_END: usize = extent_pair::SECOND_SIDE_EXTENT + SECOND_CONTROL + 4;
-/// The distance between the side extents of a widened legacy extent lane.
-const WIDENED_LANE: usize = offset_lane::SECOND_SIDE_EXTENT - offset_lane::FIRST_SIDE_EXTENT;
+/// The distances between the side extents of the compact and of the widened
+/// legacy extent lane.
+const LEGACY_LANES: [usize; 2] = [
+    COMPACT_LANE.1 - COMPACT_LANE.0,
+    offset_lane::SECOND_SIDE_EXTENT - offset_lane::FIRST_SIDE_EXTENT,
+];
 
 /// Whether `ordinal` can stand before the extent of a shape target. In that
 /// place a through-all side and its control word have the bytes of the ordinal
@@ -68,7 +76,10 @@ struct SidePair {
     direction: u32,
     extents: [u32; 2],
     offsets: [u64; 2],
-    widened: bool,
+    legacy: bool,
+    /// Whether the second-side extent of a one-sided or symmetric legacy prologue
+    /// is in a lane of [`LEGACY_LANES`].
+    legacy_lane: bool,
 }
 
 impl SidePair {
@@ -95,32 +106,58 @@ impl SidePair {
             return None;
         };
         let distance = offsets[1].checked_sub(offsets[0])?;
-        let widened = matches!(prologue, DesignExtrudePrologue::LegacyShifted { .. })
-            && distance == u64_from_index(WIDENED_LANE);
+        let legacy = matches!(prologue, DesignExtrudePrologue::LegacyShifted { .. });
+        let legacy_lane = legacy
+            && matches!(direction, ONE_SIDED | SYMMETRIC)
+            && LEGACY_LANES
+                .into_iter()
+                .any(|lane| distance == u64_from_index(lane));
         (extents[0] != TO_TARGET
-            && (widened || distance == u64_from_index(extent_pair::SECOND_SIDE_EXTENT)))
+            && (legacy_lane || distance == u64_from_index(extent_pair::SECOND_SIDE_EXTENT)))
         .then_some(Self {
             direction,
             extents,
             offsets,
-            widened,
+            legacy,
+            legacy_lane,
         })
     }
 
     /// Whether the second side stores a prefix and a control word.
     fn has_second_fields(self) -> bool {
-        !self.widened && matches!(self.direction, 2 | 3) && self.extents[1] != TO_TARGET
+        !self.legacy_lane && matches!(self.direction, 2 | 3) && self.extents[1] != TO_TARGET
     }
 
     /// Whether the extent of a through-all side with control word `2` is
     /// settled for these sides in the plain spelling.
     fn settles_through_all_control(self) -> bool {
-        const DISTANCE: u32 = 1;
         match self.direction {
             1 => true,
             2 => matches!(self.extents, [DISTANCE | THROUGH_ALL, THROUGH_ALL]),
             _ => false,
         }
+    }
+
+    /// Whether no reading of `prologue` takes the target option `option` of its
+    /// first side. A distance side reads option `1`, and its distance tail reads
+    /// every option.
+    fn leaves_target_option(self, prologue: DesignExtrudePrologue, option: u32) -> bool {
+        let stated = u32::from(self.extents[0] == DISTANCE);
+        self.legacy
+            && matches!(self.direction, ONE_SIDED | SYMMETRIC)
+            && prologue.distance_tail().is_none()
+            && option > stated
+    }
+
+    /// Whether no reading takes `word` at the place that the second-side extent
+    /// has in the current layout. A symmetric distance stores `0` or `1` there.
+    fn leaves_second_extent_word(self, word: u32) -> bool {
+        let stated = match self.direction {
+            ONE_SIDED => 0,
+            SYMMETRIC => 1,
+            _ => return false,
+        };
+        self.legacy_lane && self.extents[1] == 0 && word > stated
     }
 
     /// The shape target that a through-all first side with a nonzero control
@@ -144,8 +181,9 @@ pub(crate) fn exact_extrude_side_controls(
 ) -> Option<DesignExtrudeSideControls> {
     let pair = SidePair::of(prologue)?;
     let slots = reference_slots(bytes, prologue, typed)?;
-    let control = index_from_u64(pair.offsets[0])?.checked_add(extent_pair::CONTROL)?;
-    let first = View::u32_le_at(bytes, control)?;
+    let first_at = index_from_u64(pair.offsets[0])?;
+    let word = |place: usize| View::u32_le_at(bytes, first_at.checked_add(place)?);
+    let first = word(extent_pair::CONTROL)?;
     let (second_prefix, second) = if pair.has_second_fields() {
         second_fields(bytes, index_from_u64(pair.offsets[1])?)?
     } else {
@@ -161,6 +199,12 @@ pub(crate) fn exact_extrude_side_controls(
         second_prefix,
         second,
         shape_target,
+        target_option: word(extent_pair::TARGET_OPTION)
+            .filter(|option| pair.leaves_target_option(prologue, *option))
+            .and_then(NonZeroU32::new),
+        second_extent_word: word(extent_pair::SECOND_SIDE_EXTENT)
+            .filter(|value| pair.leaves_second_extent_word(*value))
+            .and_then(NonZeroU32::new),
     };
     controls.is_stated().then_some(controls)
 }
@@ -229,12 +273,16 @@ pub(crate) fn extrude_side_controls_admitted(
         second_prefix,
         second,
         shape_target,
+        target_option,
+        second_extent_word,
     } = controls;
     controls.is_stated()
         && (!reference_aware || side_control_admitted(pair.extents[0], first))
         && (pair.has_second_fields() || (second_prefix, second) == (0, 0))
         && (prologue.distance_tail().is_none()
             || second_fields_admitted(pair.extents[1], second_prefix, second))
+        && target_option.is_none_or(|option| pair.leaves_target_option(prologue, option.get()))
+        && second_extent_word.is_none_or(|word| pair.leaves_second_extent_word(word.get()))
         && shape_target.is_none_or(|target| {
             pair.shape_target(first) == Some(target)
                 && index_from_u64(u64::from(target.scope_reference_ordinal))
