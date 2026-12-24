@@ -12,6 +12,8 @@ use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashSet};
 
 /// Millimetres between a stored surface position and the position the motion
@@ -147,29 +149,11 @@ fn complete_motion(motion: &FaceMotion) -> Option<FaceMotion> {
     else {
         return Some(motion.clone());
     };
-    let (origin, axis) = (axis_origin.get(), axis_dir.get().unit()?);
-    let (sine, cosine) = angle.get().sin_cos();
-    let a = [axis.x, axis.y, axis.z];
-    let cross = [
-        [0.0, -axis.z, axis.y],
-        [axis.z, 0.0, -axis.x],
-        [-axis.y, axis.x, 0.0],
-    ];
-    let mut rows = [[0.0; 4]; 3];
-    for row in 0..3 {
-        for column in 0..3 {
-            let diagonal = if row == column { cosine } else { 0.0 };
-            rows[row][column] =
-                diagonal + (1.0 - cosine) * a[row] * a[column] + sine * cross[row][column];
-        }
-        let point = [origin.x, origin.y, origin.z];
-        rows[row][3] = point[row]
-            - (0..3)
-                .map(|column| rows[row][column] * point[column])
-                .sum::<f64>();
-    }
+    let axis = UnitVector3::normalized(axis_dir.get())?;
     Some(FaceMotion::Transform {
-        transform: cadmpeg_ir::transform::Transform::affine(rows)?,
+        transform: Turn::new(axis, angle.get())
+            .transform(axis_origin.get())?
+            .into(),
     })
 }
 

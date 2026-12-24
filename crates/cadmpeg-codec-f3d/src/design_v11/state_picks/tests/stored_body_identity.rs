@@ -29,6 +29,20 @@ fn fixture_with_body(
     pair: TargetPair,
     slot: u32,
 ) -> (CadIr, Vec<LossNote>, FeatureId) {
+    let (ir, _, losses, creator) = targets_fixture(ambiguous, bound, pair, slot, &[101]);
+    (ir, losses, creator)
+}
+
+/// As [`fixture_with_body`], where the targets are the operands `targets`. Only
+/// operand 101 has a creator.
+fn targets_fixture(
+    ambiguous: bool,
+    bound: bool,
+    pair: TargetPair,
+    slot: u32,
+    targets: &[u32],
+) -> (CadIr, Vec<Mark>, Vec<LossNote>, FeatureId) {
+    let targets = targets.iter().copied().map(native).collect::<Vec<_>>();
     let creator = tail_bodies::with_states(
         scope_at(DesignFeatureKind::Extrude, tail_bodies::CREATOR),
         1,
@@ -46,10 +60,7 @@ fn fixture_with_body(
                 "end":{"kind":"amount","value":{"kind":"literal","value":1.0}}},
             "output":{"body":{"kind":"solid"},"boolean":{
                 "kind":"apply","op":{"kind":"cut"},"targets":{
-                    "kind":"selected","at":{"kind":"input"},"picks":{"kind":"named","value":[{
-                        "target":{"kind":"native","value":{}},
-                        "native":{"codec":"f3d","value":{"kind":"integers","value":[101]}}
-                    }]}
+                    "kind":"selected","at":{"kind":"input"},"picks":{"kind":"named","value":targets}
                 }
             }},"native_options":{},"source_settings":{}
         }
@@ -115,6 +126,7 @@ fn fixture_with_body(
     if pair == TargetPair::Consumed {
         head_consumed.insert(("BREP.a.smbh".to_owned(), 9), BodyId::mint(target).unwrap());
     }
+    let mut marks = Vec::new();
     let mut losses = Vec::new();
     resolve_with_head_consumed(
         &mut ir,
@@ -126,11 +138,11 @@ fn fixture_with_body(
             bound_move_faces: &BTreeSet::new(),
         },
         &head_consumed,
-        &mut Vec::new(),
+        &mut marks,
         &mut losses,
     )
     .unwrap();
-    (ir, losses, creator_id)
+    (ir, marks, losses, creator_id)
 }
 
 fn target(ir: &CadIr) -> &cadmpeg_ir::design::selection::Picked {
@@ -201,6 +213,25 @@ fn a_creator_that_inserts_the_body_of_the_pair_charges_no_assumption() {
         );
         assert!(unstored::pick_errors(&ir).is_empty());
     }
+}
+
+#[test]
+fn a_mark_follows_the_target_that_its_creator_moves_in_the_selection() {
+    let (ir, marks, _, _) = targets_fixture(false, false, TargetPair::Current, 6, &[100, 101]);
+    let first = target(&ir);
+    assert!(matches!(
+        first.target,
+        cadmpeg_ir::design::selection::PickTarget::Entity(_)
+    ));
+    assert_eq!(super::super::integer_native_record(first), Some(101));
+    let fields = marks
+        .iter()
+        .map(|mark| mark.field.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        fields,
+        ["value.output.boolean.targets.picks.value.0.target"]
+    );
 }
 
 #[test]
