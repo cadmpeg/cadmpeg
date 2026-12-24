@@ -15,6 +15,7 @@ use super::{
 };
 use crate::design::decode::scopes::extrude::{
     frame_layouts,
+    place_words::extrude_target_words_admitted,
     side_controls::{extrude_side_controls_admitted, shape_target_ordinal_admitted},
     through_all,
 };
@@ -1952,6 +1953,11 @@ pub(super) fn validate_parameter_scopes(
                         scope.reference_members().len(),
                     )
                 })
+            })
+            && scope.extrude_target_words().is_none_or(|words| {
+                scope
+                    .extrude_prologue()
+                    .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
             })
             && unique_index;
         if !valid {

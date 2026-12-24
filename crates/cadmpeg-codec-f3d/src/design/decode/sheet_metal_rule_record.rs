@@ -27,6 +27,8 @@ pub(super) struct RuleValues {
     /// Whether the places of the bend radius and the K factor are taken from
     /// the version-1 form.
     pub(super) assumed: bool,
+    /// The display name of the rule.
+    pub(super) name: Option<String>,
 }
 
 /// Read a rule record of `version` whose primary frame is `view`.
@@ -66,7 +68,7 @@ pub(super) fn read<'a>(
     view.u32_le()?;
     view.u32_le()?;
     entry(&mut view)?;
-    let (thickness, k_factor) = if version == 0 {
+    let (thickness, k_factor, name) = if version == 0 {
         text(&mut view)?;
         let k_factor = Located {
             offset: u64_from_index(view.position()),
@@ -74,21 +76,22 @@ pub(super) fn read<'a>(
         };
         text(&mut view)?;
         entry(&mut view)?;
-        text(&mut view)?;
+        let name = text(&mut view)?;
         let thickness = entry(&mut view)?;
         reference(&mut view)?;
-        (thickness, finite(k_factor))
+        (thickness, finite(k_factor), Some(name))
     } else {
         text(&mut view)?;
-        if let Some(thickness) = inline_factor_tail(view, types) {
-            (thickness, None)
+        if let Some((thickness, name)) = inline_factor_tail(view, types) {
+            (thickness, None, Some(name))
         } else {
             text(&mut view)?;
             entry(&mut view)?;
             let thickness = entry(&mut view)?;
             reference(&mut view)?;
             let target = reference(&mut view)?;
-            (thickness, allowance(target, types, frame))
+            let name = closing(view, types).map(|(_, name)| name);
+            (thickness, allowance(target, types, frame), name)
         }
     };
     Some(RuleValues {
@@ -96,28 +99,35 @@ pub(super) fn read<'a>(
         thickness: positive(thickness),
         k_factor,
         assumed: version == 0,
+        name,
     })
 }
 
-/// The thickness of a version-1 rule that stores an f64 before its material
-/// name and its settings references at its end. `view` starts at that f64.
+/// The thickness and the name of a version-1 rule that stores an f64 before
+/// its material name and its settings references at its end. `view` starts at
+/// that f64.
 fn inline_factor_tail(
     mut view: View<'_>,
     types: &HashMap<u64, (&str, u32)>,
-) -> Option<Located<f64>> {
+) -> Option<(Located<f64>, String)> {
     view.f64_le()?;
     text(&mut view)?;
     entry(&mut view)?;
     let thickness = entry(&mut view)?;
     reference(&mut view)?;
+    let (flag, name) = closing(view, types)?;
+    (flag == 1).then_some((thickness, name))
+}
+
+/// The byte `0` or `1` and the display name of a version-1 rule, whose record
+/// closes with the settings records that name it. `view` starts at the unit.
+fn closing(mut view: View<'_>, types: &HashMap<u64, (&str, u32)>) -> Option<(u8, String)> {
     text(&mut view)?;
-    if view.u8()? != 1 {
-        return None;
-    }
+    let flag = view.u8()?;
     text(&mut view)?;
-    text(&mut view)?;
+    let name = text(&mut view)?;
     settings_references(&mut view, types)?;
-    (view.remaining() == 0).then_some(thickness)
+    (flag <= 1 && view.remaining() == 0).then_some((flag, name))
 }
 
 /// A u32 count and that many references to settings records.

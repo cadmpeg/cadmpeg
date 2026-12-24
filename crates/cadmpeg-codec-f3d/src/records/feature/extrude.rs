@@ -29,6 +29,8 @@ cadmpeg_core::named_optional_field!(
     DesignExtrudeTargetOrdinal,
     "shape_target"
 );
+cadmpeg_core::named_optional_field!(deserialize_first_target_word, u32, "first");
+cadmpeg_core::named_optional_field!(deserialize_second_target_word, u32, "second");
 /// Boolean result operation stored by an Extrude parameter scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -209,6 +211,32 @@ impl DesignExtrudeSideControls {
     /// Whether one of the stored fields is nonzero.
     pub(crate) fn is_stated(self) -> bool {
         self.first != 0 || self.second_prefix != 0 || self.second != 0
+    }
+}
+
+/// The word behind the offset reference of each side that ends at a target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DesignExtrudeTargetWords {
+    /// The word of the first side.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_first_target_word"
+    )]
+    pub(crate) first: Option<u32>,
+    /// The word of the second side.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_second_target_word"
+    )]
+    pub(crate) second: Option<u32>,
+}
+
+impl DesignExtrudeTargetWords {
+    /// Whether a side has a word.
+    pub(crate) fn is_stated(self) -> bool {
+        self.first.is_some() || self.second.is_some()
     }
 }
 
