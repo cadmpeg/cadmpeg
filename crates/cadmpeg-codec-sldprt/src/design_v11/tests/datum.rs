@@ -98,7 +98,7 @@ impl Part {
             &self.datums,
             Hops::default(),
             super::objects(&self.native.feature_histories, &[]),
-            self.ir.tolerances.angular.get(),
+            self.ir.tolerances,
         )
     }
 

@@ -22,9 +22,10 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use cadmpeg_ir::tessellation::Tessellation;
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, PcurveUse, Point, Region, Sense,
-    Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, PcurveUse, Point,
+    Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
@@ -1937,7 +1938,6 @@ fn append_legacy_brep(
     }
     let mut shell_faces = Vec::<cadmpeg_ir::ids::FaceId>::new();
 
-    let mut coedges_by_root = BTreeMap::<usize, Vec<cadmpeg_ir::ids::CoedgeId>>::new();
     let mut global_trim = 0_usize;
     for (face_index, face_record) in brep.faces.into_iter().enumerate() {
         let surface_id = cadmpeg_ir::ids::SurfaceId::compose(
@@ -2042,10 +2042,6 @@ fn append_legacy_brep(
                         "{suffix}.face-{face_index}-{loop_index}-{trim_index}"
                     ))?,
                 );
-                coedges_by_root
-                    .entry(root)
-                    .or_default()
-                    .push(coedge_id.clone());
                 coedge_ids.push(coedge_id.clone());
                 geometry.coedges.push(Coedge {
                     id: coedge_id.clone(),
@@ -2057,20 +2053,8 @@ fn append_legacy_brep(
                     } else {
                         Sense::Forward
                     },
-                    pcurves: vec![PcurveUse {
-                        pcurve: pcurve_id,
-                        isoparametric: None,
-                        parameter_range: Some(
-                            cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                                if face_reversed {
-                                    [pcurve_domain[1], pcurve_domain[0]]
-                                } else {
-                                    pcurve_domain
-                                },
-                            )
-                            .map_err(CodecError::malformed)?,
-                        ),
-                    }],
+                    pcurves: vec![PcurveUse::over(pcurve_id, pcurve_domain, face_reversed)
+                        .map_err(CodecError::malformed)?],
                     use_curve: None,
                 });
                 global_trim += 1;
@@ -2130,18 +2114,7 @@ fn append_legacy_brep(
         shell_faces.push(face_id);
     }
 
-    let mut coedge_positions = BTreeMap::new();
-    for (index, coedge) in geometry.coedges.iter().enumerate() {
-        let id = cadmpeg_ir::ids::CoedgeId::try_from(coedge.id.as_str().to_owned())
-            .map_err(|error| CodecError::malformed(error.to_string()))?;
-        coedge_positions.insert(id, index);
-    }
-    for ring in coedges_by_root.values() {
-        for index in 0..ring.len() {
-            geometry.coedges[coedge_positions[&ring[index]]].radial_next =
-                ring[(index + 1) % ring.len()].clone();
-        }
-    }
+    radial_rings::link(&mut geometry.coedges);
     if shell_faces.is_empty() {
         return Err(cadmpeg_core::CodecError::Malformed(
             cadmpeg_ir::members::BodySelectionError::Empty.to_string(),
@@ -2713,25 +2686,15 @@ pub(crate) fn decode_v1(
                 point: point_id,
                 tolerance: None,
             });
-            ir.geometry.shells.push(Shell::with_free_vertex(
-                shell_id.clone(),
-                region_id.clone(),
-                vertex_id,
-            ));
-            ir.geometry.regions.push(Region::new(
-                region_id.clone(),
-                body_id.clone(),
-                vec![shell_id],
-            ));
-            ir.geometry.bodies.push(Body {
-                id: body_id,
-                kind: BodyKind::General,
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            });
+            ir.geometry.push_wire_body(
+                WireBodyIds {
+                    body: body_id,
+                    region: region_id,
+                    shell: shell_id,
+                },
+                Vec::new(),
+                vec![vertex_id],
+            );
             push_v1_record(
                 ctx,
                 &mut typed_source_records,
@@ -2897,25 +2860,15 @@ pub(crate) fn decode_v1(
                             )),
                             tolerance: None,
                         });
-                        ir.geometry.shells.push(Shell::with_wire_edge(
-                            shell_id.clone(),
-                            region_id.clone(),
-                            edge_id,
-                        ));
-                        ir.geometry.regions.push(Region::new(
-                            region_id.clone(),
-                            body_id.clone(),
-                            vec![shell_id],
-                        ));
-                        ir.geometry.bodies.push(Body {
-                            id: body_id,
-                            kind: BodyKind::General,
-                            transform: None,
-                            name: None,
-                            color: None,
-                            visible: None,
-                            unstated: None,
-                        });
+                        ir.geometry.push_wire_body(
+                            WireBodyIds {
+                                body: body_id,
+                                region: region_id,
+                                shell: shell_id,
+                            },
+                            vec![edge_id],
+                            Vec::new(),
+                        );
                         decoded_curves += 1;
                     }
                     push_v1_record(

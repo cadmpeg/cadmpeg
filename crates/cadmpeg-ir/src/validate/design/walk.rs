@@ -1,210 +1,130 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The selections, constructions, bound dimensions, and references a design
-//! record holds.
-//!
-//! [`Walk`] visits a record and every value inside it that can hold a
-//! selection, a construction, an expression, or a dimension, and collects
-//! each selection and construction it reaches, each dimension that binds a
-//! parameter, with the dimension's value type, and each record it names by a
-//! typed id. The ids that a rule of their own resolves (picks, dimensions,
-//! expressions, occurrence paths, and a sketch's own entities) are not among
-//! those references. Every impl destructures its
-//! type exhaustively, so a field or variant added to a design type is walked
-//! or skipped by name, never silently. The family modules hold one impl per
-//! design type that reaches a selection or a dimension; this module holds the
-//! impls of the selection, construction, expression, and dimension types
-//! themselves.
+//! The selections, constructions, bound dimensions, and references that one
+//! design record holds, collected on one walk of the record
+//! ([`crate::design::walk`]).
 
-/// Implements [`Walk`] for each listed type. An entry states the type's fields,
-/// or its variants, as the patterns that destructure it: the walk visits every
-/// name a pattern binds, in written order, and `_` skips a field. That order
-/// decides the order of the findings, so do not sort the names.
-///
-/// `scoped` first records the definition whose design scope the value's `scope`
-/// names.
-macro_rules! collect_fields {
-    (@scoped $value:ident, $into:ident) => {
-        $into.scope(&$value.scope);
-    };
-    ($($shape:ident $type:ty $(, $scoped:ident)? $(where $param:ident $(: $bound:path)?)?
-        { $($body:tt)* })*) => {$(
-        impl<$($param $(: $bound)?)?> Walk for $type {
-            fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-                $(collect_fields!(@$scoped self, into);)?
-                crate::walk_bound::walk_bound!(self, into, $shape { $($body)* })
-            }
-        }
-    )*};
-}
-mod assembly;
-mod body;
-mod datum;
-mod dressup;
-mod root;
-mod shared;
-mod sheet_metal;
-mod sketch;
-mod surface;
-mod swept;
-
-use std::collections::{BTreeMap, BTreeSet};
-
-use cadmpeg_core::decode::{DecodeContext, DepthGuard};
 use cadmpeg_core::CodecError;
 
-use crate::assets::AssetId;
-use crate::design::construction::{
-    kinds, AnyConstruction, Construction, ConstructionInput, ConstructionKind, FrameValue,
-    InputReference, PostStep, ScalarDimension,
-};
-use crate::design::dimension::Dimension;
-use crate::design::expr::{Expression, MeasureTarget, Neutral, Node};
-use crate::design::ids::SpreadsheetId;
-use crate::design::ids::{ArrangementId, ContainerId, ParameterProgramId, SheetMetalRuleId};
-use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
-use crate::design::ids::{SketchId, SpatialSketchId};
+use crate::design::construction::{Construction, ConstructionKind, ConstructionView, FrameValue};
+use crate::design::dimension::{Bound, Dimension};
+use crate::design::expr::Expression;
+use crate::design::ids::ParameterId;
+use crate::design::options::NativeOptions;
 use crate::design::selection::{
     Anchor, MemberOrder, Members, PickDomain, Picked, Picks, Propagation, RuleTerm, Selection,
-    SelectionRule,
+    SelectionRule, SetSelection,
 };
-use crate::design::units::Quantity;
-use crate::ids::{AppearanceId, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
+use crate::design::walk::{ExpressionPlace, Reference, Visit};
 use crate::scalar::Angle;
-use crate::tessellation::TessellationId;
 
-use super::dimensions::{value_type, Bound, ValueType};
+use super::dimensions::{value_type, ValueType};
 
-/// A value that can hold selections, constructions, dimensions, or references.
-pub(super) trait Walk {
-    /// Collects every selection, construction, bound dimension, and reference
-    /// this value holds into `into`, outermost first.
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError>;
-}
-
-/// Where an expression occurs inside a walked feature operation or sheet-metal
-/// rule.
-#[derive(Clone, Copy)]
-pub(super) enum ExpressionPlace<'a> {
-    /// A `Law::Expression`, with the quantity of its law's value type where
-    /// that type is a quantity.
-    Law(Option<Quantity>),
-    /// An `AngleRange.value`, with the quantity its rule's `yields` states.
-    BendAllowance(Option<Quantity>),
-    /// A pattern instance's expression for the seed parameter it names.
-    Seed(&'a str),
-}
-
-/// The kind of record a reference names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Named {
-    Appearance,
-    Arrangement,
-    Asset,
-    Configuration,
-    Container,
-    Definition,
-    Feature,
-    Material,
-    Occurrence,
-    Parameter,
-    Program,
-    Rule,
-    /// The design scope of a definition.
-    Scope,
-    Sketch,
-    SpatialSketch,
-    Spreadsheet,
-    Tessellation,
-}
-
-/// One record that a design record names.
-#[derive(Clone, Copy)]
-pub(super) struct Reference<'a> {
-    pub(super) kind: Named,
-    pub(super) id: &'a str,
-}
-
-/// The selections, constructions, expressions, and references one walk
-/// reaches.
-pub(super) struct Collect<'a, 'c> {
-    ctx: &'c DecodeContext<'c>,
+/// What one walk reaches.
+#[derive(Default)]
+pub(super) struct Collect<'a> {
     /// The selections, construction references included, in walk order.
     pub(super) selections: Vec<SelectionView<'a>>,
     /// The constructions, nested ones included, in walk order.
     pub(super) constructions: Vec<ConstructionView<'a>>,
     /// Native option frames, including frames in lists.
     pub(super) native_frames: Vec<&'a FrameValue>,
-    /// The expressions held inside feature operations and sheet-metal rules.
-    pub(super) expressions: Vec<(ExpressionPlace<'a>, &'a Expression)>,
     /// The dimensions that bind a parameter.
     pub(super) dimensions: Vec<BoundDimension<'a>>,
     /// The operands an operation needs and the record does not state.
     pub(super) unread: Vec<&'static str>,
+    /// The keys that both maps of one record hold.
+    pub(super) repeated_keys: Vec<&'a str>,
     /// The records the walked value names.
     pub(super) references: Vec<Reference<'a>>,
-    /// Whether the walk is inside an assembly context's participants.
-    in_participants: bool,
-    /// Whether the walk is inside the angle of a rotation step.
-    in_rotation: bool,
 }
 
-impl<'a, 'c> Collect<'a, 'c> {
-    pub(super) const fn new(ctx: &'c DecodeContext<'c>) -> Self {
-        Self {
-            ctx,
-            selections: Vec::new(),
-            constructions: Vec::new(),
-            native_frames: Vec::new(),
-            expressions: Vec::new(),
-            dimensions: Vec::new(),
-            unread: Vec::new(),
-            references: Vec::new(),
-            in_participants: false,
-            in_rotation: false,
-        }
+impl<'a> Collect<'a> {
+    fn bound<T: Bound>(&mut self, dimension: &'a Dimension<T>, rotation: bool) {
+        let (parameter, negated) = match dimension {
+            Dimension::Literal(_) => return,
+            Dimension::Parameter(parameter) => (parameter, false),
+            Dimension::Negated(parameter) => (parameter, true),
+        };
+        self.dimensions.push(BoundDimension {
+            parameter,
+            negated,
+            value: value_type::<T>(),
+            rotation,
+        });
     }
+}
 
-    pub(super) fn push_expression(
-        &mut self,
-        place: ExpressionPlace<'a>,
-        expression: &'a Expression,
-    ) {
-        self.expressions.push((place, expression));
-    }
-
-    /// Walks `value`, an operand that only a feature marked `unstated` leaves
-    /// out.
-    fn operand<T: Walk>(
-        &mut self,
-        value: Option<&'a T>,
-        operand: &'static str,
-    ) -> Result<(), CodecError> {
-        if let Some(value) = value {
-            return value.walk(self);
-        }
-        self.unread.push(operand);
+impl<'a> Visit<'a> for Collect<'a> {
+    fn selection<O: MemberOrder>(&mut self, selection: &'a Selection<O>) -> Result<(), CodecError> {
+        self.selections.push(SelectionView::of(selection, false));
         Ok(())
     }
 
-    /// Records the definition whose design scope a record names.
-    fn scope(&mut self, definition: &'a ProductDefinitionId) {
-        self.references.push(Reference {
-            kind: Named::Scope,
-            id: definition.as_str(),
-        });
+    fn participants(&mut self, selection: &'a SetSelection) -> Result<(), CodecError> {
+        self.selections.push(SelectionView::of(selection, true));
+        Ok(())
     }
 
-    /// Walks the angle of a rotation step.
+    fn construction<K: ConstructionKind>(
+        &mut self,
+        construction: &'a Construction<K>,
+    ) -> Result<(), CodecError> {
+        self.constructions.push(K::view(construction));
+        Ok(())
+    }
+
+    fn dimension<T: Bound>(&mut self, dimension: &'a Dimension<T>) -> Result<(), CodecError> {
+        self.bound(dimension, false);
+        Ok(())
+    }
+
     fn rotation(&mut self, angle: &'a Dimension<Angle>) -> Result<(), CodecError> {
-        self.in_rotation = true;
-        let walked = angle.walk(self);
-        self.in_rotation = false;
-        walked
+        self.bound(angle, true);
+        Ok(())
     }
 
-    /// Enters one level of a recursive design type.
-    fn enter(&self, operation: &'static str) -> Result<DepthGuard<'c>, CodecError> {
-        self.ctx.enter_nested(operation)
+    fn reference(&mut self, reference: Reference<'a>) -> Result<(), CodecError> {
+        self.references.push(reference);
+        Ok(())
+    }
+
+    fn frame(&mut self, frame: &'a FrameValue) -> Result<(), CodecError> {
+        self.native_frames.push(frame);
+        Ok(())
+    }
+
+    fn options(
+        &mut self,
+        native: &'a NativeOptions,
+        settings: &'a NativeOptions,
+    ) -> Result<(), CodecError> {
+        self.repeated_keys.extend(
+            native
+                .keys()
+                .filter(|key| settings.contains_key(*key))
+                .map(crate::design::names::CodecName::as_str),
+        );
+        Ok(())
+    }
+
+    fn absent(&mut self, operand: &'static str) -> Result<(), CodecError> {
+        self.unread.push(operand);
+        Ok(())
+    }
+}
+
+/// The expressions held inside a feature operation or a sheet-metal rule.
+#[derive(Default)]
+pub(super) struct Expressions<'a>(pub(super) Vec<(ExpressionPlace<'a>, &'a Expression)>);
+
+impl<'a> Visit<'a> for Expressions<'a> {
+    fn expression(
+        &mut self,
+        place: ExpressionPlace<'a>,
+        expression: &'a Expression,
+    ) -> Result<(), CodecError> {
+        self.0.push((place, expression));
+        Ok(())
     }
 }
 
@@ -261,6 +181,28 @@ pub(super) struct TermView<'a> {
 }
 
 impl<'a> SelectionView<'a> {
+    fn of<O: MemberOrder>(selection: &'a Selection<O>, participants: bool) -> Self {
+        let picks = match &selection.picks {
+            Picks::Unread => PicksView::Unread,
+            Picks::Named(picks) => PicksView::Named(picks.as_slice()),
+            Picks::Rule {
+                terms,
+                excluded,
+                resolved,
+            } => PicksView::Rule {
+                terms: terms.iter().map(term_view).collect(),
+                excluded: excluded.iter().map(term_view).collect(),
+                resolved: resolved.as_ref().map(Members::as_slice),
+            },
+        };
+        Self {
+            at: &selection.at,
+            picks,
+            ordered: !O::SORTED,
+            participants,
+        }
+    }
+
     /// Every pick of the selection: listed picks, seeds, the picks a rule
     /// names, its cached result, and the limiting picks of each domain.
     pub(super) fn picks(&self) -> Vec<&'a Picked> {
@@ -280,17 +222,23 @@ impl<'a> SelectionView<'a> {
                 stack.extend(resolved.iter().flat_map(|picks| picks.iter()));
             }
         }
-        let mut all = Vec::with_capacity(stack.len());
-        while let Some(pick) = stack.pop() {
-            all.push(pick);
-            if let Some(PickDomain::Limits { start, end }) = &pick.domain {
-                stack.extend(start.as_deref());
-                stack.extend(end.as_deref());
-            }
-        }
-        all.reverse();
-        all
+        with_limits(stack)
     }
+}
+
+/// `picks` with the limiting picks of each domain, each before the pick it
+/// limits.
+pub(super) fn with_limits(mut picks: Vec<&Picked>) -> Vec<&Picked> {
+    let mut all = Vec::with_capacity(picks.len());
+    while let Some(pick) = picks.pop() {
+        all.push(pick);
+        if let Some(PickDomain::Limits { start, end }) = &pick.domain {
+            picks.extend(start.as_deref());
+            picks.extend(end.as_deref());
+        }
+    }
+    all.reverse();
+    all
 }
 
 /// The picks a rule names beside its seeds.
@@ -318,334 +266,5 @@ fn term_view<O: MemberOrder>(term: &RuleTerm<O>) -> TermView<'_> {
     }
 }
 
-/// The kind of element a construction builds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
-    Point,
-    Direction,
-    Axis,
-    Plane,
-    Frame,
-    Curve,
-}
-
-impl Kind {
-    pub(super) const fn name(self) -> &'static str {
-        match self {
-            Self::Point => "point",
-            Self::Direction => "direction",
-            Self::Axis => "axis",
-            Self::Plane => "plane",
-            Self::Frame => "frame",
-            Self::Curve => "curve",
-        }
-    }
-}
-
-/// One construction, by its kind.
-#[derive(Clone, Copy)]
-pub(super) enum ConstructionView<'a> {
-    Point(&'a Construction<kinds::Point>),
-    Direction(&'a Construction<kinds::Direction>),
-    Axis(&'a Construction<kinds::Axis>),
-    Plane(&'a Construction<kinds::Plane>),
-    Frame(&'a Construction<kinds::Frame>),
-    Curve(&'a Construction<kinds::Curve>),
-}
-
-macro_rules! each_kind {
-    ($view:expr, $construction:ident => $body:expr) => {
-        match $view {
-            ConstructionView::Point($construction) => $body,
-            ConstructionView::Direction($construction) => $body,
-            ConstructionView::Axis($construction) => $body,
-            ConstructionView::Plane($construction) => $body,
-            ConstructionView::Frame($construction) => $body,
-            ConstructionView::Curve($construction) => $body,
-        }
-    };
-}
-
-impl<'a> ConstructionView<'a> {
-    pub(super) const fn kind(self) -> Kind {
-        match self {
-            Self::Point(_) => Kind::Point,
-            Self::Direction(_) => Kind::Direction,
-            Self::Axis(_) => Kind::Axis,
-            Self::Plane(_) => Kind::Plane,
-            Self::Frame(_) => Kind::Frame,
-            Self::Curve(_) => Kind::Curve,
-        }
-    }
-
-    pub(super) fn inputs(self) -> &'a [ConstructionInput] {
-        each_kind!(self, construction => &construction.inputs)
-    }
-
-    pub(super) fn after(self) -> &'a [PostStep] {
-        each_kind!(self, construction => &construction.after)
-    }
-
-    pub(super) fn solution(self) -> Option<u32> {
-        each_kind!(self, construction => construction.solution)
-    }
-
-    pub(super) fn has_resolved(self) -> bool {
-        each_kind!(self, construction => construction.resolved.is_some())
-    }
-
-    pub(super) fn resolved_in(self) -> Vec<&'a ConfigurationId> {
-        each_kind!(self, construction => construction.resolved_in.keys().collect())
-    }
-}
-
-/// A construction kind whose constructions the walk can view.
-pub(super) trait Viewed: ConstructionKind + Sized {
-    fn view(construction: &Construction<Self>) -> ConstructionView<'_>;
-}
-
-macro_rules! viewed {
-    ($($kind:ident),*) => {$(
-        impl Viewed for kinds::$kind {
-            fn view(construction: &Construction<Self>) -> ConstructionView<'_> {
-                ConstructionView::$kind(construction)
-            }
-        }
-    )*};
-}
-
-viewed!(Point, Direction, Axis, Plane, Frame, Curve);
-
-impl<K: Viewed> Walk for Construction<K> {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let _depth = into.enter("construction")?;
-        let Self {
-            inputs,
-            after,
-            solution: _,
-            mode,
-            resolved: _,
-            resolved_in: _,
-        } = self;
-        after.walk(into)?;
-        into.constructions.push(K::view(self));
-        for input in inputs {
-            input.walk(into)?;
-        }
-        mode.walk(into)
-    }
-}
-
-collect_fields! {
-    struct ConstructionInput { role: _, value, reference, reversed: _ }
-    enum InputReference { Picks(selection), Built(construction) }
-    enum AnyConstruction {
-        Point(construction),
-        Direction(construction),
-        Axis(construction),
-        Plane(construction),
-        Frame(construction),
-        Curve(construction),
-    }
-}
-
-impl<O: MemberOrder> Walk for Selection<O> {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            at,
-            picks,
-            native: _,
-        } = self;
-        let picks = match picks {
-            Picks::Unread => PicksView::Unread,
-            Picks::Named(picks) => PicksView::Named(picks.as_slice()),
-            Picks::Rule {
-                terms,
-                excluded,
-                resolved,
-            } => {
-                for term in terms.iter().chain(excluded) {
-                    term.propagation.walk(into)?;
-                }
-                PicksView::Rule {
-                    terms: terms.iter().map(term_view).collect(),
-                    excluded: excluded.iter().map(term_view).collect(),
-                    resolved: resolved.as_ref().map(Members::as_slice),
-                }
-            }
-        };
-        into.selections.push(SelectionView {
-            at,
-            picks,
-            ordered: !O::SORTED,
-            participants: into.in_participants,
-        });
-        Ok(())
-    }
-}
-
-/// A pick outside a selection is checked by the record that holds it.
-impl Walk for Picked {
-    fn walk<'a>(&'a self, _: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        Ok(())
-    }
-}
-
-impl<R> Walk for Expression<R> {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Neutral(neutral) => neutral.walk(into),
-            Self::Source { .. } => Ok(()),
-        }
-    }
-}
-
-impl<R> Walk for Neutral<R> {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let mut stack: Vec<&'a Node<R>> = vec![&self.0];
-        while let Some(node) = stack.pop() {
-            if let Node::Measure(measure) = node {
-                if let MeasureTarget::Selection(selection) = &measure.of {
-                    selection.walk(into)?;
-                }
-                continue;
-            }
-            let operands: Vec<_> = node.operands().collect();
-            stack.extend(operands.into_iter().rev());
-        }
-        Ok(())
-    }
-}
-
-impl Walk for PostStep {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Flip(f0) => f0.walk(into),
-            Self::Translate { axis: _, distance } => distance.walk(into),
-            Self::Rotate { axis: _, angle } => into.rotation(angle),
-            Self::AxisRotate { axis, angle } => {
-                axis.walk(into)?;
-                into.rotation(angle)
-            }
-            Self::Fixed(_) => Ok(()),
-        }
-    }
-}
-
-collect_fields! {
-    enum ScalarDimension {
-        Length(f0),
-        Angle(f0),
-        Ratio(f0),
-        Uv { u, v },
-        Position { x, y, z },
-        Components { x, y, z },
-        PlaneEquation { a, b, c, d },
-        ParameterRatio(f0),
-    }
-    enum Propagation { Connected { continuity: _, angle, gap }, Off, Minimal, Native(_) }
-}
-
-impl<T: Bound> Walk for Dimension<T> {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let (parameter, negated) = match self {
-            Self::Literal(_) => return Ok(()),
-            Self::Parameter(parameter) => (parameter, false),
-            Self::Negated(parameter) => (parameter, true),
-        };
-        into.dimensions.push(BoundDimension {
-            parameter,
-            negated,
-            value: value_type::<T>(),
-            rotation: into.in_rotation,
-        });
-        Ok(())
-    }
-}
-
-macro_rules! references {
-    ($($id:ty => $kind:ident),* $(,)?) => {$(
-        impl Walk for $id {
-            fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-                into.references.push(Reference {
-                    kind: Named::$kind,
-                    id: self.as_str(),
-                });
-                Ok(())
-            }
-        }
-    )*};
-}
-
-references! {
-    AppearanceId => Appearance,
-    ArrangementId => Arrangement,
-    AssetId => Asset,
-    ConfigurationId => Configuration,
-    ContainerId => Container,
-    FeatureId => Feature,
-    OccurrenceId => Occurrence,
-    ParameterId => Parameter,
-    ParameterProgramId => Program,
-    PhysicalMaterialId => Material,
-    ProductDefinitionId => Definition,
-    SheetMetalRuleId => Rule,
-    SketchId => Sketch,
-    SpatialSketchId => SpatialSketch,
-    SpreadsheetId => Spreadsheet,
-    TessellationId => Tessellation,
-}
-
-impl Walk for bool {
-    fn walk<'a>(&'a self, _: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        Ok(())
-    }
-}
-
-impl<T: Walk> Walk for Option<T> {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        self.as_ref().map_or(Ok(()), |value| value.walk(into))
-    }
-}
-
-impl<T: Walk + ?Sized> Walk for Box<T> {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        (**self).walk(into)
-    }
-}
-
-impl<T: Walk> Walk for [T] {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        self.iter().try_for_each(|value| value.walk(into))
-    }
-}
-
-impl<T: Walk> Walk for Vec<T> {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        self.as_slice().walk(into)
-    }
-}
-
-impl<T: Walk, const N: usize> Walk for [T; N] {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        self.as_slice().walk(into)
-    }
-}
-
-impl<T: Walk> Walk for BTreeSet<T> {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        self.iter().try_for_each(|value| value.walk(into))
-    }
-}
-
-impl<K, V: Walk> Walk for BTreeMap<K, V> {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        self.values().try_for_each(|value| value.walk(into))
-    }
-}
-
-impl<T: Walk, O> Walk for Members<T, O> {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        self.as_slice().walk(into)
-    }
-}
+#[cfg(test)]
+mod tests;

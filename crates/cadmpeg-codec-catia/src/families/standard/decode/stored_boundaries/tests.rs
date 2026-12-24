@@ -155,6 +155,18 @@ fn a_repeated_owner_slot_takes_a_run_with_other_points_as_an_assumption() {
     assert_eq!(uses(&read), [[1, 1]; 6]);
 }
 
+/// Each of the two rows repeats another face. Each face has one open run, and
+/// it runs against the row that the other face repeats.
+#[test]
+fn two_rows_that_repeat_different_owners_exchange_their_faces() {
+    let rows: [(&[u32], [usize; 2]); 2] = [(&[0, 2, 1], [0, 0]), (&[0, 3, 1], [1, 1])];
+    let read = read(2, &rows, &[&[&[0, 2, 1, 3]], &[&[0, 3, 1, 2]]]);
+    assert_eq!(read.owners, [[0, 1], [1, 0]]);
+    assert_eq!(read.assumptions.inferred_owners, 0);
+    assert_eq!(read.assumptions.open_faces, 0);
+    assert_eq!(uses(&read), [[1, 1]; 2]);
+}
+
 /// Rows 0 and 1 bound face 0 between the same vertices, without points between
 /// them. Their uses on faces 1 and 2 direct their uses on face 0.
 #[test]

@@ -29,13 +29,13 @@ fn the_poses_of_a_merged_member_take_the_scope_of_its_placement() {
         "role-a/reference-0/occurrence-0",
         "role-a/reference-0/occurrence-1",
     ];
-    let mut poses = super::OccurrencePoses::default();
+    let mut poses = super::MemberPoses::default();
     for scope in scopes {
-        let member = super::OccurrencePoses {
+        let member = super::MemberPoses {
             superseded: [format!("f3d:{CARRIER}")].into(),
             ..Default::default()
         };
-        poses.merge(member, scope).unwrap();
+        poses.merge(member, "part.f3d", scope).unwrap();
     }
     assert_eq!(
         poses.superseded,
