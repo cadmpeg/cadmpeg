@@ -417,9 +417,13 @@ fn side_words(
     (offsets, controls)
 }
 
-/// Each lane that the reference slots select against the reference count, with
-/// its side extent offsets. The first one needs a present taper slot.
-const SLOT_LANES: [(u8, [Option<u32>; 7], bool, [u64; 2]); 3] = [
+/// A start byte, the reference slots, whether the taper slot is present, and the
+/// side extent offsets of the lane.
+type SlotLane = (u8, [Option<u32>; 7], bool, [u64; 2]);
+
+/// Each lane that the reference slots select against the reference count. The
+/// first one needs a present taper slot.
+const SLOT_LANES: [SlotLane; 3] = [
     (1, THREE_SLOTS, true, [106, 110]),
     (2, FOUR_SLOTS, false, [116, 130]),
     (2, FIVE_SLOTS, false, [126, 140]),
