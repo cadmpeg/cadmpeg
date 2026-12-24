@@ -280,20 +280,29 @@ fn compared_since(
         &cached.archived_ids,
     );
     let mut head = FastMap::<i64, Option<i64>>::default();
+    // The slots that the state visited last changes. With `each`, every other
+    // slot of `head` was compared at its present revision.
+    let mut changed = FastSet::default();
     while let Some(index) = walker.next_step() {
         let versions = walker.versions();
         let reached = states[index].state_id == state;
         if reached || each {
             let held =
                 |revision: Option<i64>| (revision, revision.and_then(|found| archive.get(found)));
-            let equal = head
-                .iter()
-                .all(|(slot, head)| same(held(versions.get(*slot)), held(*head)));
+            let kept = |slot: &i64| {
+                let head = head.get(slot).copied().flatten();
+                same(held(versions.get(*slot)), held(head))
+            };
+            let equal = if each {
+                changed.iter().all(kept)
+            } else {
+                head.keys().all(kept)
+            };
             if reached || !equal {
                 return Ok(equal);
             }
         }
-        let mut changed = FastSet::default();
+        changed.clear();
         for change in &states[index].changes {
             if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
                 if !changed.insert(slot) {
