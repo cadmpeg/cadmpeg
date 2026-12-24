@@ -14,9 +14,11 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::BodyKind;
 
 use super::point_table::{unordered, BoundTable, PointBits, SpineRows, StoredPositions};
+use crate::face_groups::kind_of_closed_groups;
 use crate::families::standard::topology::StandardTopology;
 use crate::solve::union_find::UnionFind;
 use crate::visualization_table::VisualizationTables;
+use cadmpeg_ir::disjoint_set;
 
 /// Steps of the row-closing search for each face, row, and row point.
 // resource-cap: MAX_CLOSING_STEPS_PER_ITEM = 4
@@ -610,7 +612,7 @@ impl RowUses {
             });
             faces.push(directed.collect::<Vec<_>>());
         }
-        let body_kind = self.body_kind(&faces, &open)?;
+        let body_kind = self.body_kind(&faces, &open);
         let edge_vertices = split_shared_positions(&faces, &self.ends, positions)?;
         let edge_samples = table.samples(&spine.edge_rows);
         let topology = StandardTopology::new(&faces, edge_vertices, spine.vertex_points);
@@ -640,24 +642,22 @@ impl RowUses {
     ///
     /// A row closes when it is used equally often in both directions. A face
     /// without a closed boundary counts as the use that its rows name.
-    fn body_kind(
-        &self,
-        faces: &[Vec<Vec<(usize, bool)>>],
-        open: &[bool],
-    ) -> Result<BodyKind, CodecError> {
-        let mut parts = UnionFind::new(faces.len());
+    fn body_kind(&self, faces: &[Vec<Vec<(usize, bool)>>], open: &[bool]) -> BodyKind {
         let mut directions = vec![[0usize; 2]; self.owners.len()];
         let mut first_face = vec![None; self.owners.len()];
+        let mut uses = Vec::new();
         for (face, loops) in faces.iter().enumerate() {
             for &(row, reversed) in loops.iter().flatten() {
                 directions[row][usize::from(reversed)] += 1;
-                parts.union(face, *first_face[row].get_or_insert(face))?;
+                first_face[row].get_or_insert(face);
+                uses.push((face, row));
             }
         }
+        let parts = disjoint_set::labels(faces.len(), uses);
         let mut closes = BTreeMap::<usize, bool>::new();
         for (face, loops) in faces.iter().enumerate() {
             if loops.is_empty() && !open[face] {
-                closes.insert(parts.find(face)?, false);
+                closes.insert(parts[face], false);
             }
         }
         for (row, [forward, reversed]) in directions.into_iter().enumerate() {
@@ -668,15 +668,11 @@ impl RowUses {
             let unstated = usize::from(open[left]) + usize::from(left != right && open[right]);
             let excess = forward.abs_diff(reversed);
             let closed = excess <= unstated && (unstated - excess).is_multiple_of(2);
-            *closes.entry(parts.find(face)?).or_insert(true) &= closed;
+            *closes.entry(parts[face]).or_insert(true) &= closed;
         }
         let bounded = closes.len();
         let closed = closes.values().filter(|closed| **closed).count();
-        Ok(match closed {
-            0 => BodyKind::Sheet,
-            _ if closed == bounded => BodyKind::Solid,
-            _ => BodyKind::General,
-        })
+        kind_of_closed_groups(closed, bounded)
     }
 }
 
