@@ -120,3 +120,21 @@ fn an_edge_on_a_constructed_curve_is_written_on_its_solved_curve() {
     }
     assert_eq!(read_back(&constructed), read_back(&solved));
 }
+
+#[test]
+fn a_control_character_that_a_name_loses_is_reported() {
+    let mut ir = solid_cylinder();
+    let mut export = |name: &str| {
+        ir.geometry.bodies[0].name = Some(name.to_owned());
+        FcstdCodec
+            .plan(EncodeInput::new(&ir, None))
+            .expect("the body is written")
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.message.contains("control characters in Body0.Label"))
+            .count()
+    };
+    assert_eq!(export("A\tB"), 0);
+    assert_eq!(export("A\u{1}B"), 1);
+}

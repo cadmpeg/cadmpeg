@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Write};
 
-use cadmpeg_core::xml::{push_xml, XmlPlace};
+use cadmpeg_core::xml::{has_no_form, push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
@@ -50,6 +50,12 @@ impl FcstdPropertyValue {
             text: None,
             children: Vec::new(),
         }
+    }
+
+    /// Whether a text of the value holds a character that XML has no form for.
+    fn loses_text(&self) -> bool {
+        (self.attributes.values().chain(&self.text)).any(|text| text.contains(has_no_form))
+            || self.children.iter().any(Self::loses_text)
     }
 }
 
@@ -202,6 +208,16 @@ impl FcstdDocumentBuilder {
                     "source-less FCStd graph was refused: {failure:?}"
                 )),
             })
+    }
+
+    /// The object and the name of each property whose text the document holds
+    /// without the characters that XML has no form for.
+    pub(crate) fn shortened_texts(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.objects.iter().flat_map(|object| {
+            (object.properties.iter())
+                .filter(|property| property.values.iter().any(FcstdPropertyValue::loses_text))
+                .map(|property| (object.name.as_str(), property.name.as_str()))
+        })
     }
 
     pub(crate) fn archive_bytes(self) -> Result<Vec<u8>, CodecError> {

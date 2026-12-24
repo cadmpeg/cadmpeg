@@ -22,6 +22,15 @@ pub(super) fn dropped(losses: &mut Vec<LossNote>, id: &str, reason: &str) {
     );
 }
 
+/// Notes each text of `builder` that the document holds without its control
+/// characters.
+pub(super) fn note_shortened_texts(losses: &mut Vec<LossNote>, builder: &FcstdDocumentBuilder) {
+    for (object, property) in builder.shortened_texts() {
+        let id = format!("control characters in {object}.{property}");
+        dropped(losses, &id, "XML has no form for them");
+    }
+}
+
 pub(super) fn value(
     tag: &str,
     attributes: &[(&str, String)],
@@ -385,6 +394,7 @@ fn synthesize(input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
     }
     coverage.product_definitions = ArenaDisposition::Reported;
     coverage.occurrences = ArenaDisposition::Reported;
+    note_shortened_texts(&mut losses, &builder);
     let mut body = ExportBody::synthesized(
         builder.archive_bytes()?,
         ir,

@@ -10,13 +10,19 @@ pub enum XmlPlace {
     Content,
 }
 
+/// Whether XML 1.0 has no form for `character` (2.2), so that a reader refuses a
+/// document that holds it, also as a reference.
+pub fn has_no_form(character: char) -> bool {
+    let line_or_tab = matches!(character, '\t' | '\n' | '\r');
+    matches!(character, '\0'..='\u{1f}' | '\u{fffe}' | '\u{ffff}') && !line_or_tab
+}
+
 /// Appends `value` to `output` so that an XML reader gives `value` back.
 ///
 /// A reader takes a tab and a line feed in an attribute for spaces (XML 1.0,
 /// 3.3.3) and a carriage return anywhere for a line feed (2.11), so these are
-/// written as character references. The other control characters below U+0020,
-/// U+FFFE and U+FFFF have no form in XML 1.0 (2.2) and are left out: a reader
-/// refuses a document that holds one, also as a reference.
+/// written as character references. A character for which [`has_no_form`] holds
+/// is left out.
 pub fn push_xml(output: &mut String, value: &str, place: XmlPlace) {
     let attribute = place == XmlPlace::Attribute;
     let mut written = 0;
@@ -30,8 +36,7 @@ pub fn push_xml(output: &mut String, value: &str, place: XmlPlace) {
             '\t' if attribute => "&#9;",
             '\n' if attribute => "&#10;",
             '\r' => "&#13;",
-            '\t' | '\n' => continue,
-            '\0'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => "",
+            _ if has_no_form(character) => "",
             _ => continue,
         };
         output.push_str(&value[written..at]);
@@ -76,6 +81,7 @@ mod tests {
     fn a_character_that_xml_has_no_form_for_is_left_out() {
         for place in [XmlPlace::Attribute, XmlPlace::Content] {
             assert_eq!(written("a\0b\u{1f}c\u{fffe}\u{ffff}d", place), "abcd");
+            assert_eq!(written("a\u{8}\u{b}\u{c}\u{e}b", place), "ab");
         }
     }
 }
