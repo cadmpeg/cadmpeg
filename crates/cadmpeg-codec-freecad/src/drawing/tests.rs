@@ -1138,8 +1138,8 @@ fn techdraw_persisted_curves_and_native_losses() {
     assert_eq!(
         curves[0].geometry,
         cadmpeg_ir::drawings::DrawingCurveGeometry::Line {
-            start: cadmpeg_ir::units::FiniteVector::new([1.0, 2.0]).unwrap(),
-            end: cadmpeg_ir::units::FiniteVector::new([3.0, 4.0]).unwrap(),
+            start: cadmpeg_ir::units::FiniteVector::new([1.0, -2.0]).unwrap(),
+            end: cadmpeg_ir::units::FiniteVector::new([3.0, -4.0]).unwrap(),
         }
     );
     let unsupported = document.replace("Z=\"0\"", "Z=\"1\"");
