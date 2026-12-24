@@ -395,9 +395,7 @@ fn scope_frame_rejects_side_controls_that_its_extents_cannot_store() {
             .expect("an Extrude scope")
             .extrude_side_controls = Some(DesignExtrudeSideControls {
             first,
-            second_prefix: 0,
-            second: 0,
-            shape_target: None,
+            ..DesignExtrudeSideControls::default()
         });
         scope
     };

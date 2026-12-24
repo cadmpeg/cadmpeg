@@ -22650,6 +22650,38 @@ source = "spec"
 anchor = "uses the widened extent lane at offsets 116 and 130"
 
 [[record]]
+name = "shifted_extrude_five_slot_extent_lane"
+kind = "byte"
+section = "3.1"
+anchor = "at offset 126 after five"
+size = 144
+note = "Offsets are relative to the shifted Extrude primary indexed header. The lane follows seven nullable reference slots of which five are present, and ends before the remaining scope envelope."
+
+[[record.gap]]
+offset = 0
+size = 126
+note = "The shifted prologue, the profile normal, and the seven reference slots precede the extent lane."
+
+[[record.field]]
+name = "first_side_extent"
+offset = 126
+type = "u32"
+source = "spec"
+anchor = "at offset 126 after five"
+
+[[record.gap]]
+offset = 130
+size = 10
+note = "The control fields of the first side separate the side extent values."
+
+[[record.field]]
+name = "second_side_extent"
+offset = 140
+type = "u32"
+source = "spec"
+anchor = "The lane after five slots has its second-side extent at offset 140"
+
+[[record]]
 name = "marked_shifted_extrude_symmetric_extent_lane"
 kind = "byte"
 section = "3.1"
