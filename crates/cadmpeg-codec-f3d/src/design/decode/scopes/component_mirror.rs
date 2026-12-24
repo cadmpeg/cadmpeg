@@ -92,7 +92,7 @@ struct Reader<'a> {
 impl<'a> Reader<'a> {
     fn registered(&self, record: u64, guid: &str) -> bool {
         self.types
-            .get(&record)
+            .get(record)
             .is_some_and(|(stored, _)| stored.eq_ignore_ascii_case(guid))
     }
 
