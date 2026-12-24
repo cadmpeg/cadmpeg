@@ -7210,6 +7210,43 @@ pub(crate) fn framedfeature(r: &mut Reader<'_>) -> Res<V> {
     Ok(n)
 }
 
+/// `moSweepRefSurface_c`: a framed feature. Its block holds the section, a `moWireContact_c`, the
+/// path and the options of a sweep.
+pub(crate) fn surfacesweep(r: &mut Reader<'_>) -> Res<V> {
+    let start = r.p;
+    let n = framedfeature(r)?;
+    let parts = n.get("parts").as_list().unwrap_or_default();
+    let parts = parts.iter().filter_map(|part| match part {
+        V::Ptr(part) => Some(&**part),
+        _ => None,
+    });
+    let parts = parts.collect::<Vec<_>>();
+    let is = |part: &&Ptr, class: &str| part.obj_class() == Some(class);
+    let Some(contact) = parts.iter().rposition(|part| is(part, "moWireContact_c")) else {
+        return Ok(n);
+    };
+    let (before, after) = parts.split_at(contact);
+    let curve = |part: &&&Ptr| is(part, "moGeneralCurveRef_w");
+    let mut sections = before.iter().filter(curve);
+    let section = sections.next().filter(|_| sections.next().is_none());
+    let Some(path) = after.iter().find(curve) else {
+        return Ok(n);
+    };
+    let read = r.trace.iter().rev().take_while(|object| object.at > start);
+    let contact_at = read
+        .filter(|object| &*object.class == "moWireContact_c")
+        .map(|object| object.at)
+        .next();
+    let end = r.p;
+    if let Some(at) = contact_at.and_then(|at| sweep_options::after(r, at..end)) {
+        r.p = at;
+    }
+    note_sweep(r, &n, section.copied(), path);
+    sweep_options::note_null_curve(r);
+    r.p = end;
+    Ok(n)
+}
+
 /// How far a `moHoleWizardInfo_c`'s values can run before the next object.
 const HOLE_WIZARD_INFO_REACH: usize = 4096;
 
