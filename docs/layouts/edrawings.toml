@@ -5,9 +5,48 @@ format = "edrawings"
 spec = "docs/formats/edrawings.md"
 endianness = "little"
 note = """
-The wrapper of the `eModel` member has fixed offsets. The model stream is a
-tag grammar whose records follow version-driven length rules.
+The optional 92-byte archive prefix and the wrapper of the `eModel` member have
+fixed offsets. The model stream is a tag grammar whose records follow
+version-driven length rules.
 """
+
+[[record]]
+name = "archive_prefix"
+kind = "byte"
+section = "1.1"
+anchor = "The optional 92-byte archive prefix precedes the ZIP archive:"
+size = 92
+parsed_by = "crates/cadmpeg-codec-edrawings/src/detect.rs"
+note = "Fixed 92-byte prefix before `PK\\x03\\x04` on prefixed eDrawings archives."
+
+[[record.field]]
+name = "magic"
+offset = 0
+type = "bytes[7]"
+source = "spec"
+anchor = "| Magic | 7 bytes |"
+value = [0x5b, 0x01, 0x00, 0x00, 0x00, 0xbe, 0x0d]
+
+[[record.field]]
+name = "label"
+offset = 7
+type = "bytes[13]"
+source = "spec"
+anchor = "| Label | 13 bytes |"
+value = "2008+ archive"
+
+[[record.gap]]
+offset = 20
+size = 68
+note = "Reserved zero bytes."
+
+[[record.field]]
+name = "sentinel"
+offset = 88
+type = "u32"
+source = "spec"
+anchor = "| Sentinel | 4 bytes |"
+value = 0x7fff_ffff
 
 [[record]]
 name = "wrapper"
@@ -124,6 +163,50 @@ anchor = "the minimum corner `x y z`"
 [[record.field]]
 name = "max"
 offset = 14
+type = "f32[3]"
+source = "spec"
+anchor = "the maximum corner `x y z`"
+
+[[record]]
+name = "wrapper_bounds_precision"
+kind = "byte"
+section = "2.1"
+anchor = "| `B` record (20.90 and later) | 27 bytes |"
+size = 27
+parsed_by = "crates/cadmpeg-codec-edrawings/src/stream.rs"
+
+[[record.field]]
+name = "tag"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "Tag `0x42`, one precision byte, one flag byte"
+value = 0x42
+
+[[record.field]]
+name = "precision"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "one precision byte, one flag byte"
+
+[[record.field]]
+name = "flag"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "one precision byte, one flag byte"
+
+[[record.field]]
+name = "min"
+offset = 3
+type = "f32[3]"
+source = "spec"
+anchor = "the minimum corner `x y z`"
+
+[[record.field]]
+name = "max"
+offset = 15
 type = "f32[3]"
 source = "spec"
 anchor = "the maximum corner `x y z`"

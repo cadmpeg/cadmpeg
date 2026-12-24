@@ -24,6 +24,12 @@ use crate::stream;
 const ATTRIBUTE_MEMBERS: &str = "member_count";
 /// Source attribute naming the model stream version.
 const ATTRIBUTE_HSF_VERSION: &str = "hsf_version";
+/// Source attribute naming the writer release from the application header block.
+const ATTRIBUTE_HSF_WRITER: &str = "hsf_writer";
+/// Source attribute naming the writer build from the application header block.
+const ATTRIBUTE_HSF_BUILD: &str = "hsf_build";
+/// Source attribute naming the integer revision from the application header block.
+const ATTRIBUTE_HSF_REVISION: &str = "hsf_revision";
 /// Source attribute counting the bytes of the inflated model stream.
 const ATTRIBUTE_BODY_BYTES: &str = "model_stream_bytes";
 
@@ -36,6 +42,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     let mut losses: Vec<_> = package
         .recovery_loss()
         .into_iter()
+        .chain(package.duplicate_loss())
         .chain(classification.loss())
         .collect();
     let mut attributes = BTreeMap::from([
@@ -64,6 +71,20 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                     cadmpeg_core::nonblank_const!(ATTRIBUTE_BODY_BYTES),
                     model.body.window().len().to_string(),
                 );
+                if let Some(header) = crate::header::parse(model.body).ok().and_then(|p| p.header) {
+                    if let Some(writer) = header.writer {
+                        attributes
+                            .insert(cadmpeg_core::nonblank_const!(ATTRIBUTE_HSF_WRITER), writer);
+                    }
+                    if let Some(build) = header.build {
+                        attributes
+                            .insert(cadmpeg_core::nonblank_const!(ATTRIBUTE_HSF_BUILD), build);
+                    }
+                    attributes.insert(
+                        cadmpeg_core::nonblank_const!(ATTRIBUTE_HSF_REVISION),
+                        header.revision.to_string(),
+                    );
+                }
                 model_body = Some(model.body);
             }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),

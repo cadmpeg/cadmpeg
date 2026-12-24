@@ -5890,6 +5890,7 @@
     },
     "source": {
       "attributes": {
+        "hsf_revision": "44",
         "hsf_version": "19.00",
         "member_count": "6",
         "model_stream_bytes": "6143"

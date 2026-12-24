@@ -55,28 +55,28 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 
 <!-- generated: ladder-table -->
 
-| Format                                            | Level |
-| ------------------------------------------------- | ----- |
-| Autodesk Inventor `.ipt` and `.iam`               | L3    |
-| ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams | L3    |
-| FreeCAD `.FCStd`                                  | L5    |
-| IGES                                              | L9    |
-| Rhino `.3dm`                                      | L3    |
-| SolidWorks `.sldprt`                              | L4    |
-| Fusion 360 `.f3d`                                 | L5    |
-| Siemens NX `.prt`                                 | L3    |
-| CATIA V5 `.CATPart`                               | L3    |
-| Creo Parametric `.prt`                            | L1    |
-| Creo View `.pvz`                                  | L3    |
-| SolidWorks eDrawings `.eprt` and `.easm`          | L2    |
-| Alibre Design `.AD_PRT` and `.AD_ASM`             | L4    |
-| OpenUSD layers                                    | L2    |
-| SolidCraft `.sc` and `.solidcraft`                | L5    |
-| STEP Part 21                                      | L8    |
-| Solid Edge `.par`, `.psm`, and `.asm`             | L2    |
-| IronCAD `.ics`                                    | L3    |
-| Onshape bundle                                    | L4    |
-| Parasolid transmit files                          | L0    |
+| Format                                             | Level |
+| -------------------------------------------------- | ----- |
+| Autodesk Inventor `.ipt` and `.iam`                | L3    |
+| ASM/ACIS bare `.sat`/`.smt`/`.smb`/`.sab` streams  | L3    |
+| FreeCAD `.FCStd`                                   | L5    |
+| IGES                                               | L9    |
+| Rhino `.3dm`                                       | L3    |
+| SolidWorks `.sldprt`                               | L4    |
+| Fusion 360 `.f3d`                                  | L5    |
+| Siemens NX `.prt`                                  | L3    |
+| CATIA V5 `.CATPart`                                | L3    |
+| Creo Parametric `.prt`                             | L1    |
+| Creo View `.pvz`                                   | L3    |
+| SolidWorks eDrawings `.eprt`, `.easm`, and `.edrw` | L2    |
+| Alibre Design `.AD_PRT` and `.AD_ASM`              | L4    |
+| OpenUSD layers                                     | L2    |
+| SolidCraft `.sc` and `.solidcraft`                 | L5    |
+| STEP Part 21                                       | L8    |
+| Solid Edge `.par`, `.psm`, and `.asm`              | L2    |
+| IronCAD `.ics`                                     | L3    |
+| Onshape bundle                                     | L4    |
+| Parasolid transmit files                           | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -483,9 +483,9 @@ Connected B-rep from `.ol` exact-geometry streams establishes L3. Absence of fea
 
 See [`formats/creo_view_pvz.md`](formats/creo_view_pvz.md) and [`formats/creo_view_pvz-open-items.md`](formats/creo_view_pvz-open-items.md).
 
-## SolidWorks eDrawings `.eprt` and `.easm`
+## SolidWorks eDrawings `.eprt`, `.easm`, and `.edrw`
 
-**Container:** ZIP package whose `eModel` member contains a HOOPS Stream Format (HSF) stream.
+**Container:** ZIP package (optionally preceded by a 92-byte archive prefix) whose `eModel` member contains a HOOPS Stream Format (HSF) stream, or a bare HSF model stream.
 
 <!-- generated: dialects edrawings -->
 
@@ -496,11 +496,12 @@ See [`formats/creo_view_pvz.md`](formats/creo_view_pvz.md) and [`formats/creo_vi
 | `edrawings:hsf-19-10` | detected               | none  |
 | `edrawings:hsf-18-00` | detected               | none  |
 | `edrawings:hsf-19-00` | detected               | none  |
+| `edrawings:hsf-20-90` | detected               | none  |
 | `edrawings:unknown`   | unclassified-recovered | none  |
 
 <!-- /generated: dialects edrawings -->
 
-Placed faceted bodies reconstructed from HSF display meshes establish L2 (`edrawings:hsf-19-10` for eDrawings viewer saves; `18-00`/`19-00` for SolidWorks direct exports).
+Placed faceted bodies reconstructed from HSF display meshes establish L2 (`edrawings:hsf-19-10`, `edrawings:hsf-20-90`, and `18-00`/`19-00` for SolidWorks direct exports).
 
 ### Read profile
 

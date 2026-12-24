@@ -10,6 +10,7 @@
 
 mod appearance;
 mod emit;
+mod mesh_decode;
 mod shape;
 mod structure;
 mod tree;
@@ -133,6 +134,12 @@ pub(crate) fn decode_body(
         losses.push(EdrawingsLossCode::AnnotationNotTransferred.note(format!(
             "{annotation_objects} geometry and image side objects, the 2D annotation of the model, were read and not \
              transferred (EDR-18)"
+        )));
+    }
+    if let Some((offset, reason)) = tree.unparsed_trailer {
+        losses.push(EdrawingsLossCode::StreamTrailingBytes.note(format!(
+            "the trailing user-data block at byte {offset} was not parsed ({reason}); earlier \
+             records were kept"
         )));
     }
     let transferred = emit::emit(ctx, &tree, &structure, materials_xml, ir, losses, given_up)?;

@@ -253,7 +253,12 @@ fn header_and_bitmap_trailer_follow_user_data_rules() {
     assert!(matches!(walker.next().unwrap(), Record::End));
     let mut bad = trailer.clone();
     bad[55] = 1; // corrupt header_len inside carrier (1 + 22 + 32)
-    assert!(walk_as(Grammar::new(20, 90), &bad).is_err());
+    let mut walker = Walker::new(View::over_retained(&bad), Grammar::new(20, 90));
+    assert!(matches!(walker.next().unwrap(), Record::Pause));
+    assert!(matches!(
+        walker.next().unwrap(),
+        Record::UnparsedTrailer { offset: 1, .. }
+    ));
 }
 
 #[test]

@@ -28,6 +28,9 @@ pub(crate) enum EdrawingsLossCode {
     /// The ZIP central directory was unreadable and members were recovered
     /// from local headers.
     ContainerDirectoryRecovered,
+    /// Repeated ZIP central entry names carry differing metadata or payloads;
+    /// the first declaration was kept.
+    ContainerDuplicateMember,
     /// Bytes follow the end of the compressed model stream and were not
     /// transferred.
     StreamTrailingBytes,
@@ -78,6 +81,7 @@ impl EdrawingsLossCode {
         match self {
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::ContainerDirectoryRecovered => "container.directory-recovered",
+            Self::ContainerDuplicateMember => "container.duplicate-member",
             Self::StreamTrailingBytes => "stream.trailing-bytes",
             Self::ModelNoGeometry => "model.no-geometry",
             Self::ModelObjectInvalid => "model.object-invalid",
@@ -105,6 +109,7 @@ impl EdrawingsLossCode {
             Self::StreamTrailingBytes => Severity::Info,
             Self::SourceDialectUnverified
             | Self::ContainerDirectoryRecovered
+            | Self::ContainerDuplicateMember
             | Self::ModelNoGeometry
             | Self::ModelObjectInvalid
             | Self::ModelShellInvalid
@@ -127,7 +132,9 @@ impl EdrawingsLossCode {
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
-            Self::ContainerDirectoryRecovered => LossTaxonomy::NoncanonicalSourceSyntax,
+            Self::ContainerDirectoryRecovered | Self::ContainerDuplicateMember => {
+                LossTaxonomy::NoncanonicalSourceSyntax
+            }
             Self::ModelNoGeometry | Self::ModelShellInvalid | Self::GeometryDegenerateTriangles => {
                 LossTaxonomy::GeometryNotTransferred
             }
@@ -190,6 +197,7 @@ mod tests {
             [
                 "source.dialect-unverified",
                 "container.directory-recovered",
+                "container.duplicate-member",
                 "stream.trailing-bytes",
                 "model.no-geometry",
                 "model.object-invalid",

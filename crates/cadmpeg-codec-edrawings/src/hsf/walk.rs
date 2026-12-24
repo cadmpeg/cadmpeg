@@ -12,6 +12,7 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::dialect::Grammar;
+use crate::stream::PRECISION_BYTE_VERSION;
 
 /// Deepest segment nesting the walker accepts.
 // resource-cap: MAX_SEGMENT_DEPTH = 2
@@ -38,9 +39,6 @@ const NONNEG_MAX: u32 = i32::MAX.cast_unsigned();
 const F32_BYTES: usize = 4;
 /// Size of one XYZ `f32` triple in bytes.
 const POINT_BYTES: usize = 12;
-
-/// Stream version at which a precision byte precedes selected records.
-const PRECISION_BYTE_VERSION: (u16, u16) = (20, 90);
 
 /// A walk failure: byte offset, opcode, optional flag value, reason, and cause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -477,6 +475,10 @@ pub(super) enum Record<'a> {
     RepeatObject(Instance),
     GeometryAttributes,
     CloseGeometryAttributes,
+    UnparsedTrailer {
+        offset: usize,
+        reason: &'static str,
+    },
     End,
 }
 
