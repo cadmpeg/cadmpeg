@@ -8,6 +8,8 @@ use crate::history::literals::{
 };
 use crate::records::{Feature, FeatureContent};
 
+use super::holes::catalog::Family;
+
 /// What the dimension `name` of a profile sketch shows; no name where several
 /// dimensions show it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -88,18 +90,23 @@ impl<L, A> HoleProfile<L, A> {
 }
 
 impl<L: Copy, A: Copy> HoleProfile<L, A> {
-    /// The counterbored reading of a straight threaded profile: its larger
-    /// diameter and shorter length are the counterbore's (§2).
-    pub(crate) fn counterbored(self) -> Option<Self> {
-        let (HoleHead::Plain, None, Some((diameter, depth))) = (self.head, self.taper, self.thread)
-        else {
-            return None;
-        };
-        Some(Self {
-            head: HoleHead::Counterbore { diameter, depth },
-            thread: None,
-            ..self
-        })
+    /// The hole that the profile draws for a hole of `family`. A counterbored
+    /// hole draws the dimensions of a straight threaded one: the larger
+    /// diameter and the shorter length are then the counterbore's (§2).
+    pub(crate) fn of_family(self, family: Option<Family>) -> Self {
+        match (family, self.head, self.taper, self.thread) {
+            (
+                Some(Family::Counterbore | Family::CounterboreSlot),
+                HoleHead::Plain,
+                None,
+                Some((diameter, depth)),
+            ) => Self {
+                head: HoleHead::Counterbore { diameter, depth },
+                thread: None,
+                ..self
+            },
+            _ => self,
+        }
     }
 }
 
@@ -378,7 +385,7 @@ pub(crate) fn is_hole_profile_construction(feature: &Feature) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{HoleHead, HoleProfile, HoleTip};
+    use super::{Family, HoleHead, HoleProfile, HoleTip};
 
     #[test]
     fn a_counterbore_takes_the_larger_diameter_and_the_shorter_length() {
@@ -388,7 +395,9 @@ mod tests {
             thread: Some((9.0, 5.7)),
             ..HoleProfile::plain(5.5)
         };
-        let counterbored = threaded.counterbored().unwrap();
+        assert_eq!(threaded.of_family(Some(Family::Tapped)), threaded);
+        assert_eq!(threaded.of_family(None), threaded);
+        let counterbored = threaded.of_family(Some(Family::Counterbore));
         assert_eq!(
             counterbored.head,
             HoleHead::Counterbore {
@@ -399,6 +408,7 @@ mod tests {
         assert_eq!(counterbored.thread, None);
         assert_eq!(counterbored.depth, Some(12.0));
         assert_eq!(counterbored.diameter, 5.5);
-        assert_eq!(HoleProfile::<f64, f64>::plain(5.5).counterbored(), None);
+        let plain = HoleProfile::<f64, f64>::plain(5.5);
+        assert_eq!(plain.of_family(Some(Family::Counterbore)), plain);
     }
 }

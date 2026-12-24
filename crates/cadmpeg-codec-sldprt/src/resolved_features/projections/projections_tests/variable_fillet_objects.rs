@@ -32,7 +32,7 @@ fn variable_fillet_objects_match_the_history_and_lane_scans() {
         text: None,
         content: Vec::new(),
     };
-    let mut ends = 0;
+    let mut spans = 0;
     for _ in 0..32 {
         let histories = (0..2)
             .map(|history| FeatureHistory {
@@ -98,40 +98,31 @@ fn variable_fillet_objects_match_the_history_and_lane_scans() {
                     left == right && std::ptr::eq(indexed, scanned),
                 (indexed, scanned) => indexed.is_none() && scanned.is_none(),
             });
-            let holds = |(index, history): &(usize, &crate::records::FeatureHistory)| {
-                let mut owners = history.features.iter().map(|f| objects.fillet(&f.id));
-                owners.any(|owner| owner.is_some_and(|(owner, _)| owner == *index))
+            let Some((history, fillet)) = objects.fillet(&feature_ref) else {
+                continue;
             };
-            for (history_index, history) in histories.iter().enumerate().filter(holds) {
-                let scanned = lanes
-                    .iter()
-                    .filter_map(|lane| {
-                        let names = FeatureObjectNames::new(&lane.names);
-                        let mut starts = history
-                            .features
-                            .iter()
-                            .filter_map(|candidate| Some((names.of(candidate)?.offset, candidate)))
-                            .collect::<Vec<_>>();
-                        starts.sort_unstable_by_key(|(left, _)| *left);
-                        let index = starts
-                            .iter()
-                            .position(|(_, candidate)| candidate.id == feature_ref)?;
-                        let end = starts
-                            .get(index + 1)
-                            .and_then(|(offset, _)| usize::try_from(*offset).ok())
-                            .unwrap_or(lane.native_payload.len());
-                        Some((lane.id.as_str(), end))
-                    })
-                    .collect::<Vec<_>>();
-                let indexed = objects
-                    .object_ends(history_index, &feature_ref)
-                    .into_iter()
-                    .map(|(lane, end)| (lane.id.as_str(), end))
-                    .collect::<Vec<_>>();
-                assert_eq!(indexed, scanned);
-                ends += scanned.len();
-            }
+            let scanned = lanes
+                .iter()
+                .filter_map(|lane| {
+                    let names = FeatureObjectNames::new(&lane.names);
+                    let start = names.start(fillet)?;
+                    let end = histories[history]
+                        .features
+                        .iter()
+                        .filter_map(|candidate| names.start(candidate))
+                        .filter(|candidate| *candidate > start)
+                        .min()
+                        .unwrap_or(lane.native_payload.len());
+                    Some((lane.id.as_str(), start..end))
+                })
+                .collect::<Vec<_>>();
+            let indexed = objects
+                .spans(history, fillet)
+                .map(|(lane, span)| (lane.id.as_str(), span))
+                .collect::<Vec<_>>();
+            assert_eq!(indexed, scanned);
+            spans += scanned.len();
         }
     }
-    assert!(ends > 0);
+    assert!(spans > 0);
 }

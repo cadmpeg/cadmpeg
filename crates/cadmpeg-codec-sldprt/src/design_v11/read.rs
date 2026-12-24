@@ -4,6 +4,9 @@
 pub(super) mod objects;
 pub(super) mod selections;
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
+
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::options::BooleanOp;
 use cadmpeg_ir::units::Tolerances;
@@ -13,7 +16,10 @@ use crate::history::classify::joins_by_default;
 use crate::records::{self, FeatureHistory, FeatureInputLane, HistoryFeatures};
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::feature_sources::FeatureIndex;
+use crate::resolved_features::holes::catalog::HoleData;
+use crate::resolved_features::holes::hole_data;
 use crate::resolved_features::projections::VariableFilletObjects;
+use crate::resolved_features::scalars::LaneObjects;
 
 use self::objects::Objects;
 use self::selections::Hops;
@@ -33,6 +39,8 @@ pub(super) struct Read<'a> {
     pub(super) features: FeatureIndex<'a>,
     records: HistoryFeatures<'a>,
     fillets: VariableFilletObjects<'a>,
+    /// What the data records of each hole state, by the id of its record.
+    holes: OnceCell<HashMap<String, HoleData>>,
 }
 
 impl<'a> Read<'a> {
@@ -56,12 +64,26 @@ impl<'a> Read<'a> {
             features: FeatureIndex::new(histories.iter().flat_map(|history| &history.features)),
             records: HistoryFeatures::new(histories),
             fillets: VariableFilletObjects::new(histories, lanes),
+            holes: OnceCell::new(),
         }
     }
 
     /// The class each identity-hop tag of a lane names, by lane id.
     pub(super) fn tag_classes(&self) -> &crate::resolved_features::side_generators::LaneTagClasses {
         self.hops.tag_classes()
+    }
+
+    /// What the data records of the hole `hole` state in the lanes.
+    pub(super) fn hole_data(&self, hole: &records::Feature) -> HoleData {
+        let holes = self.holes.get_or_init(|| {
+            let objects = LaneObjects::new(self.histories, self.lanes);
+            self.records
+                .iter()
+                .filter(|record| classify(record) == Some(FeatureClass::Hole))
+                .map(|record| (record.id.clone(), hole_data(&objects, record)))
+                .collect()
+        });
+        holes.get(&hole.id).cloned().unwrap_or(HoleData::UNSTATED)
     }
 
     /// The history record of `feature`.
