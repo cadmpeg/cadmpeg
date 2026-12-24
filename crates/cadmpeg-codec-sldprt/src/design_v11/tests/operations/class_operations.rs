@@ -613,6 +613,7 @@ fn a_surface_extrude_takes_the_end_and_the_reversal_of_its_end_spec() {
     .unwrap();
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     let spec = EndSpec {
+        direction: None,
         outside: false,
         start: Some(StartCondition::ProfilePlane),
         termination: Some(Termination::ThroughAll),

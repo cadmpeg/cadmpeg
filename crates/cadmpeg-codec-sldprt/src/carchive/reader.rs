@@ -730,6 +730,9 @@ pub(crate) struct WalkedEndSpec {
     /// in stream order: the target of the first direction, then that of the second. `None` where
     /// the walk read no start object after it.
     pub(crate) references: Option<Vec<Option<WalkedEndTarget>>>,
+    /// The normal of the plane or the direction of the line that the end spec names as the
+    /// direction of its extrusion, in model coordinates.
+    pub(crate) direction: Option<[f64; 3]>,
 }
 
 /// What a component of a reference names in this part (`sldprt.md` §2.3), each face by its
@@ -962,6 +965,8 @@ pub(crate) struct Reader<'b> {
     edge_sides: Vec<(usize, Vec<WalkedFaceHop>)>,
     /// Every `moEndSpec_c` object read, in stream order.
     pub(crate) end_specs: Vec<WalkedEndSpec>,
+    /// The vector of the direction reference that the end spec being read holds.
+    pub(crate) end_direction: Option<[f64; 3]>,
     /// The modeled threads read, in stream order.
     pub(crate) threads: Vec<WalkedThread>,
     /// The name of each flat pattern read and the list of its fixed face, in
@@ -1283,6 +1288,7 @@ impl<'b> Reader<'b> {
             sweeps: Vec::new(),
             face_refs: Vec::new(),
             end_specs: Vec::new(),
+            end_direction: None,
             edge_refs: Vec::new(),
             edge_identities: Vec::new(),
             edge_sides: Vec::new(),
