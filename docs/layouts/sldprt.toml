@@ -15799,7 +15799,7 @@ offset = 8
 type = "bytes[2]"
 source = "spec"
 anchor = "has the fields of `compact_component_plane_frame`"
-value = [0, 0]
+note = "Zero, or the u16 handle of the plane object where the source is not zero."
 
 [[record.field]]
 name = "selector"

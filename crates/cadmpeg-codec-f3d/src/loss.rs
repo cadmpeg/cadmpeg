@@ -646,8 +646,13 @@ pub(crate) enum F3dLossCode {
     /// the seed, and the axes of seed and copy do not confirm it.
     FeatureMirrorPlaneFrameAssumed,
     /// A Mirror's origin plane, not found as an origin of the Mirror's own component,
-    /// is read in the frame of that component.
+    /// is read in the frame of that component, because the plane group gives no
+    /// placement of the component that holds it.
     FeatureMirrorOriginPlaneFrameAssumed,
+    /// The plane group of a Mirror names the component that holds its `WorkPlane`
+    /// and gives no readable placement of it, so the plane is read in the frame of
+    /// the Mirror's own component.
+    FeatureMirrorWorkPlaneFrameAssumed,
     /// A circular pattern assumes equal spacing and, on a partial turn or a
     /// suppressed full turn with a 130-byte axis record, a separator byte that
     /// does not reverse the direction of travel. It also assumes the order of
@@ -1253,6 +1258,9 @@ pub(crate) enum F3dLossCode {
     /// no region of the Sketch curves, or the members of its profile group
     /// outside a Sketch give no profile. The message names the reason.
     FeatureProfileRegionUnresolved,
+    /// A profile is read as the whole Sketch, because no region is read from
+    /// its stored selection.
+    FeatureProfileWholeSketchAssumed,
     /// The status record of a typed profile member lists a
     /// `PROFILE_REFERENCE_LOST` record. The member contributes a region only
     /// when its complete group resolves.
@@ -1840,6 +1848,8 @@ pub(crate) enum F3dLossCode {
     DesignIntentUnreadable,
     /// A body presentation display name matches multiple body bindings or conflicts on one body.
     BodyDisplayNameAmbiguous,
+    /// A body takes its display name from a body-presentation record whose material members are not read, or whose scene node neither its position nor a browser node joins to the body.
+    BodyDisplayNameAssumed,
     /// A body presentation owner's material envelope does not resolve to one model body.
     BodyPresentationOwnerUnresolved,
     /// Constructed planes assign conflicting display names to one `WorkPlane` scope.
@@ -2216,6 +2226,7 @@ impl F3dLossCode {
             Self::FeatureMirrorOriginPlaneFrameAssumed => {
                 "feature.mirror-origin-plane-frame-assumed"
             }
+            Self::FeatureMirrorWorkPlaneFrameAssumed => "feature.mirror-work-plane-frame-assumed",
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
             Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
             Self::FeatureCircularPatternControlsAssumed => {
@@ -2586,6 +2597,7 @@ impl F3dLossCode {
             Self::FeatureProfilePartialEntryAssumed => "feature.profile-partial-entry-assumed",
             Self::FeatureProfileRegionIdentitiesStale => "feature.profile-region-identities-stale",
             Self::FeatureProfileRegionUnresolved => "feature.profile-region-unresolved",
+            Self::FeatureProfileWholeSketchAssumed => "feature.profile-whole-sketch-assumed",
             Self::FeatureProfileMemberReferenceLost => "feature.profile-member-reference-lost",
             Self::FeatureProfileEntryKindAssumed => "feature.profile-entry-kind-assumed",
             Self::FeatureProfileTextGlyphsAssumed => "feature.profile-text-glyphs-assumed",
@@ -3003,6 +3015,7 @@ impl F3dLossCode {
             Self::DesignIntentUndecoded => "design.intent-undecoded",
             Self::DesignIntentUnreadable => "design.intent-unreadable",
             Self::BodyDisplayNameAmbiguous => "design.body-display-name-ambiguous",
+            Self::BodyDisplayNameAssumed => "design.body-display-name-assumed",
             Self::BodyPresentationOwnerUnresolved => "design.body-presentation-owner-unresolved",
             Self::WorkPlaneDisplayNameAmbiguous => "work-plane.display-name-ambiguous",
             Self::WorkPlaneDisplayNameUndecoded => "work-plane.display-name-undecoded",
@@ -3346,6 +3359,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
             | Self::FeatureMirrorPlaneFrameAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
+            | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -3592,6 +3606,7 @@ impl F3dLossCode {
             | Self::FeatureProfileLoopFlagsAssumed
             | Self::FeatureProfileRegionIdentitiesStale
             | Self::FeatureProfileRegionUnresolved
+            | Self::FeatureProfileWholeSketchAssumed
             | Self::FeatureProfileMemberReferenceLost
             | Self::FeatureProfileEntryKindAssumed
             | Self::FeatureProfileTextGlyphsAssumed
@@ -3818,6 +3833,7 @@ impl F3dLossCode {
             | Self::ManifestAssetFolderInferred
             | Self::UnindexedRecordsRetained
             | Self::BodyDisplayNameAmbiguous
+            | Self::BodyDisplayNameAssumed
             | Self::WorkPlaneDisplayNameAmbiguous
             | Self::WorkPlaneDisplayNameUndecoded
             | Self::DesignSketchLocusUnplaced
@@ -4084,6 +4100,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorPlaneWorkPlaneAssumed
             | Self::FeatureMirrorPlaneFrameAssumed
             | Self::FeatureMirrorOriginPlaneFrameAssumed
+            | Self::FeatureMirrorWorkPlaneFrameAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -4327,6 +4344,7 @@ impl F3dLossCode {
             | Self::FeatureProfileLoopFlagsAssumed
             | Self::FeatureProfileRegionIdentitiesStale
             | Self::FeatureProfileRegionUnresolved
+            | Self::FeatureProfileWholeSketchAssumed
             | Self::FeatureProfileMemberReferenceLost
             | Self::FeatureProfileEntryKindAssumed
             | Self::FeatureProfileTextGlyphsAssumed
@@ -4603,6 +4621,7 @@ impl F3dLossCode {
             | Self::MeshAttributeNotTransferred
             | Self::TsplineRadialMapUnresolved
             | Self::BodyDisplayNameAmbiguous
+            | Self::BodyDisplayNameAssumed
             | Self::WorkPlaneDisplayNameAmbiguous
             | Self::WorkPlaneDisplayNameUndecoded => LossTaxonomy::AttributesNotTransferred,
             Self::BrepBlobUndecoded
@@ -5027,6 +5046,7 @@ mod tests {
                 "feature.mirror-plane-work-plane-assumed",
                 "feature.mirror-plane-frame-assumed",
                 "feature.mirror-origin-plane-frame-assumed",
+                "feature.mirror-work-plane-frame-assumed",
                 "feature.circular-pattern-controls-assumed",
                 "feature.pattern-payload-seed-unconfirmed",
                 "feature.rectangular-pattern-distance-form-assumed",
@@ -5281,6 +5301,7 @@ mod tests {
                 "feature.profile-cut-regions-assumed",
                 "feature.profile-region-identities-stale",
                 "feature.profile-region-unresolved",
+                "feature.profile-whole-sketch-assumed",
                 "feature.profile-member-reference-lost",
                 "feature.profile-entry-kind-assumed",
                 "feature.profile-text-glyphs-assumed",
@@ -5564,6 +5585,7 @@ mod tests {
                 "design.intent-undecoded",
                 "design.intent-unreadable",
                 "design.body-display-name-ambiguous",
+                "design.body-display-name-assumed",
                 "design.body-presentation-owner-unresolved",
                 "work-plane.display-name-ambiguous",
                 "work-plane.display-name-undecoded",
