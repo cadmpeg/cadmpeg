@@ -10,7 +10,7 @@ use crate::report::check::Finding;
 use super::index::{DesignIndex, StateAt};
 
 pub(super) fn check(index: &DesignIndex<'_>, findings: &mut Vec<Finding>) {
-    for (holder, _, definition) in index.records.feature_definitions() {
+    for (holder, _, definition) in index.records.ir.design.feature_definitions() {
         let FeatureOperation::SheetMetal(sheet) = &definition.operation else {
             continue;
         };

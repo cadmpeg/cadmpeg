@@ -15,6 +15,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::meta::{asset_settings_registration, AssetSettingsRegistration};
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
+use crate::design::decode::up_axis::unit_system_at;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
@@ -312,9 +313,9 @@ fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -
     use crate::layout::base_feature_asset_settings as settings;
     let record_index = record;
     for at in offsets.offsets(record) {
-        let Some(record) = at
-            .checked_add(settings::TEMPLATE.len())
-            .and_then(|end| bytes.get(*at..end))
+        let Some(record) = bytes
+            .get(*at..)
+            .filter(|record| record.len() >= settings::TEMPLATE.len())
         else {
             continue;
         };
@@ -323,9 +324,10 @@ fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -
         {
             continue;
         }
-        let plain = local_reference_target(record, settings::UNIT_SYSTEM, false);
+        let unit_at = unit_system_at(record);
+        let plain = local_reference_target(record, unit_at, false);
         let Some(index) = plain.or_else(|| {
-            typed_local_reference(record, settings::UNIT_SYSTEM)
+            typed_local_reference(record, unit_at)
                 .filter(|(_, guid)| guid.eq_ignore_ascii_case(UNIT_SYSTEM_TYPE_GUID))
                 .map(|(target, _)| target)
         }) else {
@@ -996,6 +998,22 @@ pub(crate) mod tests {
             unit_read(&bytes, AssetSettingsRegistration::Record(4)),
             Some(read("inch", None))
         );
+    }
+
+    #[test]
+    fn a_unit_system_reference_after_a_viewport_list_names_its_unit() {
+        use crate::layout::base_feature_asset_settings as settings;
+        for record in [0, 4] {
+            let (mut bytes, settings_at) = settings_stream("millimeter", record, "InchImperial");
+            let slot = settings_at + settings::UNIT_SYSTEM;
+            bytes[slot - 4..slot].copy_from_slice(&1u32.to_le_bytes());
+            let viewport = [0i32, -8, 640, 480].map(i32::to_le_bytes).concat();
+            drop(bytes.splice(slot..slot, viewport));
+            assert_eq!(
+                unit_read(&bytes, AssetSettingsRegistration::Record(record)),
+                Some(read("inch", None))
+            );
+        }
     }
 
     #[test]

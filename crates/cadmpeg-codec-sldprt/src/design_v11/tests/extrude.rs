@@ -1339,6 +1339,35 @@ fn the_caps_still_confirm_the_first_side_over_a_stored_travel() {
     assert!(!boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed));
 }
 
+/// The `Profile` of an extrude names a feature object. The index of a layer
+/// is no such name; the same id on a second object leaves it unresolved.
+#[test]
+fn a_layer_index_does_not_hide_the_profile_that_an_extrude_names() {
+    let profile = |beside: &str| {
+        let (ir, native, _) = fixture(
+            format!(
+                r#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><{beside} Name="Beside" id="8"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Profile="8"><Dimension Name="D1">10</Dimension></Extrusion></Keywords>"#
+            )
+            .as_bytes(),
+        );
+        let datums = Datums::default();
+        let read = Read::new(
+            &native.feature_histories,
+            &native.feature_input_lanes,
+            &datums,
+            &datums,
+            Hops::default(),
+            objects(&native.feature_histories, &native.feature_input_lanes),
+            ir.tolerances,
+        );
+        let named = |name| read.record_of_name(name).unwrap();
+        read.profile(named("Boss"))
+            .map(|profile| profile == named("Sketch1").id)
+    };
+    assert_eq!(profile("Layer"), Some(true));
+    assert_eq!(profile("Feature"), None);
+}
+
 /// The solid is the active configuration's: the direction of an extrude in
 /// another is the one that its lane states.
 #[test]

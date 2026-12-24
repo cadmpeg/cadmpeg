@@ -38,20 +38,16 @@ pub(crate) const SCENE_CLASS: CompoundClassId = CompoundClassId::from_guid(
     [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
 );
 
-fn evidence<'a>(paths: impl IntoIterator<Item = &'a str>, class: CompoundClassId) -> bool {
-    let (mut brep, mut shape, mut document) = (false, false, false);
-    for path in paths {
-        brep |= path.eq_ignore_ascii_case(BREP_DATA);
-        shape |= path.eq_ignore_ascii_case(SHAPE_DATA);
-        document |= path.eq_ignore_ascii_case(DOCUMENT_DATA);
-    }
-    brep && shape && document && class == SCENE_CLASS
+/// Whether a directory is that of a scene; `has` states whether it holds a
+/// path.
+fn evidence(has: impl Fn(&str) -> bool, class: CompoundClassId) -> bool {
+    class == SCENE_CLASS && has(BREP_DATA) && has(SHAPE_DATA) && has(DOCUMENT_DATA)
 }
 
 pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, CodecError> {
     Ok(match CompoundPrefixProbe::inspect(ctx, prefix)? {
         CompoundPrefixProbe::DirectoryEvidence { paths, root_class }
-            if evidence(paths.iter().map(String::as_str), root_class) =>
+            if evidence(|path| paths.has(path), root_class) =>
         {
             Confidence::High
         }
@@ -65,7 +61,12 @@ pub(crate) fn open<'a>(
 ) -> Result<CompoundSnapshot<'a>, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
     if !evidence(
-        snapshot.entries().iter().map(CompoundEntry::path),
+        |path| {
+            snapshot
+                .entries()
+                .iter()
+                .any(|entry| entry.path().eq_ignore_ascii_case(path))
+        },
         snapshot.root_class(),
     ) {
         return Err(CodecError::WrongFormat(

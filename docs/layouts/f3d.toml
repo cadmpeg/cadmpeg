@@ -58940,10 +58940,9 @@ source = "spec"
 anchor = "`asset_settings_v18`"
 
 [[record.field]]
-name = "zero_e"
+name = "separator_flag"
 offset = 361
 type = "u8"
-value = 0
 source = "spec"
 anchor = "`asset_settings_v18`"
 

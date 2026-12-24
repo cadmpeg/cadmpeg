@@ -123,15 +123,6 @@ fn paired_in_id_order<'a, T>(
     Ok(by_id.into_values().zip(target))
 }
 
-/// The stream part of a record id as the id spells it. Unlike
-/// [`native_stream`], this does not decode the identity key component.
-fn stored_stream(id: &str, delimiter: &str, noun: &str) -> Result<String, CodecError> {
-    id.strip_prefix(crate::ids::SCHEME_PREFIX)
-        .and_then(|id| id.rsplit_once(delimiter))
-        .map(|(stream, _)| stream.to_owned())
-        .ok_or_else(|| CodecError::malformed(format_args!("invalid {noun} id {id}")))
-}
-
 /// The native record index that ends an entity id.
 fn record_index_of(id: &str) -> Option<i64> {
     id.rsplit_once('#')
@@ -1413,7 +1404,7 @@ pub(super) fn validate_design_type_edits(
         if integers.is_empty() && strings.is_empty() {
             continue;
         }
-        let stream = stored_stream(id, ":design-type#", "design-type")?;
+        let stream = native_stream(id, ":design-type#")?;
         edits
             .entry(stream)
             .or_default()
@@ -1530,7 +1521,7 @@ pub(super) fn validate_entity_header_edits(
                 })
             })
             .collect();
-        let stream = stored_stream(id, ":design-entity-header#", "design-entity-header")?;
+        let stream = native_stream(id, ":design-entity-header#")?;
         edits.entry(stream).or_default().push(EntityHeaderEdit {
             record_reference,
             references,
@@ -1561,7 +1552,7 @@ pub(super) fn validate_body_member_edits(
         if after.entity_suffix == before.entity_suffix && after.flags == before.flags {
             continue;
         }
-        let stream = stored_stream(id, ":design-body-member#", "design-body-member")?;
+        let stream = native_stream(id, ":design-body-member#")?;
         edits.entry(stream).or_default().push(BodyMemberEdit {
             offset: after.byte_offset(),
             entity_suffix: after.entity_suffix,
@@ -1868,7 +1859,7 @@ pub(super) fn validate_construction_recipe_edits(
                 value: encoded,
             })
         };
-        let stream = stored_stream(id, ":construction-recipe#", "construction-recipe")?;
+        let stream = native_stream(id, ":construction-recipe#")?;
         edits
             .entry(stream)
             .or_default()
@@ -1901,7 +1892,7 @@ pub(super) fn validate_persistent_reference_edits(
         if after.value == before.value {
             continue;
         }
-        let stream = stored_stream(id, ":persistent-reference#", "persistent-reference")?;
+        let stream = native_stream(id, ":persistent-reference#")?;
         edits
             .entry(stream)
             .or_default()
@@ -1946,11 +1937,9 @@ pub(super) fn validate_history_state_edits(
     )?;
     let mut edits: BTreeMap<String, HistoryEdits> = BTreeMap::new();
     for (before, history) in pairs {
-        let stream = crate::history::history_stream(&history.id)
-            .map(str::to_owned)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("invalid ASM history id {}", history.id))
-            })?;
+        let stream = crate::history::history_stream(&history.id).ok_or_else(|| {
+            CodecError::malformed(format_args!("invalid ASM history id {}", history.id))
+        })?;
         if before.states().len() != history.states().len() {
             return Err(CodecError::NotImplemented(format!(
                 "F3D history edit changes the state count: {}",
@@ -2133,7 +2122,7 @@ pub(super) fn validate_sketch_point_edits(
         if point.coordinates() == before.coordinates() {
             continue;
         }
-        let stream = stored_stream(&point.id, ":sketch-point#", "sketch-point")?;
+        let stream = native_stream(&point.id, ":sketch-point#")?;
         edits.entry(stream).or_default().push(SketchPointEdit {
             offset: point.byte_offset,
             coordinate_offset: point.coordinate_offset,
@@ -2175,7 +2164,7 @@ pub(super) fn validate_sketch_curve_edits(
                 curve.id
             )));
         }
-        let stream = stored_stream(&curve.id, ":sketch-curve-identity#", "sketch-curve")?;
+        let stream = native_stream(&curve.id, ":sketch-curve-identity#")?;
         edits.entry(stream).or_default().push(SketchCurveEdit {
             offset: curve.byte_offset,
             geometry_offset: curve.geometry_offset,
@@ -2281,7 +2270,7 @@ pub(super) fn validate_sketch_relation_edits(
         {
             continue;
         }
-        let stream = stored_stream(&relation.id, ":sketch-relation#", "sketch-relation")?;
+        let stream = native_stream(&relation.id, ":sketch-relation#")?;
         let mut values = Vec::new();
         collect_sketch_reference_edits(
             relation,
@@ -3347,6 +3336,7 @@ fn spring_patch_shape_agrees(
 
 #[cfg(test)]
 mod tests {
+    mod stream_names;
     mod timestamps;
     mod zstd_members;
 

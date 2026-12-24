@@ -2,7 +2,8 @@
 //! Unique-owner lookups for feature definitions, transforms, profiles, and datum planes.
 
 use crate::decode::source_carriers::SourceUnitCarriers;
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_core::decode::{extend_unique, unique_index};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::container::ContainerScan;
 
@@ -21,16 +22,14 @@ pub(crate) fn exactly_one<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
 /// carry the identifier, without scanning the rows per lookup.
 pub(crate) struct UniqueById<'a, T> {
     /// `None` marks an identifier that two or more rows carry.
-    rows: BTreeMap<u32, Option<&'a T>>,
+    rows: HashMap<u32, Option<&'a T>>,
 }
 
 impl<'a, T> UniqueById<'a, T> {
     pub(crate) fn new(rows: impl IntoIterator<Item = &'a T>, id: impl Fn(&T) -> u32) -> Self {
-        let mut indexed = BTreeMap::new();
-        for row in rows {
-            crate::insert_unique(&mut indexed, id(row), row);
+        Self {
+            rows: unique_index(rows.into_iter().map(|row| (id(row), row))),
         }
-        Self { rows: indexed }
     }
 
     /// Return the only row that carries `id`.
@@ -53,7 +52,7 @@ impl<'a, T> UniqueById<'a, T> {
 pub(crate) struct NumberedIdentityPositions {
     prefixes: Vec<&'static str>,
     /// `None` marks a number that two or more items carry.
-    positions: BTreeMap<u32, Option<usize>>,
+    positions: HashMap<u32, Option<usize>>,
 }
 
 impl NumberedIdentityPositions {
@@ -70,7 +69,7 @@ impl NumberedIdentityPositions {
     ) -> Self {
         let mut indexed = Self {
             prefixes: prefixes.to_vec(),
-            positions: BTreeMap::new(),
+            positions: HashMap::new(),
         };
         for (position, id) in ids.into_iter().enumerate() {
             indexed.admit(id.as_ref(), position);
@@ -87,7 +86,7 @@ impl NumberedIdentityPositions {
         else {
             return;
         };
-        crate::insert_unique(&mut self.positions, number, position);
+        extend_unique(&mut self.positions, [(number, position)]);
     }
 
     /// Return whether any item carries the numbered identity.

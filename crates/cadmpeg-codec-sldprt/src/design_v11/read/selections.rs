@@ -254,16 +254,7 @@ impl Read<'_> {
         let Some(sweep) = self.lane(|lane| walked(lane).is_some()).and_then(walked) else {
             return [None, None];
         };
-        [sweep.section, sweep.path].map(|source| {
-            let source = source?;
-            let mut named = self
-                .histories
-                .iter()
-                .filter(|history| history.id == record.parent)
-                .flat_map(|history| &history.features)
-                .filter(|other| other.source_value() == Some(source));
-            named.next().filter(|_| named.next().is_none())
-        })
+        [sweep.section, sweep.path].map(|source| self.record_beside(record, source?))
     }
 
     /// The modeled thread `record` that the archive walk read.
@@ -690,11 +681,13 @@ fn unique_walked_face_candidate(
     }
     let list = unique?;
     let owner = list.get(1).and_then(|&fid| {
-        histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .find(|record| record.source_value() == Some(fid))
-            .map(|record| record.id.clone())
+        crate::sole::sole(
+            histories
+                .iter()
+                .flat_map(|history| &history.features)
+                .filter(|record| record.source_value() == Some(fid)),
+        )
+        .map(|record| record.id.clone())
     });
     Some(HoleStartCandidate::Face {
         hops: vec![list],

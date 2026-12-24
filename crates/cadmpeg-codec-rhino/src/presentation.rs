@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino appearance, grouping, and lighting presentation records.
 
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
@@ -2643,35 +2644,41 @@ fn parse_group(
     })
 }
 
-/// Makes source identities unique when the archive repeats a group UUID or
-/// archive index. The serialized identity remains in `source_uuid` and
-/// `archive_index`; the suffix identifies the particular source record.
-fn disambiguate_group_ids(groups: &mut [GroupRecord]) -> usize {
-    let mut counts = HashMap::<&str, usize>::new();
-
-    for group in groups.iter() {
-        if let Some(count) = counts.get_mut(group.id.as_str()) {
-            *count += 1;
-        } else {
-            counts.insert(group.id.as_str(), 1);
-        }
+/// Makes the record identities of one table unique where the archive repeats a
+/// UUID or archive index. Every record that shares its identity gets the
+/// offset and position of its own record as a suffix, because no one of them
+/// owns the shared key; its `source_uuid` and `archive_index` keep that key.
+/// `rows` holds the identity and source offset of each record in table order.
+fn separate_repeated_ids(
+    losses: &mut Vec<LossNote>,
+    kind: &str,
+    mut rows: Vec<(&mut String, u64)>,
+) {
+    let ids = unique_index(rows.iter().map(|(id, _)| (id.as_str(), ())));
+    let repeated = rows
+        .iter()
+        .map(|(id, _)| ids.get(id.as_str()) == Some(&None))
+        .collect::<Vec<_>>();
+    drop(ids);
+    let mut separated = 0_usize;
+    for (order, ((id, source_offset), _)) in rows
+        .iter_mut()
+        .zip(repeated)
+        .enumerate()
+        .filter(|(_, (_, repeated))| *repeated)
+    {
+        **id = format!("{id}-source-offset-{source_offset:016x}-record-{order:06}");
+        separated += 1;
     }
-    let mut duplicate_indices = Vec::new();
-    for (order, group) in groups.iter().enumerate() {
-        if counts.get(group.id.as_str()).copied() != Some(1) {
-            duplicate_indices.push(order);
-        }
-    }
-    drop(counts);
-    let changed = duplicate_indices.len();
-    for order in duplicate_indices {
-        let group = &mut groups[order];
-        group.id = format!(
-            "{}-source-offset-{:016x}-record-{order:06}",
-            group.id, group.source_offset
+    if separated != 0 {
+        push_presentation_loss(
+            losses,
+            RhinoLossCode::DuplicateRecordResolved,
+            format_args!(
+                "{separated} {kind} source identities were disambiguated by source offset"
+            ),
         );
     }
-    changed
 }
 
 fn parse_light(
@@ -2767,25 +2774,6 @@ fn parse_light(
         attributes: None,
         links,
     })
-}
-
-fn push_light(
-    lights: &mut Vec<LightRecord>,
-    indexes: &mut HashMap<Uuid, usize>,
-    mut light: LightRecord,
-) -> Result<(), CodecError> {
-    let source_id = parse_uuid_text(&light.source_uuid)
-        .ok_or_else(|| CodecError::malformed("light source UUID is invalid"))?;
-    if !source_id.is_nil() {
-        if let std::collections::hash_map::Entry::Vacant(e) = indexes.entry(source_id) {
-            e.insert(lights.len());
-        } else {
-            light.id = format!("{}-offset-{}", light.id, light.source_offset);
-        }
-    }
-
-    lights.push(light);
-    Ok(())
 }
 
 fn segments(reader: &mut BoundedReader<'_>) -> Result<Vec<SourceLinetypeSegment>, FramingError> {
@@ -4567,8 +4555,6 @@ pub(crate) fn install(
     let mut groups = Vec::new();
     let mut materials = Vec::new();
     let mut lights = Vec::new();
-    let mut light_indexes = HashMap::new();
-
     let mut linetypes = Vec::new();
     let mut hatch_patterns = Vec::new();
     let mut dimension_styles = Vec::new();
@@ -4749,7 +4735,7 @@ pub(crate) fn install(
                                 push_opaque_record(&mut opaque_records, table.typecode, record);
                             }
                         }
-                        push_light(&mut lights, &mut light_indexes, light)?;
+                        lights.push(light);
                         parsed = true;
                     }
                 }
@@ -5072,7 +5058,7 @@ pub(crate) fn install(
                     object.range.start,
                     Some(source_order),
                 ) {
-                    Ok(light) => push_light(&mut lights, &mut light_indexes, light)?,
+                    Ok(light) => lights.push(light),
                     Err(FramingError::Resource(limit)) => {
                         return Err(CodecError::ResourceLimit(limit));
                     }
@@ -5225,12 +5211,29 @@ pub(crate) fn install(
             );
         }
     }
-    let disambiguated_group_count = disambiguate_group_ids(&mut groups);
-    if disambiguated_group_count != 0 {
-        push_presentation_loss( &mut losses, RhinoLossCode::DuplicateRecordResolved, format_args!(
-            "{disambiguated_group_count} group source identities were disambiguated by source offset"
-        ));
+    macro_rules! separate_repeated_ids {
+        ($($kind:literal: $records:ident),* $(,)?) => {$(
+            separate_repeated_ids(
+                &mut losses,
+                $kind,
+                $records
+                    .iter_mut()
+                    .map(|record| (&mut record.id, record.source_offset))
+                    .collect(),
+            );
+        )*};
     }
+    separate_repeated_ids!(
+        "group": groups,
+        "material": materials,
+        "light": lights,
+        "linetype": linetypes,
+        "hatch pattern": hatch_patterns,
+        "dimension style": dimension_styles,
+        "embedded image": images,
+        "texture mapping": texture_mappings,
+        "text style": text_styles,
+    );
     for group in &mut groups {
         group.links = if group_index_counts.get(&group.archive_index) == Some(&1) {
             group_members
