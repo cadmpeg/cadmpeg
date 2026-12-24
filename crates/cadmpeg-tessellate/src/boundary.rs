@@ -897,14 +897,20 @@ fn open_at_pole(
         .iter()
         .flat_map(|coedge| coedge.uv.iter().copied())
         .collect();
+    if bounded_area(&polygon).is_some() {
+        return Ok(());
+    }
+    shift_at_pole(carrier, traced, left)
+}
+
+/// The signed area of `polygon`, `None` where it is zero to within rounding.
+fn bounded_area(polygon: &[Uv]) -> Option<f64> {
     let extent = polygon
         .iter()
         .flat_map(|uv| uv.iter().map(|value| value.abs()))
         .fold(1.0, f64::max);
-    if crate::plane::signed_area(&polygon).abs() > ZERO_AREA_RATIO * extent * extent {
-        return Ok(());
-    }
-    shift_at_pole(carrier, traced, left)
+    let area = crate::plane::signed_area(polygon);
+    (area.abs() > ZERO_AREA_RATIO * extent * extent).then_some(area)
 }
 
 /// Moves the coedges after the first pole junction of a periodic parameter
@@ -939,8 +945,7 @@ fn shift_at_pole(
                         })
                     })
                     .collect();
-                let area = crate::plane::signed_area(&shifted);
-                if (area > 0.0) == left && area != 0.0 {
+                if bounded_area(&shifted).is_some_and(|area| (area > 0.0) == left) {
                     for coedge in &mut traced[at..] {
                         for uv in &mut coedge.uv {
                             uv[axis] += sign * period;

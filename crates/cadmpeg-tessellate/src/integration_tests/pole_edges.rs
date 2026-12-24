@@ -193,3 +193,81 @@ fn a_pole_edge_on_a_collapsed_pole_row_runs_along_that_row() {
         assert!((area(&mesh) - 0.5).abs() <= AREA_TOLERANCE);
     }
 }
+
+/// A whole sphere whose one loop runs along the north pole, down the seam,
+/// along the south pole and up the seam, starting at side `first`. The pole
+/// edges state their ranges where `stated` holds.
+fn sphere_between_its_poles(first: usize, stated: bool) -> (CadIr, FaceId) {
+    let center = Point3::new(0.0, 0.0, 0.0);
+    let [x, axis] = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]].map(|[x, y, z]| Vector3::new(x, y, z));
+    let mut ir = CadIr::empty();
+    let sphere = SphereSurface::try_new(center, axis, x, RADIUS).unwrap();
+    push_surface(&mut ir, "sphere", SolvedSurfaceGeometry::Sphere(sphere));
+    push_corners(
+        &mut ir,
+        &[
+            Point3::new(0.0, 0.0, -RADIUS),
+            Point3::new(0.0, 0.0, RADIUS),
+        ],
+    );
+    let seam = CircleCurve::try_new(center, Vector3::new(0.0, -1.0, 0.0), x, RADIUS).unwrap();
+    let latitudes = [TAU - FRAC_PI_2, TAU + FRAC_PI_2];
+    let north = push_point_side(&mut ir, "north", "whole", "1");
+    let down = push_side(
+        &mut ir,
+        "down",
+        "whole",
+        SolvedCurveGeometry::Circle(seam),
+        latitudes,
+        [0, 1],
+        Sense::Reversed,
+    );
+    let south = push_point_side(&mut ir, "south", "whole", "0");
+    let up = push_coedge(&mut ir, "up", "whole", "down", Sense::Forward);
+    let [low, high] = latitudes;
+    let along = |range: [f64; 2]| stated.then_some(range);
+    push_line_pcurve(
+        &mut ir,
+        "north",
+        [0.0, FRAC_PI_2],
+        [1.0, 0.0],
+        along([TAU, 0.0]),
+    );
+    push_line_pcurve(
+        &mut ir,
+        "south",
+        [0.0, -FRAC_PI_2],
+        [1.0, 0.0],
+        along([0.0, TAU]),
+    );
+    push_line_pcurve(&mut ir, "down", [0.0, -TAU], [0.0, 1.0], Some([high, low]));
+    push_line_pcurve(&mut ir, "up", [TAU, -TAU], [0.0, 1.0], Some([low, high]));
+    let mut ring = vec![north, down, south, up];
+    ring.rotate_left(first);
+    let loop_id = push_loop(&mut ir, "whole", "whole", ring);
+    let loops = FaceLoops::classified(loop_id, Vec::new());
+    let face = push_face(&mut ir, "whole", "sphere", Sense::Forward, loops);
+    (ir, face)
+}
+
+#[test]
+fn a_whole_sphere_between_two_pole_edges_is_covered_once() {
+    for first in 0..4 {
+        for stated in [false, true] {
+            let (ir, face) = sphere_between_its_poles(first, stated);
+            let mesh = Tessellator::new(&ir, Options::default())
+                .face(&face)
+                .unwrap();
+            let expected = 2.0 * TAU * RADIUS * RADIUS;
+            let area = area(&mesh);
+            assert!(
+                (area - expected).abs() <= FACETED_AREA_RATIO * expected,
+                "{first} {stated}: {area} {:?}",
+                mesh.coedges
+                    .iter()
+                    .map(|trace| (trace.uv.first().copied(), trace.uv.last().copied()))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+}

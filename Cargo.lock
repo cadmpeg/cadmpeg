@@ -674,6 +674,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-test-features",
+ "cadmpeg-test-support",
  "serde",
  "serde_json",
  "thiserror",
