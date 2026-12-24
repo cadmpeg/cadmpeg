@@ -141,3 +141,21 @@ fn a_macro_feature_takes_the_mesh_of_one_feature_or_holds_its_own() {
     assert_eq!(exact.mesh_source("lane", 31), None);
     assert_eq!(exact.mesh_source("lane", 32), None);
 }
+
+#[test]
+fn a_mirror_plane_requires_one_walked_mirror_of_the_name() {
+    use crate::carchive::reader::{WalkedEntity, WalkedMirror};
+
+    let mirror = |name: &str, number| WalkedMirror {
+        name: name.into(),
+        plane: WalkedEntity::Datum(number),
+    };
+    let mut exact = ExactProfiles::default();
+    exact.insert_mirrors("lane", vec![mirror("A", 3), mirror("B", 4), mirror("B", 5)]);
+    assert_eq!(
+        exact.mirror_plane("lane", "A"),
+        Some(&WalkedEntity::Datum(3))
+    );
+    assert_eq!(exact.mirror_plane("lane", "B"), None);
+    assert_eq!(exact.mirror_plane("other", "A"), None);
+}

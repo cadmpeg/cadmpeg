@@ -417,6 +417,19 @@ impl<'de> Deserialize<'de> for DialectLayers {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicateDialectLayer(pub DialectMatch);
 
+impl DuplicateDialectLayer {
+    /// The message of the loss that reports the omission of this layer.
+    /// `producer` names what stated both layers.
+    #[must_use]
+    pub fn omission(&self, producer: impl fmt::Display) -> String {
+        format!(
+            "{producer} produced a duplicate {} dialect layer at carrier {}; the later classification was omitted",
+            self.0.format(),
+            self.0.instance().unwrap_or("unidentified")
+        )
+    }
+}
+
 impl fmt::Display for DuplicateDialectLayer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "duplicate dialect layer key: {:?}", self.0)

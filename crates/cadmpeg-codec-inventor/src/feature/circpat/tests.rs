@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::scalar::{Angle, FiniteReal};
 
-use super::{is_whole_turn, losses, read_suppression, tail, tail_slots};
+use super::{losses, read_suppression, tail, tail_slots};
 use crate::design::ParameterValue;
 use crate::feature::node::{Node, Nodes};
 use crate::feature::tests::{
@@ -38,15 +38,6 @@ fn circular(slots: Vec<crate::pmdc::PmDcReference>) -> PmDcPatternFeature {
         segment(),
         20,
     )
-}
-
-#[test]
-fn a_whole_turn_is_a_full_circle() {
-    assert!(is_whole_turn(Angle::FULL_TURN));
-    assert!(!is_whole_turn(Angle::HALF_TURN));
-    assert!(!is_whole_turn(
-        Angle::new(Angle::FULL_TURN.get() - 1.0e-6).expect("angle")
-    ));
 }
 
 #[test]

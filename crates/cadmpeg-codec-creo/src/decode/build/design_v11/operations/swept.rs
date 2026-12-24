@@ -54,19 +54,12 @@ pub(super) fn amount(value: NonZeroLength) -> Option<Dimension<Length>> {
 
 fn span(value: ExtrudeExtent) -> Option<Span<Length>> {
     Some(match value {
-        ExtrudeExtent::OneSided(length) => Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::Amount(amount(length)?)),
-        },
-        ExtrudeExtent::TwoSided { first, second } => Span::Between {
-            start: Box::new(Limit::Amount(amount(second)?)),
-            end: Box::new(Limit::Amount(amount(first)?)),
-        },
-        ExtrudeExtent::Symmetric(total) => Span::Symmetric {
-            amount: Some(amount(total)?),
-            measure: Some(SymmetricMeasure::Total),
-            limit: None,
-        },
+        ExtrudeExtent::OneSided(length) => Span::one_side(Limit::Amount(amount(length)?)),
+        ExtrudeExtent::TwoSided { first, second } => Span::between(
+            Limit::Amount(amount(second)?),
+            Limit::Amount(amount(first)?),
+        ),
+        ExtrudeExtent::Symmetric(total) => Span::symmetric(amount(total)?, SymmetricMeasure::Total),
     })
 }
 
@@ -139,10 +132,9 @@ pub(super) fn revolve(
         })))
     });
     let span = value.angle.and_then(|angle| {
-        Some(Span::Between {
-            start: Box::new(Limit::AtOrigin),
-            end: Box::new(Limit::Amount(Dimension::Literal(Angle::new(angle.get())?))),
-        })
+        Some(Span::one_side(Limit::Amount(Dimension::Literal(
+            Angle::new(angle.get())?,
+        ))))
     });
     let output = output(value.effect, value.solid);
     Projected {

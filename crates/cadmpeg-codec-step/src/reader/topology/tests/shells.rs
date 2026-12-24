@@ -9,6 +9,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::unknown::part::{gives_up, record_undecoded_kind, record_unreadable_kind};
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::appearance::shown_color;
 
 use crate::export::Builder;
 use crate::loss::StepLossCode;
@@ -176,7 +177,7 @@ fn shared_source_face_gets_one_owner_scoped_face_per_shell() {
         .geometry
         .faces
         .iter()
-        .all(|face| face.color.is_some()));
+        .all(|face| shown_color(decoded.ir(), &face.id).is_some()));
     assert_eq!(decoded.ir().model.presentation_layers[0].items.len(), 2);
     assert_valid(decoded.ir());
 }

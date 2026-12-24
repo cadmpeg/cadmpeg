@@ -14,8 +14,6 @@ use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use crate::design::placed;
-
 /// The distance in millimetres below which two stored positions agree.
 const POSITION_TOLERANCE: f64 = 1.0e-5;
 /// The sine of the angle below which two stored directions agree.
@@ -202,7 +200,12 @@ impl Sheet {
         };
         for (id, face) in &faces {
             let surface = surfaces.get(face.surface.as_str())?;
-            match placed::surface(surface).as_deref() {
+            match surface
+                .geometry
+                .solved()
+                .and_then(SolvedSurfaceGeometry::flattened)
+                .as_deref()
+            {
                 Some(SolvedSurfaceGeometry::Plane(plane)) => {
                     let normal = direction(*plane.frame().axis())?;
                     sheet.flats.push(Flat {

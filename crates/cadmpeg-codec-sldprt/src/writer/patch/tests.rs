@@ -20,7 +20,7 @@ use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::{ExportReport, WritePath};
@@ -615,6 +615,69 @@ fn edits_its_driver(source: &DecodeResult) {
     let record = &native.feature_histories[0].features[1];
     assert_eq!(record.parameters["Depth"], "Width * 2");
     assert_eq!(record.dimension_properties["Depth"]["Value"], "12mm");
+}
+
+/// An edit of a driver keeps the stored value of a dimension whose text has
+/// another kind of value.
+#[test]
+fn a_driver_edit_keeps_an_angle_whose_text_is_a_length() {
+    for text in [r#""wall""#, r#""wall" * 2"#] {
+        let source = part(&format!(
+            r#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="wall">4mm</Dimension></Feature><Revolve Name="Turn" Type="Revolve" id="8"><Dimension Name="D1" Value="30deg">{text}</Dimension></Revolve></Keywords>"#
+        ));
+        let mut ir = source.ir().clone();
+        let turn = owned_parameter(&ir, "Turn", "D1");
+        assert_eq!(turn.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
+        let ParameterDefinition::Expression(expression) = &turn.definition else {
+            panic!("{turn:?}");
+        };
+        let [ParameterRef {
+            target: RefTarget::Parameter(wall),
+            ..
+        }] = expression.references()[..]
+        else {
+            panic!("{expression:?}");
+        };
+        let wall = wall.clone();
+        set_parameter(&mut ir, &wall, 6.0, UnitSymbol::Mm);
+        assert_eq!(owned_parameter(&ir, "Turn", "D1").value, None);
+        let (report, bytes) = write(&ir, source.source_fidelity());
+        assert_eq!(dropped(&report), Vec::<&str>::new());
+        let written = decode(bytes);
+        let native = crate::test_support::native::sldprt_native(written.ir());
+        let record = &native.feature_histories[0].features[1];
+        assert_eq!(record.parameters["D1"], text);
+        assert_eq!(record.dimension_properties["D1"]["Value"], "30deg");
+    }
+}
+
+/// The text `"wall"` of one dimension can be copied to another.
+#[test]
+fn a_copied_reference_text_is_written() {
+    let source = part(
+        r#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="7"><Dimension Name="wall">4mm</Dimension></Feature><Revolve Name="Turn" Type="Revolve" id="8"><Dimension Name="D1" Value="30deg">"wall"</Dimension></Revolve><Revolve Name="Back" Type="Revolve" id="9"><Dimension Name="D1" Value="45deg">45deg</Dimension></Revolve></Keywords>"#,
+    );
+    let mut ir = source.ir().clone();
+    let ParameterDefinition::Expression(copied) =
+        owned_parameter(&ir, "Turn", "D1").definition.clone()
+    else {
+        panic!("the dimension states an expression");
+    };
+    assert!(
+        matches!(&copied, Expression::Source { unplaced, .. } if unplaced.len() == 1),
+        "{copied:?}"
+    );
+    let back = owned_parameter(&ir, "Back", "D1").id.clone();
+    ir.edit(&Strictness::default())
+        .unwrap()
+        .set_parameter_expression(&back, copied)
+        .unwrap();
+    let (report, bytes) = write(&ir, source.source_fidelity());
+    assert_eq!(dropped(&report), Vec::<&str>::new());
+    let written = decode(bytes);
+    let native = crate::test_support::native::sldprt_native(written.ir());
+    let record = &native.feature_histories[0].features[2];
+    assert_eq!(record.parameters["D1"], r#""wall""#);
 }
 
 /// A size whose edit makes it an expression stays the size of its feature.

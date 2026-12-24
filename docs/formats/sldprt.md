@@ -1258,7 +1258,7 @@ A component-reference tail follows its complete component source record. It stor
 
 The sweep options follow the path component-reference suffix. Their circular-section selector u16 is `1` for a generated circular section and `0` for a referenced section. A zero section word follows the selector. The section diameter f64 is in metres. A positive finite diameter defines a filled circular region centered on the path, with half that diameter as its radius. The options occupy 105 bytes. The fixed fields are tabulated as `sweep_options` in `docs/layouts/sldprt.toml`. Section and path references are independent of the circular-section diameter. A referenced section uses the pre-contact operand; a generated circular section uses the diameter and the post-contact path operand.
 
-A path `moCompProfile_c` source ID selects a preceding sketch feature in the same history. The point-position line and arc forms address the point roster of that sketch's framed `sgSketch` object. A planar path is the set of curve records of the path sketch that are neither construction geometry nor in a later curve list, with a role u16 `1` and selector bits 0 and 3 clear. The point records of the roster carry the same role and selector, and are not path members. A selected first-list curve without an admitted sketch marker keeps the path native with `feature.sweep-path-retained`. Planar path coordinates use the sketch placement. Spatial point-position lines use the addressed point records' model-space xyz coordinates. A spatial curve selected by role `1` with selector bit 3 clear has ordinary geometry state; an unread construction classification remains unspecified. An unframed spatial path uses one-based positions in its primary-point roster: coordinate-bearing markers with role `1` and selector low four bits `4`, in stream order. No file establishes that reading for an unframed spatial line with an identifier trailer (§2.3), and a path read so states `feature.sweep-path-roster-assumed`. Curve endpoints join in path order. A curve record with bit 0 of the selector set is not a sketch curve (§2.3) and is not a path member. Where the selected curves form one chain or one cycle but their stored directions do not already form one open chain, the decoder orders them by shared endpoints, choosing the order with fewer reversals and breaking a tie by the earliest record in its stored sense, and states `feature.sweep-path-orientation-assumed`. A path that is one full circle states the same loss.
+A path `moCompProfile_c` source ID selects a preceding sketch feature in the same history. The point-position line and arc forms address the point roster of that sketch's framed `sgSketch` object. A planar path is the set of curve records of the path sketch that are neither construction geometry nor in a later curve list, with a role u16 `1` and selector bits 0 and 3 clear. The point records of the roster carry the same role and selector, and are not path members. A selected first-list curve without an admitted sketch marker keeps the path native with `feature.sweep-path-retained`. Planar path coordinates use the sketch placement. Spatial point-position lines use the addressed point records' model-space xyz coordinates. A spatial curve selected by role `1` with selector bit 3 clear has ordinary geometry state; an unread construction classification remains unspecified. An unframed spatial path uses one-based positions in its primary-point roster: coordinate-bearing markers with role `1` and selector low four bits `4`, in stream order. No file establishes that reading for an unframed spatial line with an identifier trailer (§2.3), and a path read so states `feature.sweep-path-roster-assumed`. Curve endpoints join in path order. A curve record with bit 0 of the selector set is not a sketch curve (§2.3) and is not a path member. Where the selected curves form one chain or one cycle but their stored directions do not already form one open chain, the decoder orders them by shared endpoints, choosing the order with fewer reversals and breaking a tie by the earliest record in its stored sense, and states `feature.sweep-path-orientation-assumed`. A path that is one full circle states the same loss. A path that meets itself, where more than two curve ends share a point, has no single order: the decoder keeps it native with `feature.sweep-path-retained`.
 
 `moBlend_c` produces a solid loft. After its name record, the loft stores its section count twice, as a u32 and then a u16 of the same value, immediately followed by that many section operands. A loft has two or more sections. A section operand is a `moGeneralCurveRef_w` whose child is a `moCompProfile_c` with a ten-byte child prefix and a complete component source record at one of the placements of a component-profile cross-section. The source ID names the sketch feature that supplies the section. The operands are consecutive; the first is the loft's start section and the last its end section. A loft section tail follows each source record: a zero block of twenty bytes, a unit f64 `1`, and a body flag byte `0`. A short section tail holds a zero block of eight bytes in place of the twenty. When prefix +45 through +60 is sixteen `ff` bytes and prefix +69 and prefix +81 do not hold exactly one complete source record, the child is an extended path component-profile prefix: a u32 header word at prefix +81 and a complete source record at prefix +85. The component-reference tail follows that source record, with body flag `0`. The component-reference suffix follows the tail. A loft that reads a section or a guide names the complete source record and the tail that the bytes hold, whichever placement and tail they present, and states `feature.component-source-form-assumed` unless the record starts at prefix +45, +69 or +81 and the tail is the twenty-byte form. The fixed fields are tabulated as `loft_section_tail`, `loft_section_short_tail`, `loft_section_reference_tail` and `sweep_component_tail` in `docs/layouts/sldprt.toml`. The header word and its placement are `sweep_component_profile_extended_prefix`. After the last section operand, the loft stores its guide-curve count as a u16, immediately followed by that many guide curves. A guide curve is a `moWireContact_c` with the body of a sweep wire contact, followed by a `moGeneralCurveRef_w` whose child is a `moCompEntGroup_c` with a ten-byte child prefix. Each guide curve ends with the component-reference suffix, and the next guide curve starts immediately after it. A guide curve whose child is instead a `moCompProfile_c`, with the ten-byte child prefix, one complete component source record, a section tail and the component-reference suffix, names that source's preceding sketch when the sketch is in the design, and states `feature.loft-guide-profile-assumed`. A source that names no sketch of the design leaves that guide unread. A guide child of any other form leaves the guide curves unread. `moBlendRefSurface_c` produces a surface loft. The decoder reads its sections when every section uses the header-word placement. A surface loft whose sections do not all use that placement keeps its sections unread.
 
@@ -1692,8 +1692,13 @@ and annotation rosters reference these part-owned identities. A
 `SubAnnotationN` related objects. Each applied datum references one part-owned
 `GdtDatum` annotation. The relation names `PrimaryDatums`, `SecondaryDatums`,
 and `TertiaryDatums` set datum precedence 1, 2, and 3. The applied datums of one
-collection are one common datum. CADIR decision: a tolerance does not transfer
-where a member of a common datum references no datum of the part.
+collection are one common datum. The datum references of a tolerance do not
+read when an applied datum references no datum of the part, when it references a
+datum that does not transfer because it is suppressed or names no feature, or
+when two collections have one relation name. Such a tolerance takes the datum
+system of its drawn row when each compartment of the row names a datum that
+transfers. Otherwise it has no datum system and states `unstated: members`, and
+the decoder charges `pmi.swift-datum-system-unresolved`.
 
 A `GdtPattern` owns its ordered members through the `SubFeatures`
 `GdtAppliedFeatureCollection`. Each `SubFeatureN` related object is one
@@ -1718,7 +1723,11 @@ value. `ToleranceLowerTier` is the lower segment of a composite surface-profile
 tolerance. A zero `LowerLimit` or `UpperLimit` is an omitted limit sentinel and
 does not replace a zero `MinusTolerance` or `PlusTolerance`. A nonzero limit
 supplies the corresponding deviation relative to the recovered nominal when
-the tolerance field is zero.
+the tolerance field is zero. CADIR decision: that deviation is the shortest
+decimal that gives the limit when it is added to the nominal. Two equal
+deviations state no tolerance and stay native. A lower deviation above the upper
+deviation is read as the upper one, and the stored pair stays native
+(`pmi.swift-reversed-deviations-assumed`).
 
 SWIFT rendered strings use bytes `ff fe ff`, a u8 UTF-16 code-unit count, and
 that many UTF-16LE code units. In a rendered dimension string,
@@ -1947,7 +1956,8 @@ The strings after a row's tolerance literal and before the next row or the
 four-string block are its compartments. A compartment string that equals the
 `DatumIdentifier` of a semantic `GdtDatum` names a datum reference; datum
 references take precedence in row order, and a `<MOD-` token after one
-modifies it.
+modifies it. A row that names a datum that does not transfer leaves its
+tolerance without a datum system and marked, in the same way.
 
 A geometric-tolerance display without a feature path attaches to faces through
 `moFaceRef_c` objects (§2.3). A first hop of class `moSimpleSurfIdRep_c`,
@@ -3125,7 +3135,7 @@ A hole-wizard feature (`moHoleWzd_c` in files of `swVersion` 16000) writes the f
 
 Then come a little-endian u16 count and that many bodies it cuts (`moCompSolidBody_c`), a little-endian u32 count and that many identifiers, four u32, its `moPMarkRecord_c`, and the hole's data: the data header (or the face form below), two parameter names (the labels of the hole's first two sizes in the document language, such as `Hole Dia.` and `Hole Depth`), a little-endian u32 hole type, a little-endian u32 hole family, u32 `0`, the standard, the fastener type and the size as Unicode `CString` values (`ANSI Metric`, `Hex Bolt - ANSI B18.2.3.5M`, `M5`), five f64 (`0`, `1`, `0`, `0`, `0`), a `CString`, two u32, the description (`CBORE for M5 Hex Head Bolt`), a `CString`, two u32, a `CString`, a u32 (`2` in a tapped hole, else `0`), a little-endian u32 count *n* and *n* entries of a u32 index and an f64, four zero bytes, a little-endian u32 flag that is `0` or `1` (open item EV-150), 40 zero bytes, a little-endian u32 that is `0` or `1` (open item EV-150), a `CString`, twelve bytes (a little-endian u32 flag, `0` or `1`, and two little-endian u32 words; open item EV-150), the catalogue tail prefix, two `CString` values, u32 `0`, an f64 (`0.01`), u32 `1` and eight zero bytes, then zero bytes up to the next declared or class-tagged object or the end of the stream. When the catalogue prefix ends at its sentinel, the two `CString` values, u32 `0`, the f64 and the closing u32 `1` with its zero bytes are absent. Where fewer than the twenty bytes of that close remain before the end of the stream and every remaining byte is zero, the record ends at the end of the stream: the f64, the closing u32 `1` and the eight zero bytes are absent. The reader reports that close as a layout assumption (`feature.archive-layout-assumed`). Where a record writes no u32 `1` after its f64, bytes of `0` and `1` end it: at most 63 bytes, then a declared or class-tagged object or the end of the stream. Among them, after at most twenty zero bytes, a thread pitch can stand: an f64 of at least `1e-5` and below `1` metre, then a little-endian u32 `0` or `1`, which is absent when the next object follows the pitch. The decoder reads no field there and states such an end as an assumption (open item EV-150).
 
-A `moWzdHoleSurfIdRep_c` identity hop has eight bytes of its own. A generated profile depth is a length operand; it does not identify the operation's end condition. The position-sketch frame locates positions and directions; a start-face selection requires a face reference. The catalogue designation consists of the standard, fastener type and size strings after the two parameter names and the three control words. These strings map to the hole operation's standard, kind and literal size; a blank standard states no designation. The parameter names are display text and state no value. The hole family is `0` for a drilled hole, `1` for a counterbore, `2` for a countersink, `3` for a tapped hole, `7` for a counterbored slot and `9` for a straight slot. The decoder does not read the length and the direction of a slot: the typed hole keeps the section of the slot as a bore, with a loss for the unread slot. The hole type refines the family and its end condition. Hole types `200`, `202`, `220`, `224`, `240`, `243` and `244` stop in the part: the end is not Through All or Up To Next. Hole types `210`, `211`, `214`, `230`, `232`, `234`, `254` and `255` go through the part: the end is Through All or Up To Next. For example, `210` is a counterbore through the part and `243` is a blind tapped hole. The data record of a hole lies after its object and before the object of the next Hole Wizard feature, whatever the feature's element tag; objects of other features, such as a cosmetic thread or a sketch, can stand between the hole's object and its data record. Each field is read on its own: where two data records of a hole, in one lane or in two configurations, state different values of a field, that field is unread, and the fields that they state alike are read.
+A `moWzdHoleSurfIdRep_c` identity hop has eight bytes of its own. A generated profile depth is a length operand; it does not identify the operation's end condition. The position-sketch frame locates positions and directions; a start-face selection requires a face reference. The catalogue designation consists of the standard, fastener type and size strings after the two parameter names and the three control words. These strings map to the hole operation's standard, kind and literal size; a blank standard states no designation. The control words are the hole type, the hole family and a word that is `0` or `3`, whose role is not established; the other fields have the same meaning with either value. The parameter names are display text and state no value. The hole family is `0` for a drilled hole, `1` for a counterbore, `2` for a countersink, `3` for a tapped hole, `7` for a counterbored slot and `9` for a straight slot. The decoder does not read the length and the direction of a slot: the typed hole keeps the section of the slot as a bore, with a loss for the unread slot. The hole type refines the family and its end condition. Hole types `200`, `202`, `220`, `224`, `240`, `243` and `244` stop in the part: the end is not Through All or Up To Next. Hole types `210`, `211`, `214`, `230`, `232`, `234`, `254` and `255` go through the part: the end is Through All or Up To Next. For example, `210` is a counterbore through the part and `243` is a blind tapped hole. The data record of a hole lies after its object and before the object of the next Hole Wizard feature, whatever the feature's element tag; objects of other features, such as a cosmetic thread or a sketch, can stand between the hole's object and its data record. Each field is read on its own: where two data records of a hole, in one lane or in two configurations, state different values of a field, that field is unread, and the fields that they state alike are read.
 
 The 18-byte Hole Wizard data header writes a little-endian u32 end condition, u16 `0`, a little-endian f64 depth, and little-endian u32 `1`. End condition `0` is Blind, `1` is Through All and `2` is Up To Next. The f64 depth is zero or a depth in metres from a rebuild of the hole: the blind depth or the span through the body. The hole sizes are the dimensions of the generated profile; the data header holds no diameter. The 56-byte second Hole Wizard data form writes four little-endian f64 `-1`, `1`, `1` and `-1`, u32 `0`, a first u32 identifier, a second u32 identifier, f64 `0` and u32 `1` before the parameter names. Its last 18 bytes stand in place of the data header: they hold the last two bytes of the first identifier, the second identifier, f64 `0` and u32 `1`. This form states no end condition (EV-150); the hole type states whether the hole stops in the part or goes through it. In the walk of a hole's object, the face form follows the mark record in place of the data header: a little-endian u32 (`0` or `1`), a `moSingleFaceRef_w` object and its in-context support, which is the face form of the handle block followed by the second form's first 36 bytes (the four f64 and u32 `0`), then the second form's two identifiers, f64 `0` and u32 `1`. An end condition that the hole type contradicts, Blind for a type that goes through the part or Through All or Up To Next for a type that stops in it, is unread; the decoder compares the two after it merges the data records of the hole. The 20-byte Hole Wizard catalogue tail prefix writes little-endian u32 `1`, u32 `1`, u32 `0xffffffff`, and eight native bytes. The eight native bytes hold two little-endian u32 flags. A file below `swVersion` 10000 can write the prefix as twelve bytes instead: little-endian u32 `1`, u32 `1` and u32 `0xffffffff`, with the eight native bytes absent. It writes that form when a declared or class-tagged object or the end of the stream follows the sentinel and a Unicode `CString` does not stand eight bytes after it. The record then ends at the sentinel: no parameter names, u32 `0`, f64, closing u32 `1` or zero-byte suffix follow, and the next object or the end of the stream follows the sentinel at once. The reader decides the form from the bytes after the sentinel, which belong to that object, and reports the twelve-byte form as a layout assumption (`feature.archive-layout-assumed`). Where that object writes a Unicode `CString` eight bytes into itself, the record reads its first eight bytes as the native cell and the walk stops at the parameter names that the object does not hold. A Hole Wizard record of the 20-byte form ends with its zero-byte suffix before the next declared or class-tagged object or the end of the stream, or with the bytes of `0` and `1` where it writes no u32 `1`. Such a record can instead end at its two `CString` values: where a declared, class-tagged or named object follows them at once, or the stream ends, the record writes no u32 `0`, f64, closing u32 `1` or zero-byte suffix. The object that follows states the form, and the reader reports it as a layout assumption (`feature.archive-layout-assumed`).
 
@@ -3189,7 +3199,7 @@ A circular body pattern can write a counted end after its display objects. The e
 - `moCompSketchEntHandle_c` with an `sgPointHandle` names a point of the sketch of its feature number. The reference holds the point after the handle block of the component, as three little-endian f64 in metres in model coordinates, or in the block of the extrusion. The decoder takes the one point entity of the sketch within 1e-5 mm of that position.
 - `moCompSolidBody_c` and `moCompSurfaceBody_c` name a body by the first hop of its `moFaceRef_c`, the list of a face of the body. The design states the body of the feature that the producer of that list names, with the list as its native name.
 
-The bodies that a feature selects are the first run of body components in its object, each body once. In a `moMirrorSolid_c` they are the mirrored bodies, before the reference of the mirror plane. In a `moMoveCopyBody_c`, a `moScale_c` and a `moDeleteBody_c` they are the moved, scaled and selected bodies. A `moCombineBodies_c` writes one body component, the target, and then one `moSolidRef_w` for each tool. Where the record also stores feature-local body identifiers or a component path for a body, the design keeps that text as the native text of the selection, and `design.body-selection-assumed` names the assumption that both name the same bodies.
+The bodies that a feature selects are the first run of body components in its object, each body once. In a `moMirrorSolid_c` they are the mirrored bodies, before the reference of the mirror plane. That reference names the mirror plane: a planar face by the list of its first hop, or a reference plane by its feature number. In a `moMoveCopyBody_c`, a `moScale_c` and a `moDeleteBody_c` they are the moved, scaled and selected bodies. A `moCombineBodies_c` writes one body component, the target, and then one `moSolidRef_w` for each tool. Where the record also stores feature-local body identifiers or a component path for a body, the design keeps that text as the native text of the selection, and `design.body-selection-assumed` names the assumption that both name the same bodies.
 
 A mesh add-in feature (`moMacroFeature_c` of type `Mesh`, `Sub-mesh` or `Salient Sub-mesh`) names the feature whose mesh it takes by one `moCompFeature_c` component in its object: its u32 feature number is the source identifier of that feature. The feature that holds the mesh names none. Its object writes the features that take its mesh first, and its own vertices and faces after the last of them. The design states the mesh that a feature takes as a native pick within the feature that holds it, as no pick target names a mesh, and no mesh for the feature that holds it.
 
@@ -3740,47 +3750,22 @@ Top-level entity families include `00 4f` KEY nodes, `00 50` ATTRIB_DEF nodes,
 `00 51` ATTRIBUTE nodes, `00 52` INT_VALUES nodes, `00 53` REAL_VALUES
 nodes, and `00 54` CHAR_VALUES nodes.
 
-ATTRIBUTE and value-array indices use the XMT index encoding of [`parasolid.md`](parasolid.md) §1. The offsets below describe short indices.
-
-A `00 51` header is
-`flags u32 BE`, `attr u16 BE`, `seq u32 BE`, and `disc u16 BE`.
-
-Every node id and pointer in these records — a bare ATTRIBUTE's `attr`, `disc`
-and slots, a KEY, ATTRIB_DEF or INT_VALUES node id, and a REAL_VALUES `attr` —
-takes the XMT index encoding: past `0x7fff` it is 4 bytes, and
-each wide field moves the fields after it by two bytes. The counts, `seq` and
-the values keep their widths, so the u16 offsets in this section hold only
-while every pointer is at most `0x7fff`. A REAL_VALUES record can carry a 4-byte `attr` (`00 53 00 00 00 03 bc bf 00 01`,
-attr 49 984), following an ATTRIBUTE whose last slots are wide. The
-prefixed (deltas) ATTRIBUTE keeps its fixed header cells and `[01][hi][lo]`
-slots.
-
-The low byte `flo` of `flags` is the ATTRIBUTE value count. In a bare
-ATTRIBUTE, the five pointer slots precede the `flo` value slots, so the
-complete slot count is `5 + flo`. A bare ATTRIBUTE is framed only when
-`1 <= flo <= 0x20`; `00 51` and `00 52` byte values inside its slots are
-data. An optional `ff` byte occurs between the first `00 51` type tag and
-the first-of-type fields when the base schema fields are unchanged. A
-prefixed ATTRIBUTE carries `[01][hi][lo]` slots followed by a zero
-terminator.
-
-The header fields have these meanings:
+[`parasolid.md`](parasolid.md) §7 gives their layouts and field codes, and the
+joins of an ATTRIBUTE to its definition and of a field to its value. In this
+document an ATTRIBUTE has these fields:
 
 - `attr` is the file-local transmit index.
 - `seq` is the XT node id.
 - `disc` is the file-local pointer to the ATTRIBUTE's `ATTRIB_DEF` node.
   It is not a class, layout, or body discriminator.
 - The slots are
-  `[owner, previous, next, next_of_type, previous_of_type, value...]`.
+  `[owner, next, previous, next_of_type, previous_of_type, value...]`.
   The first slot names the owner node; the next two walk that owner's
   ATTRIBUTE list; the last two walk the list for one definition.
 
 A stream declares named attribute families through KEY and ATTRIB_DEF nodes.
-A `00 4f` KEY node carries a big-endian u32 byte length, a transmit index in
-the pointer form of §4, and that many printable ASCII bytes. A `00 54` CHAR_VALUES node carries the
-same u32 byte length and u16 transmit index, followed by that many bytes. No
-record starts inside the length, index or text of either node. The
-ATTRIB_DEF `identifier` pointer selects that KEY in the same stream.
+No record starts inside the length, index or text of a KEY or a CHAR_VALUES
+node. The ATTRIB_DEF `identifier` pointer selects its KEY in the same stream.
 Adjacency does not bind a name to a definition. The instance's `disc`
 resolves to the definition by transmit index. Low-index system definitions
 can have no KEY name. Conflicting KEY names or definition identities do not
@@ -3792,33 +3777,7 @@ definition: `HK 0810-2RS` stores `DEF 15 (identifier 18)`, `DEF 17`,
 `KEY 18 SDL/TYSA_COLOUR`, `DEF 19`, so the record after a KEY is the next
 definition but one.
 
-An unchanged base-schema ATTRIB_DEF with short references has a 38-byte body prefix.
-The prefix follows the `00 50` tag and its optional first-of-type `ff` byte.
-field_count is the number of trailing field-type bytes.
-node_index identifies the definition.
-next_definition links the definition chain.
-identifier names the KEY containing the family name.
-type_id is the native numeric attribute type.
-actions contains eight event-action bytes.
-field_names is the field-name reference.
-legal_owners contains fourteen Boolean owner-class fields.
-node_index, next_definition, identifier and field_names are pointers (§4):
-each wide one moves the fields after it by two bytes.
-An embedded schema edit of ATTRIB_DEF can declare another `legal_owners`
-extent, such as sixteen; the field-type bytes then start after that extent.
-The complete record includes every declared field-type byte. Field codes
-`1`, `2`, `3`, and `5` denote integer, real, character, and vector fields.
-The family name does not determine the field types.
-
-An ATTRIBUTE with short references has a 22-byte prefix. Offsets begin after
-the `00 51` tag and its optional unchanged-schema `ff` marker. The value count is u32 BE at `+0`; the transmit index is u16 BE at `+4`; the sequence is u32 BE at `+6`; and the definition pointer is u16 BE at `+10`. Five u16 BE
-references follow: owner at `+12`, previous at `+14`, next at `+16`,
-next_of_type at `+18`, and previous_of_type at `+20`. The schema-ordered value
-references start at `+22`. The supported short-reference form has one value
-reference per definition field and a value count equal to that field count.
-An extended reference does not use these short-reference offsets.
-
-The `FACE_ID_2001` definition has field codes `[9, 9, 1, 1]`.
+The family name does not determine the field types. The `FACE_ID_2001` definition has field codes `[9, 9, 1, 1]`.
 Its first integer field supplies the persistent face list. The
 `LAST_BODY_MODIFYING_FEATURE_ID` definition has field codes `[9, 1]`.
 Its integer field supplies the last modifying feature source identifier.
@@ -3834,13 +3793,7 @@ feature. CADIR types no last modifying feature of a body, so the decoder
 charges `design.body-modifier-unstated` for a body whose last modifying
 feature no face name states (open item DI-135).
 
-A `00 51` ATTRIBUTE instance whose `seq` is below `0x1_0000` (the zero u16 at
-body +6 with narrow pointers) carries its definition node id in `disc` and its
-owner attribute in its first slot; its remaining slots follow. A `00 52` INT_VALUES node carries a
-big-endian u32 count, a u16 node id, and that many big-endian u32 values.
-Names, definitions, lists, and instances must fit their node framing. A
-definition or list identity with conflicting payloads is not selected. The
-supported named attribute families include `FACE_ID_2001`,
+The supported named attribute families include `FACE_ID_2001`,
 `LAST_BODY_MODIFYING_FEATURE_ID`, and `SDL/TYSA_COLOUR`; their consumers use
 the definition name and the owner relation. An `SDL/TYSA_COLOUR` instance
 whose final value slot is null-like frames the inline `00 53` color record at
@@ -3864,7 +3817,7 @@ A face-color record is an inline child of a framed `00 53` link record:
 ```
 00 53
 [ff]?
-flags      u32 BE       ; low byte = 3
+count      u32 BE       ; 3
 attr       u16 BE       ; color identity within the site
 red        f64 BE       ; finite, 0.0 through 1.0
 green      f64 BE       ; finite, 0.0 through 1.0
@@ -4637,12 +4590,8 @@ A block-envelope part holds these streams in these forms:
 
 ## 10. Inline record framing
 
-Bare inline `00 51` ATTRIBUTE subrecords use the stored value count: their
-slot count is `5 + flo`, where `flo` is the low byte of `flags`. The `disc`
-field points to the ATTRIBUTE definition and does not select the framing.
-`00 51` and `00 52` byte occurrences inside slots do not delimit records.
-
-For a prefixed subrecord, `body[14] == 0x01`, each slot is `[01][hi][lo]`, and the first byte after the slot run is `00`. The zero byte self-delimits the slot run, and `end = pos + 14 + 3*slot_count + 1`, where `slot_count` is the number of complete triples. For a bare subrecord, `end = pos + 14 + 2*(5 + flo)`; the stored `flo` value is required to find the end.
+An inline `00 51` ATTRIBUTE has the bare or the prefixed reference form of
+[`parasolid.md`](parasolid.md) §7. The `disc` field does not select the form.
 
 ---
 
@@ -4668,7 +4617,7 @@ The decoder records one link for each sub-assembly definition, in the native are
 
 ### 11.2 Instance placement
 
-`swTransform` is 16 decimal numbers: a 4x4 matrix `M` in row-major order for row vectors, `p' = p M`. Rows 0 to 2 hold the rotation, with a fourth column of `0`. Row 3 holds the translation in metres, then `1`. The column-vector rotation is the transpose of the upper-left 3x3 block. The translation converts to millimetres by a factor of `1000` (§9).
+`swTransform` is 16 decimal numbers: a 4x4 matrix `M` in row-major order for row vectors, `p' = p M`. Rows 0 to 2 hold the rotation, with a fourth column of `0`. Row 3 holds the translation in metres, then `1`. The column-vector rotation is the transpose of the upper-left 3x3 block. The translation converts to millimetres by a factor of `1000` (§9). A placement that mirrors or scales uniformly is admitted. A matrix whose rows 0 to 2 are not orthogonal and equally long within rounding, or are zero, states no placement; the decoder gives up its instance with `record.undecoded`.
 
 The placement is relative to the assembly model that contains the `swReference`. The world placement of an occurrence is the product of the placements on its path from the root model.
 
@@ -4678,7 +4627,7 @@ An instance that the Mirror Components command makes is a `swReference` with a p
 - An opposite-hand part names a model whose geometry is the mirror image: a model of a separate part document, or a model of another configuration of the source part document (`swConfigurationName`).
 - An opposite-hand sub-assembly can name a model of a separate assembly document, whose instances name opposite-hand part documents.
 
-An instance with a valid, unrepeated identity is given up by its occurrence id. The loss is `record.undecoded` when it names no model or when its `swTransform` is not a proper rigid motion. The loss is `record.unreadable` when its model is not defined, when its model contains the instance, or when its model has no valid identity. Where the model of a given-up instance has no valid identity, the `record.unreadable` loss lists as dropped the instances that this model places. Every other model of a given-up or omitted sub-assembly instance is kept as a definition that no occurrence places, with the instances it places. An instance with no valid identity, an instance that repeats an earlier identity, and an instance with a mirrored placement are omitted, and the loss `assembly.placement-unresolved` records each of them.
+An instance with a valid, unrepeated identity is given up by its occurrence id. The loss is `record.undecoded` when it names no model or when its `swTransform` has another form. The loss is `record.unreadable` when its model is not defined, when its model contains the instance, or when its model has no valid identity. Where the model of a given-up instance has no valid identity, the `record.unreadable` loss lists as dropped the instances that this model places. Every other model of a given-up or omitted sub-assembly instance is kept as a definition that no occurrence places, with the instances it places. An instance with no valid identity and an instance that repeats an earlier identity are omitted, and the loss `assembly.placement-unresolved` records each of them.
 
 ### 11.3 Mate lists
 

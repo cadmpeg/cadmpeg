@@ -24,12 +24,13 @@ use cadmpeg_ir::units::UnitVector3;
 use super::{
     assert_no_design_findings, objects, part_with_history, timeline_feature, typed_timeline_with,
 };
-use crate::carchive::reader::{PatternBodyCarrier, PatternBodyEnd, WalkedEntity};
+use crate::carchive::reader::{PatternBodyCarrier, PatternBodyEnd, WalkedEntity, WalkedMirror};
 use crate::carchive::PatternSeeds as SeedList;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputSurfaceSelection;
 use crate::resolved_features::axes::TypedRun;
 use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 
 mod axis_reference;
@@ -66,6 +67,8 @@ struct Stored<'a> {
     face: bool,
     /// The reverse flags that the walk reads.
     reverse: Option<[bool; 2]>,
+    /// What the plane reference of a body mirror names.
+    mirror: Option<WalkedEntity>,
 }
 
 /// The pattern of a part whose sketch `Sketch1` precedes it, with the
@@ -148,6 +151,13 @@ fn pattern(
     let walked = WalkedPatterns::from([(native.feature_input_lanes[0].id.clone(), vec![list])]);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.patterns = &walked;
+    let mut exact = ExactProfiles::default();
+    let mirrors = stored.mirror.iter().map(|plane| WalkedMirror {
+        name: "Pattern1".into(),
+        plane: plane.clone(),
+    });
+    exact.insert_mirrors(&native.feature_input_lanes[0].id, mirrors.collect());
+    objects.witnessed.exact_profiles = &exact;
     let record = &native.feature_histories[0].features[1];
     let mut operands = stored.operands;
     if stored.plane_source {
@@ -333,15 +343,13 @@ fn a_full_turn_spreads_the_count_of_a_circular_pattern_over_the_turn() {
             assert!(reference_unread(&layout.axis));
             assert_eq!(
                 layout.angular.spacing,
-                Spacing::Fit {
-                    count: Some(Dimension::Parameter(parameter("D1")))
+                Spacing::Span {
+                    count: Some(Dimension::Parameter(parameter("D1"))),
+                    span: Some(Dimension::Parameter(parameter("D3"))),
                 }
             );
             assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
-            let options = pattern.native_options.iter().collect::<Vec<_>>();
-            assert!(matches!(options.as_slice(),
-                [(name, NativeOption::Angle(Dimension::Parameter(angle)))]
-                    if name.as_str() == "sldprt:D3" && *angle == parameter("D3")));
+            assert!(pattern.native_options.is_empty());
         },
     );
 }
@@ -642,6 +650,25 @@ fn a_mirror_of_bodies_with_no_objects_keeps_its_operands_unread() {
     );
 }
 
+/// The plane reference of a body mirror names a face. A face of an unknown
+/// feature leaves the plane unread.
+#[test]
+fn a_mirror_of_bodies_takes_the_face_that_its_plane_reference_names() {
+    for (number, read) in [(8, true), (999, false)] {
+        let stored = Stored {
+            mirror: Some(WalkedEntity::Face(vec![40, number, 7, 0, 1, 0])),
+            ..Stored::default()
+        };
+        pattern("moMirrorSolid_c", &[], stored, |pattern, _, _| {
+            let PatternLayout::Mirror(layout) = &pattern.layout else {
+                panic!("the layout is a mirror");
+            };
+            assert_eq!(reference_unread(&layout.plane), !read);
+            assert_eq!(layout.plane.inputs.len(), 1);
+        });
+    }
+}
+
 #[test]
 fn the_path_of_a_curve_pattern_that_its_objects_do_not_name_is_unread() {
     let dimensions = [("D1", "16"), ("D3", "20")];
@@ -678,11 +705,12 @@ fn the_count_of_a_pattern_is_an_integer_parameter() {
     let PatternLayout::Circular(layout) = &pattern.layout else {
         panic!("the layout is circular");
     };
-    let Spacing::Fit {
+    let Spacing::Span {
         count: Some(Dimension::Parameter(count)),
+        ..
     } = &layout.angular.spacing
     else {
-        panic!("the count fits the turn");
+        panic!("the count divides the turn");
     };
     let parameter = ir
         .design

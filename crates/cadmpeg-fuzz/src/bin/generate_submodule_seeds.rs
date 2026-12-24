@@ -46,8 +46,15 @@ fn main() -> Result<(), SeedError> {
 }
 
 fn generate_acis_header_seed() -> Result<(), SeedError> {
+    write_seed("seeds/acis_header", "minimal", &acis_header(21_800)?)?;
+    Ok(())
+}
+
+/// The fixed words, product strings and tolerance doubles of an ACIS binary
+/// stream.
+fn acis_header(save_format: u32) -> Result<Vec<u8>, SeedError> {
     let mut header = b"ACIS BinaryFile".to_vec();
-    for value in [21_800_u32, 0, 0, 0] {
+    for value in [save_format, 0, 0, 0] {
         header.extend_from_slice(&value.to_le_bytes());
     }
     for value in ["Synthetic", "ACIS 218", "2000-01-01"] {
@@ -63,8 +70,7 @@ fn generate_acis_header_seed() -> Result<(), SeedError> {
         header.push(0x06);
         header.extend_from_slice(&value.to_le_bytes());
     }
-    write_seed("seeds/acis_header", "minimal", &header)?;
-    Ok(())
+    Ok(header)
 }
 
 fn write_seed(dir: &str, name: &str, data: &[u8]) -> std::io::Result<()> {
@@ -895,14 +901,12 @@ fn push_u32(bytes: &mut Vec<u8>, value: u32) {
 // IronCAD scene records, interned ACIS streams, and native Parasolid transmits
 // ============================================================================
 
-fn generate_ironcad_submodule_seeds() -> std::io::Result<()> {
+fn generate_ironcad_submodule_seeds() -> Result<(), SeedError> {
     println!("Generating IronCAD sub-module seeds...");
     let too_long = || std::io::Error::other("IronCAD seed name exceeds its length byte");
-    write_seed(
-        "seeds/asm_acis_interned",
-        "body_lump",
-        &interned_acis_seed().ok_or_else(too_long)?,
-    )?;
+    let mut acis = acis_header(3200)?;
+    acis.extend(interned_acis_records().ok_or_else(too_long)?);
+    write_seed("seeds/sab_solved_records", "interned_body_lump", &acis)?;
     write_seed("seeds/parasolid_native", "point", &native_parasolid_seed())?;
     let mut tree = vec![0];
     tree.extend(ironcad_tree_seed());
@@ -947,7 +951,7 @@ fn sab_long(value: i32) -> Vec<u8> {
 }
 
 /// A header extension, a body, a lump, a repeated lump name, and the end marker.
-fn interned_acis_seed() -> Option<Vec<u8>> {
+fn interned_acis_records() -> Option<Vec<u8>> {
     let prefix = [sab_ref(-1), sab_long(-1), sab_long(-1), sab_ref(-1)].concat();
     let mut out = vec![0x0a, 0x07, 3];
     out.extend_from_slice(b"key");

@@ -143,6 +143,8 @@ pub(crate) struct ExactProfiles {
     mesh_sources: HashMap<String, Vec<(u32, crate::carchive::reader::MeshSource)>>,
     /// The chamfers that the walk of each lane read.
     chamfers: HashMap<String, Vec<crate::carchive::reader::WalkedChamfer>>,
+    /// The body mirrors that the walk of each lane read.
+    mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     /// What the components of the references of each lane name, with the
     /// position after each, in stream order.
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
@@ -304,6 +306,28 @@ impl ExactProfiles {
         let chamfers = self.chamfers.get(lane)?.iter();
         let mut named = chamfers.filter(|chamfer| chamfer.name == name);
         named.next().filter(|_| named.next().is_none())
+    }
+
+    /// Keep the body mirrors that the walk of the lane `lane` read.
+    pub(crate) fn insert_mirrors(
+        &mut self,
+        lane: &str,
+        mirrors: Vec<crate::carchive::reader::WalkedMirror>,
+    ) {
+        self.mirrors.insert(lane.to_owned(), mirrors);
+    }
+
+    /// The plane of the one body mirror named `name` that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn mirror_plane(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+        let mirrors = self.mirrors.get(lane)?.iter();
+        let mut named = mirrors.filter(|mirror| mirror.name == name);
+        let mirror = named.next().filter(|_| named.next().is_none())?;
+        Some(&mirror.plane)
     }
 
     /// Keep what the components that the walk of the lane `lane` read name.
@@ -4763,18 +4787,16 @@ fn id_key(id: &str) -> &str {
     id.rsplit_once('#').map_or(id, |(_, key)| key)
 }
 
-fn sketch_block_scale(transform: Transform) -> Option<f64> {
-    let mut rows = transform.affine_rows();
-    let scale = rows[0][0].hypot(rows[1][0]).hypot(rows[2][0]);
-    if !scale.is_finite() || scale <= 0.0 {
-        return None;
-    }
-    for row in &mut rows {
-        for value in &mut row[..3] {
-            *value /= scale;
-        }
-    }
-    Transform::affine(rows)?.is_proper_rigid().then_some(scale)
+/// The largest deviation of a sketch block instance from a similarity.
+const EPS_BLOCK_SIMILARITY: f64 = 1.0e-9;
+
+/// The uniform scale of a sketch block instance. A mirrored or sheared
+/// instance has none.
+pub(crate) fn sketch_block_scale(transform: Transform) -> Option<f64> {
+    transform
+        .similarity(EPS_BLOCK_SIMILARITY)
+        .filter(|similarity| !similarity.mirrored)
+        .map(|similarity| similarity.scale.get())
 }
 
 fn sketch_block_assembly_frame(

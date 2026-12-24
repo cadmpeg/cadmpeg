@@ -20,10 +20,7 @@ use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
 use crate::reader;
 use crate::records::ReferenceTable;
-use crate::rse::{
-    RecordFrameState, RseInventory, SegmentBulkState, SegmentDescriptor, SegmentKind,
-    SegmentMetaState,
-};
+use crate::rse::{RseInventory, SegmentDescriptor, SegmentMetaState};
 
 fn one<T>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let value = values.next()?;
@@ -75,18 +72,6 @@ pub(super) fn reference_counts(
         }
     }
     Ok(Some(counts))
-}
-
-fn framed_records<'a, 'b>(
-    segment: &'b SegmentDescriptor<'a>,
-) -> Option<&'b [crate::records::RseRecordFrame<'a>]> {
-    let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-        return None;
-    };
-    let RecordFrameState::Framed(records) = &bulk.records else {
-        return None;
-    };
-    Some(&records.records)
 }
 
 type KernelLinks<'a> = std::collections::HashMap<(&'a str, u16), Option<&'a PmDcKernelEntityLink>>;
@@ -376,8 +361,8 @@ fn source_body<'doc>(
     else {
         return Ok(SourceBody::Absent);
     };
-    let Some(record) = framed_records(segment).and_then(|records| {
-        one(records.iter().filter(|record| {
+    let Some(record) = segment.record_table().and_then(|table| {
+        one(table.records.iter().filter(|record| {
             Some(record.ordinal) == link.body.record_ordinal()
                 && record.type_id == crate::kernel::KERNEL_RECORD_TYPE_ID
         }))
@@ -535,26 +520,11 @@ pub(crate) fn project(
     {
         return Ok(Projection::default());
     }
-    let Some(target) = one(document.segments.iter().filter(|segment| {
-        segment.kind == SegmentKind::PmBRep && segment.pair.token.key() == &carrier.segment_token
-    })) else {
+    let Some((target, target_meta)) =
+        super::body_selection::target_segment(document, &carrier.segment_token)
+    else {
         return Ok(Projection::default());
     };
-    let SegmentMetaState::Parsed(target_meta) = &target.meta else {
-        return Ok(Projection::default());
-    };
-    if document
-        .segments
-        .iter()
-        .filter(|segment| {
-            matches!(&segment.meta, SegmentMetaState::Parsed(meta)
-                if meta.segment_id == target_meta.segment_id)
-        })
-        .count()
-        != 1
-    {
-        return Ok(Projection::default());
-    }
     let properties = unique_index(inventory.properties.iter().map(|property| {
         (
             (
@@ -601,14 +571,7 @@ pub(crate) fn project(
         if !FeatureFamily::Base.class_ids().contains(&label.class_id()) {
             continue;
         }
-        let Some(root) = one(design.model_roots.iter().filter(|root| {
-            root.identity.segment_token.as_str() == token
-                && crate::design::scope::root_role(root, &design.brep_segments)
-                    == Some(crate::design::scope::BrepSegmentRole::Document)
-        })) else {
-            continue;
-        };
-        if root.brep_segment != target_meta.display_name {
+        if !super::body_selection::names_target(design, token, target_meta) {
             continue;
         }
         let Some((input, output)) = wrappers(source, label.class_id(), |ordinal| {
@@ -630,7 +593,7 @@ pub(crate) fn project(
             else {
                 continue;
             };
-            let Some(records) = framed_records(segment) else {
+            let Some(table) = segment.record_table() else {
                 continue;
             };
             let Some(operands) = super::derived::operands(
@@ -642,7 +605,11 @@ pub(crate) fn project(
                         .copied()
                 },
                 |ordinal| {
-                    one(records.iter().filter(|record| record.ordinal == ordinal)).map(|record| {
+                    one(table
+                        .records
+                        .iter()
+                        .filter(|record| record.ordinal == ordinal))
+                    .map(|record| {
                         (
                             crate::pmdc::type_id_string(record.type_id),
                             cadmpeg_core::decode::u64_from_index(record.payload.remaining()),
