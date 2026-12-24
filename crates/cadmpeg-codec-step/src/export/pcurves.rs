@@ -12,7 +12,7 @@ use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::Edge;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::{FinitePoint2, FiniteVector};
 
 use super::PcurveEnds;
 
@@ -91,29 +91,32 @@ pub(super) fn ranges_match(source_range: Option<[f64; 2]>, edge: &Edge) -> bool 
     (source_start - target_start).abs() <= tolerance && (source_end - target_end).abs() <= tolerance
 }
 
-/// A harmonic pcurve, or a circle or ellipse pcurve under a placement the conic
-/// writer cannot bake, such as the reflection that makes a circle run
-/// clockwise, has no plain STEP conic. It is written as its exact rational
-/// B-spline over the use's parameter range, or over one turn. Each knot is the
-/// parameter of the conic at that pole, so the spline meets the conic at every
-/// knot and runs in the same direction; the result then takes the same
-/// edge-range mapping and loop joins as any spline pcurve. Any other pcurve is
-/// left unchanged.
-pub(super) fn lower_placed_conic(
-    geometry: &PcurveGeometry,
+/// A conic pcurve that no conic record states at the same parameters is
+/// written as its exact B-spline over the parameter range of the use. Without
+/// one, a closed conic takes one turn, and an open one the range of the edge.
+/// Each knot is the parameter of the conic at that pole, so the spline meets
+/// the conic at every knot and runs in the same direction; the result then
+/// takes the same edge-range mapping and loop joins as any spline pcurve. Any
+/// other pcurve is left unchanged.
+pub(super) fn lower_conic_without_record<'a>(
+    geometry: &'a PcurveGeometry,
     source_range: Option<DirectedParameterRange>,
-) -> Cow<'_, PcurveGeometry> {
-    let plain = crate::geometry::pcurve_placement_bakes(geometry)
-        && !matches!(geometry, PcurveGeometry::Harmonic(_));
-    if plain || geometry.harmonic_axes().is_none() {
+    edge: &Edge,
+) -> Cow<'a, PcurveGeometry> {
+    if !crate::geometry::is_conic_without_record(geometry) {
         return Cow::Borrowed(geometry);
     }
-    let range = source_range.map_or([0.0, TAU], |range| {
-        let [a, b] = range.endpoints();
-        [a.min(b), a.max(b)]
-    });
-    geometry
-        .to_nurbs(range, TURN_ARCS)
+    let range = source_range
+        .map(|range| {
+            let [a, b] = range.endpoints();
+            [a.min(b), a.max(b)]
+        })
+        .or_else(|| match geometry.harmonic_axes() {
+            Some(_) => Some([0.0, TAU]),
+            None => edge.param_range().map(FiniteVector::get),
+        });
+    range
+        .and_then(|range| geometry.to_nurbs(range, TURN_ARCS).ok())
         .map_or(Cow::Borrowed(geometry), |nurbs| {
             Cow::Owned(PcurveGeometry::Nurbs { nurbs })
         })

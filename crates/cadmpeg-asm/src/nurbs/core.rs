@@ -225,8 +225,11 @@ pub(super) fn solved_surface_block(scope: &[Token]) -> Option<(NurbsSurface, usi
 /// construction opens with it, or stores none under another cache form. Every
 /// other construction stores it after its supports and source curves, as the
 /// last block. A `subset_int_cur` without a revision opens with its parent
-/// curve.
+/// curve. An early-close projection holds its source curve only.
 fn located_solved_curve(scope: &[Token]) -> Option<CurveBlock> {
+    if is_early_close_projection(scope) {
+        return None;
+    }
     let mut markers = toks::owned_marker_positions(scope)?.into_iter();
     let decode = |marker| located_curve_block(scope, marker);
     match Opening::read(scope) {
@@ -249,9 +252,62 @@ fn located_solved_curve(scope: &[Token]) -> Option<CurveBlock> {
     }
 }
 
-/// The solved curve of `scope`, and the token index just past its block.
-pub(super) fn solved_curve_block(scope: &[Token]) -> Option<(NurbsCurve, usize)> {
-    located_solved_curve(scope).map(|block| (block.curve, block.controls.end))
+/// Whether `scope` is a projection that closes directly after its source curve
+/// and one flag. Its solved curve follows the scope. The other forms end in the
+/// solved curve and its fit tolerance.
+fn is_early_close_projection(scope: &[Token]) -> bool {
+    let opening = Opening::read(scope);
+    matches!(
+        opening,
+        Some(Opening {
+            name: "proj_int_cur" | "projcur",
+            revision: false,
+            block: None,
+            ..
+        })
+    ) && matches!(scope, [.., Token::True | Token::False, Token::SubtypeClose])
+}
+
+/// The scope of the early-close projection that `toks` owns, and the index of its
+/// first token. Such a scope can hold references only and no block.
+pub(super) fn located_early_close_projection(toks: &[Token]) -> Option<(usize, &[Token])> {
+    let start = toks::find_owned_intcurve_subtype(toks, "proj_int_cur")?;
+    let scope = toks::subtype_span(toks, start)?.tokens();
+    is_early_close_projection(scope).then_some((start, scope))
+}
+
+/// The scope that the solved curve of `toks` belongs to, and the index of its first
+/// token.
+fn located_curve_scope(toks: &[Token]) -> Option<(usize, &[Token])> {
+    located_early_close_projection(toks).or_else(|| toks::located_cache_scope(toks))
+}
+
+/// The solved curve of the construction whose scope is `place` in `record`,
+/// and the tokens that its positions count in. They start with the scope.
+fn placed_solved_curve<'t>(
+    record: &'t [Token],
+    place: (usize, &'t [Token]),
+) -> Option<(&'t [Token], CurveBlock)> {
+    let (start, scope) = place;
+    if is_early_close_projection(scope) {
+        let tokens = record.get(start..)?;
+        return Some((tokens, located_curve_block(tokens, scope.len())?));
+    }
+    Some((scope, located_solved_curve(scope)?))
+}
+
+/// The solved curve of [`placed_solved_curve`], and the token after its block.
+pub(super) fn solved_curve_and_next<'t>(
+    record: &'t [Token],
+    place: (usize, &'t [Token]),
+) -> Option<(NurbsCurve, Option<&'t Token>)> {
+    let (tokens, block) = placed_solved_curve(record, place)?;
+    Some((block.curve, tokens.get(block.controls.end)))
+}
+
+/// The solved curve that `scope` itself holds.
+fn solved_curve(scope: &[Token]) -> Option<NurbsCurve> {
+    located_solved_curve(scope).map(|block| block.curve)
 }
 
 /// Decode the face-surface cache of a spline surface record from its payload
@@ -323,12 +379,12 @@ fn with_fit((mut surface, end): (NurbsSurface, usize), tokens: &[Token]) -> Opti
 /// Decode the solved 3D curve of a procedural curve record from its payload
 /// tokens. Surface and 2D pcurve blocks do not parse as a 3D curve block.
 pub(super) fn curve_cache(toks: &[Token]) -> Option<NurbsCurve> {
-    solved_curve_block(toks::cache_scope(toks)?).map(|(curve, _)| curve)
+    placed_solved_curve(toks, located_curve_scope(toks)?).map(|(_, block)| block.curve)
 }
 
 /// Decode the solved 3D curve a subtype scope itself owns.
 pub(super) fn owned_curve_cache(scope: toks::SubtypeScope<'_>) -> Option<NurbsCurve> {
-    solved_curve_block(scope.tokens()).map(|(curve, _)| curve)
+    solved_curve(scope.tokens())
 }
 
 /// A scope either supplies a cache, allows a reference search, or rejects
@@ -455,14 +511,29 @@ pub fn curve_cache_resolving_refs(
     toks: &[Token],
     table: &toks::SubtypeTable,
 ) -> Option<NurbsCurve> {
-    curve_cache(toks).or_else(|| {
-        let Ok(curve) = cache_from_subtype_refs(toks, table, |scope| {
-            Ok::<_, std::convert::Infallible>(
-                curve_cache(scope.tokens()).map_or(CacheLookup::Missing, CacheLookup::Found),
-            )
-        })?;
-        Some(curve)
-    })
+    curve_cache(toks)
+        .or_else(|| curve_from_subtype_refs(toks, table, |scope| curve_cache(scope.tokens())))
+}
+
+/// The curve that `decode_scope` reads in the first scope that has one, of those
+/// that the references in `toks` reach. An early-close projection ends the search:
+/// the curves that it refers to are its source and those of its supports.
+fn curve_from_subtype_refs(
+    toks: &[Token],
+    table: &toks::SubtypeTable,
+    decode_scope: impl Fn(toks::SubtypeScope<'_>) -> Option<NurbsCurve>,
+) -> Option<NurbsCurve> {
+    if located_early_close_projection(toks).is_some() {
+        return None;
+    }
+    let Ok(curve) = cache_from_subtype_refs(toks, table, |scope| {
+        Ok::<_, std::convert::Infallible>(match decode_scope(scope) {
+            Some(curve) => CacheLookup::Found(curve),
+            None if is_early_close_projection(scope.tokens()) => CacheLookup::Rejected,
+            None => CacheLookup::Missing,
+        })
+    })?;
+    Some(curve)
 }
 
 /// [`owned_curve_cache`], following subtype-table references.
@@ -470,14 +541,8 @@ pub(super) fn owned_curve_cache_resolving_refs(
     scope: toks::SubtypeScope<'_>,
     table: &toks::SubtypeTable,
 ) -> Option<NurbsCurve> {
-    owned_curve_cache(scope).or_else(|| {
-        let Ok(curve) = cache_from_subtype_refs(scope.tokens(), table, |scope| {
-            Ok::<_, std::convert::Infallible>(
-                owned_curve_cache(scope).map_or(CacheLookup::Missing, CacheLookup::Found),
-            )
-        })?;
-        Some(curve)
-    })
+    owned_curve_cache(scope)
+        .or_else(|| curve_from_subtype_refs(scope.tokens(), table, owned_curve_cache))
 }
 
 /// The stored values of a surface cache that an edit writes.
@@ -612,8 +677,9 @@ impl CurvePatchLayout {
 /// [`curve_cache_resolving_refs`] reads, at the stream's known integer width.
 pub fn solved_curve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<CurvePatchLayout> {
     let payload = LexedPayload::new(record, int_width);
-    let (start, scope) = toks::located_cache_scope(payload.tokens())?;
-    CurvePatchLayout::new(&payload, start, located_solved_curve(scope)?)
+    let place = located_curve_scope(payload.tokens())?;
+    let (_, block) = placed_solved_curve(payload.tokens(), place)?;
+    CurvePatchLayout::new(&payload, place.0, block)
 }
 
 /// Locate the final 3D curve cache of a record, such as the spine of a

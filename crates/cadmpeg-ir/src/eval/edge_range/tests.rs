@@ -248,3 +248,49 @@ fn nonperiodic_nurbs_endpoint_seed_selects_the_terminal_branch() {
     assert!(start.abs() < EPS_PARAMETER);
     assert!((end - 1.0).abs() < EPS_PARAMETER);
 }
+
+/// The first place of a spline within the allowance of a vertex is not the end
+/// of the edge. The end is the place nearest to the vertex, also where a knot
+/// lies within the allowance of both vertices. A vertex on the knot keeps the knot.
+#[test]
+fn an_edge_on_a_spline_ends_at_the_feet_of_its_vertices() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+
+    let half = unit_circle().to_nurbs([0.0, PI], 2).expect("two arcs");
+    assert!(half.knots().contains(&FRAC_PI_2));
+    let beside_the_knot = [FRAC_PI_2 - 0.003, FRAC_PI_2 + 0.003];
+    let on_the_knot = [FRAC_PI_2, 2.1];
+    for (height, expected) in [
+        (1.001, [0.3, 1.1]),
+        (1.001, beside_the_knot),
+        (1.0 + 1.0e-12, on_the_knot),
+    ] {
+        let id = crate::ids::CurveId::mint("test:model:curve#c").expect("identity grammar");
+        let mut ir = crate::CadIr::empty();
+        ir.geometry.curves.push(Curve {
+            id: id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(half.clone())),
+            parameter_range: None,
+            source_object: None,
+        });
+        let index = crate::index::ModelIndex::new_model_only(&ir);
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let ends = expected.map(|parameter| {
+            let at = crate::eval::decode::nurbs_curve_point_at(&ctx, &half, parameter)
+                .expect("a point of the spline")
+                .get();
+            (Point3::new(height * at.x, height * at.y, 0.0), 1.0e-2)
+        });
+        let ranges = vertex_parameters(&ctx, &index, &id, ends)
+            .expect("no resource limit")
+            .expect("both vertices lie near the spline");
+        assert_eq!(ranges[0] == FRAC_PI_2, expected == on_the_knot);
+        for (parameter, expected) in ranges.into_iter().zip(expected) {
+            assert!(
+                (parameter - expected).abs() < 1.0e-9,
+                "{parameter}, not {expected}"
+            );
+        }
+    }
+}

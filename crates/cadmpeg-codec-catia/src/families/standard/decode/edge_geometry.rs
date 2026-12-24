@@ -6,7 +6,7 @@ use cadmpeg_ir::document::procedural::ProceduralAdmission;
 use cadmpeg_ir::eval::analytic_surface_parameters;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::edge_range::{arc_runs_forward, conic_offsets};
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, TorusSurface};
 use cadmpeg_ir::geometry::section::{
     plane_cylinder, plane_plane, plane_sphere, CylinderSection, CylinderSectionLimits,
 };
@@ -35,6 +35,9 @@ use super::{
     STANDARD_FACE_BOUNDS_TOLERANCE, SUPPORT_AGREEMENT_TOLERANCE,
 };
 
+/// How far the stored center and radius of a circle can lie from the values that
+/// its curve and its surface give, in millimeters.
+const CIRCLE_TOLERANCE: f64 = 2e-3;
 /// Largest sine of the angle between two planes that have no common line.
 const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
 
@@ -309,11 +312,10 @@ pub(super) fn standard_pcurve_geometry(
     }
     let reference_uv = uv[0];
     unwrap_standard_uv(surface, &mut uv[1], reference_uv);
-    if matches!(
-        support.geometry,
-        crate::families::standard::records::StandardCurveGeometry::Circle { .. }
-    ) {
-        level_circle_ends(surface, &mut uv);
+    if let crate::families::standard::records::StandardCurveGeometry::Circle { center, .. } =
+        &support.geometry
+    {
+        level_circle_ends(surface, center.get(), &mut uv);
     }
 
     if let (
@@ -338,8 +340,6 @@ pub(super) fn standard_pcurve_geometry(
         crate::families::standard::records::StandardCurveGeometry::Circle { center, radius },
     ) = (surface, &support.geometry)
     {
-        const CIRCLE_TOLERANCE: f64 = 2e-3;
-
         let center = center.get();
         let radius = radius.get();
         let normal = plane_surface.frame().axis().as_raw();
@@ -451,29 +451,34 @@ pub(super) fn standard_pcurve_geometry(
     Ok(on_curve.then_some((PcurveGeometry::Line(line), [0.0, 1.0])))
 }
 
-/// Gives the end of a circle on a sphere or a torus the value of its start in
-/// the angle along which the circle does not run. The two values differ there
-/// by the rounding of the stored points, within the distance at which a point
-/// lies on the surface.
-fn level_circle_ends(surface: &SurfaceGeometry, [start, end]: &mut [Point2; 2]) {
-    let [u_radius, v_radius] = match surface {
+/// Whether the circle about `center` on `torus` runs in u, about the axis. A
+/// circle of the tube runs in v.
+fn circle_runs_in_u(torus: &TorusSurface, center: Point3) -> bool {
+    let offset = center.vector_from(torus.center().get());
+    torus.frame().axis().as_raw().cross(offset).norm() <= CIRCLE_TOLERANCE
+}
+
+/// Gives the end of a circle about `center` on a sphere or a torus the value of
+/// its start in the angle along which the circle does not run. The two values
+/// differ there by the rounding of the stored points, within the distance at
+/// which a point lies on the surface.
+fn level_circle_ends(surface: &SurfaceGeometry, center: Point3, [start, end]: &mut [Point2; 2]) {
+    let travel = [(end.u - start.u).abs(), (end.v - start.v).abs()];
+    let (runs_in_u, [u_radius, v_radius]) = match surface {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) => {
-            [sphere.radius().get().abs(); 2]
+            (travel[0] > travel[1], [sphere.radius().get().abs(); 2])
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
             let tube = torus.minor_radius().get().abs();
-            [torus.major_radius().get() + tube, tube]
+            let radii = [torus.major_radius().get() + tube, tube];
+            (circle_runs_in_u(torus, center), radii)
         }
         _ => return,
     };
-    let travel = [
-        (end.u - start.u).abs() * u_radius,
-        (end.v - start.v).abs() * v_radius,
-    ];
-    if travel[0] < travel[1] && travel[0] <= STANDARD_SURFACE_POINT_TOLERANCE {
-        end.u = start.u;
-    } else if travel[1] < travel[0] && travel[1] <= STANDARD_SURFACE_POINT_TOLERANCE {
+    if runs_in_u && travel[1] * v_radius <= STANDARD_SURFACE_POINT_TOLERANCE {
         end.v = start.v;
+    } else if !runs_in_u && travel[0] * u_radius <= STANDARD_SURFACE_POINT_TOLERANCE {
+        end.u = start.u;
     }
 }
 
@@ -491,7 +496,11 @@ pub(super) fn witness_arc_end(start: f64, short_end: f64, witness: f64) -> Optio
     })
 }
 
-pub(super) fn witnessed_surface_circle_end(
+/// The end parameters of a circle arc on `surface` that runs from `uv[0]`
+/// through `witness`. `uv[1]` holds the end parameters of the shorter arc.
+///
+/// `None` where the parameters do not run evenly along the arc.
+fn witnessed_surface_circle_end(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     surface: &SurfaceGeometry,
     center: Point3,
@@ -502,41 +511,39 @@ pub(super) fn witnessed_surface_circle_end(
     let Some(witness_uv) = analytic_surface_parameters(surface, witness) else {
         return Ok(None);
     };
-    let [start, mut end] = uv;
-    let along_tube = match surface {
+    let runs_in_u = match surface {
         SurfaceGeometry::Solved(
             SolvedSurfaceGeometry::Cylinder(_)
             | SolvedSurfaceGeometry::Cone(_)
             | SolvedSurfaceGeometry::Sphere(_),
-        ) => false,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => {
-            (end.v - start.v).abs() > (end.u - start.u).abs()
+        ) => true,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
+            circle_runs_in_u(torus, center)
         }
         _ => return Ok(None),
     };
-    let selected = if along_tube {
-        witness_arc_end(start.v, end.v, witness_uv.v)
+    let mut end = uv[1];
+    let (start, end_parameter, witness) = if runs_in_u {
+        (uv[0].u, &mut end.u, witness_uv.u)
     } else {
-        witness_arc_end(start.u, end.u, witness_uv.u)
+        (uv[0].v, &mut end.v, witness_uv.v)
     };
-    let Some(selected) = selected else {
+    let Some(witnessed) = witness_arc_end(start, *end_parameter, witness) else {
         return Ok(None);
     };
-    if along_tube {
-        end.v = selected;
-    } else {
-        end.u = selected;
-    }
+    *end_parameter = witnessed;
     let midpoint = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
         cadmpeg_ir::eval::decode::surface_point(
             ctx,
             surface,
-            0.5 * (start.u + end.u),
-            0.5 * (start.v + end.v),
+            0.5 * (uv[0].u + end.u),
+            0.5 * (uv[0].v + end.v),
         ),
     )?)?;
     Ok(midpoint
-        .is_some_and(|midpoint| (midpoint.distance_squared(center).sqrt() - radius).abs() <= 2e-3)
+        .is_some_and(|midpoint| {
+            (midpoint.distance_squared(center).sqrt() - radius).abs() <= CIRCLE_TOLERANCE
+        })
         .then_some(end))
 }
 

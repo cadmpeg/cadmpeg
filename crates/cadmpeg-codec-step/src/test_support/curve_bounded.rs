@@ -43,6 +43,12 @@ pub(crate) fn unbounded_plane() -> SolvedSurfaceGeometry {
 /// The bilinear patch on the unit square of `z = 0` with
 /// `(u, v) = (x, y)` on `[0, 1] x [0, 1]`.
 pub(crate) fn unit_square_patch() -> SolvedSurfaceGeometry {
+    unit_square_patch_declaring(false)
+}
+
+/// [`unit_square_patch`] with its declared normal along the cross product of its
+/// partials, or against it where `normal_reversed`.
+pub(crate) fn unit_square_patch_declaring(normal_reversed: bool) -> SolvedSurfaceGeometry {
     let rows = vec![
         vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
         vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
@@ -53,7 +59,7 @@ pub(crate) fn unit_square_patch() -> SolvedSurfaceGeometry {
             axis(),
             axis(),
             NurbsPoleGrid::from_lanes(rows, None).expect("pole grid"),
-            false,
+            normal_reversed,
         )
         .expect("bilinear patch"),
     )

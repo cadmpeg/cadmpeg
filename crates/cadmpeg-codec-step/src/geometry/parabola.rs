@@ -8,30 +8,9 @@
 use cadmpeg_ir::geometry::pcurve::ParabolaPcurve;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::units::{FinitePoint2, HypotDirection2};
 
 /// Two values that differ by less than this fraction are one value.
 const SAME_RELATIVE_TOLERANCE: f64 = 1.0e-12;
-
-/// The parabola of a `PARABOLA` record, at the parameter of the record.
-pub(crate) fn from_step(
-    vertex: Point2,
-    x_axis: HypotDirection2,
-    y_axis: HypotDirection2,
-    focal_distance: f64,
-) -> Option<ParabolaPcurve> {
-    let scaled = |axis: HypotDirection2, speed: f64| {
-        let [u, v] = axis.get();
-        FinitePoint2::new(Point2::new(u * speed, v * speed))
-    };
-    ParabolaPcurve::from_parts(
-        FinitePoint2::new(vertex)?,
-        scaled(x_axis, 4.0 * focal_distance * focal_distance)?,
-        scaled(y_axis, 2.0 * focal_distance)?,
-        PositiveReal::new(focal_distance)?,
-    )
-}
 
 /// The attributes of the `PARABOLA` record of a parabola, and the map
 /// `scale * t + offset` from a parameter of the parabola to one of the record.
@@ -87,6 +66,12 @@ impl WrittenParabola {
         (finite && focal_distance > 0.0).then_some(written)
     }
 
+    /// Whether the record has the points of the parabola at the same
+    /// parameters.
+    pub(super) fn keeps_parameter(self) -> bool {
+        self.scale == 1.0 && self.offset == 0.0
+    }
+
     /// `range` in the parameter of the record, and whether the record runs the
     /// other way.
     pub(super) fn range(self, range: [f64; 2]) -> ([f64; 2], bool) {
@@ -99,12 +84,12 @@ impl WrittenParabola {
 
 #[cfg(test)]
 mod tests {
-    use super::{from_step, WrittenParabola};
+    use super::WrittenParabola;
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::eval::decode::pcurve_uv;
     use cadmpeg_ir::geometry::pcurve::{ParabolaPcurve, PcurveGeometry};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::HypotDirection2;
+    use cadmpeg_ir::units::{FinitePoint2, HypotDirection2};
 
     fn point(parabola: ParabolaPcurve, parameter: f64) -> Point2 {
         *pcurve_uv(
@@ -135,7 +120,12 @@ mod tests {
     fn a_parabola_has_the_point_of_its_record_at_each_parameter() {
         let center = Point2::new(2.0, 3.0);
         let (x, _) = HypotDirection2::normalized_with_length([3.0, 4.0]).expect("direction");
-        let parabola = from_step(center, x, x.quarter_turn(), 1.5).expect("parabola");
+        let [x_axis, y_axis] = [x, x.quarter_turn()].map(|axis| FinitePoint2::from(axis).get());
+        let parabola =
+            ParabolaPcurve::with_curve_parameter(center, x_axis, y_axis, 1.5).expect("parabola");
+        assert!(WrittenParabola::of(&parabola)
+            .expect("written parabola")
+            .keeps_parameter());
         for u in [-1.0, 0.0, 0.5, 1.0, 2.0] {
             assert_close(point(parabola, u), step_point(center, x.get(), 1.5, u));
         }
@@ -160,6 +150,7 @@ mod tests {
             let parameters = [-1.0, 2.0];
             let (range, reversed) = written.range(parameters);
             assert_eq!(reversed, range[0] > range[1]);
+            assert_eq!(written.keeps_parameter(), x == [9.0, 0.0]);
             for (t, u) in parameters.into_iter().zip(range) {
                 assert_close(
                     step_point(written.vertex, direction.get(), written.focal_distance, u),

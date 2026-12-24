@@ -562,12 +562,9 @@ impl CarrierTables {
         let b2_cylinders = b2_cylinders_from_records(data, records)
             .map(|cylinder| (cylinder.pos, cylinder))
             .collect();
-        let mut b2_cones: HashMap<_, _> = b2_cones_from_records(data, records)
+        let b2_cones = b2_cones_from_records(data, records)
             .map(|cone| (cone.pos, cone))
             .collect();
-        for (cone, _) in crate::families::b2::records::owned_cone_charts(data, records) {
-            b2_cones.entry(cone.pos).or_insert(cone);
-        }
         let b2_spheres = b2_spheres_from_records(data, records)
             .map(|sphere| (sphere.pos, sphere))
             .collect();

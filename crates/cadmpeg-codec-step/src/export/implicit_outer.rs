@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The outer bound of a face whose curve-bounded surface leaves the outer
-//! boundary implicit.
+//! The outer bound of a face that leaves the outer boundary implicit: one on a
+//! curve-bounded surface, and one that is a whole spline.
 //!
 //! A STEP face is the finite region to the left of each of its bounds, so the
 //! natural boundary of the support must be written as a bound or the face
@@ -11,7 +11,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::topology::{Face, LoopBoundaryRole, Sense};
+use cadmpeg_ir::topology::{Face, FaceBoundary, LoopBoundaryRole, Sense};
 
 use super::face_emit::{map_sharing_feet, ModelTables};
 use super::natural_bound::{NaturalBound, PatchSides};
@@ -76,9 +76,15 @@ impl<'a> Builder<'a> {
             &rect_jobs,
             |ctx, &(_, face, nurbs)| parameter_rectangle(ctx, face, nurbs, tolerance),
         )?;
-        for ((id, _, _), rectangle) in rect_jobs.into_iter().zip(rectangles) {
-            if let Some(bound) = rectangle {
-                bounds.insert(id, bound);
+        for ((id, face, _), bound) in rect_jobs.into_iter().zip(rectangles) {
+            match bound {
+                // A whole spline without a bound can be a member of a geometric set.
+                Some(OuterBound::Unwritable(_))
+                    if !self.procedural_surfaces.contains_key(face.surface.as_str()) => {}
+                Some(bound) => {
+                    bounds.insert(id, bound);
+                }
+                None => {}
             }
         }
         Ok(bounds)
@@ -86,10 +92,23 @@ impl<'a> Builder<'a> {
 }
 
 /// The implicit outer boundary of `face`, from the curve-bounded
-/// construction of its surface.
+/// construction of its surface or from the whole spline that the face is.
 fn implicit_outer<'a>(tables: &ModelTables<'a>, face: &Face) -> ImplicitOuter<'a> {
     let Some(procedural) = tables.procedural_surfaces.get(face.surface.as_str()) else {
-        return ImplicitOuter::Stated;
+        let solved = tables
+            .surfaces
+            .get(face.surface.as_str())
+            .and_then(|surface| surface.geometry.solved());
+        return match solved {
+            Some(SolvedSurfaceGeometry::Nurbs(nurbs))
+                if face.loops.boundary().is_some_and(FaceBoundary::is_empty)
+                    && !nurbs.u_periodic()
+                    && !nurbs.v_periodic() =>
+            {
+                ImplicitOuter::Rectangle(nurbs)
+            }
+            _ => ImplicitOuter::Stated,
+        };
     };
     let ProceduralSurfaceDefinition::CurveBounded {
         support,

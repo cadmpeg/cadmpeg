@@ -417,6 +417,30 @@ pub(super) fn wire_nurbs(
     (finite && ordered(range)).then_some((curve, range))
 }
 
+/// The part of a curve carrier over its IR parameter `range`, as a record
+/// whose domain is `range`, where the record of the whole curve does not hold
+/// that part, and `None` where it does.
+///
+/// Two curves have such parts. The record of a periodic NURBS curve ends at the
+/// seam. A conic under a placement that is no similarity, and a polyline, have
+/// no record at all.
+pub(super) fn part_record(
+    geometry: &SolvedCurveGeometry,
+    range: [f64; 2],
+) -> Option<NurbsCurveRecord<3>> {
+    let held = match geometry.unplaced() {
+        SolvedCurveGeometry::Nurbs(_) => geometry
+            .period()
+            .map(IncreasingParameterInterval::endpoints)
+            .is_none_or(|[low, high]| low <= range[0] && range[1] <= high),
+        _ => solved_curve(geometry).is_some(),
+    };
+    if held {
+        return None;
+    }
+    nurbs_curve_record(&geometry.to_nurbs(range, MAX_ARC_SPANS).ok()?)
+}
+
 fn curve_record(geometry: &CurveGeometry) -> Option<(CurveRecord, Affine1)> {
     match geometry {
         CurveGeometry::Solved(solved) => solved_curve(solved),
@@ -830,21 +854,26 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         let edge = self.index.edges(id.as_str(), StandardIndex)?;
         let vertices = [self.vertex(edge.start()?)?, self.vertex(edge.end()?)?];
         let point_edge = self.point_edge(edge, vertices);
-        let curve = edge
+        let carrier = edge
             .curve()
-            .filter(|_| !point_edge)
-            .and_then(|curve| self.curve(curve));
+            .and_then(|curve| self.index.curves(curve.as_str(), StandardIndex));
         let range = edge
             .param_range()
             .map(cadmpeg_ir::units::FiniteVector::finite_components)
             .map(|range| [range[0].get(), range[1].get()]);
-        let whole = edge
-            .curve()
+        let whole = carrier
             .filter(|_| edge.start() == edge.end())
-            .and_then(|curve| self.index.curves(curve.as_str(), StandardIndex))
             .and_then(|curve| whole_range(self.index, curve));
+        let stated = range.or(whole);
+        let curve = carrier.filter(|_| !point_edge).and_then(|curve| {
+            let part = curve.geometry.solved().zip(stated);
+            match part.and_then(|(geometry, range)| part_record(geometry, range)) {
+                Some(part) => Some((self.add_curve(CurveRecord::Nurbs(part)), Affine1::IDENTITY)),
+                None => self.curve(&curve.id),
+            }
+        });
         let ends = curve.and_then(|(reference, map)| {
-            let ends = match range.or(whole) {
+            let ends = match stated {
                 Some(range) => range.map(|value| map.apply(value)),
                 None => self.nearest_ends(reference, vertices)?,
             };

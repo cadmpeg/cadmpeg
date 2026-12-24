@@ -5,8 +5,8 @@ use crate::analytic;
 use crate::kernel_header::RefWidth;
 use crate::nurbs::blend::{optional_rolling_ball_surface, surface_ranges};
 use crate::nurbs::core::{
-    curve_block, owned_curve_cache_resolving_refs, owned_surface_cache_resolving_refs,
-    solved_curve_block, surface_block, take_curve_block,
+    curve_block, located_early_close_projection, owned_curve_cache_resolving_refs,
+    owned_surface_cache_resolving_refs, solved_curve_and_next, surface_block, take_curve_block,
 };
 use crate::nurbs::pcurve::{pcurve_block_with_end, take_pcurve_block};
 use crate::nurbs::proc_surface::{
@@ -1006,9 +1006,12 @@ fn procedural_curve_recursive(
     let compound = (present & B_COMPOUND != 0)
         .then(|| compound_definition(toks))
         .flatten();
-    let (_, cache_scope) = crate::nurbs::toks::cache_scope_from_owned(toks, &owned)?;
-    if let Some((curve, end)) = solved_curve_block(cache_scope) {
-        let cache_fit_tolerance = match cache_scope.get(end) {
+    let projection = (present & B_PROJECTION != 0)
+        .then(|| located_early_close_projection(toks))
+        .flatten();
+    let place = projection.or_else(|| crate::nurbs::toks::cache_scope_from_owned(toks, &owned))?;
+    if let Some((curve, next)) = solved_curve_and_next(toks, place) {
+        let cache_fit_tolerance = match next {
             Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
             _ => None,
         };
@@ -1127,6 +1130,10 @@ fn procedural_curve_recursive(
             construction,
             cache_fit_tolerance,
         }));
+    }
+    if projection.is_some() {
+        // The curves that it refers to are its source and those of its supports.
+        return None;
     }
     for index in crate::nurbs::toks::subtype_refs(toks) {
         if !seen.insert(index) {

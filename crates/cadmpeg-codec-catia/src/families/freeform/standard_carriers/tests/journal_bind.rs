@@ -695,9 +695,10 @@ fn offset_limits_on_a_rolling_ball_are_arc_lengths() {
 
 #[test]
 fn an_offset_cone_has_the_parameters_of_its_support() {
-    use std::f64::consts::{FRAC_PI_6, TAU};
+    use std::f64::consts::{FRAC_PI_3, FRAC_PI_6, TAU};
 
     // The support has its apex at the origin and opens along Z by 30 degrees.
+    // The record states the angle of its rulings from the radial plane.
     let bind = |slant: [f64; 2], distance: f64| {
         let doubles = |values: &[f64]| -> Vec<u8> {
             values
@@ -706,7 +707,7 @@ fn an_offset_cone_has_the_parameters_of_its_support() {
                 .collect()
         };
         let cone = doubles(&[
-            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, FRAC_PI_6, 0.0, 0.0, TAU,
+            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, FRAC_PI_3, 0.0, 0.0, TAU,
             slant[0], slant[1], 1.0, 1.0, 0.0, 0.0, TAU,
         ]);
         let mut offset = vec![0x05];

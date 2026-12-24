@@ -1648,10 +1648,13 @@ carrier itself when the placed carrier keeps the parameterization of the
 replica: an analytic curve or surface under a proper rigid motion, and a NURBS
 carrier, a polyline or a point under any placement the writer admits. In
 parameter space, a line or NURBS pcurve is placed under any affine map and a
-conic pcurve under a proper rigid motion. A circle or ellipse pcurve under
-another placement, and a pcurve `C + A cos t + B sin t` that is neither, are
-written as the exact rational quadratic `B_SPLINE_CURVE_WITH_KNOTS` over the
-parameter range of the use, with at most a quarter turn in a span. Every other
+conic pcurve under a proper rigid motion. A conic record states its first axis
+alone, and its second axis is a quarter turn counterclockwise. A conic pcurve
+that has other points at its parameters, such as one that runs clockwise, one
+under another placement, one with skew axes, or a parabola without a trim that
+has another parameter than `C + F(u^2 x + 2u y)`, is written as the exact
+quadratic `B_SPLINE_CURVE_WITH_KNOTS` over the parameter range of the use, a
+circle or an ellipse with at most a quarter turn in a span. Every other
 similarity is written as a `CURVE_REPLICA` or `SURFACE_REPLICA` over the
 written basis. The half-turn
 of a reversed cone chart is a proper rigid motion and follows the same rule.
@@ -2035,7 +2038,8 @@ that boundary. Curve-only and point-only sets remain
 standalone geometry. The writer states a region of a body that is not a
 solid and has no wire topology (a sheet or a general body) as a `GEOMETRIC_SET` of its faces' surfaces in a
 `GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION` when every face of the
-region is a forward face that either has no loops and a surface that carries
+region has the normal of the surface that is written for it, because a set
+member states no sense, and either has no loops and a surface that carries
 no procedural construction and has a solved NURBS geometry, has no loops and
 a rectangular parameter subset surface (written as a
 `RECTANGULAR_TRIMMED_SURFACE`), or has a curve-bounded surface whose outer
@@ -2056,7 +2060,11 @@ writer states a curve-bounded face as a `CURVE_BOUNDED_SURFACE` on its support,
 with each boundary composite curve of the construction as a member of its
 boundary list. A boundary that shares a segment curve with the face's outer
 loop is an `OUTER_BOUNDARY_CURVE`; each other boundary is a
-`BOUNDARY_CURVE`. Other
+`BOUNDARY_CURVE`. A face with no loops on a NURBS surface that is not periodic
+takes the `OPEN_SHELL` path where the set does not qualify, with the sides of
+the knot domain as its `FACE_OUTER_BOUND`. A face with no loops for which the
+writer has no bound stays a set member, and where the member has the opposite
+normal the loss `topology.face-normal-not-written` names the face. Other
 procedural surfaces, among them an exact NURBS whose retained ranges can make
 the written spline wider than the face and a sub-surface, which the writer
 states by its solved carrier rather than a trim to its ranges, take the

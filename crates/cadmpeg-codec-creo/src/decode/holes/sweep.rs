@@ -491,21 +491,18 @@ pub(in crate::decode) fn extrusion_extent_and_direction(
     )
 }
 
-/// The stated extent and travel of an interval along the section normal.
+/// The stated extent and travel of an interval along the section normal. An
+/// interval on one side of the section plane travels away from it.
 pub(in crate::decode) fn extrusion_extent(
     span: ExtrusionSpan,
     normal: [f64; 3],
 ) -> Option<(ExtrudeExtent, [f64; 3])> {
     let direction = normalize(normal)?;
-    if span.lower() == 0.0 || span.upper() == 0.0 {
-        let signed_length = if span.upper() == 0.0 {
-            span.lower()
-        } else {
-            span.upper()
-        };
+    if span.lower() >= 0.0 || span.upper() <= 0.0 {
+        let side = if span.lower() >= 0.0 { 1.0 } else { -1.0 };
         return Some((
-            ExtrudeExtent::OneSided(NonZeroLength::new(signed_length.abs())?),
-            direction.map(|value| value * signed_length.signum()),
+            ExtrudeExtent::OneSided(NonZeroLength::new(span.upper() - span.lower())?),
+            direction.map(|value| value * side),
         ));
     }
     let first = span.upper();

@@ -26,6 +26,7 @@ use super::super::graph::{
 use super::super::vecmath::{add, components, coordinates, scale};
 use super::edges::ordered_subrange;
 use super::{dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan, POINT_TOLERANCE};
+use crate::analytic::{azimuth_sense, signed_reference_frame};
 use crate::families::freeform::rolling_ball_patch::fit_refusable_edge;
 use crate::math::{distance, unit_vector};
 use crate::nurbs::reverse_nurbs_curve;
@@ -237,18 +238,6 @@ pub(super) fn oriented_circle_plan(
     .transpose()
 }
 
-/// Sign of the stored azimuth about the axis of a frame whose quarter-turn
-/// direction is `direction_y`.
-fn azimuth_sense(frame: &OrthonormalFrame3, direction_y: [f64; 3]) -> f64 {
-    dot(
-        Vector3::from(components(frame.reference()))
-            .cross(Vector3::from(direction_y))
-            .into(),
-        components(frame.axis()),
-    )
-    .signum()
-}
-
 fn isoparametric_angle_coordinate(
     pcurve: &B5Pcurve,
     surface: &B5Surface,
@@ -265,7 +254,7 @@ fn isoparametric_angle_coordinate(
             direction_y,
             ..
         } if constant_coordinate(&pcurve.control_points, 1).is_some() => {
-            let handedness = azimuth_sense(frame, components(direction_y));
+            let handedness = azimuth_sense(frame, Vector3::from(components(direction_y)));
             Some((0, FiniteReal::new(angular_scale.get() * handedness)?))
         }
         B5Surface::Torus { minor_scale, .. }
@@ -279,7 +268,7 @@ fn isoparametric_angle_coordinate(
             direction_y,
             ..
         } if constant_coordinate(&pcurve.control_points, 1).is_some() => {
-            let handedness = azimuth_sense(frame, direction_y.get());
+            let handedness = azimuth_sense(frame, Vector3::from(direction_y.get()));
             Some((0, FiniteReal::new(major_scale.get() * handedness)?))
         }
         _ => None,
@@ -413,7 +402,8 @@ pub(super) fn neutral_pcurve_point(
             angular_scale,
             ..
         } => Point2::new(
-            azimuth_sense(frame, components(direction_y)) * point[0] / angular_scale.get(),
+            azimuth_sense(frame, Vector3::from(components(direction_y))) * point[0]
+                / angular_scale.get(),
             (point[1] - slant_shift.get() - slant_range.lower()) * radial_angle.get().sin(),
         ),
         B5Surface::Torus {
@@ -423,7 +413,7 @@ pub(super) fn neutral_pcurve_point(
             direction_y,
             ..
         } => Point2::new(
-            azimuth_sense(frame, direction_y.get()) * point[0] / major_scale.get(),
+            azimuth_sense(frame, Vector3::from(direction_y.get())) * point[0] / major_scale.get(),
             point[1] / minor_scale.get(),
         ),
         B5Surface::Sphere {

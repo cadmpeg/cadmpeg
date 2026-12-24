@@ -40,7 +40,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{HypotDirection2, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 
-use crate::geometry::{knot_domain, parabola};
+use crate::geometry::knot_domain;
 use crate::ids;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
@@ -5324,12 +5324,15 @@ fn decode_pcurve_geometry(
                         named_parameter(record, "PARABOLA", 2).and_then(Value::number)
                     );
                     records.insert(placement);
-                    PcurveGeometry::Parabola(geometry_or_none!(parabola::from_step(
-                        vertex,
-                        x_axis,
-                        y_axis,
-                        focal_distance,
-                    )))
+                    PcurveGeometry::Parabola(geometry_or_none!(
+                        cadmpeg_ir::geometry::pcurve::ParabolaPcurve::with_curve_parameter(
+                            vertex,
+                            cadmpeg_ir::units::FinitePoint2::from(x_axis).get(),
+                            cadmpeg_ir::units::FinitePoint2::from(y_axis).get(),
+                            focal_distance,
+                        )
+                        .ok()
+                    ))
                 }
                 "HYPERBOLA" => {
                     let placement = geometry_or_none!(

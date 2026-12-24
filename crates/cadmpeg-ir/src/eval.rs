@@ -90,7 +90,7 @@ pub mod end_order;
 mod fast_nurbs;
 /// Nearest-point search on a curve or surface from a seed.
 pub mod foot;
-mod model_surface_point;
+pub(crate) mod model_surface_point;
 mod near_point;
 pub mod nurbs_projection;
 /// Cubic B-spline approximation of planar offsets.
@@ -119,7 +119,9 @@ pub use basis::{differentiate_window_const, SpanBasis};
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use jet_section::rolling_ball_jet_section;
-use model_surface_point::{model_surface_jet, offset_surface_jet, SurfaceOrder};
+use model_surface_point::{
+    model_surface_jet, model_surface_with_base, offset_surface_jet, SurfaceOrder,
+};
 use near_point::{nurbs_surface_point_with_hint, refine_nurbs_surface_parameters};
 use polyline::{polyline_point, polyline_samples, polyline_tangent};
 use rational::{finite_lanes, Homogeneous};
@@ -1806,6 +1808,9 @@ pub fn nurbs_pcurve_parameter_domain(
 // resource-cap: MAX_NURBS_SEARCH_INTERVALS = 4
 pub const MAX_NURBS_SEARCH_INTERVALS: usize = 512;
 const MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS: usize = 12;
+/// The gap in millimeters that rounding leaves between a point and its place on a
+/// curve.
+const MODEL_CURVE_FOOT_ROUNDING: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
 struct NurbsSearchWindow<'a> {
@@ -1813,13 +1818,11 @@ struct NurbsSearchWindow<'a> {
     boundaries: &'a [FiniteReal],
 }
 
-/// Find a parameter witness whose NURBS curve point lies within `tolerance` of
-/// `point`, searching finite knot spans in proximity to `seed`.
-///
-/// Interval rejection uses a rational-curve speed bound, so skipped intervals
-/// cannot contain an admissible witness. The returned parameter is always
-/// forward-evaluated within `tolerance`; `None` also covers malformed input or
-/// exhaustion of the bounded certified search.
+/// The parameter of the foot of `point` on a NURBS curve where that foot lies
+/// within `tolerance`, the one that [`nurbs_curve_witness_near_point`] leads
+/// to. A witness at an end of the domain is returned as it is, so that an end of
+/// the curve stays that end. So is a witness that only rounding holds off `point`,
+/// so that a vertex on a knot stays on it.
 pub fn nurbs_curve_parameter_near_point(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
@@ -1839,6 +1842,78 @@ pub fn nurbs_curve_parameter_near_point(
 
 /// [`nurbs_curve_parameter_near_point`] with an admitted tolerance and seed.
 fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
+    ctx: &DecodeContext<'_>,
+    curve: &NurbsCurve,
+    point: Point3,
+    tolerance: NonNegativeLength,
+    seed: FiniteReal,
+) -> Result<Option<FiniteReal>, ResourceLimit> {
+    let (Some(witness), Some(domain)) = (
+        nurbs_curve_witness(ctx, curve, point, tolerance, seed)?,
+        nurbs_curve_parameter_domain(curve),
+    ) else {
+        return Ok(None);
+    };
+    if domain.endpoints().contains(&witness.get()) {
+        return Ok(Some(witness));
+    }
+    let search = foot::FootSearch {
+        axes: [foot::FootAxis::Within(domain.into())],
+        steps: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
+        trials: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
+        reach: MODEL_CURVE_FOOT_ROUNDING,
+    };
+    let foot = foot::curve_foot(&search, point, witness, |parameter| {
+        let position = decode::nurbs_curve_point_at(ctx, curve, parameter.get());
+        let Some(point) = finite_or_refusal(position)? else {
+            return Ok(None);
+        };
+        let scratch = decode::Scratch::new(ctx);
+        let tangent = scratch.settle(nurbs_curve_poles_derivative_unsettled(
+            &scratch,
+            curve.degree(),
+            curve.knots(),
+            CurvePoles::Rows(curve.pole_rows()),
+            parameter,
+            CurveDerivative::First,
+        ));
+        Ok::<_, ResourceLimit>(Some(foot::FootJet {
+            point,
+            partials: finite_or_refusal(tangent)?.map(|tangent| [tangent]),
+        }))
+    })?;
+    Ok(Some(
+        foot.filter(|foot| foot.distance <= tolerance.get())
+            .map_or(witness, |foot| foot.parameters[0]),
+    ))
+}
+
+/// Find a parameter witness whose NURBS curve point lies within `tolerance` of
+/// `point`, searching finite knot spans in proximity to `seed`. The witness is
+/// the first such place that the search meets. It is not the nearest one.
+///
+/// Interval rejection uses a rational-curve speed bound, so skipped intervals
+/// cannot contain an admissible witness. The returned parameter is always
+/// forward-evaluated within `tolerance`; `None` also covers malformed input or
+/// exhaustion of the bounded certified search.
+pub fn nurbs_curve_witness_near_point(
+    ctx: &DecodeContext<'_>,
+    curve: &NurbsCurve,
+    point: Point3,
+    tolerance: f64,
+    seed: f64,
+) -> Result<Option<FiniteReal>, CodecError> {
+    let Some(tolerance) = NonNegativeLength::new(tolerance) else {
+        return Ok(None);
+    };
+    let Some(seed) = FiniteReal::new(seed) else {
+        return Ok(None);
+    };
+    nurbs_curve_witness(ctx, curve, point, tolerance, seed).map_err(Into::into)
+}
+
+/// [`nurbs_curve_witness_near_point`] with an admitted tolerance and seed.
+fn nurbs_curve_witness(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
     point: Point3,
