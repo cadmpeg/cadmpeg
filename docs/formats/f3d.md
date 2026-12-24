@@ -537,7 +537,7 @@ An `int_int_cur` support slot names its own surface and parameter curve. The two
 
 ### 3.1 Design metadata
 
-When a solid extrude, revolve, sweep, pipe, loft, coil or primitive stores Join and its input state has no body, CADIR states `NewBody` and keeps `join` as the `f3d:operation` source setting. Such a feature misses no target body.
+When an extrude, revolve, sweep, pipe, loft, coil, primitive or boundary fill stores Join and its input state has no body, CADIR states `NewBody` and keeps `join` as the `f3d:operation` source setting. This holds for a solid and for a sheet. Such a feature misses no target body.
 
 The counted `DerivedInstance` prefix has an eleven-byte indexed header, ten zero bytes, and a marked prologue reference at offset 21. Each plain local reference consists of byte `1`, a little-endian u64 target, and two zero segment flags. A typed local reference inserts an LP-ASCII type GUID of 36 bytes between the target and the flags; it spans 51 bytes. The source-placement count follows the prologue reference: at offset 32 with plain references and offset 72 with typed references. The first source entry starts at offset 36 or 76, respectively. Each source entry stores one local relation reference, one matrix flag, and its optional matrix. Flag `1` encodes identity; flag `0` introduces sixteen little-endian f64 values. The matrices use row-major order and centimetre translations.
 

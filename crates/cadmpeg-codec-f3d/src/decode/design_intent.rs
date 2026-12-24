@@ -2910,6 +2910,7 @@ fn extend_related_design_records(
         datum_inputs,
         timelines,
         &design.asm_histories,
+        &scope_histories,
     )?;
     crate::history::selection::bind_mirror_selection_planes(
         &mut design.design_parameter_scopes,

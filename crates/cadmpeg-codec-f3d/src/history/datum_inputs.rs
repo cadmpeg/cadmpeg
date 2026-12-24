@@ -13,6 +13,7 @@ use super::vertex_recipes::unique_historical_vertex_position;
 use crate::design::decode::operands::datum_inputs::{
     DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
 };
+use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use crate::ids::{native_stream, DEFAULT_STREAM};
 use crate::records::dimensions::reference_lanes;
@@ -54,8 +55,9 @@ pub(crate) fn bind(
     picks: Vec<DatumInputPick>,
     timelines: &[DesignFeatureTimeline],
     histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
 ) -> Result<(), CodecError> {
-    let states = input_states(scopes, &picks, timelines, histories);
+    let states = input_states(scopes, &picks, timelines, histories, scope_histories);
     let mut jobs = Vec::new();
     for (position, pick) in picks.iter().enumerate() {
         let DatumInputName::Recipe(recipe) = &pick.name else {
@@ -140,17 +142,23 @@ fn input_states(
     picks: &[DatumInputPick],
     timelines: &[DesignFeatureTimeline],
     histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
 ) -> HashMap<usize, BTreeMap<usize, usize>> {
     let ordinals = crate::design::features::ordinals(scopes, timelines).positions;
-    let mut indexes = HashMap::<i64, Option<(usize, usize)>>::new();
-    for (history, held) in histories.iter().enumerate() {
-        for (state, delta) in held.states().iter().enumerate() {
-            indexes
-                .entry(delta.state_id)
-                .and_modify(|index| *index = None)
-                .or_insert(Some((history, state)));
-        }
-    }
+    let lookup = StateLookup::new(histories);
+    let result = |scope: &DesignParameterScope| {
+        let id = scope.history_state_id()?;
+        let history = match scope_histories.get(&scope.id) {
+            Some(bound) => lookup.named(bound)?,
+            None => {
+                let &[history] = lookup.candidates(id, None).as_slice() else {
+                    return None;
+                };
+                history
+            }
+        };
+        Some((history, lookup.state(history, id)?))
+    };
     let stream = |scope: &DesignParameterScope| {
         native_stream(&scope.id)
             .unwrap_or(DEFAULT_STREAM)
@@ -162,10 +170,7 @@ fn input_states(
     };
     let mut results = HashMap::<String, BTreeMap<u64, (usize, usize)>>::new();
     for scope in scopes {
-        let index = scope
-            .history_state_id()
-            .and_then(|state| indexes.get(&state).copied().flatten());
-        if let (Some(ordinal), Some(index)) = (ordinal(scope), index) {
+        if let (Some(ordinal), Some(index)) = (ordinal(scope), result(scope)) {
             results
                 .entry(stream(scope))
                 .or_default()
