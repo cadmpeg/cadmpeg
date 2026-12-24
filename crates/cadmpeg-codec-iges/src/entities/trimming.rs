@@ -1510,7 +1510,7 @@ fn restricted_pcurve_spans(
         return None;
     }
     spline
-        .restricted(false, range, RANGE_ROUNDING)
+        .restricted(range, RANGE_ROUNDING)
         .ok()?
         .bezier_spans()
 }

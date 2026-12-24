@@ -8,7 +8,7 @@ use super::{
     point_distance, point_segment_distance, segment_distance, ProfileBoundarySegment,
 };
 use cadmpeg_core::convert::f64_from_index;
-use cadmpeg_ir::geometry::nurbs::bezier::{homogeneous_spans, HomogeneousBezierSpan};
+use cadmpeg_ir::geometry::nurbs::bezier::{homogeneous_spans, split, value, HomogeneousBezierSpan};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::planar::line_projection_parameter;
 use cadmpeg_ir::math::Point2;
@@ -210,28 +210,6 @@ fn point_in_box(point: Point2, bounds: [Point2; 2], tolerance: f64) -> bool {
         && point.v <= bounds[1].v + tolerance
 }
 
-fn split_bezier_at(controls: &[[f64; 3]], alpha: f64) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
-    let n = controls.len();
-    let mut work = controls.to_vec();
-    let mut left = Vec::with_capacity(n);
-    let mut right = controls.to_vec();
-    left.push(work[0]);
-    right[n - 1] = work[n - 1];
-    let beta = 1.0 - alpha;
-    for step in 1..n {
-        for i in 0..(n - step) {
-            work[i] = [
-                beta * work[i][0] + alpha * work[i + 1][0],
-                beta * work[i][1] + alpha * work[i + 1][1],
-                beta * work[i][2] + alpha * work[i + 1][2],
-            ];
-        }
-        left.push(work[0]);
-        right[n - 1 - step] = work[n - 1 - step];
-    }
-    (left, right)
-}
-
 fn trim_bezier_to_range(
     span: &HomogeneousBezierSpan<3>,
     [r_lo, r_hi]: [f64; 2],
@@ -246,14 +224,12 @@ fn trim_bezier_to_range(
     let mut controls = span.controls.clone();
     if a > lo {
         let alpha = ((a - lo) / (hi - lo)).clamp(0.0, 1.0);
-        let (_, right) = split_bezier_at(&controls, alpha);
-        controls = right;
+        [_, controls] = split(&controls, alpha);
         lo = a;
     }
     if b < hi {
         let alpha = ((b - lo) / (hi - lo)).clamp(0.0, 1.0);
-        let (left, _) = split_bezier_at(&controls, alpha);
-        controls = left;
+        [controls, _] = split(&controls, alpha);
         hi = b;
     }
     (lo < hi).then_some(([lo, hi], controls))
@@ -274,8 +250,7 @@ fn bezier_eval_point(controls: &[[f64; 3]], alpha: f64) -> Option<Point2> {
     if alpha >= 1.0 {
         return project_homogeneous(*controls.last()?);
     }
-    let (left, _) = split_bezier_at(controls, alpha);
-    project_homogeneous(*left.last()?)
+    project_homogeneous(value(controls, alpha))
 }
 
 /// Computes `(p0, pd, aabb_bounds, chord_deviation_bound)` for a homogeneous
@@ -529,7 +504,7 @@ pub(super) fn nurbs_analytic_crossings(
                 continue;
             }
             let mid = 0.5 * (lo + hi);
-            let (left, right) = split_bezier_at(&ctrls, 0.5);
+            let [left, right] = split(&ctrls, 0.5);
             let pm = project_homogeneous(*left.last().unwrap_or(&ctrls[0]))?;
             let chord_len = point_distance(p0, pd);
             if chord_len <= leaf_chord || mid == lo || mid == hi {
@@ -693,11 +668,9 @@ pub(super) fn nurbs_nurbs_crossings(
                 let u_done = u_len <= leaf_chord || umid == ulo || umid == uhi;
                 let v_done = v_len <= leaf_chord || vmid == vlo || vmid == vhi;
                 if u_done && v_done {
-                    let (u_left, _) = split_bezier_at(&u_ctrls, 0.5);
-                    let (v_left, _) = split_bezier_at(&v_ctrls, 0.5);
                     let (Some(pu), Some(pv)) = (
-                        project_homogeneous(*u_left.last().unwrap_or(&u_ctrls[0])),
-                        project_homogeneous(*v_left.last().unwrap_or(&v_ctrls[0])),
+                        project_homogeneous(value(&u_ctrls, 0.5)),
+                        project_homogeneous(value(&v_ctrls, 0.5)),
                     ) else {
                         return None;
                     };
@@ -710,11 +683,11 @@ pub(super) fn nurbs_nurbs_crossings(
                         }
                     }
                 } else if !u_done && (v_done || u_len + u_dev >= v_len + v_dev) {
-                    let (u_left, u_right) = split_bezier_at(&u_ctrls, 0.5);
+                    let [u_left, u_right] = split(&u_ctrls, 0.5);
                     stack.push((umid, uhi, u_right, vlo, vhi, v_ctrls.clone()));
                     stack.push((ulo, umid, u_left, vlo, vhi, v_ctrls));
                 } else {
-                    let (v_left, v_right) = split_bezier_at(&v_ctrls, 0.5);
+                    let [v_left, v_right] = split(&v_ctrls, 0.5);
                     stack.push((ulo, uhi, u_ctrls.clone(), vmid, vhi, v_right));
                     stack.push((ulo, uhi, u_ctrls, vlo, vmid, v_left));
                 }
@@ -780,7 +753,7 @@ pub(super) fn split_parameters_for_spans(
                     continue;
                 }
                 let mid = 0.5 * (lo + hi);
-                let (left, right) = split_bezier_at(&ctrls, 0.5);
+                let [left, right] = split(&ctrls, 0.5);
                 let pm = project_homogeneous(*left.last().unwrap_or(&ctrls[0]))?;
                 if point_distance(p0, pd) <= leaf_chord || mid == lo || mid == hi {
                     let dist = point_distance(pm, node);
@@ -861,10 +834,10 @@ pub(super) fn nurbs_departure_at(
     let [a, b] = span.span.domain;
     let alpha = ((t - a) / (b - a)).clamp(0.0, 1.0);
     let mut oriented = if forward_t {
-        let (_, right) = split_bezier_at(&span.span.controls, alpha);
+        let [_, right] = split(&span.span.controls, alpha);
         right
     } else {
-        let (mut left, _) = split_bezier_at(&span.span.controls, alpha);
+        let [mut left, _] = split(&span.span.controls, alpha);
         left.reverse();
         left
     };
@@ -968,7 +941,7 @@ fn point_in_bezier(controls: &[[f64; 3]], point: Point2, tolerance: f64) -> bool
         if point_segment_distance(point, (p0, pd)) > dev + tolerance {
             continue;
         }
-        let (left, right) = split_bezier_at(&ctrls, 0.5);
+        let [left, right] = split(&ctrls, 0.5);
         let Some(pm) = project_homogeneous(*left.last().unwrap_or(&ctrls[0])) else {
             return false;
         };

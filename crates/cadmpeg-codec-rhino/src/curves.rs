@@ -1172,34 +1172,43 @@ fn elevated_segment(
     spline.elevated(target).ok_or_else(invalid)
 }
 
+/// The distance, relative to the largest coordinate, by which the products and
+/// quotients with the weights can move the two copies of one point apart.
+const JOIN_ROUNDING: f64 = 8.0 * f64::EPSILON;
+
 /// Moves the end of `previous` and the start of `next` to their midpoint, and
-/// gives the gap that this closes.
+/// gives the gap that this closes, zero for two copies of one point.
 fn meet_halfway(previous: &mut HomogeneousSpline, next: &mut HomogeneousSpline) -> f64 {
     let (Some(end), Some(start)) = (previous.points().next_back(), next.points().next()) else {
         return 0.0;
     };
     let gap = end.distance(start);
-    if gap > 0.0 {
-        let midpoint = Point3::new(
-            end.x.midpoint(start.x),
-            end.y.midpoint(start.y),
-            end.z.midpoint(start.z),
-        );
-        for pole in [
-            previous.poles_mut().last_mut(),
-            next.poles_mut().first_mut(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let weight = pole[3];
-            *pole = [
-                midpoint.x * weight,
-                midpoint.y * weight,
-                midpoint.z * weight,
-                weight,
-            ];
-        }
+    let size = [end, start]
+        .iter()
+        .flat_map(|point| [point.x, point.y, point.z])
+        .fold(0.0_f64, |size, coordinate| size.max(coordinate.abs()));
+    if gap <= JOIN_ROUNDING * size {
+        return 0.0;
+    }
+    let midpoint = Point3::new(
+        end.x.midpoint(start.x),
+        end.y.midpoint(start.y),
+        end.z.midpoint(start.z),
+    );
+    for pole in [
+        previous.poles_mut().last_mut(),
+        next.poles_mut().first_mut(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let weight = pole[3];
+        *pole = [
+            midpoint.x * weight,
+            midpoint.y * weight,
+            midpoint.z * weight,
+            weight,
+        ];
     }
     gap
 }
@@ -2662,6 +2671,29 @@ mod tests {
         let converted = exact_nurbs(&nested, 0).expect("required invariant");
         assert_eq!(converted.knots().as_slice(), vec![2.0, 2.0, 3.0, 5.0, 5.0]);
         assert_eq!(converted.control_points().len(), 3);
+    }
+
+    #[test]
+    fn segments_that_meet_exactly_report_no_join_gap() {
+        let line = |from: Point3, to: Point3, weights: Option<Vec<f64>>| {
+            NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], vec![from, to], weights, false)
+                .expect("valid test line")
+        };
+        for step in 0..100 {
+            let x = 0.1 + 0.37 * f64::from(step);
+            let first = Point3::new(x, 0.3 * x, 0.0);
+            let second = Point3::new(x, 7.1 * x, 0.0);
+            let joined = join_nurbs_segments(
+                &[
+                    line(Point3::new(0.0, 0.0, 0.0), first, Some(vec![1.0, 0.7])),
+                    line(first, second, None),
+                    line(second, Point3::new(1.0, 2.0, 3.0), None),
+                ],
+                0,
+            )
+            .expect("join");
+            assert_eq!(joined.warnings.len(), 0, "{x}");
+        }
     }
 
     #[test]

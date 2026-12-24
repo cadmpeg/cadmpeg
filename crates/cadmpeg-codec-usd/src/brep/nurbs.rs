@@ -858,7 +858,7 @@ impl<const N: usize> Nurbs<N> {
         let degree = u32::try_from(self.degree).ok()?;
         HomogeneousSpline::new(degree, self.knots.clone(), self.homogeneous(), true)
             .ok()?
-            .restricted(false, range, 0.0)
+            .restricted(range, 0.0)
             .ok()
     }
 

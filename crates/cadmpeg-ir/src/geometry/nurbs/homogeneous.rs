@@ -76,6 +76,7 @@ pub struct HomogeneousSpline {
     knots: Vec<f64>,
     poles: Vec<[f64; 4]>,
     rational: bool,
+    periodic: bool,
 }
 
 /// The rows `[x w, y w, z w, w]` of weighted points.
@@ -153,6 +154,7 @@ impl From<&NurbsCurve> for HomogeneousSpline {
             knots: curve.knots().to_vec(),
             poles,
             rational,
+            periodic: curve.periodic(),
         }
     }
 }
@@ -180,13 +182,14 @@ impl From<&PcurveNurbs> for HomogeneousSpline {
             knots: pcurve.knots().to_vec(),
             poles,
             rational,
+            periodic: pcurve.periodic(),
         }
     }
 }
 
 impl HomogeneousSpline {
-    /// A spline from its lanes. The weights of a spline that is not
-    /// `rational` are all one.
+    /// A spline from its lanes, which does not repeat outside its domain. The
+    /// weights of a spline that is not `rational` are all one.
     ///
     /// # Errors
     ///
@@ -204,6 +207,7 @@ impl HomogeneousSpline {
             knots: KnotVector::new(knots)?.into_values(),
             poles,
             rational,
+            periodic: false,
         })
     }
 
@@ -215,6 +219,7 @@ impl HomogeneousSpline {
             knots: vec![start, start, end, end],
             poles: vec![[from.x, from.y, from.z, 1.0], [to.x, to.y, to.z, 1.0]],
             rational: false,
+            periodic: false,
         }
     }
 
@@ -229,6 +234,7 @@ impl HomogeneousSpline {
                 .map(|[x, y, z]| [x, y, z, 1.0])
                 .to_vec(),
             rational: false,
+            periodic: false,
         }
     }
 
@@ -279,42 +285,36 @@ impl HomogeneousSpline {
     /// The clamped part of this spline over `range`, which becomes its domain.
     ///
     /// An end of the range within `slack` of a knot, relative to the largest
-    /// parameter of the domain and at least to one, is that knot. The part of
-    /// a `periodic` spline may start in any period and cross the seam. At a
-    /// break of the spline, each end takes the value from inside the range.
+    /// parameter of the domain and at least to one, is that knot, unless both
+    /// ends are then one knot. The part of a periodic spline may start in any
+    /// period and cross the seam. At a break of the spline, each end takes the
+    /// value from inside the range.
     ///
     /// # Errors
     ///
     /// Refuses an empty range, a range outside the domain or wider than one
     /// period, a seam that is open, and poles that are not finite.
-    pub fn restricted(
-        &self,
-        periodic: bool,
-        range: [f64; 2],
-        slack: f64,
-    ) -> Result<Self, RestrictionError> {
+    pub fn restricted(&self, range: [f64; 2], slack: f64) -> Result<Self, RestrictionError> {
         let [lo, hi] = range;
         let [start, end] = self.domain();
         if !(lo < hi && lo.is_finite() && hi.is_finite()) {
             return Err(RestrictionError::Empty { range });
         }
         let slack = slack * start.abs().max(end.abs()).max(1.0);
-        let not_finite = || RestrictionError::NotFinite { range };
-        let mut shift = 0.0;
-        let mut part = if start - slack <= lo && hi <= end + slack {
-            let near = [self.nearest(lo, slack), self.nearest(hi, slack)];
-            let ends = if near[0] < near[1] {
+        let ends = |shift: f64| {
+            let stated = range.map(|value| value - shift);
+            let near = stated.map(|value| self.nearest(value, slack));
+            if near[0] < near[1] {
                 near
             } else {
-                [lo.max(start), hi.min(end)]
-            };
-            if ends[0] >= ends[1] {
-                return Err(RestrictionError::Empty { range });
+                stated
             }
-            self.cut(ends).ok_or_else(not_finite)?
-        } else {
-            let period = end - start;
-            if !periodic || start >= end {
+        };
+        let period = end - start;
+        let inside = start - slack <= lo && hi <= end + slack;
+        let mut shift = 0.0;
+        if !inside {
+            if !self.periodic || !period.is_finite() || start >= end {
                 return Err(RestrictionError::OutsideDomain {
                     range,
                     domain: [start, end],
@@ -324,24 +324,25 @@ impl HomogeneousSpline {
                 return Err(RestrictionError::ExceedsPeriod { range });
             }
             shift = ((lo - start) / period).floor() * period;
-            let mut first = self.nearest(lo - shift, slack);
-            if first >= end {
+            if ends(shift)[0] >= end {
                 shift += period;
-                first = start;
             }
-            let last = self.nearest(hi - shift, slack);
-            if last <= end {
-                self.cut([first, last]).ok_or_else(not_finite)?
-            } else {
-                let mut part = self.cut([first, end]).ok_or_else(not_finite)?;
-                let rest = self.nearest(last - period, slack).min(first);
-                if rest > start {
-                    let rest = self.cut([start, rest]).ok_or_else(not_finite)?;
-                    part.append_closed(rest).ok_or_else(not_finite)??;
-                }
-                part
+        }
+        let [first, last] = ends(shift);
+        let first = first.max(start);
+        let seam = last.min(end);
+        if first >= seam {
+            return Err(RestrictionError::Empty { range });
+        }
+        let not_finite = || RestrictionError::NotFinite { range };
+        let mut part = self.cut([first, seam]).ok_or_else(not_finite)?;
+        if !inside && last > end {
+            let rest = self.nearest(last - period, slack).min(first);
+            if rest > start {
+                let rest = self.cut([start, rest]).ok_or_else(not_finite)?;
+                part.append_closed(rest).ok_or_else(not_finite)??;
             }
-        };
+        }
         let degree = index_from_u32(self.degree);
         let upper = part.knots.len() - degree - 1;
         part.knots[..=degree].fill(lo);
@@ -400,6 +401,7 @@ impl HomogeneousSpline {
             knots,
             poles,
             rational: self.rational,
+            periodic: false,
         })
     }
 
@@ -433,6 +435,7 @@ impl HomogeneousSpline {
             knots,
             poles,
             rational: self.rational,
+            periodic: self.periodic,
         })
     }
 
@@ -444,6 +447,7 @@ impl HomogeneousSpline {
     ///
     /// `None` where the degrees differ, or where a scaled pole leaves the finite
     /// range or loses its weight; this spline is then unchanged.
+    #[must_use = "`None` leaves `next` out"]
     pub fn append(&mut self, next: Self) -> Option<()> {
         let [_, end] = self.domain();
         let mut next = next.starting_at(end);
@@ -472,6 +476,7 @@ impl HomogeneousSpline {
         self.knots.extend_from_slice(&next.knots[degree + 1..]);
         self.poles.extend_from_slice(&next.poles[shared..]);
         self.rational |= next.rational;
+        self.periodic = false;
         Some(())
     }
 
@@ -532,7 +537,7 @@ impl HomogeneousSpline {
     /// Refuses a pole that is not finite and a weight of zero.
     pub fn into_curve(self) -> Result<NurbsCurve, NurbsError> {
         let poles = NurbsPoles3::from_lanes(self.points().collect(), self.weights())?;
-        NurbsCurve::new(self.degree, self.knots, poles, false)
+        NurbsCurve::new(self.degree, self.knots, poles, self.periodic)
     }
 
     /// The parameter curve of this spline, its first two coordinates.
@@ -547,7 +552,7 @@ impl HomogeneousSpline {
             .map(|point| Point2::new(point.x, point.y))
             .collect();
         let poles = PcurveNurbsPoles::from_lanes(points, self.weights())?;
-        PcurveNurbs::new(self.degree, self.knots, poles, false)
+        PcurveNurbs::new(self.degree, self.knots, poles, self.periodic)
     }
 }
 
@@ -568,7 +573,7 @@ impl NurbsCurve {
         {
             return Ok(self.clone());
         }
-        let part = spline.restricted(self.periodic(), range, slack)?;
+        let part = spline.restricted(range, slack)?;
         Ok(part.into_curve()?)
     }
 }
@@ -610,8 +615,10 @@ impl NurbsSurface {
                     lines.push(line.to_vec());
                     continue;
                 };
-                let part = HomogeneousSpline::new(degree, knots.to_vec(), line.to_vec(), rational)?
-                    .restricted(periodic, range, slack)?;
+                let mut line =
+                    HomogeneousSpline::new(degree, knots.to_vec(), line.to_vec(), rational)?;
+                line.periodic = periodic;
+                let part = line.restricted(range, slack)?;
                 lane = part.knots;
                 lines.push(part.poles);
             }

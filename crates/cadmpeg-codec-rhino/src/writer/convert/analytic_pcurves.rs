@@ -688,7 +688,7 @@ fn coedge_trace(
                 .support()
                 .and_then(|support| {
                     HomogeneousSpline::from(nurbs)
-                        .restricted(nurbs.periodic(), [from, to], RANGE_ROUNDING)
+                        .restricted([from, to], RANGE_ROUNDING)
                         .map_err(|error| error.to_string())
                         .and_then(|spline| Projection::new(&spline, &support, tolerance))
                 })

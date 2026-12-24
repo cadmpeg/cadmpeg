@@ -211,6 +211,11 @@ fn a_periodic_spline_is_cut_in_every_period_and_across_its_seam() {
         [5.0, 8.0],
         [12.5, 17.5],
         [0.0, 5.0],
+        [7.0, 7.0 + 1.0e-13],
+        [10.0, 10.0 + 1.0e-13],
+        [-3.0, -3.0 + 1.0e-13],
+        [10.0 - 1.0e-13, 10.0],
+        [10.0 - 1.0e-13, 10.0 + 1.0e-13],
     ] {
         let part = source.restricted(range, RANGE_ROUNDING).unwrap();
         assert_clamped(&part, range);
@@ -228,6 +233,23 @@ fn a_periodic_spline_is_cut_in_every_period_and_across_its_seam() {
         source.restricted([1.0, 6.5], RANGE_ROUNDING),
         Err(RestrictionError::ExceedsPeriod { .. })
     ));
+}
+
+#[test]
+fn a_short_range_of_a_clamped_periodic_spline_keeps_its_points() {
+    let whole = periodic_cubic()
+        .restricted([0.0, 5.0], RANGE_ROUNDING)
+        .unwrap();
+    let mut source = HomogeneousSpline::from(&whole);
+    source.periodic = true;
+    let source = source.into_curve().unwrap();
+    assert!(source.periodic());
+    for start in [7.0, 10.0, -3.0, -5.0] {
+        let range = [start, start + 1.0e-13];
+        let part = source.restricted(range, RANGE_ROUNDING).unwrap();
+        assert_clamped(&part, range);
+        assert_follows(&source, &part, &range, |t| t.rem_euclid(5.0));
+    }
 }
 
 #[test]
@@ -333,7 +355,7 @@ fn a_clamped_range_keeps_the_points_of_the_spline() {
         for (at, &lo) in breaks.iter().enumerate() {
             for &hi in &breaks[at + 1..] {
                 let piece = spline
-                    .restricted(false, [lo, hi], 0.0)
+                    .restricted([lo, hi], 0.0)
                     .expect("a range of the domain");
                 assert_eq!(piece.domain(), [lo, hi], "degree {degree}");
                 for share in [0.0, 0.2, 0.5, 0.9] {
@@ -365,6 +387,18 @@ fn a_range_without_a_part_is_refused_by_its_cause() {
     }
     assert!(matches!(
         source.restricted([-0.5, 1.0], RANGE_ROUNDING),
+        Err(RestrictionError::OutsideDomain { .. })
+    ));
+    // The period of this spline is wider than the finite numbers.
+    let endless = curve(
+        1,
+        &[-1.0e308, -1.0e308, 1.0e308, 1.0e308],
+        &[[1.0, 0.0, 0.0]; 2],
+        None,
+        true,
+    );
+    assert!(matches!(
+        endless.restricted([1.5e308, 1.6e308], RANGE_ROUNDING),
         Err(RestrictionError::OutsideDomain { .. })
     ));
     let open = curve(
@@ -541,7 +575,7 @@ fn a_higher_degree_keeps_the_points_of_a_rational_spline_over_two_spans() {
 #[test]
 fn an_appended_spline_keeps_its_points_and_takes_the_weight_of_the_joint() {
     let source = rational_quadratic();
-    let part = |range| HomogeneousSpline::from(&source).restricted(false, range, 0.0);
+    let part = |range| HomogeneousSpline::from(&source).restricted(range, 0.0);
     let mut joined = part([0.0, 1.0]).unwrap();
     let mut next = part([1.0, 2.0]).unwrap().starting_at(40.0);
     for lane in next.poles_mut().iter_mut().flatten() {

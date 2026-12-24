@@ -348,7 +348,7 @@ pub(super) fn pcurve_spline(
             forward,
         ),
         PcurveGeometry::Nurbs { nurbs } => HomogeneousSpline::from(nurbs)
-            .restricted(nurbs.periodic(), forward, RANGE_ROUNDING)
+            .restricted(forward, RANGE_ROUNDING)
             .map_err(|error| error.to_string())?,
         PcurveGeometry::Circle(_) | PcurveGeometry::Ellipse(_) | PcurveGeometry::Harmonic(_) => {
             // center + x cos t + y sin t, read from its points at 0, pi/2, pi.
