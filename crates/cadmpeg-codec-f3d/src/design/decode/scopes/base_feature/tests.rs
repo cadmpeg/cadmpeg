@@ -985,6 +985,82 @@ fn wide_zero_body_frame_reads_its_metadata_at_offset_37() {
     assert_eq!(zero_body_metadata(&unmarked, &scope), None);
 }
 
+/// A zero-body frame of 316 bytes with a `TagBodyBasedOnFaces` property block
+/// and the null history state.
+fn property_zero_body_frame() -> (Vec<u8>, DesignParameterScope) {
+    let (mut bytes, scope) = zero_body_frame_with_kind(316, 214, 85, ("427", "261"));
+    let key = b"TagBodyBasedOnFaces";
+    let kind = b"IntrinsicMetaTypebool";
+    let mut block = vec![1u8];
+    block.extend(1u32.to_le_bytes());
+    for text in [&key[..], &kind[..]] {
+        block.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
+        block.extend(text);
+    }
+    block.push(1);
+    bytes[20..74].copy_from_slice(&block);
+    bytes[78] = 1;
+    // The shared fixture stores the GUID count of the 258-byte form.
+    bytes[108] = 0;
+    for (offset, value) in [
+        (112, 36u32),
+        (191, 1),
+        (196, 77),
+        (206, u32::MAX),
+        (210, 12),
+        (238, scope.feature_ordinal.get()),
+    ] {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[195] = 1;
+    (bytes, scope)
+}
+
+#[test]
+fn a_zero_body_frame_with_a_property_block_states_an_empty_result_set() {
+    let (bytes, scope) = property_zero_body_frame();
+    let construction = exact_base_feature_construction(&bytes, &scope)
+        .unwrap()
+        .expect("the property zero-body frame is read");
+    let DesignBaseFeatureConstruction::ResultBodies {
+        bodies,
+        metadata_record,
+        metadata_record_offset,
+        metadata_field,
+        ..
+    } = construction
+    else {
+        panic!("the property zero-body frame selected another form");
+    };
+    assert_eq!(bodies.iter().count(), 0);
+    assert_eq!((metadata_record, metadata_record_offset), (77, 86));
+    assert_eq!(metadata_field, [0; 6]);
+
+    // Each byte that the form fixes refuses another value: the zero runs, the
+    // property name and value, the markers, the GUID count, the repeated
+    // reference, the state and the ordinal.
+    for offset in [
+        11, 19, 30, 73, 74, 77, 78, 79, 84, 85, 86, 100, 111, 112, 188, 191, 195, 196, 200, 206,
+        238,
+    ] {
+        let mut changed = bytes.clone();
+        changed[offset] ^= 2;
+        assert_eq!(zero_body_metadata(&changed, &scope), None, "byte {offset}");
+    }
+    let mut other_state = scope.clone();
+    other_state
+        .try_edit(|draft| draft.history_state_id = Some(5))
+        .unwrap();
+    assert_eq!(zero_body_metadata(&bytes, &other_state), None);
+    let mut stated = bytes;
+    stated[206..210].copy_from_slice(&5u32.to_le_bytes());
+    assert_eq!(
+        zero_body_metadata(&stated, &other_state),
+        Some((0, 77)),
+        "a frame that commits a state"
+    );
+}
+
 /// Whether the frame decodes, and the flag offset its construction keeps.
 fn null_reference_flag(bytes: &[u8], scope: &DesignParameterScope) -> (bool, Option<u64>) {
     exact_base_feature_construction(bytes, scope)

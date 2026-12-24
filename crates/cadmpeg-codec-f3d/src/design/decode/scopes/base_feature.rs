@@ -654,6 +654,7 @@ use crate::layout::base_feature_compact_result_body_count as compact_count;
 use crate::layout::base_feature_legacy_444_zero_body as legacy_444_zero_body;
 use crate::layout::base_feature_legacy_zero_body as legacy_zero_body;
 use crate::layout::base_feature_null_reference_count as null_count;
+use crate::layout::base_feature_property_zero_body as property_zero_body;
 use crate::layout::base_feature_result_body_entry as result_body_entry;
 use crate::layout::base_feature_result_body_prefix as result_body;
 use crate::layout::base_feature_suffix_result_body as suffix_layout;
@@ -1313,33 +1314,77 @@ fn exact_wide_zero_body_base_feature(
     })
 }
 
+/// Read the zero-body frame with a twelve-byte zero run before its GUID count
+/// and no property block.
 fn exact_wide_shifted_zero_body_base_feature(
     bytes: &[u8],
     scope: &DesignParameterScope,
     start: usize,
 ) -> Option<DesignBaseFeatureConstruction> {
-    use crate::records::feature::base_feature::DesignBaseFeatureResults;
-    if scope.byte_offset().checked_add(scope.frame_length()) != Some(scope.paired_byte_offset())
-        || bytes.get(
-            start + shifted_zero_body::ZERO_RUN_9..start + shifted_zero_body::ZERO_BODY_MARKER,
-        )? != [0; 9]
+    if bytes
+        .get(start + shifted_zero_body::ZERO_RUN_9..start + shifted_zero_body::ZERO_BODY_MARKER)?
+        != [0; 9]
         || bytes.get(start + shifted_zero_body::ZERO_BODY_MARKER) != Some(&1)
         || bytes.get(
             start + shifted_zero_body::ZERO_RUN_15
                 ..start + shifted_zero_body::SHARED_METADATA_MARKER,
         )? != [0; 15]
-        || bytes.get(start + shifted_zero_body::SHARED_METADATA_MARKER) != Some(&1)
+    {
+        return None;
+    }
+    shifted_zero_body_construction(bytes, scope, start)
+}
+
+/// Read the zero-body frame that stores a `TagBodyBasedOnFaces` property block.
+fn exact_property_zero_body_base_feature(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    start: usize,
+) -> Option<DesignBaseFeatureConstruction> {
+    if bytes
+        .get(start + property_zero_body::ZERO_RUN_9..start + property_zero_body::PROPERTY_BLOCK)?
+        != [0; 9]
+        || !is_body_based_on_faces(bytes, start + property_zero_body::PROPERTY_BLOCK)
         || bytes.get(
-            start + shifted_zero_body::ZERO_PADDING_12
-                ..start + shifted_zero_body::GUID_CODE_UNIT_COUNT,
+            start + property_zero_body::ZERO_RUN_4..start + property_zero_body::ZERO_BODY_MARKER,
+        )? != [0; 4]
+        || bytes.get(start + property_zero_body::ZERO_BODY_MARKER) != Some(&1)
+        || bytes.get(
+            start + property_zero_body::ZERO_RUN_6
+                ..start + property_zero_body::SHARED_METADATA_MARKER,
+        )? != [0; 6]
+    {
+        return None;
+    }
+    shifted_zero_body_construction(
+        bytes,
+        scope,
+        start + property_zero_body::SHARED_METADATA_MARKER
+            - shifted_zero_body::SHARED_METADATA_MARKER,
+    )
+}
+
+/// Read a zero-body frame from its shared-metadata marker on, where the marker
+/// is at its offset in the shifted wide form counted from `base`.
+fn shifted_zero_body_construction(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    base: usize,
+) -> Option<DesignBaseFeatureConstruction> {
+    use crate::records::feature::base_feature::DesignBaseFeatureResults;
+    if scope.byte_offset().checked_add(scope.frame_length()) != Some(scope.paired_byte_offset())
+        || bytes.get(base + shifted_zero_body::SHARED_METADATA_MARKER) != Some(&1)
+        || bytes.get(
+            base + shifted_zero_body::ZERO_PADDING_12
+                ..base + shifted_zero_body::GUID_CODE_UNIT_COUNT,
         )? != [0; 12]
-        || View::u32_le_at(bytes, start + shifted_zero_body::GUID_CODE_UNIT_COUNT)? != 36
+        || View::u32_le_at(bytes, base + shifted_zero_body::GUID_CODE_UNIT_COUNT)? != 36
     {
         return None;
     }
     let metadata_record = u32::try_from(View::u64_le_at(
         bytes,
-        start + shifted_zero_body::SHARED_METADATA_RECORD,
+        base + shifted_zero_body::SHARED_METADATA_RECORD,
     )?)
     .ok()?;
     if scope.reference_members().len() != 1
@@ -1351,28 +1396,30 @@ fn exact_wide_shifted_zero_body_base_feature(
     {
         return None;
     }
-    if bytes
-        .get(start + shifted_zero_body::ZERO_RUN_3..start + shifted_zero_body::REFERENCE_COUNT)?
+    if bytes.get(base + shifted_zero_body::ZERO_RUN_3..base + shifted_zero_body::REFERENCE_COUNT)?
         != [0; 3]
-        || View::u32_le_at(bytes, start + shifted_zero_body::REFERENCE_COUNT)?
+        || View::u32_le_at(bytes, base + shifted_zero_body::REFERENCE_COUNT)?
             != shifted_zero_body::REFERENCE_COUNT_VALUE
-        || bytes.get(start + shifted_zero_body::SCOPE_REFERENCE_MARKER)
+        || bytes.get(base + shifted_zero_body::SCOPE_REFERENCE_MARKER)
             != Some(&shifted_zero_body::SCOPE_REFERENCE_MARKER_VALUE)
-        || View::u32_le_at(bytes, start + shifted_zero_body::SCOPE_REFERENCE_RECORD)?
+        || View::u32_le_at(bytes, base + shifted_zero_body::SCOPE_REFERENCE_RECORD)?
             != metadata_record
         || bytes.get(
-            start + shifted_zero_body::SCOPE_REFERENCE_FIELD
-                ..start + shifted_zero_body::HISTORY_STATE,
+            base + shifted_zero_body::SCOPE_REFERENCE_FIELD
+                ..base + shifted_zero_body::HISTORY_STATE,
         )? != [0; 6]
     {
         return None;
     }
-    let history_state = View::u32_le_at(bytes, start + shifted_zero_body::HISTORY_STATE)?;
-    if u64::from(history_state) != u64::try_from(scope.history_state_id()?).ok()? {
+    let history_state = match View::u32_le_at(bytes, base + shifted_zero_body::HISTORY_STATE)? {
+        u32::MAX => None,
+        state => Some(i64::from(state)),
+    };
+    if history_state != scope.history_state_id() {
         return None;
     }
-    let kind_units = View::u32_le_at(bytes, start + shifted_zero_body::KIND_LENGTH)?;
-    let ordinal_offset = start
+    let kind_units = View::u32_le_at(bytes, base + shifted_zero_body::KIND_LENGTH)?;
+    let ordinal_offset = base
         .checked_add(shifted_zero_body::KIND_LENGTH)?
         .checked_add(4)?
         .checked_add(usize::try_from(kind_units.checked_mul(2)?).ok()?)?;
@@ -1384,12 +1431,12 @@ fn exact_wide_shifted_zero_body_base_feature(
         repeats_body_suffixes: false,
         bodies: DesignBaseFeatureResults::WithoutRepeatedFields(Vec::new()),
         metadata_record,
-        metadata_record_offset: scope.byte_offset()
-            + u64::try_from(shifted_zero_body::SHARED_METADATA_RECORD).ok()?,
+        metadata_record_offset: u64::try_from(base + shifted_zero_body::SHARED_METADATA_RECORD)
+            .ok()?,
         metadata_field: bytes
             .get(
-                start + shifted_zero_body::SHARED_METADATA_FIELD
-                    ..start + shifted_zero_body::ZERO_PADDING_12,
+                base + shifted_zero_body::SHARED_METADATA_FIELD
+                    ..base + shifted_zero_body::ZERO_PADDING_12,
             )?
             .to_vec()
             .into(),
@@ -1554,6 +1601,9 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             return Some(Ok(construction));
         }
         if let Some(construction) = exact_wide_shifted_zero_body_base_feature(bytes, scope, start) {
+            return Some(Ok(construction));
+        }
+        if let Some(construction) = exact_property_zero_body_base_feature(bytes, scope, start) {
             return Some(Ok(construction));
         }
         if legacy_444_263 && matches!(scope.frame_length(), 257 | 258) {
