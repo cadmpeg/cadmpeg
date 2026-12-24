@@ -17,6 +17,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, UnitVector3};
@@ -1154,6 +1155,99 @@ fn a_sensed_two_sided_turn_binds_both_angles() {
         if matches!(*start, Limit::Amount(Dimension::Parameter(_)))
             && matches!(*end, Limit::Amount(Dimension::Parameter(_)))));
     assert!(!unread.iter().any(|note| note.contains("second direction")));
+}
+
+/// A configuration can set the angle to zero.
+#[test]
+fn an_angle_of_zero_is_the_extent_of_the_revolve() {
+    let part = part(
+        r#"<Dimension Name="Angle">0deg</Dimension>"#,
+        &with_centreline(),
+        vec![about_y()],
+    );
+    let (revolve, unread) = part.revolve("Revolve1");
+    assert!(matches!(revolve.span, Some(Span::Between { end, .. })
+        if matches!(*end, Limit::Amount(Dimension::Parameter(_)))));
+    assert!(!unread
+        .iter()
+        .any(|note| note.contains("the angle of a revolve")));
+}
+
+/// A second angle without an end condition is an assumption.
+#[test]
+fn a_second_angle_alone_turns_the_revolve_both_ways() {
+    let part = part(
+        r#"<Dimension Name="D1">90deg</Dimension><Dimension Name="D2">30deg</Dimension>"#,
+        &with_centreline(),
+        vec![sensed(about_y(), TurnSense::Stored)],
+    );
+    let (revolve, unread) = part.revolve("Revolve1");
+    assert!(matches!(revolve.span, Some(Span::Between { start, end })
+        if matches!(*start, Limit::Amount(Dimension::Parameter(_)))
+            && matches!(*end, Limit::Amount(Dimension::Parameter(_)))));
+    assert!(!unread.iter().any(|note| note.contains("second direction")));
+    let objects = part.objects();
+    let (_, _, typed) = typed_timeline_with_read(&part.ir, &part.native, None, objects, &part.read);
+    let code = SldprtLossCode::DesignRevolveSecondAngleAssumed;
+    assert!(noted(&typed.operations, code).is_some());
+}
+
+/// Each side keeps its own dimension where one of them turns by zero.
+#[test]
+fn a_side_of_zero_does_not_take_the_angle_of_the_other_side() {
+    for (first, second) in [(0.0_f64, 30.0_f64), (30.0, 0.0)] {
+        let dimensions = format!(
+            r#"<Dimension Name="D1">{first}deg</Dimension><Dimension Name="D2">{second}deg</Dimension>"#
+        );
+        let part = part(
+            &dimensions,
+            &with_centreline(),
+            vec![sensed(about_y(), TurnSense::Stored)],
+        );
+        let (revolve, unread) = part.revolve("Revolve1");
+        let Some(Span::Between { start, end }) = revolve.span else {
+            panic!("{:?}", revolve.span)
+        };
+        let named = |limit: &Limit<Angle>, name: &str| {
+            let Limit::Amount(Dimension::Parameter(id)) = limit else {
+                panic!("{limit:?}")
+            };
+            assert!(id.as_str().ends_with(name), "{id:?}");
+        };
+        named(&end, ":0");
+        named(&start, ":1");
+        assert!(!unread.iter().any(|note| note.contains("revolve")));
+        assert!(part
+            .note(SldprtLossCode::DesignRevolveSenseAssumed)
+            .is_some());
+    }
+}
+
+/// An expression that the decoder does not evaluate stays the first side.
+#[test]
+fn a_two_sided_turn_keeps_a_first_side_whose_value_is_not_read() {
+    let mut part = part(
+        r#"<Dimension Name="D1">"turn" * 2</Dimension><Dimension Name="D2">30deg</Dimension>"#,
+        &with_centreline(),
+        vec![sensed(about_y(), TurnSense::Stored)],
+    );
+    state_end_condition(&mut part, "TwoSided");
+    let (revolve, unread) = part.revolve("Revolve1");
+    let Some(Span::Between { start, end }) = revolve.span else {
+        panic!("{:?}", revolve.span)
+    };
+    let parameter = |limit: &Limit<Angle>| match limit {
+        Limit::Amount(Dimension::Parameter(id)) => id.as_str().to_owned(),
+        limit => panic!("{limit:?}"),
+    };
+    assert!(parameter(&end).ends_with(":0"));
+    assert!(parameter(&start).ends_with(":1"));
+    assert!(!unread
+        .iter()
+        .any(|note| note.contains("the angle of a revolve")));
+    assert!(part
+        .note(SldprtLossCode::DesignRevolveSenseAssumed)
+        .is_some());
 }
 
 #[test]

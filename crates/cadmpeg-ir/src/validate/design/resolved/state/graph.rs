@@ -97,7 +97,17 @@ impl<'a> RefGraph<'a> {
             CodecError::malformed("resolved states hold too many records to index")
         })?;
         let workers = cadmpeg_core::parallelism();
-        let mut records = names.clone();
+        let mut seen: std::collections::HashSet<&'a str, FastBuildHasher> =
+            std::collections::HashSet::with_capacity_and_hasher(
+                names.len(),
+                FastBuildHasher::default(),
+            );
+        let mut records: Vec<&'a str> = names
+            .iter()
+            .copied()
+            .filter(|&id| seen.insert(id))
+            .collect();
+        drop(seen);
         parallel_sort_dedup_strs(&mut records, workers);
         let mut index =
             HashMap::with_capacity_and_hasher(records.len(), FastBuildHasher::default());
@@ -416,20 +426,11 @@ fn merge_dedup_strs<'a>(left: &[&'a str], right: &[&'a str]) -> Vec<&'a str> {
                 val
             }
         };
-        if out.last().copied() != Some(next) {
-            out.push(next);
-        }
+        debug_assert_ne!(out.last().copied(), Some(next));
+        out.push(next);
     }
-    for &val in &left[li..] {
-        if out.last().copied() != Some(val) {
-            out.push(val);
-        }
-    }
-    for &val in &right[ri..] {
-        if out.last().copied() != Some(val) {
-            out.push(val);
-        }
-    }
+    out.extend_from_slice(&left[li..]);
+    out.extend_from_slice(&right[ri..]);
     out
 }
 

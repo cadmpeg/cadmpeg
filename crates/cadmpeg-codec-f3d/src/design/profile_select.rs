@@ -157,6 +157,7 @@ mod cap_regions;
 mod compact_members;
 pub(crate) mod face_profile_sets;
 mod group_union;
+pub(crate) mod named_curves;
 mod own_rings;
 mod region_members;
 mod spatial_regions;
@@ -6303,6 +6304,47 @@ fn profile_curve_selection_candidates(
     cadmpeg_ir::design::ids::SketchId,
     Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
 )> {
+    let (sketch, curves) = profile_curve_selection_names(
+        group,
+        stream,
+        resolution,
+        allow_compact_fragments,
+        allow_missing,
+    )?;
+    let entities: std::collections::HashSet<_> = resolution
+        .sketch_entities
+        .iter()
+        .filter(|entity| {
+            entity.sketch == sketch
+                && !matches!(
+                    entity.geometry,
+                    SketchGeometry::Curve(PlanarCurve::Point(_))
+                )
+        })
+        .map(super::sketches::SketchEntity::id)
+        .collect();
+    if curves
+        .iter()
+        .flatten()
+        .any(|curve| !entities.contains(curve))
+    {
+        return None;
+    }
+    Some((sketch, curves))
+}
+
+/// The Sketch of a profile selection and the curves that each entry names, also
+/// where a named curve has no neutral entity.
+fn profile_curve_selection_names(
+    group: &DesignConstructionOperandGroup,
+    stream: &str,
+    resolution: &EntitySelectionPathResolution<'_>,
+    allow_compact_fragments: bool,
+    allow_missing: bool,
+) -> Option<(
+    cadmpeg_ir::design::ids::SketchId,
+    Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
+)> {
     macro_rules! available {
         ($value:expr) => {
             match $value {
@@ -6413,25 +6455,6 @@ fn profile_curve_selection_candidates(
             candidates.push(ids);
         }
         curves.extend(candidates);
-    }
-    let entities: std::collections::HashSet<_> = resolution
-        .sketch_entities
-        .iter()
-        .filter(|entity| {
-            entity.sketch == sketch
-                && !matches!(
-                    entity.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Point(_))
-                )
-        })
-        .map(super::sketches::SketchEntity::id)
-        .collect();
-    if curves
-        .iter()
-        .flatten()
-        .any(|curve| !entities.contains(curve))
-    {
-        return None;
     }
     Some((sketch, curves))
 }

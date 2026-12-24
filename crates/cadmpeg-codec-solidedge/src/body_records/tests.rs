@@ -44,3 +44,56 @@ fn records_that_do_not_end_at_the_end_value_do_not_read() {
     bytes.truncate(at - 3);
     assert_eq!(records(&bytes), None);
 }
+
+#[test]
+fn creator_records_skip_live_section_records_and_accept_extended_end() {
+    let mut live = vec![0_u8, 0x80, 2, 0x84];
+    live.extend(0x24_u32.to_le_bytes());
+    live.extend(105_u32.to_le_bytes());
+    live.extend(0_u32.to_le_bytes());
+    live.push(2);
+    let label = b"LIVE_SECTION";
+    live.extend(u32::try_from(label.len()).unwrap().to_le_bytes());
+    live.extend(label);
+    live.extend(1_u32.to_le_bytes());
+    live.extend(10_u32.to_le_bytes());
+    live.extend(1_u32.to_le_bytes());
+
+    let mut bytes = part_owner_bodies(1, &[body_record(1, 0x0c, 10, &[10], ""), live]);
+    let at = bytes.len() - 4;
+    bytes[at..at + 4].copy_from_slice(&31_u32.to_le_bytes());
+    assert_eq!(
+        super::creator_records(&bytes),
+        vec![super::CreatorEntry {
+            creator: 10,
+            body: super::CreatorBody {
+                kind: 1,
+                body_id: 1,
+                has_other_features: false,
+            },
+        }]
+    );
+}
+
+#[test]
+fn creator_records_reject_unknown_record_header() {
+    let mut bytes = part_owner_bodies(1, &[body_record(1, 0x0c, 10, &[10], "")]);
+    let at = bytes.len() - 4;
+    bytes.splice(at..at, [0_u8; 16]);
+    let count_at = 59 + 1 + 16 + 399;
+    bytes[count_at..count_at + 4].copy_from_slice(&2_u32.to_le_bytes());
+    assert!(super::creator_records(&bytes).is_empty());
+}
+
+#[test]
+fn reads_nonzero_body_style_from_record_tail() {
+    let mut rec = body_record(1, 0x0c, 10, &[10], "");
+    // Override body_id (tail+0 = 7) and style (tail+4 = 0x8000_0027) after 8-byte record head.
+    rec[8..12].copy_from_slice(&7u32.to_le_bytes());
+    rec[12..16].copy_from_slice(&0x8000_0027u32.to_le_bytes());
+    let bytes = part_owner_bodies(1, &[rec]);
+    let parsed = super::parse_records(&bytes).unwrap();
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].body_id, 7);
+    assert_eq!(parsed[0].style, 0x8000_0027);
+}
