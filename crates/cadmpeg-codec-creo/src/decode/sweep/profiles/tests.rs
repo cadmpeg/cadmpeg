@@ -188,9 +188,9 @@ fn a_circle_in_a_circle_is_its_hole_whatever_their_stored_winding() {
             .iter()
             .map(|profile| profile.entities()[0].reversed())
             .collect::<Vec<_>>();
-        assert_eq!(turns, [reversed, !reversed]);
-        assert!(ordered[0].area().abs() > ordered[1].area().abs());
-        assert!(ordered[0].area() * ordered[1].area() < 0.0);
+        assert_eq!(turns, [false, true]);
+        assert!(ordered[0].area() > -ordered[1].area());
+        assert!(ordered[1].area() < 0.0);
     }
 }
 

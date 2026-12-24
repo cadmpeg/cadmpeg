@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
-use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
@@ -504,32 +504,26 @@ pub(super) fn joint_record(
 }
 
 pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) -> Value {
+    let display = DisplayIndex::of(ir);
     let mut looks = Map::new();
-    for binding in &ir.model.appearance_bindings {
-        let AppearanceTarget::Body(id) = &binding.target.entity else {
+    for (id, name) in bodies {
+        let Some(look) = display.look(id) else {
             continue;
         };
-        if binding.target.path.is_some() || binding.target.state.is_some() {
-            continue;
-        }
-        let Some(name) = bodies.get(id) else { continue };
-        let Some(appearance) = ir
-            .model
-            .appearances
-            .iter()
-            .find(|a| a.id == binding.appearance)
-        else {
-            continue;
-        };
-        let Some(color) = appearance.base_color else {
-            continue;
-        };
+        let Some(color) = look.color else { continue };
         let channels = [color.r.get(), color.g.get(), color.b.get()]
             .map(|c| cadmpeg_core::convert::truncate_f64_to_u8((c * 255.0).round()));
         let [Some(r), Some(g), Some(b)] = channels else {
             continue;
         };
-        looks.insert(name.clone(), json!({"name": appearance.name.as_deref().unwrap_or("Custom"), "color": [r, g, b], "opacity": color.a.get()}));
+        let appearance = look
+            .appearance
+            .and_then(|appearance| appearance.name.as_deref())
+            .unwrap_or("Custom");
+        looks.insert(
+            name.clone(),
+            json!({"name": appearance, "color": [r, g, b], "opacity": color.a.get()}),
+        );
     }
     json!({"bodies": looks})
 }
@@ -537,7 +531,7 @@ pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
+    use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::topology::Color;
 
     fn assembly_ir() -> CadIr {
@@ -654,35 +648,24 @@ mod tests {
 
     #[test]
     fn writes_body_color_and_opacity() {
-        let mut ir = CadIr::empty();
-        let body: BodyId = "test:model:body#1".try_into().unwrap();
-        let appearance = "test:model:appearance#1".try_into().unwrap();
-        ir.model.appearances.push(Appearance {
-            id: appearance,
-            name: Some("Red".into()),
-            asset_guid: None,
-            library_id: None,
-            visual_guid: None,
-            physical_token: None,
-            schema: None,
-            category: None,
-            base_color: Some(Color::new(1.0, 0.0, 0.5, 0.75).unwrap()),
-            properties: BTreeMap::new(),
-            textures: Vec::new(),
-        });
-        ir.model.appearance_bindings.push(AppearanceBinding {
-            id: "test:model:appearance-binding#1".try_into().unwrap(),
-            target: AppearanceTarget::Body(body.clone()).into(),
-            appearance: ir.model.appearances[0].id.clone(),
-            precedence: None,
-            source_entity_id: None,
-            visible: None,
-            channels: BTreeMap::new(),
-            native_ref: None,
-        });
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let body = ir.geometry.bodies[0].id.clone();
+        ir.geometry.bodies[0].color = None;
+        cadmpeg_test_support::appearance::bind_color(
+            &mut ir,
+            AppearanceTarget::Body(body.clone()),
+            "Red",
+            Color::new(1.0, 0.0, 0.5, 0.75),
+        );
+        let bodies = BTreeMap::from([(body, "Body1".into())]);
         assert_eq!(
-            body_appearances(&ir, &BTreeMap::from([(body, "Body1".into())])),
+            body_appearances(&ir, &bodies),
             json!({"bodies": {"Body1": {"name": "Red", "color": [255, 0, 128], "opacity": 0.75}}})
+        );
+        ir.geometry.bodies[0].color = Color::new(0.0, 0.0, 1.0, 1.0);
+        assert_eq!(
+            body_appearances(&ir, &bodies),
+            json!({"bodies": {"Body1": {"name": "Custom", "color": [0, 0, 255], "opacity": 1.0}}})
         );
     }
 }

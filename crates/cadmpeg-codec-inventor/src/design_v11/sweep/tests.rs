@@ -7,7 +7,8 @@ use crate::design_v11::tests::section_features::{
 };
 use crate::feature::tests::{test_feature, test_property};
 use crate::feature::{PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::options::{BooleanOp, Targets};
+use cadmpeg_ir::design::selection::{Anchor, Picks};
 
 fn selection_kind(entity: u32) -> PmDcFeaturePropertyKind {
     PmDcFeaturePropertyKind::ProfileSelection {
@@ -106,6 +107,22 @@ fn sweep_operations_map_to_their_booleans() {
         1,
         crate::feature::PmDcFeatureEnumFamily::PartOperation,
         5,
+        4,
+    );
+    assert_eq!(
+        sweep_operands(&source, lookup(&properties))
+            .expect("intersect")
+            .boolean,
+        Boolean::Apply {
+            op: BooleanOp::Intersect,
+            targets: Some(Targets::unread(Anchor::Input))
+        }
+    );
+    set_enum(
+        &mut properties,
+        1,
+        crate::feature::PmDcFeatureEnumFamily::PartOperation,
+        5,
         5,
     );
     assert!(sweep_operands(&source, lookup(&properties)).is_none());
@@ -173,79 +190,95 @@ fn sweep_refuses_changed_slots_and_selections() {
 fn partial_projection_emits_unread_selections_and_losses() {
     use crate::feature::node::{NodeKind, Nodes};
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-    let (_, properties) = sweep_fixture();
-    let source = test_feature(20, 16, &[(0, 0), (1, 2), (2, 1), (11, 5), (15, 4)]);
-    let node = family_node(&source, "Sweep");
-    let mut other = node.clone();
-    other.id = cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#other")
-        .expect("feature id");
-    other.record = "inventor:pmdc:feature#other".to_owned();
-    other.ordinal = 1;
-    other.kind = NodeKind::Feature("Loft".to_owned());
-    let nodes = [node.clone(), other.clone()];
-    let reads = crate::design_v11::Reads {
-        nodes: Nodes {
-            nodes: &nodes,
-            operations: &crate::feature::operation::NO_OPERATIONS,
-        },
-        ..crate::design_v11::Reads::EMPTY
-    };
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let mut ir = crate::test_support::root_part_ir();
-    let mut losses = Vec::new();
-    crate::design_v11::project_history(&ctx, &mut ir, reads, false, &mut losses).expect("history");
-    let mut inventory = FeatureInventory::default();
-    inventory.features.push(source);
-    inventory.properties.extend(properties);
-    project(
-        &ctx,
-        &mut ir,
-        &inventory,
-        &[],
-        reads,
-        &std::collections::BTreeMap::new(),
-        &mut losses,
-    )
-    .expect("partial projection");
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id == node.id)
-        .expect("part feature");
-    let FeatureOperation::Sweep(sweep) = &feature.definition.operation else {
-        panic!("typed partial feature")
-    };
-    let SweepSection::Profile(profile) = &sweep.section else {
-        panic!("profile section")
-    };
-    assert!(matches!(profile.picks, Picks::Unread));
-    assert!(matches!(sweep.path.picks, Picks::Unread));
-    assert_eq!(sweep.guides.len(), 1);
-    assert!(matches!(sweep.guides[0].path.picks, Picks::Unread));
-    assert!(sweep.controls.orientation.is_none());
-    assert_eq!(
-        sweep.output.body,
-        Some(cadmpeg_ir::design::options::BodyForm::Solid)
-    );
-    let other = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id == other.id)
-        .expect("other feature");
-    assert!(matches!(
-        &other.definition.operation,
-        FeatureOperation::Native { kind, .. } if kind.as_str() == "inventor:Loft"
-    ));
-    let codes = losses
-        .iter()
-        .map(|note| note.code.local_code())
-        .collect::<Vec<_>>();
-    assert!(codes.contains(&"feature.sweep-definition-partial"));
-    assert!(codes.contains(&"feature.sweep-guide-rail-native"));
+    for (sections, further) in [(&[3][..], false), (&[3, 3][..], true)] {
+        let (_, mut properties) = sweep_fixture();
+        properties[0] = test_property(
+            0,
+            PmDcFeaturePropertyKind::References {
+                family: PmDcFeatureReferenceFamily::BoundaryPatch,
+                items: list(sections),
+            },
+        );
+        let source = test_feature(20, 16, &[(0, 0), (1, 2), (2, 1), (11, 5), (15, 4)]);
+        let node = family_node(&source, "Sweep");
+        let mut other = node.clone();
+        other.id = cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#other")
+            .expect("feature id");
+        other.record = "inventor:pmdc:feature#other".to_owned();
+        other.ordinal = 1;
+        other.kind = NodeKind::Feature("Loft".to_owned());
+        let nodes = [node.clone(), other.clone()];
+        let reads = crate::design_v11::Reads {
+            nodes: Nodes {
+                nodes: &nodes,
+                operations: &crate::feature::operation::NO_OPERATIONS,
+            },
+            ..crate::design_v11::Reads::EMPTY
+        };
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let mut ir = crate::test_support::root_part_ir();
+        let mut losses = Vec::new();
+        crate::design_v11::project_history(&ctx, &mut ir, reads, false, &mut losses)
+            .expect("history");
+        let mut inventory = FeatureInventory::default();
+        inventory.features.push(source);
+        inventory.properties.extend(properties);
+        project(
+            &ctx,
+            &mut ir,
+            &inventory,
+            &[],
+            reads,
+            &std::collections::BTreeMap::new(),
+            &mut losses,
+        )
+        .expect("partial projection");
+        let feature = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.id == node.id)
+            .expect("part feature");
+        let FeatureOperation::Sweep(sweep) = &feature.definition.operation else {
+            panic!("typed partial feature")
+        };
+        let SweepSection::Profile(profile) = &sweep.section else {
+            panic!("profile section")
+        };
+        assert!(matches!(profile.picks, Picks::Unread));
+        assert!(matches!(sweep.path.picks, Picks::Unread));
+        assert_eq!(sweep.guides.len(), 1);
+        assert!(matches!(sweep.guides[0].path.picks, Picks::Unread));
+        assert!(sweep.controls.orientation.is_none());
+        assert_eq!(
+            sweep.output.body,
+            Some(cadmpeg_ir::design::options::BodyForm::Solid)
+        );
+        let other = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.id == other.id)
+            .expect("other feature");
+        assert!(matches!(
+            &other.definition.operation,
+            FeatureOperation::Native { kind, .. } if kind.as_str() == "inventor:Loft"
+        ));
+        let codes = losses
+            .iter()
+            .map(|note| note.code.local_code())
+            .collect::<Vec<_>>();
+        assert!(codes.contains(&"feature.sweep-definition-partial"));
+        assert!(codes.contains(&"feature.sweep-guide-rail-native"));
+        assert_eq!(
+            losses
+                .iter()
+                .any(|note| note.message.contains("1 further section selection")),
+            further
+        );
+    }
 }
 
 #[test]

@@ -8,10 +8,12 @@ pub(crate) mod suppressed;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::PositiveReal;
 
 use crate::design::decode::components::{ComponentDefinition, StreamComponents};
 use crate::loss::F3dLossCode;
@@ -1517,12 +1519,13 @@ impl<'a> Projector<'a> {
         let mut jobs = Vec::new();
         for (ordinal, paths) in resolved {
             let first = rows_of(paths[0]);
+            let pose = cadmpeg_ir::transform::Transform::from_matrix(first);
             let agree = paths.iter().all(|path| {
-                rows_of(path)
-                    .iter()
-                    .flatten()
-                    .zip(first.iter().flatten())
-                    .all(|(left, right)| (left - right).abs() <= EPS_PATH_POSE_AGREE)
+                cadmpeg_ir::transform::Transform::from_matrix(rows_of(path))
+                    .zip(pose)
+                    .is_some_and(|(left, right)| {
+                        left.agrees_with(right, EPS_PATH_POSE_AGREE, EPS_PATH_POSE_AGREE)
+                    })
             });
             if agree {
                 jobs.push((
@@ -2778,15 +2781,8 @@ impl ComponentInserts {
 pub(crate) fn neutral_affine(
     transform: impl Into<[[f64; 4]; 4]>,
 ) -> Option<cadmpeg_ir::transform::Transform> {
-    let source = transform.into();
-    if source[3] != [0.0, 0.0, 0.0, 1.0] {
-        return None;
-    }
-    let mut rows = [source[0], source[1], source[2]];
-    for row in &mut rows {
-        row[3] *= 10.0;
-    }
-    cadmpeg_ir::transform::Transform::affine(rows)
+    cadmpeg_ir::transform::Transform::from_matrix(transform.into())?
+        .scaled_translation(PositiveReal::new(LEN_TO_MM)?)
 }
 
 /// A millimetre placement projected from source centimetres.

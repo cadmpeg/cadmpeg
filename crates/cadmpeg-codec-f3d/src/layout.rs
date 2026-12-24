@@ -814,8 +814,10 @@ pub(crate) mod draft_parting_group_suffix {
 ///
 /// Spec §3.1. Record length 57 B.
 pub(crate) mod draft_operation_prefix {
-    /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_10: usize = 11;
+    /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_9: usize = 11;
+    /// Offset of `property_presence` (`u8`). Spec §3.1.
+    pub(crate) const PROPERTY_PRESENCE: usize = 20;
     /// Offset of `form` (`u32`, little-endian). Spec §3.1.
     pub(crate) const FORM: usize = 21;
     /// Stated value of `form` (`u32`). Spec §3.1.
@@ -834,88 +836,32 @@ pub(crate) mod draft_operation_prefix {
     pub(crate) const OPPOSITE_ANGLE_REFERENCE: usize = 46;
 }
 
-/// Byte offsets for the `shell_wall_slot_scope_prefix` record.
+/// Byte offsets for the `shell_scope_prefix` record.
 ///
-/// Spec §3.1. Record length 23 B.
+/// Spec §3.1. Record length 21 B.
 ///
 /// ```text
-/// Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 23.
+/// Offsets are relative to the primary indexed scope header. An empty property block can follow the presence byte.
 /// ```
-pub(crate) mod shell_wall_slot_scope_prefix {
+pub(crate) mod shell_scope_prefix {
+    /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_9: usize = 11;
+    /// Offset of `property_presence` (`u8`). Spec §3.1.
+    pub(crate) const PROPERTY_PRESENCE: usize = 20;
+}
+
+/// Byte offsets for the `shell_scope_options` record.
+///
+/// Spec §3.1. Record length 2 B.
+///
+/// ```text
+/// Offsets are relative to the first option of a version-3 Shell scope. The optional wall slots follow. A version-2 scope stores only the first option.
+/// ```
+pub(crate) mod shell_scope_options {
     /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 23;
-    /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_10: usize = 11;
-    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
-    pub(crate) const TANGENT_CHAIN: usize = 21;
+    pub(crate) const LEN: usize = 2;
     /// Offset of `rounded_corners` (`u8`). Spec §3.1.
-    pub(crate) const ROUNDED_CORNERS: usize = 22;
-}
-
-/// Byte offsets for the `shell_compact_slot_scope_prefix` record.
-///
-/// Spec §3.1. Record length 22 B.
-///
-/// ```text
-/// Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 22.
-/// ```
-pub(crate) mod shell_compact_slot_scope_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 22;
-    /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_10: usize = 11;
-    /// Offset of `flag` (`u8`). Spec §3.1.
-    pub(crate) const FLAG: usize = 21;
-}
-
-/// Byte offsets for the `shell_marked_slot_scope_prefix` record.
-///
-/// Spec §3.1. Record length 26 B.
-///
-/// ```text
-/// Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 26.
-/// ```
-pub(crate) mod shell_marked_slot_scope_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 26;
-    /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_9: usize = 11;
-    /// Offset of `feature_form` (`u8`). Spec §3.1.
-    pub(crate) const FEATURE_FORM: usize = 20;
-    /// Stated value of `feature_form` (`u8`). Spec §3.1.
-    pub(crate) const FEATURE_FORM_VALUE: u8 = 1;
-    /// Offset of `flag` (`u8`). Spec §3.1.
-    pub(crate) const FLAG: usize = 21;
-    /// Offset of `zero_run_3` (`bytes[3]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_3: usize = 22;
-    /// Offset of `slot_marker` (`u8`). Spec §3.1.
-    pub(crate) const SLOT_MARKER: usize = 25;
-}
-
-/// Byte offsets for the `shell_counted_slot_scope_prefix` record.
-///
-/// Spec §3.1. Record length 27 B.
-///
-/// ```text
-/// Offsets are relative to the primary indexed scope header. The optional wall slots start at offset 27.
-/// ```
-pub(crate) mod shell_counted_slot_scope_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 27;
-    /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_9: usize = 11;
-    /// Offset of `feature_form` (`u8`). Spec §3.1.
-    pub(crate) const FEATURE_FORM: usize = 20;
-    /// Stated value of `feature_form` (`u8`). Spec §3.1.
-    pub(crate) const FEATURE_FORM_VALUE: u8 = 1;
-    /// Offset of `flag` (`u8`). Spec §3.1.
-    pub(crate) const FLAG: usize = 21;
-    /// Offset of `zero_run_3` (`bytes[3]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_3: usize = 22;
-    /// Offset of `slot_marker` (`u8`). Spec §3.1.
-    pub(crate) const SLOT_MARKER: usize = 25;
-    /// Offset of `prefix_byte` (`u8`). Spec §3.1.
-    pub(crate) const PREFIX_BYTE: usize = 26;
+    pub(crate) const ROUNDED_CORNERS: usize = 1;
 }
 
 /// Byte offsets for the `copy_paste_bodies_scope_prefix` record.
@@ -2926,18 +2872,6 @@ pub(crate) mod prefixed_cylinder_header {
     pub(crate) const ZERO_FLAG: usize = 24;
     /// Offset of `form_marker` (`u8`). Spec §3.1.
     pub(crate) const FORM_MARKER: usize = 25;
-}
-
-/// Byte offsets for the `counted_cylinder_reference` record.
-///
-/// Spec §3.1. Record length 15 B.
-pub(crate) mod counted_cylinder_reference {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 15;
-    /// Offset of `count` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const COUNT: usize = 0;
-    /// Offset of `reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const REFERENCE: usize = 4;
 }
 
 /// Byte offsets for the `typed_cylinder_prefix` record.
@@ -13141,6 +13075,18 @@ pub(crate) mod assembly_motion_suffix {
     pub(crate) const SUPPRESSED: usize = 0;
     /// Offset of `light_bulb` (`u8`). Spec §Assembly operands.
     pub(crate) const LIGHT_BULB: usize = 5;
+}
+
+/// Byte offsets for the `assembly_motion_v2_state` record.
+///
+/// Spec §Assembly operands. Record length 6 B.
+pub(crate) mod assembly_motion_v2_state {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 6;
+    /// Offset of `light_bulb` (`u8`). Spec §Assembly operands.
+    pub(crate) const LIGHT_BULB: usize = 0;
+    /// Offset of `suppressed` (`u8`). Spec §Assembly operands.
+    pub(crate) const SUPPRESSED: usize = 1;
 }
 
 /// Byte offsets for the `motion_link_rotation_scope` record.

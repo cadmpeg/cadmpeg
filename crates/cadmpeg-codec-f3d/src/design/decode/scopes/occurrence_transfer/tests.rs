@@ -36,7 +36,7 @@ fn relation(out: &mut Vec<u8>, index: u32, scope: u32, owner: u32, marked_gap: b
     out.extend_from_slice(&[0; 8]);
     reference(out, owner);
 }
-fn types() -> std::collections::HashMap<u64, (&'static str, u32)> {
+fn types() -> crate::design::decode::meta::StreamTypes<'static> {
     [
         (10, (OCCURRENCE_PLACEMENT_TYPE_GUID, 0)),
         (11, (COMPONENT_TYPE, 0)),

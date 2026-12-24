@@ -195,11 +195,24 @@ pub(crate) fn direct_binding(prim: &Prim<'_>) -> Option<(String, bool)> {
         })
 }
 
-/// The preview binding inherited from an ancestor, resolved by strength.
-pub(crate) fn inherited_preview(stage: &Stage<'_>, prim: &Prim<'_>) -> Option<(String, String)> {
+/// Whether `prim` authors a preview binding itself.
+pub(crate) fn states_preview(prim: &Prim<'_>) -> bool {
+    !prim
+        .relationship_targets("material:binding:preview")
+        .is_empty()
+}
+
+/// The preview binding inherited from an ancestor, resolved by strength, with
+/// the path of the ancestor. Only the ancestors below the prim `root` count,
+/// where it is given.
+pub(crate) fn inherited_preview(
+    stage: &Stage<'_>,
+    prim: &Prim<'_>,
+    root: Option<usize>,
+) -> Option<(String, String)> {
     let mut selected = None;
     let mut parent = prim.parent;
-    while let Some(index) = parent {
+    while let Some(index) = parent.filter(|index| Some(*index) != root) {
         let ancestor = stage.prims.get(index)?;
         let name = "material:binding:preview";
         if let Some(target) = ancestor.relationship_targets(name).into_iter().next() {

@@ -124,23 +124,10 @@ fn reference(axis: UnitVector3) -> [f64; 3] {
 
 /// The scale of a transform whose linear part is a positive similarity.
 fn similarity(transform: &Transform) -> Option<f64> {
-    let rows = transform.affine_rows();
-    let column = |axis: usize| [rows[0][axis], rows[1][axis], rows[2][axis]];
-    let columns = [column(0), column(1), column(2)];
-    let scale = dot(columns[0], columns[0]).sqrt();
-    if !(scale.is_finite() && scale > 0.0) {
-        return None;
-    }
-    for i in 0..3 {
-        for j in 0..3 {
-            let expected = if i == j { scale * scale } else { 0.0 };
-            if (dot(columns[i], columns[j]) - expected).abs() > SIMILARITY_TOLERANCE * scale * scale
-            {
-                return None;
-            }
-        }
-    }
-    (transform.orientation()? > 0.0).then_some(scale)
+    transform
+        .similarity(SIMILARITY_TOLERANCE)
+        .filter(|similarity| !similarity.mirrored)
+        .map(|similarity| similarity.scale.get())
 }
 
 fn transform_point(transform: &Transform, value: [f64; 3]) -> Option<[f64; 3]> {

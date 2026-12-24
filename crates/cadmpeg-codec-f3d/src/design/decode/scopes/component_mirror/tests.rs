@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
-
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::{
@@ -142,7 +140,7 @@ impl Mirror {
 
     fn read(&self, pairs: usize) -> Option<DesignComponentMirrorStep> {
         let bytes = self.bytes();
-        let types: StreamTypes<'_> = HashMap::from([
+        let types = StreamTypes::from_iter([
             (ITEM, (self.item_type, 0)),
             (PLACEMENT, (PLACEMENT_TYPE_GUID, 16)),
             (SELECTION, (PLANE_SELECTION_TYPE_GUID, 1)),

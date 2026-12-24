@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod face_senses;
+
 use super::{
     cap_coedge_ids, copy_ring_coedges, generated_extrusion_identity, push_rejected_extrusion,
     refused_lane_message, sketch_profiles_cover_generated_extrusion_sides, JoinedLaneRecords,
