@@ -2938,13 +2938,15 @@ pub(in crate::design) fn resolve_historical_faces_to_sketch(
                             .find_entity(resolution.entities, &use_.entity)
                             .filter(|e| e.sketch == candidate_sketch.id)
                             .is_some_and(|e| {
-                                let is_circle_or_arc = matches!(
+                                let is_round = matches!(
                                     &e.geometry,
                                     SketchGeometry::Curve(
-                                        PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. }
+                                        PlanarCurve::Circle { .. }
+                                            | PlanarCurve::Arc { .. }
+                                            | PlanarCurve::Ellipse { .. }
                                     )
                                 );
-                                (is_circle_or_arc || face_verts.len() >= 3)
+                                (is_round || face_verts.len() >= 3)
                                     && point_on_sketch_curve(
                                         p2,
                                         &e.geometry,
@@ -5012,7 +5014,11 @@ pub(in crate::design) fn selection_containing_points(
             let on_curve = profile_entities.iter().flatten().any(|entity| {
                 matches!(
                     &entity.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. })
+                    SketchGeometry::Curve(
+                        PlanarCurve::Circle { .. }
+                            | PlanarCurve::Arc { .. }
+                            | PlanarCurve::Ellipse { .. }
+                    )
                 ) && point_on_sketch_curve(p0, &entity.geometry, tolerance)
             });
             if !on_curve {

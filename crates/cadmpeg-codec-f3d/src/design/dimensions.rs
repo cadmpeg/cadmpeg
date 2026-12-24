@@ -5512,7 +5512,11 @@ fn point_on_curve_carrier(
 fn coordinate_resolution(point: Point2, geometry: &SketchGeometry) -> f64 {
     let radius = match geometry {
         SketchGeometry::Curve(
-            PlanarCurve::Circle { radius, .. } | PlanarCurve::Arc { radius, .. },
+            PlanarCurve::Circle { radius, .. }
+            | PlanarCurve::Arc { radius, .. }
+            | PlanarCurve::Ellipse {
+                radii: [radius, _], ..
+            },
         ) => radius.get(),
         _ => 0.0,
     };

@@ -754,10 +754,15 @@ fn circular_arc_loop_uses_analytic_containment_and_distance() {
         radius: positive_radius(0.5),
     };
 
-    assert!(boundary.contains_point(Point2::new(-1.0, 0.0)));
-    assert!(!boundary.contains_point(Point2::new(1.0, 0.0)));
-    assert!(!boundary.contains_point(Point2::new(-1.0, -2.0)));
-    assert!(!boundary.contains_point(Point2::new(-1.0, 2.0)));
+    for (point, inside) in [
+        ((-1.0, 0.0), true),
+        ((1.0, 0.0), false),
+        ((-1.0, -2.0), false),
+        ((-1.0, 2.0), false),
+    ] {
+        let held = boundary.contains_point(Point2::new(point.0, point.1));
+        assert_eq!(held, Some(inside), "{point:?}");
+    }
     assert!(boundary.strictly_contains(&hole));
 }
 

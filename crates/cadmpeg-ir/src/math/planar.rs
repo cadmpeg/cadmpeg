@@ -11,6 +11,7 @@ use crate::units::FinitePoint2;
 use std::cmp::Ordering;
 
 pub mod circle;
+pub mod ellipse;
 /// Bounded lines and circular arcs.
 pub mod segment;
 

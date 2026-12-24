@@ -24,6 +24,7 @@ use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::planar::ellipse;
 use cadmpeg_ir::math::planar::segment::{
     chord_distance, chords_meet, directed_angle_parameter, point_chord_distance, PlanarSegment,
 };
@@ -37,9 +38,12 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
-const EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12: f64 = 1.0e-12;
 const EPS_GEOMETRY_TANGENT_NESTED_LINE_PROFILE_E10: f64 = 1.0e-10;
 const EPS_GEOMETRY_ARC_ANGULAR_TOLERANCE_E9: f64 = 1.0e-9;
+/// How far along an elliptical arc, in radians of its parameter, the curvature
+/// with which it leaves its end is read. A circle that shares the tangent and
+/// the curvature of the end differs from the arc there.
+const ELLIPSE_DEPARTURE_STEP: f64 = 1.0e-3;
 
 macro_rules! geometric {
     ($value:expr) => {
@@ -264,6 +268,13 @@ impl Bounds {
             low: Point2::new(self.low.u.min(other.low.u), self.low.v.min(other.low.v)),
             high: Point2::new(self.high.u.max(other.high.u), self.high.v.max(other.high.v)),
         }
+    }
+
+    fn misses(self, other: Self) -> bool {
+        self.high.u < other.low.u
+            || other.high.u < self.low.u
+            || self.high.v < other.low.v
+            || other.high.v < self.low.v
     }
 
     fn excludes(self, point: Point2) -> bool {
@@ -1938,14 +1949,10 @@ fn assign_fragment(
 }
 
 impl SketchArrangementFace {
-    /// Whether the face holds `point`, decided by the exact lines and arcs
-    /// and the certified NURBS tubes of its boundary. `None` when a piece
+    /// Whether the face holds `point`. `None` when a piece of its boundary
     /// lies within `tolerance` of the point.
     fn holds(&self, point: Point2, tolerance: f64) -> Option<bool> {
-        self.pieces
-            .iter()
-            .all(|piece| piece.clears_point_by(point, tolerance))
-            .then(|| point_in_segment_loop(point, self.loop_segments()))
+        pieces_hold(&self.pieces, point, tolerance)
     }
 
     /// Whether the face holds the component of `members`, decided by the
@@ -1953,24 +1960,6 @@ impl SketchArrangementFace {
     /// boundary piece. `None` when no member node does.
     fn holds_component(&self, members: &[Point2], tolerance: f64) -> Option<bool> {
         members.iter().find_map(|node| self.holds(*node, tolerance))
-    }
-
-    /// The segments of the boundary pieces, each followed by a line to the
-    /// start of the next piece, so that the loop closes where adjacent
-    /// pieces evaluate a shared node differently.
-    fn loop_segments(&self) -> impl Iterator<Item = PlanarSegment> + '_ {
-        self.pieces
-            .iter()
-            .zip(self.pieces.iter().cycle().skip(1))
-            .flat_map(|(piece, next)| {
-                [
-                    piece.segment(),
-                    PlanarSegment::Line {
-                        start: piece.end(),
-                        end: next.start(),
-                    },
-                ]
-            })
     }
 }
 
@@ -4781,23 +4770,47 @@ fn sketch_arrangement_faces_with_nodes(
             }
         }
     }
-    let outside = work
-        .sketch_members(sketch, entities)
-        .into_iter()
-        .filter(|entity| !entity.construction && !arrangement_family(entity))
-        .filter(|entity| {
-            every_curve
-                || sketch
-                    .profiles
-                    .iter()
-                    .flatten()
-                    .any(|use_| &use_.entity == entity.id())
-        })
-        .map(|entity| {
-            let closes = entity.geometry.curve().is_some_and(PlanarCurve::closes);
-            (outside_curve_bounds(entity), closes)
-        })
-        .collect::<Vec<_>>();
+    // A profile loop with a curve outside the arrangement is one closed curve
+    // to the faces.
+    let mut outside = Vec::new();
+    let mut in_loops = HashSet::new();
+    for profile in &sketch.profiles {
+        let curves = profile
+            .iter()
+            .map(|use_| entity_map.get(&use_.entity).copied())
+            .collect::<Vec<_>>();
+        if curves
+            .iter()
+            .flatten()
+            .all(|curve| arrangement_family(curve))
+        {
+            continue;
+        }
+        in_loops.extend(profile.iter().map(|use_| &use_.entity));
+        let boxes = curves
+            .into_iter()
+            .map(|curve| arrangement_focus_bounds(curve?))
+            .collect::<Option<Vec<_>>>();
+        outside.push((
+            boxes.and_then(|boxes| polyline_bounds(&boxes.concat())),
+            true,
+        ));
+    }
+    if every_curve {
+        outside.extend(
+            work.sketch_members(sketch, entities)
+                .into_iter()
+                .filter(|entity| {
+                    !entity.construction
+                        && !arrangement_family(entity)
+                        && !in_loops.contains(entity.id())
+                })
+                .map(|entity| {
+                    let closes = entity.geometry.curve().is_some_and(PlanarCurve::closes);
+                    (outside_curve_bounds(entity), closes)
+                }),
+        );
+    }
     if !outside.is_empty() {
         let mut relations = faces
             .iter()
@@ -6467,62 +6480,95 @@ pub(super) fn region_containing_points(
     }
     let covers = |outer: usize| {
         let holes = nesting.inside(outer);
-        projected.iter().zip(&incidences).all(|(point, incident)| {
-            incident.contains(&outer)
-                || holes.iter().any(|hole| incident.contains(hole))
-                || incident.is_empty()
-                    && boundaries[outer].contains_point(*point)
-                    && holes
-                        .iter()
-                        .all(|hole| !boundaries[*hole].contains_point(*point))
-        })
+        every(projected.iter().zip(&incidences).map(|(point, incident)| {
+            if incident.contains(&outer) || holes.iter().any(|hole| incident.contains(hole)) {
+                Some(true)
+            } else if incident.is_empty() {
+                every(
+                    std::iter::once(boundaries[outer].contains_point(*point)).chain(
+                        holes.iter().map(|hole| {
+                            boundaries[*hole]
+                                .contains_point(*point)
+                                .map(|inside| !inside)
+                        }),
+                    ),
+                )
+            } else {
+                Some(false)
+            }
+        }))
     };
-    let closure_matches = (0..boundaries.len())
-        .filter(|&outer| covers(outer))
-        .collect::<Vec<_>>();
-    if let [outer] = closure_matches.as_slice() {
-        let mut converted_holes = Vec::new();
-        for hole in nesting.inside(*outer) {
-            let hole = geometric!(u32::try_from(*hole).ok());
-            converted_holes.push(hole);
-        }
-        return Ok(SketchProfileRegion::loops(
-            geometric!(u32::try_from(*outer).ok()),
-            converted_holes,
-        )
-        .ok());
-    }
-    if incidences.iter().any(|incident| !incident.is_empty()) {
-        return Ok(None);
-    }
-    let mut containing = Vec::new();
-    for (index, boundary) in boundaries.iter().enumerate() {
-        if projected
-            .iter()
-            .all(|point| boundary.contains_point(*point))
-        {
-            containing.push(index);
+    let mut closure_matches = Vec::new();
+    for outer in 0..boundaries.len() {
+        if geometric!(covers(outer)) {
+            closure_matches.push(outer);
         }
     }
-    if containing.iter().enumerate().any(|(left_index, left)| {
-        containing
-            .iter()
-            .skip(left_index + 1)
-            .any(|right| !nesting.related(*left, *right))
-    }) {
+    let outer = if let [outer] = closure_matches.as_slice() {
+        *outer
+    } else {
+        if incidences.iter().any(|incident| !incident.is_empty()) {
+            return Ok(None);
+        }
+        let mut containing = Vec::new();
+        for (index, boundary) in boundaries.iter().enumerate() {
+            let inside = every(
+                projected
+                    .iter()
+                    .map(|point| boundary.contains_point(*point)),
+            );
+            if geometric!(inside) {
+                containing.push(index);
+            }
+        }
+        if containing.iter().enumerate().any(|(left_index, left)| {
+            containing
+                .iter()
+                .skip(left_index + 1)
+                .any(|right| !nesting.related(*left, *right))
+        }) {
+            return Ok(None);
+        }
+        *geometric!(containing.iter().find(|candidate| {
+            containing
+                .iter()
+                .all(|other| other == *candidate || nesting.contains(*other, **candidate))
+        }))
+    };
+    // A loop that shares a part of the region with `outer` leaves the region
+    // open.
+    let bounds = |index: usize| profile_entities[index].bounds;
+    let clear = (0..boundaries.len()).all(|other| {
+        other == outer
+            || bounds(outer)
+                .zip(bounds(other))
+                .is_some_and(|(outer, other)| outer.misses(other))
+            || nested_or_apart(nesting, boundaries, outer, other)
+            || boundaries[outer].lies_beside(&boundaries[other], tolerance)
+    });
+    if !clear {
         return Ok(None);
     }
-    let &outer = geometric!(containing.iter().find(|candidate| {
-        containing
-            .iter()
-            .all(|other| other == *candidate || nesting.contains(*other, **candidate))
-    }));
     let mut converted_holes = Vec::new();
     for hole in nesting.inside(outer) {
         let hole = geometric!(u32::try_from(*hole).ok());
         converted_holes.push(hole);
     }
     Ok(SketchProfileRegion::loops(geometric!(u32::try_from(outer).ok()), converted_holes).ok())
+}
+
+/// Whether every answer is yes. One no decides, and without one an unknown
+/// answer leaves the whole unknown.
+fn every(answers: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
+    let mut all = Some(true);
+    for answer in answers {
+        match answer {
+            Some(true) => {}
+            Some(false) => return Some(false),
+            None => all = None,
+        }
+    }
+    all
 }
 
 /// Return true when every selected closed profile bounds a disjoint region.
@@ -6926,16 +6972,17 @@ impl ProfileBoundary {
         }
     }
 
-    fn contains_point(&self, point: Point2) -> bool {
+    /// Whether the loop holds `point`. `None` when a tube holds the point.
+    fn contains_point(&self, point: Point2) -> Option<bool> {
         if let Some((min, max)) = self.outer_bounds() {
             if point.u < min.u || point.u > max.u || point.v < min.v || point.v > max.v {
-                return false;
+                return Some(false);
             }
         }
         match self {
-            Self::Polygon(vertices) => point_in_polygon(point, vertices),
-            Self::CircularArcLoop(segments) => point_in_circular_arc_loop(point, segments),
-            Self::Circle { center, radius } => point_distance(*center, point) < radius.get(),
+            Self::Polygon(vertices) => Some(point_in_polygon(point, vertices)),
+            Self::CircularArcLoop(segments) => Some(point_in_circular_arc_loop(point, segments)),
+            Self::Circle { center, radius } => Some(point_distance(*center, point) < radius.get()),
             Self::CertifiedLoop(loop_) => loop_.contains_point(point),
         }
     }
@@ -7067,6 +7114,27 @@ impl ProfileBoundary {
         !intersects && !self.strictly_contains(other) && !other.strictly_contains(self)
     }
 
+    /// Whether two loops meet but hold no common part, as the loops on the two
+    /// sides of a divider: they meet only where a curve of one ends on the
+    /// other or runs along it, and neither holds a part of the other.
+    fn lies_beside(&self, other: &Self, tolerance: f64) -> bool {
+        let (Some(left), Some(right)) = (self.certified_loop(), other.certified_loop()) else {
+            return false;
+        };
+        let mut met = [HashSet::new(), HashSet::new()];
+        let meet_at_ends =
+            certified_pieces_related(&left.pieces, &right.pieces, |left_index, right_index| {
+                met[0].insert(left_index);
+                met[1].insert(right_index);
+                left.pieces[left_index].meets_at_ends(&right.pieces[right_index], tolerance)
+            });
+        let [met_left, met_right] = met;
+        meet_at_ends
+            && !met_left.is_empty()
+            && !left.holds_part_of(&right.pieces, &met_right, tolerance)
+            && !right.holds_part_of(&left.pieces, &met_left, tolerance)
+    }
+
     fn certified_loop(&self) -> Option<std::borrow::Cow<'_, CertifiedProfileLoop>> {
         use std::borrow::Cow;
 
@@ -7107,19 +7175,39 @@ impl CertifiedProfileLoop {
         Self::new(segments.into_iter().map(CertifiedPiece::Exact).collect())
     }
 
-    /// A point outside every tube has the winding number of the chord and
-    /// exact-segment loop, because each span deforms to its chord inside its
-    /// own tube without crossing the point.
-    fn contains_point(&self, point: Point2) -> bool {
-        self.pieces.iter().all(|piece| piece.clears_point(point))
-            && point_in_segment_loop(point, self.pieces.iter().map(CertifiedPiece::segment))
+    /// Whether the loop holds `point`. `None` when a tube holds the point, or
+    /// when it lies on an exact piece.
+    fn contains_point(&self, point: Point2) -> Option<bool> {
+        pieces_hold(&self.pieces, point, 0.0)
+    }
+
+    /// Whether the loop holds a part of the loop of `pieces`, of which `met`
+    /// are the pieces that meet it. Between two of those, the other loop stays
+    /// on the side of the first point after them.
+    fn holds_part_of(
+        &self,
+        pieces: &[CertifiedPiece],
+        met: &HashSet<usize>,
+        tolerance: f64,
+    ) -> bool {
+        met.iter().any(|&index| {
+            let piece = &pieces[index];
+            let next = (index + 1) % pieces.len();
+            let holds =
+                |point: Point2, margin: f64| pieces_hold(&self.pieces, point, margin) == Some(true);
+            piece
+                .samples()
+                .into_iter()
+                .any(|point| holds(point, piece.error() + tolerance))
+                || !met.contains(&next) && holds(pieces[next].start(), pieces[next].error())
+        })
     }
 
     fn strictly_contains(&self, inner: &Self) -> bool {
         inner
             .pieces
             .first()
-            .is_some_and(|piece| self.contains_point(piece.start()))
+            .is_some_and(|piece| self.contains_point(piece.start()) == Some(true))
             && certified_pieces_separated(&self.pieces, &inner.pieces)
     }
 }
@@ -7170,19 +7258,67 @@ impl CertifiedPiece {
         ]
     }
 
-    /// Whether `point` is off the piece, or outside the tube of a NURBS span.
-    fn clears_point(&self, point: Point2) -> bool {
-        self.clears_point_by(point, 0.0)
+    /// The farthest that the curve lies from the segment of the piece.
+    fn error(&self) -> f64 {
+        match self {
+            Self::Exact(_) => 0.0,
+            Self::Tube(tube) => tube.error,
+        }
     }
 
     /// Whether `point` lies farther than `margin` from the piece, or from the
-    /// tube of a NURBS span.
+    /// tube around it.
     fn clears_point_by(&self, point: Point2, margin: f64) -> bool {
-        match self {
-            Self::Exact(segment) => segment.distance(point) > margin,
-            Self::Tube(tube) => {
-                point_chord_distance(point, (tube.start, tube.end)) > tube.error + margin
+        self.segment().distance(point) > self.error() + margin
+    }
+
+    /// The start, the middle and the end of the segment of the piece.
+    fn samples(&self) -> [Point2; 3] {
+        let segment = self.segment();
+        let (start, end) = segment.ends();
+        let middle = match segment {
+            PlanarSegment::Line { .. } => {
+                Point2::new(f64::midpoint(start.u, end.u), f64::midpoint(start.v, end.v))
             }
+            PlanarSegment::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => {
+                let half = PlanarSegment::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle: f64::midpoint(start_angle, end_angle),
+                };
+                half.ends().1
+            }
+        };
+        [start, middle, end]
+    }
+
+    /// Whether two pieces that are not apart meet only where one of them ends,
+    /// or run along each other. A tube proves a meeting only at its ends.
+    fn meets_at_ends(&self, other: &Self, tolerance: f64) -> bool {
+        let near = |point: Point2, end: Point2| point_distance(point, end) <= tolerance;
+        let ends = [self.start(), self.end(), other.start(), other.end()];
+        match (self, other) {
+            (Self::Exact(left), Self::Exact(right)) => analytic_segment_intersections(left, right)
+                .is_none_or(|points| {
+                    points
+                        .into_iter()
+                        .flatten()
+                        .all(|point| ends.iter().any(|end| near(point, *end)))
+                }),
+            (Self::Exact(segment), Self::Tube(tube)) | (Self::Tube(tube), Self::Exact(segment)) => {
+                [tube.start, tube.end]
+                    .iter()
+                    .any(|end| segment.distance(*end) <= tolerance)
+            }
+            (Self::Tube(left), Self::Tube(right)) => [left.start, left.end]
+                .iter()
+                .any(|end| near(*end, right.start) || near(*end, right.end)),
         }
     }
 
@@ -7227,39 +7363,61 @@ impl CertifiedPiece {
     }
 }
 
-/// Tests only the piece pairs whose widened bounds overlap, by a sweep
-/// along `u`.
+/// Whether the loop of `pieces` holds `point`. `None` when a piece lies within
+/// `margin` of the point. Outside every tube the chords wind around the point
+/// as the curves do, because each curve deforms to its chord inside its own
+/// tube.
+fn pieces_hold(pieces: &[CertifiedPiece], point: Point2, margin: f64) -> Option<bool> {
+    pieces
+        .iter()
+        .all(|piece| piece.clears_point_by(point, margin))
+        .then(|| point_in_segment_loop(point, pieces.iter().map(CertifiedPiece::segment)))
+}
+
 fn certified_pieces_separated(left: &[CertifiedPiece], right: &[CertifiedPiece]) -> bool {
+    certified_pieces_related(left, right, |_, _| false)
+}
+
+/// Whether each pair of a piece of `left` and a piece of `right` is apart or
+/// has the relation `related`, which takes the indices of the two. Tests only
+/// the pairs whose widened bounds overlap, by a sweep along `u`.
+fn certified_pieces_related(
+    left: &[CertifiedPiece],
+    right: &[CertifiedPiece],
+    mut related: impl FnMut(usize, usize) -> bool,
+) -> bool {
+    let mut holds = |left_index: usize, right_index: usize| {
+        left[left_index].separated_from(&right[right_index]) || related(left_index, right_index)
+    };
     let mut events = Vec::with_capacity(left.len() + right.len());
     for (side, pieces) in [(0_usize, left), (1, right)] {
-        for piece in pieces {
+        for (index, piece) in pieces.iter().enumerate() {
             let Some(bounds) = sweep_bounds(piece) else {
-                return left
-                    .iter()
-                    .all(|left| right.iter().all(|right| left.separated_from(right)));
+                return (0..left.len())
+                    .all(|left| (0..right.len()).all(|right| holds(left, right)));
             };
-            events.push((side, bounds, piece));
+            events.push((side, bounds, index));
         }
     }
     events.sort_by(|first, second| first.1[0].u.total_cmp(&second.1[0].u));
-    let mut active: [Vec<([Point2; 2], &CertifiedPiece)>; 2] = [Vec::new(), Vec::new()];
-    for (side, bounds, piece) in events {
+    let mut active: [Vec<([Point2; 2], usize)>; 2] = [Vec::new(), Vec::new()];
+    for (side, bounds, index) in events {
         let [low, high] = bounds;
         let others = &mut active[1 - side];
         others.retain(|([_, other_high], _)| other_high.u >= low.u);
-        let touches = others.iter().any(|([other_low, other_high], other)| {
+        let unrelated = others.iter().any(|([other_low, other_high], other)| {
             other_low.v <= high.v
                 && low.v <= other_high.v
                 && !if side == 0 {
-                    piece.separated_from(other)
+                    holds(index, *other)
                 } else {
-                    other.separated_from(piece)
+                    holds(*other, index)
                 }
         });
-        if touches {
+        if unrelated {
             return false;
         }
-        active[side].push((bounds, piece));
+        active[side].push((bounds, index));
     }
     true
 }
@@ -7286,7 +7444,8 @@ fn sweep_bounds(piece: &CertifiedPiece) -> Option<[Point2; 2]> {
 }
 
 /// Whether each of `points` lies inside the closed profile loop `profile`;
-/// `None` when the loop's boundary is not resolved.
+/// `None` when the loop's boundary is not resolved, or when it is not known for
+/// a point.
 pub(super) fn profile_loop_contains_points(
     profile: &[crate::design::sketches::SketchEntityUse],
     entities: &[crate::design::sketches::SketchEntity],
@@ -7302,12 +7461,10 @@ pub(super) fn profile_loop_contains_points(
         work,
         ctx
     )?);
-    Ok(Some(
-        points
-            .iter()
-            .map(|point| boundary.contains_point(*point))
-            .collect(),
-    ))
+    Ok(points
+        .iter()
+        .map(|point| boundary.contains_point(*point))
+        .collect())
 }
 
 fn profile_boundary(
@@ -7689,84 +7846,86 @@ fn point_in_circular_arc_loop(point: Point2, segments: &[PlanarSegment]) -> bool
     point_in_segment_loop(point, segments.iter().copied())
 }
 
+/// Whether the closed loop of `segments` winds around `point`. Adjacent
+/// segments can evaluate their common end differently; a line closes the gap.
 fn point_in_segment_loop(point: Point2, segments: impl Iterator<Item = PlanarSegment>) -> bool {
-    segments
-        .map(|segment| match segment {
-            PlanarSegment::Line { start, end } => {
-                let crosses_up = start.v <= point.v && point.v < end.v;
-                let crosses_down = end.v <= point.v && point.v < start.v;
-                if !(crosses_up || crosses_down)
-                    || point.u
-                        >= start.u + (point.v - start.v) * (end.u - start.u) / (end.v - start.v)
-                {
-                    0
-                } else if crosses_up {
-                    1
-                } else {
-                    -1
-                }
-            }
+    let mut winding = 0;
+    let mut first = None;
+    let mut previous = None;
+    for segment in segments {
+        let (start, end) = segment.ends();
+        first.get_or_insert(start);
+        if let Some(previous) = previous.replace(end) {
+            winding += ray_winding(point, previous, start);
+        }
+        winding += match segment {
+            PlanarSegment::Line { .. } => ray_winding(point, start, end),
             PlanarSegment::Arc {
                 center,
                 radius,
                 start_angle,
                 end_angle,
-            } => horizontal_ray_arc_winding(point, center, radius.get(), start_angle, end_angle),
-        })
-        .sum::<i32>()
-        != 0
+            } => ray_arc_winding(
+                point,
+                (center, radius.get()),
+                end_angle - start_angle,
+                [start, end],
+            ),
+        };
+    }
+    if let (Some(first), Some(last)) = (first, previous) {
+        winding += ray_winding(point, last, first);
+    }
+    winding != 0
 }
 
-fn horizontal_ray_arc_winding(
-    point: Point2,
-    center: Point2,
-    radius: f64,
-    start_angle: f64,
-    end_angle: f64,
-) -> i32 {
-    let ordinate = (point.v - center.v) / radius;
-    if ordinate.abs() > 1.0 {
-        return 0;
-    }
-    let principal = ordinate.asin();
-    let sweep = end_angle - start_angle;
-    let angles = if principal.cos().abs() <= EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12 {
-        [Some(principal), None]
+/// The signed crossings of the ray from `point` along `u` with the line from
+/// `start` to `end`.
+fn ray_winding(point: Point2, start: Point2, end: Point2) -> i32 {
+    if !ray_crosses(point, start, end) {
+        0
+    } else if end.v > start.v {
+        1
     } else {
-        [Some(principal), Some(std::f64::consts::PI - principal)]
+        -1
+    }
+}
+
+/// The signed crossings of the ray from `point` along `u` with the arc from
+/// `start` to `end`: those of its chord, and a turn about a point in the cap
+/// between the chord and the arc. A point level with the chord has the same
+/// sum on both sides of it. The rule needs no angle of the point, so that the
+/// arc and its neighbours take a ray through their common end alike.
+fn ray_arc_winding(
+    point: Point2,
+    (center, radius): (Point2, f64),
+    sweep: f64,
+    [start, end]: [Point2; 2],
+) -> i32 {
+    let turn = if sweep > 0.0 { 1 } else { -1 };
+    if point_distance(point, center) >= radius {
+        return ray_winding(point, start, end);
+    }
+    if sweep.abs() >= std::f64::consts::TAU - FULL_CIRCLE_SPAN_TOLERANCE {
+        return ray_winding(point, start, end) + turn;
+    }
+    if start.v <= point.v && point.v < end.v {
+        return turn.max(0);
+    }
+    if end.v <= point.v && point.v < start.v {
+        return turn.min(0);
+    }
+    // A point level with a horizontal chord counts as above it.
+    let left_of_chord = match cadmpeg_ir::math::planar::orientation(start, end, point) {
+        Some(std::cmp::Ordering::Greater) => true,
+        Some(std::cmp::Ordering::Less) => false,
+        Some(std::cmp::Ordering::Equal) | None => end.u > start.u,
     };
-    angles
-        .into_iter()
-        .flatten()
-        .filter(|angle| center.u + radius * angle.cos() > point.u)
-        .filter_map(|angle| {
-            let parameter = directed_angle_parameter(angle, start_angle, end_angle)?;
-            let derivative = radius * angle.cos() * sweep;
-            let second_derivative = -radius * angle.sin() * sweep * sweep;
-            let direction = if parameter <= EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12
-                && derivative.abs() <= EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12
-            {
-                second_derivative
-            } else if parameter >= 1.0 - EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12
-                && derivative.abs() <= EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12
-            {
-                -second_derivative
-            } else {
-                derivative
-            };
-            if parameter <= EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12 {
-                (direction > 0.0).then_some(1)
-            } else if parameter >= 1.0 - EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12 {
-                (direction < 0.0).then_some(-1)
-            } else if direction > EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12 {
-                Some(1)
-            } else if direction < -EPS_GEOMETRY_HORIZONTAL_RAY_ARC_WINDING_E12 {
-                Some(-1)
-            } else {
-                None
-            }
-        })
-        .sum()
+    if left_of_chord == (turn < 0) {
+        turn
+    } else {
+        0
+    }
 }
 
 fn boundary_segment_max_distance(point: Point2, segment: &PlanarSegment) -> f64 {
@@ -8139,8 +8298,8 @@ pub(super) fn project_to_sketch(sketch: &crate::design::sketches::Sketch, point:
 }
 
 /// Whether `point` lies within `tolerance` of the bounded curve of `geometry`.
-/// A periodic spline, a conic other than a circle, and a text have no answer
-/// here and give `false`.
+/// A periodic spline, a parabola, a hyperbola, and a text have no answer here
+/// and give `false`.
 pub(super) fn point_on_sketch_curve(
     point: Point2,
     geometry: &SketchGeometry,
@@ -8170,6 +8329,26 @@ pub(super) fn point_on_sketch_curve(
                     end.get(),
                     tolerance / radius.get(),
                 )
+        }
+        PlanarCurve::Ellipse {
+            center,
+            major,
+            radii,
+            range,
+        } => {
+            let radii = radii.map(PositiveLength::get);
+            ellipse::parameter(point, center.get(), major.get(), radii, tolerance).is_some_and(
+                |parameter| {
+                    range.is_none_or(|[start, end]| {
+                        angle_in_sweep(
+                            parameter,
+                            start.get(),
+                            end.get(),
+                            tolerance / ellipse::speed(radii, parameter),
+                        )
+                    })
+                },
+            )
         }
         PlanarCurve::Nurbs(curve) => {
             if curve.periodic()
@@ -8565,15 +8744,15 @@ fn half_edge_departure(
         }) => {
             let counterclockwise = (range[1].get() >= range[0].get()) != reversed;
             let turn = if counterclockwise { 1.0 } else { -1.0 };
-            let (sin, cos) = range[usize::from(reversed)].get().portable_sin_cos();
+            let at = range[usize::from(reversed)].get();
+            let (sin, cos) = at.portable_sin_cos();
             let [along, across] = radii.map(PositiveLength::get);
+            let speed = ellipse::speed([along, across], at + turn * ELLIPSE_DEPARTURE_STEP);
             let (x, y) = (-turn * along * sin, turn * across * cos);
             let [axis_u, axis_v] = major.get();
             Departure {
                 angle: (x * axis_v + y * axis_u).portable_atan2(x * axis_u - y * axis_v),
-                curvature: DepartureCurvature::Exact(
-                    turn * along * across / x.portable_hypot(y).powi(3),
-                ),
+                curvature: DepartureCurvature::Exact(turn * along * across / speed.powi(3)),
             }
         }
         _ => {

@@ -6,7 +6,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use super::{DefiningRole, PlanarCurve};
 use crate::design::stated_relation::CurvePoint;
 use crate::eval::{finite_or_refusal, nurbs_pcurve_parameter_domain, nurbs_pcurve_uv};
-use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::{portable::Portable, Point2};
 use crate::units::FinitePoint2;
 
@@ -182,10 +182,7 @@ fn end_pole(spline: &PcurveNurbs, index: usize) -> Option<FinitePoint2> {
     } else {
         poles.count().checked_sub(1)?
     };
-    match poles {
-        PcurveNurbsPoles::Polynomial { points } => points.get(pole).copied(),
-        PcurveNurbsPoles::Rational { points } => points.get(pole).map(|pole| pole.point),
-    }
+    poles.point_at(pole)
 }
 
 /// The point of `spline` at an end of its knot domain.
