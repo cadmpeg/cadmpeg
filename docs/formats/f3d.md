@@ -179,7 +179,7 @@ The Design asset's `OGS.BlobFolder/OGS/DefaultScene/world` stores displayed worl
 
 A transform row starts with count `26` and `OverrideTransformAttribute`. Its fixed prefix is 181 bytes: the counted attribute name, prologue `00 00 00 00 01`, sixteen little-endian f32 values, bytes `01 01`, count `25`, and `PersistentPassiveNodePath`. The matrix starts at offset 61 and is column-major. Translation is in centimetres at elements 12, 13, and 14. Its bottom row is `(0,0,0,1)`. All coefficients are finite. Rotation columns have unit squared norm and zero pairwise dot product within `1e-6`; the determinant equals one within `1e-6`.
 
-The prefix is followed by a counted pointer string, a u32 little-endian element count, and that many 12-byte big-endian record indices. The pointer is hexadecimal text with an optional `0x` prefix and has at most 128 code units. The element count is even and below 1024. Its leading u32 is zero in an untagged element and `01 00 00 00` in a tagged element, and its remaining eight bytes give the index. A path can have all untagged elements, all tagged elements, or an untagged prefix followed by a tagged suffix. In a mixed path, the tagged suffix starts at a pair boundary after at least one untagged pair. Uniformly tagged and untagged paths carry Design record indices. A row binds the neutral occurrence whose complete chain of owning component definitions and occurrence carriers matches every path pair. A mixed path binds no neutral occurrence. For an occurrence binding, path pairs alternate the owning component-definition index and occurrence-carrier index, from the root design toward the occurrence. The final pair names the occurrence's own carrier. Each placement of a component definition has its own complete path. A descendant record index can repeat under different insertion paths; the ordered path identifies its instance. An insertion uses its placement carrier in the containing document; descendants continue with component-definition and carrier indices in the inserted document.
+The prefix is followed by a counted pointer string, a u32 little-endian element count, and that many 12-byte big-endian record indices. The pointer is hexadecimal text with an optional `0x` prefix and has at most 128 code units. The element count is even and below 1024. Its leading u32 is zero in an untagged element and `01 00 00 00` in a tagged element, and its remaining eight bytes give the index. A path can have all untagged elements, all tagged elements, or an untagged prefix followed by a tagged suffix. In a mixed path, the tagged suffix starts at a pair boundary after at least one untagged pair. Uniformly tagged and untagged paths carry Design record indices. A row binds the neutral occurrence whose complete chain of owning component definitions and occurrence carriers matches every path pair. A mixed path binds no neutral occurrence. For an occurrence binding, path pairs alternate the owning component-definition index and occurrence-carrier index, from the root design toward the occurrence. The final pair names the occurrence's own carrier. Each placement of a component definition has its own complete path. A descendant record index can repeat under different insertion paths; the ordered path identifies its instance. An insertion uses its placement carrier in the containing document; descendants continue with component-definition and carrier indices in the inserted document. The pairs after the pair of an external-reference occurrence (§1.4) therefore resolve only in the referenced document.
 
 The exact counted attribute name and more than 100 following bytes must close as one local grammar: pinned prologue and markers, a proper rigid matrix, the exact counted path class, a bounded pointer string, and the complete counted index run. This closure identifies a transform row from its retained stream bytes.
 
@@ -2997,6 +2997,32 @@ The typed-reference extended tail has four 51-byte references with inline
 type GUIDs. Its previous-history word follows the added reference. Its fixed
 fields are in [the typed layout table](../layouts/f3d.md#assembly_version_three_typed_extended_tail).
 
+A fixed `Assemble` layout below can also read a version-3 scope. The decoder
+reads such a scope with the version-3 grammar when all these conditions hold:
+
+- The span is 627, 633, 637, 692, or 732 bytes, and the class pair is not
+  283/264 or 347/260.
+- `K` is `0`, and both connectors store a matrix.
+- The alignment-owner references name the alignment lanes of the fixed layout:
+  angle, Z, X, and Y.
+- The four alignment owners are the last four entries of the reference table, in
+  the order angle, X, Y, and Z. The owners of the scope have the count and the
+  local ordinals of the fixed layout.
+- Both locator references name typed operand paths.
+- The joint reference, the state bytes, and the tail are those of the version-3
+  grammar.
+
+The joint then states the facing, and the first key of each path places its
+occurrence. A joint reference to a record at another index that does not bind
+is open (DR-250), and the decoder reports `assembly.motion-binding-assumed`.
+Flag bytes other than `00 00`, and other than `01 00` in a suppressed scope, are
+open (DR-249), and the decoder reports `assembly.no-result-paths-assumed`. The
+operand paths are assumed to name the operands in both cases. A scope with a
+path that skips its wrapper index follows the rule above. The decoder reads each other version-3
+scope that a fixed layout admits with that layout. Where that layout stores no
+facing byte, the decoder reports `assembly.scope-grammar-unread`: the joint
+states no facing, and the joint reference and the flag bytes are not read for it.
+
 Version 5 uses the same type GUID and field order with these extensions.
 Its joint reference selects type version 6.
 Nine zero bytes follow the facing byte's two zero bytes. Each connector
@@ -3543,7 +3569,7 @@ A version-3 `Assemble` scope can reference a joint record at another index than 
 - The two flag bytes of the scope tail are `00 00`, or `01 00` in a suppressed scope.
 - Each path that is not a root path leads through all its keys to a projected occurrence.
 
-Another scope with a joint record at another index is open (DR-250). Its connectors keep their frames without an occurrence, and the decoder reports `assembly.connector-operands-assumed` and `assembly.motion-binding-assumed`.
+Another scope with a joint record at another index is open (DR-250). Its connectors keep their frames without an occurrence, and the decoder reports `assembly.connector-operands-assumed` and `assembly.motion-binding-assumed`. A scope that a fixed `Assemble` layout also reads follows the rules for these scopes in "Assembly operands".
 
 A freedom entry stores, in order: the lock byte, an LP-UTF16 expression, an f64, a u32 word, the u32 freedom code, and an f64 value. The first f64 is the maximum of a rotation whose limits are enabled, in radians, and π in every other entry. The word is `3` in an entry whose freedom is not driven; the expression is then empty and the value `0`. The word is `2` in an entry whose freedom is driven by the expression, and the value is the driven coordinate in radians or centimetres. The word can also be `1`, with an empty expression and a value (DR-94).
 
