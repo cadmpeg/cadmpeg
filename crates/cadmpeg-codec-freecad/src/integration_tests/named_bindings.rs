@@ -249,9 +249,30 @@ fn named_constraint_path_grammar_and_ambiguity() {
                 .losses
                 .iter()
                 .any(|note| note.code == loss.note("").code));
+        }
+        let unheld = crate::loss::FreecadLossCode::ParameterBindingUnheld
+            .note("")
+            .code;
+        let charged = result
+            .report()
+            .losses
+            .iter()
+            .filter(|note| note.code == unheld)
+            .collect::<Vec<_>>();
+        if bound {
+            assert!(charged.is_empty(), "{paths:?}: {charged:?}");
         } else {
-            assert!(
-                crate::test_support::non_component_losses(result.report()).is_empty(),
+            let [note] = charged.as_slice() else {
+                panic!("{paths:?}: {charged:?}")
+            };
+            for path in &paths {
+                assert!(note.message.contains(&format!("{path} = Sheet.w")));
+            }
+        }
+        if loss.is_none() {
+            assert_eq!(
+                crate::test_support::non_component_losses(result.report()).len(),
+                usize::from(!bound),
                 "{paths:?}"
             );
         }
@@ -541,4 +562,67 @@ fn named_constraint_recipe_profiles_constraints_and_body_measures() {
             }
         }
     }
+}
+
+#[test]
+fn a_binding_that_no_parameter_holds_or_reads_is_named() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4"><Object name="Sheet" type="Spreadsheet::Sheet"/><Object name="Box" type="Part::Box"/><Object name="Group" type="App::Part"/><Object name="Twin" type="App::Part"/></Objects>
+<ObjectData Count="4">
+<Object name="Sheet"><Properties Count="2"><Property name="Label" type="App::PropertyString"><String value="Sizes"/></Property><Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="1"><Cell address="A1" alias="depth" content="=12 mm"/></Cells></Property></Properties></Object>
+<Object name="Box"><Properties Count="4">
+<Property name="Length" type="App::PropertyLength"><Float value="12"/></Property>
+<Property name="Width" type="App::PropertyLength"><Float value="3"/></Property>
+<Property name="Height" type="App::PropertyLength"><Float value="4"/></Property>
+<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="2"><Expression path="Length" expression="&lt;&lt;Sizes&gt;&gt;.depth"/><Expression path="Width" expression="&lt;&lt;Twins&gt;&gt;.depth"/></ExpressionEngine></Property>
+</Properties></Object>
+<Object name="Group"><Properties Count="2"><Property name="Label" type="App::PropertyString"><String value="Twins"/></Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path=".Placement.Base.x" expression="&lt;&lt;Sizes&gt;&gt;.depth"/></ExpressionEngine></Property></Properties></Object>
+<Object name="Twin"><Properties Count="1"><Property name="Label" type="App::PropertyString"><String value="Twins"/></Property></Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("synthetic document");
+    assert_valid_document(result.ir());
+    let parameter = |id: &str| {
+        let parameter = result
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id.as_str() == id)
+            .unwrap_or_else(|| panic!("{id}"));
+        cadmpeg_core::serde_erase::json::to_value(&parameter.definition).unwrap()
+    };
+    let length = parameter("fcstd:design:parameter#Box:Length");
+    assert_eq!(length["value"]["kind"], "neutral", "{length}");
+    assert_eq!(
+        length["value"]["value"]["refs"][0]["target"]["value"],
+        "fcstd:design:parameter#Sheet:cell:A1"
+    );
+    let messages = |code: crate::loss::FreecadLossCode| {
+        let code = code.note("").code;
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|note| note.code == code)
+            .map(|note| note.message.clone())
+            .collect::<Vec<_>>()
+    };
+    // Two objects have the label `Twins`, so the label names neither.
+    let dropped = messages(crate::loss::FreecadLossCode::ParameterDependencyDropped);
+    assert!(
+        matches!(dropped.as_slice(), [message] if message.contains("Box:Width")
+            && message.contains("<<Twins>>.depth")),
+        "{dropped:?}"
+    );
+    let unheld = messages(crate::loss::FreecadLossCode::ParameterBindingUnheld);
+    assert!(
+        matches!(unheld.as_slice(), [message] if message.contains("Group")
+            && message.contains(".Placement.Base.x = <<Sizes>>.depth")),
+        "{unheld:?}"
+    );
 }
