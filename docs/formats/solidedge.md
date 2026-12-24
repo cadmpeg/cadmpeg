@@ -555,7 +555,12 @@ A `CLSID_JMGroup` feature is a mirror copy or a pattern.
 
 The `u32` at object offset 12 of a `CLSID_JMGroup` object is its suppressed
 state. The value `1` states that the feature is suppressed and the value `0`
-states that it is not.
+states that it is not. Standalone `CLSID_JProfile` sketches hold `0` at offset
+8 across observed files and carry no suppression state, so the decoder leaves
+`suppressed` absent without charging `feature.suppression-unread`. The
+suppression bit for `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and
+`ReferencePlaneObject` has no confirmed positive case on listed features and
+continues to charge `feature.suppression-unread` (DR-9983).
 
 The last-feature identifier of the navigator (§4.1) is the rollback
 position. The features up to and including that feature are built. The

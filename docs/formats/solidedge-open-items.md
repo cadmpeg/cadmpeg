@@ -579,3 +579,11 @@ Compare the slots, the proxy records and the construction bodies.
 **Known.** Section 7.8 states the face, angle, mode, and neutral-plane slots of `JMAddDraftAssocFuntionEx` and the face, reference, distance, and mode slots of `SEMoveFaceAssocFunction`. Each function appears in only two design groups across the observed documents. The decoder emits `Draft` and `MoveFaces` with `feature.draft-assumed` and `feature.move-face-assumed`.
 
 **Need.** Save paired parts changing only draft pull direction, draft angle sign, draft mode, move-face distance sign, move-face pivot/target reference, and live-rule/mode options. Compare the function slots and resulting face geometry.
+
+### DR-9983. Suppression bit for construction, coordinate-system, and plane objects
+
+**Question.** Which state-word bit marks a listed `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, or `ReferencePlaneObject` as suppressed?
+
+**Known.** Section 4.2 defines bit `0x10` of the offset-8 state word on `CLSID_JMPart`. The offset-12 word on `CLSID_JMConstruction`, `CLSID_JMCoordinateSystem`, and `CLSID_SERegionProfile` shares the `0x0500xxxx` shape, but no observed object sets bit `0x10`. Listed `ReferencePlaneObject` entries never set bit `0x10` at offset 8; an unlisted plane referenced by the local plane owner and a sketch sets `0x10` inconclusively. `CLSID_JProfile` holds `0` at offset 8 in every observed object and no longer charges `feature.suppression-unread`.
+
+**Need.** Save paired documents toggling suppression on a listed construction surface, a listed user coordinate system, and a listed reference plane. Compare the offset-8 and offset-12 state words against the unsuppressed baseline.
