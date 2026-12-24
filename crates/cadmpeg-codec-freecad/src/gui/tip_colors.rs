@@ -16,9 +16,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::lists::GuiMaterial;
-use super::plan::{
-    binding_id, provider_identity_key, shape_material_appearance_id, AppearancePlan,
-};
+use super::plan::{binding_id, provider_identity_key, tip_material_appearance_id, AppearancePlan};
 use super::shape_appearance::material_appearance;
 use super::shape_index::{displayed_shape_topology, GuiLookups};
 use super::{property_record_provenance, push_gui_appearance_loss, Graph, GuiSources};
@@ -185,24 +183,18 @@ pub(super) fn bind(
             continue;
         }
 
-        let tip_key = provider_identity_key(tip_provider.name);
         let body_key = provider_identity_key(provider.name);
-        let known = plan
-            .appearances
-            .iter()
-            .map(|appearance| appearance.id.clone())
-            .collect::<HashSet<_>>();
         let mut binding_index = 0;
         for (index, (material, topology_ids)) in materials.iter().zip(&faces).enumerate() {
-            let appearance = shape_material_appearance_id(&tip_key, index)?;
-            if !known.contains(&appearance) {
-                plan.appearances.push(material_appearance(
-                    appearance.clone(),
-                    tip_provider.name,
-                    index,
-                    material,
-                )?);
-            }
+            // The Body has its own appearances: its physical material can be
+            // another one than that of the Tip.
+            let appearance = tip_material_appearance_id(&body_key, index)?;
+            plan.appearances.push(material_appearance(
+                appearance.clone(),
+                tip_provider.name,
+                index,
+                material,
+            )?);
             for topology_id in topology_ids.iter().collect::<BTreeSet<_>>() {
                 let Some(position) = request.lookups.topology.faces.position(topology_id) else {
                     continue;

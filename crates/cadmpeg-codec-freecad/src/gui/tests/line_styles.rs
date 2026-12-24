@@ -73,6 +73,29 @@ fn a_line_material_gives_the_color_where_no_line_color_is_stored() {
     assert_valid_document(decoded.ir());
 }
 
+/// The opacity comes from `transparency`; the low byte of the packed color
+/// does not state it.
+#[test]
+fn the_transparency_of_a_line_material_gives_its_opacity() {
+    let stored = r#"diffuseColor="437918463" specularColor="255" emissiveColor="255" shininess="1.0000000000000000" transparency="0.0000000000000000""#;
+    for (packed, transparency, alpha) in [
+        ("437918208", "0.0000000000000000", 1.0),
+        ("437918463", "0.2500000000000000", 0.75),
+    ] {
+        let changed = stored
+            .replace("437918463", packed)
+            .replace("0.0000000000000000", transparency);
+        let decoded = decode(with_gui(
+            GUI_MODEL,
+            &[NO_LINE_COLOR, NO_LINE_ARRAY, (stored, &changed)],
+        ));
+        assert_eq!(
+            edge_appearance(&decoded).base_color,
+            Color::from_rgba8(0x1a, 0x1a, 0x1a, 0xff).with_alpha(alpha)
+        );
+    }
+}
+
 #[test]
 fn a_color_array_keeps_the_width_where_no_default_color_is_stored() {
     let source = with_gui(

@@ -7,9 +7,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::SourceProvenance;
 
-use super::color::decode_color;
 use super::plan::{
     binding_id, edge_appearance_id, provider_identity_key, vertex_appearance_id, AppearancePlan,
 };
@@ -45,7 +45,7 @@ pub(super) struct PrimitiveAppearanceSource<'a> {
     pub(super) provider_name: &'a str,
     pub(super) object_id: &'a str,
     /// Absent where the provider stores a size and no color.
-    pub(super) packed_color: Option<u32>,
+    pub(super) base_color: Option<Color>,
     pub(super) style: PrimitiveStyle,
     pub(super) payload_ids: &'a [&'a str],
     pub(super) provenance: SourceProvenance,
@@ -61,7 +61,7 @@ pub(super) fn transfer_primitive_appearance(
     let PrimitiveAppearanceSource {
         provider_name,
         object_id,
-        packed_color,
+        base_color,
         style,
         payload_ids,
         provenance,
@@ -126,7 +126,7 @@ pub(super) fn transfer_primitive_appearance(
             provenance,
         );
     }
-    if packed_color.is_none() && admitted_size.is_none() {
+    if base_color.is_none() && admitted_size.is_none() {
         return Ok(());
     }
     plan.appearances.push(Appearance {
@@ -138,9 +138,7 @@ pub(super) fn transfer_primitive_appearance(
         physical_token: None,
         schema: Some(format!("FCStd ViewProvider {label} style")),
         category: None,
-        base_color: packed_color
-            .map(|packed| decode_color(packed, None))
-            .transpose()?,
+        base_color,
         textures: Vec::new(),
         properties: admitted_size
             .map(|width| [(property, width)].into())

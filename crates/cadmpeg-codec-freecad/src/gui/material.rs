@@ -120,22 +120,26 @@ impl<'a> MaterialElement<'a> {
     }
 }
 
-/// The packed color of a provider's lines or points: `color`, or, where the
-/// provider stores no such property, the diffuse color of `material`.
+/// The color of a provider's lines or points: `color`, or, where the provider
+/// stores no such property, the diffuse color of `material` with the opacity
+/// that its `transparency` states.
 pub(super) fn primitive_color(
     values: &HashMap<&str, roxmltree::Node<'_, '_>>,
     color: &str,
     material: &str,
     requires_alpha_conversion: bool,
-) -> Option<u32> {
+) -> Result<Option<Color>, CodecError> {
     if let Some(node) = values.get(color) {
         return node
-            .attribute("value")?
-            .parse::<u32>()
-            .ok()
-            .map(|value| convert_packed_alpha(value, requires_alpha_conversion));
+            .attribute("value")
+            .and_then(|value| value.parse::<u32>().ok())
+            .map(|value| convert_packed_alpha(value, requires_alpha_conversion))
+            .map(|packed| decode_color(packed, None))
+            .transpose();
     }
-    MaterialElement::new(*values.get(material)?, requires_alpha_conversion).diffuse()
+    values.get(material).map_or(Ok(None), |material| {
+        MaterialElement::new(*material, requires_alpha_conversion).base_color()
+    })
 }
 
 /// Reports the images of `count` materials of one property, which stay in the

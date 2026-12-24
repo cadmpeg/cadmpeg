@@ -2067,8 +2067,10 @@ Body's placement, does not take part. When one pair differs, the list stays nati
 An object with a shape can store `ShapeMaterial`, a `Materials::PropertyMaterial`, among its
 application properties. It is not the `ShapeMaterial` of the view provider. Its value is only the
 `uuid` of a material; the document stores no name, density, or other value of that material. The UUID
-is the physical-material token of each shape appearance of the same object. The UUID in a material
-list belongs to the visual material and can be empty while the object names a material.
+is the physical-material token of each shape appearance of the same object, the colors of its single
+faces included. The faces of a Body that show the materials of its `Tip` have the token of the Body,
+not that of the `Tip`. The UUID in a material list belongs to the visual material and can be empty
+while the object names a material.
 
 The view provider of an `App::Link` stores `OverrideMaterial` and `ShapeMaterial`. When
 `OverrideMaterial` is true, the material holds over everything that the linked object states, for

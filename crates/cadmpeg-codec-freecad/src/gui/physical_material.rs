@@ -7,6 +7,14 @@ use super::plan::{provider_identity_key, AppearancePlan};
 use super::Graph;
 use crate::native::PropertyRecord;
 
+/// The appearances of the faces of a provider, one for each entry of a list:
+/// its materials, its face colors, and the materials of a Tip on its Body.
+const FACE_LISTS: [&str; 3] = [
+    "fcstd:appearance:shape-material#",
+    "fcstd:appearance:face#",
+    "fcstd:appearance:tip-material#",
+];
+
 /// Puts the material UUID of each object on the shape appearances of its view
 /// provider.
 pub(super) fn assign(plan: &mut AppearancePlan, graph: &Graph, properties: &[PropertyRecord]) {
@@ -41,7 +49,9 @@ pub(super) fn assign(plan: &mut AppearancePlan, graph: &Graph, properties: &[Pro
         let id = appearance.id.as_str();
         let provider = id.strip_prefix("fcstd:appearance:object#").or_else(|| {
             // The key after the last colon is the position in the list.
-            id.strip_prefix("fcstd:appearance:shape-material#")?
+            FACE_LISTS
+                .iter()
+                .find_map(|list| id.strip_prefix(list))?
                 .rsplit_once(':')
                 .map(|(provider, _)| provider)
         });

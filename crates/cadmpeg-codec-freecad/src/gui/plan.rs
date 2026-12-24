@@ -150,6 +150,19 @@ pub(super) fn shape_material_appearance_id(
     .map_err(CodecError::malformed)
 }
 
+/// The appearance of material `index` of a Tip on the faces of the Body
+/// `provider`.
+pub(super) fn tip_material_appearance_id(
+    provider: &IdentityKey,
+    index: usize,
+) -> Result<AppearanceId, CodecError> {
+    AppearanceId::mint(format!(
+        "fcstd:appearance:tip-material#{provider}:{}",
+        index + 1
+    ))
+    .map_err(CodecError::malformed)
+}
+
 pub(super) fn binding_id(text: std::fmt::Arguments<'_>) -> Result<AppearanceBindingId, CodecError> {
     AppearanceBindingId::mint(text.to_string()).map_err(CodecError::malformed)
 }

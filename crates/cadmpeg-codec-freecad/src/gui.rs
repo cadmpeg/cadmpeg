@@ -445,7 +445,7 @@ fn transfer_schema_one(
             "LineColor",
             "LineMaterial",
             requires_alpha_conversion,
-        );
+        )?;
         let line_width = PrimitiveSize::from_source(
             values
                 .get("LineWidth")
@@ -460,7 +460,7 @@ fn transfer_schema_one(
                 PrimitiveAppearanceSource {
                     provider_name: name,
                     object_id,
-                    packed_color: line_color,
+                    base_color: line_color,
                     style: PrimitiveStyle::Line(line_width),
                     payload_ids: &shape_payloads,
                     provenance: property_provenance("LineWidth", "App::PropertyFloatConstraint"),
@@ -507,7 +507,7 @@ fn transfer_schema_one(
             "PointColor",
             "PointMaterial",
             requires_alpha_conversion,
-        );
+        )?;
         let point_size = PrimitiveSize::from_source(
             values
                 .get("PointSize")
@@ -522,7 +522,7 @@ fn transfer_schema_one(
                 PrimitiveAppearanceSource {
                     provider_name: name,
                     object_id,
-                    packed_color: point_color,
+                    base_color: point_color,
                     style: PrimitiveStyle::Point(point_size),
                     payload_ids: &shape_payloads,
                     provenance: property_provenance("PointSize", "App::PropertyFloatConstraint"),

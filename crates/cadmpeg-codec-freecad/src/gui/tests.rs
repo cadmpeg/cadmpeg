@@ -111,7 +111,7 @@ fn assert_untransferred_primitive_size_reports_loss(style: super::primitive_styl
         super::primitive_style::PrimitiveAppearanceSource {
             provider_name: "Model",
             object_id: "fcstd:object#Model",
-            packed_color: Some(0xff00_00ff),
+            base_color: Some(cadmpeg_ir::topology::Color::from_rgba8(0xff, 0, 0, 0xff)),
             style,
             payload_ids: &["shape"],
             provenance: cadmpeg_ir::SourceProvenance::in_stream(
@@ -221,7 +221,9 @@ fn negative_primitive_sizes_keep_native_values_and_report_neutral_losses() {
             super::primitive_style::PrimitiveAppearanceSource {
                 provider_name: "Model",
                 object_id: "shape",
-                packed_color: Some(0x1122_3344),
+                base_color: Some(cadmpeg_ir::topology::Color::from_rgba8(
+                    0x11, 0x22, 0x33, 0x44,
+                )),
                 style,
                 payload_ids: &["shape"],
                 provenance: cadmpeg_ir::SourceProvenance::in_stream(
