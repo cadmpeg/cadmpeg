@@ -2015,7 +2015,7 @@ fn unresolved(
                     open: Some(reason), ..
                 } => {
                     return Some(F3dLossCode::HistoryStateUnread.note(format!(
-                        "scope {definition}: the state after feature {} is not stated for every component that it makes: {reason}. The item takes no state of such a component. The history of the component follows the other items that store its states: it stops where these contradict each other, and it stays at its last state where there are none.",
+                        "scope {definition}: the state after feature {} is not stated: a component that it makes has no placed state: {reason}. The item takes no state of such a component. The history of the component follows the other items that store its states: it stops where these contradict each other, and it stays at its last state where there are none.",
                         entry.feature
                     )));
                 }
