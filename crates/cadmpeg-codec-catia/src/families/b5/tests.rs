@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record-decoder tests for the `b5` family over synthetic byte fixtures.
 
+use crate::families::object_frames::object_stream_frames;
 use crate::test_support::test_a5a8::a8_surface_stream;
 use crate::test_support::test_b5::{
     append_b5_record, b5_analytic_line_pcurve_payload, b5_closed_triangle_stream,
@@ -183,7 +184,7 @@ fn revolution_profile_resolves_through_a_wrapped_plane_pcurve() {
     append_b5_record(&mut bytes, 0x2d, 0x160, &revolution);
 
     let revolution = crate::test_support::with_service_context(|ctx| {
-        let frames = crate::families::b5::graph::collect_object_stream_frames(&bytes);
+        let frames = object_stream_frames(&bytes).collect::<Vec<_>>();
         let mut refusals = crate::nurbs::LaneRefusals::new();
         let graph = crate::families::b5::graph::targeted_geometry_graph_from_frames(
             ctx,

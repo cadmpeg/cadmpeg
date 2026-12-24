@@ -1985,9 +1985,10 @@ fn inner_profiles_nest(
 
 /// Order a profile set as one outer profile followed by its holes, when no
 /// two segments meet away from their shared endpoints, exactly one profile
-/// contains the others, and no hole contains another. A stored profile starts
-/// along its first curve, so its winding tells nothing: a hole that winds as
-/// the outer profile does is turned.
+/// contains the others, and no hole contains another. Each profile runs with
+/// the material on its left: the outer one counterclockwise and the holes
+/// clockwise. A stored profile starts along its first curve, so its winding
+/// tells nothing, and one that runs the other way is turned.
 ///
 /// Validation that stops at a local cap returns `None` and records the cap in
 /// `refusal`.
@@ -2113,22 +2114,16 @@ fn order_validated_profiles(
         };
         validated.push(profile);
     }
-    let winds = |profile: &ValidatedProfile| profile.area().is_sign_positive();
     validated.swap(0, outer);
-    let mut validated = validated.into_iter();
-    let Some(outer) = validated.next() else {
-        return Ok(None);
-    };
-    let against = !winds(&outer);
-    let holes = validated.map(|hole| {
-        if winds(&hole) == against {
-            hole
+    let profiles = validated.into_iter().enumerate().map(|(index, profile)| {
+        let counterclockwise = profile.area().is_sign_positive();
+        if counterclockwise == (index == 0) {
+            profile
         } else {
-            hole.turned()
+            profile.turned()
         }
     });
-    let profiles = std::iter::once(outer).chain(holes).collect();
-    Ok(Some(profiles))
+    Ok(Some(profiles.collect()))
 }
 
 #[cfg(test)]

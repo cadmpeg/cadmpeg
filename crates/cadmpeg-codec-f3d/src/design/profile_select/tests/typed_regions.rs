@@ -394,6 +394,23 @@ fn two_circle_profile_fixture() -> (
     (group, placements, sketch_id, curves, entities, sketches)
 }
 
+/// A curve without a neutral entity leaves the profile unresolved, and the
+/// selection still names its Sketch and its other curve.
+#[test]
+fn a_selection_with_a_curve_without_an_entity_names_its_other_curves() {
+    let (group, placements, sketch_id, curves, entities, sketches) = two_circle_profile_fixture();
+    let selections = [
+        loop_selection(10, 0, &[11], true),
+        loop_selection(11, 1, &[12], true),
+    ];
+    let mut resolution = planar_resolution(&[], &placements, &curves, &sketches, &entities[..1]);
+    resolution.profile_curves = &selections;
+    assert!(resolve_entity_selection_profile(&group, &resolution.path_resolution()).is_none());
+    let (sketch, named) = super::super::named_curves::named_curves(&group, &resolution).unwrap();
+    assert_eq!(sketch, sketch_id);
+    assert!(named.contains(entities[0].id()));
+}
+
 #[test]
 fn typed_profile_regions_omit_members_whose_profile_reference_is_lost() {
     let (group, placements, sketch_id, curves, entities, sketches) = two_circle_profile_fixture();

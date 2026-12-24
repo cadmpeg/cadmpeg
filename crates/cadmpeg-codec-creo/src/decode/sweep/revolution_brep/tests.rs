@@ -95,6 +95,31 @@ fn closed_off_axis_revolution_reaches_brep_admission() {
 }
 
 #[test]
+fn a_ring_encloses_its_volume_for_each_winding_and_side_of_the_axis() {
+    let square = [[1.0, 0.0], [2.0, 0.0], [2.0, 1.0], [1.0, 1.0]];
+    for side in [1.0, -1.0] {
+        for backwards in [false, true] {
+            let mut corners = square.map(|[u, v]| [side * u, v]);
+            if backwards {
+                corners.reverse();
+            }
+            let lines = [0, 1, 2, 3].map(|index| (corners[index], corners[(index + 1) % 4]));
+            let (scan, mut ir, mut carriers) = revolved_outline(&lines);
+            let count = transfer_breps(&scan, &mut ir, &mut Vec::new(), &mut carriers)
+                .expect("transfer the ring");
+            assert_eq!(count, 1);
+            ir.finalize();
+            let volume = crate::test_support::face_sense_volume(&ir);
+            let expected = 3.0 * std::f64::consts::PI;
+            assert!(
+                (volume - expected).abs() < 1.0e-9,
+                "side {side}, backwards {backwards}: {volume}"
+            );
+        }
+    }
+}
+
+#[test]
 fn revolution_identity_composes_the_feature_and_role() {
     assert_eq!(
         revolution_identity::<BodyId>(40, "body").expect("identity"),

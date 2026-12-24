@@ -264,15 +264,10 @@ pub(crate) fn operands<'a>(
         } if actual == family && type_value == expected_type => Some(value),
         _ => None,
     };
-    let op = match enumeration(0, PmDcFeatureEnumFamily::PartOperation, 5)
-        .ok_or(NativeReason::Operation)?
-    {
-        1 => BodyBoolean::NewBody,
-        2 => BodyBoolean::Cut,
-        3 => BodyBoolean::Join,
-        4 => BodyBoolean::Intersect,
-        _ => return Err(NativeReason::Operation),
-    };
+    let op = property(0)
+        .and_then(PmDcFeatureProperty::part_operation)
+        .and_then(BodyBoolean::from_code)
+        .ok_or(NativeReason::Operation)?;
     if enumeration(9, PmDcFeatureEnumFamily::Auxiliary, 4).ok_or(NativeReason::Slot(9))? != 0 {
         return Err(NativeReason::Slot(9));
     }

@@ -9,6 +9,7 @@ use super::{
 use crate::container::ContainerScan;
 use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, TrackedCurve};
 use crate::design::extrusions::{AbsentProfileCurves, Extrusion};
+use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::geometry::{arrangement_regions_matching_member_rings, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
@@ -701,12 +702,7 @@ fn enclosed(
     let Some(selected) = selected? else {
         return Ok(None);
     };
-    if selected.crossing_runs_assumed()
-        || selected.assumptions.coincident
-        || selected.assumptions.island_absence
-        || selected.assumptions.coincident_circle_piece
-        || assumed
-    {
+    if assumed || selected.assumptions != RingAssumptions::NONE {
         return Ok(None);
     }
     Ok(sole_region(

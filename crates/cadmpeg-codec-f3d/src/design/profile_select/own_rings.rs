@@ -6,6 +6,7 @@ use super::{
     DesignParameterScope, EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
     SketchCurveSelectionResolution,
 };
+use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
@@ -354,19 +355,22 @@ pub(super) fn region(
     else {
         return Ok(None);
     };
-    if selected.crossing_runs_assumed()
-        || (selected.assumptions.coincident && matches!(coincident, Coincident::Refused))
-        || selected.assumptions.island_absence
-        || (selected.assumptions.coincident_circle_piece
-            && !matches!(coincident, Coincident::AssumedWithLengthenedLines))
-    {
+    let lengthened = matches!(coincident, Coincident::AssumedWithLengthenedLines);
+    let allowed = RingAssumptions::PIECE_PARTITION
+        | RingAssumptions::COINCIDENT.when(!matches!(coincident, Coincident::Refused))
+        | RingAssumptions::COINCIDENT_CIRCLE_PIECE.when(lengthened);
+    if !allowed.holds(selected.assumptions) {
         return Ok(None);
     }
     let region = sole_region(&selected.regions, sketch, entities, tolerance, work);
-    if region.is_some() && selected.assumptions.coincident {
+    if region.is_some() && selected.assumptions.holds(RingAssumptions::COINCIDENT) {
         work.note_coincident_direction_assumed();
     }
-    if region.is_some() && selected.assumptions.coincident_circle_piece {
+    if region.is_some()
+        && selected
+            .assumptions
+            .holds(RingAssumptions::COINCIDENT_CIRCLE_PIECE)
+    {
         work.note_coincident_circle_piece_assumed();
     }
     Ok(region)
@@ -442,33 +446,14 @@ fn region_curves<'a>(
         return None;
     };
     let source = sketches.iter().find(|source| source.id == *sketch)?;
-    let loop_curves = |index: u32| -> Option<BTreeSet<&'a SketchEntityId>> {
-        let profile = source.profiles.get(usize::try_from(index).ok()?)?;
-        Some(profile.iter().map(|use_| &use_.entity).collect())
-    };
     regions
         .iter()
         .map(|region| -> Option<RegionCurves<'a>> {
-            match region {
-                SketchProfileRegion::Loops { loops } => Some((
-                    loop_curves(loops.outer())?,
-                    loops
-                        .holes()
-                        .iter()
-                        .map(|hole| loop_curves(*hole))
-                        .collect::<Option<_>>()?,
-                )),
-                SketchProfileRegion::Trimmed {
-                    outer_boundary,
-                    hole_boundaries,
-                } => Some((
-                    outer_boundary.iter().map(|use_| &use_.entity).collect(),
-                    hole_boundaries
-                        .iter()
-                        .map(|hole| hole.iter().map(|use_| &use_.entity).collect())
-                        .collect(),
-                )),
-            }
+            let mut rings = region
+                .rings(source)?
+                .into_iter()
+                .map(|ring| ring.curves().collect());
+            Some((rings.next()?, rings.collect()))
         })
         .collect()
 }
