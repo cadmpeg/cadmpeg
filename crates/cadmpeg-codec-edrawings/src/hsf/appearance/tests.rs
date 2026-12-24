@@ -127,7 +127,6 @@ fn material_channels_extract_specular_mirror_transmission_emission_gloss_and_ind
     let mut seg = SegmentAppearance::default();
     let mat = Material {
         mask: 0x1,
-        channels: 0x7f,
         diffuse: Some(MaterialValue::Rgb([200, 100, 50])),
         specular: Some(MaterialValue::Rgb([127, 128, 255])),
         mirror: Some(MaterialValue::Rgb([64, 32, 16])),
@@ -135,8 +134,6 @@ fn material_channels_extract_specular_mirror_transmission_emission_gloss_and_ind
         emission: Some(MaterialValue::Rgb([10, 20, 30])),
         gloss: Some(12.5),
         index: Some(1.5),
-        environment: None,
-        bump: None,
     };
     apply_material_record(&mat, &mut seg);
     let res = resolve_appearance(

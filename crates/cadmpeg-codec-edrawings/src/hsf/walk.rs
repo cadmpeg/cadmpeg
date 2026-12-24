@@ -87,11 +87,7 @@ pub(super) struct Shell<'a> {
 #[allow(dead_code)]
 pub(super) enum Points<'a> {
     Raw(&'a [u8]),
-    Quantized {
-        bits: u8,
-        bounds: [f32; 6],
-        codes: &'a [u8],
-    },
+    Quantized,
 }
 
 /// Face connectivity storage of a shell.
@@ -99,7 +95,7 @@ pub(super) enum Points<'a> {
 #[allow(dead_code)]
 pub(super) enum Faces<'a> {
     List { width: u8, values: &'a [u8] },
-    Connectivity { stream: &'a [u8] },
+    Connectivity,
 }
 
 /// All-vertex normals of a shell.
@@ -113,25 +109,20 @@ pub(super) struct Normals<'a> {
     pub(super) values: &'a [u8],
 }
 
-/// Grid mesh geometry borrowing the inflated stream.
+/// Grid mesh dimensions borrowing no unused point payload.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(super) struct Grid<'a> {
+pub(super) struct Grid {
     pub(super) rows: u32,
     pub(super) columns: u32,
-    pub(super) points: Points<'a>,
 }
 
 /// A repeat-object (`&`) instance record.
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub(super) struct Instance {
     /// Object id of the source shell.
     pub(super) source: u64,
     /// Object id of this instance.
     pub(super) own: u64,
-    /// Flag byte after the ids.
-    pub(super) flags: u8,
     /// Nine matrix rows then the translation, metres.
     pub(super) matrix: [f32; 12],
 }
@@ -157,10 +148,8 @@ pub(super) enum MaterialValue<'a> {
 
 /// Parsed material record (`"`).
 #[derive(Debug, Clone, Copy, Default)]
-#[allow(dead_code)]
 pub(super) struct Material<'a> {
     pub(super) mask: u32,
-    pub(super) channels: u32,
     pub(super) diffuse: Option<MaterialValue<'a>>,
     pub(super) specular: Option<MaterialValue<'a>>,
     pub(super) mirror: Option<MaterialValue<'a>>,
@@ -168,8 +157,6 @@ pub(super) struct Material<'a> {
     pub(super) emission: Option<MaterialValue<'a>>,
     pub(super) gloss: Option<f32>,
     pub(super) index: Option<f32>,
-    pub(super) environment: Option<&'a [u8]>,
-    pub(super) bump: Option<&'a [u8]>,
 }
 
 impl<'a> Material<'a> {
@@ -197,29 +184,6 @@ pub(super) struct TextRegion<'a> {
     pub(super) options: u8,
     pub(super) point_count: u8,
     pub(super) points: &'a [u8],
-}
-
-/// Quantization metadata for a poly-polyline point or leftover array.
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(super) struct AxisQuantization<'a> {
-    pub(super) bits: u8,
-    pub(super) bounds: &'a [u8],
-}
-
-/// A poly-polyline batch (`0x10`).
-#[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
-pub(super) struct PolyPolyline<'a> {
-    pub(super) flags: u16,
-    pub(super) point_count: u32,
-    pub(super) primitive_count: u32,
-    pub(super) dimensions: u8,
-    pub(super) lengths: &'a [u8],
-    pub(super) points: &'a [u8],
-    pub(super) leftovers: &'a [u8],
-    pub(super) point_quantization: Option<AxisQuantization<'a>>,
-    pub(super) leftover_quantization: Option<AxisQuantization<'a>>,
 }
 
 /// An image record (`i`).
@@ -453,10 +417,10 @@ pub(super) enum Record<'a> {
         text: &'a [u8],
         region: Option<TextRegion<'a>>,
     },
-    PolyPolyline(PolyPolyline<'a>),
+    PolyPolyline,
     Grid {
         flags: u8,
-        grid: Grid<'a>,
+        grid: Grid,
         attributes: &'a [u8],
     },
     Shell {
@@ -884,12 +848,17 @@ impl<'a> Walker<'a> {
             0x10 => self.poly_polyline(),
             b'M' => self.grid_mesh(),
             b'S' => self.shell(),
-            b'&' => Ok(Record::RepeatObject(Instance {
-                source: self.u64()?,
-                own: self.u64()?,
-                flags: self.u8()?,
-                matrix: self.f32s::<12>()?,
-            })),
+            b'&' => {
+                let source = self.u64()?;
+                let own = self.u64()?;
+                let _flags = self.u8()?;
+                let matrix = self.f32s::<12>()?;
+                Ok(Record::RepeatObject(Instance {
+                    source,
+                    own,
+                    matrix,
+                }))
+            }
             _ => self.undecoded("unknown opcode"),
         }
     }

@@ -5,11 +5,10 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::unknown::part::Cause;
 
 use super::{
-    AxisQuantization, Faces, Grid, Heuristics, Image, Material, MaterialValue, NamedStyle, Normals,
-    Points, PolyPolyline, Record, RenderingOptions, Shell, TextFont, TextRegion, Texture, UserData,
-    UserDataKind, ViewCamera, WalkError, Walker, F32_BYTES, MAX_COLOUR_MAP_ENTRIES,
-    MAX_IMAGE_PIXELS, MAX_RECORD_ITEMS, MAX_SHELL_VERTICES, MAX_TRAILER_BITMAPS, NONNEG_MAX,
-    POINT_BYTES, PRECISION_BYTE_VERSION,
+    Faces, Grid, Heuristics, Image, Material, MaterialValue, NamedStyle, Normals, Points, Record,
+    RenderingOptions, Shell, TextFont, TextRegion, Texture, UserData, UserDataKind, ViewCamera,
+    WalkError, Walker, F32_BYTES, MAX_COLOUR_MAP_ENTRIES, MAX_IMAGE_PIXELS, MAX_RECORD_ITEMS,
+    MAX_SHELL_VERTICES, MAX_TRAILER_BITMAPS, NONNEG_MAX, POINT_BYTES, PRECISION_BYTE_VERSION,
 };
 
 /// Marker byte of the application user-data envelope (`[`).
@@ -20,6 +19,8 @@ const TRAILER_DECLARED_LEN: u32 = 9;
 const BITMAP_CARRIER_LEN: u32 = 96;
 /// Size of the `BITMAPINFOHEADER` prefix inside a bitmap carrier.
 const DIB_HEADER_LEN: u32 = 40;
+/// Zero bytes following the revision in a plain terminal envelope.
+const TRAILER_ZERO_BYTES: usize = 12;
 /// Maximum bitmap width or height accepted in a terminal envelope.
 // resource-cap: MAX_BITMAP_DIM = 2
 const MAX_BITMAP_DIM: u32 = 4096;
@@ -161,11 +162,10 @@ impl<'a> Walker<'a> {
             return self.undecoded_flag(declared_length, "unsupported user data trailer length");
         }
         let revision = self.u32()?;
-        let zeros = if matches!(revision, 17 | 22 | 26) {
-            8
-        } else {
-            12
-        };
+        if revision < 44 {
+            return self.undecoded_flag(revision, "unsupported user data trailer layout");
+        }
+        let zeros = TRAILER_ZERO_BYTES;
         let rest = self.view.unread();
         if rest.len() >= zeros + 2
             && rest.get(zeros..zeros + 2) == Some(b"]z".as_slice())
@@ -399,7 +399,6 @@ impl<'a> Walker<'a> {
         }
         let mut mat = Material {
             mask,
-            channels,
             ..Material::default()
         };
         if channels & 1 != 0 {
@@ -424,10 +423,10 @@ impl<'a> Walker<'a> {
             mat.index = Some(self.f32()?);
         }
         if channels & 256 != 0 {
-            mat.environment = Some(self.pstr()?);
+            self.pstr()?;
         }
         if channels & 512 != 0 {
-            mat.bump = Some(self.pstr()?);
+            self.pstr()?;
         }
         Ok(Record::Material(mat))
     }
@@ -1317,7 +1316,7 @@ impl<'a> Walker<'a> {
         if total != point_count {
             return self.fail("poly-polyline lengths are incomplete");
         }
-        let lengths = self.slice_from(lengths_start);
+        let _lengths = self.slice_from(lengths_start);
         let leftover_count: u32 = axes
             .iter()
             .map(|&mode| match mode {
@@ -1327,19 +1326,9 @@ impl<'a> Walker<'a> {
             })
             .sum();
         if flags & 1 == 0 {
-            let points = self.take_array(point_count, usize::from(dimensions) * F32_BYTES)?;
-            let leftovers = self.take_array(leftover_count, F32_BYTES)?;
-            return Ok(Record::PolyPolyline(PolyPolyline {
-                flags,
-                point_count,
-                primitive_count,
-                dimensions,
-                lengths,
-                points,
-                leftovers,
-                point_quantization: None,
-                leftover_quantization: None,
-            }));
+            self.take_array(point_count, usize::from(dimensions) * F32_BYTES)?;
+            self.take_array(leftover_count, F32_BYTES)?;
+            return Ok(Record::PolyPolyline);
         }
         let scheme = self.u8()?;
         if scheme != 1 {
@@ -1355,7 +1344,7 @@ impl<'a> Walker<'a> {
                 "quantized poly-polyline with multiple restricted axes is unsupported",
             );
         }
-        let bounds = self.take(usize::from(dimensions) * 8)?;
+        let _bounds = self.take(usize::from(dimensions) * 8)?;
         let bits = self.u32()?;
         if !(2..=31).contains(&bits) || (dimensions == 3 && bits == 8) {
             return self.undecoded_flag(bits, "unsupported poly-polyline quantization width");
@@ -1365,10 +1354,8 @@ impl<'a> Walker<'a> {
         if u64::from(packed_len) != packed_length(point_count, dimensions, bits_u8) {
             return self.fail_flag(packed_len, "poly-polyline packed point length mismatch");
         }
-        let points = self.take_array(packed_len, 1)?;
-        let (leftovers, leftover_quantization) = if leftover_count == 0 {
-            (&[][..], None)
-        } else {
+        self.take_array(packed_len, 1)?;
+        if leftover_count != 0 {
             let scheme = self.u8()?;
             if scheme != 1 {
                 return self.undecoded_flag(
@@ -1376,33 +1363,14 @@ impl<'a> Walker<'a> {
                     "unsupported poly-polyline value compression",
                 );
             }
-            let range = self.take(8)?;
+            let _range = self.take(8)?;
             let len = self.nonneg_u32()?;
             if u64::from(len) != packed_length(leftover_count, 1, bits_u8) {
                 return self.fail_flag(len, "poly-polyline packed value length mismatch");
             }
-            (
-                self.take_array(len, 1)?,
-                Some(AxisQuantization {
-                    bits: bits_u8,
-                    bounds: range,
-                }),
-            )
-        };
-        Ok(Record::PolyPolyline(PolyPolyline {
-            flags,
-            point_count,
-            primitive_count,
-            dimensions,
-            lengths,
-            points,
-            leftovers,
-            point_quantization: Some(AxisQuantization {
-                bits: bits_u8,
-                bounds,
-            }),
-            leftover_quantization,
-        }))
+            self.take_array(len, 1)?;
+        }
+        Ok(Record::PolyPolyline)
     }
 
     fn quantized_points(&mut self) -> Result<(u32, Points<'a>), WalkError> {
@@ -1426,15 +1394,8 @@ impl<'a> Walker<'a> {
         if u64::from(length) != packed_length(vertex_count, 3, bits) {
             return self.fail_flag(length, "quantized point byte length mismatch");
         }
-        let codes = self.take_array(length, 1)?;
-        Ok((
-            vertex_count,
-            Points::Quantized {
-                bits,
-                bounds,
-                codes,
-            },
-        ))
+        self.take_array(length, 1)?;
+        Ok((vertex_count, Points::Quantized))
     }
 
     pub(super) fn grid_mesh(&mut self) -> Result<Record<'a>, WalkError> {
@@ -1453,15 +1414,14 @@ impl<'a> Walker<'a> {
         else {
             return self.undecoded("grid mesh vertex count exceeds the cap");
         };
-        let points = if flags & 1 != 0 {
-            let (count, quantized) = self.quantized_points()?;
+        if flags & 1 != 0 {
+            let (count, _) = self.quantized_points()?;
             if count != vertex_count {
                 return self.fail_flag(count, "grid mesh quantized point count mismatch");
             }
-            quantized
         } else {
-            Points::Raw(self.take_array(vertex_count, POINT_BYTES)?)
-        };
+            self.take_array(vertex_count, POINT_BYTES)?;
+        }
         let attributes = if flags & 8 != 0 {
             self.grid_attributes(vertex_count)?
         } else {
@@ -1469,11 +1429,7 @@ impl<'a> Walker<'a> {
         };
         Ok(Record::Grid {
             flags,
-            grid: Grid {
-                rows,
-                columns,
-                points,
-            },
+            grid: Grid { rows, columns },
             attributes,
         })
     }
@@ -1690,11 +1646,7 @@ impl<'a> Walker<'a> {
         let points = if flags & 1 == 0 {
             Points::Raw(self.take_array(vertex_count, POINT_BYTES)?)
         } else {
-            Points::Quantized {
-                bits: 0,
-                bounds: [0.0; 6],
-                codes: stream.get(points_start..points_end).unwrap_or(&[]),
-            }
+            Points::Quantized
         };
         let (normals, attributes) = if flags & 8 != 0 {
             self.shell_attributes(vertex_count)?
@@ -1709,7 +1661,7 @@ impl<'a> Walker<'a> {
             shell: Shell {
                 vertex_count,
                 points,
-                faces: Faces::Connectivity { stream },
+                faces: Faces::Connectivity,
                 normals,
             },
             attributes,

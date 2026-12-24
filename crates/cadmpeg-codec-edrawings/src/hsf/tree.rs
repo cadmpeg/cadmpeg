@@ -873,7 +873,7 @@ impl<'a> TreeBuilder<'a> {
             Record::EllipticalArc { points, limits } => {
                 self.push_record(RecordKind::EllipticalArc { points, limits }, span);
             }
-            Record::PolyPolyline(_) => self.push_record(RecordKind::PolyPolyline(span), span),
+            Record::PolyPolyline => self.push_record(RecordKind::PolyPolyline(span), span),
             Record::Grid { grid, .. } => self.push_record(
                 RecordKind::Grid {
                     rows: grid.rows,
