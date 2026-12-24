@@ -624,12 +624,15 @@ the `CLSID_JProfile2d` object `S` + 2. A profile can be consumed by a feature or
 In some documents the `CLSID_JProfile2d` object has another identifier; the
 identifier at offset 127 of the `CLSID_JProfile` object names it.
 
-A navigator entry of class `CLSID_JProfile` names the profile directly. The decoder reads it as a standalone sketch with `sketch.standalone-assumed`. The profile owns the sketch once. A feature that uses the profile names this sketch and does not state a second one. A member list of another class leaves the operation unresolved. A curve member that does not read charges `sketch.unread`, and the sketch states its other curves. The stored frame supplies placement. `sketch.relations-unread` counts the constraints, dimensions and other members that are not transferred. Trailing profile fields are not read.
+A navigator entry of class `CLSID_JProfile` names the profile directly. When its header stores profile kind `0`, marker `1`, and a non-zero curve count, the decoder reads it as a standalone sketch without `sketch.standalone-assumed`. Otherwise the decoder reads it as a standalone sketch with `sketch.standalone-assumed`. The profile owns the sketch once. A feature that uses the profile names this sketch and does not state a second one. A member list of another class leaves the operation unresolved. A curve member that does not read charges `sketch.unread`, and the sketch states its other curves. The stored frame supplies placement. `sketch.relations-unread` counts the constraints, dimensions and other members that are not transferred. Trailing profile fields are not read.
 
 A `CLSID_JProfile` object stores the sketch frame:
 
 | Offset | Field |
 | ---: | --- |
+| 12 | `u8` profile kind: `0` sketch profile (standalone, profile-set, or shared by a feature), `1` open or reference profile, `2` closed feature profile |
+| 13 | `u8` `1` |
+| 14 | `u16` stored curve count (`0` on empty, unattached, or `CLSID_JProfileSet` profiles) |
 | 26 | three `f64`: origin in model space |
 | 50 | three `f64`: vector `A`, the plane normal |
 | 74 | three `f64`: vector `B`, the local x axis |
@@ -654,22 +657,13 @@ the feature, profile and plane reference.
 The local y axis is `A` × `B`. A point (x, y) of the profile is the model
 point origin + x·`B` + y·(`A` × `B`).
 
-A `CLSID_JProfile2d` object lists the profile members. The `u32` at object
-offset 8 is the member count `n`, and `n` `u32` member identifiers follow
-it.
-A member identifier `0xFFFFFFFF` names no object; the profile of a revolved
-protrusion lists one.
-The identifier `0xFFFFFFFD` is read as an empty entry too, because its
-cluster bits name no cluster of the document. The decoder charges
-`sketch.empty-member-assumed`.
-An identifier with the same cluster number as the first held item, that the
-cluster does not hold, and whose serial is in the free list of the space map
-(§3.1) names an object that the document deleted. The
-decoder reads it as a member that no longer exists and charges
-`sketch.deleted-member-assumed`. Any other identifier that the cluster does
-not hold is an unread curve with `sketch.unread`.
+A `CLSID_JProfile2d` object lists the profile members. It stores two paired
+member tables followed by a third counted list. The `u32` at object offset 8 is
+the member count `n` of the first table, and `n` `u32` member identifiers
+follow it.
 
-A second member table can follow. The second member table starts at the end of the first one:
+A second member table follows the first member table and holds the current
+member list of the profile. It starts at the end of the first one:
 
 | Offset | Field |
 | ---: | --- |
@@ -678,58 +672,86 @@ A second member table can follow. The second member table starts at the end of t
 | 17 | `u32` entry count `c` |
 | 21 | `c` `u32` member identifiers |
 
-The decoder reads no second table when the first 17 bytes do not match, `c` is
-more than `n`, or the entries do not fit in the object. The entries of the two
-tables pair by index up to the first entry of the second table that repeats a
-different entry of the first one. When both entries of a pair name a curve, the two
-curves have the same ends, and the decoder states the curve of the first
-table.
+The first member table holds the origin record paired by index with each entry
+of the second member table: the same identifier when the member is unchanged, a
+source curve identifier from another sketch (or a seed or parent curve before
+copy, split or pattern placement), an absent, deleted or reused identifier from
+an earlier edit, or a role sentinel (`0xFFFFFFFD` for construction geometry,
+`0xFFFFFFFE` for a reference line, `0xFFFFFFFF` for a revolution axis or
+model proxy). It can repeat an identifier when one parent curve splits or
+patterns into several current curves.
 
-An entry of the first table can name no profile item: its object is deleted
-or absent, or the identifier now belongs to an object of another kind. A
-profile item is a dimension or an object whose class name ends in `2d`. When
-the paired entry of the second table names a line, circle, arc or spline, the
-decoder reads that curve as the member and charges
-`sketch.current-member-assumed`. The deleted and unread readings above do not
-apply to that entry.
+The decoder reads the second member table as the member list of the profile.
+When the first 17 bytes do not match or the entries do not fit in the object,
+the profile does not read and the decoder charges `sketch.unread`. In the
+second member table, `0xFFFFFFFF` is skipped; an identifier with the same
+cluster number as the first held item, absent from the cluster, and listed in
+the free list of the space map (§3.1) is read as a deleted member with
+`sketch.deleted-member-assumed`; any other absent identifier is an unread
+curve with `sketch.unread`.
 
-A paired curve of the identifier `0xFFFFFFFF` can be the axis line of a
-revolved profile. The decoder states it, with the same loss, only when it is a
-line and each of its ends meets one curve end that meets no other curve end. It
-does not state a line that has the same two ends as a line of the profile. A
-paired curve of `0xFFFFFFFF` that is not stated counts as another member in
-`sketch.relations-unread`.
-A paired curve of the identifier `0xFFFFFFFD` is not a boundary curve of the
-profile. It is not stated.
+Detached dimension entries follow the second member table in a third counted
+list immediately after the second table:
 
-Several profiles can list the same curve object. A feature that takes its
-profile from a sketch of the navigator can have its own `CLSID_JProfile`
-object. The member list of that object then names some or all of the curves of
-the sketch by their identifiers. One feature can take different curves of a
-sketch through several profiles.
+| Offset | Field |
+| ---: | --- |
+| 0 | `u32` entry count `d` |
+| 4 | `d` `u32` detached dimension identifiers |
 
-The decoder states a curve once in each stated sketch that lists it. A curve
-that the decoder takes from the second member table counts as listed. The
-identity key of a curve that one stated `CLSID_JProfile` object lists is the
-identifier of the curve object. The key of a curve that several stated
-`CLSID_JProfile` objects list is the identifier of the profile object, `-` and
-the identifier of the curve object. A pattern profile (§5.4) does not count
-here, and its curves always have a key of the second form.
+The third list ends at an optional `u32` `0` followed by `u32` `1` and the
+16-byte class identifier `40 11 7d ba 44 76 1b 10 ac 07 08 00 36 01 b1 4e`.
+When `c` is less than `n`, the `n - c` detached dimension entries appear here.
+The decoder reads the third list only when that trailer matches, and appends
+any non-curve member not already listed to the profile's relation candidates.
 
-Each sketch has a copy of a shared curve, and an edit of one sketch does not
-change the others. The decoder charges
-`sketch.shared-curve-link-not-transferred` once, with the number of curve
-objects that several stated `CLSID_JProfile` objects list.
+The two tables pair by index where the first table has an entry at that index.
+When the paired first-table entry is `0xFFFFFFFD`, the curve is construction
+geometry. When the paired first-table entry is `0xFFFFFFFE` or `0xFFFFFFFF`
+and the member is a line, the line is a reference or revolution-axis line:
+`0xFFFFFFFF` sets the centerline flag. If a curve carries the trailing role
+word `0x80000016` or `0x80000018` (§5.2), that word decides construction (and
+centerline for `0x80000018`, plus `centerline` when `0x80000016` is paired
+with `0xFFFFFFFF` on a line) without a loss. If a line paired with
+`0xFFFFFFFE` or `0xFFFFFFFF` lacks that trailing word, the decoder marks it as
+construction only when it does not join two free ends of the boundary curves
+(and is not identical to a boundary line), and charges
+`sketch.current-member-assumed`. Construction and centerline curves stay in the
+sketch so relations can refer to them, and profile-side walks skip construction
+curves.
+
+Several profiles can list the same curve object, or a profile's first member
+table can pair a copied, split or patterned curve of its second table with the
+source curve object of another sketch. A feature that takes its profile from a
+sketch of the navigator can have its own `CLSID_JProfile` object. One feature
+can take different curves of a sketch through several profiles.
+
+The decoder states a curve once in each stated sketch that lists it in its
+current member list. The identity key of a curve that one stated
+`CLSID_JProfile` object lists is the identifier of the curve object. The key
+of a curve that several stated `CLSID_JProfile` objects list is the
+identifier of the profile object, `-` and the identifier of the curve object.
+A pattern profile (§5.4) does not count here, and its curves always have a key
+of the second form.
+
+Each sketch states its own curve, and the link to a shared or first-table
+source curve is not transferred. The decoder charges
+`sketch.shared-curve-link-not-transferred` once, with the number of distinct
+source curve objects that several stated `CLSID_JProfile` objects list or
+that a stated profile pairs in its first member table with a different curve
+of its second member table.
 
 ### 5.2 Profile curves
 
 A member of class `CLSID_JLine2d` is a line segment. The four `f64` at
 object offsets 10, 18, 26 and 34 are x0, y0, x1 and y1 in the profile
-frame: the segment runs from (x0, y0) to (x1, y1).
+frame: the segment runs from (x0, y0) to (x1, y1). When the object has 46
+bytes, the trailing `u32` at offset 42 stores its curve role flags.
 
 A member of class `CLSID_JCircle2d` is a full circle. The `f64` at object
 offsets 10 and 18 are the centre x and y in the profile frame, and the
-`f64` at offset 26 is the radius.
+`f64` at offset 26 is the radius. When the object has 55 bytes, the trailing
+`u32` at offset 51 stores its curve role flags. Bytes 34 through 50 are not
+interpreted.
 
 A member of class `CLSID_JArc2d` is a circular arc. The `f64` at object
 offsets 10, 18 and 26 are the centre x, y and the radius. The `f64` at
@@ -737,14 +759,19 @@ offsets 35 and 43 are the start and end angles, measured from the local x
 axis towards the local y axis. The byte at offset 34 is the direction in
 which the arc runs from the start angle to the end angle: `1` from the local
 x axis towards the local y axis, `0` in the opposite sense. Any other value is
-read as `1` with `sketch.arc-direction-assumed`.
+read as `1` with `sketch.arc-direction-assumed`. When the object has 55 bytes,
+the trailing `u32` at offset 51 stores its curve role flags.
 The design arc runs counterclockwise. An arc with direction `0` states the
 stored end angle as its start angle and the stored start angle as its end
 angle. When the end angle is then below the start angle, the start angle is
 less by whole turns, so that it is below the end angle.
 
-A member of class `Elliptical Arc Object` is an arc of an ellipse, in an
-object of 71 bytes. Lengths are in the profile frame:
+For `CLSID_JLine2d`, `CLSID_JCircle2d` and `CLSID_JArc2d`, the role word
+`0x80000016` marks construction geometry and `0x80000018` marks a construction
+centerline.
+
+A member of class `Elliptical Arc Object` or `CLSID_JEllipArc2d` is an arc of
+an ellipse, in an object of 71 bytes. Lengths are in the profile frame:
 
 | Offset | Field |
 | ---: | --- |
@@ -764,6 +791,15 @@ the ratio is more than `1`, the sketch states the other radius as the major
 one and turns both angles by 90 degrees. The two angles are in the order that
 an arc states them. A zero axis vector or a ratio that is
 not positive makes the member unread with `sketch.unread`.
+
+A member of class `CLSID_JPoint2d` is a sketch point in an object of 30 bytes.
+Lengths are in the profile frame:
+
+| Offset | Field |
+| ---: | --- |
+| 10 | `f64` x |
+| 18 | `f64` y |
+| 26 | `u32` flags |
 
 A member of class `CLSID_JBspCurve2d` is a spline curve.
 The `u32` at object offset 18 is the pole count `n`.
@@ -1044,6 +1080,32 @@ A `CLSID_JFix2d` object has 30 bytes:
 | 8 | `u32` identifier of the fixed curve |
 | 12 | 18-byte whole-entity selector |
 
+A `CLSID_JSymmetric2d` object has 26 bytes and states reflection symmetry of
+two operands about an axis line:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the symmetry axis |
+| 12 | `u32` identifier of the first operand |
+| 16 | `u32` identifier of the second operand |
+| 22 | `u32` operand selector (`0x0` for lines, `0x4` for centered curves) |
+
+Bytes 20 and 21 are zero. When the axis is a line in the sketch and both
+operands are distinct sketch curves matching the selector, the decoder emits a
+symmetric relation after verifying reflection of line ends, circle centres
+and radii, arc centres, radii, ends and midpoints, ellipse centres, radii,
+major axis directions, and arc ends and midpoints when bounded, or point
+coordinates.
+
+Older named constraint classes (`KeyPoint Constraint`, `OnElement Constraint`,
+`Horizontal Constraint`, `Vertical Constraint`, `Concentric Constraint`,
+`Equal Constraint`, `Parallel Constraint` and `Tangent Constraint`) share the
+layouts of `CLSID_JKeyPoint2d`, `CLSID_JPointOn2d`, `CLSID_JHoriz2d`,
+`CLSID_JVert2d`, `CLSID_JConcentric2d`, `CLSID_JEqual2d`, `CLSID_JParallel2d`
+and `CLSID_JTangent2d` when stored at the same record lengths. The decoder
+reads them under those assumed layouts with `feature.legacy-operands-assumed`
+(§4.2). Shorter records remain unread.
+
 A `CLSID_JFilletCns2d` object has 62 bytes linking two curves through one
 tangent arc:
 
@@ -1245,11 +1307,15 @@ spline end, conflicting chain sides, an unread slot or a value other than `1`
 or `2` gets `feature.open-profile-side-unread`, with the reason. A closed
 profile states no open-profile side and gets no loss for that side.
 
-For a feature with several profiles, a null profile-side reference is read
-as no profile-side selection with `feature.profile-side-assumed`. A nonzero
-reference must name a readable `Double Value Object`. If it does not read,
-the decoder keeps the profiles and extent, marks the feature members
-unstated and charges `feature.extent-unread`.
+For a feature with several profiles, a null profile-side reference applies no
+profile side when all profiles read completely without assumed-empty members,
+hold at least one non-point curve, have known curve endpoints, and form closed
+loops; no loss is charged. When any profile is open, empty, incomplete, has an
+assumed-empty member, or contains a curve without known endpoints, a null
+profile-side reference is read as no profile-side selection with
+`feature.profile-side-assumed`. A nonzero reference must name a readable
+`Double Value Object`. If it does not read, the decoder keeps the profiles and
+extent, marks the feature members unstated and charges `feature.extent-unread`.
 
 For an exact full turn, either rotation direction sweeps the same points.
 When a profile has points on both sides of the axis, the decoder assumes
@@ -1473,11 +1539,14 @@ identifiers after the end of its function name:
 | ---: | --- |
 | 68 | the profile (§5) |
 | 96 | the `CLSID_JMHolePropData` object |
-| 124 | the counterbore depth, a `CLSID_JDim`, or `0` |
+| 124 | the counterbore depth, a `CLSID_JDim` or `Double Value Object`, or `0` |
 | 152 | the countersink angle, a `CLSID_JDim`, or `0` |
 | 208 | the extent kind (§6.2) |
 | 236 | the side (§6.2) |
 | 264 | the depth of a finite hole, a `CLSID_JDim`, or `0` |
+| 460 | the thread depth, a `Double Value Object`, or `0` |
+| 488 | the hole diameter, a `Double Value Object`, or `0` |
+| 516 | the counterbore or countersink diameter, a `Double Value Object`, or `0` |
 
 The decoder reads hole extent kind `14` as `Limit::Next`, with
 `feature.hole-extent-assumed`. This reading applies the extent enumeration
@@ -2838,9 +2907,29 @@ body without that role. These bodies do not enter the count of design bodies
 that §12.2 uses.
 
 Other `.P_B` and `.X_B` streams of the storage are kernel streams of another
-role: `SKETCH.P_B` holds sketch geometry, and `STREAM<n>FLAT<m>.P_B` holds a
-flat pattern. The decoder does not read them. It names them with
-`partition.other-unread`.
+role:
+
+- `SKETCH.P_B` is a wire or general-body cache of the document's sketch curves
+  with no faces or surfaces. The decoder does not parse this partition to
+  compare curves at each decode; it uses the sketch-completeness losses as the
+  coverage test. When the document emits at least one sketch and charges none
+  of `sketch.unread` or `feature.unlisted`, the
+  decoder omits `SKETCH.P_B` from `partition.other-unread`. Otherwise it
+  reports `SKETCH.P_B` as an unread sketch-curve cache.
+- `DESIGNREGIONS.P_B` carries `Type96` sheet bodies marked with
+  `SolidEdge/NONLOCATABLEENTITY_ATTR` that cache planar regions derived from
+  sketches and primary body faces. The decoder uses the same loss-based test
+  rather than parsing this partition at each decode. When the document emits at
+  least one sketch and charges none of `sketch.unread`,
+  `feature.pattern-unread`, `feature.unlisted`,
+  or `feature.extent-unread`, the decoder omits `DESIGNREGIONS.P_B` from
+  `partition.other-unread`. Otherwise it reports `DESIGNREGIONS.P_B` as an
+  unread planar region cache.
+- `STREAM<n>S<m>.P_B` holds a `Type93` simplified body state,
+  `STREAM<n>FLAT<m>.P_B` holds a `Type87` flat-pattern body state,
+  `REFERENCE.P_B` holds a `Type96` reference body, and `SVSKETCH.P_B` holds a
+  section-view sketch wire body. The decoder does not read them and names them
+  with their roles in `partition.other-unread`.
 
 An assembly stores the bodies of its occurrences in the referenced documents
 (§9.3). Its own `PARASOLID` storage then holds no primary partition. An
@@ -3445,7 +3534,7 @@ The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
 version declarations. These declarations and the kernel schema token occupy
 separate streams. The kernel token declares the embedded node grammar.
 
-A navigator that lists items without feature data reports `feature.storage-unread`. Unknown body role numbers retain design geometry and report `body.role-assumed` with the role number. A present, empty, or unreadable `PartsLiteData` stream reports `body.display-unread`. Because each §12.2 entry stores a single shared name for both the body and its display entry, the decoder assigns that shared string as the body name and reports `body.name-assumed`.
+A navigator that lists items without feature data reports `feature.storage-unread`. Unknown body role numbers retain design geometry and report `body.role-assumed` with the role number. A present, empty, or unreadable `PartsLiteData` stream reports `body.display-unread`. Each §12.2 entry stores an internal feature name and a separate body name; when `CLSID_JMPartOwner` stores no body name, the decoder assigns the `PartsLiteData` body name and reports `body.name-assumed` because whether that field differs from a renamed display name is unconfirmed (DR-4065C).
 
 ## 14. Drawings
 
@@ -4448,10 +4537,36 @@ Owner-tag `1` groups are: `2` (flat-pattern cut sizes), `3`
 (physical-property density and accuracy), `4` (sheet-metal rule variables),
 `5` (weld-bead density), `7` (mass and inertia properties), and `8`
 (material thermal and mechanical properties). Owner tags `2` and `3` name the
-owning feature object in `refs[0]`. For `JMProtrusionFunction` and `JMCutoutFunction`, tag `2` with
-`(x, y) = (2, 3)` names the finite-depth parameter object stored at the
-§6.1 depth slot shifted by `(profiles - 1) * 20` bytes for multi-profile
-runs.
+owning feature object in `refs[0]`.
+
+When a feature's input slot names an emitted variable object and both
+canonical values agree within tolerance, the decoder links that feature field
+to the parameter (`Dimension::Parameter`, or `Dimension::Negated` for a
+negative revolved sweep angle):
+
+| Feature function | Slot offset after function name | Linked input |
+| --- | --- | --- |
+| `JMProtrusionFunction`, `JMCutoutFunction`, `JMSheetMetalCutoutFunction` | `184 + 20 * (profiles - 1)` (§6.1) | extrude finite depth |
+| `JMExtrudedSurfaceAssocFunc` | `156` (§12.1) | surface extrude finite depth |
+| `JMRevolvedProtrusionFunction`, `JMRevolvedCutoutFunction` | `212` (§6.1) | revolve sweep angle |
+| `JMRoundFunction` | `96 + 40 * n + 20 * k` (§7.3) | constant-radius set `k` |
+| `JMHoleFunction` | `124`, `152`, `264`, `460`, `488`, `516` (§7.2) | counterbore depth, countersink angle, finite depth, thread depth, bore diameter, head diameter |
+| `JMChamferFunction` | `156`, `184` (§7.4) | first setback, second setback or angle |
+| `JMThinwallAssocFunctionNew` | `96` (§7.5) | wall thickness |
+| `JMBaseContourFlangeFunction` | `96`, `208`, `236` (§15.5) | sheet thickness, extent distance, inside bend radius |
+| `JMScaleBodyFunction` | `160`, `180`, `200` (§7.7) | x, y, and z scale factors |
+
+If the slot names an emitted variable object with a different quantity, value,
+or domain, the decoder keeps the literal value and charges
+`parameters.link-mismatch`. When the slot holds `0` or an unnamed value
+object, the feature keeps its literal value with no loss.
+
+Parameters carry no declared per-parameter unit (`unit` is omitted), because
+value objects store a quantity code and SI value rather than a display unit.
+Neutral literals use the document authoring unit (§2.2) for length and angle
+when present (else `m` and `rad`), and storage units `kg`, `m²`, and `m³` for
+mass, area, and volume, rounded to 15 significant digits. Cached parameter
+values remain in canonical units.
 
 ### 17.2 Variable value objects
 

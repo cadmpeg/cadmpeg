@@ -360,3 +360,73 @@ fn the_native_options_of_a_later_profile_keep_its_position() {
         ])
     );
 }
+
+#[test]
+fn construction_curves_do_not_block_combining_and_constraints_move_with_entities() {
+    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ops::sketch::{Operand, SketchConstraint, SketchRelation};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::units::FinitePoint2;
+
+    let result = decode(
+        EXTRUDE,
+        &[(XY, circle(0.0, 0.01)), (XY, circle(0.0, 0.004))],
+    );
+    // Add a crossing construction line to the first sketch and verify combining
+    // still merges both profiles while preserving the construction entity.
+    let mut ir = result.ir().clone();
+    let first = ir.design.sketches[0].id.clone();
+    let second = SketchId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch"),
+        1101_u32,
+    );
+    let mut cross = ir.design.sketch_entities[0].clone();
+    cross.id = SketchEntityId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_entity"),
+        999_u32,
+    );
+    cross.sketch = first.clone();
+    cross.construction = Some(true);
+    cross.definition = EntityDefinition::Free(PlanarCurve::Line {
+        start: FinitePoint2::new(Point2 { u: -20.0, v: 0.0 }).unwrap(),
+        end: FinitePoint2::new(Point2 { u: 20.0, v: 0.0 }).unwrap(),
+    });
+    ir.design.sketch_entities.push(cross);
+    let owner = ir.design.features[0].id.clone();
+    let mut second_sk = ir.design.sketches[0].clone();
+    second_sk.id = second.clone();
+    second_sk.native_options.clear();
+    ir.design.sketches.push(second_sk);
+    let inner_id = ir
+        .design
+        .sketch_entities
+        .iter()
+        .find(|e| matches!(e.definition.solved_curve(), Some(PlanarCurve::Circle { radius, .. }) if (radius.get() - 4.0).abs() < 1e-6))
+        .unwrap()
+        .id
+        .clone();
+    for ent in &mut ir.design.sketch_entities {
+        if ent.id == inner_id {
+            ent.sketch = second.clone();
+        }
+    }
+    ir.design.sketch_constraints.push(SketchConstraint {
+        id: SketchConstraintId::compose(
+            &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_constraint"),
+            777_u32,
+        ),
+        sketch: second.clone(),
+        relation: SketchRelation::Fixed {
+            of: Operand::Entity(inner_id),
+        },
+        name: None,
+        active: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+        native_ref: None,
+    });
+    let combined = super::read(&ir, &owner, &[101, 1101], &[first.clone(), second]).unwrap();
+    combined.state(&mut ir);
+    assert_eq!(ir.design.sketches.len(), 1);
+    assert_eq!(ir.design.sketch_constraints[0].sketch, first);
+}

@@ -77,6 +77,16 @@ pub(super) fn read(
         if !same_plane(&base, &frame) {
             return None;
         }
+        if index > 0
+            && frame != base
+            && ir
+                .design
+                .sketch_constraints
+                .iter()
+                .any(|constraint| &constraint.sketch == id)
+        {
+            return None;
+        }
         for entity in ir
             .design
             .sketch_entities
@@ -114,6 +124,11 @@ impl Combined {
         for entity in &mut ir.design.sketch_entities {
             if let Some(moved) = self.entities.remove(&entity.id) {
                 *entity = moved;
+            }
+        }
+        for constraint in &mut ir.design.sketch_constraints {
+            if self.others.contains(&constraint.sketch) {
+                constraint.sketch = self.sketch.clone();
             }
         }
         ir.design
@@ -294,10 +309,11 @@ fn loops(
     let mut curves = entities
         .iter()
         .filter(|entity| {
-            !matches!(
-                entity.definition,
-                EntityDefinition::Free(PlanarCurve::Point(_))
-            )
+            entity.construction != Some(true)
+                && !matches!(
+                    entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Point(_))
+                )
         })
         .cloned()
         .collect::<Vec<_>>();

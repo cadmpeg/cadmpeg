@@ -729,6 +729,14 @@ struct ReadExtrude {
     limit_note: Option<LossNote>,
 }
 
+/// Byte shift added to §6.1 extent slot offsets for an extrusion with
+/// `stored` consecutive profiles.
+pub(crate) fn extrude_profile_shift(stored: usize) -> Option<usize> {
+    stored
+        .checked_sub(1)?
+        .checked_mul(crate::sketches::LOFT_SECTION_STRIDE)
+}
+
 fn extrude(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -743,10 +751,7 @@ fn extrude(
         cut,
         ..
     } = *run;
-    let shift = stored
-        .checked_sub(1)
-        .and_then(|count| count.checked_mul(crate::sketches::LOFT_SECTION_STRIDE))
-        .ok_or("the parameter offset overflows")?;
+    let shift = extrude_profile_shift(stored).ok_or("the parameter offset overflows")?;
     let end = end
         .checked_add(shift)
         .ok_or("the parameter offset overflows")?;
@@ -1272,6 +1277,12 @@ pub(crate) fn project(
                 } else {
                     open_side::read(ir, cluster, types, &object, end, &profiles, &run)
                 };
+                let all_closed = profiles.len() == sketches.len()
+                    && !profile_side_unread
+                    && matches!(&side, Ok((options, _)) if options.is_empty())
+                    && profiles.iter().all(|profile| {
+                        crate::sketches::profile_is_closed_complete(cluster, types, *profile)
+                    });
                 if let FeatureOperation::Extrude(extrude) = &mut operation {
                     let target = &mut extrude.native_options;
                     open_side::state(side, object.id, !cut, target, losses);
@@ -1291,6 +1302,7 @@ pub(crate) fn project(
                     )));
                 }
                 if profiles.len() > 1
+                    && !all_closed
                     && slot(
                         &object,
                         end + (profiles.len() - 1) * crate::sketches::LOFT_SECTION_STRIDE,
@@ -1298,7 +1310,10 @@ pub(crate) fn project(
                     )? == 0
                 {
                     losses.push(SolidEdgeLossCode::FeatureProfileSideAssumed.note(format!(
-                        "feature object {:#x}: the empty profile-side slot is assumed to select no profile side; extent and direction use their stored operands", object.id
+                        "feature object {:#x}: the empty profile-side slot leaves an open or \
+                         incomplete multi-profile run with no stated profile side; extent and \
+                         direction use their stored operands",
+                        object.id
                     )));
                 }
                 if matches!(&operation, FeatureOperation::Extrude(extrude)
@@ -1339,9 +1354,14 @@ pub(crate) fn project(
                         format!("feature object {object_id:#x}: the curves of {} consecutive profiles are assumed to bound one region set, where a profile completely inside another profile bounds holes; one sketch states the curves", profiles.len())
                     ));
                 } else if sketches.len() > 1 {
-                    losses.push(SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(
-                        format!("feature object {object_id:#x}: consecutive profiles are assumed to form one combined region set")
-                    ));
+                    losses.push(
+                        SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(format!(
+                            "feature object {object_id:#x}: consecutive profiles are assumed to \
+                             form one combined region set without a stored selector; disjoint, \
+                             touching, crossing, non-coplanar, or spline profiles could instead \
+                             bound holes or overlap"
+                        )),
+                    );
                 }
                 unread += usize::from(profile_side_unread);
                 Ok(operation)
