@@ -101,7 +101,7 @@ use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope_layout::{
     fixed_tail_previous_history_offset, parameter_scope_tail_length_is_valid, sole,
     typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
-    RigidGroupLayout,
+    RigidGroupLayout, TYPED_CLOSING_REFERENCE_EXTRA,
 };
 use crate::records::feature::{assembly, coil, direct_face, scope, scope::DesignParameterScope};
 use cadmpeg_core::container::ContainerRole;
@@ -881,7 +881,10 @@ fn decode_header_chunk(
                     }),
                 };
             let framed = match direct_joint_origin_frame(bytes, records, &scope, stream_types) {
-                Some((frame, carrier)) if carrier.stores_identity_marker() => {
+                Some((frame, carrier))
+                    if scope.kind() == scope::DesignFeatureKind::JointOrigin
+                        && carrier.stores_identity_marker() =>
+                {
                     out.identity_joint_origins
                         .insert(scope.byte_offset(), transform(frame, Some(carrier)));
                     exact_joint_origin_frame(bytes, records, &scope).map(|frame| (frame, None))
@@ -1334,6 +1337,13 @@ fn decode_header_chunk(
                     records,
                     &scope.id,
                     construction.directions(),
+                ));
+                losses.extend(super::pattern::lone_direction_two_record_loss(
+                    bytes,
+                    records,
+                    &scope,
+                    construction,
+                    stream_types,
                 ));
             }
             if let scope::DesignScopePayloadMut::RPattern(slot)
@@ -2396,7 +2406,8 @@ pub(super) struct TailStateAt {
 }
 
 /// The timeline state offsets of a typed-reference tail in the 196-byte form,
-/// or the Assemble form with one more typed reference.
+/// or the Assemble form with one more typed reference. A typed reference can
+/// stand in the null reference slot that ends either form.
 fn typed_scope_tail(
     bytes: &[u8],
     kind_end: usize,
@@ -2418,7 +2429,15 @@ fn typed_scope_tail(
     let state = tail.get(typed_tail::STATE_BYTES + label..first)?;
     let no_result = *tail.get(typed_tail::NO_RESULT_FLAG + shift)?;
     let rolled_back = *tail.get(typed_tail::ROLLED_BACK_FLAG + shift)?;
-    (tail.len() == typed_tail::LEN + shift
+    let closing = typed_tail::THIRD_ZERO_RUN_2 + shift;
+    let closed = if tail.len() == typed_tail::LEN + shift {
+        tail.get(closing..)? == [0; 2]
+    } else {
+        tail.len() == typed_tail::LEN + shift + TYPED_CLOSING_REFERENCE_EXTRA
+            && target(tail, closing).is_some()
+            && tail.last() == Some(&0)
+    };
+    (closed
         && counts
         && no_result <= 1
         && rolled_back <= 1
@@ -2426,12 +2445,11 @@ fn typed_scope_tail(
         && target(tail, first).is_some()
         && (!extended || target(tail, typed_tail::PREVIOUS_HISTORY_STATE_ID + label).is_some())
         && target(tail, typed_tail::SECOND_REFERENCE + shift).is_some()
-        && target(tail, typed_tail::THIRD_REFERENCE + shift).is_some()
-        && tail.get(typed_tail::THIRD_ZERO_RUN_2 + shift..typed_tail::LEN + shift)? == [0; 2])
-        .then_some(TailStateAt {
-            state: typed_tail::STATE_BYTES + label,
-            flags: typed_tail::NO_RESULT_FLAG + shift,
-        })
+        && target(tail, typed_tail::THIRD_REFERENCE + shift).is_some())
+    .then_some(TailStateAt {
+        state: typed_tail::STATE_BYTES + label,
+        flags: typed_tail::NO_RESULT_FLAG + shift,
+    })
 }
 
 #[cfg(test)]
@@ -2581,7 +2599,8 @@ pub(super) fn parse_registered_parameter_scope(
             if kind != "Canvas"
                 && typed_scope_previous_history_offset(kind, unlabeled_length).is_some()
             {
-                let extended = unlabeled_length != typed_tail::LEN;
+                let extended =
+                    unlabeled_length == typed_tail::LEN + crate::bytes::TYPED_LOCAL_REFERENCE_LEN;
                 let form = if extended {
                     ScopeTailForm::TypedExtended
                 } else {
@@ -3533,7 +3552,10 @@ fn named_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<NamedScopeR
 /// The custom label of a scope tail: after a nonzero ordinal and a zero
 /// word, an LP-UTF16 string of 1 to 256 code units without control
 /// characters. Returns the label and the tail-relative end of its text.
-pub(super) fn tail_label(bytes: &[u8], kind_end: usize) -> Option<(String, usize)> {
+pub(in crate::design::decode) fn tail_label(
+    bytes: &[u8],
+    kind_end: usize,
+) -> Option<(String, usize)> {
     if View::u32_le_at(bytes, kind_end)? == 0
         || bytes.get(
             kind_end.checked_add(named_tail::ZERO_WORD)?

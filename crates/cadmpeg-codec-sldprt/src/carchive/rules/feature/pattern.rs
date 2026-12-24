@@ -377,6 +377,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
                 axis_line: false,
                 axis_reference: None,
                 axis_entity: None,
+                directions: [None, None],
                 body_carrier: None,
                 other_sources: false,
                 mirror_plane: None,
@@ -513,14 +514,20 @@ fn pattern_fields(
     if class == "moLPattern_c" {
         let flags = linear_pattern_reverse(reader)?;
         reader.note_pattern_reverse(flags);
+        let first = reader.p;
         let d1 = reader.ptr(None)?;
+        let entity = reader.entity_from(first);
+        reader.note_pattern_direction(0, entity);
         item1(reader, &d1)?;
         axistail(reader)?;
         if reader.zeros(reader.p, 4) && objat(reader, reader.p + 4) {
             reader.skip(4);
         }
+        let second = reader.p;
         let d2 = reader.ptr(None)?;
         if d2.is_obj() {
+            let entity = reader.entity_from(second);
+            reader.note_pattern_direction(1, entity);
             axistail(reader)?;
         }
         let lead = (LPATTERN_FLAGS_LEAD..LPATTERN_FLAGS_REACH).find(|&z| {

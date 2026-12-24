@@ -557,4 +557,23 @@ fn base_feature_scope_decodes_wide_shifted_zero_body_frame() {
     assert!(exact_base_feature_construction(&bytes, &mismatched_history)
         .unwrap()
         .is_none());
+
+    // The null state agrees with a scope that commits no state, and with no other.
+    let mut null_history = bytes.clone();
+    null_history[shifted::HISTORY_STATE..shifted::HISTORY_STATE + 4]
+        .copy_from_slice(&u32::MAX.to_le_bytes());
+    let mut stateless = scope.clone();
+    stateless
+        .try_edit(|draft| {
+            draft.history_state_id = None;
+        })
+        .unwrap();
+    for (bytes, scope, read) in [
+        (&null_history, &stateless, true),
+        (&null_history, &scope, false),
+        (&bytes, &stateless, false),
+    ] {
+        let construction = exact_base_feature_construction(bytes, scope).unwrap();
+        assert_eq!(construction.is_some(), read);
+    }
 }

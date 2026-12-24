@@ -1298,3 +1298,26 @@ fn techdraw_cosmetic_vertex_and_blank_title_field_have_losses() {
             .any(|loss| loss.code.local_code() == code));
     }
 }
+
+#[test]
+fn a_title_block_keeps_the_first_text_of_a_repeated_name_and_names_the_repeat() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawSVGTemplate" name="Template"/></Objects><ObjectData Count="1"><Object name="Template"><Properties Count="2"><Property name="PageResult" type="App::PropertyFileIncluded"><FileIncluded file="sheet.svg"/></Property><Property name="EditableTexts" type="App::PropertyMap"><Map count="3"><Item key="Title" value="First"/><Item key="Title" value="Second"/><Item key="Author" value=""/></Map></Property></Properties></Object></ObjectData></Document>"#;
+    let result = decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("sheet.svg", br#"<svg width="20mm" height="30mm"/>"#),
+    ])
+    .expect("a template with a repeated text name");
+    assert_eq!(
+        definition(&result, "Template")["fields"],
+        cadmpeg_core::json!([
+            {"name": "Title", "value": "First"},
+            {"name": "Author", "value": ""}
+        ])
+    );
+    assert!(has_loss(
+        &result,
+        FreecadLossCode::DrawingTitleBlockNotTransferred,
+        "\"Title\""
+    ));
+    assert_valid_document(result.ir());
+}

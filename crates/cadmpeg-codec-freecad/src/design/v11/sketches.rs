@@ -58,6 +58,9 @@ use crate::design::{
 use crate::loss::FreecadLossCode;
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
 
+mod missing_fact;
+mod perpendicular;
+
 /// The sketches of a document, read from their geometry, constraint, and
 /// link records.
 #[derive(Debug, Default)]
@@ -517,13 +520,7 @@ fn sketch(
         } else {
             let stated = relation(&view, constraint, &unlinked);
             if stated.native {
-                let cause = if constraint.code.and_then(quantity).is_some()
-                    && constraint.parameter.is_none()
-                {
-                    "stores no readable Value"
-                } else {
-                    "has no typed relation of its stored operands"
-                };
+                let cause = missing_fact::missing_fact(&view, constraint);
                 losses.push(FreecadLossCode::DesignSketchRelationNative.note(format!(
                     "sketch constraint {} {cause}; it states its native kind",
                     constraint.id
@@ -532,6 +529,12 @@ fn sketch(
             if stated.unplaced {
                 losses.push(FreecadLossCode::DesignSketchLocusUnplaced.note(format!(
                     "sketch constraint {} names the start, end, or center of a curve that stores no position there; it states the curve",
+                    constraint.id
+                )));
+            }
+            if view.names_vertex(constraint) {
+                losses.push(FreecadLossCode::DesignSketchLocusAssumed.note(format!(
+                    "sketch constraint {} names the center position of a parabola; it states the vertex, which the parabola stores as its center",
                     constraint.id
                 )));
             }
@@ -597,6 +600,18 @@ fn sketch(
             source_settings,
             native_ref: constraint.native_ref.clone().and_then(native_record_id),
         });
+        if let Some((id, relation)) = stated.ends {
+            out.constraints.push(SketchConstraint {
+                id,
+                sketch: record.id.clone(),
+                relation,
+                name: None,
+                active: constraint.active.map(Dimension::Literal),
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+                native_ref: constraint.native_ref.clone().and_then(native_record_id),
+            });
+        }
     }
     let object = record.native_ref.as_deref();
     let mut source_settings = NativeOptions::new();
@@ -730,6 +745,7 @@ fn alignment_relation(alignment: &StoredAlignment, native_options: &mut NativeOp
         bound: false,
         unplaced: false,
         angle_at_point: None,
+        ends: None,
     }
 }
 
@@ -825,6 +841,17 @@ impl View<'_> {
             _ => false,
         }
     }
+
+    /// Whether `stored` names the center position of a parabola.
+    fn names_vertex(&self, stored: &StoredConstraint) -> bool {
+        stored.operands.iter().any(|operand| {
+            matches!(
+                &operand.target,
+                OperandTarget::Locus(SketchLocus::Center(id))
+                    if matches!(self.curve(id), Some(PlanarCurve::Parabola { .. }))
+            )
+        })
+    }
 }
 
 /// The curve that `operand` names or lies on.
@@ -851,8 +878,11 @@ struct Stated {
     /// The relation states a curve for a point whose position is not
     /// stored.
     unplaced: bool,
-    /// The angle a pointwise tangency stores.
+    /// The angle a pointwise tangency or perpendicularity stores.
     angle_at_point: Option<Angle>,
+    /// A second relation that the constraint states, with its id: the ends
+    /// that a perpendicularity at two ends makes one point.
+    ends: Option<(SketchConstraintId, SketchRelation<Planar>)>,
 }
 
 /// The quantity of the value of a constraint of type `code`.
@@ -877,6 +907,20 @@ fn relation(view: &View<'_>, stored: &StoredConstraint, at: &Anchor) -> Stated {
         .value
         .and_then(Angle::new)
         .filter(|angle| angle.get() != 0.0);
+    let at_ends = perpendicular::at_ends(view, stored).and_then(|at_ends| {
+        let id = SketchConstraintId::mint(format!("{}:ends", stored.id.as_str())).ok()?;
+        Some((at_ends, id))
+    });
+    if let Some((at_ends, id)) = at_ends {
+        return Stated {
+            relation: at_ends.curves,
+            native: false,
+            bound: false,
+            unplaced: false,
+            angle_at_point: at_point,
+            ends: Some((id, at_ends.ends)),
+        };
+    }
     let typed = stored.code.and_then(|code| {
         typed(
             view,
@@ -893,6 +937,7 @@ fn relation(view: &View<'_>, stored: &StoredConstraint, at: &Anchor) -> Stated {
             bound: value.is_some(),
             unplaced: false,
             angle_at_point,
+            ends: None,
         };
     }
     let kind = crate::design::constraint_kind_name(stored);
@@ -931,6 +976,7 @@ fn relation(view: &View<'_>, stored: &StoredConstraint, at: &Anchor) -> Stated {
         bound: value.is_some(),
         unplaced: stored.operands.iter().any(|operand| view.unplaced(operand)),
         angle_at_point: None,
+        ends: None,
     }
 }
 
@@ -2331,6 +2377,14 @@ fn hold(
         DefiningRole::Center => "center",
         _ => return Ok(None),
     };
+    // A parabola has no center: its center position is its vertex.
+    let vertex = matches!(role, DefiningRole::Center)
+        && matches!(curve_entity.planar, Some(PlanarCurve::Parabola { .. }));
+    let role = if vertex {
+        DefiningRole::Native(cadmpeg_core::nonblank_literal!("fcstd:parabola_vertex"))
+    } else {
+        role
+    };
     let entity = SketchEntityId::mint(format!("{}:{}", curve_id.as_str(), name))
         .ok()
         .filter(|id| !entities.contains_key(id));
@@ -2419,6 +2473,7 @@ fn closed_form_position(curve: &PlanarCurve, locus: &SketchLocus) -> Option<Fini
             | PlanarCurve::Hyperbola { center, .. },
             SketchLocus::Center(_),
         ) => Some(*center),
+        (PlanarCurve::Parabola { vertex, .. }, SketchLocus::Center(_)) => Some(*vertex),
         (
             PlanarCurve::Arc {
                 center,

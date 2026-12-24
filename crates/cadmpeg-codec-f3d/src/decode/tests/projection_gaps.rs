@@ -114,6 +114,56 @@ fn design_projection_gaps(native: &F3dNative) -> DesignProjectionGaps {
     super::super::design_projection_gaps(native, &Sketches::default()).unwrap()
 }
 
+/// The projected sketch that the dimension frame of an owner without a scope
+/// names resolves the owner.
+#[test]
+fn the_sketch_of_a_dimension_frame_resolves_an_owner_without_a_scope() {
+    use crate::design::sketches::{Sketch, SketchFrame};
+    use crate::design::test_support::typed_dimension_frame::{
+        annotation_of, parameter, unscoped_owner, Kind, COMPANION, OWNER, SKETCH, STREAM,
+    };
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let placement = DesignSketchPlacement {
+        id: format!("{}:placement#20", crate::ids::native_scope(STREAM)),
+        scope_record_index: None,
+        entity_id: crate::records::identity::DesignEntityId::from_parts("0", u64::from(SKETCH)),
+        ..crate::test_support::region_selection::sketch_placement()
+    };
+    let sketch = Sketch {
+        id: crate::record_ids::neutral_sketch_id(&placement),
+        name: None,
+        visible: None,
+        frame: SketchFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        origin: None,
+        profiles: Vec::new(),
+        native_ref: Some(placement.id.clone()),
+    };
+    let native = F3dNative {
+        design_parameters: vec![parameter(500, Kind::Diameter)],
+        design_parameter_owners: vec![unscoped_owner(OWNER, 500, OWNER + 1, COMPANION)],
+        design_dimension_annotation_frames: vec![annotation_of(400, OWNER, SKETCH)],
+        design_sketch_placements: vec![placement],
+        ..F3dNative::default()
+    };
+    let unresolved = |planar| {
+        let sketches = Sketches {
+            planar,
+            ..Sketches::default()
+        };
+        super::super::design_projection_gaps(&native, &sketches)
+            .unwrap()
+            .unresolved_parameter_owners
+    };
+    assert_eq!(unresolved(Vec::new()), 1);
+    assert_eq!(unresolved(vec![sketch]), 0);
+}
+
 #[test]
 fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
     /// A relation kind, its returned members, and an auxiliary member.

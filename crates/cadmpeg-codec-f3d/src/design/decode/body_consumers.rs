@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bodies that a `Combine`, Remove, `Extrude`, or `CylinderPrimitive` scope
-//! names as consumed.
+//! Bodies that a `Combine`, Remove, `MeshTessellate`, `Extrude`, or
+//! `CylinderPrimitive` scope names as consumed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -29,6 +29,7 @@ use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut
 
 pub(crate) const COMBINE_TYPE_GUID: &str = "2A94257F-2020-4B19-9A68-103A2672F1B7";
 pub(crate) const REMOVE_BODY_TYPE_GUID: &str = "4A782808-FBDD-4351-A10A-F7AE5693D330";
+pub(crate) const MESH_TESSELLATE_TYPE_GUID: &str = "86133A9B-B604-4283-B9BA-C5D365F72763";
 pub(crate) const EXTRUDE_TYPE_GUID: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7";
 const EXTRUDE_TYPE_VERSION: u32 = 8;
 pub(crate) const CYLINDER_TYPE_GUID: &str = "6AA4C36C-52A2-48D2-A062-69FE123B84D1";
@@ -196,9 +197,13 @@ fn consumed_nodes(
     listed: impl Fn(u64) -> bool,
 ) -> Result<Vec<ConsumedNode>, CodecError> {
     let mut consumers = entities_of(meta, |guid| {
-        [COMBINE_TYPE_GUID, REMOVE_BODY_TYPE_GUID]
-            .iter()
-            .any(|consumer| consumer.eq_ignore_ascii_case(guid))
+        [
+            COMBINE_TYPE_GUID,
+            REMOVE_BODY_TYPE_GUID,
+            MESH_TESSELLATE_TYPE_GUID,
+        ]
+        .iter()
+        .any(|consumer| consumer.eq_ignore_ascii_case(guid))
     });
     let extrudes: Vec<(u64, u32)> = meta
         .types
