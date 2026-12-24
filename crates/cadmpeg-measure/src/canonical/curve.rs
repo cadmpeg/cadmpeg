@@ -258,19 +258,11 @@ impl<'ir> CurveChart<'ir> {
 
     /// The parameter period of a closed curve.
     pub(crate) fn period(&self) -> Option<f64> {
-        match (&self.shape, &self.curve.geometry) {
-            (CurveShape::Conic { .. }, _) => Some(std::f64::consts::TAU),
-            (_, geometry) => match geometry.solved().map(leaf) {
-                Some(Ok((SolvedCurveGeometry::Nurbs(nurbs), _))) if nurbs.periodic() => {
-                    cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                        .map(|domain| domain.upper() - domain.lower())
-                }
-                Some(Ok((SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_), _))) => {
-                    Some(std::f64::consts::TAU)
-                }
-                _ => None,
-            },
+        if matches!(self.shape, CurveShape::Conic { .. }) {
+            return Some(std::f64::consts::TAU);
         }
+        let period = self.curve.geometry.solved()?.period()?;
+        Some(period.upper() - period.lower())
     }
 
     /// The parameter period of a periodic curve, or of a clamped NURBS curve

@@ -10,6 +10,8 @@ use crate::nurbs::proc_surface::{
 };
 use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::sab::{Record, Token};
+use cadmpeg_ir::eval::edge_range::snap_to_domain;
+use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, CylinderSurface, DegenerateCurve, EllipseCurve, LineCurve, TorusSurface,
 };
@@ -1073,14 +1075,12 @@ fn point_sum_difference(first: Point3, second: Point3, subtract: Point3) -> Poin
 pub(super) fn clamp_edge_ranges_to_carrier_domains(
     out: &mut AsmBrep,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let domains: FastMap<&str, [f64; 2]> = out
+    let domains = out
         .curves
         .iter()
         .filter_map(|curve| match &curve.geometry {
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                let first = nurbs.knots().get(usize::try_from(nurbs.degree()).ok()?)?;
-                let last = nurbs.knots().get(nurbs.pole_count())?;
-                Some((curve.id.as_str(), [*first, *last]))
+                Some((curve.id.as_str(), nurbs_curve_parameter_domain(nurbs)?))
             }
             _ => None,
         })
@@ -1092,19 +1092,14 @@ pub(super) fn clamp_edge_ranges_to_carrier_domains(
         let Some([orig_start, orig_end]) = edge.param_range().map(FiniteVector::get) else {
             continue;
         };
-        let Some([first, last]) = edge.curve().and_then(|curve| domains.get(curve.as_str())) else {
+        let Some(&domain) = edge.curve().and_then(|curve| domains.get(curve.as_str())) else {
             continue;
         };
-        let tolerance = (last * 0.5 - first * 0.5).abs()
+        let [first, last] = domain.endpoints();
+        let tolerance = (last * 0.5 - first * 0.5)
             * (2.0 * EPS_GEOMETRY_CLAMP_EDGE_RANGES_TO_CARRIER_DOMAINS_E9);
-        let mut start = orig_start;
-        let mut end = orig_end;
-        if start < *first && *first - start <= tolerance {
-            start = *first;
-        }
-        if end > *last && end - *last <= tolerance {
-            end = *last;
-        }
+        let start = snap_to_domain(orig_start, domain, [tolerance, 0.0]);
+        let end = snap_to_domain(orig_end, domain, [0.0, tolerance]);
         if start != orig_start || end != orig_end {
             edge.carrier =
                 cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some([start, end]))

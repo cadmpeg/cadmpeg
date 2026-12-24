@@ -53,6 +53,7 @@ fn code_strings_are_pinned() {
             "export.face-not-written",
             "export.mesh-coarse",
             "export.curve-not-written",
+            "export.curve-range-not-written",
             "export.channel-not-written",
             "export.display-mesh-not-written",
             "export.mesh-role-unresolved",
@@ -71,6 +72,8 @@ fn code_strings_are_pinned() {
             "export.group-face-not-written",
             "export.occurrence-state-not-written",
             "export.reference-not-written",
+            "export.edge-range-assumed",
+            "export.vertex-tolerance-widened",
         ]
     );
 }
