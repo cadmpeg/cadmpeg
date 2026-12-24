@@ -2,11 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
+
+use crate::test_support::circle_curve;
 
 use super::super::{ordered_chart_polygon_hole_loops, NativeCurveEvidence, NativePcurveCandidates};
 
@@ -39,21 +39,16 @@ fn line_curve(id: u32, start: [f64; 2], end: [f64; 2]) -> Curve {
 
 fn half_circle_curve(id: u32, center: [f64; 2], radius: f64, reference: f64) -> Curve {
     Curve {
-        id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("id"),
         parameter_range: Some(
             cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, std::f64::consts::PI])
                 .expect("half turn"),
         ),
-        source_object: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(center[0], center[1], 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(reference, 0.0, 0.0),
-                radius,
-            )
-            .expect("circle"),
-        )),
+        ..circle_curve(
+            id,
+            [center[0], center[1], 0.0],
+            radius,
+            [reference, 0.0, 0.0],
+        )
     }
 }
 
@@ -114,13 +109,10 @@ fn first_loop_curve(holes: &[([f64; 2], f64)]) -> Option<u32> {
         .iter()
         .map(|binding| (binding.half_edge, binding))
         .collect();
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     let loop_refs: Vec<_> = loops.iter().rev().collect();
     crate::decode::with_service_context(|ctx| {

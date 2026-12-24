@@ -2,16 +2,13 @@
 
 use super::super::{FeatureChoice, FeatureFieldValue, FeatureRow};
 use crate::feature::dimensions::{ModelDimension, ANGULAR_DIMENSION_TYPE};
+use crate::test_support::{feature_row, table_entry};
 
 fn row() -> FeatureRow {
     let body = b"\xe0\x01blend_choice\0\x00".to_vec();
     FeatureRow {
-        feature_id: 7,
-        root_schema_class: None,
-        stream_offset: 0,
         body: body.try_into().expect("two-byte row body"),
-        body_offset: 0,
-        offset: 0,
+        ..feature_row(7, None)
     }
 }
 
@@ -91,12 +88,8 @@ fn overlapping_replay_arrays_are_not_a_pair() {
     let body = b"\xf8\x05\x01\x02\xf8\x01\x03\xf8\x01\x04".to_vec();
     let len = body.len();
     let row = FeatureRow {
-        feature_id: 7,
-        root_schema_class: None,
-        stream_offset: 0,
         body: body.try_into().expect("two-byte row body"),
-        body_offset: 0,
-        offset: 0,
+        ..feature_row(7, None)
     };
     assert!(super::super::explicit_replay_pair_before_suffix(&row, len).is_none());
 }
@@ -117,7 +110,7 @@ fn affected_row() -> FeatureRow {
 
 #[test]
 fn positional_datum_parents_require_the_owned_named_prototype() {
-    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::feature::entity::FeatureEntityTable;
     use crate::feature::schema::SchemaClass;
     let row = |feature_id, class, stream_offset, body: Vec<u8>, body_offset| FeatureRow {
         feature_id,
@@ -131,13 +124,7 @@ fn positional_datum_parents_require_the_owned_named_prototype() {
         FeatureEntityTable::new(
             feature_id,
             64,
-            vec![FeatureEntityTableEntry {
-                entity_id: datum,
-                payload: entry_payload(0, None, None, None),
-                prefixed: false,
-                offset: 0,
-                end_offset: 0,
-            }],
+            vec![table_entry(datum, 0, None)],
             &if surface {
                 [datum].into_iter().collect()
             } else {
@@ -203,12 +190,8 @@ fn affected_ids_decode_one_record() {
 fn round_replay_scalars_decode_one_scalar() {
     let body = b"\xf2\xf7\x80\xa0\x01\xf6\x29\xc9\x99\xf3\xf7\x80\x97\xe2";
     let row = FeatureRow {
-        feature_id: 17,
-        root_schema_class: Some(crate::feature::schema::SchemaClass::Round),
-        stream_offset: 0,
         body: body.to_vec().try_into().expect("two-byte round row"),
-        body_offset: 0,
-        offset: 0,
+        ..feature_row(17, Some(crate::feature::schema::SchemaClass::Round))
     };
     assert_eq!(
         super::super::round_replay_scalars(std::slice::from_ref(&row)).len(),
@@ -220,12 +203,8 @@ fn round_replay_scalars_decode_one_scalar() {
 fn loop_restore_directions_decode_one_direction() {
     let body = b"lo_restore\0\xe0\x01direction\0\x01";
     let row = FeatureRow {
-        feature_id: 17,
-        root_schema_class: None,
-        stream_offset: 0,
         body: body.to_vec().try_into().expect("two-byte restore row"),
-        body_offset: 0,
-        offset: 0,
+        ..feature_row(17, None)
     };
     assert_eq!(
         super::super::loop_restore_directions(std::slice::from_ref(&row)).len(),
@@ -416,4 +395,36 @@ fn loop_history_entries_decode_one_result() {
         .len(),
         1
     );
+}
+
+#[test]
+fn to_angle_mode_with_one_270_degree_dimension_is_a_partial_angle() {
+    let row = revolution_row(TO_ANGLE_CHOICES);
+    let rows = std::slice::from_ref(&row);
+    let dimensions = [angular_dimension(17, Some(270.0), 500)];
+    assert_eq!(
+        super::super::partial_revolution_degrees(rows, &dimensions, 17),
+        Some(270.0)
+    );
+    assert!(super::super::revolution_extents(rows, &dimensions).is_empty());
+}
+
+#[test]
+fn full_turn_two_dimensions_or_no_value_state_no_partial_angle() {
+    let row = revolution_row(TO_ANGLE_CHOICES);
+    let rows = std::slice::from_ref(&row);
+    for dimensions in [
+        vec![angular_dimension(17, Some(360.0), 500)],
+        vec![angular_dimension(17, Some(0.0), 500)],
+        vec![angular_dimension(17, None, 500)],
+        vec![
+            angular_dimension(17, Some(270.0), 500),
+            angular_dimension(17, Some(90.0), 520),
+        ],
+    ] {
+        assert_eq!(
+            super::super::partial_revolution_degrees(rows, &dimensions, 17),
+            None
+        );
+    }
 }

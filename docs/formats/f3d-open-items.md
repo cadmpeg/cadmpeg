@@ -104,11 +104,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-4237A. Body appearance and default face colour in body-presentation records of the other type versions
 
-**Question.** In a body-presentation record of a type version other than `15`, `16`, `18`, and `19`, does the last visual token name the appearance that the body shows? In the same other type versions, does the colour `(0, 0, 0, 1)` of a face entry state no colour? When the physical-material library id follows the last visual token, which member states whether the appearance is that of the material or set on the body?
+**Question.** In a body-presentation record of a type version other than `15`, `16`, `18`, and `19`, does the last visual token name the appearance that the body shows when the record does not end with the appearance entry of the body? In the same other type versions, does the colour `(0, 0, 0, 1)` of a face entry with form `1` state no colour? When the physical-material library id follows the last visual token, which member states whether the appearance is that of the material or set on the body?
 
-**Known.** `f3d.md` §3.1 "The named-owner form uses" gives the pair and its meaning, and `f3d.md` §3.2 "Legacy per-face appearance assignments live" gives the face entry. The decoder reads the other versions in the same way and charges `material.body-presentation-version-assumed`. An appearance of the physical-material library that is set on a body can have the library preset of the material and another colour, so the preset does not separate the two cases. The decoder binds the appearance to the body in both cases.
+**Known.** `f3d.md` §3.1 "The named-owner form uses" gives the pair and its meaning, and `f3d.md` §3.2 "Legacy per-face appearance assignments live" gives the face entry. `f3d.md` §3.1 also gives the appearance entry with which a record of type version `10`, `12`, or `17` ends. Such a record charges no loss for its own appearance. The decoder reads the other records of the other versions in the same way and charges `material.body-presentation-version-assumed`. An appearance of the physical-material library that is set on a body can have the library preset of the material and another colour, so the preset does not separate the two cases. The decoder binds the appearance to the body in both cases.
 
-**Need.** The appearance of each body and each painted face, as Fusion shows them, for a design with a body-presentation record of type version `13` or `17`. Two saves of a body in a current version, one with the appearance of its material and one with an appearance of the physical-material library set on it.
+**Need.** The appearance of each body and each painted face, as Fusion shows them, for a design with a body-presentation record of type version `13` or `14`, and a painted face with form `1` and the default colour in a record of type version `17`. Two saves of a body in a current version, one with the appearance of its material and one with an appearance of the physical-material library set on it.
 
 ### DR-4237B. Visual tokens of user libraries
 
@@ -118,20 +118,28 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A save of a body with an appearance of a user library, a save of a body with a material of a user library, and a save of a body that takes its appearance from such a material, each with the appearance and its source as Fusion shows them.
 
-### DR-4320. Face entries with an inline type GUID, a shader family without a colour, or another library
+### DR-4237C. Body-presentation owners without a body-map pair
+
+**Question.** Which record states the BREP blob and the body selector of a body-presentation owner whose entity suffix no body-map pair stores, or does such an owner have no stored body?
+
+**Known.** `f3d.md` §3.1 "The named-owner form uses" gives the record. The record joins to a body only through a body-map pair with its entity suffix. Such an owner stores a complete material envelope. The browser node that names its entity suffix stores hidden flag `1`, and the `BodiesRoot` list names the owner. No Body container lists the owner, also not the container that the owner references. The snapshot body map (`f3d.md` §3.1 "The sibling snapshot body-map family") can name a `BREP.<uuid>.smb` blob and store no pair for the owner. The decoder binds no appearance, physical material, or display name, and charges `design.body-presentation-owner-unresolved`.
+
+**Need.** A save of a design with two bodies, and a save after a later `Extrude` joins the second body to the first one, with the body-map pairs, the `BodiesRoot` list, and the browser node of the second body in each save.
+
+### DR-4320. Face entries with an inline type GUID, a shader family with an unexpected colour, or another library
 
 **Question.** Which appearance and which colour does Fusion show on a face whose entry has one of these forms?
 
 1. An inline-typed reference in a record of type version `15`, `16`, or `17`, and a stored colour other than `(0, 0, 0, 1)`.
 2. An inline-typed reference and the colour `(0, 0, 0, 1)`, in a record of type version `17`, or in one of type version `15` with a shader-family name.
-3. A plain reference, selector-name form `0`, and a shader-family name.
+3. A plain reference, selector-name form `0`, a shader-family name, and a stored colour other than `(0, 0, 0, 1)`.
 4. A library id other than the appearance library id `BA5EE55E-9982-449B-9D66-9F036540E140`, or a selector name that its form does not have.
 5. A face GUID with entries that differ in the visual token or in the stored colour, in the records of several bodies that share the GUID or in one record.
 6. A face GUID with an entry in the record of another body, and none in that of its own body.
 
 **Known.** `f3d.md` §3.2 "Legacy per-face appearance assignments live" gives the entry. In form 1, Fusion shows an appearance of its own on each face that carries the GUID of an entry, and the stored colour is the base colour of the appearance that the visual token names. Fusion gives one name and one colour to the different appearances with selector `PrismOpaque` in such a design, also where it shows them on bodies. The decoder reads forms 1 to 3 as the other entries and charges `material.body-presentation-version-assumed`. In these forms, an entry whose colour differs from the base colour of its appearance is not read. The decoder does not read form 4, nor an inline-typed reference in a record of another type version, nor an entry with another member that `f3d.md` §3.2 does not give. A face with an entry that is not read charges `material.face-appearance-unread`, also when it takes the appearance of another entry. In form 5, the decoder takes the appearance and the colour from the entry in the record of the body that holds the face. When that record has no entry, several that name different appearances, or one that stores the default colour and a visual token that selects no decoded appearance (DR-4246A) while another entry has a colour or a decoded appearance, the decoder takes the entries of all records that have a plain reference, the selector name of their form, and a visual token of at most 256 code units, or all entries when none is of this form. It binds the appearance that these entries agree on, and states the colour that they agree on. In form 6, it reads the entry of the other body. An entry that stores the default colour takes the stored colour of another entry with the same visual token when the appearance has no base colour. Visual tokens that differ in letter case alone differ in form 5 when their selections differ (DR-4246A). Forms 5 and 6 charge `material.face-appearance-ambiguous`.
 
-**Need.** The display colour of the faces of a design of form 1, seen in the viewport. The appearance and its colour, as Fusion shows them, for painted faces with an entry of form 2, form 3, and each library and selector of form 4. A design with a painted body and a copy of it, with another appearance on one painted face of the copy, and the appearance of that face on both bodies. The same design with the paint of one face removed from the copy.
+**Need.** The display colour of the faces of a design of form 1, seen in the viewport. The appearance and its colour, as Fusion shows them, for painted faces with an entry of form 2, of form 3, and with each library and selector of form 4. A design with a painted body and a copy of it, with another appearance on one painted face of the copy, and the appearance of that face on both bodies. The same design with the paint of one face removed from the copy.
 
 ### DR-4246. Occurrence-appearance records of other forms, and bodies whose own appearance is not certain
 
@@ -161,11 +169,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-1006. Coordinate System construction inputs and frame ownership
 
-**Question.** How do the construction references of a `JointOrigin` or `CoordinateSystem` frame select its origin and axes, and which space contains a `JointOrigin` frame?
+**Question.** Which part of a `JointOrigin` or `CoordinateSystem` frame does each of its inputs set, and which space contains a `JointOrigin` frame?
 
-**Known.** `f3d.md` §3.1 "A `JointOrigin` scope owns one coordinate frame" defines admitted scope matrices and assembly operand frames. The separate placement-carrier grammar follows §3.1 "A version-2 `JointOrigin` scope can store its solved frame". A JointOrigin can have a 333-byte version-2 scope with nine ordered references. Its first reference names a 389-byte version-8 placement carrier with reference type 20 and four value references. The carrier stores a rigid matrix and a scope backlink. The carrier translation can lie outside the model-space z extent of the body: translation (172.435358383, 15.303201895, 38.907575495) millimetres occurs with body end planes at z = 0 and 14 millimetres. The decoder keeps this scope native with `feature.coordinate-system-frame-unresolved`. `f3d.md` §3.1 "A `CoordinateSystem` scope stores its solved frame" gives the frame of a scope whose input is a vertex or a planar face with base axes along the component axes. The decoder reads a `CoordinateSystem` carrier with three or four inputs by the layout of the carriers with one and two inputs, and charges `feature.coordinate-system-input-count-assumed`. It reads no frame from a `CoordinateSystem` carrier with the identity marker `1`. No source shows a joint scope that stores another matrix for a `JointOrigin` whose carrier stores the identity marker `1`. For such an origin the decoder does not apply the marker: the frame is the one that the `Assemble` scopes give when they agree on the matrix and on the construction reference, or it stays unresolved. One matrix in another record of the scope references also has priority over the marker. When the resulting frame is not the identity, or there is none, the decoder charges `assembly.joint-origin-identity-marker-discarded`. Admitted solved frames transfer to v11 datum frames. The construction record that a frame stores is the pick of its one projected input, which has no role; a frame that stores none has an unread input. The input references of a version-16 carrier after its count stay in the source. The scope references are the native options `f3d:reference:N`, and the parameters are the parameters that the feature owns. Each admitted frame charges `feature.coordinate-system-construction-native`.
+**Known.** `f3d.md` §3.1 "A `JointOrigin` scope owns one coordinate frame" defines admitted scope matrices and assembly operand frames. The separate placement-carrier grammar follows §3.1 "A version-2 `JointOrigin` scope can store its solved frame". A JointOrigin can have a 333-byte version-2 scope with nine ordered references. Its first reference names a 389-byte version-8 placement carrier with reference type 20 and four value references. The carrier stores a rigid matrix and a scope backlink. The carrier translation can lie outside the model-space z extent of the body: translation (172.435358383, 15.303201895, 38.907575495) millimetres occurs with body end planes at z = 0 and 14 millimetres. The decoder keeps this scope native with `feature.coordinate-system-frame-unresolved`. `f3d.md` §3.1 "A `CoordinateSystem` scope stores its solved frame" gives the frame of a scope whose input is a vertex or a planar face with base axes along the component axes. The decoder reads a `CoordinateSystem` carrier with three or four inputs by the layout of the carriers with one and two inputs, and charges `feature.coordinate-system-input-count-assumed`. It reads no frame from a `CoordinateSystem` carrier with the identity marker `1`. No source shows a joint scope that stores another matrix for a `JointOrigin` whose carrier stores the identity marker `1`. For such an origin the decoder does not apply the marker: the frame is the one that the `Assemble` scopes give when they agree on the matrix and on the construction reference, or it stays unresolved. One matrix in another record of the scope references also has priority over the marker. When the resulting frame is not the identity, or there is none, the decoder charges `assembly.joint-origin-identity-marker-discarded`. Admitted solved frames transfer to v11 datum frames. `f3d.md` §3.1 "**Inputs of a datum.**" gives the entity that each input reference of a version-16 carrier names. Each of these references is one projected input without a role. The decoder compares a face with the stored geometry of a frame by the infinite plane of the face, in the space of its component. For an occurrence that a placement moves within that plane, the input names the face of the component and states no occurrence. For another carrier the construction record that the frame stores is the pick of its one projected input, which has no role; a frame that stores none has an unread input. The scope references are the native options `f3d:reference:N`, and the parameters are the parameters that the feature owns. Each admitted frame charges `feature.coordinate-system-construction-native`.
 
-**Need.** Saves of a Coordinate System at the component origin, on an inclined face, on an edge, with picked axes, and with three and four inputs, with the API origin and axes of each. A save of a joint on a Joint Origin at the component origin, with the stored operand matrix. Bind the carrier frame, occurrence space, input roles, offset signs, and axis flags of a `JointOrigin` to final geometry.
+**Need.** Saves of a Coordinate System at the component origin, on an inclined face, on an edge, with picked axes, and with three and four inputs, with the API origin and axes of each. A save of a joint on a Joint Origin at the component origin, with the stored operand matrix. A save of a Joint Origin on a face of an occurrence that is moved within the plane of that face. Bind the carrier frame, occurrence space, input roles, offset signs, and axis flags of a `JointOrigin` to final geometry.
 
 ### DR-817. Silhouette Split direction selection
 
@@ -175,13 +183,23 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A join from the selector record to the source feature or topology in the preceding state.
 
-### DR-502. Compact profile members and descendant selection
+### DR-502. Compact profile holes and coincident region boundaries
 
-**Question.** Which replacement curve closes a compact profile hole after a curve edit, and which descendant regions of the compact group form the selected material?
+**Question.** Which replacement curve closes a compact profile hole after a curve edit, and which regions of a compact group form the selected material when parts of its rings run along coincident curves?
 
-**Known.** A compact Extrude selection can have an exterior of eleven line members and four hole rings of one circle member each. One hole member names an indexed record that carries a persistent primary curve identity, and its curve is absent from both the native curve-identity arena and the projected Sketch. The current Sketch holds a circle outside the member list with radius 1.675 millimetres and centre `(53.5, 2.5)` millimetres; its persistent curve link names a BREP coedge. A compact group can have one initial exterior with ten entries and five further regions. Their outer/hole entry counts are 5/0, 12/1, 5/0, 1/0, and 1/1. Every named curve of this group resolves. The initial loop repeats two curves with fragment ordinals one, two, and three. Two short lines have opposing uses on coincident portions of those two curves. DR-340 records the compact descendant-selection question. The direct complete-loop join requires empty further-region lists and incidence counts of one. A complete initial boundary can also resolve across subdivisions when its directed curve intervals equal the boundary of the removed atomic regions and a complete analytic Cut-transition certificate agrees. A second compact group on the same Sketch has a member with two initial five-entry exteriors, and the same two repeated curves each carry fragment ordinal two of three. These compact selections retain native operands.
+**Known.** A compact Extrude selection can have an exterior of eleven line members and four hole rings of one circle member each. One hole member names an indexed record that carries a persistent primary curve identity, and its curve is absent from both the native curve-identity arena and the projected Sketch. The current Sketch holds a circle outside the member list with radius 1.675 millimetres and centre `(53.5, 2.5)` millimetres; its persistent curve link names a BREP coedge. This compact selection retains its native operand. A compact group can have one initial exterior with ten entries and five further regions. Their outer/hole entry counts are 5/0, 12/1, 5/0, 1/0, and 1/1. Every named curve of this group resolves. The initial loop repeats two curves with fragment ordinals one, two, and three. Two short lines have opposing uses on coincident portions of those two curves. A second compact group on the same Sketch has a member with two initial five-entry exteriors, and the same two repeated curves each carry fragment ordinal two of three. A ring with a part along coincident curves gives no area by its own curves.
 
-**Need.** A stored replacement or feature-time revision join for the absent hole circle, and a material-selection rule for the initial region and its descendants. The rule must bind the compact incidence operands to directed curve intervals and identify the selected holes.
+**Need.** A stored replacement or feature-time revision join for the absent hole circle (DR-4328). A rule that binds the piece ordinals of a ring to directed curve intervals where two curves of the ring coincide, and that states which of the two curves bounds each region there.
+
+### DR-4294. Area of a stored profile ring that its Sketch no longer closes
+
+**Question.** Which area does an Extrude take when its stored profile rings name a curve that its Sketch no longer holds and that no tracked curve replaces, or a piece count that the curves of the ring no longer give? Which area does it take when the further regions of a region group do not name every curve of the group's first region?
+
+**Known.** `f3d.md` §3.1 "The stored rings of a planar Extrude profile state the picked area by themselves" gives the area of rings that their own curves close with the stored pieces. `f3d.md` §3.1 "A profile selection of an Extrude can name primary curve identities that no curve of its Sketch has" gives the area of rings whose absent curves the Extrude tracks. An Extrude can also have an area when every listed curve is present and the piece counts of its rings differ from the stored counts. When the transition shows regions that no such ring contradicts, the decoder takes them and charges `feature.profile-transition-region-assumed`. This comparison takes a listed curve that is construction geometry now, or that no longer meets its ring, for an absent curve. An exterior ring that lost a curve can hold an arc of a circle in the direction that has the picked area outside the circle, while the transition shows the whole disc. When another curve of the exterior rings has the shown regions on the side of its traversal flag, the decoder takes the disc too. When every exterior curve that the Sketch holds was drawn again in the other direction, the shown regions are on the other side of all of them, and the decoder keeps the native profile.
+
+**Need.** An Extrude whose listed curve becomes construction geometry after the pick, with and without another curve in its place, and an Extrude whose listed curve is moved away from its ring. Extrudes of one part, and of several parts, of a divided profile after one dividing curve is deleted, where the remaining curves close more than one candidate area. Extrudes whose listed curves are moved or trimmed after the pick until a curve has another number of pieces. An Extrude whose region group has a curve of its first region that no further region names. An Extrude of the parts between a circle and the lines around it, after one of these lines is deleted.
+
+**Note.** A list that names curves of exactly one closed Sketch loop selects the complete loop, also when it names a part of the loop or stores another piece count; a nested profile-region selection with an incidence word greater than `2` does not. When the list names a part of the loop, or stores another piece count, and the loop holds a Sketch loop that the selection does not list, the decoder takes every region inside the loop and charges `feature.profile-region-division-assumed`. The readings that match a ring in the arrangement of the Sketch compare its curves and traversal directions, and compare its piece counts only for a ring with joined or coincident parts. The reading of the stored rings by themselves runs after them and compares every piece count. It states no area for a ring with a missing curve or another piece count, or for a region group whose further regions do not name every curve of its first region. It also states none when a listed curve is construction geometry now, when parts of a ring run along coincident curves, when a curve of a ring also divides its area, or when a named piece ends between two cuts of the complete Sketch. An Extrude that no reading resolves keeps its native profile. DR-4328 covers the curves that replace the absent ones.
 
 ### DR-1076. Unnamed boundary curves of a counted region
 
@@ -213,15 +231,15 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Note.** `design/profile_select/region_members.rs` `resolve_arc_bridges` reads the 17-member and the 21-member regions from the curve geometry, and not from the tracking carrier. The Revolve profile binder reports `feature.profile-arc-bridge-assumed` for them. The decoder reads the six-member form as native, because the unlisted curve is a line.
 
-### DR-523. Saved timeline marker position
+### DR-523. Rolled-back flag of an item before a built item, and items without the flag
 
-**Question.** Which field places the saved timeline marker relative to an item that stores no `s1` in a consistent run with no rolled-back flag, or when the item directly precedes the first item of a consistent rolled-back suffix?
+**Question.** Which state does the rolled-back flag `s1 = 1` record on an item that built items follow in its timeline? On which side of the marker does an `UnfoldRefoldGroupMode` item stand that follows the last item with `s1 = 0` and precedes no item with a stored `s1`, or that directly precedes the first of the rolled-back items that end the timeline?
 
-**Known.** `f3d.md` §3.1 "In every form, the state bytes" places the marker before the first item with `s1 = 1`. An occurrence item can follow the last item with `s1 = 0`. The scope item tails are byte-identical when the marker is directly before that occurrence item and when it is directly after it. The Browser segment is 270 bytes longer when the occurrence item is before the marker. A feature timeline can store one item run and two empty item runs, with a `Combine` scope as the final item. That `Combine` stores null current and preceding history-state identities and has a companion `RemoveBody` scope. Two earlier `Move` scopes store result states, and an `Assemble` scope directly follows the later `Move` scope. One of the two bound ASM histories terminates at the result state of the later `Move` scope. A built item after an item with `s1 = 1` makes the decoder state the timeline built through its last item with `history.rollback-unread`. An item that stores no `s1` and follows the last item with `s1 = 0` in a run with no item with `s1 = 1` makes the decoder state the timeline built through its last item with `history.rollback-unread`. An item that stores no `s1` directly before the first item with `s1 = 1` adds `history.rollback-bound-unread`. In a consistent run, an item that stores no `s1` and stands before a later item with `s1 = 0`, or after the first item of the rolled-back suffix, has a determined side of the marker. The contradictory run `[Some(true), None, Some(false)]` uses `history.rollback-unread` and places the marker at the end. Items of this kind include records of type `D3DC9613-9714-4DBE-99C4-0A76DB3327F1`.
+**Known.** `f3d.md` §3.1 "In every form, the state bytes" places the marker after the last item with `s1 = 0`. A `Sketch` item can store `s0 = 1`, `s1 = 1`, state bytes `00 00 00` and null history-state identities while built items follow it. The current identity of the last built item is then the last item state of its history, so the marker stands after that item. An `UnfoldRefoldGroupMode` record ends with no item tail and stores no `s1`.
 
-**Need.** Build a timeline with a built feature, an occurrence item and a later feature. Save with the marker directly before and directly after the occurrence item. Compare the timeline, Browser and scope records to identify the field bound to the occurrence item.
+**Need.** Roll a timeline back before a sketch, reorder items, insert a component that brings its own timeline items, and roll forward by each command that moves the marker. Save after each step and compare `s1` of the sketch with the marker that Fusion reports. A sheet-metal design with an Unfold and a Refold, saved with the marker directly before and directly after the group of the two.
 
-**Note.** Joint activation remains under DR-249.
+**Note.** The decoder states the marker after the last built item and charges `history.rollback-unread`. For an item that stores no `s1` it takes the item to stand before the marker, with `history.rollback-unread` where no rolled-back item ends the timeline and `history.rollback-bound-unread` where one does. It treats an item without a parameter scope in the same way when the item tail of its record has typed 51-byte references or fits more than one form of the tail (`f3d.md` §3.1 "**Feature item tail.**").
 
 ### DR-1032. Feature item tail state bytes and the no-result flag
 
@@ -249,7 +267,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** A version-four table can reference the Assemble scope that precedes the final timeline item. The occurrence envelope carries a separate matrix. Their occurrence identity and pose precedence require a typed join.
 
-**Note.** DR-113 covers pose precedence and saved-state selection across other path forms. DR-523 covers the rollback marker.
+**Note.** DR-113 covers pose precedence and saved-state selection across other path forms.
 
 ### DR-463. Members of the sketch-curve base type without a stated meaning
 
@@ -261,15 +279,15 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-319. WorkAxis point-and-direction construction rules
 
-**Question.** How do nonzero point parameters, `refType` values, and carrier inputs determine the authored axis construction? How do the marked references of a legacy two-point carrier relate to the scope members? Which payload follows a nonzero carrier leading-block byte, and which registered type identities select the legacy fixed carrier and support layouts?
+**Question.** How do nonzero point parameters, `refType` values, and carrier inputs determine the authored axis construction? How do the marked references of a legacy two-point carrier relate to the scope members? Which payload follows a nonzero carrier leading-block byte, and which registered type identities select the legacy fixed carrier and support layouts? Which entity does a datum input select when several entities carry the names of its recipe and agree with the stored geometry of the datum?
 
-**Known.** `f3d.md` §3.1 describes the legacy and version 1 and 4 carrier layouts. In the corroborated legacy pattern, the marked carrier references name the scope members at indices 2 and 4 in that order. The corroborated `refType` 12 pattern has zero point parameters and two inputs that resolve to point-data records in endpoint order. In both patterns, the first endpoint agrees with the stored origin and the second agrees with the origin plus the displacement. For `refType` 18, the decoder states the first input `Whole` `Perpendicular` and the second `Whole` `Coincident` when the run holds exactly two inputs read in full, an inline input class matches its slot, the first input stores no point, and a point that the second input stores lies at the stored origin. Otherwise the roles stay unknown. The decoder does not resolve the face or the class of a reference without an inline class, so it charges `feature.work-axis-normal-at-point-roles-assumed`. `f3d.md` §3.1 gives the `refType` 19 rule, whose one input is the face, and the point parameters of that rule on a planar face of a solid body whose sense agrees with its surface, a `forward_v` plane with a unit `u_vec`. On a `refType` 8 axis whose edge has the sense of its curve, the stored `direction` points from the start of the edge to its end. Readable stored line components project independently into a checked datum axis. Counted property and reference runs retain their readable prefixes and declared arity. Unknown input roles remain absent. Literal parameter expressions and source options remain source facts. Detached parameter owners retain their source definitions without a canonical scope binding.
+**Known.** `f3d.md` §3.1 describes the legacy and version 1 and 4 carrier layouts. In the corroborated legacy pattern, the marked carrier references name the scope members at indices 2 and 4 in that order. The corroborated `refType` 12 pattern has zero point parameters and two inputs that resolve to point-data records in endpoint order. In both patterns, the first endpoint agrees with the stored origin and the second agrees with the origin plus the displacement. For `refType` 18, the decoder states the first input `Whole` `Perpendicular` and the second `Whole` `Coincident` when the run holds exactly two inputs read in full, an inline input class matches its slot, the first input stores no point, and a point that the second input stores lies at the stored origin. Otherwise the roles stay unknown. The roles are assumed, so the decoder charges `feature.work-axis-normal-at-point-roles-assumed`. `f3d.md` §3.1 gives the `refType` 19 rule, whose one input is the face, and the point parameters of that rule on a planar face of a solid body whose sense agrees with its surface, a `forward_v` plane with a unit `u_vec`. On a `refType` 8 axis whose edge has the sense of its curve, the stored `direction` points from the start of the edge to its end. Readable stored line components project independently into a checked datum axis. Counted property and reference runs retain their readable prefixes and declared arity. Unknown input roles remain absent. Literal parameter expressions and source options remain source facts. Detached parameter owners retain their source definitions without a canonical scope binding.
 
-**Need.** Controlled designs that vary each construction rule other than `refType` 6, 8, 12, 16, and 19, each nonzero point parameter, operand path, property lane and leading-block payload independently, with independently measured solved axes. A `refType` 19 axis on a non-planar face, on a planar face of a surface body, on a planar face whose sense is opposite to its surface, and on a plane with a non-unit `u_vec` or with `reverse_v`. Registered legacy carrier and support type identities for each fixed layout. A `refType` 8 axis on an edge whose sense is opposite to the sense of its curve. A `refType` 16 axis with the XY or YZ origin plane, with an origin plane as the first input, and with a `WorkPlane` as an input.
+**Need.** Controlled designs that vary each construction rule other than `refType` 6, 8, 12, 16, and 19, each nonzero point parameter, operand path, property lane and leading-block payload independently, with independently measured solved axes. A `refType` 19 axis on a non-planar face, on a planar face of a surface body, on a planar face whose sense is opposite to its surface, and on a plane with a non-unit `u_vec` or with `reverse_v`. Registered legacy carrier and support type identities for each fixed layout. A `refType` 8 axis on an edge whose sense is opposite to the sense of its curve. A `refType` 16 axis with the XY or YZ origin plane, with an origin plane as the first input, and with a `WorkPlane` as an input. A datum on each of several faces in one plane, and on each of several edges on one line, that an earlier feature splits.
 
 **Conflict.** In a two-point reading, carrier inputs can fail to resolve as points, and resolved points can disagree with the separately stored line. In either case, readable points retain unknown roles and a named assumption identifies use of the stored line. Independently eligible legacy and registered sibling carriers remain separate readings. Competition leaves the neutral construction unresolved.
 
-**Note.** Nonzero point parameters retain a named stored-line assumption and unknown rules retain `feature.work-axis-rule-unassigned`. `refType` 16 states both inputs `Whole` `Coincident`, `refType` 8 its input `Whole` `Coincident`, `refType` 6 its input `Whole` `AxisOf`, and `refType` 19 its input `Whole` `Perpendicular`, when the carrier states its stored line with zero point parameters (with any point parameters for `refType` 19), a zero leading-block byte, and no damaged member, and its complete run holds that many distinct same-segment inputs read in full, each without an inline class other than the recipe selection and none naming a point-data record of the carrier. These charge `feature.work-axis-input-roles-unchecked`: an input without an inline class is assumed to be a recipe selection, and the inputs are not resolved to check the roles against the stored line. The authored construction semantics of the other rules remain unassigned. `feature.work-axis-leading-block-layout-assumed` retains the prior bounded one-byte leading-block reading. `feature.work-axis-unsupported-version-legacy-layout-assumed` distinguishes an unsupported modern revision from an unregistered legacy carrier. `feature.work-axis-legacy-layout-assumed` identifies fixed-layout admission independently of dynamic class spellings. Direct WorkAxis edge-recipe and registered face-recipe binding through entering states charges `feature.datum-referenced-face-assumed`, `feature.datum-recipe-assumed`, or `feature.datum-element-unresolved` when an input stays native. Partial carriers retain actual unreadable-part records and source images; endpoint tolerance is an explicitly reported hypothesis.
+**Note.** Nonzero point parameters retain a named stored-line assumption and unknown rules retain `feature.work-axis-rule-unassigned`. `refType` 16 states both inputs `Whole` `Coincident`, `refType` 8 its input `Whole` `Coincident`, `refType` 6 its input `Whole` `AxisOf`, and `refType` 19 its input `Whole` `Perpendicular`, when the carrier states its stored line with zero point parameters (with any point parameters for `refType` 19), a zero leading-block byte, and no damaged member, and its complete run holds that many distinct same-segment inputs read in full, each without an inline class other than the recipe selection and none naming a point-data record of the carrier. These charge `feature.work-axis-input-roles-unchecked` when an input names no entity, or several, that agree with the stored line: an input without an inline class is assumed to be a recipe selection. The authored construction semantics of the other rules remain unassigned. `feature.work-axis-leading-block-layout-assumed` retains the prior bounded one-byte leading-block reading. `feature.work-axis-unsupported-version-legacy-layout-assumed` distinguishes an unsupported modern revision from an unregistered legacy carrier. `feature.work-axis-legacy-layout-assumed` identifies fixed-layout admission independently of dynamic class spellings. The binding of WorkAxis inputs through entering states charges `feature.datum-referenced-face-assumed`, `feature.datum-recipe-assumed`, or `feature.datum-element-unresolved` when an input stays native. Partial carriers retain actual unreadable-part records and source images; endpoint tolerance is an explicitly reported hypothesis.
 
 ### DR-284. Compact sketch-profile tail flags
 
@@ -307,15 +325,15 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-220. Hole carrier placement forms
 
-**Question.** Which placement does a Hole carrier state when its `refType` is not `13`, `14`, or `19`?
+**Question.** Which placement does a Hole carrier state when its `refType` is not `13`, `14`, or `19`? On an edge that is not straight, does the place that a `refType` `11` point-data record stores between `0` and `1` measure the arc length or the curve parameter?
 
-**Known.** `f3d.md` §3.1 "The carrier `refType` states how" defines the three admitted forms. The point-data record `refType` values `5` and `6` occur on carrier `refType` `19` and do not change its placement. A `refType` `17` record that names a reconstructed plane is the case of §3.1 "A point-data record with `refType` `17`".
+**Known.** `f3d.md` §3.1 "The carrier `refType` states how" defines the three admitted forms. The point-data record `refType` values `5`, `6`, and `11` occur on carrier `refType` `19` and do not change its placement. The stored place of the midpoint of an edge is `0.5`; on a straight edge it is a fraction of the length. A `refType` `17` record that names a reconstructed plane is the case of §3.1 "A point-data record with `refType` `17`".
 
-**Need.** A file with a Hole carrier of any further `refType`.
+**Need.** A file with a Hole carrier of any further `refType`. A Hole at the midpoint of a spline edge whose curve parameter is not proportional to its length.
 
 **Conflict.** None.
 
-**Note.** Such a Hole retains its native placement and reports `feature.design-operand-omitted`.
+**Note.** Such a Hole retains its native placement and reports `feature.design-operand-omitted`. The decoder reads a place between `0` and `1` as a fraction of the length of the edge, and reports `feature.hole-edge-fraction-assumed` where the point is not at that fraction of the segment between the ends of the edge. It compares the places `0` and `1` with the ends that it knows. A point at the place from the other end states the place from the end of the edge, with the same report.
 
 ### DR-221. Primary identity of a Hole carrier selection
 
@@ -499,15 +517,15 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 ### DR-31. Pipe path parameterization and point-selection section frame
 
-**Question.** Where does the section frame of a `Pipe` with a point-selection pair sit? What sets the origin and orientation of a partially consumed `Pipe` path, and does a `Pipe` with a point-selection pair whose forward and reverse fractions both equal one sweep its whole path group? How do Pipe path selections determine the neutral path-tangent and linearize controls?
+**Question.** Where does the section frame of a `Pipe` with a point-selection pair sit? What sets the origin and orientation of a partially consumed `Pipe` path, and which part of its path group does a `Pipe` with a point-selection pair sweep? How do Pipe path selections determine the neutral path-tangent and linearize controls?
 
-**Known.** `f3d.md` defines the compact and legacy operation prefixes, the independent `isHollow` Boolean, the four canonical scalar owners, the settings record, the complete construction groups, the optional point-selection pair, the section frame and its section shape, and the outside-size and inward-thickness conventions. The two bytes after the operation are opaque. Forward and reverse path fractions remain exact native values. The point-selection pair does not establish a path origin. The features arena reads a `Pipe` with a new-body, join, or cut result operation as a circular section swept along its whole path group when its forward and reverse fractions both equal one, or one equals one and the other zero. A `Pipe` whose section frame stores the circular shape needs no further section test. Without a read shape, the decoder tests the result bodies of a new-body `Pipe` that has result bodies when no later feature names one of those bodies and every later body-changing feature names its own result bodies. The test passes when the result bodies are solids whose every face lies on a plane, on a cylinder whose radius is the outside radius or, for a hollow section, the inner radius, or on a torus whose minor radius is one of those radii, and the faces include at least one curved face of each radius. `f3d.md` settles the whole-path extent of fractions that both equal one in a `Pipe` without a point-selection pair. In a `Pipe` with the pair, such fractions report `feature.pipe-path-parameterization-assumed`. One unit and one zero fraction in a `Pipe` without a point-selection pair name a closed path. For one unit and one zero fraction, the decoder assumes that the section lies where the unit fraction starts on the path, and reports `feature.pipe-path-parameterization-assumed`.
+**Known.** `f3d.md` defines the compact and legacy operation prefixes, the independent `isHollow` Boolean, the four canonical scalar owners, the settings record, the complete construction groups, the optional point-selection pair, the section frame and its section shape, and the outside-size and inward-thickness conventions. The two bytes after the operation are opaque. Forward and reverse path fractions remain exact native values. The point-selection pair does not establish a path origin. The features arena reads a `Pipe` with a new-body, join, or cut result operation as a circular section swept along its whole path group when its forward and reverse fractions both equal one, or one equals one and the other zero. A `Pipe` whose section frame stores the circular shape needs no further section test. Without a read shape, the decoder tests the result bodies of a new-body `Pipe` that has result bodies when no later feature names one of those bodies and every later body-changing feature names its own result bodies. The test passes when the result bodies are solids whose every face lies on a plane, on a cylinder whose radius is the outside radius or, for a hollow section, the inner radius, or on a torus whose minor radius is one of those radii, and the faces include at least one curved face of each radius. `f3d.md` settles the whole-path extent of a `Pipe` without a point-selection pair whose fractions are one and one, one and zero, or zero and one. Every other `Pipe` with a readable fraction reports `feature.pipe-path-parameterization-assumed`.
 
-**Need.** A `Pipe` with a point-selection pair, saved with each section shape, shows where its section frame sits. Partial-path reconstruction needs the native path parameter origin and orientation. A `Pipe` with a point-selection pair and fractions of one, saved with its result body, shows which part of the path it sweeps. A `Pipe` with one unit and one zero fraction, saved with its result body, shows where the section lies on the path. Controlled tangent-chain selections and curved paths must bind the neutral path-tangent and linearize controls.
+**Need.** A `Pipe` with a point-selection pair, saved with each section shape, shows where its section frame sits. Partial-path reconstruction needs the native path parameter origin and orientation. A `Pipe` with a point-selection pair inside its path, saved with its result body, shows which part of the path it sweeps. Controlled tangent-chain selections and curved paths must bind the neutral path-tangent and linearize controls.
 
 **Conflict.** None.
 
-**Note.** Remaining Pipes project as Sweeps. An explicit circular shape and valid dimensions supply a generated circular section independently of path and extent readiness. Other section constructions report `feature.design-operand-omitted`. Source properties retain decoded shape labels, raw shape values, dimensions, hollow state, point selections, and parameter expressions. Available operation and path references remain independent of section readiness. Bounded forward and reverse fractions become neutral along and against fractions with `feature.pipe-path-parameterization-assumed`, except unit fractions in a `Pipe` without a point-selection pair. A point that places the section, the target bodies, and each other operand that the decoder does not read report `feature.design-operand-omitted`.
+**Note.** Remaining Pipes project as Sweeps. An explicit circular shape and valid dimensions supply a generated circular section independently of path and extent readiness. Other section constructions report `feature.design-operand-omitted`. Source properties retain decoded shape labels, raw shape values, dimensions, hollow state, point selections, and parameter expressions. Available operation and path references remain independent of section readiness. Bounded forward and reverse fractions become neutral along and against fractions with `feature.pipe-path-parameterization-assumed`, except in a `Pipe` without a point-selection pair whose sweep covers the whole path group. A point that places the section, the target bodies, and each other operand that the decoder does not read report `feature.design-operand-omitted`.
 
 ### DR-61. Cross-document selection stamp and evaluation scalar
 
@@ -744,15 +762,15 @@ option `2`, and side extents `[1, 0]`.
 
 ### DR-93. Sheet-metal rule words and version-0 entries
 
-**Question.** What do the first entry and the three u32 words after the leading word of a sheet-metal rule state, and do the second to sixth entries of a version-0 rule, its f64 before the material name, and the entries of a rule of a version above 1 have the meaning of the version-1 values?
+**Question.** What do the first entry and the three u32 words after the leading word of a sheet-metal rule state, and do the second to sixth entries of a version-0 rule, its byte after the first entry, the f64 before the material name of a version-0 rule or of an inline version-1 tail, and the entries of a rule of a version above 1 have the meaning of the version-1 values?
 
-**Known.** `f3d.md` §3.1 defines the second to sixth entries, the leading word, the gap entry, the thickness entry and the K factor of a version-1 rule. Its remaining values are the bend-relief shape, the shape and the placement of the two-bend corner relief, and the radius of the three-bend corner relief. The first entry stores the expression `Thickness`, which is also the expression of the three-bend relief radius of the rule. The u32 before the sixth entry stores `0` or `3`, which is also the two-bend relief shape of the rule. A rule that stores `0` there can differ from one that stores `3` in the expression of its sixth entry too. The word after the fourth entry is `0` or `2`. The first word after the fifth entry, behind the UUIDs of a version-1 rule, is `0` in version 1 and `6` in version 0. A rule whose bend-relief shape and corner placement are both `0` stores `0` in both. A version-0 rule stores six entries at the same places among the words, and its f64 before the material name is `0.44`, the default K factor.
+**Known.** `f3d.md` §3.1 defines the second to sixth entries, the leading word, the gap entry, the thickness entry and the K factor of a version-1 rule. Its remaining values are the bend-relief shape, the shape and the placement of the two-bend corner relief, and the radius of the three-bend corner relief. The first entry stores the expression `Thickness`, which is also the expression of the three-bend relief radius of the rule. The u32 before the sixth entry stores `0` or `3`, which is also the two-bend relief shape of the rule. A rule that stores `0` there can differ from one that stores `3` in the expression of its sixth entry too. The word after the fourth entry is `0` or `2`. The first word after the fifth entry, behind the UUIDs of a version-1 rule, is `0` in version 1 and `6` in version 0. A rule whose bend-relief shape and corner placement are both `0` stores `0` in both. A version-0 rule stores six entries at the same places among the words, and its f64 before the material name is `0.44`, the default K factor. The inline tail of a version-1 rule stores `0.44` at the same place. The byte after the first entry of a version-0 rule is `0` or `1`.
 
-**Need.** Rules that each change one value: the bend-relief shape, the two-bend relief shape alone, the two-bend relief placement, and the three-bend relief radius. A version-0 rule whose bend radius and K factor differ from their defaults confirms the version-0 places.
+**Need.** Rules that each change one value: the bend-relief shape, the two-bend relief shape alone, the two-bend relief placement, and the three-bend relief radius. A version-0 rule whose bend radius and K factor differ from their defaults confirms the version-0 places, and a version-1 rule with an inline tail and another K factor confirms the inline place.
 
 **Conflict.** None.
 
-**Note.** The decoder reads the second entry of a version-0 rule as its inside bend radius and the f64 before its material name as its K factor, with `feature.sheet-metal-rule-values-assumed`. It reads a first entry named `Thickness` as the sheet thickness of a rule of a version above 1, with the same loss. It retains the other rule controls in the source record and reports `feature.sheet-metal-rule-controls-native`.
+**Note.** The decoder reads the second entry of a version-0 rule as its inside bend radius and the f64 before its material name as its K factor, with `feature.sheet-metal-rule-values-assumed`. It leaves the f64 of an inline version-1 tail in the source record. It reads a first entry named `Thickness` as the sheet thickness of a rule of a version above 1, with the same loss. It retains the other rule controls in the source record and reports `feature.sheet-metal-rule-controls-native`.
 
 ### DR-94. Freedom entry word `1`
 
@@ -1014,11 +1032,11 @@ option `2`, and side extents `[1, 0]`.
 
 ### DR-1250. Rib and Web wall finish and side
 
-**Question.** What do wall-control bytes 0, 2, and 4 of a `Rib` or `Web` scope select, how does a nonzero draft angle or root fillet radius change the wall, on which side of the curves does a one-side wall lie, and what prefix does a `Rib` of type version `4` store?
+**Question.** What do wall-control bytes 0, 2, and 4 of a `Rib` or `Web` scope select, what does the flag byte of a curve entry select, how does a nonzero draft angle or root fillet radius change the wall, on which side of the curves does a one-side wall lie, and what prefix does a `Rib` of type version `4` store?
 
-**Known.** `f3d.md` §3.1 "A `Rib` or `Web` scope grows a wall" gives the prefix. Wall-control bytes 0, 2, and 4 store zero, and §3.1 gives the wall of a zero draft angle and a zero root fillet radius. Symmetry byte `0` puts the whole thickness on one side of the curves. The decoder admits only zero in bytes 0, 2, and 4, and states no side for a one-side wall. It keeps the draft angle and the root fillet radius in the native options and charges `feature.rib-wall-finish-native` for each, except a value whose owner record stores `0` and whose parameter, if any, is the literal `0`. For that zero value, the native options keep only its parameter. Any other value leaves the draft or the root fillet unstated. A `Rib` of type version `4` stores a 370-byte or 392-byte frame, and the decoder keeps it as a native feature.
+**Known.** `f3d.md` §3.1 "A `Rib` or `Web` scope grows a wall" gives the prefix. §3.1 gives the wall of a zero draft angle and a zero root fillet radius. Symmetry byte `0` puts the whole thickness on one side of the curves. With neither a draft angle nor a root fillet, bytes 0, 2, and 4 store `0` for every combination of flip, symmetry, extent, and extension. The remaining wall settings of Fusion are the thickness location and the draft direction. Byte 4 can be `1` alone or together with byte 2 on a wall with a zero draft angle; the side faces are then parallel planes that lie the stored thickness apart. When byte 0, 2, or 4 stores `1`, the decoder keeps it in the native options and reads the wall as if the byte were `0`. It reads the curves of the wall from the profile groups, also when a curve entry stores flag `0`. Both readings charge `feature.rib-wall-control-assumed`. The decoder keeps the flag of each curve entry in the native record. It states no side for a one-side wall. It keeps the draft angle and the root fillet radius in the native options and charges `feature.rib-wall-finish-native` for each, except a value whose owner record stores `0` and whose parameter, if any, is the literal `0`. For that zero value, the native options keep only its parameter. Any other value leaves the draft or the root fillet unstated. A `Rib` of type version `4` stores a 370-byte or 392-byte frame, and the decoder keeps it as a native feature.
 
-**Need.** Saves that each change one of the thickness location, the draft direction, a nonzero draft angle, a nonzero root fillet radius, and the flip of a one-side wall, with the faces of each result, and saves of one `Rib` of type version `4` that each change one control.
+**Need.** Saves that each change one of the thickness location without a draft angle, the draft direction without a draft angle, the drawing direction of one profile curve, a nonzero draft angle, a nonzero root fillet radius, and the flip of a one-side wall, with the faces of each result, and saves of one `Rib` of type version `4` that each change one control.
 
 ### DR-1264. Rib and Web head property block
 
@@ -1196,14 +1214,6 @@ The version-5 `Assemble` tail stores a reference or a null slot after its first 
 
 **Need.** A Sketch, a new-body `Extrude`, and a join `Extrude` of its body, saved, then a second join `Extrude` of the same body added and saved: the entries and the owner entry of records `G + 1` and `M + 1` of each join compared with the records of the scopes that the clauses of its whole-body member name.
 
-### DR-1051. Context GUID of the whole-body member
-
-**Question.** Which GUID does the whole-body member of a join or cut store as its context GUID?
-
-**Known.** `f3d.md` §3.1 "**Whole-body member.**" gives the LP-UTF16 asset GUID and the LP-UTF16 context GUID of the member, each of 36 code units; in `whole_body_member_single_clause` their length words stand at offsets 52 and 128. The asset GUID is the asset GUID of the profile selection. The context GUID of a persistent selection identity of the start record or of the profile selection is the third LP-UTF16 GUID of the component aggregate (type `E03784ED-5E19-4E14-B9F2-3B07017018CD`) ("**Persistent selection identities.**"). The decoder frames the member and keeps neither GUID.
-
-**Need.** A Sketch, a new-body `Extrude`, and a join `Extrude` of its body in the root component, and the same three features in a child component: the context GUID of the join's whole-body member compared with the GUIDs of the component aggregate and with the context GUID of the join's persistent selection identities.
-
 ### DR-1052. GUID and tokens of the body entry of a join
 
 **Question.** Which GUID does the body entry of a join store, and which side keys of the join's tracked-results table do its tokens list?
@@ -1214,7 +1224,7 @@ The version-5 `Assemble` tail stores a reference or a null slot after its first 
 
 ### DR-1070. The history of an item state that several histories store
 
-**Question.** Where several `.smbh` histories of a document store a state whose identity is the current history-state identity of a timeline item, and the item's parameter scope stores no body-map entity suffix, whole-body recipe, or edge-selection recipe that selects one of them, or selects one that the parameter scope of another item selects for the same identity, which history holds the state after the item?
+**Question.** Where several `.smbh` histories of a document store a state whose identity is the current history-state identity of a timeline item, and the item's parameter scope stores no body-map entity suffix, whole-body recipe, or edge-selection recipe that selects one of them, or selects one that the parameter scope of another item selects for the same identity, and the persistent identities of the scope select none (`f3d.md` "**Persistent-id table.**"), which history holds the state after the item?
 
 **Known.** `f3d.md` §3.1 "**States of a document.**" gives the state after a timeline item: the stored state with the item's current identity, in the one history that stores it, or in the history that the item's parameter scope selects. Each history numbers its states on a counter of its own, and two histories of one document store states with equal identities. The current identities of the items that commit a state can decrease from one item to a later one when the later item lies in another history: a timeline stores the current identities `3` and `4` for two items and `3` for a later item, in a document whose two histories store the states `2`, `3`, `4` and `2`, `3`.
 
@@ -1226,11 +1236,11 @@ The version-5 `Assemble` tail stores a reference or a null slot after its first 
 
 **Question.** A `.smbh` history can store states whose identities are above the current history-state identity of the last timeline item that commits a state to it, and states whose identities lie above the current identity of an item and up to the preceding identity of the next later item of that history. Which timeline position, if any, holds each such state, and does the current geometry of the blob equal the last of them or the state of the last item?
 
-**Known.** `f3d.md` §3.1 "**States of a document.**" gives the state after a timeline item: the stored state whose identity is the item's current history-state identity, and the tiling of a history's chain by the states of its items. The `delta_state` chain of a history numbers its states on a counter of its own, and its head is the state with the largest identity. A history stores the states `2` to `7`, and its last item stores the current identity `6`. An item stores the current identity `4`, and the next later item of its history stores the preceding identity `9`. A component-mirror item of several components and a PCB item store null identities and own scopes that commit states to several histories, and no timeline item is one of those scopes. Each state after the root state has one bulletin board (DR-1054). The current geometry of the blob holds the records that its head state holds.
+**Known.** `f3d.md` §3.1 "**States of a document.**" gives the state after a timeline item: the stored state whose identity is the item's current history-state identity, and the tiling of a history's chain by the states of its items. The `delta_state` chain of a history numbers its states on a counter of its own, and its head is the state with the largest identity. A history stores the states `2` to `7`, and its last item stores the current identity `6`. An item stores the current identity `4`, and the next later item of its history stores the preceding identity `9`. The linked-scope table (`f3d.md` "**Linked-scope table.**") joins to a timeline item the other scopes of the item, and their states are states of the item. A component-mirror item of several components and a PCB item store null identities and own scopes that commit states to several histories, and no timeline item is one of those scopes. Each state after the root state has one bulletin board (DR-1054). The current geometry of the blob holds the records that its head state holds.
 
 **Need.** A Sketch and a new-body `Extrude`, then a `Fillet` of one edge, saved once with the timeline marker at the end and once after a `Move` of the body that stores no history-state identity: for each save, the identity of the head compared with the current identity of the last item, the bulletin boards of the states above that identity, and the records of each such state compared with the current geometry.
 
-**Note.** The decoder reads no state for a PCB item, for a component-mirror item whose scope stores no history-state identity, and for a component-mirror item that owns several scopes. Where one of those several scopes has a result body that only the history holds, the decoder takes the state of that scope as the state of the item. It takes each history that no timeline item selects at its head in every state, also before the item that owns the scopes of that history, and charges `history.state-unread` for the item. Where exactly one timeline item after the last item of the history stores no scope tail, the decoder takes that item to store the head state, with the state of the last item before it, and charges `history.state-inferred`. The decoder does the same for the one item with no scope tail between two items of a history whose stored states do not meet. The decoder queues the one `RemoveBody` item whose scope tail stores no state id only into its deleted-body history (`tailless[entry.deleted_in]`). Stateless assembly items emit `history.state-held` or `history.state-poses-assumed` and remain counted in `open_after`. Where no later item that stores no state, no scope tail, or an unplaced state follows the last item of the history, and the head of the history equals the current geometry, the decoder takes the head to be the state after that item and charges no loss. Elsewhere the decoder takes the current state to hold the change of the states after the last item, states the item's evaluation from the state with its current identity, and charges `history.state-tail-assumed`. Between two items of a history whose stored states do not meet, where no single item with no scope tail lies between them, it states the evaluations of the two items from their own states, takes the state before the later item as the state of that history after each item between them, and charges `history.state-inferred`.
+**Note.** The decoder reads no state for a PCB item, for a component-mirror item whose scope stores no history-state identity, and for a component-mirror item that owns several scopes. Where one of those several scopes has a result body that only the history holds, the decoder takes the state of that scope as the state of the item. It takes each history that no timeline item selects at its head in every state, also before the item that owns the scopes of that history, and charges `history.state-unread` for the item. Where exactly one timeline item after the last item of the history stores no scope tail, the decoder takes that item to store the head state, with the state of the last item before it, and charges `history.state-inferred`. The decoder does the same for the one item with no scope tail between two items of a history whose stored states do not meet. The decoder queues the one `RemoveBody` item whose scope tail stores no state id only into its deleted-body history (`tailless[entry.deleted_in]`). Stateless assembly items emit `history.state-held` or `history.state-poses-assumed` and remain counted in `open_after`. Where no later item that stores no state, no scope tail, or an unplaced state follows the last item of the history, and the head of the history equals the current geometry, the decoder takes the head to be the state after that item and charges no loss. The decoder also charges no loss where the states after the last item change no geometry. Elsewhere the decoder takes the current state to hold the change of the states after the last item, states the item's evaluation from the state with its current identity, and charges `history.state-tail-assumed`. Between two items of a history whose stored states do not meet, where no single item with no scope tail lies between them, it states the evaluations of the two items from their own states, takes the state before the later item as the state of that history after each item between them, and charges `history.state-inferred`.
 
 ### DR-1054. Bulletin board of a state that changes an earlier body
 
@@ -1270,9 +1280,9 @@ The version-5 `Assemble` tail stores a reference or a null slot after its first 
 
 **Known.** `f3d.md` §3.1 "**Sketch container.**" and the paragraphs around it give the records of a `Sketch` item with their fixed bytes. These fields vary across sketches whose other fields agree: the scope's property-block presence byte `P` and flag `F`; the container's u32 after its dimension-frame run (`0` or `1`) and its sketch word (`6` or `7` in the `EntityGenesis` form); the container's u8 after its sketch word; the point flag bytes 1, 4, and 6 and the point state byte; the curve flag `A`; the `EntityGenesis` value of a relation (absent, `0`, `2`, `4`, `32`, `128`, or `1024`), of a point (`0`, `2`, `8`, `258`, `4096`, or `4098`), and of a line or circular curve (`0`, `2`, `4`, `8`, `128`, `130`, `256`, `258`, `512`, or `4096`); the point selector (`0`, `1`, `2`, or `4`); the three bytes of the placement tracking flag; and the dimension owner's u64 parameter number, which equals the `n` of the parameter name `d<n>` in most owners. Most `Sketch` scopes store the family name `Sketch`, and other scopes store a localized family name. Most container entity names are `0_` followed by the decimal record index of the container, and other names start with `1_`. Most placement tracking flags store `01 01 00`. Most points store no four zero bytes before the sketch container reference. Most circular curves store the normal `(0, 0, 1)`, and another circular curve stores another normal. The base members and the second count of a line take 42 bytes in the common form; 11 more bytes hold one reference of the first list, and in another form four zero bytes follow the second count (DR-463). The settled `EntityGenesis` origin bits (`0x2`, `0x4`, `0x8`, `0x80`, `0x100`, `0x200`) are recorded in `f3d.md` §3.1. The first run of a container also lists relations of types other than `60403D47-0C49-49B0-BDE8-1679608164A2` and `24DB790E-3DCD-4336-AFA3-6F119EF2239B`. Curve flag `A` mostly equals flag byte 4 of the curve's end points. Most origin points store the flags `00 00 00 01 01 01 00 00` and state `0`; other origin points store other flags or another state, and some of them keep state `0` and clear flag byte 4. A dimension's four records are either frame, parameter, owner, companion or frame, owner, parameter, companion, and one sketch can use both arrangements. Their record indices are mostly consecutive. In most sketches the source-kind suffix of the `j`-th dimension of one kind in prefix order is `j + 1`, so the first linear dimension is `Linear Dimension-2`; other sketches store other suffixes. A member's relation ordinal is mostly the number of relations and dimension frames with a smaller record index that name the member; other ordinals are larger, and an ordinal can be smaller. In most sketch collections, the `pt_tag` of the points and the `crv_primary_id` of the curves are distinct, start at `100`, and give the origin point of the first sketch identity `100`. In most sketch collections, `crv_tag_id_idx` is one more than the largest identity of the sketches it lists, and in the others it is larger. A design whose timeline holds only `Sketch` items lists its `Sketch` identities in the pairs and none in the forward run; a design with one `Base Feature` lists it in both.
 
-**Need.** A writer must choose each of these bytes, suffixes, ordinals, and identities, and must write the persistent-id table of `Sketch` items before a `Base Feature`. The flags against the sketch's solved state and the constraints that hold each entity, the owner's parameter number against the creation order of the design's parameters, the suffixes, ordinals, and identities against the deleted dimensions, relations, points, and curves of the sketch, and a design whose timeline holds `Sketch` items and a `Base Feature` would settle them. The fixed state that Fusion reports for each line and circular arc against its third pad byte after two point references would settle that byte.
+**Need.** A writer must choose each of these bytes, suffixes, ordinals, and identities, and must write the persistent-id table of `Sketch` items before a `Base Feature`. The flags against the sketch's solved state and the constraints that hold each entity, the owner's parameter number against the creation order of the design's parameters, the suffixes, ordinals, and identities against the deleted dimensions, relations, points, and curves of the sketch, and a design whose timeline holds `Sketch` items and a `Base Feature` would settle them. The fixed state that Fusion reports for each line and circular curve against its fixed byte would settle that byte.
 
-**Note.** The decoder reads the fixed byte of every sketch curve. When the byte is `1` in a line that stores a unit auxiliary normal and projects to a planar sketch entity, the decoder reads the line as a fixed line, states a Fixed relation of that entity, and emits `sketch.fixed-line-assumed`. When the byte is `1` in another curve, in a line that stores no unit auxiliary normal, or in a line that projects to no planar sketch entity, the decoder emits `sketch.fixed-line-unprojected` and states no Fixed relation.
+**Note.** The decoder reads the fixed byte of every sketch curve. When the byte is `1` in a line that stores a unit auxiliary normal and projects to a planar sketch entity, the decoder reads the line as a fixed line, states a Fixed relation of that entity, and emits `sketch.fixed-line-assumed`. When the byte is `1` in a circular curve that projects to a planar sketch entity, the decoder reads the curve as a fixed curve, states a Fixed relation of that entity, and emits `sketch.fixed-arc-assumed`. When the byte is `1` in another curve, in a line that stores no unit auxiliary normal, or in a line or circular curve that projects to no planar sketch entity, the decoder emits `sketch.fixed-line-unprojected` and states no Fixed relation.
 
 ### DR-910. Cross-segment references in the records of a Sketch item
 
@@ -1408,15 +1418,15 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ### DR-888. Nonzero one-byte ordinal prefix of an attributed local occurrence
 
-**Question.** What does a one-byte ordinal prefix with value `1` state in an attributed local component occurrence, in place of value `0`?
+**Question.** What does a one-byte ordinal prefix with value `1` state in an attributed local component occurrence or a compact legacy external placement, in place of value `0`?
 
-**Known.** `f3d.md` §3.1 "A version-two attributed local occurrence also permits a one-byte zero ordinal prefix." defines both prefix values and the shared frame layout. A class-`416` carrier in an inserted document stores prefix byte `1` and u32 ordinal `1`, followed by the carrier GUID and the occurrence key. The rest of its frame has the zero-prefix layout: a null identity reference, the repeated component reference, identity flag `1`, nine zero bytes, and the root owner entity. The carrier instances a body-owning component definition that no other carrier instances.
+**Known.** `f3d.md` §3.1 "A version-two attributed local occurrence also permits a one-byte zero ordinal prefix." defines both prefix values and the shared frame layout. `f3d.md` §1.4 "A compact legacy external placement can store a one-byte ordinal prefix" gives the prefix of an external placement. The two-byte prefix form stores `isGroundToParent` as its first byte, and the one-byte prefix can be the same member. A class-`416` carrier in an inserted document stores prefix byte `1` and u32 ordinal `1`, followed by the carrier GUID and the occurrence key. The rest of its frame has the zero-prefix layout: a null identity reference, the repeated component reference, identity flag `1`, nine zero bytes, and the root owner entity. The carrier instances a body-owning component definition that no other carrier instances.
 
 **Need.** Saves that change only this prefix byte while the occurrence and its placement stay fixed, or a writer-side definition of the byte.
 
 **Conflict.** None.
 
-**Note.** Each carrier GUID, occurrence key, owner entity, and component reference of the frame resolves. The prefix value is the single field outside the zero-prefix value set.
+**Note.** Each carrier GUID, occurrence key, owner entity, and component reference of the frame resolves. The prefix value is the single field outside the zero-prefix value set. The decoder reads an external placement with value `1` by the rules of value `0` and reports `xref.placement-ordinal-prefix-one-assumed`.
 
 ### DR-911. Fields of a sketch-driven Extrude without an established rule
 
@@ -1462,11 +1472,11 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Question.** Which body does a recipe selection of a sketch derivation name when its record has type version `1`, when its body-node run does not name one node, or when the history of the named body holds no single match of the recipe? What does the flag byte before the nested reference of a recipe selection state, and does it change which body the body-node run names? Which relation joins a derivation result entry that names no decoded sketch point or curve record?
 
-**Known.** A derivation record of type `F1451EC8-11A4-4952-84ED-5AB7C13E2E83` references a result map (`CA72DD8E-2861-4DDD-9721-03039B5FB113`), a `Sketch` scope (`8DA771B7-52ED-42FC-94E2-2353FE141373`), and a source selection (`2CA5A1CD-C99B-4C9B-91AF-57989148E841`). The result map closes with `[1, 0, 0, 0, 0, 0, 0, 0]`. Some derivation records do not close the grammar, and some result entries name no decoded sketch point or curve record. `f3d.md` §3.1 "A recipe selection of type" gives the body-node run of type versions `2` and `3`, and the history and the state in which the recipe is matched.
+**Known.** A derivation record of type `F1451EC8-11A4-4952-84ED-5AB7C13E2E83` references a result map (`CA72DD8E-2861-4DDD-9721-03039B5FB113`), a `Sketch` scope (`8DA771B7-52ED-42FC-94E2-2353FE141373`), and a source selection (`2CA5A1CD-C99B-4C9B-91AF-57989148E841`). The result map closes with `[1, 0, 0, 0, 0, 0, 0, 0]`. Some derivation records do not close the grammar, and some result entries name no decoded sketch point or curve record. `f3d.md` §3.1 "A recipe selection of type" gives the body-node run of type versions `2` and `3`, and the history and the state in which the recipe is matched. With the flag byte `1`, the stored result can be the exact projection of the matched edge, and it can also be a curve that no projection of that edge gives, such as a spline for a straight edge.
 
 **Need.** A recipe selection of type version `1` with its body named by Fusion, a selection whose body-node run names several nodes or none, a selection whose recipe has no match in the history of its body, and two selections that differ in the flag byte. The derivation and result-map frames of the records that do not close.
 
-**Note.** A source that is matched outside the history and state of the named body, or without a named body, or whose selection stores the flag byte `1`, reports `design.sketch-derivation-history-assumed` in a design with several histories. Unresolved source selections report `design.sketch-derivation-source-native`. Undecoded derivation records and result entries without a decoded sketch entity report `sketch.derivation-undecoded` and keep the sketch records as free entities.
+**Note.** A source that is matched outside the history and state of the named body, or without a named body, reports `design.sketch-derivation-history-assumed` in a design with several histories. A source whose selection stores the flag byte `1` reports it also, unless the stored results are the exact projection of the matched edge (`f3d.md` §3.1 "A recipe selection of type"). The decoder does not test a result that is not in a Sketch plane, as in a spatial Sketch, or an edge that is not straight or circular, and keeps the loss for them. Unresolved source selections report `design.sketch-derivation-source-native`. Undecoded derivation records and result entries without a decoded sketch entity report `sketch.derivation-undecoded` and keep the sketch records as free entities.
 
 ### DR-4065A. One-clause edge recipe whose selected edge is open or has a face outside its references
 
@@ -1488,13 +1498,13 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ### DR-4065C. Flag byte of a flagged `NewComponent` creation-step relation
 
-**Question.** What does the flag byte of a flagged `NewComponent` creation-step relation record encode?
+**Question.** What does the flag byte of a flagged `NewComponent` creation-step relation record encode, where the type table of the segment registers no version `2` of the scope-member type?
 
-**Known.** A `NewComponent` creation step can store a flagged relation form whose carrier reference names the component's occurrence record. The decoder ignores the flag byte and binds the occurrence through the carrier reference.
+**Known.** A `NewComponent` creation step can store a flagged relation form whose carrier reference names the component's occurrence record. `f3d.md` §3.1 "**Scope-member byte.**" gives the byte where the segment registers version `2` of the scope-member type `A0A15D26-1F3B-4120-A3F1-9CDDA189AB74`. In another segment the decoder ignores the byte and binds the occurrence through the carrier reference.
 
 **Need.** Paired saves that create a new internal component once in the root component and once below a nested component, varying activation, grounding, and visibility at creation time, comparing the creation-step relation records.
 
-**Note.** Flagged steps report `history.new-component-step-flag-assumed`.
+**Note.** Flagged steps of such a segment report `history.new-component-step-flag-assumed`.
 
 ### DR-4065D. Unresolved `Extrude` start-face and span-end limit picks
 
@@ -1518,9 +1528,9 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ### DR-4065F. History disambiguation for state pairs shared by several `.smbh` histories
 
-**Question.** Which Design field binds a body-recipe operand or an edge-recipe scope to its `.smbh` history when its `(previous, current)` state-identity pair exists in more than one history?
+**Question.** Which Design field binds a body-recipe operand or an edge-recipe scope to its `.smbh` history when its `(previous, current)` state-identity pair exists in more than one history and the persistent identities of the scope select none of them?
 
-**Known.** Two or more `.smbh` histories in one design can reuse the same numeric state-identity pair. For a body-recipe operand, the decoder picks the history whose BREP holds every candidate face of the operand. For an edge-recipe scope, the decoder picks the history whose BREP agrees with every qualified edge-recipe face candidate, or the only remaining candidate history not held by another scope sharing that state pair.
+**Known.** Two or more `.smbh` histories in one design can reuse the same numeric state-identity pair. `f3d.md` "**Persistent-id table.**" gives the history of a scope whose persistent identities occur in the tags of one of these histories, and the decoder binds a body-recipe operand of such a scope to that history. A scope that makes no face or edge, such as a move or a removal, has no identity in the tags. For a body-recipe operand, the decoder picks the history whose BREP holds every candidate face of the operand. `f3d.md` §3.1 "A form-three body-recipe reference" gives the body link that proves this history. For an edge-recipe scope, the decoder picks the history whose BREP agrees with every qualified edge-recipe face candidate, or the only remaining candidate history not held by another scope sharing that state pair.
 
 **Need.** Controlled saves of a multi-component design with at least two separate `.smbh` histories whose state-identity counters overlap, tracing any explicit history-blob reference on the scope or operand records.
 
@@ -1528,9 +1538,9 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ### DR-4387B. Body slot of an operand without a state pair of one history
 
-**Question.** Which history holds the body of a body-recipe operand whose scope stores no history state, or whose state pair occurs in several histories without a candidate face that selects one?
+**Question.** Which history holds the body of a body-recipe operand whose scope stores no history state, or whose state pair occurs in several histories without a candidate face that selects one, where the Design reference and selector of its recipe do not name one body link of one history?
 
-**Known.** A body slot is local to one history. Operands with one recipe identity (`f3d.md` §3.1 "A form-three body-recipe reference") select one body when their scopes enter states of one history. DR-4065F asks for the field that selects the history of a shared state pair.
+**Known.** A body slot is local to one history. Operands with one recipe identity (`f3d.md` §3.1 "A form-three body-recipe reference") select one body when their scopes enter states of one history. The same section gives the body where one body link of one history has the Design id and Design reference of the recipe over all states. DR-4065F asks for the field that selects the history of a shared state pair.
 
 **Need.** A design with bodies in two histories and a `RemoveBody` without a history state that removes the body of one of them, after another feature selects the same body.
 
@@ -1580,13 +1590,25 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ### DR-4065K. `Sketch` owner scope tails storing no history state
 
-**Question.** Which field orders a `Sketch` owner scope in history order when its scope tail stores no state identity of a timeline item?
+**Question.** Which field orders a `Sketch` owner scope in history order when its scope tail stores no state identity of a timeline item and no result owner of one timeline item lists the Sketch?
 
-**Known.** A `Sketch` owner whose scope tail references no timeline-item state identity has no state-based position in the history order. The decoder places such an owner at index `0` (the start of the history order).
+**Known.** `f3d.md` "**Result owner.**" gives the reference run that lists the Sketches that a timeline item stores as results, and such a Sketch stands directly before that item. A `Sketch` owner with neither a timeline-item state identity nor such an item has no known position. The decoder places it at index `0` (the start of the history order).
 
 **Need.** Controlled saves containing a `Sketch` with no history-state tail created before a feature, between two features, and after a feature, comparing the scope timeline links and owner order.
 
 **Note.** Owners placed by fallback report `history.sketch-owner-assumed`.
+
+### DR-4065R. Occurrence poses and membership before a later item
+
+**Question.** Which records give the pose of each occurrence, and the set of occurrences, after each timeline item that precedes an item that moves, removes, or re-owns occurrences?
+
+**Known.** `f3d.md` "**States of a document.**" gives the states before an item that only creates the occurrences that it places. An operation table (`f3d.md` §1.4 "**Direct operation-table poses.**") names one operation reference for each entry, in timeline order, and stores one matrix for each entry. In a table whose final entry has the flag pair `01 01`, the operation of that entry removes the occurrence. The matrix of an entry differs from the matrix of the entry before it only where the operation is a Position scope or an Assemble scope. A cut-and-paste item gives an occurrence another owner, and a body-to-component item moves a body into a new component. The tables do not state the owner before the first of these items or the membership of the body before the second.
+
+**Need.** The meaning of the first and the second flag byte of an entry. Saves of a design with one nested occurrence that a joint moves and that a later item removes, before and after each of the two items: the entries of the operation table of the occurrence and of its containing occurrence, and the poses that the design shows at each timeline position.
+
+**Conflict.** None.
+
+**Note.** The decoder reads only the final entry of an operation table. The states before such an item take the current poses and occurrence membership, and the decoder reports `history.state-poses-assumed`. DR-1253 holds the table forms with an empty path and their versions.
 
 ### DR-4065L. `Extrude` face operands binding several complete counted boundaries
 
@@ -1620,25 +1642,37 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ## 2. External references
 
-### DR-1077. Closing bytes of a legacy typed occurrence placement
+### DR-1077. Record that closes as a legacy typed and as a compact legacy external placement
 
-**Question.** Do the closing bytes `00 01 04 00 00 00 00 00 00 00 00 00` of a legacy typed occurrence placement name a local owner record, and is the record the legacy typed placement or the compact legacy external placement?
+**Question.** Is a record that closes under both the legacy typed envelope and the compact legacy external envelope the legacy typed placement or the compact legacy external placement?
 
-**Known.** `f3d.md` §1.4 "A legacy typed occurrence placement uses" gives the typed envelope and its closing bytes `u8 0`, `u8 1`, `u8 4`, `u8[9] zero`. These bytes have the form of a zero byte and an eleven-byte untyped local reference to record `4`. `f3d.md` §1.4 "A compact legacy external placement uses" closes with a zero byte and an untyped local owner reference with a nonzero target. With root-component targets, the typed fields `u32 1`, `u8 0`, `u32 1` after the path discriminator have the form of the compact present-empty property block and a member ordinal of `1`. Both grammars then close the same record, at 403 bytes for identity and 531 bytes for a matrix. Record `4` of the Design stream can be a component naming space of type `904F885E-D859-4755-A7EF-6EBED8732FAD`.
+**Known.** `f3d.md` §1.4 "A legacy typed occurrence placement uses" gives the typed envelope and its closing bytes `u8 0`, `u8 1`, `u8 4`, `u8[9] zero`. These bytes have the form of a zero byte and an eleven-byte untyped local reference to record `4`. `f3d.md` §1.4 "A compact legacy external placement uses" closes with a zero byte and an untyped local owner reference with a nonzero target. With root-component targets, the typed fields `u32 1`, `u8 0`, `u32 1` after the path discriminator have the form of the compact present-empty property block and a member ordinal of `1`. Both grammars then close the same record, at 403 bytes for identity and 531 bytes for a matrix. Record `4` of the Design stream is then the occurrence-owner record, type `904F885E-D859-4755-A7EF-6EBED8732FAD`, of the component that holds the placement.
 
-**Need.** A legacy typed placement whose Design stream holds a record of another type at index `4`, or a legacy placement whose closing reference has a target other than `4`.
+**Need.** A record that closes under both envelopes and whose current pose differs between the two readings.
 
 **Note.** The decoder reads a record that closes both grammars as the legacy typed placement, with no owner and no source occurrence key.
+
+### DR-4515. Object reference of the prelude of a legacy external placement
+
+**Question.** What does the cross-segment object reference that begins the object prelude of a compact legacy external placement name, and what does the flag `1` after the property names state?
+
+**Known.** `f3d.md` §1.4 "After the present-empty property block, a placement with an ordinal prefix can store an object prelude" gives the frame. The object prelude of an attributed local component occurrence (§3.1) stores a zero byte at both places. The reference has a nonzero target and its segment index.
+
+**Need.** The record that the reference names in its segment, for saves of one inserted design with and without the object properties.
+
+**Conflict.** None.
+
+**Note.** The decoder keeps the complete frame native and reports `xref.placement-metadata-native`. The placement members after the prelude decode by the rules of a frame without it.
 
 ### DR-111. Component-path poses of nested occurrences
 
 **Question.** How does a component-path record with more than two path elements join to a nested occurrence, and does its world pose supersede that occurrence's own placement?
 
-**Known.** A two-element path of a cross-document element and a local element naming an occurrence-placement record stores the current world pose of that placed occurrence. A two-element path of a Component record and a local occurrence carrier of that component stores the current pose of a local occurrence in the root component. Longer paths continue through further cross-document and local elements, each with an instance discriminator, and also store a world transform. A path of a referenced design's root component and occurrence placement, then this document's placement of the external occurrence and some of its local owners, stores the world pose of the inner occurrence; when the records of one instance that list the most owners agree, they place it. A path of a referenced design's root component, then this document's placement of an external occurrence and one or more of its local owners, stores that external occurrence's world pose; it places an instance that no contained record places. An inline-qualified own path places its insertion independently of the contained carriers that identify child instances. A full-owner nested carrier can store origin `(75, -124.5, 450)` mm while its own-root carrier stores `(80, -125, 450)` mm, and its same-role contained-body carrier stores `(221.330802, -259.941433, 443.85)` mm. The class-301 pathless placement binds the nested carrier to its target and stores a local translation of `(0, 0, -0.5)` mm.
+**Known.** A two-element path of a cross-document element and a local element naming an occurrence-placement record stores a world pose of that placed occurrence, and its closing run names the instance. A two-element path of a Component record and a local occurrence carrier of that component stores the current pose of a local occurrence in the root component, unless its occurrence chain is superseded. Longer paths continue through further cross-document and local elements, each with an instance discriminator, and also store a world transform. A path of a referenced design's root component and occurrence placement, then this document's placement of the external occurrence and some of its local owners, stores the world pose of the inner occurrence; when the records of one instance that list the most owners agree, they place it. A path of a referenced design's root component, then this document's placement of an external occurrence and one or more of its local owners, stores that external occurrence's world pose; it places an instance that no contained record places. An inline-qualified own path places its insertion independently of the contained carriers that identify child instances. A full-owner nested carrier can store origin `(75, -124.5, 450)` mm while its own-root carrier stores `(80, -125, 450)` mm, and its same-role contained-body carrier stores `(221.330802, -259.941433, 443.85)` mm. The class-301 pathless placement binds the nested carrier to its target and stores a local translation of `(0, 0, -0.5)` mm.
 
 The first closing reference run identifies a direct contained child by its local insertion placement and cross-document target, in that order. Nested-design carriers can share their insertions with ordinary contained carriers and name distinct external child instances by this chain. The contained carriers of an inserted design can equal the product of the stored insertion placement and the direct source child pose while their insertion's own current carrier states another insertion frame. The source composition preserves the child local pose under that current frame.
 
-**Need.** Why an external occurrence's own two-element record, and a contained record that lists fewer owners, can keep an earlier pose while the records that list more owners give another; the join from each later path element to the placement record of the nested occurrence in its placed design, and the relation between that world pose and the nested occurrence's own placement and joints, and whether a two-local-element pose of an occurrence below another component is local to its container or in the world. The saved-state selector that relates a full-owner nested path to the own-root and same-role contained paths.
+**Need.** Why an own record whose closing chain is the placement alone can state another pose than the final entry of the operation table whose path is the placement alone, and which of the two is current; why a contained record that lists fewer owners can keep an earlier pose while the records that list more owners give another; whether an own record that omits an outer owner states the pose from before or after a rigid group places that owner; the join from each later path element to the placement record of the nested occurrence in its placed design, and the relation between that world pose and the nested occurrence's own placement and joints, and whether a two-local-element pose of an occurrence below another component is local to its container or in the world. The saved-state selector that relates a full-owner nested path to the own-root and same-role contained paths.
 
 **Conflict.** None.
 
@@ -1690,7 +1724,19 @@ The first closing reference run identifies a direct contained child by its local
 
 **Conflict.** None.
 
-**Note.** The zero-count path selects the current document root. Its identity GUIDs remain native.
+**Note.** The zero-count path selects the component that owns the scope. Its identity GUIDs remain native.
+
+### DR-4317. Placement of the component origin in a rigid group
+
+**Question.** In which occurrence does the origin of the component that owns a rigid group stand, where several occurrences place the component and no single one of them holds other members of the group?
+
+**Known.** The zero-count path of the origin names no occurrence. The decoder assumes the first occurrence with the identity world pose. Without such an occurrence, it assumes the first occurrence, and the origin gives the other members no pose. In a member design of an archive, the origin gives the other members no pose in either case. The decoder charges `assembly.rigid-group-origin-unplaced` in both cases.
+
+**Need.** A rigid group of a component that connects its origin and a part, with the part then moved out of the component and the component placed a second time. Compare the pose of the part with the two placements.
+
+**Conflict.** None.
+
+**Note.** None.
 
 ### DR-4277. Kind codes of an as-built joint record without freedoms
 
@@ -1744,13 +1790,21 @@ The first closing reference run identifies a direct contained child by its local
 
 **Need.** A save of a joint whose lane stores flags that differ, with the state of its minimum and of its maximum. An `As-built` slider with a nonzero rest value.
 
+### DR-4242. Occurrence that a pin fixes
+
+**Question.** Which occurrence does a timeline item of type `21E03EC1-0E53-406D-A852-6D088D4D1E95` fix, and which state of the item releases it?
+
+**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives `isGroundToParent` and names the pin type. The record after the pin record is a locator of type `2E3AC990-483D-4A55-8662-C064B976A957`, and the next record is an occurrence path of type `96CBEA21-17E0-4BCB-BA77-04EA87B47934`. In a document with a pin, the decoder states no grounding for an occurrence of that document whose `isGroundToParent` is `0`, and charges `assembly.occurrence-pin-native`.
+
+**Need.** Saves of a pin on a root occurrence, on an occurrence inside another component, and on an occurrence of a linked design, each with the pin active, suppressed, and after the timeline marker, with the application's grounding of every occurrence.
+
 ### DR-83. Attributed occurrence members
 
-**Question.** What do the two bytes before the occurrence ordinal and the marked record reference after the occurrence key of an attributed local component occurrence store?
+**Question.** What does the second byte before the occurrence ordinal of an attributed or a leading-flag local component occurrence store, and what does the marked record reference after the occurrence key of the attributed form store?
 
-**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives the frame. The two bytes are `00 00` or `01 00`, and `00 00` is the common value. The reference of each frame names a different record, and the named records increase in the order of the frames.
+**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives the attributed frame, and "A leading-flag local component occurrence stores its identity flag before its GUIDs." gives the other form. In both forms the first byte before the ordinal is `isGroundToParent`, and the second byte is `0`. The reference of each attributed frame names a different record, and the named records increase in the order of the frames.
 
-**Need.** The two bytes can be a grounding state of the occurrence. A controlled attributed occurrence must identify the marked source reference when its target has no type registration.
+**Need.** A save whose second byte is nonzero. A controlled attributed occurrence must identify the marked source reference when its target has no type registration.
 
 **Conflict.** None.
 
@@ -1999,6 +2053,8 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Need.** A producer-generated radial TSM must retain a deleted domain slot at `p` and map a live element with raw slot `q > p`. The raw-slot prediction is `q`; the compact-index prediction after one deletion is `q-1`. Saving must preserve the deleted slot to separate these predictions. A controlled radial export with a nondefault sweep must establish the sweep-to-angle rule.
 
+**Note.** Pairs without a neutral correspondence report `tspline.radial-map-unresolved`.
+
 ### SM-02. Unfold controls and Refold association
 
 **Question.** Which authored controls establish the Unfold selection slots, all-bends flag, settings-reference layout and Refold source association?
@@ -2016,6 +2072,16 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 **Need.** A controlled Bend with a changed stationary region and a document-rule radius change, and one with its bend relief off.
 
 **Note.** The decoder takes the angle of each line from its bend-line record. Where a scope has no bend-line records that read, or they disagree with the reference table, it takes the angle from the owner that follows the line group in the table and reports `feature.bend-line-owner-order-assumed`. The native record keeps the control bytes and the position of each line. The position is the `zone` of the neutral Bend; a Bend whose lines store different positions or a position above 2, or whose bend-line records do not read, has no zone and reports `feature.design-operand-omitted`.
+
+### DR-4156. ConvertToSheetMetal faces, body and rule
+
+**Question.** Is the second face of a `ConvertToSheetMetal` scope the one opposite the face that stays in place, at the sheet thickness? Which stored link names the body and the sheet-metal rule of the conversion? Which face stays in place when the point pick and the first face group select different faces?
+
+**Known.** `f3d.md` §3.1 "A `ConvertToSheetMetal` scope turns a solid" gives the ordered references and the rule that a conversion makes. Optional slot 0 of the settings record of a later sheet-metal feature names the conversion scope. That settings record names the rule of the later feature, which can be a rule that the design took after the conversion.
+
+**Need.** One design with two conversions of bodies of different thickness, with the second face and the rule of each body. One design whose sheet-metal rule changes between a conversion and a later flange, with the rule of the conversion after the change.
+
+**Note.** The decoder keeps the second face in the source setting `f3d:convert_second_face` and leaves the body unread. It takes the face of the first group as the face that stays in place, and reports `feature.convert-face-order-assumed` when the point pick does not repeat its recipe. It takes the one rule whose name ends in `(Convert)` as the rule of the one conversion, states the thickness of that rule as the thickness of the conversion, and reports `feature.convert-rule-assumed`. Where the design holds several conversions or several such rules, the name of a rule does not read, or a settings record that names the conversion names another rule, it leaves the rule and the thickness unstated and reports `feature.design-operand-omitted`.
 
 ### DR-160. EdgeFlange corner controls
 
@@ -2092,6 +2158,16 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 **Conflict.** None.
 
 **Note.** The face operand record is validated as a frame. The Split operation keeps its existing projection rules.
+
+### TS-08. T-spline sharp lists outside the settled form
+
+**Question.** Does `100edges` list creases in a cage whose `end-conditions` value is not `SUBD_CREASES`? What does the limit surface do at a `100verts` vertex with zero or one crease edge?
+
+**Known.** `f3d.md` §1.1.1 "Topology uses zero-based indices in record order" defines both lists under `SUBD_CREASES`. A `MULTIPLE_KNOTS` cage states sharp edges as zero knot intervals. The decoder reads each edge of `100edges` as a crease and each vertex of `100verts` as a corner in both forms.
+
+**Need.** A `MULTIPLE_KNOTS` cage with a creased interior edge, with its stored limit B-rep. A `SUBD_CREASES` cage whose interior vertex is creased alone, with its stored limit B-rep.
+
+**Note.** `tspline.sharp-list-assumed` reports the edges and vertices that take this reading.
 
 ### TS-07. T-spline cage decode-failure taxonomy
 
@@ -2301,11 +2377,11 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 ### DR-390. Fillet set flag of the compact form and compact flag run
 
-**Question.** Does the flag byte of the compact fillet set form encode tangent chain, does that form store curvature continuity, and what do the `00 01` tail of the current flag run and the compact flag-run form encode?
+**Question.** Does the flag byte of the compact fillet set form encode tangent chain, does that form store curvature continuity, and what do the flag byte after the zero byte of the current flag run and the compact flag-run form encode?
 
-**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of the compact form as the set's `tangent_chain`, reads no curvature continuity in that form, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. The byte after the compact run's `01 01` is zero. The decoder reads a nonzero value there as padding and reports `feature.fillet-padding-assumed`.
+**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of the compact form as the set's `tangent_chain`, reads no curvature continuity in that form, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. The byte after the compact run's `01 01` is zero. The decoder reads a nonzero value there as padding and reports `feature.fillet-padding-assumed`. The flag byte of the current flag run is `0` or `1`, and sets with tangent chain on and off occur with `1`. The decoder reads the same list for both values and reports `feature.fillet-run-flag-unread` for `0`.
 
-**Need.** Compact Fillet saves with tangent chain off, with curvature continuity, and with setback corners.
+**Need.** Compact Fillet saves with tangent chain off, with curvature continuity, and with setback corners. Two saves of one Fillet that differ only in the flag byte of the current flag run.
 
 **Conflict.** None.
 
@@ -2333,19 +2409,19 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Question.** What do the four bytes after the `Radius` owner reference and the four bytes after the `TangencyWeight` owner reference of a current-form Fillet set store, and what do the last nine bytes of the current flag run store?
 
-**Known.** `f3d.md` §3.1 "The current set form stores ten zero bytes" and "A parameter-owned `Fillet` scope names its fillet sets in a prefix" give their positions. The compact form leaves unset the four bytes after each of the same two references and the last eight bytes of its flag run. The nine bytes of the current flag run store zeros, 16-byte-aligned addresses, or text fragments.
+**Known.** `f3d.md` §3.1 "The current set form stores ten zero bytes" and "A parameter-owned `Fillet` scope names its fillet sets in a prefix" give their positions. The compact form leaves unset the four bytes after each of the same two references and the last eight bytes of its flag run. The nine bytes of the current flag run store zeros, 16-byte-aligned addresses, text fragments, or one nonzero byte `80`.
 
 **Need.** Current-form Fillets that store nonzero bytes there, with their settings.
 
-**Note.** The decoder reads the bytes of a set as padding and reports `feature.fillet-padding-assumed` when one of them is nonzero. It refuses a current flag run whose last nine bytes are not zero, and the set list stays native.
+**Note.** The decoder reads the bytes of a set and of the current flag run as padding and reports `feature.fillet-padding-assumed` when one of them is nonzero.
 
-### DR-460. Chamfer set flag of the compact form, fixed byte, and auxiliary record
+### DR-460. Chamfer set entries, fixed byte, and auxiliary record
 
-**Question.** Does the flag byte of the compact equal-distance chamfer set form encode tangent chain, and does the entry run of a compact set count its edges after tangent propagation? What do the entry keys identify, and what do the zero byte that ends each entry, the fixed `u8 1`, the entry-run marker forms, and the auxiliary record encode?
+**Question.** What does the entry run of a chamfer set count when a set has fewer entries than its edge group has members? What do the entry keys identify, and what do the zero byte that ends each entry, the fixed `u8 1`, the entry-run marker forms, and the auxiliary record encode?
 
-**Known.** `f3d.md` §3.1 "A parameter-owned `Chamfer` scope names its chamfer sets in a prefix" gives their positions and admitted values, and the tangent-chain byte, the entries, and the edge-group members of the equal-distance, two-distance, and distance-angle forms. The compact equal-distance form stores its flag byte at offset 21 of its 82-byte frame, with the value `0` or `1`. When the selected edges of a set of any form have no tangent neighbour, its entries count the selected edges. The decoder stores the flag of every set form as the set's `tangent_chain`, the marker as the list's `form`, the auxiliary record index as the set's `auxiliary_record_index`, the entries per set as the set's `entry_count`, and the entry keys in stored order as the list's `entry_keys`. It reads the flag byte of every form as tangent chain. A compact set reports `feature.chamfer-tangent-chain-assumed`, and so does a set of the other forms whose edge group has a member count other than its entry count. The keys are positive and increase strictly, and they can skip values. The entry count of a set with a face group can differ from the member count of its edge group.
+**Known.** `f3d.md` §3.1 "A parameter-owned `Chamfer` scope names its chamfer sets in a prefix" gives their positions and admitted values, and the tangent-chain byte and the edge-group members of every form. When the selected edges of a set of any form have no tangent neighbour, its entries count the selected edges. The decoder stores the flag of every set form as the set's `tangent_chain`, the marker as the list's `form`, the auxiliary record index as the set's `auxiliary_record_index`, the entries per set as the set's `entry_count`, and the entry keys in stored order as the list's `entry_keys`. A set whose edge group has fewer members than the set has entries reports `feature.chamfer-tangent-chain-assumed`. The keys are positive and increase strictly, and they can skip values. The entry count of a set with a face group can differ from the member count of its edge group.
 
-**Need.** Saves of compact equal-distance chamfers on one edge with tangent neighbours, with tangent chain on and off, with the flag byte, the entries, and the edge-group members of each compared. For the keys, equal-distance chamfers on a box that select one top edge, one top face, and the top face plus one side edge; compare the keys and entry counts with the edges of each selection.
+**Need.** Saves of a chamfer before and after an earlier feature splits one of its edges, with the entries and the edge-group members compared. For the keys, equal-distance chamfers on a box that select one top edge, one top face, and the top face plus one side edge; compare the keys and entry counts with the edges of each selection.
 
 **Conflict.** None.
 
@@ -2373,15 +2449,15 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 ### DR-4207. Body group of a Hole with role 0x8
 
-**Question.** Does the role-`0x0000000800000000` construction group of a `Hole` hold the participant bodies of the hole, as the role-`0x0000000400000000` group does, and which condition selects the role?
+**Question.** Which condition selects role `0x0000000800000000` instead of role `0x0000000400000000` for the participant-body group of a `Hole`?
 
-**Known.** `f3d.md` §3.1 "The participant bodies of a `Hole`" gives the role-`0x0000000400000000` group and the type of its members. That group is the first scope reference. A `Hole` can instead store one role-`0x0000000800000000` group of one member of the same type after its parameter owners, at scope-reference ordinal four through eight. Where the member resolves, it names one body of the input state, and the Hole transition revises the record of that body. The input state can hold one body, or other bodies that the group omits. When the compared interval spans other features, an omitted body can also have a changed face.
+**Known.** `f3d.md` §3.1 "The participant bodies of a `Hole`" gives both roles, the position of each group, and its members. A `Hole` that is made with two chosen participant bodies stores role `0x0000000400000000`. When a third body is then added to the participant bodies of that `Hole`, the scope stores role `0x0000000800000000` with the three bodies. The scope record keeps its record index, and the group and its members are new records with indices above those of the parameter owners. The scope references ascend by record index in both forms. The property-block presence byte of the scope is `0` in the first form, and `1` with property count `0` in the second. A role-`0x0000000800000000` group can also hold one member, at scope-reference ordinal four through eight. Where that member resolves, it names one body of the input state, and the Hole transition revises the record of that body. The input state can hold one body, or other bodies that the group omits.
 
-**Need.** Saves of one design with two stacked bodies and one body apart from them, and a `Hole` whose group has role `0x0000000800000000`: no chosen participants, one of the stacked bodies chosen, both chosen, and all three chosen. A save before and after an edit that changes the role.
+**Need.** Saves of one design with two stacked bodies and one body apart from them, and a `Hole` without chosen participants whose group has role `0x0000000800000000`. Saves of that design before and after an edit of the `Hole` that changes the depth alone, and before and after an edit that sets the same participant bodies again. Compare the role, the record indices of the group, and the property block of the scope.
 
 **Conflict.** None.
 
-**Note.** The decoder reads the members of the role-`0x0000000800000000` group as the participant bodies and reports `feature.hole-participant-bodies-assumed`.
+**Note.** The decoder reads the members of a group of either role as the participant bodies.
 
 ### DR-470. Independent parameters of a partial Hole
 
@@ -2421,15 +2497,15 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 ### DR-125. Counted face-target recipe without a unique historical face
 
-**Question.** Which counted bounded-face recipe clauses select a termination face when persistent references retain several preceding support faces?
+**Question.** Which face does a counted bounded-face recipe of a one-sided termination select when prefix operand zero names several faces of the preceding state and no stored cap agrees with one of them, or when a stored cap agrees with a face that operand zero does not name?
 
-**Known.** A termination group identifies the face operand. The operand retains its counted recipe nodes, ordered prefix references, and state-local support contexts. A unique preceding face or convergent support context supplies a historical selection.
+**Known.** A termination group identifies the face operand. The operand retains its counted recipe nodes, ordered prefix references, and state-local support contexts. A unique preceding face or convergent support context supplies a historical selection. `f3d.md` §3.1 "**Own face of a bounded-face recipe.**" gives the operand that names the face, and "For a one-sided face termination, the named faces of the recipe" gives the order of the readings. A split of the target gives its fragments one name, and the nodes can name faces around the target that the preceding state does not hold.
 
-**Need.** Controlled face-target selections that vary the selected planar face while the body topology and other prefix references remain fixed.
+**Need.** Controlled face-target selections of one fragment of a face that an earlier feature splits, for each fragment, and of a face whose boundary changes after the selection. The body topology and the other prefix references remain fixed.
 
 **Conflict.** None.
 
-**Note.** Candidate membership, planar support, and absence of changed faces do not by themselves identify a selected face.
+**Note.** Candidate membership, planar support, and absence of changed faces do not by themselves identify a selected face. A one-sided termination without a stored cap in agreement takes the own face, else the named face that the most nodes bind an edge of, and reports `feature.face-recipe-own-name-assumed`. Where such faces are equal and have no common plane, it takes the face of the candidate rules and reports `feature.extrude-target-candidate-assumed`. A two-sided termination takes the own face without a comparison with the stored caps. DR-335 tracks the choice between named faces for the other members.
 
 A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
@@ -2507,15 +2583,15 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-142. Thread construction option bytes
 
-**Question.** Which controls state side and hand outside the extended prefix for a Thread without helical result faces? Does the final byte of the extended compact trailer state hand in the direct and word-prefixed compact forms, which store `1` there? Which table identity and revision, with the thread type, designation, and class, determine the exact groove section, including crest and root truncation and radii? What does the second byte of the Thread construction marker select? In the forms other than the extended standard form and the extended compact form of an internal thread, what do the first marker byte and the zero bytes before the trailer `01` select? In a form without the extended prefix, which field separates a cosmetic thread from a modeled thread whose scope has a null current history-state identity?
+**Question.** Which controls state side and hand outside the extended prefix for a Thread without helical result faces? Does the final byte of the extended compact trailer state hand in the direct and word-prefixed compact forms, which store `1` there? Which table identity and revision, with the thread type, designation, and class, determine the exact groove section, including crest and root truncation and radii? Which end of its cylindrical face is the high end of a Thread? In the forms without the extended prefix, does the second marker byte state the end that the thread is measured from? In the forms other than the extended standard form and the extended compact form of an internal thread, what do the first marker byte and the zero bytes before the trailer `01` select? In a form without the extended prefix, which field separates a cosmetic thread from a modeled thread whose scope has a null current history-state identity?
 
-**Known.** `f3d.md` §3.1 "The three LP-UTF16 fields are the designation, nominal-size text, and profile name" defines the thread type string and four physical scalars. Every admitted Thread prefix carries the thread class. The extended prefix also carries side; its extended standard and extended compact trailers carry hand. The direct and owner-marked prefixes store side byte `1` with the standard form and side byte `0` with the compact form. The helical result faces of a modeled Thread state its hand in every form. The native construction retains these values and the flank angle. The construction marker first byte is `0` or `1` and its second byte is `1` or `2`. In the extended standard form and in the extended compact form of an internal thread, the first marker byte is the full-length flag. In the extended standard form, the second marker byte is `1` or `2`: threads on one external face store `1`, threads on two external faces and a thread on one internal face store `2`, and threads edited after other features store either value on one face. Thread type, designation, class, length, offset, hand, and the modeled option leave it unchanged. The other admitted forms fix each combination they accept. In the standard-prefix compact-marker form, the run before the trailer `01` is two or three zero bytes. Every byte in that run is zero in each Thread scope that carries it. A form without the extended prefix stores modeled flag `0` for both a cosmetic thread and a modeled thread whose scope has a null current history-state identity; in a scope with a null current history-state identity the decoder reads `0` as a cosmetic thread and reports `feature.thread-modeled-flag-assumed`.
+**Known.** `f3d.md` §3.1 "The three LP-UTF16 fields are the designation, nominal-size text, and profile name" defines the thread type string and four physical scalars. Every admitted Thread prefix carries the thread class. The extended prefix also carries side; its extended standard and extended compact trailers carry hand. The direct and owner-marked prefixes store side byte `1` with the standard form and side byte `0` with the compact form. The helical result faces of a modeled Thread state its hand in every form. The native construction retains these values and the flank angle. The construction marker first byte is `0` or `1` and its second byte is `1` or `2`. In the extended standard form and in the extended compact form of an internal thread, the first marker byte is the full-length flag. In the extended standard form, the second marker byte states the end that the thread is measured from. A thread from the high end can start at the end of the face that the axis direction of its cylinder points to. The extended compact form of a `Hole` thread stores `2`. The other admitted forms fix each combination they accept. In the standard-prefix compact-marker form, the run before the trailer `01` is two or three zero bytes. Every byte in that run is zero in each Thread scope that carries it. A form without the extended prefix stores modeled flag `0` for both a cosmetic thread and a modeled thread whose scope has a null current history-state identity; in a scope with a null current history-state identity the decoder reads `0` as a cosmetic thread and reports `feature.thread-modeled-flag-assumed`.
 
-**Need.** Raw final ASM face and cylinder orientation records for a modeled Thread with side flag `0` and class `6H`, compared with its selected historical face and its thread side flag. External and internal compact and compact owned Thread counterparts that separate the prefix zero lanes from the side control. Thread table identities and revisions tied to measured groove sections for each type, designation, class, and side. Final helical faces with opposite hands and final cylindrical carriers with opposite material sides. Thread scopes of the direct, owner-marked, and extended compact forms saved with one dialog option changed at a time. A direct and a word-prefixed compact Thread, each saved right-handed and left-handed, and each saved with the full length and with a set length. An external Thread of the extended compact form, saved with the full length and with a set length. A cosmetic thread and a modeled thread of one form without the extended prefix, each saved with a null current history-state identity. For the second marker byte of the extended standard form: one external and one internal thread on faces made by the same feature, each saved before and after an edit of its face selection.
+**Need.** Raw final ASM face and cylinder orientation records for a modeled Thread with side flag `0` and class `6H`, compared with its selected historical face and its thread side flag. External and internal compact and compact owned Thread counterparts that separate the prefix zero lanes from the side control. Thread table identities and revisions tied to measured groove sections for each type, designation, class, and side. Final helical faces with opposite hands and final cylindrical carriers with opposite material sides. Thread scopes of the direct, owner-marked, and extended compact forms saved with one dialog option changed at a time. A direct and a word-prefixed compact Thread, each saved right-handed and left-handed, and each saved with the full length and with a set length. An external Thread of the extended compact form, saved with the full length and with a set length. A cosmetic thread and a modeled thread of one form without the extended prefix, each saved with a null current history-state identity. Modeled threads of a set length from each end, on faces with both axis directions. A thread of a set length in each form without the extended prefix, with its stored end.
 
 **Conflict.** A modeled Thread can store side flag `0` and class `6H` while its decoded final minor cylinder has radius `2.117` mm and a forward declared normal. The measurement of that face has an undetermined loop normal because its procedural boundary curves lack a derivative evaluator. The declared normal and the internal-side reading require reconciliation.
 
-**Note.** `feature.thread-detail-native` records that a Thread scope outside the extended prefix states neither its side nor its hand. The designation, class, profile name, pitch, diameters, and modeled flag enter the thread specification, and the flank angle enters the `f3d:flank_angle` native option; the scope stores no further groove table. A scope whose marker combination no admitted form accepts stays an unresolved Thread operation, and `feature.thread-construction-unresolved` names the refused stage. The decoder reads first marker byte `1` of the word-prefixed compact form, and of the extended compact form of an external thread, as the full-length flag and reports `feature.thread-full-length-assumed`.
+**Note.** `feature.thread-detail-native` records that a Thread scope outside the extended prefix states neither its side nor its hand. The designation, class, profile name, pitch, diameters, and modeled flag enter the thread specification, and the flank angle enters the `f3d:flank_angle` native option; the scope stores no further groove table. A scope whose marker combination no admitted form accepts stays an unresolved Thread operation, and `feature.thread-construction-unresolved` names the refused stage. The decoder reads first marker byte `1` of the word-prefixed compact form, and of the extended compact form of an external thread, as the full-length flag and reports `feature.thread-full-length-assumed`. For a thread of a set length without the extended prefix, it reads the second marker byte as the end that the thread is measured from and reports `feature.thread-end-assumed`.
 
 ### DR-152. Mirror selection run with role 0x10
 
@@ -2633,7 +2709,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Need.** The role of a segment that opens with `[-1, -1, 1]`; the binding of an empty prefix lane to a preceding face; the directional or topology-entry rule that distinguishes repeated edge matches; and the ordinal and fragment rule for the mismatched prefix fan. Independent selections that vary these controls must distinguish the possible bindings.
 
-**Note.** The decoder tries `resolve_every_name` before falling back to surface delete-face history sets and bounded face-history candidates. A member stays native when no complete face boundary in the preceding topology binds its recipe uniquely: a node has no parsed clause structure, a node's root or other-face lane holds no face with a complete boundary, a node matches several edges of one boundary, an endpoint clause matches no fan or corner walk at its vertex, or two faces bind every node. The group then retains its native identity and reports `feature.design-operand-native`.
+**Note.** The decoder tries `resolve_every_name` before falling back to surface delete-face history sets and bounded face-history candidates. A member that these rules leave without a face takes the own face of its recipe when the transition deletes that face (`f3d.md` §3.1 "**Own face of a bounded-face recipe.**"). Any other member stays native when no complete face boundary in the preceding topology binds its recipe uniquely: a node has no parsed clause structure, a node's root or other-face lane holds no face with a complete boundary, a node matches several edges of one boundary, an endpoint clause matches no fan or corner walk at its vertex, or two faces bind every node. The group then retains its native identity and reports `feature.design-operand-native`.
 
 ### DR-262. Faces of transition-inferred Extrude face profiles
 
@@ -2651,7 +2727,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Question.** Which faces does an `Extrude` bounded-face operand select when its recipe nodes have no unique topology binding?
 
-**Known.** The nodes of a bounded-face recipe name, by prefix-operand ordinal, faces around the boundary of the recipe's face. Without a unique binding, the decoder selects faces with the candidate and support rules of `f3d.md` §3.1 that follow the alternate-selector proof, and tests the selection unless the grouped Design-reference intersection holds a face or the operand has alternate-selector candidates. The test takes the prefix operands that the nodes with a parsed clause structure name, by root, first prelude value and fan values, or every prefix operand when no node has a parsed structure, as naming faces around the selected face's boundary; a node without a parsed structure, or one that names an ordinal outside the operands, names none. Such an operand supplies the preceding-topology faces that its references with a nonnegative Design reference name; it contradicts nothing when a negative reference of it names a face, when another reference names no face, when a named face lies outside the preceding topology, or when a named face has no rebuilt boundary. The selection fails when every selected face has a rebuilt boundary and the selection shares no boundary vertex with the faces of one operand. A failing selection is withdrawn. The legacy start and termination candidate rule then gives the operand only a face that is not withdrawn and shares a boundary vertex with every such operand. The profile-group carrier rule pairs each member with the face of the same position in increasing stable face-slot order; it takes no face set that holds a face withdrawn from one of its members, or that pairs a withdrawn member with a face that does not share a boundary vertex with every such operand of that member. Each refused face or face set reports `feature.face-operand-fallback-contradicted`. The sketch-plane start and termination rules of the same scope can still select any candidate face, the withdrawn one included.
+**Known.** The nodes of a bounded-face recipe name, by prefix-operand ordinal, faces around the boundary of the recipe's face. The own face of a start or termination recipe (`f3d.md` §3.1 "**Own face of a bounded-face recipe.**") replaces a fallback face. Without a unique binding and without an own face, the decoder selects faces with the candidate and support rules of `f3d.md` §3.1 that follow the alternate-selector proof, and tests the selection unless the grouped Design-reference intersection holds a face or the operand has alternate-selector candidates. The test takes the prefix operands that the nodes with a parsed clause structure name, by root, first prelude value and fan values, or every prefix operand when no node has a parsed structure, as naming faces around the selected face's boundary; a node without a parsed structure, or one that names an ordinal outside the operands, names none. Such an operand supplies the preceding-topology faces that its references with a nonnegative Design reference name; it contradicts nothing when a negative reference of it names a face, when another reference names no face, when a named face lies outside the preceding topology, or when a named face has no rebuilt boundary. The selection fails when every selected face has a rebuilt boundary and the selection shares no boundary vertex with the faces of one operand. A failing selection is withdrawn. The legacy start and termination candidate rule then gives the operand only a face that is not withdrawn and shares a boundary vertex with every such operand. The profile-group carrier rule pairs each member with the face of the same position in increasing stable face-slot order; it takes no face set that holds a face withdrawn from one of its members, or that pairs a withdrawn member with a face that does not share a boundary vertex with every such operand of that member. Each refused face or face set reports `feature.face-operand-fallback-contradicted`. The sketch-plane start and termination rules of the same scope can still select any candidate face, the withdrawn one included.
 
 **Need.** The node grammar and the empty-lane binding of DR-170, so that each recipe binds its own face.
 
@@ -2703,17 +2779,17 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** The body-visibility join in `f3d.md` admits only the `0x01 0x01` member form.
 
-### DR-271. List that a two-list Combine prologue omits
+### DR-271. Combine prologue under another base-type version
 
-**Question.** Which of the three lists between the tool list and the target list does an operand-list `Combine` prologue omit when it stores two?
+**Question.** Which lists does an operand-list `Combine` prologue store between the tool list and the target list when the version of its base type is neither `1` nor `2`?
 
-**Known.** `f3d.md` §3.1 gives the three middle lists: an empty list, the created-body list, and the consumed-body list. Saves of every operation, keep-tools state, new-component state, result-lump count from one to three, and tools from one or two components store three lists. The two-list form can carry two empty lists with a companion, or an empty list followed by consumed-body references without a companion.
+**Known.** `f3d.md` §3.1 gives the lists that base-type versions `1` and `2` store.
 
-**Need.** A save that stores the two-list form with a nonempty list, together with the result bodies and the consumed tools of that `Combine`.
+**Need.** A save whose type table states another version of the base type, together with the created bodies and the consumed tools of its `Combine`.
 
 **Conflict.** None.
 
-**Note.** A two-list form without a companion reads the middle lists as the created-body and consumed-body lists and reports `feature.combine-middle-list-omitted-assumed`. DR-561 tracks the destination of a new-component request.
+**Note.** Without a known version the decoder tries three lists, then two. A two-list form without a companion reads the lists as the created-body and consumed-body lists and reports `feature.combine-middle-list-omitted-assumed`. DR-561 tracks the destination of a new-component request.
 
 ### DR-272. Prologue of a Combine frame whose byte 20 is one
 
@@ -3100,17 +3176,17 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** Scope-level closure counts describe selected carrier pairs. Emitted-joint closure uses the actual neutral occurrence containers and complete insertion paths. Nonzero tail states preserve the decoded alignment in a projected relation with assumed operand contexts. Admission uses byte grammar and binding evidence independently of pose closure. A relation whose inserted occurrence stores the identity can have a 1472.38643012 mm current-carrier residual; DR-116 covers it. DR-113 and DR-116 cover their separate placement questions.
 
-### DR-250. Motion of a joint record shared by several Assemble scopes
+### DR-250. Motion of a joint record that an Assemble scope does not bind
 
-**Question.** When several version-3 `Assemble` scopes reference one joint record, which scope does its motion record bind, and do the other scopes take the same freedoms, limits, and rest state?
+**Question.** When several version-3 `Assemble` scopes reference one joint record, which scope does its motion record bind, and do the other scopes take the same freedoms, limits, and rest state? Which operands and which motion does a version-3 scope take when it alone references a joint record at another index than the one before it, and the occurrence lists of that joint record are not those of its operand paths?
 
-**Known.** An adjacent joint record has an index one less than its scope's, and its motion binds that scope. Several scopes can reference one earlier joint record in a design whose Design streams store no freedom entry, so the shared joint record shows no motion.
+**Known.** An adjacent joint record has an index one less than its scope's, and its motion binds that scope. `f3d.md` "Assembly operands" gives the conditions under which a joint record at another index binds the one scope that references it. Several scopes can reference one earlier joint record in a design whose Design streams store no freedom entry, so the shared joint record shows no motion. A scope that alone references a joint record can store an operand path that does not read, and a second path that names the occurrence of the first connector of the joint record.
 
-**Need.** A design whose shared joint record has a motion record with freedom entries, with the moving scope identified.
+**Need.** A design whose shared joint record has a motion record with freedom entries, with the moving scope identified. A design with one scope whose operand paths and joint record name different occurrences, or the same ones in the other order, with the operands and the motion that the application shows.
 
 **Conflict.** None.
 
-**Note.** Scopes with decoded connector frames project a neutral relation that preserves their facing, angle, and offsets. Adjacent decoded motion supplies the motion when available; the relation is otherwise fixed. `assembly.motion-binding-assumed` records this binding assumption.
+**Note.** Scopes with decoded connector frames project a neutral relation that preserves their facing, angle, and offsets. Without a joint record that binds, the motion of an adjacent joint record supplies the motion when there is one; the relation is otherwise fixed. `assembly.connector-operands-assumed` and `assembly.motion-binding-assumed` record these assumptions.
 
 ### DR-1187. Forms of a GeometricRelationship scope other than a planar or cylindrical mate
 
@@ -3180,27 +3256,15 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-484. Decal placement record fields and the scope code
 
-**Question.** What do the Decal scope code, the three bytes after `V`, and the unnamed placement-record fields select? Do the second and third of the three bytes reverse the image width and height? Does the direction of `N` against `U x V` state a mirrored image? Does `N` point into the target faces? Which placement records store adjacent trailing references or five zero bytes before `N`? What is the placement-record layout of a typed Decal?
+**Question.** What do the Decal scope code, the three bytes after `V`, and the unnamed placement-record fields select? Do the second and third of the three bytes reverse the image width and height? Does the direction of `N` against `U x V` state a mirrored image? Does `N` point out of the target faces when the covered triangles do not prove it? Which placement records store adjacent trailing references or five zero bytes before `N`? What is the placement-record layout of a typed Decal?
 
-**Known.** `f3d.md` §3.1 "The image-asset record index also names a Decal placement record" gives the placement record. The scope code between the image-asset reference and the target-group reference stays `0x01` while the decal moves, rotates, flips, changes scale, and changes from a planar face to a cylindrical face. Decal scopes also store the codes `0x00`, `0x60`, `0x7D`, and `0xE2`. Reversing the decal x axis negates `U` and leaves the three bytes after `V` at `01 00 00`. The decoder keeps the three bytes in the native `flag_bytes` field. `N` has the direction of `U x V` on the default, moved, scaled, and cylindrical placements and the opposite direction when the decal x axis is reversed. The decoder keeps a placement record whose `N` is at an angle to `U x V` and reports `appearance.decal-placement-normal-assumed`. The two f64 values after the first trailing reference are the in-plane coordinates of `O` on a planar face and `(0.25, 0)` on a cylindrical face; the f32 value is `1.0` at opacity `1.0`. The decoder also reads a placement record whose trailing references are adjacent or that stores five zero bytes before `N`, at the one position that closes the record, and reports `appearance.decal-placement-layout-assumed`. One possible reading puts the image height against `V`, with a frame normal of `-(U x V)`, and shows the image unreflected from the side that `N` points away from. The decoder reads `N` as the outward face normal and reads a second or third byte of `1` as a reversed width or height. It reports `appearance.decal-placement-orientation-assumed` for each of these readings. The decoder keeps the frame of a decoded placement record in the native `placement` field, and states a Decal with its image asset, its resolved target faces, and that placement. A Decal with no decoded placement record has no stated placement; every typed Decal is in that group.
+**Known.** `f3d.md` §3.1 "The image-asset record index also names a Decal placement record" gives the placement record. The scope code between the image-asset reference and the target-group reference stays `0x01` while the decal moves, rotates, flips, changes scale, and changes from a planar face to a cylindrical face. Decal scopes also store the codes `0x00`, `0x60`, `0x7D`, and `0xE2`. Reversing the decal x axis negates `U` and leaves the three bytes after `V` at `01 00 00`. The decoder keeps the three bytes in the native `flag_bytes` field. `N` has the direction of `U x V` on the default, moved, scaled, and cylindrical placements and the opposite direction when the decal x axis is reversed. The decoder keeps a placement record whose `N` is at an angle to `U x V` and reports `appearance.decal-placement-normal-assumed`. The two f64 values after the first trailing reference are the in-plane coordinates of `O` on a planar face and `(0.25, 0)` on a cylindrical face; the f32 value is `1.0` at opacity `1.0`. The decoder also reads a placement record whose trailing references are adjacent or that stores five zero bytes before `N`, at the one position that closes the record, and reports `appearance.decal-placement-layout-assumed`. The turn of the covered triangles proves that `N` points out of the target faces (`f3d.md` §3.1 "The image-asset record index also names a Decal placement record"). The `(u, v)` pairs put `v` against `V`. When a covered triangle has a vertex outside the decal, no area, or the other turn, the decoder reads `N` as the outward face normal and reports `appearance.decal-placement-orientation-assumed`. The decoder reads a second or third byte of `1` as a reversed width or height, and reports the same loss for that reading. The decoder keeps the frame of a decoded placement record in the native `placement` field, and states a Decal with its image asset, its resolved target faces, and that placement. A Decal with no decoded placement record has no stated placement; every typed Decal is in that group.
 
 **Need.** Controlled saves of one Decal with the dialog flip controls, an opacity other than `1.0`, and face chaining, and one save from a file generation that writes typed references. Compare the scope code, the three bytes after `V`, the unnamed fields, the zero runs around the trailing references, and the rendered image orientation across the saves.
 
 **Conflict.** None.
 
 **Note.** The decoder reads the pixel size of the image from its PNG or JPEG header. It states a mirrored image where an odd number of these hold: the second byte after `V` is set, the third byte is set, `N` is opposite to `U x V`. It keeps the scope code and the first byte as the Decal options `f3d:decal_scope_code` and `f3d:decal_flag`.
-
-### DR-256. Ordinal prefix of a leading-flag local component occurrence
-
-**Question.** What does the u16 ordinal prefix at offset 44 of a leading-flag local component occurrence state?
-
-**Known.** The prefix is `1` for the first new component of a Design and for a pasted second instance of that component, and `0` for a later new component. Its value is independent of the occurrence's grounded, light-bulb, visibility, active, and isolated states. The attributed frame stores two bytes after its attribute run, before its ordinal.
-
-**Need.** A Fusion control that changes the prefix of one occurrence with all other carrier fields equal.
-
-**Conflict.** None.
-
-**Note.** The decoder validates `ordinal_prefix` as one byte (`0` or `1`, only when no GUID marker is present) or two bytes, keeps it in the native occurrence frame, and checks the one-byte value `1` during placement handling.
 
 ### DR-294. Flag bytes of the three-flag Loft prefixes
 
@@ -3680,11 +3744,11 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-1030. Circular-pattern spacing control
 
-**Question.** Which spacing does a circular pattern over a partial turn or with symmetric byte `1` use, and which bytes store the spacing and symmetric controls of a circular pattern whose payload does not read?
+**Question.** Which spacing does a one-sided circular pattern over a partial turn, or a symmetric one over a full turn, use, and which bytes store the spacing and symmetric controls of a circular pattern whose payload does not read?
 
-**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the payload, its symmetric byte and Compute option, and the equal spacing of a one-sided full turn whose payload reads. A pattern of six over a full turn places its instances at 60 degree steps, and a pattern of four over a quarter turn places them at 30 degree steps with the last at the total angle; both store Compute option `2` and the symmetric byte `0`. A symmetric pattern of five over a quarter turn places its instances at 22.5 degree steps from −45 to +45 degrees. The payload of a circular pattern with a 220-byte axis frame does not read, and its distribution controls stay in native data. A partial turn, a symmetric run, a full turn whose 130-byte axis record has the separator byte and whose payload suppresses an instance, and every pattern whose payload does not read assume equal spacing (a partial turn: total angle divided by count minus one, the last instance at the total angle) and report `feature.circular-pattern-controls-assumed`. The note names equal spacing and, on a partial turn or a suppressed full turn with a 130-byte axis record, the separator byte, which is assumed not to reverse the direction of travel (DR-327): the suppressed keys name positions along that direction. A partial turn with an unread symmetric byte reports `feature.design-operand-omitted` for its distribution.
+**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the payload, its symmetric byte and Compute option, and the equal spacing of a one-sided full turn and of a symmetric partial turn whose payload reads. A pattern of six over a full turn places its instances at 60 degree steps, and a pattern of four over a quarter turn places them at 30 degree steps with the last at the total angle; both store Compute option `2` and the symmetric byte `0`. A symmetric pattern of five over a quarter turn places its instances at 22.5 degree steps from −45 to +45 degrees. A symmetric pattern of four over a quarter turn places them at 30 degree steps from −60 to +30 degrees about the stored axis direction. A one-sided partial turn, a symmetric full turn, a symmetric partial turn whose 130-byte axis record has the separator byte, a full turn whose 130-byte axis record has the separator byte and whose payload suppresses an instance, and every pattern whose payload does not read assume equal spacing (a partial turn: total angle divided by count minus one, the last instance at the total angle) and report `feature.circular-pattern-controls-assumed`. The note names equal spacing and, on a partial turn or a suppressed full turn with a 130-byte axis record, the separator byte, which is assumed not to reverse the direction of travel (DR-327): the suppressed keys name positions along that direction. A partial turn with an unread symmetric byte reports `feature.design-operand-omitted` for its distribution.
 
-**Need.** Saves of one-sided partial turns over three instances with asymmetric seed geometry and of symmetric runs with even and odd counts, with the stored result bodies, and saves of the patterns whose payload does not read, with the symmetric control and the instance angles changed separately.
+**Need.** Saves of one-sided partial turns over three instances with asymmetric seed geometry and of symmetric full turns with even and odd counts, with the stored result bodies, and saves of the patterns whose payload does not read, with the symmetric control and the instance angles changed separately.
 
 **Note.** The raw distribution controls of an unread payload stay in the native payload.
 
@@ -3758,13 +3822,13 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-### DR-330. Shell table references outside the face-group members
+### DR-330. Shell table references outside the body and removed-face groups and the walls
 
-**Question.** What does an ordered reference of a compact, marked, or counted `Shell` scope name when it is neither the face group, the wall scalar, nor a member of the face group?
+**Question.** What does an ordered reference of a `Shell` scope name when it is neither the body group, a removed-face group, a member of one of these groups, nor a wall scalar?
 
-**Known.** `f3d.md` §3.1 "A u32 group count, that many marked group references" states that in the compact, marked, and counted prefixes the remaining ordered references are the members of the face group. The decoder projects such a `Shell` from its wall slot and face group and reports `feature.shell-table-members-assumed` with the remaining references and the group members.
+**Known.** `f3d.md` §3.1 "A u32 group count, that many marked group references" states that in the compact, marked, and counted prefixes the remaining ordered references are the members of the face group. The decoder projects such a `Shell` from its wall slot and face group and reports `feature.shell-table-members-assumed` with the group. In the cornered prefix, the ordered references are the groups, their members, and the wall scalars. The decoder projects a cornered `Shell` with ordered references outside its body and removed-face groups, their members, and the wall scalars from those groups and its wall slots, and reports the same loss with those references. A group that does not close in the group grammar and a group of another role are among them. An empty removed-face selection stays where the frame names a body group that closes.
 
-**Need.** A `Shell` scope whose remaining ordered references differ from its face-group members, with the result body that shows whether those references change the walls.
+**Need.** A `Shell` scope with an ordered reference outside its body and removed-face groups, their members, and its wall scalars, with the result body that shows whether those references change the walls.
 
 **Conflict.** None.
 
@@ -3960,11 +4024,11 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 ### DR-329. Extrude second-side face control
 
-**Question.** What does the byte after the second-side extent of a distance-to-face Extrude control?
+**Question.** What does the byte after the second-side extent of a distance-to-face Extrude control? Does the target word after the offset reference of a face target select between several places where the profile meets the target?
 
-**Known.** A two-sided distance-to-face extent stores byte `0` or `1` after its second-side extent. The decoder retains the byte in the native extent, reads byte `1` with the face termination of byte `0`, and reports `feature.extrude-face-control-assumed`.
+**Known.** A two-sided distance-to-face extent stores byte `0` or `1` after its second-side extent. The decoder retains the byte in the native extent, reads byte `1` with the face termination of byte `0`, and reports `feature.extrude-face-control-assumed`. The target word can be `0` or `1`. On a plane face, which the profile meets at one place, the side ends at that place with both values. On another target, the decoder reads both values as the selected target. The decoder retains the word of each target side in the native scope. It reports `feature.extrude-target-word-assumed` with the value for a nonzero word of a second side behind a distance or through-all first side, where the target is not one plane face. The neutral limit leaves unstated which of several places of the target ends the side.
 
-**Need.** Distance-to-face Extrudes that differ only in the second-side control.
+**Need.** Distance-to-face Extrudes that differ only in the second-side control. Extrudes to a curved face that the profile meets twice, one that ends at the first place and one at the last, each with its target word.
 
 **Conflict.** None.
 
@@ -3994,7 +4058,7 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Question.** Which entities do extended circular-pattern axis selection runs select, and how do the 216-, 220-, and 241-byte forms determine their directed axes?
 
-**Known.** The decoder admits the 195-byte inline axis frame, the 220- and 221-byte frames with selection kind `8` as inline axes, and the 118-, 129-, and 130-byte identity forms. It retains the 195-byte and 221-byte precedence and uses a 220-byte frame when those forms are absent. A 220-byte frame with control `7`, origin `(0, 0.175, 0)` cm and displacement `(0, 2.075, 0)` cm occurs in a pattern of count 20 over one turn and in patterns of count 2 over a quarter turn. The two bodies of such a quarter-turn pattern have centroids approximately `(4.3174141013582314, 14.75, 0)` mm and `(0, 14.75, -4.3174141013582314)` mm, a positive quarter turn about the stored axis. An extended frame carries an origin and displacement in the same positions as the rectangular-pattern direction frame. Three body instances over a quarter turn about a 221-byte frame with a Z displacement lie at 0, 45, and 90 degrees counterclockwise about that displacement. A 221-byte component-pattern frame can carry a unit X displacement and an origin at Z = 1.92 cm. The saved occurrence transforms of its pattern are positive quarter turns about that line. A 220-byte feature-pattern frame carries a Z displacement. Its seed holes occur in symmetric pairs, so positive and negative quarter turns yield the same saved hole set. A 241-byte body-pattern frame carries an X displacement and three consecutive selection references. Its total-angle owner stores a full turn. A 216-byte frame stores control `7` at offset 89 and three consecutive marked references at offsets 97, 108, and 119. The count of its pattern is two and the total angle is a quarter turn.
+**Known.** The decoder admits the 195- and 215-byte inline axis frames, the 220- and 221-byte frames with selection kind `8` as inline axes, and the 118-, 129-, and 130-byte identity forms. It retains the 195-byte and 221-byte precedence, gives a 215-byte frame the precedence of a 195-byte frame, and uses a 220-byte frame when those forms are absent. A 220-byte frame with control `7`, origin `(0, 0.175, 0)` cm and displacement `(0, 2.075, 0)` cm occurs in a pattern of count 20 over one turn and in patterns of count 2 over a quarter turn. The two bodies of such a quarter-turn pattern have centroids approximately `(4.3174141013582314, 14.75, 0)` mm and `(0, 14.75, -4.3174141013582314)` mm, a positive quarter turn about the stored axis. An extended frame carries an origin and displacement in the same positions as the rectangular-pattern direction frame. Three body instances over a quarter turn about a 221-byte frame with a Z displacement lie at 0, 45, and 90 degrees counterclockwise about that displacement. A 221-byte component-pattern frame can carry a unit X displacement and an origin at Z = 1.92 cm. The saved occurrence transforms of its pattern are positive quarter turns about that line. A 220-byte feature-pattern frame carries a Z displacement. Its seed holes occur in symmetric pairs, so positive and negative quarter turns yield the same saved hole set. A 241-byte body-pattern frame carries an X displacement and three consecutive selection references. Its total-angle owner stores a full turn. A 216-byte frame stores control `7` at offset 89 and three consecutive marked references at offsets 97, 108, and 119. The count of its pattern is two and the total angle is a quarter turn. A 215-byte frame stores the same three references and a unit displacement. Most vertices that a pattern of count three over a full turn adds repeat at thirds of a turn about the axis of its 215-byte frame, and none repeat at halves or quarters.
 
 **Need.** Bind each extended selection run to its selected entity. Compare the controls of the 216-, 220-, and 241-byte forms for three instances over a partial turn in each travel direction, with asymmetric seeds. Bind each instance to its saved BREP geometry.
 
@@ -4138,35 +4202,25 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Conflict.** None.
 
-### DR-340. Compact profile loop groups and their region descendants
-
-**Question.** Which regions of a compact profile loop group form the feature selection when the group carries an initial region and further regions that divide it?
-
-**Known.** An Extrude profile operand `N` names a Sketch entity. Its nested record `N+3` starts with a reference to `N` and a counted loop recipe (`f3d.md` §3.1 "A sketch-profile record `N` can carry a nested profile-region selection"). The first region of such a group can be a rectangular annulus: four exterior entries and four hole entries, each hole entry with a nonzero secondary identity. Two further regions divide this annulus at a rectangle of four further curves. Each entry has kind 3, a primary and secondary identity, three operands, and eight zero bytes. Every listed identity binds to a curve owned by the Sketch. The neutral Sketch carries two profile loops: the inner rectangle, whose primary identities are those of the hole entries, and a central hexagon. The curves of the outer rectangles stay outside those two loops. The decoder retains the compact loop groups in `design_profile_curve_selections`. Its complete-loop projection requires an exact loop join and a complete analytic Cut-transition certificate. A construction group of the scope owns the profile operand. A persistent selection group also belongs to the scope; its member carries a local identity. The direct compact curve join requires an empty further-region list. A complete initial boundary can identify a union across subdivisions through directed interval equality, analytic output caps, and bounded lateral faces. A transition between two consecutive history states inserts four lateral faces and updates three parallel cap faces. The two rectangle diagonals of the Sketch use the construction-tail frame tracked in DR-463.
-
-**Need.** The stored discriminator for different proper subsets of the descendants. Bind the three entry operands to direction and curve portions for the compact spelling.
-
-**Conflict.** None.
-
-**Note.** The Extrude retains its native selection group. Existing `SketchRegions` with explicit boundary uses can represent the rectangular annulus after its selected boundaries and traversal directions are established. The nested profile-region selection in `f3d.md` §3.1 stores the same structure: each selected region is followed by its atomic regions, the arrangement faces that together make it. In saves that select one, two adjacent, and two separate regions of a rectangle split by a line, every atomic region of a split selected region is listed, and a selected region that is one face lists zero atomic regions. The compact loop group can follow the same rule.
-
 ### DR-358. Compact complete-loop region identity across sketch arrangements
 
-**Question.** Which stored relation selects an atomic region for a compact complete-loop group when a Join updates its far end cap, has another start-cap outline, has several bounded member regions, a two-sided Join exposes partial end sections, or the feature has an empty face delta, an unbound history state, or a selected-face start?
+**Question.** Which area does a compact complete-loop group select when its stored rings state none by the rule of `f3d.md` §3.1 "The stored rings of a planar Extrude profile state the picked area by themselves", and the transition gives no complete certificate? The transition can have an updated far end cap, another start-cap outline, several bounded member regions, partial end sections of a two-sided Join, an empty face delta, an unbound history state, or a selected-face start.
 
-**Known.** The compact group lists exterior and hole loops through persistent curve identities. An exact neutral loop join identifies each boundary. A one-sided blind Cut from the profile plane can certify its candidate set through the changed ASM planar regions and analytic lateral carriers. The decoder retains the native selection when this certificate is incomplete. An inserted analytic end-cap union can certify a complete initial boundary for a one-sided blind Join or NewBody when its directed intervals agree and every inserted lateral face stays on the boundary within the sweep or continues a deleted lateral face on the same carrier. A two-sided blind Join or NewBody can certify its selection through equal gained region sets at both signed end heights, exact changed parallel sections, and bounded inserted, updated, and deleted lateral faces. An updated rectangular start cap aligned with the Sketch axes certifies a single exterior line group when its member graph has one bounded region and the complete changed-face envelope agrees with the rectangular sweep. A scope can have an updated far end cap, an empty face delta, or an unbound history state.
+**Known.** The compact group lists exterior and hole loops through persistent curve identities. An exact neutral loop join identifies each boundary. A one-sided blind Cut from the profile plane can certify its candidate set through the changed ASM planar regions and analytic lateral carriers. When this certificate is incomplete, the decoder takes the area that the stored rings state (`f3d.md` §3.1 "The stored rings of a planar Extrude profile state the picked area by themselves"), and retains the native selection when the rings state none. An inserted analytic end-cap union can certify a complete initial boundary for a one-sided blind Join or NewBody when its directed intervals agree and every inserted lateral face stays on the boundary within the sweep or continues a deleted lateral face on the same carrier. A two-sided blind Join or NewBody can certify its selection through equal gained region sets at both signed end heights, exact changed parallel sections, and bounded inserted, updated, and deleted lateral faces. An updated rectangular start cap aligned with the Sketch axes certifies a single exterior line group when its member graph has one bounded region and the complete changed-face envelope agrees with the rectangular sweep. A scope can have an updated far end cap, an empty face delta, or an unbound history state.
 
-**Need.** The relation between the compact entry operands, the arrangement region identity, and the selected side of each boundary for these transition forms, including intersecting and nested loops.
+**Need.** Compact groups of these transition forms whose rings do not close by their own curves with the stored pieces, with the area that the Extrude takes, including intersecting and nested loops.
 
 **Conflict.** None.
 
-**Note.** DR-340 covers the further-region program. This item covers groups whose further-region counts are zero.
+**Note.** This item covers groups whose further-region counts are zero.
 
 ### DR-335. Extrude bounded-face programs across boundary changes
 
-**Question.** Which stored relations bind an `Extrude` start or termination recipe when its node run covers an earlier boundary or a prefix operand has an empty face lane in the preceding topology?
+**Question.** Which face does a bounded-face recipe of an earlier boundary select when several preceding faces carry the names of its own face, or when no face of the history of its feature carries them?
 
-**Known.** A two-sided termination stores two bounded-face recipes with the same Design reference. One program has five nodes, of which four have a parsed two-clause structure. The other has four parsed two-clause nodes; its first prefix operand names a face slot whose preceding loop has eight edges. Its aggregate candidate lane contains four side faces. A further termination program has eight parsed nodes and two empty prefix-face lanes. Two further programs have five nodes each, including a node with one side clause, which binds a closed boundary edge (`f3d.md` §3.1). Their remaining candidates include several preceding faces.
+**Known.** `f3d.md` §3.1 "**Own face of a bounded-face recipe.**" gives the reading of a recipe that covers an earlier boundary, by the names of prefix operand zero. The decoder assumes that a face keeps these names across a boundary change, and that the named face which agrees with more nodes and complete names than each other named face is the selected face. Two named faces can bind the same nodes, or one can bind a node that the other does not while the other repeats a name in full. Every prefix operand of a recipe can have an empty face lane in the history of its feature while the face tags of another history of the document carry the names of these operands. The selected face is then a face of a body of another component.
+
+A two-sided termination stores two bounded-face recipes with the same Design reference. One program has five nodes, of which four have a parsed two-clause structure. The other has four parsed two-clause nodes; its first prefix operand names a face slot whose preceding loop has eight edges. Its aggregate candidate lane contains four side faces. A further termination program has eight parsed nodes and two empty prefix-face lanes. Two further programs have five nodes each, including a node with one side clause, which binds a closed boundary edge (`f3d.md` §3.1). Their remaining candidates include several preceding faces.
 
 A start group with one bounded-face member can have a recipe of two one-clause nodes and three prefix operands. The middle operand names a face through a positive Design reference and token `6`. The first and third operands have negative Design references and empty face lanes. The selected-face candidate and historical support lanes are empty.
 
@@ -4185,11 +4239,11 @@ The 13-node member has one empty prefix-face lane. The 62-node member has 63 pre
 
 The selected historical slots of an extent group can have zero or several model face identities in the BREP source of the bound ASM history. Such a slot keeps its native pick and historical witness. The decoder assumes that a historical slot selects the unique model face with that slot in the BREP source of the bound ASM history. It applies this assumption to bounded-face extent picks and selected-face start picks, retains their native identities and historical witnesses, and charges `history.face-slot-identity-assumed`. The relation between these slots and model faces requires a state-qualified identity proof.
 
-**Need.** The mapping of a saved boundary edge to a chain of preceding edges, and the binding of empty prefix-face lanes (DR-170). Independent selections before and after a boundary split must distinguish a selected face from its adjacent faces.
+**Need.** An `Extrude` that starts at one of two faces with the same names, saved before and after an earlier item changes the boundary of each face, with the names of operand zero and the tags of both faces. For a face of another component, the state of the history of that component in which the recipe resolves. The binding of empty prefix-face lanes (DR-170).
 
 **Conflict.** None.
 
-**Note.** These start and termination groups retain their native identities when the candidate, support, complete-loop, and plane proofs remain unresolved.
+**Note.** A selection by the names of operand zero reports `feature.face-recipe-own-name-assumed`. The other start and termination groups retain their native identities when the candidate, support, complete-loop, and plane proofs remain unresolved.
 
 A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
@@ -4199,11 +4253,21 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Known.** A later Sketch edit can remove a curve identity that a region selection names. The reading takes the atomic arrangement regions that lose material on a changed plane parallel to the Sketch. The candidate set must pass the compact Cut certificate, its region count must equal the stored region count, and every stored member identity that the Sketch still owns must bound the corresponding region. A feature read this way charges `feature.profile-region-identities-stale`.
 
-**Need.** The stored relation between a removed curve identity and its replacement curves, or a Cut whose stored transition removes a region outside its selection.
+**Need.** A Cut whose stored transition removes a region outside its selection.
 
 **Conflict.** None.
 
-**Note.** DR-358 covers compact selections whose curve identities all resolve.
+**Note.** DR-358 covers compact selections whose curve identities all resolve. DR-4328 covers the curves that replace the absent ones.
+
+### DR-4328. Replaced curves of a stored profile without one tracked list
+
+**Question.** Which area does an Extrude take when its stored profile names absent curves and its tracked-results table gives no single list of curves in their place?
+
+**Known.** `f3d.md` §3.1 "A profile selection of an Extrude can name primary curve identities that no curve of its Sketch has" gives the reading of an exterior loop whose absent curves stand between two held curves, and charges it for a typed profile group, for a selection of several regions, for a region group with further regions, for a loop with two separate runs, for a run that starts and ends at one curve, and for a run whose replacing curves or held neighbours share a primary identity with another curve of the Sketch. A table can also name several held lists between the same two curves, or a held curve whose neighbours are curves of a later computation that the stored loop does not name. All curves of a stored loop can be absent, as for a circle, whose curve record names no neighbour. The curve record of an absent curve can hold several coincident curves, and the table can lack the absent curve. A stored loop of four curves can lose one curve that no held tracked curve replaces; the Extrude then takes the area that the three held curves enclose. The curve record of a curve of a hole loop names the curves that meet it along the hole, and does not state the traversal flag of the curve. An entry can name a primary identity that the Sketch holds and a secondary identity that no curve with this primary identity has; the table is not read for such an entry. The curve record of an exterior loop states sense `1` in a profile of one region; DR-883 asks for its sense in a profile of several regions. A profile that is the whole Sketch, with its curves in a profile group, can name an absent curve that the table replaces. The decoder does not use the table for this form, which includes the compact profile-loop selection.
+
+**Need.** Fusion saves of an Extrude that takes a circle, a complete outline, and a profile with a hole from projected geometry, with the body behind the projection replaced so that every projected curve gets a new identity. The selected area of each Extrude after the change, also with an outline that has more curves than before. The same for an Extrude of two adjacent areas and for a loop that loses two curves apart from each other.
+
+**Note.** The decoder takes such a selection from the certified transition and charges `feature.profile-region-identities-stale`. Regions that the transition shows without a certificate are taken when they meet the conditions of `f3d.md` §3.1 "The transition of an `Extrude` shows the parts of the profile", and charge `feature.profile-transition-region-assumed`. An Extrude whose profile is the whole Sketch, with its curves in a profile group, takes the regions of the transition under the same two charges, keeps the whole Sketch and charges `feature.profile-region-identities-stale`, or keeps a native selection. Another selection stays native.
 
 ### DR-357. Compact owned Thread option semantics
 
@@ -4215,7 +4279,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** DR-142 covers construction options. DR-205 covers modeled extended-prefix entries.
+**Note.** DR-142 covers construction options and the reading of `C` as the end that the thread is measured from. DR-205 covers modeled extended-prefix entries.
 
 ### DR-334. Persistent tag token integer meaning
 
@@ -4661,13 +4725,25 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Question.** Which occurrence of its component supplies the body that a cross-component `Combine` tool names?
 
-**Known.** The browser node of a tool names the body entity suffix and the creating scope. The history-only body-map pair of that suffix names the BREP blob and body selector. The operand-list body-selection record stores an occurrence list before the body-node list.
+**Known.** The browser node of a tool names the body entity suffix and the creating scope. The history-only body-map pair of that suffix names the BREP blob and body selector. The operand-list body-selection record stores an occurrence list before the body-node list. The context GUID of a body-selection record names the component definition that holds the body (`f3d.md` §3.1 "**Body context.**"). It is the same GUID for each occurrence of that component. A tool that this GUID binds selects a body slot in the `.smbh` stream of the component, and the slot is the same for each occurrence.
 
 **Need.** A design that places one component more than once and combines the body of one placement, with the occurrence-list entries of the tool decoded against the component instance records.
 
 **Conflict.** None.
 
-**Note.** A generated tool identifies its generating feature and body-map pair only.
+**Note.** A generated tool identifies its generating feature and body-map pair only. A tool that its context GUID binds identifies its body slot and BREP stream only. When the design places the component of the tool several times, `feature.occurrence-path-unresolved` reports the occurrence.
+
+### DR-4332. Combine tool whose context GUID names no known component
+
+**Question.** Which component holds the body of a `Combine` tool when its context GUID differs from that of the target and one of the two GUIDs names no known component?
+
+**Known.** The context GUID of a body-selection record of a `Combine` is the body context of the component that holds the body (`f3d.md` §3.1 "**Body context.**"). A component definition that stores several such references gives no body context. A body-selection record of a `CopyPasteBodies` scope can store a context GUID that no component definition stores.
+
+**Need.** A `Combine` with a tool of another component whose context GUID no component definition stores as its body context.
+
+**Conflict.** Two different context GUIDs indicate two components, and the tool is read as a body of the component of the target.
+
+**Note.** A tool that keeps a body slot of the target's history by this reading reports `history.body-recipe-history-inferred`.
 
 ### DR-564. Reference-framed EdgeFlange width and boundary programs
 
@@ -4791,7 +4867,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Need.** Planar frames with nonzero secondary members whose selected regions are proven against the stored Extrude bodies.
 
-**Note.** The decoder resolves a planar frame whose nested selection has a member with a nonzero secondary identity as a frame without a nested selection.
+**Note.** The decoder reads a planar frame's member with a nonzero secondary identity as naming the curve of the Sketch with that primary and secondary pair, as in a spatial frame. When no curve of the Sketch holds that pair and two or more curves of the Sketch with the member's primary identity lie on one line or circle carrier, the member names those curves, the split pieces of the carrier. Otherwise a member whose pair no curve of the Sketch holds leaves the selection unresolved. Curves that one sketch command makes together, such as an offset, carry nonzero secondary identities.
 
 ### DR-810. ReplaceFace control and partial support selections
 
@@ -4815,7 +4891,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Question.** Which planar face does an Extrude profile selection member select when its local identity is bound to no ASM entity of the history?
 
-**Known.** The member's local identity is read as an entity slot of the preceding state. This read can name a loop or coedge of a cylinder wall. A profile face is planar, so the cylinder wall is not the selected face.
+**Known.** In a profile that names no Sketch curves, the member's local identity is read as an entity slot of the preceding state. This read can name a loop or coedge of a cylinder wall. A profile face is planar, so the cylinder wall is not the selected face.
 
 **Need.** A save in which a bound and an unbound member select the same planar face, or a save that stores the planar face's own identity beside the unbound member.
 
@@ -4893,25 +4969,31 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The decoder reads the cylinder members, the counted reference and the matrix, and keeps the other references in the ordered reference table.
 
-### DR-596. BoundaryFill cell geometry
+### DR-596. BoundaryFill cell on recompute
 
-**Question.** Which boundaries define each selected-cell record?
+**Question.** By which rule does a recompute choose the cell that it keeps? What do the first u32 and the side byte of the record state?
 
-**Known.** The scope names the selected cells in an ordered reference list. The selected-cell type differs from the body-region group type. The sole body-recipe member of a role-`0x0000000500000000` group whose two optional references are present can store an empty persistent-reference table. Such a member names no face from which a boundary of the group follows.
+**Known.** `f3d.md` §3.1 gives the record, which describes the selected cell. With two overlapping solid tools `A` and `B`, a record of `A` ∩ `B` and a record of `A` − `B` each occur with the result body `A` ∩ `B` and with the result body `A` − `B`. The lists, the first u32, and the face names of the record are equal in both cases. A design whose record and result body are both `A` − `B` can recompute to `A` ∩ `B`. The first u32 has the values `1` and `2`. For a plane whose normal is `+Z`, side `0` is the cell above the plane and side `1` is the cell below it.
 
-**Need.** A relationship between each selected-cell record and the set of body and plane boundaries that enclose it.
+**Need.** The stored value that differs between two saves with equal records and different result bodies, or evidence that no stored value does, and a save with a cell on each side of a plane with a reversed normal.
 
-**Note.** The decoder retains the cell identities and reports `feature.design-operand-native`. An unavailable cell list and body-region partition report `feature.design-operand-omitted`.
+**Note.** The decoder states each cell as the number of its selected-cell record and reports `feature.design-operand-native`. An unread cell list reports `feature.design-operand-omitted`.
 
 ### DR-597. BoundaryFill tool bindings
 
-**Question.** How do the group and plane lists select neutral tools?
+**Question.** Which tools does a `BoundaryFill` scope name when its operand lists do not read? What does a group state that neither list names? Which tools and cells do the groups of the 413-byte scope select? Which body does a body group name when its member stores an empty persistent-reference table?
 
-**Known.** A role-4 group at the start of the scope reference table contains ordered body-recipe members. The prefix stores separate group and plane lists.
+**Known.** Every group that the two lists name is a tool. The scope prefix starts with the operation word; the body-group list, the plane-tool list, the settings reference and the cell list follow it, and the removal form puts two more lists and a removal byte in front of the body-group list.
 
-**Need.** A same-state identity join for the plane selectors and an assignment for each body-group reference outside the role-4 group.
+A 413-byte `BoundaryFill` scope has eight ordered references. Reference zero is a group with role `0x0000000400000000` that counts two members, the body-recipe records of references one and two in that order. References three and five are groups with role `0x0000000500000000`; each counts one member, the body-recipe record of references four and six respectively. Reference seven is the settings record. The fill has two solid result bodies.
 
-**Note.** Role-`0x4` body members and plane tools combine into `tools`. Absent plane entries report `feature.design-operand-omitted`, and unresolved neutral tool selections report `feature.design-operand-native`.
+A role-`0x4` group at the start of the ordered-reference table can thus hold body-recipe members, where a plane group of the plane-tool list holds one direct selection. A role-`0x5` group holds one body-recipe member in the 413-byte scope and in a scope whose lists read. The member stores a persistent-reference table, and its candidate faces select a body of the state before the fill. In a scope whose lists read, that body is a tool. The sole body-recipe member of a body group whose two optional references are present can store an empty persistent-reference table. Such a member names no face that identifies its body.
+
+**Conflict.** The 413-byte scope has as many role-`0x5` groups as result bodies, which pairs each group with one kept cell. The role-`0x5` groups of a scope whose lists read are body tools, and its cells are selected-cell records outside the ordered-reference table.
+
+**Need.** A save of the 413-byte form with two kept cells, and a second save that keeps one of the two cells with the same tools: compare the role-`0x5` groups and their members. The operand-list layout of the scopes that do not read, the use of a group outside the lists, and the body that each `body_recipe_data` identity of a member with an empty table names.
+
+**Note.** The decoder reads the members of every group that no read list names as tools and reports `feature.boundary-fill-tools-assumed`. For unread lists, it does not state whether cells that touch merge. A null list entry reports `feature.design-operand-omitted`, and a tool without a neutral selection reports `feature.design-operand-native`.
 
 ### DR-598. BoundaryFill Boolean targets and control words
 
@@ -5011,14 +5093,6 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The decoder binds the node of a history-only pair of a `RemoveBody` scope with no history state when the transition into the state of its creating scope inserts exactly one body, and reports `feature.body-tail-slot-assumed`. Every node that binds no body keeps a native pick and reports `feature.body-tail-unbound`.
 
-### DR-1083. Pose of an external occurrence below a local owner
-
-**Question.** Which pose does an external occurrence below a local owner take when its typed placement carrier and its component-path carrier state different poses?
-
-**Known.** The typed carrier stores the placement that equals the scope transform of its Component Insert. The component-path carrier stores a world pose for the same occurrence that differs from it. The decoder takes the scope transform and keeps the component-path pose native.
-
-**Need.** A design with such an occurrence and a scene `OverrideTransformAttribute` row or a joint-solved pose for it.
-
 ### DR-1084. Numbered stock-box origin selectors
 
 **Question.** Which stock-box point does each numbered `wcs_origin_boxPoint` selector identify?
@@ -5037,17 +5111,17 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Conflict.** None.
 
-### DR-1094. Default name of a construction feature
+### DR-1094. Default names in the language of the session
 
-**Question.** Which name does the timeline give a `WorkPlane`, `WorkAxis`, or `WorkPoint` feature whose scope stores no display name and no label?
+**Question.** Which words does the timeline show in the default name of a construction feature, a joint origin, a coordinate system, a joint, a rigid group, a motion link, a constraint set, and a pasted occurrence in a session of another language than English, and where does a motion link store a name that the user gives it?
 
-**Known.** The scope stores its kind spelling and its family-local feature ordinal. The type GUID selects the family, and the kind spelling is `WorkAxis`, `WorkPoint`, or a spelling in the authoring language such as `Plan de construction` or `Axe de construction`. A French application session shows `Plan1`, `Axe1`, and `Point1` for scopes of ordinal 1 with the spellings `Plan de construction`, `Axe de construction`, and `WorkPoint`, and `Axe1` for a scope of ordinal 1 that stores `WorkAxis`. Each shown name differs from the kind spelling followed by the ordinal.
+**Known.** `f3d.md` "**Names of timeline items.**" gives the stored ordinals and the English words. The scope of a construction feature stores its kind spelling, which is `WorkAxis`, `WorkPoint`, or a spelling in the authoring language such as `Plan de construction` or `Axe de construction`. A French application session shows `Plan1`, `Axe1`, and `Point1` for scopes of ordinal 1 with the spellings `Plan de construction`, `Axe de construction`, and `WorkPoint`, and `Axe1` for a scope of ordinal 1 that stores `WorkAxis`. Joint kind codes `3`, `5`, `9`, and `10` have no known word.
 
-**Need.** Save one offset plane, one two-plane axis, and one three-plane point without renaming them, once in an English application session and once in a French session. Read the timeline names of each save in both sessions, and compare the scope records of the two saves.
+**Need.** Open one design with each of these items under its default name in an English and in a French session, and read the timeline names in both. Rename one motion link, save, and compare its relation record with the save before the change.
 
 **Conflict.** None.
 
-**Note.** The decoder names the feature with the kind spelling directly followed by the ordinal and charges `feature.construction-name-composed`.
+**Note.** The decoder composes the name with the English word. A joint whose kind code has no known word, and any of these items whose record does not follow its grammar, takes the kind spelling directly followed by the feature ordinal. Every composed name of these items charges `feature.construction-name-composed`.
 
 ### DR-1194. Straight edge parameter retention after vertex changes
 
@@ -5079,16 +5153,6 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Conflict.** None.
 
 **Note.** The decoder gives the name to the occurrence and charges `assembly.local-occurrence-instance-name-assumed`.
-
-### DR-1115. Whole-loop region that holds an unlisted Sketch loop
-
-**Question.** Which faces does an Extrude regenerate from a stored complete-loop region whose exterior loop holds a Sketch loop that the region neither lists as a hole nor places inside a hole?
-
-**Known.** A region of a typed-reference profile group can have an exterior loop and hole loops that each name every curve of one neutral Sketch loop, while another non-construction loop of the same Sketch lies inside the exterior loop and outside every hole loop. The unlisted loop can enclose a hole loop, as a larger concentric circle around a circle hole of a rectangle region. It can lie between the exterior loop and a hole loop in a chain of nested rectangles; a later Extrude on the same Sketch then selects the region between the unlisted loop and that hole loop. A region with zero hole loops can hold one loop. The decoder divides such a region into the atomic regions of the loop nesting that cover the same area, when every loop lies inside, around, or apart from the exterior loop and every two loops inside it nest or lie apart. It charges `feature.profile-region-division-assumed`.
-
-**Need.** Draw a rectangle with one circle inside it, extrude the region between them, then add a larger concentric circle around the first circle in the same Sketch without editing the Extrude. Save, and record the Extrude's faces and its stored region group. Repeat with the Extrude edited and its profile reselected after the circle is added, and compare the two region groups.
-
-**Conflict.** None.
 
 ### DR-1170. ExternalDerived result and source pairing
 
@@ -5125,6 +5189,18 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Conflict.** None.
 
 **Note.** The decoder joins a copied suffix that the active Design body map pairs to its neutral body, and a copied suffix with no pair to no neutral body.
+
+### DR-1252A. Source body of a paste whose body-map pair changes after the paste
+
+**Question.** Does the body-map pair of a paste's source suffix name the body that the suffix had in the state before the paste, when a later feature changes the bodies of the design?
+
+**Known.** `f3d.md` §3.1 "A source suffix of a body paste names the source body" gives the join through the body map, which stores the pairs of the saved design. A body keeps its ASM entity in the states that hold it.
+
+**Need.** A design with two bodies in which one body is copied and pasted, saved before and after a later `Combine` joins the source with the other body, once with the source as the target and once as a tool. Compare the pairs of the source suffix in the saves.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the body of the pair in every stored input state and reports `feature.body-design-link-assumed`. A source whose body another suffix of the Design stream also names keeps its native operand.
 
 ### DR-1266. Flag bytes of a timeline group
 
@@ -5214,12 +5290,12 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Conflict.** None.
 
-### DR-4065Q. Untyped T-spline record kinds and unresolved radial symmetry pairs
+### DR-4065Q. T-spline symmetry with several isolated pairs
 
-**Question.** What are the binary layout and semantics of untyped T-spline cage records such as `105isolate`, and how do radial symmetry pair identifiers map unambiguously to cage topology?
+**Question.** How does a T-spline cage state several isolated face pairs, and what does `105isolate` hold in a radial symmetry block (`105sym 1`)?
 
-**Known.** When parsing `.tsm` cages inside `TSplines.BlobParts`, the decoder encounters record kinds without typed semantics (including `105isolate`) and retains them untyped. Radial symmetry records can also carry identifiers that match no unambiguous pair of cage topology elements.
+**Known.** `f3d.md` §1.1.1 "A `105sym 0` record starts one cage-symmetry block" gives the record of one isolated face pair in a correspondence block. A cage whose symmetry is cleared has no `105` record.
 
-**Need.** Controlled Form saves that enable and disable `Isolate` on a T-spline body and that apply radial symmetry across odd and even fold counts, comparing the raw `.tsm` record stream bytes before and after each change.
+**Need.** A Form save of a T-spline body with a mirror symmetry and Isolate Symmetry on two face pairs, and one with a circular symmetry and Isolate Symmetry on one face, each compared with the save before the change.
 
-**Note.** Untyped records report `tspline.record-untyped` and unresolved radial correspondences report `tspline.radial-map-unresolved`.
+**Note.** The decoder retains `105isolate` as an untyped record and reports `tspline.record-untyped`.

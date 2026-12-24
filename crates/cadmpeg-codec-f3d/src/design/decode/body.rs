@@ -466,6 +466,8 @@ struct BodyMapRecord {
     blob_name: String,
     /// Byte offset of the BREP blob name's UTF-16LE code units.
     blob_name_offset: usize,
+    /// The Body container that the typed reference tail names.
+    container: Option<u64>,
     bindings: Vec<BodyBinding>,
 }
 
@@ -760,6 +762,7 @@ fn parse_snapshot_body_map_frame(
             return Ok(Some(BodyMapRecord {
                 blob_name,
                 blob_name_offset: name_at + 4,
+                container: None,
                 bindings,
             }));
         }
@@ -917,6 +920,24 @@ fn body_map_carriers(
         }
     }
     Ok(out)
+}
+
+/// The Body container and the BREP basename of each body map whose tail names
+/// both.
+pub(super) fn container_blobs(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<Vec<(u64, String)>, CodecError> {
+    let BodyMapCarriers {
+        maps,
+        zero_pair_named,
+    } = body_map_carriers(bytes, meta)?;
+    Ok(maps
+        .into_iter()
+        .chain(zero_pair_named)
+        .filter(|record| !record.blob_name.is_empty())
+        .filter_map(|record| Some((record.container?, record.blob_name)))
+        .collect())
 }
 
 pub(crate) fn body_bindings(
@@ -1378,7 +1399,7 @@ fn parse_body_map_frame(
             continue;
         }
         if let Some(name) = decode_name(reference.end)? {
-            if typed_name.replace(name).is_some() {
+            if typed_name.replace((name, reference.target)).is_some() {
                 return Err(CodecError::malformed(
                     "F3D Design body-map frame has ambiguous typed reference tails",
                 ));
@@ -1396,7 +1417,8 @@ fn parse_body_map_frame(
     } else {
         None
     };
-    let Some((name_at, blob_name)) = typed_name.or(fixed_name) else {
+    let container = typed_name.as_ref().map(|(_, target)| *target);
+    let Some((name_at, blob_name)) = typed_name.map(|(name, _)| name).or(fixed_name) else {
         return Ok(None);
     };
 
@@ -1420,6 +1442,7 @@ fn parse_body_map_frame(
     Ok(Some(BodyMapRecord {
         blob_name,
         blob_name_offset: name_at + 4,
+        container,
         bindings,
     }))
 }
@@ -2281,6 +2304,7 @@ mod tests {
         BodyMapRecord {
             blob_name: name.to_owned(),
             blob_name_offset: 0,
+            container: None,
             bindings: entities
                 .iter()
                 .enumerate()
@@ -2313,6 +2337,15 @@ mod tests {
         ] {
             assert!(select_flagged_snapshot_records(records, &flagged).is_none());
         }
+    }
+
+    #[track_caller]
+    fn assert_selection_is_malformed(archive: &[u8]) {
+        let selection = with_scan(archive, super::design_model_selection);
+        assert!(matches!(
+            selection,
+            Err(cadmpeg_core::CodecError::Malformed(_))
+        ));
     }
 
     #[test]
@@ -2359,96 +2392,65 @@ mod tests {
 
     #[test]
     fn snapshot_selection_refuses_an_absent_populated_blob() {
-        let archive = snapshot_selection_archive(&[("BREP.absent.smb", 1)], &[], false);
-        with_scan(&archive, |scan| {
-            assert!(matches!(
-                super::design_model_selection(scan),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
+        assert_selection_is_malformed(&snapshot_selection_archive(
+            &[("BREP.absent.smb", 1)],
+            &[],
+            false,
+        ));
     }
 
     #[test]
     fn snapshot_selection_refuses_an_unclassified_archive_blob() {
-        let archive = snapshot_selection_archive(
+        assert_selection_is_malformed(&snapshot_selection_archive(
             &[("BREP.absent.smb", 0)],
             &["BREP.unclassified.smb"],
             false,
-        );
-        with_scan(&archive, |scan| {
-            assert!(matches!(
-                super::design_model_selection(scan),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
+        ));
     }
 
     #[test]
     fn snapshot_selection_refuses_two_carriers_for_one_archive_basename() {
-        let archive = snapshot_selection_archive(
+        assert_selection_is_malformed(&snapshot_selection_archive(
             &[("BREP.synthetic.smb", 1); 2],
             &["BREP.synthetic.smb"],
             false,
-        );
-        with_scan(&archive, |scan| {
-            assert!(matches!(
-                super::design_model_selection(scan),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
+        ));
     }
 
     #[test]
     fn snapshot_selection_refuses_matching_duplicate_carrier_and_archive_counts() {
-        let archive = snapshot_selection_archive(
+        assert_selection_is_malformed(&snapshot_selection_archive(
             &[("BREP.synthetic.smb", 1); 2],
             &["BREP.synthetic.smb", "other/BREP.synthetic.smb"],
             false,
-        );
-        with_scan(&archive, |scan| {
-            assert!(matches!(
-                super::design_model_selection(scan),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
+        ));
     }
 
     #[test]
     fn snapshot_selection_refuses_a_zero_pair_duplicate_of_a_present_blob() {
-        let archive = snapshot_selection_archive(
+        assert_selection_is_malformed(&snapshot_selection_archive(
             &[("BREP.synthetic.smb", 1), ("BREP.synthetic.smb", 0)],
             &["BREP.synthetic.smb"],
             false,
-        );
-        with_scan(&archive, |scan| {
-            assert!(matches!(
-                super::design_model_selection(scan),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
+        ));
     }
 
     #[test]
     fn snapshot_selection_refuses_a_truncated_absent_zero_pair_carrier() {
-        let archive = snapshot_selection_archive(&[("BREP.absent.smb", 0)], &[], true);
-        with_scan(&archive, |scan| {
-            assert!(matches!(
-                super::design_model_selection(scan),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
+        assert_selection_is_malformed(&snapshot_selection_archive(
+            &[("BREP.absent.smb", 0)],
+            &[],
+            true,
+        ));
     }
 
     #[test]
     fn snapshot_selection_refuses_a_truncated_carrier() {
-        let archive =
-            snapshot_selection_archive(&[("BREP.synthetic.smb", 1)], &["BREP.synthetic.smb"], true);
-        with_scan(&archive, |scan| {
-            assert!(matches!(
-                super::design_model_selection(scan),
-                Err(cadmpeg_core::CodecError::Malformed(_))
-            ));
-        });
+        assert_selection_is_malformed(&snapshot_selection_archive(
+            &[("BREP.synthetic.smb", 1)],
+            &["BREP.synthetic.smb"],
+            true,
+        ));
     }
 
     #[test]

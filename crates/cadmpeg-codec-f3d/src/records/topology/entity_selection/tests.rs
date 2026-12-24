@@ -3,6 +3,7 @@
 
 use super::DesignEntitySelectionOperand;
 use crate::records::topology::test_support::rejects_changed_fields;
+use crate::test_support::assert_wire_preserved;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 
@@ -65,8 +66,7 @@ fn entity_selection_native_retained_limit_refuses_before_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &record,
         "design_entity_selection_operands",
-        || super::ENTITY_SELECTION_CLONE_COUNT.with(|count| count.set(0)),
-        || super::ENTITY_SELECTION_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::ENTITY_SELECTION_CLONE_COUNT,
     );
 }
 
@@ -104,8 +104,7 @@ fn loft_legacy_body_carrier_native_retained_limit_refuses_before_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &record,
         "design_loft_legacy_body_carriers",
-        || super::LOFT_LEGACY_BODY_CARRIER_CLONE_COUNT.with(|count| count.set(0)),
-        || super::LOFT_LEGACY_BODY_CARRIER_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::LOFT_LEGACY_BODY_CARRIER_CLONE_COUNT,
     );
 }
 
@@ -118,9 +117,7 @@ fn loft_trailing_scope_reference_preserves_wire_and_rejects_partial_locations() 
         ",\"trailing_scope_record_index\":12,\"trailing_scope_reference_offset\":88",
     ] {
         let wire = format!("{prefix}{fields}{suffix}");
-        let value: super::DesignLoftLegacyBodyCarrier =
-            serde_json::from_str(&wire).expect("loft carrier");
-        assert_eq!(json::to_string(&value).expect("loft carrier wire"), wire);
+        assert_wire_preserved::<super::DesignLoftLegacyBodyCarrier>(&wire);
     }
     let error = serde_json::from_str::<super::DesignLoftLegacyBodyCarrier>(
         &format!("{prefix},\"trailing_scope_record_index\":13,\"trailing_scope_reference_offset\":88{suffix}"),

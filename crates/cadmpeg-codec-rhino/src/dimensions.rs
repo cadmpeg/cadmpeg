@@ -9,7 +9,7 @@ use crate::loss::Diagnostics;
 use std::ops::Range;
 
 use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
-use crate::objects::{parse_class_wrapper, UserdataDescriptor};
+use crate::objects::{next_class_wrapper, UserdataDescriptor};
 use crate::settings::{plane, utf16_retained, CoordinateLane, MillimeterScale, Plane};
 use crate::wire::{scaled_coordinate, uuid, Uuid};
 use cadmpeg_ir::math::portable::Portable;
@@ -190,32 +190,6 @@ pub(crate) fn supported_class(class: Uuid) -> bool {
     )
 }
 
-fn scale_plane(
-    mut value: Plane,
-    scale: MillimeterScale,
-    offset: usize,
-) -> Result<Plane, FramingError> {
-    let origin = value.origin.get();
-    let mut scaled = [FiniteReal::ZERO; 3];
-    for index in 0..3 {
-        scaled[index] = scaled_coordinate(origin[index], scale).map_err(|unscaled| {
-            unscaled.charge(FramingError::structural(
-                offset,
-                "scaled dimension plane is invalid",
-            ))
-        })?;
-    }
-    value.origin = crate::settings::CoordinateLane::Admitted(scaled.into());
-    let constant = scaled_coordinate(value.equation[3], scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            offset,
-            "scaled dimension plane is invalid",
-        ))
-    })?;
-    value.equation = value.equation.with_fourth(constant);
-    Ok(value)
-}
-
 fn anonymous(
     data: &[u8],
     offset: usize,
@@ -312,15 +286,7 @@ pub(crate) fn annotation(
             anonymous(data, annotation.position(), annotation.end(), archive)?;
         if overrides.bool()? {
             override_present = true;
-            let wrapper = chunk_at(data, overrides.position(), overrides.end(), archive, false)?;
-            let mut warnings = Diagnostics::new();
-            parse_class_wrapper(
-                data,
-                overrides.position()..wrapper.next_offset(),
-                archive,
-                &mut warnings,
-            )?;
-            overrides.skip(wrapper.next_offset() - overrides.position())?;
+            next_class_wrapper(data, &mut overrides, archive, &mut Diagnostics::new())?;
         }
         overrides.skip_remaining()?;
         annotation.skip(override_next - annotation.position())?;
@@ -434,7 +400,12 @@ fn legacy_annotation_fields(
     let kind = annotation.i32()?;
     let text_display_mode = annotation.i32()?;
     let plane_offset = annotation.position();
-    let plane = scale_plane(plane(annotation)?, scale, plane_offset)?;
+    let plane = plane(annotation)?.scaled(
+        scale,
+        plane_offset,
+        "scaled dimension plane is invalid",
+        "scaled dimension plane is invalid",
+    )?;
     let point_count_offset = annotation.position();
     let point_count = annotation.i32()?;
     let point_count = usize::try_from(point_count)
@@ -618,7 +589,12 @@ pub(crate) fn v2_annotation_direct(
             "V2 annotation plane origin is outside the source bound",
         ));
     }
-    let plane = scale_plane(raw_plane, scale, plane_offset)?;
+    let plane = raw_plane.scaled(
+        scale,
+        plane_offset,
+        "scaled dimension plane is invalid",
+        "scaled dimension plane is invalid",
+    )?;
     let point_count_offset = reader.position();
     let point_count = reader.i32()?;
     let point_bytes = checked_count_bytes(
@@ -1139,7 +1115,12 @@ pub(crate) fn decode(
     let (mut common, common_next, common_version) =
         anonymous(data, outer.position(), outer.end(), archive)?;
     let mut annotation = annotation(ctx, data, &mut common, archive)?;
-    annotation.plane = scale_plane(annotation.plane, scale, range.start)?;
+    annotation.plane = annotation.plane.scaled(
+        scale,
+        range.start,
+        "scaled dimension plane is invalid",
+        "scaled dimension plane is invalid",
+    )?;
     let user_text = utf16_retained(ctx, &mut common, "Rhino dimension user text")?;
     if !common.f64()?.is_finite() {
         return Err(FramingError::structural(
@@ -1518,7 +1499,7 @@ pub(crate) mod tests {
     use super::{
         angular_measurement, apply_userdata, legacy_text_scaling, modern_annotation_type,
         v2_annotation_direct, v2_effective_text, Definition, DimensionFamily, OrdinateAxis,
-        ANGULAR, ANONYMOUS, CENTERMARK, LINEAR, ORDINATE, RADIAL, V2_ANGULAR, V2_LINEAR, V2_RADIAL,
+        ANGULAR, CENTERMARK, LINEAR, ORDINATE, RADIAL, V2_ANGULAR, V2_LINEAR, V2_RADIAL,
         V2_REALLY_BIG_NUMBER, V5_ANGULAR, V5_ANGULAR_EXTRA, V5_DIM_EXTRA, V5_LINEAR, V5_ORDINATE,
         V5_RADIAL,
     };
@@ -1526,7 +1507,8 @@ pub(crate) mod tests {
     use crate::objects::ClassUserdata;
     use crate::objects::UserdataDescriptor;
     use crate::settings::MillimeterScale;
-    use crate::test_support::test_dump::{crc_chunk, utf16_bytes};
+    use crate::test_support::test_dump::{anonymous_chunk, utf16_bytes};
+    use crate::test_support::{push_counted_points, v2_annotation_payload};
     use crate::wire::Uuid;
     use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
@@ -1534,11 +1516,11 @@ pub(crate) mod tests {
         data: &[u8],
         apply: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> R,
     ) -> R {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
-            .expect("dimension fixture fits root limit");
-        apply(&ctx)
+        cadmpeg_core::decode::test_support::with_decode_context(
+            data,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+            apply,
+        )
     }
 
     fn test_decode(
@@ -1573,20 +1555,6 @@ pub(crate) mod tests {
         assert_eq!(modern_annotation_type(4), 3);
         assert_eq!(modern_annotation_type(5), 4);
         assert_eq!(modern_annotation_type(8), 6);
-    }
-
-    fn anonymous(version: i32, suffix: &[u8]) -> Vec<u8> {
-        let mut body = 1_i32.to_le_bytes().to_vec();
-        body.extend(version.to_le_bytes());
-        body.extend(suffix);
-        crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body)
-    }
-
-    fn anonymous_v4(version: i32, suffix: &[u8]) -> Vec<u8> {
-        let mut body = 1_i32.to_le_bytes().to_vec();
-        body.extend(version.to_le_bytes());
-        body.extend(suffix);
-        crate::test_support::test_dump::crc_chunk(ArchiveVersion::V4, ANONYMOUS, &body)
     }
 
     fn plane() -> Vec<u8> {
@@ -1630,17 +1598,14 @@ pub(crate) mod tests {
         user_positioned: bool,
         angular: Option<(f64, f64)>,
     ) -> Vec<u8> {
-        let mut bytes = vec![0x10];
-        bytes.extend(kind.to_le_bytes());
-        bytes.extend(plane());
-        bytes.extend((i32::try_from(points.len()).expect("fixture value fits i32")).to_le_bytes());
-        for point in points {
-            bytes.extend(point[0].to_le_bytes());
-            bytes.extend(point[1].to_le_bytes());
-        }
-        bytes.extend(utf16_bytes(user_text));
-        bytes.extend(utf16_bytes(default_text));
-        bytes.extend(i32::from(user_positioned).to_le_bytes());
+        let mut bytes = v2_annotation_payload(
+            kind,
+            &plane(),
+            points,
+            user_text,
+            default_text,
+            user_positioned,
+        );
         if let Some((angle, radius)) = angular {
             bytes.extend(angle.to_le_bytes());
             bytes.extend(radius.to_le_bytes());
@@ -1753,15 +1718,16 @@ pub(crate) mod tests {
         assert_eq!(angular.user_text_point.get(), [4.0, 6.0]);
     }
 
-    #[test]
-    fn v2_angular_reader_rejects_nonpositive_stored_values() {
+    /// The version 2 angular reader refuses the stored angle and radius.
+    #[track_caller]
+    fn assert_v2_angular_refused(angle: f64, radius: f64) {
         let bytes = v2_payload(
             3,
             &[[1.0, 0.0], [0.0, 1.0]],
             "angle",
             "default",
             false,
-            Some((0.0, 9.5)),
+            Some((angle, radius)),
         );
         assert!(test_decode(
             &bytes,
@@ -1774,23 +1740,13 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn v2_angular_reader_rejects_nonpositive_stored_values() {
+        assert_v2_angular_refused(0.0, 9.5);
+    }
+
+    #[test]
     fn v2_angular_reader_enforces_source_upper_bound() {
-        let bytes = v2_payload(
-            3,
-            &[[1.0, 0.0], [0.0, 1.0]],
-            "angle",
-            "default",
-            false,
-            Some((V2_REALLY_BIG_NUMBER.next_up(), 9.5)),
-        );
-        assert!(test_decode(
-            &bytes,
-            V2_ANGULAR,
-            0..bytes.len(),
-            MillimeterScale::IDENTITY,
-            ArchiveVersion::V4,
-        )
-        .is_err());
+        assert_v2_angular_refused(V2_REALLY_BIG_NUMBER.next_up(), 9.5);
     }
 
     #[test]
@@ -1861,16 +1817,16 @@ pub(crate) mod tests {
         text.extend(1.0_f64.to_le_bytes());
         text.push(0);
 
-        let mut annotation = anonymous(0, &text);
+        let mut annotation = anonymous_chunk(ArchiveVersion::V5, 0, &text);
         annotation.extend(dimstyle_wire);
         annotation.extend(plane);
         annotation.extend(annotation_type.to_le_bytes());
-        annotation.extend(anonymous(1, &[0]));
+        annotation.extend(anonymous_chunk(ArchiveVersion::V5, 1, &[0]));
         annotation.extend(1.0_f64.to_le_bytes());
         annotation.extend(0.0_f64.to_le_bytes());
         annotation.push(1);
 
-        let mut common = anonymous(4, &annotation);
+        let mut common = anonymous_chunk(ArchiveVersion::V5, 4, &annotation);
         common.extend(utf16_bytes(user_text));
         common.extend(0.0_f64.to_le_bytes());
         common.push(u8::from(text_point.is_none()));
@@ -1883,9 +1839,9 @@ pub(crate) mod tests {
         common.extend(2.0_f64.to_le_bytes());
         common.extend(0_i32.to_le_bytes());
 
-        let mut outer = anonymous(1, &common);
+        let mut outer = anonymous_chunk(ArchiveVersion::V5, 1, &common);
         outer.extend(family);
-        anonymous(0, &outer)
+        anonymous_chunk(ArchiveVersion::V5, 0, &outer)
     }
 
     #[test]
@@ -1923,12 +1879,7 @@ pub(crate) mod tests {
         let mut annotation = kind.to_le_bytes().to_vec();
         annotation.extend(0_i32.to_le_bytes());
         annotation.extend(plane());
-        annotation
-            .extend((i32::try_from(points.len()).expect("fixture value fits i32")).to_le_bytes());
-        for point in points {
-            annotation.extend(point[0].to_le_bytes());
-            annotation.extend(point[1].to_le_bytes());
-        }
+        push_counted_points(&mut annotation, points);
         annotation.extend(utf16_bytes("<>"));
         annotation.extend(1_i32.to_le_bytes());
         annotation.extend(4_i32.to_le_bytes());
@@ -1938,7 +1889,7 @@ pub(crate) mod tests {
         annotation.extend(utf16_bytes("formula"));
         annotation.extend((-1_i32).to_le_bytes());
         annotation.extend(17_i32.to_le_bytes());
-        anonymous(3, &annotation)
+        anonymous_chunk(ArchiveVersion::V5, 3, &annotation)
     }
 
     fn legacy_payload(kind: i32, points: &[[f64; 2]], family: &[f64]) -> Vec<u8> {
@@ -1946,7 +1897,7 @@ pub(crate) mod tests {
         for value in family {
             outer.extend(value.to_le_bytes());
         }
-        anonymous(0, &outer)
+        anonymous_chunk(ArchiveVersion::V5, 0, &outer)
     }
 
     fn direct_legacy_payload(kind: i32, points: &[[f64; 2]], family: &[f64]) -> Vec<u8> {
@@ -1954,11 +1905,7 @@ pub(crate) mod tests {
         bytes.extend(kind.to_le_bytes());
         bytes.extend(0_i32.to_le_bytes());
         bytes.extend(plane());
-        bytes.extend((i32::try_from(points.len()).expect("fixture value fits i32")).to_le_bytes());
-        for point in points {
-            bytes.extend(point[0].to_le_bytes());
-            bytes.extend(point[1].to_le_bytes());
-        }
+        push_counted_points(&mut bytes, points);
         bytes.extend(utf16_bytes("<>"));
         bytes.extend(0_i32.to_le_bytes());
         bytes.extend(4_i32.to_le_bytes());
@@ -2246,11 +2193,11 @@ pub(crate) mod tests {
         ));
 
         let annotation = legacy_annotation_payload(8, &[[4.0, -7.0], [4.0, 2.0]]);
-        let mut wrapped = anonymous(0, &annotation);
+        let mut wrapped = anonymous_chunk(ArchiveVersion::V5, 0, &annotation);
         wrapped.extend((-1_i32).to_le_bytes());
         wrapped.extend(1.25_f64.to_le_bytes());
         wrapped.extend(0.5_f64.to_le_bytes());
-        let ordinate_bytes = anonymous(1, &wrapped);
+        let ordinate_bytes = anonymous_chunk(ArchiveVersion::V5, 1, &wrapped);
         let ordinate = test_decode(
             &ordinate_bytes,
             V5_ORDINATE,
@@ -2278,7 +2225,7 @@ pub(crate) mod tests {
         extension.extend(2.0_f64.to_le_bytes());
         extension.extend([0_u8; 15]);
         extension.push(42);
-        let mut extension = anonymous(2, &extension);
+        let mut extension = anonymous_chunk(ArchiveVersion::V5, 2, &extension);
         extension.extend([0x4d, 0xd4]);
         let descriptor = UserdataDescriptor::Known(ClassUserdata {
             range: 0..extension.len(),
@@ -2334,8 +2281,11 @@ pub(crate) mod tests {
         assert_eq!(wrong_item_radial.distance_scale.get(), 1.0);
         assert!(wrong_item_radial.detail_measured.is_nil());
 
-        let mut angular_extension =
-            anonymous(0, &[2.5_f64.to_le_bytes(), 4.0_f64.to_le_bytes()].concat());
+        let mut angular_extension = anonymous_chunk(
+            ArchiveVersion::V5,
+            0,
+            &[2.5_f64.to_le_bytes(), 4.0_f64.to_le_bytes()].concat(),
+        );
         angular_extension.extend([0x6e, 0xe6]);
         let angular_descriptor = UserdataDescriptor::Known(ClassUserdata {
             range: 0..angular_extension.len(),
@@ -2397,8 +2347,11 @@ pub(crate) mod tests {
             } if first_extension_offset.get() == -1.0 && second_extension_offset.get() == -1.0
         ));
 
-        let second_extension =
-            anonymous(0, &[9.0_f64.to_le_bytes(), 11.0_f64.to_le_bytes()].concat());
+        let second_extension = anonymous_chunk(
+            ArchiveVersion::V5,
+            0,
+            &[9.0_f64.to_le_bytes(), 11.0_f64.to_le_bytes()].concat(),
+        );
         let second_start = angular_extension.len();
         let mut combined = angular_extension.clone();
         combined.extend(second_extension);
@@ -2481,12 +2434,12 @@ pub(crate) mod tests {
         assert_eq!(angular.measurement, std::f64::consts::FRAC_PI_2);
 
         let direct_common = direct_legacy_payload(8, &[[4.0, -7.0], [4.0, 2.0]], &[]);
-        let inner = anonymous_v4(0, &direct_common);
+        let inner = anonymous_chunk(ArchiveVersion::V4, 0, &direct_common);
         let mut ordinate_body = inner;
         ordinate_body.extend((-1_i32).to_le_bytes());
         ordinate_body.extend(1.25_f64.to_le_bytes());
         ordinate_body.extend(0.5_f64.to_le_bytes());
-        let ordinate_outer = anonymous_v4(1, &ordinate_body);
+        let ordinate_outer = anonymous_chunk(ArchiveVersion::V4, 1, &ordinate_body);
         let ordinate = test_decode(
             &ordinate_outer,
             V5_ORDINATE,

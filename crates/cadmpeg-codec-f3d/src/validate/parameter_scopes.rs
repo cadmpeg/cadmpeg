@@ -17,6 +17,7 @@ use crate::design::decode::scopes::extrude::{
     is_class_296_legacy_one_sided_distance_layout, is_class_296_legacy_one_sided_to_face_layout,
     is_class_296_one_sided_to_face_layout, is_class_296_symmetric_distance_layout,
     is_class_296_two_sided_to_faces_layout,
+    place_words::extrude_target_words_admitted,
     side_controls::{extrude_side_controls_admitted, shape_target_ordinal_admitted},
     through_all,
 };
@@ -1147,6 +1148,7 @@ pub(super) fn validate_parameter_scopes(
                     rigid_group_members_link(scope, alignment, rigid_as_built, stream_types);
                 operand_frames_link
                     && alignment.additional_tail_reference.is_none()
+                    && alignment.joint_reference.is_none()
                     && (alignment.additional_owner_run.is_none()
                         || design::assembly::placement_ordered_as_built_scope(scope)
                         || design::assembly::ownerless_as_built_scope(scope))
@@ -2675,6 +2677,11 @@ pub(super) fn validate_parameter_scopes(
                         scope.reference_members().len(),
                     )
                 })
+            })
+            && scope.extrude_target_words().is_none_or(|words| {
+                scope
+                    .extrude_prologue()
+                    .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
             })
             && unique_index;
         if !valid {

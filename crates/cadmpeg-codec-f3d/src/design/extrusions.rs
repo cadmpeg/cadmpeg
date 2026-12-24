@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The extrusions of a design, as their records state them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::design::profiles::ProfileRef;
 use cadmpeg_core::decode::DecodeContext;
@@ -9,9 +9,9 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 
+use crate::design::decode::operands::tracked_curves::TrackedCurve;
 use crate::design::extrude_travel::{self, ExtrudeTravel};
 use crate::design::feature_project::extrude::extrude_profile;
-use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::DesignParameterScope;
@@ -19,6 +19,7 @@ use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::DesignFaceOperand;
+use cadmpeg_core::collections::unique_values;
 
 /// One extrusion. The resolvers narrow its profile to what the sketches and
 /// the states of the design show that it selects.
@@ -30,8 +31,20 @@ pub(crate) struct Extrusion<'a> {
     /// Whether a resolver narrowed the profile under an assumption.
     pub(crate) inferred: bool,
     pub(crate) travel: ExtrudeTravel,
+    /// Set when the stored profile names a curve that its Sketch lacks.
+    pub(crate) absent_curves: Option<AbsentProfileCurves>,
     /// What the states show beside the profile.
     pub(crate) properties: BTreeMap<NonBlankString, String>,
+}
+
+/// What the records state about the curves that a stored profile names and
+/// its Sketch does not hold.
+#[derive(Clone)]
+pub(crate) struct AbsentProfileCurves {
+    /// Their primary identities.
+    pub(crate) identities: BTreeSet<u64>,
+    /// The curves that the tracked-results table of the extrusion names.
+    pub(crate) tracked: Vec<TrackedCurve>,
 }
 
 /// The records of the extrusions of a design.
@@ -52,7 +65,7 @@ pub(crate) fn read<'a>(
     sources: &Sources<'_>,
 ) -> Result<Vec<Extrusion<'a>>, CodecError> {
     let authored = crate::design::features::ordinals(scopes, sources.timelines).positions;
-    let parameters = unique(sources.parameters.iter().map(|parameter| {
+    let parameters = unique_values(sources.parameters.iter().map(|parameter| {
         let key = (native_stream(&parameter.id), parameter.record_index);
         (key, parameter)
     }));
@@ -98,6 +111,7 @@ pub(crate) fn read<'a>(
                 profile,
                 inferred: false,
                 travel,
+                absent_curves: None,
                 properties: BTreeMap::new(),
             });
         }

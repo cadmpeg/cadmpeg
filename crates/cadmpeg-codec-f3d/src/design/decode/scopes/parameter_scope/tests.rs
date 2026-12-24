@@ -2,7 +2,9 @@
 
 use super::first_marked_reference_offsets;
 use super::reference_table_ends_at;
-use crate::test_support::lp_utf16;
+use crate::test_support::{
+    indexed_header, lp_utf16, push_marked_reference, write_marked_reference,
+};
 use cadmpeg_core::serde_erase::json;
 
 mod assemble_tail;
@@ -23,7 +25,7 @@ fn marked_named_scope(
     middle: Option<u32>,
     closing: Option<u32>,
 ) -> Vec<u8> {
-    use crate::test_support::{indexed_header, push_reference_u64};
+    use crate::test_support::push_reference_u64;
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"300", 100);
     bytes.resize(100, 0);
@@ -65,14 +67,7 @@ fn marked_named_scope(
 }
 
 fn parse_marked_named_combine(bytes: &[u8]) -> Option<super::DesignParameterScope> {
-    super::parse_parameter_scope(
-        bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-        100,
-        &"300".to_owned().try_into().unwrap(),
-        0,
-    )
-    .unwrap()
+    crate::design::test_support::parse_scope_record(bytes, 100, "300", 0)
 }
 
 #[test]
@@ -259,23 +254,24 @@ fn sketch_scope_reference_offsets_admit_typed_container_references() {
     assert!(first_marked_reference_offsets(&frame).is_empty());
 }
 
+/// Parses scope record 12 of class `300` whose bytes are `prefix`, `tail`, and
+/// the paired header of class `260`.
+fn parse_class_300_scope(prefix: &[u8], tail: &[u8]) -> Option<super::DesignParameterScope> {
+    let mut bytes = prefix.to_vec();
+    bytes.extend_from_slice(tail);
+    indexed_header(&mut bytes, *b"260", 12);
+    crate::design::test_support::parse_scope_record(&bytes, 12, "300", 0)
+}
+
 #[test]
 fn canvas_scope_admits_its_complete_98_byte_tail_and_rejects_broken_links() {
-    use super::parse_parameter_scope;
-    use crate::design::test_support::indexed_record_offsets_for_test;
     let mut prefix = Vec::new();
-    prefix.extend_from_slice(&3u32.to_le_bytes());
-    prefix.extend_from_slice(b"300");
-    prefix.extend_from_slice(&12u32.to_le_bytes());
+    indexed_header(&mut prefix, *b"300", 12);
     prefix.extend_from_slice(&[0; 10]);
-    prefix.push(1);
-    prefix.extend_from_slice(&55u32.to_le_bytes());
-    prefix.extend_from_slice(&[0; 6]);
+    push_marked_reference(&mut prefix, 55);
     prefix.extend_from_slice(&2u32.to_le_bytes());
     for member in [55u32, 56] {
-        prefix.push(1);
-        prefix.extend_from_slice(&member.to_le_bytes());
-        prefix.extend_from_slice(&[0; 6]);
+        push_marked_reference(&mut prefix, member);
     }
     prefix.extend_from_slice(&u32::MAX.to_le_bytes());
     lp_utf16(&mut prefix, "Canvas");
@@ -283,28 +279,13 @@ fn canvas_scope_admits_its_complete_98_byte_tail_and_rejects_broken_links() {
     tail[..4].copy_from_slice(&1u32.to_le_bytes());
     tail[12..16].copy_from_slice(&1u32.to_le_bytes());
     for (at, index) in [(16, 12u32), (30, 3), (62, 4), (75, 5), (86, 12)] {
-        tail[at] = 1;
-        tail[at + 1..at + 5].copy_from_slice(&index.to_le_bytes());
+        write_marked_reference(&mut tail, at, index);
     }
     tail[42..46].copy_from_slice(&u32::MAX.to_le_bytes());
     tail[46..50].copy_from_slice(&8u32.to_le_bytes());
     tail[50..58].copy_from_slice(&0.25f64.to_le_bytes());
     tail[58..62].copy_from_slice(&8u32.to_le_bytes());
-    let parse = |tail: &[u8]| {
-        let mut bytes = prefix.clone();
-        bytes.extend_from_slice(tail);
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"260");
-        bytes.extend_from_slice(&12u32.to_le_bytes());
-        parse_parameter_scope(
-            &bytes,
-            &indexed_record_offsets_for_test(&bytes),
-            12,
-            &"300".to_owned().try_into().unwrap(),
-            0,
-        )
-        .unwrap()
-    };
+    let parse = |tail: &[u8]| parse_class_300_scope(&prefix, tail);
     let scope = parse(&tail).expect("Canvas scope with reciprocal self links");
     assert_eq!(scope.kind().as_str(), "Canvas");
     assert_eq!(
@@ -335,7 +316,6 @@ fn canvas_scope_admits_its_complete_98_byte_tail_and_rejects_broken_links() {
 
 #[test]
 fn typed_canvas_scope_validates_reference_types_and_fixed_tail() {
-    use crate::design::test_support::indexed_record_offsets_for_test;
     fn reference(bytes: &mut [u8], at: usize, target: u32, guid: &str) {
         bytes[at] = 1;
         bytes[at + 1..at + 5].copy_from_slice(&target.to_le_bytes());
@@ -365,16 +345,7 @@ fn typed_canvas_scope_validates_reference_types_and_fixed_tail() {
     bytes[333..337].copy_from_slice(&3u32.to_le_bytes());
     bytes[337..340].copy_from_slice(b"260");
     bytes[340..344].copy_from_slice(&12u32.to_le_bytes());
-    let parse = |bytes: &[u8]| {
-        super::parse_parameter_scope(
-            bytes,
-            &indexed_record_offsets_for_test(bytes),
-            12,
-            &"300".to_owned().try_into().unwrap(),
-            0,
-        )
-        .unwrap()
-    };
+    let parse = |bytes: &[u8]| crate::design::test_support::parse_scope_record(bytes, 12, "300", 0);
     let scope = parse(&bytes).expect("typed Canvas scope");
     assert_eq!(
         scope
@@ -404,17 +375,12 @@ fn typed_canvas_scope_validates_reference_types_and_fixed_tail() {
 
 #[test]
 fn thread_bound_hole_scope_requires_reciprocal_tail_and_history() {
-    use crate::design::test_support::indexed_record_offsets_for_test;
     let mut prefix = Vec::new();
-    prefix.extend_from_slice(&3u32.to_le_bytes());
-    prefix.extend_from_slice(b"300");
-    prefix.extend_from_slice(&12u32.to_le_bytes());
+    indexed_header(&mut prefix, *b"300", 12);
     prefix.extend_from_slice(&[0; 10]);
     prefix.extend_from_slice(&2u32.to_le_bytes());
     for member in [55u32, 56] {
-        prefix.push(1);
-        prefix.extend_from_slice(&member.to_le_bytes());
-        prefix.extend_from_slice(&[0; 6]);
+        push_marked_reference(&mut prefix, member);
     }
     prefix.extend_from_slice(&9u32.to_le_bytes());
     lp_utf16(&mut prefix, "Hole");
@@ -429,28 +395,13 @@ fn thread_bound_hole_scope_requires_reciprocal_tail_and_history() {
         (86, 97),
         (97, 12),
     ] {
-        tail[at] = 1;
-        tail[at + 1..at + 5].copy_from_slice(&index.to_le_bytes());
+        write_marked_reference(&mut tail, at, index);
     }
     tail[53..57].copy_from_slice(&8u32.to_le_bytes());
     tail[57..61].copy_from_slice(&4u32.to_le_bytes());
     tail[61..69].copy_from_slice(&0.25f64.to_le_bytes());
     tail[69..73].copy_from_slice(&4u32.to_le_bytes());
-    let parse = |tail: &[u8]| {
-        let mut bytes = prefix.clone();
-        bytes.extend_from_slice(tail);
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"260");
-        bytes.extend_from_slice(&12u32.to_le_bytes());
-        super::parse_parameter_scope(
-            &bytes,
-            &indexed_record_offsets_for_test(&bytes),
-            12,
-            &"300".to_owned().try_into().unwrap(),
-            0,
-        )
-        .unwrap()
-    };
+    let parse = |tail: &[u8]| parse_class_300_scope(&prefix, tail);
     let scope = parse(&tail).expect("Thread-bound Hole scope");
     assert_eq!(scope.kind_name(), "Hole");
     assert_eq!(scope.history_state_id(), Some(9));
@@ -485,12 +436,6 @@ fn thread_bound_hole_scope_requires_reciprocal_tail_and_history() {
     }
 }
 
-fn push_marked(out: &mut Vec<u8>, record_index: u32) {
-    out.push(1);
-    out.extend_from_slice(&record_index.to_le_bytes());
-    out.extend_from_slice(&[0; 6]);
-}
-
 /// A reciprocal Hole tail of scope 12 listing `members`, with or without the
 /// further reference after the first companion.
 fn reciprocal_hole_tail(members: &[u32], further: bool, suppressed: bool) -> Vec<u8> {
@@ -506,12 +451,12 @@ fn reciprocal_hole_tail_with_flags(members: &[u32], further: bool, flags: [u8; 2
     tail.extend_from_slice(&[0; 8]);
     tail.extend_from_slice(&u32::try_from(members.len()).unwrap().to_le_bytes());
     for member in members {
-        push_marked(&mut tail, *member);
+        push_marked_reference(&mut tail, *member);
     }
     tail.extend_from_slice(&[0, flags[0], 0]);
-    push_marked(&mut tail, first);
+    push_marked_reference(&mut tail, first);
     if further {
-        push_marked(&mut tail, 5);
+        push_marked_reference(&mut tail, 5);
     } else {
         tail.push(0);
     }
@@ -519,10 +464,10 @@ fn reciprocal_hole_tail_with_flags(members: &[u32], further: bool, flags: [u8; 2
     tail.extend_from_slice(&6u32.to_le_bytes());
     tail.extend_from_slice(&0.25f64.to_le_bytes());
     tail.extend_from_slice(&4u32.to_le_bytes());
-    push_marked(&mut tail, first - 1);
+    push_marked_reference(&mut tail, first - 1);
     tail.extend_from_slice(&[flags[1], 0]);
-    push_marked(&mut tail, first - 2);
-    push_marked(&mut tail, 12);
+    push_marked_reference(&mut tail, first - 2);
+    push_marked_reference(&mut tail, 12);
     tail.push(0);
     tail
 }
@@ -539,34 +484,22 @@ fn parse_hole_scope_in_state(
 }
 
 fn parse_hole_frame(bytes: &[u8]) -> Option<crate::records::feature::scope::DesignParameterScope> {
-    use crate::design::test_support::indexed_record_offsets_for_test;
-    super::parse_parameter_scope(
-        bytes,
-        &indexed_record_offsets_for_test(bytes),
-        12,
-        &"300".to_owned().try_into().unwrap(),
-        0,
-    )
-    .unwrap()
+    crate::design::test_support::parse_scope_record(bytes, 12, "300", 0)
 }
 
 /// Hole scope 12 in `history_state` with `tail`, followed by its paired
 /// record header.
 fn hole_scope_frame(tail: &[u8], history_state: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"300");
-    bytes.extend_from_slice(&12u32.to_le_bytes());
+    indexed_header(&mut bytes, *b"300", 12);
     bytes.extend_from_slice(&[0; 10]);
     bytes.extend_from_slice(&2u32.to_le_bytes());
-    push_marked(&mut bytes, 55);
-    push_marked(&mut bytes, 56);
+    push_marked_reference(&mut bytes, 55);
+    push_marked_reference(&mut bytes, 56);
     bytes.extend_from_slice(&history_state.to_le_bytes());
     lp_utf16(&mut bytes, "Hole");
     bytes.extend_from_slice(tail);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"260");
-    bytes.extend_from_slice(&12u32.to_le_bytes());
+    indexed_header(&mut bytes, *b"260", 12);
     bytes
 }
 
@@ -682,35 +615,23 @@ fn thread_scope_frame(tail: &[u8]) -> (Vec<u8>, usize) {
 /// `tail`; returns the frame and the end of the feature-family name.
 fn thread_scope_frame_for(record: u32, tail: &[u8]) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"344");
-    bytes.extend_from_slice(&record.to_le_bytes());
+    indexed_header(&mut bytes, *b"344", record);
     bytes.extend_from_slice(&[0; 10]);
     bytes.extend_from_slice(&2u32.to_le_bytes());
-    push_marked(&mut bytes, 16);
-    push_marked(&mut bytes, 19);
+    push_marked_reference(&mut bytes, 16);
+    push_marked_reference(&mut bytes, 19);
     bytes.extend_from_slice(&9u32.to_le_bytes());
     lp_utf16(&mut bytes, "Thread");
     let kind_end = bytes.len();
     bytes.extend_from_slice(tail);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"262");
-    bytes.extend_from_slice(&record.to_le_bytes());
+    indexed_header(&mut bytes, *b"262", record);
     (bytes, kind_end)
 }
 
 fn parse_thread_scope(
     bytes: &[u8],
 ) -> Option<crate::records::feature::scope::DesignParameterScope> {
-    use crate::design::test_support::indexed_record_offsets_for_test;
-    super::parse_parameter_scope(
-        bytes,
-        &indexed_record_offsets_for_test(bytes),
-        12,
-        &"344".to_owned().try_into().unwrap(),
-        0,
-    )
-    .unwrap()
+    crate::design::test_support::parse_scope_record(bytes, 12, "344", 0)
 }
 
 /// The suppression flag of a Thread companion tail decodes as the Thread's
@@ -1396,9 +1317,7 @@ fn scope_class_type_selects_hole_and_preserves_the_display_name() {
     use crate::test_support::zip_fixture::with_scan;
 
     let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"256");
-    bytes.extend_from_slice(&1u32.to_le_bytes());
+    indexed_header(&mut bytes, *b"256", 1);
     bytes.extend_from_slice(&[0; 10]);
     bytes.extend_from_slice(&1u32.to_le_bytes());
     bytes.push(1);
@@ -1410,9 +1329,7 @@ fn scope_class_type_selects_hole_and_preserves_the_display_name() {
     tail[..4].copy_from_slice(&1u32.to_le_bytes());
     tail[31..35].copy_from_slice(&u32::MAX.to_le_bytes());
     bytes.extend_from_slice(&tail);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"257");
-    bytes.extend_from_slice(&1u32.to_le_bytes());
+    indexed_header(&mut bytes, *b"257", 1);
 
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -1693,7 +1610,7 @@ fn sketch_scope_binding_selects_the_container_shared_with_its_placement() {
         DesignEntityHeader, DesignEntityRegistration, DESIGN_MODULE_SKETCH,
     };
     use crate::records::identity::ReferenceRun;
-    use crate::test_support::{indexed_header, push_reference_u64};
+    use crate::test_support::push_reference_u64;
     let stream = "f3d:Design/BulkStream.dat";
     let entities = [173u32, 174].map(|suffix| DesignEntityHeader {
         id: format!("{stream}:design-entity-header#{suffix}"),

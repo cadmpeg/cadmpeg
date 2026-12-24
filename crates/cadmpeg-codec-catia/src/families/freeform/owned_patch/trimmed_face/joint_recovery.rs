@@ -182,7 +182,7 @@ pub(super) fn extended_join(
 ) -> Option<[f64; 2]> {
     let mut solution: Option<[f64; 2]> = None;
     for (i, side) in sides.into_iter().enumerate() {
-        if !matches!(side.pcurve, PcurveGeometry::Line(_)) {
+        if !matches!(*side.pcurve, PcurveGeometry::Line(_)) {
             continue;
         }
         let [a, b] = ends[i];
@@ -220,8 +220,8 @@ pub(super) fn extended_join(
     if solution.is_some() {
         return solution;
     }
-    if matches!(sides[0].pcurve, PcurveGeometry::Line(_))
-        && matches!(sides[1].pcurve, PcurveGeometry::Line(_))
+    if matches!(*sides[0].pcurve, PcurveGeometry::Line(_))
+        && matches!(*sides[1].pcurve, PcurveGeometry::Line(_))
     {
         let da = delta(ends[0][0], ends[0][1]);
         let db = delta(ends[1][0], ends[1][1]);
@@ -293,7 +293,7 @@ pub(super) fn planar_station_join(
     vertex: Point3,
     world: impl Fn([f64; 2]) -> Option<Point3>,
 ) -> Option<[f64; 2]> {
-    let line = match sides.map(|side| matches!(side.pcurve, PcurveGeometry::Line(_))) {
+    let line = match sides.map(|side| matches!(*side.pcurve, PcurveGeometry::Line(_))) {
         [true, false] => 0,
         [false, true] => 1,
         _ => return None,
@@ -323,7 +323,7 @@ pub(super) fn mapped_endpoint_join(
     world: impl Fn([f64; 2]) -> Option<Point3>,
 ) -> Option<[f64; 2]> {
     let [a, b] = sides;
-    let line = match (&a.pcurve, &b.pcurve) {
+    let line = match (&*a.pcurve, &*b.pcurve) {
         (PcurveGeometry::Line(_), PcurveGeometry::Nurbs { .. }) => 0,
         (PcurveGeometry::Nurbs { .. }, PcurveGeometry::Line(_)) => 1,
         _ => return None,
@@ -366,7 +366,7 @@ pub(super) fn primary_spline_join(
 ) -> Option<[f64; 2]> {
     if !sides
         .iter()
-        .all(|side| matches!(side.pcurve, PcurveGeometry::Nurbs { .. }))
+        .all(|side| matches!(*side.pcurve, PcurveGeometry::Nurbs { .. }))
     {
         return None;
     }

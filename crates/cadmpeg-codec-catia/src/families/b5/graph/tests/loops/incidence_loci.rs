@@ -3,7 +3,7 @@
 
 use super::{
     bind_edge_vertices, canonical_point, counted_references, distance_squared,
-    incidence_vertex_coordinates, parameter_incidence, pcurve_endpoints, point_index,
+    incidence_vertex_coordinates, interval_end, parameter_incidence, pcurve_endpoints, point_index,
     sphere_great_circle_point, test_loop_members, test_loop_metadata, B5IncidenceLane, B5Loop,
     B5OpaquePcurve, B5ParameterIncidence, B5Pcurve, B5PcurveContext, B5PcurveParameterization,
     B5Record, B5SphereGreatCirclePcurve, B5Surface, B5VertexIncidenceControl,
@@ -87,6 +87,8 @@ fn edge_parameter_incidences_select_typed_pcurve_endpoint_loci() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
@@ -154,6 +156,8 @@ fn missing_edge_parameter_incidence_uses_complete_pcurve_domain() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
@@ -188,6 +192,7 @@ fn sphere_great_circle_pcurve_binds_native_incidence_coordinates() {
                 chart_scale: crate::test_support::test_b5::positive(chart_scale),
                 slope: crate::test_support::test_b5::finite(0.0),
                 phase: crate::test_support::test_b5::finite(0.0),
+                reflected: None,
             }),
         },
     )]);
@@ -246,6 +251,8 @@ fn sphere_great_circle_pcurve_binds_native_incidence_coordinates() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
@@ -291,7 +298,8 @@ fn sphere_great_circle_pcurve_binds_native_incidence_coordinates() {
             &geometry,
         )
     })
-    .expect("compute the incidence vertex coordinates");
+    .expect("compute the incidence vertex coordinates")
+    .points;
 
     assert_eq!(coordinates.len(), 1);
     assert!(
@@ -325,10 +333,53 @@ fn sphere_great_circle_pcurve_binds_native_incidence_coordinates() {
             &geometry,
         )
     })
-    .expect("compute the incidence vertex coordinates");
+    .expect("compute the incidence vertex coordinates")
+    .points;
     assert!(conflicting.is_empty());
 
     drop(conflicting_by_id);
+    // Two of the three stations meet, and the third ends 0.05 mm along the circle.
+    let gapped = [parameter - chart_scale * 0.05 / 5.0, parameter, parameter];
+    let gapped_records = std::iter::once(B5Record {
+        payload: vec![0x83, 0x9e, 0x9f, 0xa0],
+        ..records[0].clone()
+    })
+    .chain((30..).zip(gapped).map(|(object_id, station)| {
+        let mut payload = vec![0x81, 0x82, 0x81];
+        payload.extend_from_slice(&station.to_le_bytes());
+        payload.push(0x01);
+        B5Record {
+            object_id,
+            payload,
+            ..records[1].clone()
+        }
+    }))
+    .collect::<Vec<_>>();
+    let gapped_by_id = gapped_records
+        .iter()
+        .map(|record| (record.object_id, record))
+        .collect::<HashMap<_, _>>();
+    let gapped = crate::test_support::with_service_context(|ctx| {
+        incidence_vertex_coordinates(
+            ctx,
+            &BTreeMap::from([(40, [10, 11])]),
+            &BTreeMap::from([(
+                10,
+                B5VertexIncidenceLink {
+                    object_id: 10,
+                    incidence: 20,
+                    terminal_control: B5VertexIncidenceControl::Control00,
+                },
+            )]),
+            &gapped_by_id,
+            &geometry,
+        )
+    })
+    .expect("compute the incidence vertex coordinates");
+    assert_eq!(gapped.points, coordinates);
+    let gap = gapped.gaps.get(&10).expect("vertex gap").get();
+    assert!((gap - 0.05).abs() < 1e-5, "{gap}");
+
     records[2].payload[3..11].copy_from_slice(&(parameter + 1.0).to_le_bytes());
     let out_of_domain_by_id = records
         .iter()
@@ -350,8 +401,121 @@ fn sphere_great_circle_pcurve_binds_native_incidence_coordinates() {
             &geometry,
         )
     })
-    .expect("compute the incidence vertex coordinates");
+    .expect("compute the incidence vertex coordinates")
+    .points;
     assert!(out_of_domain.is_empty());
+
+    drop(out_of_domain_by_id);
+    records[2].payload[1] = 0x89;
+    let unread_curve_by_id = records
+        .iter()
+        .map(|record| (record.object_id, record))
+        .collect::<HashMap<_, _>>();
+    let beside_an_unread_curve = crate::test_support::with_service_context(|ctx| {
+        incidence_vertex_coordinates(
+            ctx,
+            &BTreeMap::from([(40, [10, 11])]),
+            &BTreeMap::from([(
+                10,
+                B5VertexIncidenceLink {
+                    object_id: 10,
+                    incidence: 20,
+                    terminal_control: B5VertexIncidenceControl::Control00,
+                },
+            )]),
+            &unread_curve_by_id,
+            &geometry,
+        )
+    })
+    .expect("compute the incidence vertex coordinates")
+    .points;
+    assert_eq!(beside_an_unread_curve, coordinates);
+}
+
+#[test]
+fn out_of_domain_station_on_unplaced_pcurve_withholds_vertex_and_grid_matches_linear() {
+    let pcurve = B5Pcurve {
+        object_id: 2,
+        surface: 4,
+        degree: 1,
+        distinct_knots: crate::test_support::test_b5::finite_lane(&[0.0, 1.0]),
+        multiplicities: vec![2, 2],
+        control_points: vec![
+            crate::test_support::test_b5::finite_pair([0.0, 0.0]).into(),
+            crate::test_support::test_b5::finite_pair([1.0, 0.0]).into(),
+        ],
+        weights: None,
+        parameter_range: Some(crate::test_support::test_b5::finite_pair([0.0, 1.0])),
+        parameterization: B5PcurveParameterization::Native,
+        class_21_suffix_scalar: None,
+        lifted_endpoints: None,
+    };
+    let mut incidence = vec![0x81, 0x82, 0x81];
+    incidence.extend_from_slice(&5.0_f64.to_le_bytes());
+    incidence.push(0x05);
+    let roster = B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x05,
+        object_id: 20,
+        payload: vec![0x81, 20 + 0x80 + 1],
+    };
+    let inc = B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x06,
+        object_id: 21,
+        payload: incidence,
+    };
+    let by_id = HashMap::from([(20, &roster), (21, &inc)]);
+    let pcurves = BTreeMap::from([(2, pcurve)]);
+    let opaque = BTreeMap::new();
+    let surfaces = BTreeMap::new();
+    let profiles = BTreeMap::new();
+    let extrusions = BTreeMap::new();
+    let widths = BTreeMap::new();
+    let edge_incs = BTreeMap::new();
+    let parsed_incs = BTreeMap::new();
+    let geometry = B5PcurveContext {
+        pcurves: &pcurves,
+        opaque_pcurves: &opaque,
+        surfaces: &surfaces,
+        profiles: &profiles,
+        extrusions: &extrusions,
+        rolling_ball_widths: &widths,
+        edge_parameter_incidences: &edge_incs,
+        parameter_incidences: &parsed_incs,
+    };
+    let result = crate::test_support::with_service_context(|ctx| {
+        incidence_vertex_coordinates(
+            ctx,
+            &BTreeMap::from([(40, [10, 11])]),
+            &BTreeMap::from([(
+                10,
+                B5VertexIncidenceLink {
+                    object_id: 10,
+                    incidence: 20,
+                    terminal_control: B5VertexIncidenceControl::Control00,
+                },
+            )]),
+            &by_id,
+            &geometry,
+        )
+    })
+    .expect("compute incidence vertex coordinates");
+    assert!(result.points.is_empty());
+
+    let mut cluster = vec![crate::test_support::test_b5::point([0.0, 0.0, 0.0])];
+    for index in 0..34 {
+        cluster.push(crate::test_support::test_b5::point([
+            1.0,
+            0.0,
+            f64::from(index) * 1.0e-5,
+        ]));
+    }
+    let (point, gap) = crate::families::b5::graph::shared_point(&cluster).expect("shared point");
+    assert!((crate::test_support::test_b5::coordinates(point)[0] - 1.0).abs() < 1.0e-12);
+    assert!((gap - 1.0).abs() < 1.0e-3);
 }
 
 #[test]
@@ -417,6 +581,8 @@ fn conflicting_geometric_endpoints_defer_one_edge_to_native_identity() {
         opaque_pcurves: &opaque_pcurves,
         surfaces: &surfaces,
         profiles: &profiles,
+        extrusions: &BTreeMap::new(),
+        rolling_ball_widths: &BTreeMap::new(),
         edge_parameter_incidences: &edge_parameter_incidences,
         parameter_incidences: &parameter_incidences,
     };
@@ -429,4 +595,14 @@ fn conflicting_geometric_endpoints_defer_one_edge_to_native_identity() {
         ),
         BTreeMap::from([(21, [0, 2])])
     );
+}
+
+#[test]
+fn a_station_within_the_incidence_tolerance_of_an_end_is_that_end() {
+    let finite = crate::test_support::test_b5::finite;
+    let domain = crate::test_support::test_b5::finite_pair([10.0, 16.25]);
+    assert_eq!(interval_end(finite(9.9995), domain), Some(finite(10.0)));
+    assert_eq!(interval_end(finite(16.2505), domain), Some(finite(16.25)));
+    assert_eq!(interval_end(finite(12.0), domain), None);
+    assert_eq!(interval_end(finite(16.252), domain), None);
 }

@@ -8,7 +8,7 @@ use std::path::Path;
 use crate::declarations::{module_scope, Declaration, Declarations};
 use crate::{
     collect_rust_sources, derive_list_names_deserialize, derive_list_names_serialize,
-    is_test_module, is_test_path, parse_source, skip_meta_value, write_spelling, WriteSpelling,
+    is_test_module, is_test_path, parse_source, serde_string, write_spelling, WriteSpelling,
 };
 
 /// The writing declaration of a read type the routing attributes do not name.
@@ -51,10 +51,12 @@ const WRITING_DECLARATIONS: &[(&str, &str, &str, Option<&str>)] = &[
         "PolygonalSurface",
         None,
     ),
+    // `NurbsSurface` writes through `NurbsSurfaceInner` in its hand-written
+    // `Serialize`.
     (
         "crates/cadmpeg-ir/src/geometry/nurbs.rs",
         "NurbsSurfaceWire",
-        "NurbsSurface",
+        "NurbsSurfaceInner",
         None,
     ),
     (
@@ -362,14 +364,14 @@ fn index_declarations(
             index.twice_declared.insert(declared.clone());
         }
         for key in ["into", "remote"] {
-            if let Some(target) = container_conversion(attrs, key) {
+            if let Some(target) = serde_string(attrs, &[key]) {
                 let target = index.declarations.resolve_named(&declared, &target);
                 index.writes_through.insert(declared.clone(), target);
             }
         }
         for attribute in attrs {
             for key in ["try_from", "from"] {
-                let Some(wire) = container_conversion(std::slice::from_ref(attribute), key) else {
+                let Some(wire) = serde_string(std::slice::from_ref(attribute), &[key]) else {
                     continue;
                 };
                 match index.declarations.resolve_named(&declared, &wire) {
@@ -433,34 +435,4 @@ fn index_declarations(
             }
         }
     }
-}
-
-/// The string the container-level `serde` key `key` states, if any: the type a
-/// conversion names, or the `content` key of an adjacently tagged enum.
-pub(crate) fn container_conversion(attrs: &[syn::Attribute], key: &str) -> Option<String> {
-    let mut named = None;
-    for attribute in attrs {
-        if !attribute.path().is_ident("serde") {
-            continue;
-        }
-        attribute
-            .parse_nested_meta(|meta| {
-                let wanted = meta.path.is_ident(key);
-                if meta.input.peek(syn::Token![=]) {
-                    let literal: syn::Lit = meta.value()?.parse()?;
-                    if let syn::Lit::Str(text) = &literal {
-                        if wanted {
-                            named = Some(text.value());
-                        }
-                    }
-                } else {
-                    skip_meta_value(&meta)?;
-                }
-                Ok(())
-            })
-            .expect(
-                "every container serde attribute in the wire crates parses as a nested meta list",
-            );
-    }
-    named
 }

@@ -111,11 +111,13 @@ pub(super) fn thickness_side(
     let chain = curves
         .iter()
         .map(|(_, curve)| match curve {
-            PlanarCurve::Line { .. } | PlanarCurve::Arc { .. } => curve_ends(curve).ok().flatten(),
+            PlanarCurve::Line { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. } => {
+                curve_ends(curve).ok().flatten()
+            }
             _ => None,
         })
         .collect::<Option<Vec<_>>>()
-        .ok_or("the profile holds a curve that is not a line or an arc")?;
+        .ok_or("the profile holds a curve that is not a line, an arc or an elliptical arc")?;
     let members = curves.iter().map(|(member, _)| *member);
     let (target, (member, curve)) = crate::sketches::written_members(ir, profile, members)
         .first()
@@ -127,8 +129,8 @@ pub(super) fn thickness_side(
         })
         .ok_or("the sketch of the profile states no curve")?;
     // The sketch states a clockwise arc in the counterclockwise direction.
-    let turned = matches!(curve, PlanarCurve::Arc { .. })
-        && crate::sketches::clockwise_member(cluster, *member);
+    let turned = matches!(curve, PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. })
+        && crate::sketches::clockwise_member(cluster, types, *member);
     let Walk { against, assumed } = walk(&chain, target)?;
     let side = if left ^ against ^ turned {
         WallSide::Left

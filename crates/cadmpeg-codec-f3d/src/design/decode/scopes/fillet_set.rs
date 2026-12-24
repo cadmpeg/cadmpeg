@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet set lists named by the prefix of a parameter-owned `Fillet` scope.
 
+use super::shared_frames::distinct_marked_references;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -24,23 +26,36 @@ use crate::records::topology::fillet::{DesignFilletRadiusGroup, DesignFilletRadi
 use cadmpeg_core::decode::View;
 
 const INDEXED_HEADER_LEN: usize = 11;
-const REFERENCE_LEN: usize = 11;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
-const CURRENT_FLAG_RUN_TAIL: [u8; 11] = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+/// Offset from the rolling-ball corner byte of the zero byte of the current
+/// flag run. The byte after it is a flag whose meaning is open.
+const CURRENT_FLAG_RUN_ZERO: usize = 1;
+/// Offset from the corner byte of the nine padding bytes of the current run.
+const CURRENT_FLAG_RUN_PADDING: usize = 3;
+const CURRENT_FLAG_RUN_LEN: usize = 12;
 const COMPACT_FLAG_RUN_HEAD: [u8; 2] = [1, 1];
 const COMPACT_FLAG_RUN_LEN: usize = 11;
 const PADDING_LEN: usize = 4;
 
+/// What a fillet set list holds beside the settings it states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct FilletSetNotes {
+    /// The third byte of the compact flag run, or a padding byte of the
+    /// current flag run or of a current set frame, is nonzero.
+    pub(super) padding_assumed: bool,
+    /// The flag of the current flag run whose meaning is open is zero.
+    pub(super) run_flag_clear: bool,
+}
+
 /// The fillet set list of `scope`, admitted when the prefix, every set frame,
-/// and every owner reference match their forms, and whether the third byte of
-/// its compact flag run or a padding byte of a current set frame is nonzero.
+/// and every owner reference match their forms.
 pub(super) fn fillet_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
-) -> Option<(DesignFilletSetList, bool)> {
+) -> Option<(DesignFilletSetList, FilletSetNotes)> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet) {
         return None;
     }
@@ -57,26 +72,33 @@ pub(super) fn fillet_set_list(
     };
     let count = View::u32_le_at(frame, cursor)?;
     cursor += 4;
-    let set_references = references(frame, &mut cursor, count)?;
+    let set_references = distinct_marked_references(frame, &mut cursor, count)?;
     let compatibility = View::u32_le_at(frame, cursor)?;
     if compatibility > 1 || (compatibility == 1 && count != 1) {
         return None;
     }
     cursor += 4;
     let rolling_ball = *frame.get(cursor)?;
-    let mut padding_assumed = false;
-    let form = if matches!(rolling_ball, 0 | 1)
-        && frame.get(cursor + 1..cursor + 1 + CURRENT_FLAG_RUN_TAIL.len())? == CURRENT_FLAG_RUN_TAIL
+    let current_run = frame.get(cursor..cursor + CURRENT_FLAG_RUN_LEN)?;
+    let mut run_flag_clear = false;
+    let (form, mut padding_assumed) = if matches!(rolling_ball, 0 | 1)
+        && current_run[CURRENT_FLAG_RUN_ZERO] == 0
+        && matches!(current_run[CURRENT_FLAG_RUN_ZERO + 1], 0 | 1)
     {
-        cursor += 1 + CURRENT_FLAG_RUN_TAIL.len();
-        DesignFilletSetListForm::Current
+        run_flag_clear = current_run[CURRENT_FLAG_RUN_ZERO + 1] == 0;
+        let padding = &current_run[CURRENT_FLAG_RUN_PADDING..];
+        cursor += CURRENT_FLAG_RUN_LEN;
+        (
+            DesignFilletSetListForm::Current,
+            padding.iter().any(|byte| *byte != 0),
+        )
     } else if frame
         .get(cursor..cursor + COMPACT_FLAG_RUN_LEN)?
         .starts_with(&COMPACT_FLAG_RUN_HEAD)
     {
-        padding_assumed = *frame.get(cursor + COMPACT_FLAG_RUN_HEAD.len())? != 0;
+        let reserved = *frame.get(cursor + COMPACT_FLAG_RUN_HEAD.len())?;
         cursor += COMPACT_FLAG_RUN_LEN;
-        DesignFilletSetListForm::Compact
+        (DesignFilletSetListForm::Compact, reserved != 0)
     } else {
         return None;
     };
@@ -84,7 +106,7 @@ pub(super) fn fillet_set_list(
         return None;
     }
     cursor += 4;
-    let group_references = references(frame, &mut cursor, count)?;
+    let group_references = distinct_marked_references(frame, &mut cursor, count)?;
     if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS {
         return None;
     }
@@ -127,27 +149,11 @@ pub(super) fn fillet_set_list(
             rolling_ball_corner: rolling_ball == 1,
             sets,
         },
-        padding_assumed,
+        FilletSetNotes {
+            padding_assumed,
+            run_flag_clear,
+        },
     ))
-}
-
-/// `count` consecutive marked references from `cursor`, each distinct.
-fn references(frame: &[u8], cursor: &mut usize, count: u32) -> Option<Vec<u32>> {
-    let count = usize::try_from(count).ok()?;
-    if count > frame.len() / REFERENCE_LEN {
-        return None;
-    }
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for _ in 0..count {
-        let value = marked_record_reference(frame, *cursor)?;
-        if !seen.insert(value) {
-            return None;
-        }
-        out.push(value);
-        *cursor += REFERENCE_LEN;
-    }
-    Some(out)
 }
 
 /// A set with a stored ordinal, as its frame stores it.
@@ -199,13 +205,16 @@ impl Members<'_> {
             _ => return None,
         }
         let target = self.0.u32_le()?;
-        self.zeros(REFERENCE_LEN - 5)?;
+        self.zeros(MARKED_REFERENCE_LEN - 5)?;
         Some(Nullable::Record(target))
     }
 
     fn run(&mut self) -> Option<Vec<u32>> {
         let stored = self.0.u32_le()?;
-        let count = self.0.counted(u64::from(stored), REFERENCE_LEN)?.get();
+        let count = self
+            .0
+            .counted(u64::from(stored), MARKED_REFERENCE_LEN)?
+            .get();
         (0..count).map(|_| self.reference()?.record()).collect()
     }
 
@@ -336,11 +345,14 @@ fn compact_constant_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
         (0, INDEXED_HEADER_LEN),
         (compact::FORM_MARKER, 1),
         (compact::FLAG, 1),
-        (compact::EDGE_GROUP_REFERENCE, REFERENCE_LEN),
-        (compact::RADIUS_OWNER_REFERENCE, REFERENCE_LEN),
+        (compact::EDGE_GROUP_REFERENCE, MARKED_REFERENCE_LEN),
+        (compact::RADIUS_OWNER_REFERENCE, MARKED_REFERENCE_LEN),
         (compact::RADIUS_OWNER_PADDING, PADDING_LEN),
         (compact::SET_ORDINAL, 4),
-        (compact::TANGENCY_WEIGHT_OWNER_REFERENCE, REFERENCE_LEN),
+        (
+            compact::TANGENCY_WEIGHT_OWNER_REFERENCE,
+            MARKED_REFERENCE_LEN,
+        ),
         (compact::TANGENCY_WEIGHT_OWNER_PADDING, PADDING_LEN),
     ];
     if frame[compact::FORM_MARKER] != 1

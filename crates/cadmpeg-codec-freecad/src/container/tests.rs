@@ -80,6 +80,16 @@ fn entry_data_copy_refuses_at_retained_limit() {
 #[test]
 fn x62_object_envelope_is_admitted_before_the_xml_tree() {
     let document = r#"<Document SchemaVersion="4"><Objects Count="1"><Object type="Part::Feature" name="A"/></Objects><ObjectData Count="0"/></Document>"#;
+    assert_object_admission_precedes_tree(
+        document,
+        "object count must be charged before parsing the tree",
+    );
+}
+
+/// Asserts that the object count of `document` is charged, with `refusal`
+/// when the entity ceiling is zero, before the XML tree is parsed.
+#[track_caller]
+fn assert_object_admission_precedes_tree(document: &str, refusal: &str) {
     let bytes = archive(document);
     let mut options = cadmpeg_core::decode::InspectOptions {
         limits: cadmpeg_core::decode::ResourceLimits::service(),
@@ -91,7 +101,7 @@ fn x62_object_envelope_is_admitted_before_the_xml_tree() {
     options.limits.max_entities = 0;
     let error = FcstdCodec
         .inspect(&mut Cursor::new(&bytes), &options)
-        .expect_err("object count must be charged before parsing the tree");
+        .expect_err(refusal);
     assert!(matches!(
         error,
         cadmpeg_core::CodecError::ResourceLimit(limit)
@@ -103,24 +113,10 @@ fn x62_object_envelope_is_admitted_before_the_xml_tree() {
 #[test]
 fn x62_prefixed_object_envelope_is_admitted_before_the_xml_tree() {
     let document = r#"<fc:Document xmlns:fc="urn:freecad" SchemaVersion="4"><fc:Objects Count="1"><fc:Object type="Part::Feature" name="A"/></fc:Objects><fc:ObjectData Count="0"/></fc:Document>"#;
-    let bytes = archive(document);
-    let mut options = cadmpeg_core::decode::InspectOptions {
-        limits: cadmpeg_core::decode::ResourceLimits::service(),
-    };
-    FcstdCodec
-        .inspect(&mut Cursor::new(&bytes), &options)
-        .expect("inspect the container");
-
-    options.limits.max_entities = 0;
-    let error = FcstdCodec
-        .inspect(&mut Cursor::new(&bytes), &options)
-        .expect_err("prefixed object count must be charged before parsing the tree");
-    assert!(matches!(
-        error,
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::Entities
-                && limit.operation == "admit FCStd document objects"
-    ));
+    assert_object_admission_precedes_tree(
+        document,
+        "prefixed object count must be charged before parsing the tree",
+    );
 }
 
 /// A member of a compression method the decoder has no reading for gives up

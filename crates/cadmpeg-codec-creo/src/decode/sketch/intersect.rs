@@ -675,6 +675,7 @@ pub(in crate::decode) fn section_xyz_in_model(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::blank_definition;
     mod trimmed_carriers;
 
     use super::{
@@ -706,24 +707,10 @@ mod tests {
             offset: 0,
         };
         let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(1),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: Some(crate::feature::definitions::FeatureSegmentTable {
-                declared_count: 2,
-                has_elided_prototype: false,
-                entity_ref: None,
-                rows: (vec![segment(42, [1, 2]), segment(43, [3, 4])])
-                    .into_iter()
-                    .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                    .collect(),
-                offset: 0,
-            }),
+            segments: Some(crate::test_support::segment_table(vec![
+                segment(42, [1, 2]),
+                segment(43, [3, 4]),
+            ])),
             trim_entities: Some(crate::feature::definitions::FeatureTrimEntityTable {
                 declared_count: None,
                 entity_ref: None,
@@ -752,12 +739,7 @@ mod tests {
                 }],
                 offset: 0,
             }),
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
+            ..blank_definition(1, None)
         };
 
         assert_eq!(
@@ -815,118 +797,57 @@ mod tests {
         );
     }
 
+    fn trimmed_geometry(
+        definition: &crate::feature::definitions::FeatureDefinition,
+        trim_vertices: &BTreeMap<u32, [f64; 2]>,
+        segment: &crate::feature::definitions::FeatureSegment,
+    ) -> Option<SectionGeometry> {
+        crate::decode::with_service_context(|ctx| {
+            let radii = crate::decode::sketch::radii::resolved_section_radii(ctx, definition)?;
+            Ok::<_, cadmpeg_core::CodecError>(trimmed_section_segment_geometry_with_missing_line(
+                definition,
+                &BTreeMap::new(),
+                &radii,
+                trim_vertices,
+                segment,
+                None,
+            ))
+        })
+        .expect("test section geometry")
+    }
+
     #[test]
     fn incomplete_unique_trim_line_uses_stored_orientation() {
         let segment = crate::feature::definitions::FeatureSegment {
-            kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-            directions: [None; 3],
-            center_id: None,
-            arc_orientation: None,
             vertical_horizontal: Some(1),
-            radius_ref: None,
-            radius2_ref: None,
-            external_id: 10,
-            body: Vec::new(),
-            offset: 0,
+            ..crate::test_support::feature_segment(
+                crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
+                10,
+                0,
+            )
         };
-        let definition = crate::feature::definitions::FeatureDefinition {
-            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-                schema_id: std::num::NonZeroU32::new(2),
-                owner_feature_id: None,
-            },
-            body: Vec::new(),
-            parameter_frames: Vec::new(),
-            outlines: Vec::new(),
-            variables: None,
-            segments: Some(crate::feature::definitions::FeatureSegmentTable {
-                declared_count: 2,
-                has_elided_prototype: false,
-                entity_ref: None,
-                rows: (vec![segment.clone()])
-                    .into_iter()
-                    .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                    .collect(),
-                offset: 0,
-            }),
-            trim_entities: Some(crate::feature::definitions::FeatureTrimEntityTable {
-                declared_count: None,
-                entity_ref: None,
-                entry_ref: None,
-                buckets: Vec::new(),
-                rows: vec![crate::feature::definitions::FeatureTrimEntity {
-                    external_id: 10,
-                    mode: None,
-                    vertices: [3, 4],
-                    kind: crate::feature::definitions::TrimEntityKind::Line,
-                    offset: 1,
-                }],
-                solved_external_ids: vec![10],
-                offset: 1,
-            }),
-            trim_vertices: None,
-            order_table: None,
-            section_3d: None,
-            dimensions: None,
-            relations: None,
-            saved_section: None,
-            offset: 0,
-        };
+        let definition = crate::test_support::trimmed_line_definition(2, &segment, [3, 4]);
         let trim_vertices = BTreeMap::from([(3, [0.0, 4.0]), (4, [7.0, 4.0])]);
         assert_eq!(
-            crate::decode::with_service_context(|ctx| {
-                let radii = crate::decode::sketch::radii::resolved_section_radii(ctx, &definition)?;
-                Ok::<_, cadmpeg_core::CodecError>(
-                    trimmed_section_segment_geometry_with_missing_line(
-                        &definition,
-                        &BTreeMap::new(),
-                        &radii,
-                        &trim_vertices,
-                        &segment,
-                        None,
-                    ),
-                )
-            })
-            .expect("test section geometry"),
+            trimmed_geometry(&definition, &trim_vertices, &segment),
             Some(
                 SectionGeometry::line(Point2::new(0.0, 4.0), Point2::new(7.0, 4.0))
                     .expect("valid test fixture")
             )
         );
 
-        let mut duplicate = definition;
-        duplicate.segments.as_mut().expect("segments").rows.insert(
-            crate::feature::segment_rows::SegmentRow::Ordinary(
-                crate::feature::definitions::FeatureSegment {
-                    offset: 2,
-                    ..segment
-                },
-            ),
-        );
-        assert_eq!(
-            crate::decode::with_service_context(|ctx| {
-                let radii = crate::decode::sketch::radii::resolved_section_radii(ctx, &duplicate)?;
-                Ok::<_, cadmpeg_core::CodecError>(
-                    trimmed_section_segment_geometry_with_missing_line(
-                        &duplicate,
-                        &BTreeMap::new(),
-                        &radii,
-                        &trim_vertices,
-                        &duplicate
-                            .segments
-                            .as_ref()
-                            .expect("segments")
-                            .rows
-                            .ordinary()
-                            .cloned()
-                            .collect::<Vec<_>>()[0],
-                        None,
-                    ),
-                )
-            })
-            .expect("test section geometry"),
-            None
-        );
+        let duplicate = crate::test_support::with_duplicate_segment(definition, segment);
+        let first = duplicate
+            .segments
+            .as_ref()
+            .expect("segments")
+            .rows
+            .ordinary()
+            .next()
+            .expect("ordinary segment");
+        assert_eq!(trimmed_geometry(&duplicate, &trim_vertices, first), None);
     }
+
     #[test]
     fn small_section_carriers_do_not_acquire_false_tangencies() {
         use crate::decode::section::SectionGeometry;
@@ -974,15 +895,20 @@ mod tests {
             Some([0., 0.])
         );
     }
-    #[test]
-    fn numerical_0922b_section_unique_crossing() {
-        let arc = SectionGeometry::arc(
+    /// The upper half circle of radius 0.001 about the origin.
+    fn half_circle_arc() -> SectionGeometry {
+        SectionGeometry::arc(
             Point2::new(0., 0.),
             cadmpeg_ir::scalar::Length::new(0.001).expect("positive radius"),
             cadmpeg_ir::scalar::Angle::new(0.).expect("finite start angle"),
             cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI).expect("finite end angle"),
         )
-        .expect("valid arc");
+        .expect("valid arc")
+    }
+
+    #[test]
+    fn numerical_0922b_section_unique_crossing() {
+        let arc = half_circle_arc();
         for x in [-1., -1e4, -1e8] {
             let line =
                 SectionGeometry::line(Point2::new(x, 0.), Point2::new(0., 0.)).expect("valid line");
@@ -996,13 +922,7 @@ mod tests {
     fn numerical_audit_line_arc_clips_rounded_endpoint_roots() {
         use crate::decode::section::SectionGeometry;
         use cadmpeg_ir::math::Point2;
-        let arc = SectionGeometry::arc(
-            Point2::new(0., 0.),
-            cadmpeg_ir::scalar::Length::new(0.001).expect("positive radius"),
-            cadmpeg_ir::scalar::Angle::new(0.).expect("finite angle"),
-            cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI).expect("finite angle"),
-        )
-        .expect("valid sketch geometry");
+        let arc = half_circle_arc();
         for start in [-1., -1e20] {
             let line = SectionGeometry::line(Point2::new(start, 0.), Point2::new(0., 0.))
                 .expect("valid sketch geometry");

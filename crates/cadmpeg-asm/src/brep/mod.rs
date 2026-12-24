@@ -62,8 +62,8 @@ pub(crate) type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher
 pub(crate) type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 use self::annotations::{
-    charge_annotation_records_dense, emit_annotation_records_dense,
-    emit_unknown_annotation_records_dense, AnnotationDenseInputs, AnnotationRecord,
+    emit_annotation_records_dense, emit_unknown_annotation_records_dense, AnnotationDenseInputs,
+    AnnotationRecord,
 };
 use self::attributes::attribute_owner;
 use self::emit::{
@@ -544,14 +544,23 @@ enum Purpose<'a> {
     Model(&'a [u8]),
     Neutral(&'a [u8]),
     /// A model decode whose caller keeps only the neutral geometry and the
-    /// unknown records. It charges what the model decode charges, and builds
-    /// no annotations, withheld records or record-kind counts.
+    /// unknown records. It builds no annotations, withheld records or
+    /// record-kind counts.
     State(&'a [u8]),
     /// A [`Purpose::State`] decode of one unit of a record table, which
     /// records the pass and record that emit each row ([`units`]).
     Unit(&'a [u8]),
     Inspect(Option<&'a [u8]>),
     History(&'a [u8]),
+}
+
+/// The subtype table of `records`, numbered for the header's save format.
+fn header_token_table(
+    records: &[Record],
+    header: Option<&crate::kernel_header::KernelHeader>,
+) -> nurbs::toks::SubtypeTable {
+    nurbs::toks::SubtypeTable::from_records(records)
+        .with_save_format_version(header.and_then(|header| header.save_format_version))
 }
 
 /// Decode a framed active slice into the ASM B-rep graph.
@@ -620,8 +629,7 @@ pub fn decode_with_header(
     format: IdFormat,
     purpose: DecodePurpose,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    let token_table = nurbs::toks::SubtypeTable::from_records(records)
-        .with_save_format_version(header.and_then(|header| header.save_format_version));
+    let token_table = header_token_table(records, header);
     decode_with_table(
         ctx,
         records,
@@ -643,15 +651,7 @@ pub fn decode_history_with_subtypes(
     subtypes: &nurbs::toks::SubtypeTable,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let header = asm_header::parse(bytes).map(|header| header.metadata);
-    decode_with_table(
-        ctx,
-        records,
-        bytes,
-        (header.as_ref(), subtypes),
-        "history",
-        format,
-        DecodePurpose::History,
-    )
+    decode_history_with_header_and_subtypes(ctx, records, bytes, header.as_ref(), format, subtypes)
 }
 
 /// Decode a History subset using a pre-parsed kernel header and subtype table.
@@ -700,9 +700,8 @@ pub fn decode_with_table(
 /// [`decode_with_table`] decodes it for [`DecodePurpose::Model`], for a
 /// caller that keeps only the neutral geometry and the unknown records.
 ///
-/// The decode charges what the model decode charges. The graph holds no
-/// annotation records, no withheld records and no counts of other record
-/// kinds.
+/// The graph holds no annotation records, no withheld records and no counts
+/// of other record kinds.
 pub fn decode_with_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[impl AsRef<Record>],
@@ -759,8 +758,7 @@ pub fn inspect_with_header(
     stream: &str,
     format: IdFormat,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    let token_table = nurbs::toks::SubtypeTable::from_records(records)
-        .with_save_format_version(header.and_then(|header| header.save_format_version));
+    let token_table = header_token_table(records, header);
     inspect_with_table(scratch, records, (header, &token_table), stream, format)
 }
 
@@ -788,8 +786,7 @@ pub fn inspect_with_table(
 }
 
 /// Inspect a materialized state with its source bytes. The graph keeps the
-/// source locations of its unknown records only, and the decode charges the
-/// annotation records of every other entity as the model decode builds them.
+/// source locations of its unknown records only.
 pub fn inspect_with_source(
     scratch: &ScratchContext<'_>,
     records: &[Record],
@@ -798,8 +795,7 @@ pub fn inspect_with_source(
     stream: &str,
     format: IdFormat,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    let token_table = nurbs::toks::SubtypeTable::from_records(records)
-        .with_save_format_version(header.and_then(|header| header.save_format_version));
+    let token_table = header_token_table(records, header);
     inspect_with_source_table(
         scratch,
         records,
@@ -1166,14 +1162,6 @@ fn decode_graph_with_workers(
                     emit_annotation_records_dense::<false>
                 };
                 emit(ctx, &mut out, records, &ann_inputs, &mut id_cache)?;
-            } else {
-                charge_annotation_records_dense(
-                    ctx,
-                    &mut out,
-                    records,
-                    &ann_inputs,
-                    &mut id_cache,
-                )?;
             }
         }
 

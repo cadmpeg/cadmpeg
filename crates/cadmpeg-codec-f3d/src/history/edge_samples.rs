@@ -273,14 +273,14 @@ mod tests {
             .is_none());
     }
 
-    #[test]
-    fn an_unresolved_interval_box_preserves_the_evaluated_midpoint() {
+    /// One edge over `range` of the peaked curve.
+    fn peaked_edge_brep(range: [f64; 2]) -> cadmpeg_asm::brep::AsmBrep {
         use cadmpeg_ir::geometry::{Curve, CurveGeometry};
         use cadmpeg_ir::ids::{CurveId, EdgeId, VertexId};
         use cadmpeg_ir::topology::{Edge, EdgeCarrier};
 
         let curve = CurveId::mint("f3d:test:curve#1").unwrap();
-        let brep = cadmpeg_asm::brep::AsmBrep {
+        cadmpeg_asm::brep::AsmBrep {
             curves: vec![Curve {
                 id: curve.clone(),
                 geometry: CurveGeometry::Solved(peaked_curve()),
@@ -289,7 +289,7 @@ mod tests {
             }],
             edges: vec![Edge {
                 id: EdgeId::mint("f3d:test:edge#1").unwrap(),
-                carrier: EdgeCarrier::new(Some(curve), Some([-0.25, 1.25])).unwrap(),
+                carrier: EdgeCarrier::new(Some(curve), Some(range)).unwrap(),
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     VertexId::mint("f3d:test:vertex#1").unwrap(),
                     VertexId::mint("f3d:test:vertex#2").unwrap(),
@@ -297,7 +297,12 @@ mod tests {
                 tolerance: None,
             }],
             ..Default::default()
-        };
+        }
+    }
+
+    #[test]
+    fn an_unresolved_interval_box_preserves_the_evaluated_midpoint() {
+        let brep = peaked_edge_brep([-0.25, 1.25]);
         let samples = historical_edge_samples(&brep).unwrap();
         assert_eq!(samples.len(), 1);
         assert_eq!(samples[0].interior, Point3::new(2., 0., 0.));
@@ -307,29 +312,9 @@ mod tests {
     #[test]
     fn a_free_form_edge_keeps_its_carrier_and_interval() {
         use crate::history_records::{HistoricalEdgeCarrier, HistoricalEdgeCurve};
-        use cadmpeg_ir::geometry::{Curve, CurveGeometry};
-        use cadmpeg_ir::ids::{CurveId, EdgeId, VertexId};
-        use cadmpeg_ir::topology::{Edge, EdgeCarrier, ParameterInterval};
+        use cadmpeg_ir::topology::ParameterInterval;
 
-        let curve = CurveId::mint("f3d:test:curve#1").unwrap();
-        let brep = cadmpeg_asm::brep::AsmBrep {
-            curves: vec![Curve {
-                id: curve.clone(),
-                geometry: CurveGeometry::Solved(peaked_curve()),
-                parameter_range: None,
-                source_object: None,
-            }],
-            edges: vec![Edge {
-                id: EdgeId::mint("f3d:test:edge#1").unwrap(),
-                carrier: EdgeCarrier::new(Some(curve), Some([0.25, 0.75])).unwrap(),
-                ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                    VertexId::mint("f3d:test:vertex#1").unwrap(),
-                    VertexId::mint("f3d:test:vertex#2").unwrap(),
-                )),
-                tolerance: None,
-            }],
-            ..Default::default()
-        };
+        let brep = peaked_edge_brep([0.25, 0.75]);
         let samples = historical_edge_samples(&brep).unwrap();
         assert_eq!(samples.len(), 1);
         let SolvedCurveGeometry::Nurbs(nurbs) = peaked_curve() else {

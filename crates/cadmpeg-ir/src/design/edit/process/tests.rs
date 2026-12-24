@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a design edit marks and refreshes in the process and PMI layers.
 
+use crate::test_support::bare_feature;
+use crate::test_support::driven_parameter;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -15,7 +17,7 @@ use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use crate::design::expr::{parse, Expression, Neutral};
-use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::ids::{OperationId, ProcessParameterId, SetupId};
 use crate::design::options::{NativeOption, NativeOptions};
@@ -96,42 +98,14 @@ fn length(key: u32, text: &str, refs: &[ParameterRef], value: f64) -> DesignPara
 
 fn blank_parameter(key: u32) -> DesignParameter {
     DesignParameter {
-        id: parameter_id(key),
-        scope: definition(),
-        owner: None,
-        position: None,
         name: Some(NonBlankString::new(format!("p{key}")).unwrap()),
         kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
-        unit: None,
-        definition: ParameterDefinition::Driven,
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..driven_parameter(parameter_id(key), definition())
     }
 }
 
 fn native_feature(key: u32, operation: FeatureOperation) -> Feature {
-    Feature {
-        id: feature(key),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
-    }
+    bare_feature(feature(key), operation)
 }
 
 fn operation(key: u32, kind: &serde_json::Value) -> Operation {

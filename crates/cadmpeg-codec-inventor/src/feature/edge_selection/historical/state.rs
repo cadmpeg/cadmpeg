@@ -23,7 +23,8 @@ use crate::feature::history_states::Closed;
 // resource-cap: MAX_INPUT_STATES = 4
 const MAX_INPUT_STATES: usize = 8;
 
-/// Cap of live records that the state walk of one part inspects.
+/// Cap of the live records of the states in which a part resolves treatment
+/// edges, and of the named slots it looks up in the states after them.
 // resource-cap: MAX_INPUT_STATE_WORK = 4
 const MAX_INPUT_STATE_WORK: usize = 1 << 22;
 
@@ -340,10 +341,6 @@ pub(super) fn selected(
         if bounded || failure.is_some() {
             return;
         }
-        if !work.charge_by(work_units(versions.len())) {
-            bounded = true;
-            return;
-        }
         let Some(ordinal) = states
             .checked_sub(visit + 1)
             .and_then(|ordinal| u32::try_from(ordinal).ok())
@@ -351,6 +348,10 @@ pub(super) fn selected(
             return;
         };
         if after.contains(&ordinal) {
+            if !work.charge_by(work_units(named.len())) {
+                bounded = true;
+                return;
+            }
             newer.insert(
                 ordinal,
                 named
@@ -362,6 +363,10 @@ pub(super) fn selected(
         let Some(sources) = before.get(&ordinal) else {
             return;
         };
+        if !work.charge_by(work_units(versions.len())) {
+            bounded = true;
+            return;
+        }
         let later = ordinal
             .checked_add(1)
             .and_then(|later| newer.get(&later))

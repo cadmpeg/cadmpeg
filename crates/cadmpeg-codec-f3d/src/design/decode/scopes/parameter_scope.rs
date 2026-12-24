@@ -23,7 +23,7 @@ use super::coil::bind_coil_extent_from_parameters;
 use super::coil::exact_coil_discriminators;
 use super::coil::exact_coil_placement;
 use super::coil::exact_long_coil_transform;
-use super::combine::exact_combine_operation;
+use super::combine::{exact_combine_operation, MiddleLists};
 use super::component_constructions::bind_component_pattern_occurrences;
 use super::component_constructions::component_insert_construction;
 use super::component_constructions::exact_copy_paste_component_operation;
@@ -40,6 +40,7 @@ use super::direct_face::move_transform_prefix_losses;
 use super::direct_face::move_transform_references_loss;
 use super::draft::exact_draft_operation_with_owners;
 use super::emboss::exact_emboss_construction;
+use super::extrude::place_words::exact_extrude_target_words;
 use super::extrude::side_controls::exact_extrude_side_controls;
 use super::extrude::walls::{exact_extrude_walls, stores_wall_block};
 use super::extrude::{
@@ -268,6 +269,7 @@ struct StreamScopeContext<'a> {
     mesh_scope_ranges: &'a HashMap<u64, (usize, usize)>,
     placement_owners:
         &'a std::sync::OnceLock<Vec<crate::records::parameters::DesignParameterOwner>>,
+    joint_claims: &'a std::sync::OnceLock<super::assembly_v3::separate_joint::JointClaims>,
     sources: &'a ParameterScopeSources<'a>,
     mode: PrereqMode,
     owner_targets: &'a HashSet<u32>,
@@ -415,6 +417,7 @@ fn read_streams(
             }
         }
         let placement_owners = std::sync::OnceLock::new();
+        let joint_claims = std::sync::OnceLock::new();
         let stream_ctx = StreamScopeContext {
             scan,
             entry_name: &entry.name,
@@ -430,6 +433,7 @@ fn read_streams(
             paste_nodes: &paste_nodes,
             mesh_scope_ranges: &mesh_scope_ranges,
             placement_owners: &placement_owners,
+            joint_claims: &joint_claims,
             sources,
             mode,
             owner_targets: &owner_targets,
@@ -473,6 +477,13 @@ fn read_streams(
             &mut out[stream_scope_start..],
         )?;
         super::contour::bind(
+            bytes,
+            &records,
+            &stream_types,
+            sources,
+            &mut out[stream_scope_start..],
+        );
+        super::convert::bind(
             bytes,
             &records,
             &stream_types,
@@ -1076,10 +1087,16 @@ fn decode_header_chunk(
             let construction =
                 exact_fixed_fillet_parameters(bytes, records, &scope, parameters, parameter_owners);
             let sets = fillet_set_list(bytes, records, &scope, parameters, parameter_owners)
-                .map(|(sets, padding_assumed)| {
-                    if padding_assumed {
+                .map(|(sets, notes)| {
+                    if notes.run_flag_clear {
+                        losses.push(crate::loss::F3dLossCode::FeatureFilletRunFlagUnread.note(format!(
+                            "Fillet {} stores zero in the flag of its current flag run; the meaning of the flag is open (DR-390).",
+                            scope.id
+                        )));
+                    }
+                    if notes.padding_assumed {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletPaddingAssumed.note(format!(
-                            "Fillet {} stores nonzero bytes in the third byte of its compact flag run (DR-390) or in the padding of its current set frames (DR-4212B); they are read as padding.",
+                            "Fillet {} stores nonzero bytes in the third byte of its compact flag run (DR-390) or in the padding of its current flag run or current set frames (DR-4212B); they are read as padding.",
                             scope.id
                         )));
                     }
@@ -1172,8 +1189,14 @@ fn decode_header_chunk(
                 )));
         }
         {
-            let construction =
-                exact_combine_operation(bytes, records, &scope, stream_types, losses)?;
+            let middle_lists = MiddleLists::of(&scope, class_types);
+            let construction = exact_combine_operation(
+                bytes,
+                records,
+                &scope,
+                (stream_types, middle_lists),
+                losses,
+            )?;
             if let scope::DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
                 slot.operation = construction;
             }
@@ -1225,11 +1248,19 @@ fn decode_header_chunk(
                 parameter_owners,
             )?;
             if let Some(stored) = &construction {
-                let linked = records
+                let linked = matches!(
+                    stored.axis,
+                    crate::records::feature::patterns::DesignCircularPatternAxis::Inline { .. }
+                ) && records
                     .frames(stored.axis_record_index)
                     .any(|(start, end)| {
-                        end.checked_sub(start)
-                            == Some(crate::layout::circular_pattern_linked_axis_record::LEN)
+                        matches!(
+                            end.checked_sub(start),
+                            Some(
+                                crate::layout::circular_pattern_linked_axis_record::LEN
+                                    | crate::layout::rectangular_pattern_linked_extent_direction_record::LEN
+                            )
+                        )
                     });
                 if linked {
                     losses.push(
@@ -1283,6 +1314,28 @@ fn decode_header_chunk(
                 parameter_owners,
                 stream_types,
             )?;
+            if let Some(alignment) = &mut construction {
+                super::assembly_v3::separate_joint::bind(
+                    &super::assembly_v3::separate_joint::Sources {
+                        bytes,
+                        records,
+                        types: stream_types,
+                        owners: parameter_owners,
+                        occurrences: component_occurrences,
+                    },
+                    &scope,
+                    alignment,
+                    || {
+                        stream_ctx.joint_claims.get_or_init(|| {
+                            super::assembly_v3::separate_joint::joint_claims(
+                                bytes,
+                                records,
+                                stream_types,
+                            )
+                        })
+                    },
+                )?;
+            }
             if let Some(alignment) = construction
                 .as_mut()
                 .filter(|_| crate::design::assembly::rigid_as_built_scope(&scope))
@@ -1451,6 +1504,7 @@ fn decode_header_chunk(
                 *slot = link;
             }
         }
+        scope.item_name = super::item_name::read(bytes, records, &scope, stream_types);
         out.scopes.push(scope);
     }
     Ok(out)
@@ -2884,6 +2938,9 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         let extrude_side_controls = extrude_prologue.and_then(|prologue| {
             exact_extrude_side_controls(bytes, prologue, typed_references, reference_members)
         });
+        let extrude_target_words = extrude_prologue.and_then(|prologue| {
+            exact_extrude_target_words(bytes, prologue, typed_references, reference_members)
+        });
         let coil_discriminators = if family == Some(DesignFeatureFamily::Coil) {
             exact_coil_discriminators(bytes, start, paired_at, &kind, reference_members)
         } else {
@@ -3028,6 +3085,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 let construction = Some(scope::DesignExtrudeScope {
                     extrude_prologue: Some(prologue),
                     extrude_side_controls,
+                    extrude_target_words,
                     extrude_walls,
                     ..scope::DesignExtrudeScope::default()
                 });
@@ -3421,7 +3479,7 @@ fn named_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<NamedScopeR
 /// The custom label of a scope tail: after a nonzero ordinal and a zero
 /// word, an LP-UTF16 string of 1 to 256 code units without control
 /// characters. Returns the label and the tail-relative end of its text.
-fn tail_label(bytes: &[u8], kind_end: usize) -> Option<(String, usize)> {
+pub(super) fn tail_label(bytes: &[u8], kind_end: usize) -> Option<(String, usize)> {
     if View::u32_le_at(bytes, kind_end)? == 0
         || bytes.get(
             kind_end.checked_add(named_tail::ZERO_WORD)?

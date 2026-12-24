@@ -417,26 +417,37 @@ fn off_axis_first_directions_refuse_an_orthogonal_attachment_frame() {
     }
 }
 
+/// The plate of `fixture` whose direction slots 2, 33 and 34 hold
+/// `plate_slot`, `first` and `second`.
+fn plate_with_directions(
+    fixture: &Fixture,
+    plate_slot: cadmpeg_ir::units::UnitVector3,
+    first: cadmpeg_ir::units::UnitVector3,
+    second: Option<cadmpeg_ir::units::UnitVector3>,
+) -> Result<PlateOperands, PlateRefusal> {
+    plate(
+        &fixture.plate,
+        Some(&fixture.style),
+        |r| fixture.property(r),
+        Fixture::length,
+        |r| match r.index() {
+            2 => Some(plate_slot),
+            33 => Some(first),
+            34 => second,
+            _ => Fixture::direction(r),
+        },
+        cadmpeg_ir::units::UnitVector3::Z_AXIS,
+        cadmpeg_ir::units::UnitVector3::X_AXIS,
+    )
+}
+
 #[test]
 fn second_direction_is_antiparallel_to_v_only_with_a_reversed_first_direction() {
     use cadmpeg_ir::units::UnitVector3;
     let fixture = Fixture::new();
     // Normal Z and U axis X give V = Y.
     let run = |plate_slot: UnitVector3, first: UnitVector3, second: UnitVector3| {
-        plate(
-            &fixture.plate,
-            Some(&fixture.style),
-            |r| fixture.property(r),
-            Fixture::length,
-            |r| match r.index() {
-                2 => Some(plate_slot),
-                33 => Some(first),
-                34 => Some(second),
-                _ => Fixture::direction(r),
-            },
-            UnitVector3::Z_AXIS,
-            UnitVector3::X_AXIS,
-        )
+        plate_with_directions(&fixture, plate_slot, first, Some(second))
     };
     let (x, y) = (UnitVector3::X_AXIS, UnitVector3::Y_AXIS);
     let reversed_frame = run(x, x.reversed(), y.reversed()).expect("rotated frame");
@@ -460,19 +471,11 @@ fn an_oblique_second_direction_with_a_positive_v_component_keeps_the_forward_sid
     let fixture = Fixture::new();
     // Normal Z and U axis X give V = Y.
     let run = |first: UnitVector3, second: Vector3| {
-        plate(
-            &fixture.plate,
-            Some(&fixture.style),
-            |r| fixture.property(r),
-            Fixture::length,
-            |r| match r.index() {
-                2 => Some(first.reversed()),
-                33 => Some(first),
-                34 => UnitVector3::normalized(second),
-                _ => Fixture::direction(r),
-            },
-            UnitVector3::Z_AXIS,
-            UnitVector3::X_AXIS,
+        plate_with_directions(
+            &fixture,
+            first.reversed(),
+            first,
+            UnitVector3::normalized(second),
         )
     };
     let x = UnitVector3::X_AXIS;
@@ -498,19 +501,11 @@ fn attachment_directions_admit_v_axis_bend_lines_with_in_plane_second_direction(
     // Normal Z and U axis X give V = Y. With first along -Y, normal x (-Y) = +X;
     // with first along +Y, normal x (+Y) = -X.
     let run = |first: UnitVector3, second: Vector3| {
-        plate(
-            &fixture.plate,
-            Some(&fixture.style),
-            |r| fixture.property(r),
-            Fixture::length,
-            |r| match r.index() {
-                2 => Some(first.reversed()),
-                33 => Some(first),
-                34 => UnitVector3::normalized(second),
-                _ => Fixture::direction(r),
-            },
-            UnitVector3::Z_AXIS,
-            UnitVector3::X_AXIS,
+        plate_with_directions(
+            &fixture,
+            first.reversed(),
+            first,
+            UnitVector3::normalized(second),
         )
     };
     let (x, y) = (UnitVector3::X_AXIS, UnitVector3::Y_AXIS);
@@ -876,4 +871,104 @@ fn every_refusal_has_a_distinct_kebab_detail() {
             && !detail.starts_with('-')
             && !detail.ends_with('-')
     }));
+}
+
+fn shared_attachment(fixture: &Fixture) -> Option<String> {
+    unattached_bend(&fixture.plate, &fixture.bend, |reference| {
+        fixture.property(reference)
+    })
+    .map(PmDcFeatureProperty::id)
+}
+
+#[test]
+fn a_bend_repeats_the_operands_of_a_plate_without_an_attachment_selection() {
+    use crate::test_support::sheet_metal::{feature, reference};
+    let fixture = Fixture::unattached();
+    let attachment = fixture.property(reference(5)).expect("attachment").id();
+    assert_eq!(shared_attachment(&fixture), Some(attachment.clone()));
+
+    let mut body = Fixture::body();
+    body.plate = feature(100, &[1, 2, 3, 4, 5, 0, 46, 6, 7, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(shared_attachment(&body), Some(attachment));
+}
+
+#[test]
+fn a_bend_with_another_operand_or_a_stored_attachment_has_no_unattached_plate() {
+    use crate::test_support::sheet_metal::feature;
+    assert_eq!(shared_attachment(&Fixture::new()), None);
+    for plate in [
+        // A joined edge, a slot-6 reference, a selection list, and a relief of
+        // the plate.
+        [1, 2, 3, 4, 5, 6, 0, 6, 7, 0, 0, 0, 0, 0, 0, 13, 14],
+        [1, 2, 3, 4, 5, 0, 46, 6, 7, 0, 0, 0, 0, 0, 0, 13, 14],
+        [1, 2, 3, 4, 5, 0, 0, 6, 7, 0, 0, 0, 11, 0, 0, 13, 14],
+        [1, 2, 3, 4, 5, 0, 0, 6, 7, 0, 9, 0, 0, 0, 0, 13, 14],
+    ] {
+        let mut fixture = Fixture::unattached();
+        fixture.plate = feature(100, &plate);
+        assert_eq!(shared_attachment(&fixture), None, "{plate:?}");
+    }
+    for bend in [
+        // The edge collection, radius, thickness, attachment, and result.
+        [7, 25, 4, 5, 9, 0, 7, 10, 44, 13, 45],
+        [6, 26, 4, 5, 9, 0, 7, 10, 44, 13, 45],
+        [6, 25, 25, 5, 9, 0, 7, 10, 44, 13, 45],
+        [6, 25, 4, 9, 9, 0, 7, 10, 44, 13, 45],
+        [6, 25, 4, 5, 9, 0, 7, 10, 44, 14, 45],
+    ] {
+        let mut fixture = Fixture::unattached();
+        fixture.bend = feature(200, &bend);
+        assert_eq!(shared_attachment(&fixture), None, "{bend:?}");
+    }
+    let mut fixture = Fixture::unattached();
+    fixture.edit(6, |kind| {
+        *kind = PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::EdgeCollection,
+            items: crate::test_support::sheet_metal::list(&[1]),
+        };
+    });
+    assert_eq!(shared_attachment(&fixture), None);
+}
+
+fn controls_of(fixture: &Fixture) -> Option<BendControls> {
+    bend_controls(
+        &fixture.bend,
+        Some(&fixture.style),
+        |reference| fixture.property(reference),
+        Fixture::length,
+    )
+}
+
+#[test]
+fn a_bend_states_the_relief_and_transition_of_its_own_records() {
+    let read = controls_of(&Fixture::unattached()).expect("controls");
+    assert_eq!(read.relief.width.get(), 13.0);
+    assert_eq!(read.relief.depth.get(), 17.0);
+    assert_eq!(read.relief.minimum_remnant.get(), 0.0);
+    assert_eq!(read.relief.seam_gap.get(), 19.0);
+    assert_eq!(read.transition.get(), 23.0);
+}
+
+#[test]
+fn a_bend_control_of_another_form_states_no_relief() {
+    let mut fixture = Fixture::unattached();
+    fixture.edit(32, |kind| {
+        *kind = PmDcFeaturePropertyKind::SheetMetal {
+            definition: SheetMetalProperty::Enumeration {
+                type_value: 4,
+                value: 1,
+            },
+        };
+    });
+    assert_eq!(controls_of(&fixture), None);
+    let mut fixture = Fixture::unattached();
+    fixture.edit(31, |kind| {
+        *kind = PmDcFeaturePropertyKind::SheetMetal {
+            definition: SheetMetalProperty::Enumeration {
+                type_value: 304,
+                value: 1,
+            },
+        };
+    });
+    assert_eq!(controls_of(&fixture), None);
 }

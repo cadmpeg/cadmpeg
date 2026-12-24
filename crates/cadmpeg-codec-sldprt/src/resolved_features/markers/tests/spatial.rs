@@ -29,6 +29,12 @@ use crate::resolved_features::markers::reference_cells;
 use crate::resolved_features::markers::relation_bindings;
 use crate::resolved_features::markers::sketch_input_entities;
 use crate::resolved_features::markers::spatial_sketches;
+use crate::test_support::history::bare_lane;
+use crate::test_support::history::history;
+use crate::test_support::records::{feature_lane, feature_node, history_feature, input_class};
+use crate::test_support::sketch_records::{
+    marker_payload, put_marker_head, put_marker_point, put_spatial_point,
+};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::Point3;
 use std::collections::BTreeMap;
@@ -53,6 +59,89 @@ fn current_compact_spatial_point_marker(
         marker[start..start + 8].copy_from_slice(&value.to_le_bytes());
     }
     marker
+}
+
+/// An operand of `kind` on entity `entity_index`, with no reference.
+fn bare_operand(kind: FeatureInputOperandKind, entity_index: u16) -> FeatureInputOperand {
+    FeatureInputOperand {
+        offset: 0,
+        reference_ref: String::new(),
+        kind,
+        entity_index,
+        entity_ref: None,
+    }
+}
+
+/// The driving scalar `"scalar"` of the lane `"lane"` and the feature `feature`
+/// at `offset`, of value `1`.
+fn binding_scalar(
+    feature: &str,
+    offset: u64,
+    operands: Vec<FeatureInputOperand>,
+) -> FeatureInputScalar {
+    FeatureInputScalar {
+        id: "scalar".into(),
+        parent: "lane".into(),
+        feature_ref: Some(feature.into()),
+        ordinal: 0,
+        offset,
+        object_id: Some(1),
+        name: "name".into(),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
+        role: FeatureInputScalarRole::Driving,
+        operands,
+        archive_class: None,
+        archive_object_id: None,
+    }
+}
+
+/// The 3D-sketch feature `native_ref`, of kind `kind`, projects from `lane`
+/// onto the node `suffix` as one sketch of the points at y = 15 and y = -15.
+#[track_caller]
+fn assert_projects_point_pair(native_ref: &str, kind: &str, suffix: &str, lane: &FeatureInputLane) {
+    let history = FeatureHistory {
+        id: "sldprt:history".into(),
+        ..history(vec![NativeFeature {
+            parent: "sldprt:history".into(),
+            source_id: FeatureSource::from_value(1),
+            ..history_feature(native_ref, "3D Sketch", kind, Some("mo3DProfileFeature_c"))
+        }])
+    };
+    let mut nodes = vec![feature_node(
+        FeatureId::mint(format!("sldprt:model:feature#{suffix}")).expect("identity grammar"),
+        Some("3D Sketch"),
+        native_ref,
+        Role::SpatialSketch(None),
+    )];
+
+    let (sketches, entities) =
+        spatial_sketches(&mut nodes, &[history], std::slice::from_ref(lane), None);
+
+    assert_eq!(sketches.len(), 1);
+    assert_eq!(entities.len(), 2);
+    assert!(matches!(entities[0].geometry.definition(),
+        SpatialSketchGeometryDefinition::Point { position }
+            if *position == Point3::new(0.0, 15.0, 5.0)
+    ));
+    assert!(matches!(entities[1].geometry.definition(),
+        SpatialSketchGeometryDefinition::Point { position }
+            if *position == Point3::new(0.0, -15.0, 5.0)
+    ));
+    assert!(matches!(
+        &nodes[0].role,
+        Role::SpatialSketch(Some(sketch))
+            if sketch.as_str() == format!("sldprt:model:spatial-sketch#{suffix}")
+    ));
+}
+
+/// A legacy marker record of `len` bytes with its head written, followed by
+/// the marker of the next record.
+fn bounded_legacy_record(len: usize) -> Vec<u8> {
+    let mut payload = vec![0; len + LEGACY_SKETCH_MARKER.len()];
+    payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
+    payload[5..13].fill(0xff);
+    payload[len..].copy_from_slice(LEGACY_SKETCH_MARKER);
+    payload
 }
 
 #[test]
@@ -149,17 +238,10 @@ fn reference_cells_copy_operand_identity() {
 
 #[test]
 fn current_spatial_point_marker_decodes_model_coordinates() {
-    let mut payload = vec![0; 90];
-    payload[..SKETCH_MARKER.len()].copy_from_slice(SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(SKETCH_MARKER, 90);
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[64..66].copy_from_slice(&[0x0e, 0x00]);
-    for (index, value) in [0.125_f64, -0.25, 0.375].into_iter().enumerate() {
-        let start = 66 + index * 8;
-        payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_spatial_point(&mut payload, 64, [0.125_f64, -0.25, 0.375]);
 
     assert_eq!(
         marker_spatial_coordinates(&payload, 0),
@@ -174,17 +256,11 @@ fn legacy_spatial_point_marker_decodes_model_coordinates() {
     let offset = 4;
     let mut payload = vec![0; 94];
     payload[..offset].copy_from_slice(&1u32.to_le_bytes());
-    payload[offset..offset + LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[offset + 5..offset + 13].fill(0xff);
-    payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    put_marker_head(&mut payload, offset, LEGACY_SKETCH_MARKER);
     payload[offset + 17..offset + 21].copy_from_slice(&2u32.to_le_bytes());
     payload[offset + 23..offset + 27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[offset + 27..offset + 29].copy_from_slice(&1u16.to_le_bytes());
-    payload[offset + 64..offset + 66].copy_from_slice(&[0x0e, 0x00]);
-    for (index, value) in [0.125_f64, -0.25, 0.375].into_iter().enumerate() {
-        let start = offset + 66 + index * 8;
-        payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_spatial_point(&mut payload, offset + 64, [0.125_f64, -0.25, 0.375]);
 
     assert_eq!(
         marker_spatial_coordinates(&payload, offset),
@@ -245,11 +321,7 @@ fn packed_legacy_spatial_point_uses_compact_coordinate_offset() {
     payload[19..25].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[29] = 0x05;
     payload[40..48].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[48..50].copy_from_slice(&[0x0e, 0x00]);
-    for (index, value) in [0.125_f64, -0.25, 0.375].into_iter().enumerate() {
-        let start = 50 + index * 8;
-        payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_spatial_point(&mut payload, 48, [0.125_f64, -0.25, 0.375]);
 
     assert_eq!(
         marker_spatial_coordinates(&payload, 0),
@@ -365,73 +437,10 @@ fn compact_spatial_profile_points_project_and_ignore_unindexed_anchors() {
     }
 
     let lane = FeatureInputLane {
-        id: lane_id.into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities,
+        ..feature_lane(lane_id, payload)
     };
-    let history = FeatureHistory {
-        id: "sldprt:history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![NativeFeature {
-            id: native_ref.into(),
-            parent: "sldprt:history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(1),
-            ordinal: 0,
-            name: "3D Sketch".into(),
-            kind: "3D Sketch".into(),
-            input_class: Some("mo3DProfileFeature_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    };
-    let mut nodes = vec![Node {
-        id: FeatureId::mint("sldprt:model:feature#spatial").expect("identity grammar"),
-        name: Some("3D Sketch".into()),
-        suppressed: false,
-        native_ref: native_ref.into(),
-        role: Role::SpatialSketch(None),
-        references: Vec::new(),
-        repeats: None,
-    }];
-
-    let (sketches, entities) =
-        spatial_sketches(&mut nodes, &[history], std::slice::from_ref(&lane), None);
-
-    assert_eq!(sketches.len(), 1);
-    assert_eq!(entities.len(), 2);
-    assert!(matches!(entities[0].geometry.definition(),
-        SpatialSketchGeometryDefinition::Point { position }
-            if *position == Point3::new(0.0, 15.0, 5.0)
-    ));
-    assert!(matches!(entities[1].geometry.definition(),
-        SpatialSketchGeometryDefinition::Point { position }
-            if *position == Point3::new(0.0, -15.0, 5.0)
-    ));
-    assert!(matches!(
-        &nodes[0].role,
-        Role::SpatialSketch(Some(sketch))
-            if sketch.as_str() == "sldprt:model:spatial-sketch#spatial"
-    ));
+    assert_projects_point_pair(native_ref, "3D Sketch", "spatial", &lane);
 }
 
 #[test]
@@ -463,74 +472,10 @@ fn current_indexed_profile_spatial_points_project_from_indexed_markers() {
     }
 
     let lane = FeatureInputLane {
-        id: lane_id.into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities,
+        ..feature_lane(lane_id, payload)
     };
-    let history = FeatureHistory {
-        id: "sldprt:history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![NativeFeature {
-            id: native_ref.into(),
-            parent: "sldprt:history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(1),
-            ordinal: 0,
-            name: "3D Sketch".into(),
-            kind: "Sketch".into(),
-            input_class: Some("mo3DProfileFeature_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    };
-    let mut nodes = vec![Node {
-        id: FeatureId::mint("sldprt:model:feature#spatial-indexed-profile")
-            .expect("identity grammar"),
-        name: Some("3D Sketch".into()),
-        suppressed: false,
-        native_ref: native_ref.into(),
-        role: Role::SpatialSketch(None),
-        references: Vec::new(),
-        repeats: None,
-    }];
-
-    let (sketches, entities) =
-        spatial_sketches(&mut nodes, &[history], std::slice::from_ref(&lane), None);
-
-    assert_eq!(sketches.len(), 1);
-    assert_eq!(entities.len(), 2);
-    assert!(matches!(entities[0].geometry.definition(),
-        SpatialSketchGeometryDefinition::Point { position }
-            if *position == Point3::new(0.0, 15.0, 5.0)
-    ));
-    assert!(matches!(entities[1].geometry.definition(),
-        SpatialSketchGeometryDefinition::Point { position }
-            if *position == Point3::new(0.0, -15.0, 5.0)
-    ));
-    assert!(matches!(
-        &nodes[0].role,
-        Role::SpatialSketch(Some(sketch))
-            if sketch.as_str() == "sldprt:model:spatial-sketch#spatial-indexed-profile"
-    ));
+    assert_projects_point_pair(native_ref, "Sketch", "spatial-indexed-profile", &lane);
 }
 
 #[test]
@@ -538,17 +483,11 @@ fn object_indexed_spatial_point_uses_compact_coordinates() {
     let offset = 4;
     let mut payload = vec![0; offset + 82];
     payload[..offset].copy_from_slice(&1u32.to_le_bytes());
-    payload[offset..offset + LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[offset + 5..offset + 13].fill(0xff);
-    payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    put_marker_head(&mut payload, offset, LEGACY_SKETCH_MARKER);
     payload[offset + 17..offset + 21].copy_from_slice(&5u32.to_le_bytes());
     payload[offset + 23..offset + 27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[offset + 27..offset + 29].copy_from_slice(&1u16.to_le_bytes());
-    payload[offset + 56..offset + 58].copy_from_slice(&[0x0e, 0x00]);
-    for (index, value) in [0.035_f64, 0.0, 0.1415].into_iter().enumerate() {
-        let start = offset + 58 + index * 8;
-        payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_spatial_point(&mut payload, offset + 56, [0.035_f64, 0.0, 0.1415]);
 
     assert_eq!(
         marker_spatial_coordinates(&payload, offset),
@@ -568,18 +507,11 @@ fn object_indexed_spatial_point_uses_compact_coordinates() {
 
 #[test]
 fn extended_spatial_point_marker_uses_compact_coordinate_offset() {
-    let mut payload = vec![0; 82];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 82);
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[56..58].copy_from_slice(&[0x0e, 0x00]);
-    for (index, value) in [-0.125_f64, 0.25, -0.375].into_iter().enumerate() {
-        let start = 58 + index * 8;
-        payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_spatial_point(&mut payload, 56, [-0.125_f64, 0.25, -0.375]);
 
     assert_eq!(
         marker_spatial_coordinates(&payload, 0),
@@ -589,18 +521,11 @@ fn extended_spatial_point_marker_uses_compact_coordinate_offset() {
 
 #[test]
 fn extended_kind_one_spatial_point_uses_wide_coordinate_offset() {
-    let mut payload = vec![0; 90];
-    payload[..LEGACY_EXTENDED_SKETCH_MARKER.len()].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_EXTENDED_SKETCH_MARKER, 90);
     payload[17..21].copy_from_slice(&1u32.to_le_bytes());
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[27..29].copy_from_slice(&1u16.to_le_bytes());
-    payload[64..66].copy_from_slice(&[0x0e, 0x00]);
-    for (index, value) in [-0.125_f64, 0.25, -0.375].into_iter().enumerate() {
-        let start = 66 + index * 8;
-        payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_spatial_point(&mut payload, 64, [-0.125_f64, 0.25, -0.375]);
 
     assert_eq!(
         marker_spatial_coordinates(&payload, 0),
@@ -613,19 +538,12 @@ fn extended_spatial_relation_handle_uses_wide_model_coordinates() {
     let offset = 4;
     let mut payload = vec![0; offset + 90];
     payload[..offset].copy_from_slice(&7u32.to_le_bytes());
-    payload[offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len()]
-        .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[offset + 5..offset + 13].fill(0xff);
-    payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    put_marker_head(&mut payload, offset, LEGACY_EXTENDED_SKETCH_MARKER);
     payload[offset + 17..offset + 21].copy_from_slice(&4u32.to_le_bytes());
     payload[offset + 23..offset + 27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[offset + 27..offset + 29].copy_from_slice(&1u16.to_le_bytes());
     payload[offset + 48..offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[offset + 64..offset + 66].copy_from_slice(&[0x0e, 0x00]);
-    for (index, value) in [0.0235_f64, 0.01, -0.075].into_iter().enumerate() {
-        let start = offset + 66 + index * 8;
-        payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_spatial_point(&mut payload, offset + 64, [0.0235_f64, 0.01, -0.075]);
 
     assert_eq!(
         marker_spatial_coordinates(&payload, offset),
@@ -640,17 +558,10 @@ fn extended_object_indexed_spatial_point_uses_wide_coordinate_offset() {
     let offset = 4;
     let mut payload = vec![0; offset + 90];
     payload[..offset].copy_from_slice(&1u32.to_le_bytes());
-    payload[offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len()]
-        .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    payload[offset + 5..offset + 13].fill(0xff);
-    payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    put_marker_head(&mut payload, offset, LEGACY_EXTENDED_SKETCH_MARKER);
     payload[offset + 23..offset + 27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
     payload[offset + 27..offset + 29].copy_from_slice(&1u16.to_le_bytes());
-    payload[offset + 64..offset + 66].copy_from_slice(&[0x0e, 0x00]);
-    for (index, value) in [-0.125_f64, 0.25, -0.375].into_iter().enumerate() {
-        let start = offset + 66 + index * 8;
-        payload[start..start + 8].copy_from_slice(&value.to_le_bytes());
-    }
+    put_spatial_point(&mut payload, offset + 64, [-0.125_f64, 0.25, -0.375]);
 
     assert_eq!(
         marker_spatial_coordinates(&payload, offset),
@@ -662,33 +573,13 @@ fn extended_object_indexed_spatial_point_uses_wide_coordinate_offset() {
 
 #[test]
 fn relation_binding_requires_family_operand_signature() {
-    let class = FeatureInputClass {
-        id: "class".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: 10,
-        name: "sgLLDist".into(),
-    };
-    let operand = |kind, entity_index| FeatureInputOperand {
-        offset: 0,
-        reference_ref: String::new(),
-        kind,
-        entity_index,
-        entity_ref: None,
-    };
-    let scalar = |kind| FeatureInputScalar {
-        id: "scalar".into(),
-        parent: "lane".into(),
-        feature_ref: Some("sketch".into()),
-        ordinal: 0,
-        offset: 20,
-        object_id: Some(1),
-        name: "name".into(),
-        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
-        role: FeatureInputScalarRole::Driving,
-        operands: vec![operand(kind, 0), operand(kind, 1)],
-        archive_class: None,
-        archive_object_id: None,
+    let class = input_class("class", "lane", 10, "sgLLDist");
+    let scalar = |kind| {
+        binding_scalar(
+            "sketch",
+            20,
+            vec![bare_operand(kind, 0), bare_operand(kind, 1)],
+        )
     };
 
     assert_eq!(
@@ -716,34 +607,22 @@ fn relation_binding_requires_family_operand_signature() {
 
 #[test]
 fn relation_binding_with_ambiguous_declarations_is_withheld() {
-    let class = |offset: u64, name: &str| FeatureInputClass {
-        id: format!("class-{offset}"),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset,
-        name: name.into(),
-    };
-    let operand = |entity_index| FeatureInputOperand {
-        offset: 0,
-        reference_ref: String::new(),
-        kind: FeatureInputOperandKind::Native(NativeOperandTag::TAG_8152),
-        entity_index,
-        entity_ref: None,
-    };
-    let scalar = FeatureInputScalar {
-        id: "scalar".into(),
-        parent: "lane".into(),
-        feature_ref: Some("sketch".into()),
-        ordinal: 0,
-        offset: 30,
-        object_id: Some(1),
-        name: "name".into(),
-        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
-        role: FeatureInputScalarRole::Driving,
-        operands: vec![operand(0), operand(1)],
-        archive_class: None,
-        archive_object_id: None,
-    };
+    let class =
+        |offset: u64, name: &str| input_class(&format!("class-{offset}"), "lane", offset, name);
+    let scalar = binding_scalar(
+        "sketch",
+        30,
+        vec![
+            bare_operand(
+                FeatureInputOperandKind::Native(NativeOperandTag::TAG_8152),
+                0,
+            ),
+            bare_operand(
+                FeatureInputOperandKind::Native(NativeOperandTag::TAG_8152),
+                1,
+            ),
+        ],
+    );
 
     assert!(relation_bindings(
         "lane",
@@ -757,34 +636,21 @@ fn relation_binding_with_ambiguous_declarations_is_withheld() {
 
 #[test]
 fn scoped_relation_binding_does_not_cross_feature_interval() {
-    let class = FeatureInputClass {
-        id: "class".into(),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset: 10,
-        name: "sgPntPntDist".into(),
-    };
-    let operand = |entity_index| FeatureInputOperand {
-        offset: 0,
-        reference_ref: String::new(),
-        kind: FeatureInputOperandKind::Native(NativeOperandTag::TAG_8152),
-        entity_index,
-        entity_ref: None,
-    };
-    let scalar = FeatureInputScalar {
-        id: "scalar".into(),
-        parent: "lane".into(),
-        feature_ref: Some("second".into()),
-        ordinal: 0,
-        offset: 120,
-        object_id: Some(1),
-        name: "name".into(),
-        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
-        role: FeatureInputScalarRole::Driving,
-        operands: vec![operand(0), operand(1)],
-        archive_class: None,
-        archive_object_id: None,
-    };
+    let class = input_class("class", "lane", 10, "sgPntPntDist");
+    let scalar = binding_scalar(
+        "second",
+        120,
+        vec![
+            bare_operand(
+                FeatureInputOperandKind::Native(NativeOperandTag::TAG_8152),
+                0,
+            ),
+            bare_operand(
+                FeatureInputOperandKind::Native(NativeOperandTag::TAG_8152),
+                1,
+            ),
+        ],
+    );
 
     assert!(relation_bindings(
         "lane",
@@ -818,10 +684,7 @@ fn marker_object_index_precedes_the_marker() {
 
 #[test]
 fn coordinate_marker_local_id_uses_the_variant_footer() {
-    let mut payload = vec![0; 142 + 5];
-    payload[..5].copy_from_slice(SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(SKETCH_MARKER, 142 + 5);
     payload[64..66].copy_from_slice(&[0x1e, 0x00]);
     payload[138..142].copy_from_slice(&41u32.to_le_bytes());
     payload[142..147].copy_from_slice(SKETCH_MARKER);
@@ -830,10 +693,7 @@ fn coordinate_marker_local_id_uses_the_variant_footer() {
 
 #[test]
 fn coordinate_less_geometry_locus_uses_the_variant_footer() {
-    let mut payload = vec![0; 142 + LEGACY_SKETCH_MARKER.len()];
-    payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 142 + LEGACY_SKETCH_MARKER.len());
     payload[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
     payload[138..142].copy_from_slice(&41u32.to_le_bytes());
     payload[142..].copy_from_slice(LEGACY_SKETCH_MARKER);
@@ -845,14 +705,9 @@ fn coordinate_less_geometry_locus_uses_the_variant_footer() {
 
 #[test]
 fn legacy_sketch_prefix_uses_the_shared_entity_body() {
-    let mut payload = vec![0; 142 + LEGACY_SKETCH_MARKER.len()];
-    payload[..5].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 142 + LEGACY_SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
-    payload[64..66].copy_from_slice(&[0x1e, 0x00]);
-    payload[66..74].copy_from_slice(&1.25f64.to_le_bytes());
-    payload[74..82].copy_from_slice(&(-2.5f64).to_le_bytes());
+    put_marker_point(&mut payload, 64, [1.25f64, -2.5f64]);
     payload[138..142].copy_from_slice(&41u32.to_le_bytes());
     payload[142..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
@@ -875,17 +730,12 @@ fn terminal_wide_geometry_locus_coordinate_record_is_a_point() {
         (LEGACY_SKETCH_MARKER, 1),
         (LEGACY_EXTENDED_SKETCH_MARKER, 2),
     ] {
-        let mut payload = vec![0; 142 + prefix.len()];
-        payload[..prefix.len()].copy_from_slice(prefix);
-        payload[5..13].fill(0xff);
-        payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+        let mut payload = marker_payload(prefix, 142 + prefix.len());
         payload[17..21].copy_from_slice(&code.to_le_bytes());
         payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
         payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
         payload[48..56].copy_from_slice(&1.0f64.to_le_bytes());
-        payload[64..66].copy_from_slice(&[0x1e, 0x00]);
-        payload[66..74].copy_from_slice(&0.025f64.to_le_bytes());
-        payload[74..82].copy_from_slice(&(-0.004f64).to_le_bytes());
+        put_marker_point(&mut payload, 64, [0.025f64, -0.004f64]);
         payload[92..96].copy_from_slice(&(-2i32).to_le_bytes());
         payload[138..142].copy_from_slice(&7u32.to_le_bytes());
         payload[142..].copy_from_slice(prefix);
@@ -916,17 +766,12 @@ fn terminal_wide_geometry_locus_coordinate_record_is_a_point() {
 
 #[test]
 fn compact_legacy_profile_coordinate_pairings_carry_points() {
-    let mut payload = vec![0; 120 + LEGACY_SKETCH_MARKER.len()];
-    payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
+    let mut payload = bounded_legacy_record(120);
     payload[13..17].copy_from_slice(&0u32.to_le_bytes());
     payload[17..23].copy_from_slice(&[0x00, 0x00, 0x05, 0x00, 0x01, 0x00]);
     payload[23..25].copy_from_slice(&1u16.to_le_bytes());
     payload[31] = 0x04;
-    payload[42..44].copy_from_slice(&[0x1e, 0x00]);
-    payload[44..52].copy_from_slice(&0.025f64.to_le_bytes());
-    payload[52..60].copy_from_slice(&(-0.004f64).to_le_bytes());
-    payload[120..].copy_from_slice(LEGACY_SKETCH_MARKER);
+    put_marker_point(&mut payload, 42, [0.025f64, -0.004f64]);
 
     assert_eq!(raw2(marker_coordinates(&payload, 0)), Some([0.025, -0.004]));
     let entities = sketch_input_entities(&payload, "lane");
@@ -947,18 +792,13 @@ fn compact_legacy_profile_coordinate_pairings_carry_points() {
 
 #[test]
 fn packed_legacy_geometry_locus_carries_profile_coordinates() {
-    let mut payload = vec![0; 126 + LEGACY_SKETCH_MARKER.len()];
-    payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
+    let mut payload = bounded_legacy_record(126);
     payload[13..17].copy_from_slice(&0u32.to_le_bytes());
     payload[17..23].copy_from_slice(&[0x00, 0x00, 0x05, 0x00, 0x01, 0x00]);
     payload[23..25].copy_from_slice(&1u16.to_le_bytes());
     payload[29] = 0x04;
     payload[40..48].copy_from_slice(&1.0f64.to_le_bytes());
-    payload[48..50].copy_from_slice(&[0x1e, 0x00]);
-    payload[50..58].copy_from_slice(&0.025f64.to_le_bytes());
-    payload[58..66].copy_from_slice(&(-0.004f64).to_le_bytes());
-    payload[126..].copy_from_slice(LEGACY_SKETCH_MARKER);
+    put_marker_point(&mut payload, 48, [0.025f64, -0.004f64]);
 
     assert_eq!(raw2(marker_coordinates(&payload, 0)), Some([0.025, -0.004]));
     let entities = sketch_input_entities(&payload, "lane");
@@ -980,15 +820,12 @@ fn packed_legacy_geometry_locus_carries_profile_coordinates() {
 
 #[test]
 fn compact_profile_curve_role_distinguishes_non_coordinate_lines() {
-    let mut payload = vec![0; 92 + LEGACY_SKETCH_MARKER.len()];
-    payload[..5].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
+    let mut payload = bounded_legacy_record(92);
     payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
     payload[23..27].copy_from_slice(&[0x05, 0x00, 0x01, 0x00]);
     payload[27..29].copy_from_slice(&2u16.to_le_bytes());
     payload[64..66].copy_from_slice(&0u16.to_le_bytes());
     payload[66..68].copy_from_slice(&1u16.to_le_bytes());
-    payload[92..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
     let entities = sketch_input_entities(&payload, "lane");
 
@@ -1107,17 +944,12 @@ fn extended_geometry_values_share_the_coordinate_record_layout() {
     for size in [134, 138, 140, 144] {
         let mut payload = vec![0; offset + size + LEGACY_EXTENDED_SKETCH_MARKER.len()];
         payload[..offset].copy_from_slice(&7u32.to_le_bytes());
-        payload[offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len()]
-            .copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-        payload[offset + 5..offset + 13].fill(0xff);
-        payload[offset + 13..offset + 17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+        put_marker_head(&mut payload, offset, LEGACY_EXTENDED_SKETCH_MARKER);
         payload[offset + 23..offset + 29].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
         payload[offset + 31..offset + 39]
             .copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
         payload[offset + 48..offset + 56].copy_from_slice(&1.0f64.to_le_bytes());
-        payload[offset + 56..offset + 58].copy_from_slice(&[0x1e, 0x00]);
-        payload[offset + 58..offset + 66].copy_from_slice(&1.25f64.to_le_bytes());
-        payload[offset + 66..offset + 74].copy_from_slice(&(-2.5f64).to_le_bytes());
+        put_marker_point(&mut payload, offset + 56, [1.25f64, -2.5f64]);
         payload[offset + size..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
 
         for native_code in 0u32..=2 {
@@ -1584,20 +1416,10 @@ fn spatial_curves_preserve_ordinary_construction_and_unread_states() {
         },
     ];
     let lane = FeatureInputLane {
-        id: lane_id.into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names,
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities,
+        ..bare_lane(lane_id)
     };
     let history = FeatureHistory {
         id: "sldprt:history".into(),

@@ -3,12 +3,13 @@
 use super::*;
 use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
 use crate::records::feature::combine::DesignCombineBodyNode;
+use crate::records::feature::scope::DesignScopePayload;
 
 fn pair(stream: &str, ordinal: u32, suffix: u64, body: &str) -> DesignBodyBinding {
     let offset = 20 + u64::from(ordinal) * 100;
     DesignBodyBinding::try_from(DesignBodyBindingWire {
         id: format!("{stream}:design-body-binding#{offset}"),
-        stream: stream.strip_prefix("f3d:").unwrap().into(),
+        stream: stream.rsplit([':', '@']).next().unwrap().into(),
         component_owner: None,
         component_owner_unresolved: false,
         history_only: false,
@@ -192,4 +193,138 @@ fn an_unstored_input_has_no_cached_resolution() {
     assert_eq!(bound(&body, &pool, &[]), None);
     let empty = LiveState::default();
     assert_eq!(bound(&body, &pool, &[&empty]), None);
+}
+
+const DESIGN: &str = "f3d:Design/BulkStream.dat";
+const PASTE: &str = "f3d:Design/BulkStream.dat:design-parameter-scope#10";
+
+/// What the source suffixes 7 and 8 of a paste in the stream `stream` name.
+fn copied_from(
+    stream: &str,
+    bindings: Vec<DesignBodyBinding>,
+    head_consumed: &HeadConsumed,
+) -> BTreeMap<u64, BodyId> {
+    let copies = serde_json::from_str(
+        r#"{"body_group_record_index":100,"body_group_class_tag":"264","body_group_byte_offset":100,"body_operand_record_indices":[101,102],"body_operand_record_offsets":[126,137],"relation_record_index":103,"relation_class_tag":"264","relation_byte_offset":200,"source_body_entity_suffixes":[7,8],"source_body_entity_suffix_offsets":[225,255],"copied_body_entity_suffixes":[51,52],"copied_body_entity_suffix_offsets":[240,270]}"#,
+    )
+    .unwrap();
+    let id = PASTE.replace(DESIGN, stream);
+    let records = Records {
+        design_parameter_scopes: vec![DesignParameterScope::empty(
+            &id,
+            DesignScopePayload::CopyPasteBodies(Some(copies)),
+            10,
+        )],
+        design_body_bindings: bindings,
+        ..Records::default()
+    };
+    let mut sources = copy_sources(&records, head_consumed);
+    sources.remove(id.as_str()).unwrap()
+}
+
+fn named(rows: &[(u64, &str)]) -> BTreeMap<u64, BodyId> {
+    rows.iter()
+        .map(|(suffix, body)| (*suffix, BodyId::mint(*body).unwrap()))
+        .collect()
+}
+
+#[test]
+fn a_paste_source_names_the_one_body_of_its_suffix() {
+    let first = || pair(DESIGN, 0, 7, "f3d:brep:entity#1");
+    let none = HeadConsumed::new();
+    let one = named(&[(7, "f3d:brep:entity#1")]);
+    assert_eq!(
+        copied_from(
+            DESIGN,
+            vec![first(), pair(DESIGN, 1, 8, "f3d:brep:entity#2")],
+            &none
+        ),
+        named(&[(7, "f3d:brep:entity#1"), (8, "f3d:brep:entity#2")])
+    );
+    // No pair of the suffix 8.
+    assert_eq!(copied_from(DESIGN, vec![first()], &none), one);
+    // Two candidates for the suffix 8.
+    let two = vec![
+        first(),
+        pair(DESIGN, 1, 8, "f3d:brep:entity#2"),
+        pair(DESIGN, 2, 8, "f3d:brep:entity#3"),
+    ];
+    assert_eq!(copied_from(DESIGN, two, &none), one);
+    // A second pair of the suffix 8 that names no body.
+    let mut unnamed = pair(DESIGN, 2, 8, "f3d:brep:entity#3");
+    unnamed.body = None;
+    let open = vec![first(), pair(DESIGN, 1, 8, "f3d:brep:entity#2"), unnamed];
+    assert_eq!(copied_from(DESIGN, open, &none), one);
+    // One body for both suffixes.
+    let shared = vec![first(), pair(DESIGN, 1, 8, "f3d:brep:entity#1")];
+    assert!(copied_from(DESIGN, shared, &none).is_empty());
+}
+
+#[test]
+fn a_paste_source_does_not_name_a_body_that_another_suffix_names() {
+    let first = || pair(DESIGN, 0, 7, "f3d:brep:entity#1");
+    let none = HeadConsumed::new();
+    let other = |stream| vec![first(), pair(stream, 1, 9, "f3d:brep:entity#1")];
+    assert!(copied_from(DESIGN, other(DESIGN), &none).is_empty());
+    // The other suffix belongs to another Design stream.
+    assert_eq!(
+        copied_from(DESIGN, other("f3d:Other/BulkStream.dat"), &none),
+        named(&[(7, "f3d:brep:entity#1")])
+    );
+    // The history-only pair of the other suffix stores the same body key.
+    let mut consumed = pair(DESIGN, 0, 9, "f3d:brep:entity#1");
+    consumed.history_only = true;
+    consumed.body = None;
+    assert!(copied_from(DESIGN, vec![first(), consumed], &none).is_empty());
+    // The Extrude and Revolve join keeps the body.
+    let records = Records {
+        design_body_bindings: other(DESIGN),
+        ..Records::default()
+    };
+    assert_eq!(
+        collect(&records, &[tail(&[7])], &none).values().next(),
+        Some(&Some(StoredBody::Held(
+            BodyId::mint("f3d:brep:entity#1").unwrap()
+        )))
+    );
+}
+
+#[test]
+fn a_paste_source_can_be_a_body_that_a_later_item_consumes() {
+    let consumed = || {
+        let mut row = pair(DESIGN, 0, 7, "f3d:brep:entity#1");
+        row.history_only = true;
+        row.body = None;
+        vec![row]
+    };
+    let head = |body: &str| {
+        HeadConsumed::from([(("BREP.a.smbh".to_owned(), 1), BodyId::mint(body).unwrap())])
+    };
+    assert_eq!(
+        copied_from(DESIGN, consumed(), &head("f3d:brep:entity#1")),
+        named(&[(7, "f3d:brep:entity#1")])
+    );
+    assert!(copied_from(DESIGN, consumed(), &HeadConsumed::new()).is_empty());
+    // The history head of another archive member with an equal BREP blob name.
+    assert!(copied_from(DESIGN, consumed(), &head("f3d:part.f3d@brep:entity#1")).is_empty());
+}
+
+#[test]
+fn a_paste_source_reads_the_body_map_of_its_own_archive_member() {
+    let member = "f3d:part.f3d@Design/BulkStream.dat";
+    let rows = || {
+        vec![
+            pair(DESIGN, 0, 7, "f3d:brep:entity#1"),
+            pair(member, 0, 7, "f3d:part.f3d@brep:entity#1"),
+        ]
+    };
+    let none = HeadConsumed::new();
+    assert_eq!(
+        copied_from(DESIGN, rows(), &none),
+        named(&[(7, "f3d:brep:entity#1")])
+    );
+    assert_eq!(
+        copied_from(member, rows(), &none),
+        named(&[(7, "f3d:part.f3d@brep:entity#1")])
+    );
 }
