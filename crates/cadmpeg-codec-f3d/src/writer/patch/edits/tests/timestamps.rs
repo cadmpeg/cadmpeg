@@ -67,25 +67,22 @@ fn timestamp_patch_keeps_identity_after_native_storage_sorts_records() {
         .findings
         .iter()
         .any(|finding| finding.check == cadmpeg_ir::report::check::Check::ArenaOrder));
-    crate::test_support::assert_patch_declined(
-        &unordered,
-        Some(&fidelity),
-        "unchanged timestamp-id set",
-    );
-    let mut patched = Vec::new();
-    let report = F3dCodec
-        .plan(EncodeInput::new(&target, Some(&fidelity)))
-        .and_then(|plan| plan.write_to(&mut patched))
-        .expect("patch timestamps after record-list reordering");
-    assert!(matches!(
-        report.write_path(),
-        cadmpeg_ir::report::export::WritePath::Patched { .. }
-    ));
-    let result = crate::test_support::native_fixture::decode_full(&patched);
-    let actual = f3d_native(result.ir())
-        .creation_timestamps
-        .into_iter()
-        .map(|timestamp| (timestamp.id.clone(), timestamp))
-        .collect::<BTreeMap<_, _>>();
-    assert_eq!(actual, expected);
+    for edited in [&unordered, &target] {
+        let mut patched = Vec::new();
+        let report = F3dCodec
+            .plan(EncodeInput::new(edited, Some(&fidelity)))
+            .and_then(|plan| plan.write_to(&mut patched))
+            .expect("patch timestamps after record-list reordering");
+        assert!(matches!(
+            report.write_path(),
+            cadmpeg_ir::report::export::WritePath::Patched { .. }
+        ));
+        let result = crate::test_support::native_fixture::decode_full(&patched);
+        let actual = f3d_native(result.ir())
+            .creation_timestamps
+            .into_iter()
+            .map(|timestamp| (timestamp.id.clone(), timestamp))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(actual, expected);
+    }
 }

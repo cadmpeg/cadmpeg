@@ -43,62 +43,9 @@ const EPS_FC05_TANGENT_RESIDUAL: f64 = 1.0e-9;
 const EPS_FC05_CAP_AXIS: f64 = 1.0e-9;
 
 pub(in crate::decode) fn point_on_carrier(point: [f64; 3], carrier: CarrierEquation) -> bool {
-    match carrier {
-        CarrierEquation::Plane(plane) => {
-            let residual = dot(plane.normal, point) - dot(plane.normal, plane.origin);
-            residual.abs() <= EPS_ON_CARRIER
-        }
-        CarrierEquation::Cylinder(cylinder) => {
-            let Some(axis) = normalize(cylinder.axis) else {
-                return false;
-            };
-            let relative = std::array::from_fn(|index| point[index] - cylinder.origin[index]);
-            let axial = dot(relative, axis);
-            let radial: [f64; 3] =
-                std::array::from_fn(|index| relative[index] - axial * axis[index]);
-            (radial[0].hypot(radial[1]).hypot(radial[2]) - cylinder.radius).abs()
-                <= EPS_ON_CARRIER * cylinder.radius
-        }
-        CarrierEquation::Cone(cone) => {
-            let (Some(axis), Some(x_axis)) =
-                (normalize(cone.axis()), normalize(cone.ref_direction()))
-            else {
-                return false;
-            };
-            if dot(axis, x_axis).abs() > EPS_ORTHO {
-                return false;
-            }
-            let y_axis = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(axis)
-                    .cross(cadmpeg_ir::math::Vector3::from(x_axis)),
-            );
-            let relative = std::array::from_fn(|index| point[index] - cone.origin()[index]);
-            let axial = dot(relative, axis);
-            let radius = cone.radius() + axial * cone.half_angle().tan();
-            let radial_x = dot(relative, x_axis);
-            let radial_y = dot(relative, y_axis) / cone.ratio();
-            (radial_x.hypot(radial_y) - radius.abs()).abs() <= EPS_ON_CARRIER * radius.abs()
-        }
-        CarrierEquation::Sphere(sphere) => {
-            let relative: [f64; 3] =
-                std::array::from_fn(|index| point[index] - sphere.center[index]);
-            (relative[0].hypot(relative[1]).hypot(relative[2]) - sphere.radius).abs()
-                <= EPS_ON_CARRIER * sphere.radius
-        }
-        CarrierEquation::Torus(torus) => {
-            let Some(axis) = normalize(torus.axis) else {
-                return false;
-            };
-            let relative = std::array::from_fn(|index| point[index] - torus.center[index]);
-            let axial = dot(relative, axis);
-            let radial: [f64; 3] =
-                std::array::from_fn(|index| relative[index] - axial * axis[index]);
-            let tube_distance =
-                (radial[0].hypot(radial[1]).hypot(radial[2]) - torus.major_radius).hypot(axial);
-            (tube_distance - torus.minor_radius).abs()
-                <= EPS_ON_CARRIER * torus.minor_radius.max(torus.major_radius)
-        }
-    }
+    carrier
+        .distance_and_radius(point)
+        .is_some_and(|(distance, radius)| distance.abs() <= EPS_ON_CARRIER * radius.unwrap_or(1.0))
 }
 
 fn tangent_sphere_point(first: SphereEquation, second: SphereEquation) -> Option<[f64; 3]> {

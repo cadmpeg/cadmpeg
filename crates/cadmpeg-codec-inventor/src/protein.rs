@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundSnapshot, CompoundStreamId};
-use cadmpeg_container::{ArchiveSnapshot, EntryRecord};
+use cadmpeg_container::{ArchiveSnapshot, EntryRecord, MemberPath};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, ByteRange, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::Identity;
@@ -232,25 +232,22 @@ fn read_member<'a, T>(
     entry: &EntryRecord,
     read: impl FnOnce() -> Result<Option<T>, CodecError>,
 ) -> Result<(PartOutcome<'a>, Option<T>), CodecError> {
-    let framing = archive.validate_member(&entry.name);
-    let namespace = validate_entry_name(&entry.name);
-    let part = member_part(
-        payload,
-        ordinal,
-        entry,
-        framing.is_ok() && namespace.is_ok(),
-    )?;
-    let (outcome, value) = if let Err(error) = framing {
-        (PartOutcome::damaged(part, &error), None)
-    } else {
-        match ctx.run_part(|| {
-            namespace?;
-            read()
-        })? {
-            Ok(Some(value)) => (PartOutcome::admitted(part), Some(value)),
-            Ok(None) => (PartOutcome::inventory(part), None),
-            Err(error) => (PartOutcome::refused(part, Cause::Unreadable, &error), None),
+    let part = member_part(payload, ordinal, entry)?;
+    if let Err(error) = archive.validate_member(&entry.name) {
+        return Ok((PartOutcome::damaged(part, &error), None));
+    }
+    let (outcome, value) = match ctx.run_part(|| {
+        if MemberPath::of(&entry.name) == MemberPath::Unsafe {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor Protein package has unsafe entry name {:?}",
+                entry.name
+            )));
         }
+        read()
+    })? {
+        Ok(Some(value)) => (PartOutcome::admitted(part), Some(value)),
+        Ok(None) => (PartOutcome::inventory(part), None),
+        Err(error) => (PartOutcome::refused(part, Cause::Unreadable, &error), None),
     };
     Ok((outcome, value))
 }
@@ -259,18 +256,14 @@ fn member_part<'a>(
     payload: View<'a>,
     ordinal: usize,
     entry: &EntryRecord,
-    use_payload: bool,
 ) -> Result<Part<'a>, CodecError> {
-    let declaration = entry.declaration_range();
-    let stored = if use_payload {
-        entry.stored_range().ok()
-    } else {
-        None
-    };
-    let (offset, bytes) = stored
-        .and_then(|span| member_bytes(payload, span))
-        .or_else(|| member_bytes(payload, declaration))
-        .unwrap_or((declaration.start, &[]));
+    let (offset, bytes) =
+        entry
+            .evidence(payload)
+            .map_or((entry.declaration_range().start, &[][..]), |stored| {
+                let offset = u64_from_index(stored.start() - payload.start());
+                (offset, stored.window())
+            });
     Ok(Part::at(
         "inventor",
         "protein-member",
@@ -290,22 +283,6 @@ fn member_bytes(payload: View<'_>, span: ByteRange) -> Option<(u64, &[u8])> {
     Some((span.start, payload.window().get(start..end)?))
 }
 
-fn validate_entry_name(name: &str) -> Result<(), CodecError> {
-    if name.is_empty()
-        || name.starts_with('/')
-        || name.contains('\\')
-        || name.contains('\0')
-        || name
-            .split('/')
-            .any(|component| matches!(component, "" | "." | ".."))
-    {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor Protein package has unsafe entry name {name:?}"
-        )));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use crate::test_support::test_fixtures::paged_instance;
@@ -314,17 +291,9 @@ mod tests {
     use cadmpeg_test_support::bytes::push_lp;
     use cadmpeg_test_support::zip_fixture;
 
-    use super::{
-        decode_instances_from, parse_stream, validate_entry_name, ParsedProtein, ProteinInstances,
-    };
+    use super::{decode_instances_from, parse_stream, ParsedProtein, ProteinInstances};
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::decode::View;
-
-    #[test]
-    fn unsafe_protein_entry_name_is_rejected() {
-        let error = validate_entry_name("../escape").expect_err("unsafe path rejected");
-        assert!(error.to_string().contains("../escape"));
-    }
 
     #[test]
     fn malformed_protein_remains_an_inventory_state() {

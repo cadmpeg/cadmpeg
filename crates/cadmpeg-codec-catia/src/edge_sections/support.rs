@@ -39,6 +39,11 @@ const TRIED_SEEDS: usize = 3;
 /// Distance, in millimetres, beyond which a foot is searched from the seeds. A
 /// point that is not farther from its surface has its foot.
 const SEARCHED_MM: f64 = 0.1;
+/// Largest distance, in millimetres, between the poles of a span over which a
+/// surface stays in place.
+const STILL_MM: f64 = 1.0e-9;
+/// Largest change of a weight over such a span, as a part of the weight.
+const STILL_WEIGHT: f64 = 1.0e-11;
 
 /// The closest point of a surface with the unit normal and the partials there.
 #[derive(Clone, Copy)]
@@ -123,6 +128,19 @@ pub(crate) struct Support<'index, 'ir> {
     /// Points of the surface over its parameter box, from the first search
     /// that needs them.
     seeds: OnceCell<Vec<(Point2, SurfacePartials)>>,
+    /// The still intervals of each parameter of the NURBS surface that the
+    /// carrier evaluates.
+    still: OnceCell<[Vec<Still>; 2]>,
+}
+
+/// An interval of one parameter over which a surface stays in place. The poles
+/// there differ by their rounding, which gives the partials any direction.
+struct Still {
+    from: f64,
+    /// The first parameter after the interval.
+    to: f64,
+    /// The nearest parameter at which the surface moves.
+    beside: f64,
 }
 
 impl<'index, 'ir> Support<'index, 'ir> {
@@ -140,6 +158,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
         let of = |carrier| Self {
             carrier,
             seeds: OnceCell::new(),
+            still: OnceCell::new(),
         };
         match surface.geometry.solved() {
             Some(SolvedSurfaceGeometry::Unknown { .. }) | None => {}
@@ -225,6 +244,22 @@ impl<'index, 'ir> Support<'index, 'ir> {
         }
     }
 
+    /// `uv` on `solved`, the NURBS surface of the carrier, outside the still
+    /// intervals.
+    fn beside_still(&self, solved: &SolvedSurfaceGeometry, uv: Point2) -> Point2 {
+        let SolvedSurfaceGeometry::Nurbs(nurbs) = solved else {
+            return uv;
+        };
+        let [u, v] = self.still.get_or_init(|| still_intervals(nurbs));
+        let beside = |value: f64, still: &[Still]| {
+            still
+                .iter()
+                .find(|still| still.from <= value && value < still.to)
+                .map_or(value, |still| still.beside)
+        };
+        Point2::new(beside(uv.u, u), beside(uv.v, v))
+    }
+
     pub(crate) fn partials(
         &self,
         ctx: &DecodeContext<'_>,
@@ -232,6 +267,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
     ) -> Result<Option<SurfacePartials>, ResourceLimit> {
         match &self.carrier {
             Carrier::Solved(solved) => {
+                let uv = self.beside_still(solved, uv);
                 let found = cadmpeg_ir::eval::surface_partials_solved(ctx, solved, uv.u, uv.v);
                 Ok(finite_or_refusal(found)?.map(SurfacePartials::into_raw))
             }
@@ -239,6 +275,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
                 direct: Some(Direct::Offset(base, distance)),
                 ..
             } => {
+                let uv = self.beside_still(base, uv);
                 let second =
                     cadmpeg_ir::eval::surface_second_partials_solved(ctx, base, uv.u, uv.v);
                 let Some(second) = finite_or_refusal(second)? else {
@@ -270,6 +307,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
                 direct: Some(Direct::Offset(base, distance)),
                 ..
             } => {
+                let uv = self.beside_still(base, uv);
                 let Some(at) = finite_or_refusal(cadmpeg_ir::eval::surface_partials_solved(
                     ctx, base, uv.u, uv.v,
                 ))?
@@ -314,7 +352,10 @@ impl<'index, 'ir> Support<'index, 'ir> {
             }
             Carrier::Solved(SolvedSurfaceGeometry::Nurbs(_)) | Carrier::Construction { .. } => near,
             Carrier::Solved(solved) => {
-                let uv = cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point);
+                let nearest = solved
+                    .nearest_point(point)
+                    .map_or(point, cadmpeg_ir::units::FinitePoint3::get);
+                let uv = cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, nearest);
                 return match uv {
                     Some(uv) => self.foot_at(ctx, uv.get()),
                     None => Ok(None),
@@ -524,6 +565,76 @@ fn nurbs_domain(nurbs: &NurbsSurface) -> [Option<[f64; 2]>; 2] {
         knot_domain(nurbs.u_degree(), nurbs.u_knots(), nurbs.u_count()),
         knot_domain(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count()),
     ]
+}
+
+/// The still intervals of the parameters of `nurbs`.
+fn still_intervals(nurbs: &NurbsSurface) -> [Vec<Still>; 2] {
+    let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
+    let moves = |from: [usize; 2], to: [usize; 2]| {
+        let pole = |[u, v]: [usize; 2]| nurbs.pole(u, v).map(cadmpeg_ir::units::FinitePoint3::get);
+        let weight = |[u, v]: [usize; 2]| {
+            nurbs
+                .weight(u, v)
+                .map_or(1.0, cadmpeg_ir::scalar::NonZeroReal::get)
+        };
+        let (before, after) = (weight(from), weight(to));
+        pole(from)
+            .zip(pole(to))
+            .is_none_or(|(from, to)| from.distance(to) > STILL_MM)
+            || (after - before).abs() > STILL_WEIGHT * before.abs()
+    };
+    let [u_domain, v_domain] = nurbs_domain(nurbs);
+    [
+        still_lane(nurbs.u_degree(), nurbs.u_knots(), u_domain, |u| {
+            (0..v_count).any(|v| moves([u, v], [u + 1, v]))
+        }),
+        still_lane(nurbs.v_degree(), nurbs.v_knots(), v_domain, |v| {
+            (0..u_count).any(|u| moves([u, v], [u, v + 1]))
+        }),
+    ]
+}
+
+/// The still intervals of one parameter, whose pole `index` differs from the
+/// next one where `moves(index)`. A surface that stays in place over its whole
+/// `domain` has none.
+fn still_lane(
+    degree: u32,
+    knots: &[f64],
+    domain: Option<[f64; 2]>,
+    moves: impl Fn(usize) -> bool,
+) -> Vec<Still> {
+    let (Some([start, end]), Ok(degree)) = (domain, usize::try_from(degree)) else {
+        return Vec::new();
+    };
+    let mut intervals = Vec::<[f64; 2]>::new();
+    for (index, pair) in knots.windows(2).enumerate().skip(degree) {
+        let [low, high] = [pair[0], pair[1]];
+        if low >= end {
+            break;
+        }
+        if low >= high || (index - degree..index).any(&moves) {
+            continue;
+        }
+        match intervals.last_mut() {
+            Some(last) if last[1] >= low => last[1] = high,
+            _ => intervals.push([low, high]),
+        }
+    }
+    intervals
+        .into_iter()
+        .filter_map(|[from, high]| {
+            // A knot belongs to the span after it, and the end to the last span.
+            let to = if high < end { high } else { high.next_up() };
+            let beside = if from > start {
+                from.next_down()
+            } else if high < end {
+                high
+            } else {
+                return None;
+            };
+            Some(Still { from, to, beside })
+        })
+        .collect()
 }
 
 /// The partials of a construction, from its points where it states none.

@@ -8,9 +8,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::convert::truncate_f64_to_i64;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
@@ -303,7 +303,7 @@ pub(super) fn select(
     for &index in &cover.rosters {
         if let (Some(lifted), Placement::Stored(classes)) = (&lifted[index], &placed[index]) {
             for (&vertex, &class) in lifted.topology.vertex_refs.iter().zip(classes) {
-                positions.insert(vertex, stored.positions[class]);
+                positions.insert(vertex, stored.positions.points()[class]);
             }
         }
     }
@@ -311,7 +311,7 @@ pub(super) fn select(
         topology
             .vertex_refs
             .iter()
-            .map(|vertex| positions.get(vertex).copied())
+            .map(|vertex| FinitePoint3::new(*positions.get(vertex)?))
             .collect()
     } else {
         None
@@ -366,7 +366,7 @@ fn without_coordinates(
 /// The stored coordinates of the result populations.
 pub(super) struct StoredResults {
     /// Distinct positions.
-    positions: Vec<FinitePoint3>,
+    positions: PointGrid<Point3, 3>,
     /// How many result vertices the file stores at each position.
     multiplicity: Vec<usize>,
     /// The sorted positions of each population, repeated as a table repeats
@@ -375,7 +375,6 @@ pub(super) struct StoredResults {
     /// The populations are vertex tables. A display mesh also stores positions
     /// that are not vertices.
     exact: bool,
-    grid: HashMap<[i64; 3], Vec<usize>>,
 }
 
 /// The rosters that account for the stored results.
@@ -415,26 +414,18 @@ impl StoredResults {
 
     fn new(populations: &[Vec<FinitePoint3>], exact: bool) -> Self {
         let mut stored = Self {
-            positions: Vec::new(),
+            positions: PointGrid::new(RESULT_VERTEX_TOLERANCE),
             multiplicity: Vec::new(),
             populations: Vec::new(),
             exact,
-            grid: HashMap::new(),
         };
         let merge = if exact { 0.0 } else { RESULT_VERTEX_TOLERANCE };
         for population in populations {
             let mut named = Vec::new();
             for &point in population {
                 let class = stored.nearest(point.get(), merge).unwrap_or_else(|| {
-                    let class = stored.positions.len();
-                    stored.positions.push(point);
                     stored.multiplicity.push(0);
-                    stored
-                        .grid
-                        .entry(cell(point.get()))
-                        .or_default()
-                        .push(class);
-                    class
+                    stored.positions.push(point.get())
                 });
                 if exact {
                     stored.multiplicity[class] += 1;
@@ -454,33 +445,17 @@ impl StoredResults {
     }
 
     fn nearest(&self, point: Point3, tolerance: f64) -> Option<usize> {
-        let [x, y, z] = cell(point);
-        let mut best: Option<(f64, usize)> = None;
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    let [Some(x), Some(y), Some(z)] =
-                        [x.checked_add(dx), y.checked_add(dy), z.checked_add(dz)]
-                    else {
-                        continue;
-                    };
-                    let key = [x, y, z];
-                    for &class in self.grid.get(&key).into_iter().flatten() {
-                        let distance = self.positions[class].get().distance(point);
-                        if distance <= tolerance && best.is_none_or(|(least, _)| distance < least) {
-                            best = Some((distance, class));
-                        }
-                    }
-                }
-            }
-        }
-        best.map(|(_, class)| class)
+        self.positions
+            .nearby(point)
+            .filter(|(_, distance)| *distance <= tolerance)
+            .min_by(|(left, near), (right, far)| near.total_cmp(far).then(left.cmp(right)))
+            .map(|(class, _)| class)
     }
 
     /// How many populations have a row without a vertex. A population with a
     /// vertex for each row uses these vertices up, the shortest one first.
     fn unaccounted(&self, vertices: &[FinitePoint3]) -> usize {
-        let mut free = vec![0usize; self.positions.len()];
+        let mut free = vec![0usize; self.multiplicity.len()];
         for vertex in vertices {
             if let Some(class) = self.nearest(vertex.get(), RESULT_VERTEX_TOLERANCE) {
                 free[class] += 1;
@@ -688,12 +663,6 @@ fn contains_all(longer: &[usize], shorter: &[usize]) -> bool {
     shorter
         .iter()
         .all(|wanted| rest.by_ref().any(|found| found == wanted))
-}
-
-/// Grid cell of a position. The cell edge is the selection tolerance.
-fn cell(point: Point3) -> [i64; 3] {
-    [point.x, point.y, point.z]
-        .map(|value| truncate_f64_to_i64((value / RESULT_VERTEX_TOLERANCE).floor()).unwrap_or(0))
 }
 
 #[cfg(test)]

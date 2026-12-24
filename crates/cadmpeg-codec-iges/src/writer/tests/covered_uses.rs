@@ -567,7 +567,7 @@ fn an_unbounded_parameter_curve_on_a_seam_is_not_discarded() {
         .find(|other| other.owner_loop == coedge.owner_loop && other.id != coedge.id)
         .expect("another use");
     other.edge = coedge.edge;
-    let (result, losses) = super::super::unbounded_uses::omit_unbounded_uses(&ir);
+    let (result, losses) = super::super::unbounded_uses::bound_or_omit_uses(&ir);
     assert!(losses.is_empty());
     assert_eq!(result.geometry.coedges[0].pcurves[0].pcurve, pcurve_id);
 }

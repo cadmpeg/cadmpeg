@@ -21,6 +21,7 @@ mod cam;
 use std::borrow::Cow;
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::parallelism::Schedule;
 
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::native::NativeToken;
@@ -70,6 +71,20 @@ fn index_selected_body_key(
     let mut keys = std::collections::HashSet::new();
     keys.insert(body_key);
     index.insert(name, keys);
+}
+
+/// Whether `bindings` name the BREP entry `entry` and only for bodies outside
+/// the current model. Such a blob decodes and gives no current body.
+fn names_past_bodies_only(
+    bindings: &[crate::records::bodies::DesignBodyBinding],
+    entry: &str,
+) -> bool {
+    let blob = entry.rsplit('/').next().unwrap_or(entry);
+    let mut pairs = bindings
+        .iter()
+        .filter(|binding| binding.blob_name() == blob)
+        .peekable();
+    pairs.peek().is_some() && pairs.all(|binding| binding.history_only)
 }
 
 fn body_visibility_for<'m>(
@@ -956,10 +971,7 @@ fn give_up_unparsed_parameter_records(
             given_up.push(ctx.give_up_part(
                 part,
                 Cause::Undecoded,
-                crate::loss::give_up_error(
-                    Cause::Undecoded,
-                    "F3D parameter frame matches no parameter grammar",
-                ),
+                Cause::Undecoded.error("F3D parameter frame matches no parameter grammar"),
             )?);
         }
     }
@@ -1724,6 +1736,8 @@ struct F3dDecodeSession<'a> {
     token: NativeToken,
     scan: &'a ContainerScan<'a>,
     native: F3dNative,
+    /// The face tag groups that [`Brep::replaced_subentity_tags`] gives.
+    replaced_subentity_tags: Vec<crate::records::sketch_links::PersistentSubentityTag>,
     ir: CadIr,
     source_attributes: std::collections::BTreeMap<String, String>,
     report: DecodeBody,
@@ -1753,7 +1767,7 @@ impl<'a> F3dDecodeSession<'a> {
         ctx: &'a DecodeContext<'a>,
         scan: &'a ContainerScan<'a>,
         primary_model_brep: &BrepFacts,
-        brep: Brep,
+        mut brep: Brep,
         body_visibilities: Vec<crate::records::bodies::BodyVisibility>,
         undecoded_candidates: usize,
         session_state: DecodeSessionState,
@@ -1767,6 +1781,7 @@ impl<'a> F3dDecodeSession<'a> {
             mut given_up,
             native_compact,
         } = session_state;
+        let replaced_subentity_tags = std::mem::take(&mut brep.replaced_subentity_tags);
         let mut untyped = std::collections::BTreeSet::new();
         let stats = &brep.asm.stats;
         if undecoded_candidates != 0
@@ -1875,6 +1890,7 @@ impl<'a> F3dDecodeSession<'a> {
                 token,
                 scan,
                 native,
+                replaced_subentity_tags,
                 ir,
                 source_attributes,
                 report,
@@ -1950,6 +1966,7 @@ impl<'a> F3dDecodeSession<'a> {
                 token,
                 scan,
                 native,
+                replaced_subentity_tags: Vec::new(),
                 ir,
                 source_attributes,
                 report,
@@ -2113,12 +2130,7 @@ impl<'a> F3dDecodeSession<'a> {
     /// stores one, from where the history decode starts, each holding Design
     /// content.
     fn give_up_design_sources(&mut self, cause: Cause, failure: &str) -> Result<(), CodecError> {
-        let error = || {
-            crate::loss::give_up_error(
-                cause,
-                format_args!("design intent was not decoded: {failure}"),
-            )
-        };
+        let error = || cause.error(format!("design intent was not decoded: {failure}"));
         let scan = self.scan;
         for entry in &scan.entries {
             if scan.is_design_stream(entry, ContainerRole::Bulkstream)
@@ -2341,6 +2353,7 @@ impl<'a> F3dDecodeSession<'a> {
                 assets: &model.assets,
                 tolerances: &self.ir.tolerances,
                 persistent_subentity_tags: &self.native.persistent_subentity_tags,
+                replaced_subentity_tags: &self.replaced_subentity_tags,
                 path: match path {
                     FinalizePath::Geometry(_) => design_intent::DesignPath::Geometry,
                     FinalizePath::Bodyless(_) => design_intent::DesignPath::Bodyless,
@@ -2908,6 +2921,11 @@ impl<'a> F3dDecodeSession<'a> {
                     Ok(None) | Err(_) => false,
                 };
                 let brep_streams = container::design_breps(scan).count();
+                let holds_past_bodies_only = !self.native.design_body_bindings.is_empty()
+                    && !declares_current_body(
+                        &self.native.design_body_bindings,
+                        &self.native.design_body_members,
+                    );
                 apply_carrier_classification(
                     &mut self.report,
                     &DesignCarriers {
@@ -2915,7 +2933,11 @@ impl<'a> F3dDecodeSession<'a> {
                         unjoined_mesh_containers: mesh_projection.unjoined,
                         paramesh_entries: container::paramesh_entries(scan).count(),
                         brep_entries: container::brep_entries(scan).count(),
-                        brep_streams,
+                        current_brep_streams: if holds_past_bodies_only {
+                            0
+                        } else {
+                            brep_streams
+                        },
                         selected_brep_streams: if inputs.model_body_maps_empty {
                             0
                         } else {
@@ -3289,7 +3311,6 @@ fn project_document(
     pre_compact: Option<PreCompactHook>,
 ) -> Result<AuthoredDecoded, CodecError> {
     let depth = decoded.body.transfer.depth();
-    let mut projected = crate::design_v11::Projected::default();
     let mut annotations = std::mem::take(&mut decoded.source_fidelity.annotations);
     let sources = crate::design_v11::Sources {
         body_tails,
@@ -3303,13 +3324,13 @@ fn project_document(
         history_owners: &decoded.history_owners,
         fidelity: &decoded.source_fidelity,
     };
-    cadmpeg_ir::design::projection::project_layer(
+    let projected = cadmpeg_ir::design::projection::project_layer(
         ctx,
-        "f3d",
+        &cadmpeg_ir::codec_id!("f3d"),
         &mut decoded.ir,
         &mut decoded.body.losses,
         |ir, losses| {
-            projected = crate::design_v11::project(
+            crate::design_v11::project(
                 ctx,
                 token,
                 ir,
@@ -3326,10 +3347,10 @@ fn project_document(
                     ..Default::default()
                 },
                 losses,
-            )?;
-            Ok(())
+            )
         },
-    )?;
+    )?
+    .unwrap_or_default();
     decoded.source_fidelity.annotations = annotations;
     if projected.modeling_history_omitted {
         decoded.body.omit(Product::ModelingHistory);
@@ -3529,8 +3550,10 @@ fn decode_scanned_document<'a>(
         let mut primary_kernel: Option<KernelFraming> = None;
         let qualify_ids = model_selection.blob_names.len() > 1;
         let mut brep = Brep::default();
+        let mut past_tags = Vec::new();
         let mut body_visibilities = Vec::new();
         let mut decoded_brep_count = 0usize;
+        let mut past_brep_count = 0usize;
         let all_body_visibility = match all_body_visibility {
             Some(vis) => vis,
             None => crate::design::decode::body::decode_all_body_visibility(scan)?,
@@ -3581,6 +3604,13 @@ fn decode_scanned_document<'a>(
                 for (&candidate, stream) in wave_breps.iter().zip(streams) {
                     let stream = stream?;
                     brep_given_up.extend(stream.given_up);
+                    past_tags.extend(stream.past_tags);
+                    if stream.part.is_none()
+                        && !matches!(stream.outcome, ModelBrepOutcome::Failed { .. })
+                        && names_past_bodies_only(&unbound_body_bindings, &candidate.name)
+                    {
+                        past_brep_count += 1;
+                    }
                     if matches!(stream.outcome, ModelBrepOutcome::Failed { .. })
                         || !matches!(brep_outcome, ModelBrepOutcome::Failed { .. })
                     {
@@ -3605,6 +3635,7 @@ fn decode_scanned_document<'a>(
             },
         )?;
         drop(selected);
+        brep.add_past_tags(past_tags);
         if let Some(primary_model_brep) = primary_model_brep {
             let resolved_primary = primary_kernel.map(|kernel| {
                 let mut facts = primary_model_brep.clone();
@@ -3618,7 +3649,7 @@ fn decode_scanned_document<'a>(
                 primary_ref,
                 brep,
                 body_visibilities,
-                model_breps.len() - decoded_brep_count,
+                model_breps.len() - decoded_brep_count - past_brep_count,
                 DecodeSessionState {
                     token,
                     admitted_entities,
@@ -3907,10 +3938,7 @@ fn project_mesh_bodies(
                     ctx,
                     &entry.name,
                     cause,
-                    crate::loss::give_up_error(
-                        cause,
-                        format_args!("F3D mesh bodies could not be decoded: {e}"),
-                    ),
+                    cause.error(format!("F3D mesh bodies could not be decoded: {e}")),
                 )?);
             }
             if given_up.len() == before {
@@ -4310,7 +4338,9 @@ pub(crate) struct DesignCarriers {
     pub(crate) paramesh_entries: usize,
     /// Binary and text BREP entries, whether or not their payload opened.
     pub(crate) brep_entries: usize,
-    pub(crate) brep_streams: usize,
+    /// BREP streams, or `0` where every body that the Design names is in the
+    /// past of the design.
+    pub(crate) current_brep_streams: usize,
     /// BREP streams that the model-body maps select.
     pub(crate) selected_brep_streams: usize,
     /// Every selected modern model-body map has zero pairs and no basename.
@@ -4349,7 +4379,11 @@ pub(crate) fn apply_carrier_classification(
         .checked_sub(carriers.unjoined_mesh_containers)
         .filter(|containers| *containers > 0);
     if carriers.decoded_meshes > 0 {
-        apply_mesh_body_classification(report, carriers.brep_streams, carriers.decoded_meshes);
+        apply_mesh_body_classification(
+            report,
+            carriers.current_brep_streams,
+            carriers.decoded_meshes,
+        );
     } else if !assembly {
         if let (Some(untransferred_mesh_containers), 0) =
             (untransferred_mesh_containers, carriers.brep_entries)
@@ -4392,8 +4426,12 @@ pub(crate) fn apply_carrier_classification(
 ///
 /// Mesh bodies use tessellation as their geometry carrier. The report marks
 /// geometry as transferred and records vertex precision.
-fn apply_mesh_body_classification(report: &mut DecodeBody, brep_streams: usize, bodies: usize) {
-    if brep_streams > 0 {
+fn apply_mesh_body_classification(
+    report: &mut DecodeBody,
+    current_brep_streams: usize,
+    bodies: usize,
+) {
+    if current_brep_streams > 0 {
         return;
     }
     report.losses.retain(|loss| {
@@ -4723,11 +4761,9 @@ fn decode_result(
     })
 }
 
-/// Commits each given-up part whose stub the document does not hold yet, and
-/// returns the loss of each part it commits. A part whose stub the document
-/// holds is a span already given up, as when two directory entries name one
-/// stored span: it adds no stub and no loss. The stub of an archive entry
-/// links to the product definition of the file that holds the archive.
+/// Commits the given-up parts and returns their losses. The stub of an
+/// archive entry links to the product definition of the file that holds the
+/// archive.
 pub(crate) fn commit_parts(
     ctx: &DecodeContext<'_>,
     parts: impl IntoIterator<Item = GivenUpPart>,
@@ -4735,18 +4771,11 @@ pub(crate) fn commit_parts(
     fidelity: &mut cadmpeg_ir::SourceFidelity,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     let owner = file_definition(&ir.model).map(cadmpeg_ir::ids::Identity::from);
-    let mut losses = Vec::new();
-    for part in parts {
-        if fidelity.retained_record(part.id().as_str()).is_some() {
-            continue;
-        }
-        let part = match &owner {
-            Some(owner) if part.kind() == container::ENTRY_PART => part.contained_in(owner.clone()),
-            _ => part,
-        };
-        losses.push(part.commit(ctx, ir, fidelity)?);
-    }
-    Ok(losses)
+    let parts = parts.into_iter().map(|part| match &owner {
+        Some(owner) if part.kind() == container::ENTRY_PART => part.contained_in(owner.clone()),
+        _ => part,
+    });
+    GivenUpPart::commit_all(parts, ctx, ir, fidelity)
 }
 
 /// The definition the decoded file holds at its top: the prototype of its
@@ -5024,8 +5053,9 @@ fn finish_annotations(
     macro_rules! note_family {
         ($family:expr, $tag:literal) => {{
             let rows = &$family;
-            let chunk = rows.len().div_ceil(cadmpeg_core::parallelism()).max(4096);
-            let parts = crate::scoped::ordered(rows.len().div_ceil(chunk), |index| {
+            let workers = cadmpeg_core::parallelism();
+            let chunk = rows.len().div_ceil(workers).max(4096);
+            let parts = Schedule::at_once(workers).map(rows.len().div_ceil(chunk), |index| {
                 let mut local = AnnotationBuilder::new();
                 for entity in &rows[index * chunk..rows.len().min((index + 1) * chunk)] {
                     let key = cadmpeg_ir::ids::Identity::new(&entity.id)
@@ -5848,6 +5878,8 @@ fn reserve_brep_capacities(
 
 struct ModelStream {
     outcome: ModelBrepOutcome,
+    /// The tag groups of the bodies outside the current model.
+    past_tags: Vec<crate::records::sketch_links::PersistentSubentityTag>,
     given_up: Vec<GivenUpPart>,
     part: Option<Brep>,
     visibilities: Vec<crate::records::bodies::BodyVisibility>,
@@ -6098,12 +6130,13 @@ impl SelectedBreps {
                     ctx,
                     &candidate.name,
                     cause,
-                    crate::loss::give_up_error(cause, failure),
+                    cause.error(failure.to_string()),
                 )?;
                 return Ok(ModelStream {
                     outcome: ModelBrepOutcome::Failed {
                         stream: candidate.name.clone(),
                     },
+                    past_tags: Vec::new(),
                     given_up: given_up.into_iter().collect(),
                     part: None,
                     visibilities: Vec::new(),
@@ -6134,11 +6167,24 @@ impl SelectedBreps {
         let holds_geometry = !part.asm.surfaces.is_empty()
             || !part.asm.points.is_empty()
             || !part.asm.faces.is_empty();
+        let mut past_tags = Vec::new();
         if let Some(keys) = selected_body_keys
             .get(blob_name)
             .filter(|_| !no_bodies && holds_geometry)
         {
-            part.retain_body_keys(ctx, keys, reads_ordinals)?;
+            past_tags = match map_selectors.get(blob_name) {
+                Some(all) => part.retain_current_bodies(ctx, keys, all, reads_ordinals)?,
+                None => {
+                    part.retain_body_keys(ctx, keys, reads_ordinals)?;
+                    Vec::new()
+                }
+            };
+        }
+        if let Some(namespace) = qualify_ids
+            .then(|| crate::brep::brep_identity_namespace(&candidate.name))
+            .flatten()
+        {
+            past_tags = crate::brep::graph_ops::qualify_tags(ctx, past_tags, namespace)?;
         }
         // The give-up follows the body selection, so that each shell it
         // marks is a shell the document keeps.
@@ -6165,6 +6211,7 @@ impl SelectedBreps {
         {
             return Ok(ModelStream {
                 outcome,
+                past_tags,
                 given_up,
                 part: None,
                 visibilities,
@@ -6230,6 +6277,7 @@ impl SelectedBreps {
         }
         Ok(ModelStream {
             outcome,
+            past_tags,
             given_up,
             part: Some(part),
             visibilities,
@@ -6392,6 +6440,7 @@ fn build_geometry_ir(
         sketch_curve_links,
         persistent_design_links,
         persistent_subentity_tags,
+        replaced_subentity_tags: _,
         creation_timestamps,
         sketch_region_bodies_omitted: _,
         ordinal_blobs: _,
@@ -6521,6 +6570,9 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote>
             F3dLossCode::TopologyFaceBoundaryUnstated,
             format!("ASM {loss}"),
         ),
+        AsmLoss::FacesWithoutSurface { .. } => {
+            (F3dLossCode::TopologyFacesNotEmitted, format!("{loss}."))
+        }
         AsmLoss::SurfaceUndecoded { faces } => (
             F3dLossCode::SurfaceShapeNotDecoded,
             format!(

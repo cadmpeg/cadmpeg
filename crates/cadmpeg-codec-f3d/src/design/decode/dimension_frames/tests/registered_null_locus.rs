@@ -27,7 +27,7 @@ pub(super) fn archive(bulk: &[u8], registered: Option<u64>) -> Vec<u8> {
     use std::io::{Cursor, Write};
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(STREAM, stored).unwrap();
     zip.write_all(bulk).unwrap();

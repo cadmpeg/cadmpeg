@@ -17,7 +17,7 @@ fn registered_tail_archive(frame: Vec<u8>, type_guid: &str, target: u64) -> Vec<
         &[],
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     write_synthetic_manifests(&mut zip, stored);
     for (name, payload) in [("BulkStream.dat", frame), ("MetaStream.dat", metadata)] {
         zip.start_file(format!("FusionAssetName[Active]/Design1/{name}"), stored)

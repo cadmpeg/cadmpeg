@@ -14,11 +14,13 @@ use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::pcurve::image::CurveImage;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
+use cadmpeg_ir::geometry::periods::{Joint, LoopWalk};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PcurveId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{Coedge, LoopBoundary, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
@@ -143,8 +145,8 @@ impl Line {
         }
     }
 
-    fn shift(&mut self, turns: f64) {
-        self.start.u += turns * TAU;
+    fn shift(&mut self, turn: f64) {
+        self.start.u += turn;
     }
 }
 
@@ -186,10 +188,11 @@ impl Trace {
         }
     }
 
-    fn shift(&mut self, turns: f64) {
+    /// Moves the trace by `turn`, a number of whole turns of `u`.
+    fn shift(&mut self, turn: f64) {
         match self {
-            Self::Line(line) => line.shift(turns),
-            Self::Projected { projection, .. } => projection.shift(turns),
+            Self::Line(line) => line.shift(turn),
+            Self::Projected { projection, .. } => projection.shift(turn),
         }
     }
 
@@ -298,11 +301,6 @@ fn evaluated<T, P>(result: Result<T, EvaluationFailure<P>>) -> Result<Option<T>,
     }
 }
 
-/// The whole number of turns by which `u` moves nearest to `target`.
-fn turns_to(u: f64, target: f64) -> f64 {
-    ((target - u) / TAU).round()
-}
-
 /// Adds to `ir` a degree-1 pcurve for each coedge of each cylinder or cone
 /// face whose coedges carry none, where each coedge runs on a line along a
 /// generator or a circle about the axis at one height, or, on a cylinder or
@@ -405,13 +403,13 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
                         (low.min(point.u), high.max(point.u))
                     });
                 let middle = f64::midpoint(low, high);
-                let turns = middles
+                let turn = middles
                     .first()
-                    .map_or(0.0, |first| turns_to(middle, *first));
+                    .map_or(0.0, |first| whole_periods(first - middle, TAU));
                 for trace in &mut chain {
-                    trace.shift(turns);
+                    trace.shift(turn);
                 }
-                middles.push(middle + turns * TAU);
+                middles.push(middle + turn);
                 traces.extend(chain);
             }
             let refuse = |projected: &mut Projected, why: Untraced| {
@@ -577,27 +575,30 @@ fn joint_tolerance(ir: &CadIr) -> f64 {
 /// where the first starts.
 fn chained(ir: &CadIr, form: &RevolvedForm, traced: Vec<Trace>) -> Option<Vec<Trace>> {
     let tolerance = joint_tolerance(ir);
-    let meets = |end: Point2, start: Point2| {
-        (end.u - start.u).abs() * form.radius_at(0.0).max(1.0) <= tolerance
-            && (end.v - start.v).abs() <= tolerance
+    let meets = |joint: Joint| {
+        joint.gap[0].abs() * form.radius_at(0.0).max(1.0) <= tolerance
+            && joint.gap[1].abs() <= tolerance
     };
-    let mut chain: Vec<Trace> = Vec::new();
-    for mut line in traced {
-        let [start, _] = line.ends();
-        let turns = match chain.last() {
-            Some(previous) => turns_to(start.u, previous.ends()[1].u),
-            None => turns_to(start.u, start.u.rem_euclid(TAU)),
-        };
-        line.shift(turns);
-        if let Some(previous) = chain.last() {
-            if !meets(previous.ends()[1], line.ends()[0]) {
-                return None;
-            }
+    let mut walk = LoopWalk::new([Some(TAU), None]);
+    let mut chain: Vec<Trace> = Vec::with_capacity(traced.len());
+    for mut trace in traced {
+        let ends = trace.ends().map(<[f64; 2]>::from);
+        let joint = walk.joint(ends);
+        if !meets(joint) {
+            return None;
         }
-        chain.push(line);
+        let shift = if chain.is_empty() {
+            let start = ends[0][0];
+            [whole_periods(start.rem_euclid(TAU) - start, TAU), 0.0]
+        } else {
+            joint.shift
+        };
+        walk.advance(ends, shift);
+        trace.shift(shift[0]);
+        chain.push(trace);
     }
-    let (first, last) = (chain.first()?, chain.last()?);
-    meets(last.ends()[1], first.ends()[0]).then_some(chain)
+    let closing = walk.closing()?;
+    (closing.shift[0] == 0.0 && meets(closing)).then_some(chain)
 }
 
 /// The trace of `coedge`'s edge: the parameter line where the edge is a

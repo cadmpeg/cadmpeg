@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Carrier pairwise intersection curves.
 
-use crate::vecmath::normalize;
+use crate::vecmath::{normalize, unit_direction};
+use cadmpeg_ir::geometry::analytic::EllipseCurve;
+use cadmpeg_ir::geometry::section::{plane_sphere, CylinderSection};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::UnitVector3;
 
-use crate::decode::analytic::equations::{circular_cone, plane_cone_conic, CarrierEquation};
+use crate::decode::analytic::equations::{circular_cone, CarrierEquation};
 use crate::vecmath::dot;
 
-use super::intersection_candidates::apex_plane_cone_generator_candidates;
+use super::intersection_candidates::{
+    apex_plane_cone_generator_candidates, circle_candidate, line_candidate,
+};
 
 const EPS_AXIS_ORTHO: f64 = 1.0e-10;
 const EPS_CARRIER_AGREEMENT: f64 = 1.0e-9;
@@ -18,6 +23,20 @@ const EPS_DISTANCE_NONZERO: f64 = 1.0e-12;
 const EPS_TRANSVERSE_RESIDUAL: f64 = 1.0e-9;
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_DISCRIMINANT_RESIDUAL: f64 = 1.0e-9;
+/// Largest half distance between the two lines in which a plane cuts a
+/// cylinder, as a part of its radius, at which they are one tangent line. The
+/// plane is then `1e-9` of the radius inside the cylinder.
+const EPS_TANGENT_HALF_WIDTH: f64 = 4.472_135_954_999_579e-5;
+
+/// The direction of `reference` in the plane with this normal, or a derived
+/// one where `reference` runs along the normal.
+fn reference_in_plane(normal: UnitVector3, reference: [f64; 3]) -> [f64; 3] {
+    let projected = normal.perpendicular_part(Vector3::from(reference));
+    let direction = unit_direction(projected.into())
+        .and_then(|direction| normal.perpendicular_direction(*direction.as_raw()))
+        .unwrap_or_else(|| normal.derived_reference());
+    (*direction.as_raw()).into()
+}
 
 pub(in super::super) fn carrier_intersection_curve(
     first: CarrierEquation,
@@ -25,137 +44,62 @@ pub(in super::super) fn carrier_intersection_curve(
 ) -> Option<(CurveGeometry, &'static str)> {
     match (first, second) {
         (CarrierEquation::Plane(first), CarrierEquation::Plane(second)) => {
-            let direction = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(first.normal)
-                    .cross(cadmpeg_ir::math::Vector3::from(second.normal)),
-            );
-            let denominator = dot(direction, direction);
-            if denominator <= 1e-18 {
-                return None;
-            }
-            let first_distance = dot(first.normal, first.origin);
-            let second_distance = dot(second.normal, second.origin);
-            let weighted = [0, 1, 2].map(|axis| {
-                first_distance * second.normal[axis] - second_distance * first.normal[axis]
-            });
-            let point_numerator = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(weighted)
-                    .cross(cadmpeg_ir::math::Vector3::from(direction)),
-            );
-            let origin = point_numerator.map(|value| value / denominator);
-            let direction = normalize(direction)?;
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::from(origin),
-                        Vector3::from(direction),
-                    )
-                    .ok()?,
-                )),
-                "plane_intersection_line",
-            ))
+            let line = SolvedCurveGeometry::Line(first.line_with(second)?);
+            Some((CurveGeometry::Solved(line), "plane_intersection_line"))
         }
         (CarrierEquation::Plane(plane), CarrierEquation::Cylinder(cylinder))
         | (CarrierEquation::Cylinder(cylinder), CarrierEquation::Plane(plane)) => {
-            let normal = normalize(plane.normal)?;
-            let axis = normalize(cylinder.axis)?;
-            let cosine = dot(normal, axis);
-            if cosine.abs() <= EPS_AXIS_ORTHO {
-                let signed_distance = dot(
-                    normal,
-                    std::array::from_fn(|index| cylinder.origin[index] - plane.origin[index]),
-                );
-                let scale = cylinder.radius;
-                if (signed_distance.abs() - cylinder.radius).abs() > EPS_CARRIER_AGREEMENT * scale {
-                    return None;
-                }
-                let origin: [f64; 3] = std::array::from_fn(|index| {
-                    cylinder.origin[index] - signed_distance * normal[index]
-                });
-                return Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                            Point3::from(origin),
-                            Vector3::from(axis),
-                        )
-                        .ok()?,
-                    )),
-                    "plane_cylinder_tangent_line",
-                ));
-            }
-            let axis_parameter = dot(
-                normal,
-                std::array::from_fn(|index| plane.origin[index] - cylinder.origin[index]),
-            ) / cosine;
-            let center: [f64; 3] =
-                std::array::from_fn(|index| cylinder.origin[index] + axis_parameter * axis[index]);
-            if (cosine.abs() - 1.0).abs() <= EPS_AXIS_ORTHO {
-                let reference = normalize(cylinder.ref_direction)?;
-                return Some((
-                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                            Point3::from(center),
-                            Vector3::from(normal),
-                            Vector3::from(reference),
-                            cylinder.radius,
-                        )
-                        .ok()?,
-                    )),
-                    "plane_cylinder_circle",
-                ));
-            }
-            let projected_axis = normalize(std::array::from_fn(|index| {
-                axis[index] - cosine * normal[index]
-            }))?;
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                    cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(normal),
-                        Vector3::from(projected_axis),
-                        cylinder.radius / cosine.abs(),
-                        cylinder.radius,
+            let (section, axis) = cylinder.section(plane)?;
+            let (_, normal) = plane.directed()?;
+            match section {
+                CylinderSection::Rulings { middle, across } => {
+                    if across.norm() > EPS_TANGENT_HALF_WIDTH * cylinder.radius {
+                        return None;
+                    }
+                    line_candidate(
+                        middle.into(),
+                        (*axis.as_raw()).into(),
+                        "plane_cylinder_tangent_line",
                     )
-                    .ok()?,
-                )),
-                "plane_cylinder_ellipse",
-            ))
+                }
+                CylinderSection::Circle { center } => circle_candidate(
+                    center.into(),
+                    (*normal.as_raw()).into(),
+                    reference_in_plane(normal, cylinder.ref_direction),
+                    cylinder.radius,
+                    "plane_cylinder_circle",
+                ),
+                CylinderSection::Ellipse {
+                    center,
+                    major_direction,
+                    major_radius,
+                } => EllipseCurve::try_new(
+                    center,
+                    *normal.as_raw(),
+                    *major_direction.as_raw(),
+                    major_radius,
+                    cylinder.radius,
+                )
+                .ok()
+                .map(|ellipse| {
+                    (
+                        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
+                        "plane_cylinder_ellipse",
+                    )
+                }),
+            }
         }
         (CarrierEquation::Plane(plane), CarrierEquation::Sphere(sphere))
         | (CarrierEquation::Sphere(sphere), CarrierEquation::Plane(plane)) => {
-            let normal = normalize(plane.normal)?;
-            let signed_distance = dot(
-                normal,
-                std::array::from_fn(|index| sphere.center[index] - plane.origin[index]),
-            );
-            let relative_distance = (signed_distance / sphere.radius).abs();
-            if !relative_distance.is_finite() || relative_distance >= 1.0 {
-                return None;
-            }
-            let radius =
-                sphere.radius * ((1.0 - relative_distance) * (1.0 + relative_distance)).sqrt();
-            let center: [f64; 3] =
-                std::array::from_fn(|index| sphere.center[index] - signed_distance * normal[index]);
-            let reference = normalize(std::array::from_fn(|index| {
-                sphere.ref_direction[index] - dot(sphere.ref_direction, normal) * normal[index]
-            }))
-            .unwrap_or_else(|| {
-                let reference =
-                    cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal));
-                [reference.x, reference.y, reference.z]
-            });
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(normal),
-                        Vector3::from(reference),
-                        radius,
-                    )
-                    .ok()?,
-                )),
+            let plane = plane.directed()?;
+            let (center, radius) = plane_sphere(plane, sphere.center.into(), sphere.radius)?;
+            circle_candidate(
+                center.into(),
+                (*plane.1.as_raw()).into(),
+                reference_in_plane(plane.1, sphere.ref_direction),
+                radius,
                 "plane_sphere_circle",
-            ))
+            )
         }
         (CarrierEquation::Plane(plane), CarrierEquation::Cone(cone))
         | (CarrierEquation::Cone(cone), CarrierEquation::Plane(plane)) => {
@@ -178,16 +122,7 @@ pub(in super::super) fn carrier_intersection_curve(
                     let direction = normalize(std::array::from_fn(|index| {
                         axis[index] - alignment * normal[index]
                     }))?;
-                    return Some((
-                        CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                                Point3::from(apex),
-                                Vector3::from(direction),
-                            )
-                            .ok()?,
-                        )),
-                        "plane_cone_tangent_line",
-                    ));
+                    return line_candidate(apex, direction, "plane_cone_tangent_line");
                 }
             }
             let apex_generators = apex_plane_cone_generator_candidates(
@@ -197,49 +132,19 @@ pub(in super::super) fn carrier_intersection_curve(
             if apex_generators.len() == 1 {
                 return apex_generators.into_iter().next();
             }
-            if (alignment.abs() - 1.0).abs() <= EPS_AXIS_ORTHO {
-                let axial = dot(
-                    axis,
-                    std::array::from_fn(|index| plane.origin[index] - cone.origin()[index]),
-                );
-                let radius = (cone.radius() + axial * cone.half_angle().tan()).abs();
-                if radius <= EPS_RADIUS_NONZERO {
-                    return None;
+            let geometry = cone.section(plane)?;
+            let tag = match &geometry {
+                SolvedCurveGeometry::Circle(_) => "plane_cone_circle",
+                SolvedCurveGeometry::Ellipse(_)
+                    if (alignment.abs() - 1.0).abs() <= EPS_AXIS_ORTHO =>
+                {
+                    "plane_cone_parallel_ellipse"
                 }
-                let center: [f64; 3] =
-                    std::array::from_fn(|index| cone.origin()[index] + axial * axis[index]);
-                let reference = normalize(cone.ref_direction())?;
-                let (geometry, tag) = if circular_cone(cone) {
-                    (
-                        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                                Point3::from(center),
-                                Vector3::from(normal),
-                                Vector3::from(reference),
-                                radius,
-                            )
-                            .ok()?,
-                        )),
-                        "plane_cone_circle",
-                    )
-                } else {
-                    (
-                        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                            cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                                Point3::from(center),
-                                Vector3::from(normal),
-                                Vector3::from(reference),
-                                radius,
-                                radius * cone.ratio(),
-                            )
-                            .ok()?,
-                        )),
-                        "plane_cone_parallel_ellipse",
-                    )
-                };
-                return Some((geometry, tag));
-            }
-            plane_cone_conic(plane, cone)
+                SolvedCurveGeometry::Ellipse(_) => "plane_cone_ellipse",
+                SolvedCurveGeometry::Parabola(_) => "plane_cone_parabola",
+                _ => "plane_cone_hyperbola",
+            };
+            Some((CurveGeometry::Solved(geometry), tag))
         }
         (CarrierEquation::Plane(plane), CarrierEquation::Torus(torus))
         | (CarrierEquation::Torus(torus), CarrierEquation::Plane(plane)) => {
@@ -259,18 +164,13 @@ pub(in super::super) fn carrier_intersection_curve(
             let center: [f64; 3] =
                 std::array::from_fn(|index| torus.center[index] + axial * axis[index]);
             let reference = normalize(torus.ref_direction)?;
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(normal),
-                        Vector3::from(reference),
-                        torus.major_radius,
-                    )
-                    .ok()?,
-                )),
+            circle_candidate(
+                center,
+                normal,
+                reference,
+                torus.major_radius,
                 "plane_torus_tangent_circle",
-            ))
+            )
         }
         (CarrierEquation::Cylinder(first), CarrierEquation::Cylinder(second)) => {
             let first_axis = normalize(first.axis)?;
@@ -305,16 +205,7 @@ pub(in super::super) fn carrier_intersection_curve(
             let origin: [f64; 3] = std::array::from_fn(|index| {
                 first.origin[index] + first_fraction * transverse[index]
             });
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::from(origin),
-                        Vector3::from(first_axis),
-                    )
-                    .ok()?,
-                )),
-                "parallel_cylinder_tangent_line",
-            ))
+            line_candidate(origin, first_axis, "parallel_cylinder_tangent_line")
         }
         (CarrierEquation::Sphere(first), CarrierEquation::Sphere(second)) => {
             let center_delta: [f64; 3] =
@@ -347,18 +238,13 @@ pub(in super::super) fn carrier_intersection_curve(
             let center: [f64; 3] =
                 std::array::from_fn(|index| first.center[index] + axial * axis[index]);
             let reference = cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(axis));
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(axis),
-                        reference,
-                        radius,
-                    )
-                    .ok()?,
-                )),
+            circle_candidate(
+                center,
+                axis,
+                reference.into(),
+                radius,
                 "sphere_intersection_circle",
-            ))
+            )
         }
         (CarrierEquation::Cylinder(cylinder), CarrierEquation::Sphere(sphere))
         | (CarrierEquation::Sphere(sphere), CarrierEquation::Cylinder(cylinder)) => {
@@ -376,18 +262,13 @@ pub(in super::super) fn carrier_intersection_curve(
                 return None;
             }
             let reference = normalize(cylinder.ref_direction)?;
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(sphere.center),
-                        Vector3::from(axis),
-                        Vector3::from(reference),
-                        cylinder.radius,
-                    )
-                    .ok()?,
-                )),
+            circle_candidate(
+                sphere.center,
+                axis,
+                reference,
+                cylinder.radius,
                 "coaxial_cylinder_sphere_circle",
-            ))
+            )
         }
         (CarrierEquation::Cylinder(cylinder), CarrierEquation::Torus(torus))
         | (CarrierEquation::Torus(torus), CarrierEquation::Cylinder(cylinder)) => {
@@ -419,18 +300,13 @@ pub(in super::super) fn carrier_intersection_curve(
                 return None;
             }
             let reference = normalize(cylinder.ref_direction)?;
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(torus.center),
-                        Vector3::from(cylinder_axis),
-                        Vector3::from(reference),
-                        cylinder.radius,
-                    )
-                    .ok()?,
-                )),
+            circle_candidate(
+                torus.center,
+                cylinder_axis,
+                reference,
+                cylinder.radius,
                 "coaxial_cylinder_torus_tangent_circle",
-            ))
+            )
         }
         (CarrierEquation::Cone(cone), CarrierEquation::Sphere(sphere))
         | (CarrierEquation::Sphere(sphere), CarrierEquation::Cone(cone)) => {
@@ -473,18 +349,13 @@ pub(in super::super) fn carrier_intersection_curve(
                 cone.origin()[index] + cone_parameter * cone_axis[index]
             });
             let reference = normalize(cone.ref_direction())?;
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(cone_axis),
-                        Vector3::from(reference),
-                        radius,
-                    )
-                    .ok()?,
-                )),
+            circle_candidate(
+                center,
+                cone_axis,
+                reference,
+                radius,
                 "coaxial_cone_sphere_tangent_circle",
-            ))
+            )
         }
         (CarrierEquation::Sphere(sphere), CarrierEquation::Torus(torus))
         | (CarrierEquation::Torus(torus), CarrierEquation::Sphere(sphere)) => {
@@ -526,18 +397,13 @@ pub(in super::super) fn carrier_intersection_curve(
             let center: [f64; 3] =
                 std::array::from_fn(|index| sphere.center[index] + center_axial * axis[index]);
             let reference = normalize(torus.ref_direction)?;
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(axis),
-                        Vector3::from(reference),
-                        radius,
-                    )
-                    .ok()?,
-                )),
+            circle_candidate(
+                center,
+                axis,
+                reference,
+                radius,
                 "coaxial_sphere_torus_tangent_circle",
-            ))
+            )
         }
         (CarrierEquation::Torus(first), CarrierEquation::Torus(second)) => {
             let first_axis = normalize(first.axis)?;
@@ -585,18 +451,13 @@ pub(in super::super) fn carrier_intersection_curve(
             let center: [f64; 3] =
                 std::array::from_fn(|index| first.center[index] + center_axial * first_axis[index]);
             let reference = normalize(first.ref_direction)?;
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                        Point3::from(center),
-                        Vector3::from(first_axis),
-                        Vector3::from(reference),
-                        radius,
-                    )
-                    .ok()?,
-                )),
+            circle_candidate(
+                center,
+                first_axis,
+                reference,
+                radius,
                 "coaxial_tori_tangent_circle",
-            ))
+            )
         }
         (
             CarrierEquation::Cone(_),

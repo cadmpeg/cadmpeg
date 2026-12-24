@@ -9,6 +9,7 @@ pub(crate) fn scan_kind(guid: &str) -> Option<crate::records::feature::scope::De
 
 use crate::bytes::lp_utf16_bounded;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::parallelism::Schedule;
 
 use super::assembly_alignment::exact_assembly_alignment_with_types;
 use super::axial_assembly::bind_axial_assembly_operand_targets;
@@ -168,25 +169,12 @@ pub(crate) fn decode_parameter_scopes_with_mode(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
         .collect::<Vec<_>>();
-    let mut done = 0;
-    if entries.len() > 1 {
-        let results = ctx.fork_each(cadmpeg_core::parallelism(), &entries, |ctx, entry| {
-            read_streams(ctx, scan, sources, mode, std::slice::from_ref(entry)).ok()
-        });
-        for result in results {
-            if !ctx.commit_fork(&result) {
-                break;
-            }
-            let part = result.value;
-            given_up.extend(part.given_up);
-            out.extend(part.scopes);
-            losses.extend(part.losses);
-            work_plane_inferred_axes.extend(part.work_plane_inferred_axes);
-            done += 1;
-        }
-    }
-    if done < entries.len() {
-        let part = read_streams(ctx, scan, sources, mode, &entries[done..])?;
+    let parts = ctx.try_map_ordered_with(
+        Schedule::at_once(cadmpeg_core::parallelism()),
+        &entries,
+        |ctx, entry| read_streams(ctx, scan, sources, mode, std::slice::from_ref(entry)),
+    )?;
+    for part in parts {
         given_up.extend(part.given_up);
         out.extend(part.scopes);
         losses.extend(part.losses);
@@ -449,35 +437,19 @@ fn read_streams(
             owner_targets: &owner_targets,
         };
         let headers = parameter_scope_candidate_headers(bytes, &records)?;
-        let mut done_chunks = 0usize;
-        let workers = cadmpeg_core::parallelism();
-        if workers > 1 && headers.len() >= 32 {
-            let chunks = headers.chunks(32).collect::<Vec<_>>();
-            let forks = ctx.fork_each(workers, &chunks, |local_ctx, chunk| {
-                decode_header_chunk(local_ctx, &stream_ctx, chunk).ok()
-            });
-            for fork in forks {
-                if !ctx.commit_fork(&fork) {
-                    break;
-                }
-                let mut chunk_out = fork.value;
-                given_up.append(&mut chunk_out.given_up);
-                out.append(&mut chunk_out.scopes);
-                losses.append(&mut chunk_out.losses);
-                work_plane_inferred_axes.extend(chunk_out.work_plane_inferred_axes);
-                direct_joint_origin_offsets.extend(chunk_out.direct_joint_origin_offsets);
-                identity_joint_origins.extend(chunk_out.identity_joint_origins);
-                done_chunks += 1;
-            }
-        }
-        for chunk in headers.chunks(32).skip(done_chunks) {
-            let mut chunk_out = decode_header_chunk(ctx, &stream_ctx, chunk)?;
-            given_up.append(&mut chunk_out.given_up);
-            out.append(&mut chunk_out.scopes);
-            losses.append(&mut chunk_out.losses);
-            work_plane_inferred_axes.extend(chunk_out.work_plane_inferred_axes);
-            direct_joint_origin_offsets.extend(chunk_out.direct_joint_origin_offsets);
-            identity_joint_origins.extend(chunk_out.identity_joint_origins);
+        let chunks = headers.chunks(32).collect::<Vec<_>>();
+        let parts = ctx.try_map_ordered_with(
+            Schedule::at_once(cadmpeg_core::parallelism()),
+            &chunks,
+            |ctx, chunk| decode_header_chunk(ctx, &stream_ctx, chunk),
+        )?;
+        for part in parts {
+            given_up.extend(part.given_up);
+            out.extend(part.scopes);
+            losses.extend(part.losses);
+            work_plane_inferred_axes.extend(part.work_plane_inferred_axes);
+            direct_joint_origin_offsets.extend(part.direct_joint_origin_offsets);
+            identity_joint_origins.extend(part.identity_joint_origins);
         }
         super::edge_flange::bind(
             ctx,
@@ -886,7 +858,10 @@ fn decode_header_chunk(
                     }),
                 };
             let framed = match direct_joint_origin_frame(bytes, records, &scope, stream_types) {
-                Some((frame, carrier)) if carrier.stores_identity_marker() => {
+                Some((frame, carrier))
+                    if scope.kind() == scope::DesignFeatureKind::JointOrigin
+                        && carrier.stores_identity_marker() =>
+                {
                     out.identity_joint_origins
                         .insert(scope.byte_offset(), transform(frame, Some(carrier)));
                     exact_joint_origin_frame(bytes, records, &scope).map(|frame| (frame, None))
@@ -2069,10 +2044,10 @@ fn compare_scope_variant_payloads(
     left: &DesignParameterScope,
     right: &DesignParameterScope,
 ) -> Result<EnvelopeComparison, CodecError> {
-    let Some(mut left) = scope_variant_json(ctx, left)? else {
-        return Ok(EnvelopeComparison::Different);
-    };
-    let Some(mut right) = scope_variant_json(ctx, right)? else {
+    let (Ok(mut left), Ok(mut right)) = (
+        cadmpeg_core::serde_erase::to_json_value(left),
+        cadmpeg_core::serde_erase::to_json_value(right),
+    ) else {
         return Ok(EnvelopeComparison::Different);
     };
     strip_scope_variant_provenance(ctx, &mut left, true)?;
@@ -2103,35 +2078,6 @@ fn compare_scope_variant_payloads(
     } else {
         EnvelopeComparison::Different
     })
-}
-
-fn scope_variant_json(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scope: &DesignParameterScope,
-) -> Result<Option<serde_json::Value>, CodecError> {
-    use serde::de::DeserializeSeed;
-
-    let Ok(text) = cadmpeg_core::serde_erase::to_json_string(scope) else {
-        return Ok(None);
-    };
-    let mut refusal = None;
-    let mut deserializer = serde_json::Deserializer::from_str(&text);
-    let parsed = crate::design::json_value::ValueSeed {
-        ctx,
-        refusal: &mut refusal,
-    }
-    .deserialize(&mut deserializer)
-    .and_then(|value| {
-        deserializer.end()?;
-        Ok(value)
-    });
-    match parsed {
-        Ok(value) => Ok(Some(value)),
-        Err(_) => match refusal {
-            Some(error) => Err(error),
-            None => Ok(None),
-        },
-    }
 }
 
 fn strip_scope_variant_provenance(
@@ -2955,17 +2901,14 @@ pub(super) fn parse_registered_parameter_scope(
             None
         };
         let edge_flange_operation = if kind == scope::DesignFeatureKind::EdgeFlange {
-            match exact_edge_flange_operation(
+            exact_edge_flange_operation(
                 bytes,
                 start,
                 paired_at,
                 class_tag.as_str(),
                 paired_class_tag,
                 reference_members,
-            ) {
-                Ok(operation) => operation,
-                Err(error) => return Some(Err(error)),
-            }
+            )
         } else {
             None
         };

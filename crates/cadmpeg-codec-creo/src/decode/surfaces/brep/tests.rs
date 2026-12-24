@@ -1595,44 +1595,73 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
         companion.extend(frame);
         companion.extend([0x2f, 0, 0, 0xe3]);
         companion.extend(b"crv_array\0\xf3\xf8\0");
-        let companion = crate::decode::with_service_context(|ctx| {
-            crate::surface::parameter_records_with_losses(ctx, &companion, &mut losses)
-        })
-        .expect("companion cylinder");
-        let companion = companion[0]
+        scan.surfaces.rows.extend(crate::surface::rows(&companion));
+        scan.surfaces.parameters.extend(
+            crate::decode::with_service_context(|ctx| {
+                crate::surface::parameter_records_with_losses(ctx, &companion, &mut losses)
+            })
+            .expect("companion cylinder"),
+        );
+        let companion = scan.surfaces.parameters[1]
             .positional_cylinder_frame()
             .expect("complementary angular bounds");
+        let patches =
+            [cylinder, companion].map(|frame| crate::decode::sweep::generator::CylinderPatch {
+                frame,
+                bounds: frame.parameter_bounds().expect("patch bounds"),
+            });
         let points = [[2.0, 3.0, 4.0], [2.0, 3.0, -2.0]];
         let residual = f64::from_bits(0x3c80_0000_0000_0000);
         let paths = [[[0.0, 0.0], [residual, 6.0]], [[0.0, 0.0], [0.0, 6.0]]];
         assert!(matches!(
-            crate::decode::sweep::revolution_carriers::bounded_generator(
-                &[cylinder, companion],
-                points,
-                paths
-            ),
+            crate::decode::sweep::generator::shared_generator(&patches, paths, points),
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_)))
         ));
         let mut full_turn = paths;
         full_turn[0][1][0] = std::f64::consts::TAU;
         assert!(
-            crate::decode::sweep::revolution_carriers::bounded_generator(
-                &[cylinder, companion],
-                points,
-                full_turn
-            )
-            .is_none()
+            crate::decode::sweep::generator::shared_generator(&patches, full_turn, points)
+                .is_none()
         );
-        let mut without_constant_path = paths;
-        without_constant_path[1][1][0] = residual;
-        assert!(
-            crate::decode::sweep::revolution_carriers::bounded_generator(
-                &[cylinder, companion],
-                points,
-                without_constant_path
-            )
-            .is_none()
-        );
+        let edge = crate::curve::CurveTopologyRow {
+            id: 9,
+            type_byte: 8,
+            feature_id: 4,
+            directions: [0x01, 0xf6],
+            faces: [11, 12].map(std::num::NonZeroU32::new),
+            next_edges: [9, 9],
+            offset: 11,
+        };
+        let residual = [0x19, 0x80, 0, 0, 0, 0, 0, 0];
+        for (last_angle, constant) in [(&[0x18_u8][..], true), (&residual[..], false)] {
+            let mut body = vec![0x18; 4];
+            body.extend(residual);
+            body.extend([0x2f, 0x18, 0]);
+            body.extend(last_angle);
+            body.extend([0x2f, 0x18, 0]);
+            scan.curves.parameters = vec![crate::curve::CurveParameterRecord {
+                curve_id: 9,
+                type_byte: 8,
+                body,
+                scalar_tokens: Vec::new(),
+                references: Vec::new(),
+                opaque_spans: Vec::new(),
+                reference_geometry: [0; 2],
+                offset: 0,
+                body_offset: 0,
+                suffix_offset: 0,
+                count_framed: false,
+            }];
+            assert_eq!(
+                matches!(
+                    crate::decode::sweep::revolution_carriers::generator_carrier(
+                        &scan, &edge, points
+                    ),
+                    Some(Ok(_))
+                ),
+                constant
+            );
+        }
         let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::new(0.0, 3.0, 4.0),

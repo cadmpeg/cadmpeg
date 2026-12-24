@@ -272,25 +272,6 @@ fn check_feature(index: &DesignRecords<'_>, feature: &Feature, findings: &mut Ve
     assembly::check_driven_definition(index, feature, findings);
 }
 
-/// Every object of `value` that is an adjacently tagged arm with tag `kind`.
-fn tagged<'v>(value: &'v Value, kind: &str) -> Vec<&'v Value> {
-    let mut found = Vec::new();
-    let mut pending = vec![value];
-    while let Some(value) = pending.pop() {
-        match value {
-            Value::Object(map) => {
-                if map.get("kind").and_then(Value::as_str) == Some(kind) {
-                    found.push(value);
-                }
-                pending.extend(map.values());
-            }
-            Value::Array(items) => pending.extend(items),
-            _ => {}
-        }
-    }
-    found
-}
-
 /// Every string `value` holds, at any depth.
 fn strings(value: &Value) -> BTreeSet<&str> {
     let mut found = BTreeSet::new();

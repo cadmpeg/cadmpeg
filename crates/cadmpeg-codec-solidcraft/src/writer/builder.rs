@@ -12,16 +12,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::io::{Cursor, Write};
 
+use cadmpeg_container::member_options;
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption, DesignArenaDispositions,
     EncodeInput, ExportBody, NativeDispositions, ProcessArenaDispositions, WritePath,
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::{DependencyEdgeKind, DependencyNode, DesignDependencies};
+use cadmpeg_ir::design::edit::DependencyNode;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, TimelineMarker};
@@ -36,15 +39,13 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::report::export::{
-    CensusBasis, EntityCensus, FeatureLowering, FreezeBoundary, LoweringOutcome, LoweringReport,
-};
+use cadmpeg_ir::report::export::{CensusBasis, EntityCensus, LoweringReport};
 use serde_json::{Map, Value};
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, System, ZipWriter};
+use zip::{CompressionMethod, ZipWriter};
 
 use super::assembly::{strings, AssemblyPlan};
 use super::lower::{LoweredDesign, LoweredFeature};
+use super::zip_error;
 use crate::dialect::CURRENT_FORMAT;
 use crate::loss::SolidcraftLossCode;
 use crate::package::{CONTAINER_FORMAT, DOCUMENT_MEMBER, MARKER_MEMBER};
@@ -736,13 +737,6 @@ struct SerializedFeatures {
     stored_imports: usize,
 }
 
-/// One freeze the writer committed, in timeline order of `frozen`.
-struct FreezeCut {
-    targets: Vec<NonBlankString>,
-    trigger: FeatureId,
-    frozen: Vec<FeatureId>,
-}
-
 #[cfg(test)]
 type GeneratedDocument = (
     Value,
@@ -759,6 +753,7 @@ struct FeatureWrite<'a> {
     suppressed: BTreeSet<FeatureId>,
     independent: Option<IndependentResults<'a>>,
     failed_at: &'a std::cell::Cell<usize>,
+    ctx: &'a DecodeContext<'a>,
     encoding: Encoding,
     exporter: Option<crate::StepExporter>,
 }
@@ -873,6 +868,12 @@ fn serialize_features(
             let before = lowered.lineage.body_counter;
             let result = (|| -> Result<Value, CodecError> {
             write.failed_at.set(index);
+            if item.in_placed_container {
+                return Err(refuse(format!(
+                    "a SolidCraft timeline has no placement for the container of feature {}",
+                    item.feature.id
+                )));
+            }
             if !suppressed_ids.is_empty() {
                 let links = cadmpeg_core::serde_erase::json::to_value((
                     &item.feature.placement,
@@ -962,7 +963,7 @@ fn serialize_features(
                         "SolidCraft body counter is unavailable after a pattern that allocates bodies",
                     ));
                 }
-                let imported = super::stored::import(&super::stored::StoredRequest {
+                let imported = super::stored::import(write.ctx, &super::stored::StoredRequest {
                     ir,
                     scope: if independent.is_some() { item.feature.component.as_ref() } else { lowered.scope.as_ref() },
                     configuration: lowered.configuration.as_ref(),
@@ -1298,6 +1299,16 @@ fn serialize_features(
     })
 }
 
+/// The document and cut boundary of `ir`, under the default limits.
+#[cfg(test)]
+fn built_document(
+    ir: &CadIr,
+    encoding: Encoding,
+    step_exporter: Option<crate::StepExporter>,
+) -> Result<BuiltDocument, CodecError> {
+    crate::test_support::with_context(|ctx| build_document(ctx, ir, encoding, step_exporter))
+}
+
 /// The document of `ir`.
 #[cfg(test)]
 fn document(
@@ -1305,7 +1316,7 @@ fn document(
     encoding: Encoding,
     step_exporter: Option<crate::StepExporter>,
 ) -> Result<GeneratedDocument, CodecError> {
-    let built = build_document(ir, encoding, step_exporter)?;
+    let built = built_document(ir, encoding, step_exporter)?;
     Ok((
         built.document,
         built.blob,
@@ -1456,22 +1467,25 @@ fn assembly_imports(
     lowered.lineage.sketches.clear();
     for (component, product) in groups {
         let id = cadmpeg_core::decode::u64_from_index(records.len()) + 1;
-        let mut import = super::stored::import(&super::stored::StoredRequest {
-            ir: &final_state,
-            scope: Some(&product.id),
-            configuration: None,
-            feature_id: &import_id,
-            name: &format!("Import{id}"),
-            suppressed: false,
-            id,
-            bodies: &product.bodies,
-            tessellations: &[],
-            native_options: &BTreeMap::new(),
-            has_later_features: false,
-            body_counter: cadmpeg_core::decode::u64_from_index(body_components.len()),
-            encoding: write.encoding,
-            step_exporter: write.exporter,
-        })?;
+        let mut import = super::stored::import(
+            write.ctx,
+            &super::stored::StoredRequest {
+                ir: &final_state,
+                scope: Some(&product.id),
+                configuration: None,
+                feature_id: &import_id,
+                name: &format!("Import{id}"),
+                suppressed: false,
+                id,
+                bodies: &product.bodies,
+                tessellations: &[],
+                native_options: &BTreeMap::new(),
+                has_later_features: false,
+                body_counter: cadmpeg_core::decode::u64_from_index(body_components.len()),
+                encoding: write.encoding,
+                step_exporter: write.exporter,
+            },
+        )?;
         import.record["component"] = json!(component);
         imports.push(format!(
             "Import{id} (component {component}, {})",
@@ -1721,6 +1735,7 @@ fn independent_histories<'a>(
                     id: target,
                     suppressed: false,
                     rolled_back: false,
+                    in_placed_container: false,
                 });
             }
         }
@@ -1789,6 +1804,7 @@ fn independent_histories<'a>(
 
 /// The document and cut boundary of `ir`.
 fn build_document(
+    ctx: &DecodeContext<'_>,
     ir: &CadIr,
     encoding: Encoding,
     step_exporter: Option<crate::StepExporter>,
@@ -1881,15 +1897,7 @@ fn build_document(
             ir,
             <crate::SolidcraftEncoder as cadmpeg_ir::codec::write::EncoderBackend>::NAME,
         ));
-        let lowering = lowering_report(
-            ir,
-            &lowered,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeSet::new(),
-            Vec::new(),
-            0,
-        )?;
+        let lowering = lowering_report(ir, [], [])?;
         return Ok(BuiltDocument {
             document: json!({
                 "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
@@ -1917,6 +1925,12 @@ fn build_document(
         .any(|feature| is_joint(feature) && !suppressed.contains(&feature.id));
     let mut omitted = BTreeSet::new();
     let mut joint_targets: BTreeMap<FeatureId, Vec<NonBlankString>> = BTreeMap::new();
+    let placements: BTreeMap<_, _> = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| (&occurrence.id, occurrence.transform))
+        .collect();
     for item in &lowered.features {
         if suppressed.contains(&item.feature.id) {
             continue;
@@ -1928,7 +1942,10 @@ fn build_document(
         }
         if let FeatureOperation::Joint(joint) = &item.feature.definition.operation {
             let name = item.feature.name.as_deref().unwrap_or("Joint");
-            let mut record = super::assembly::joint_record(joint, item.id, name, &assembly)?;
+            let mut record =
+                super::assembly::joint_record(joint, item.id, name, &assembly, |id| {
+                    placements.get(id).copied().flatten()
+                })?;
             record["suppressed"] = json!(item.suppressed);
             joints.push(record);
             joint_targets
@@ -1961,6 +1978,7 @@ fn build_document(
         suppressed,
         independent,
         failed_at: &failed_at,
+        ctx,
         encoding,
         exporter: step_exporter,
     };
@@ -2022,6 +2040,7 @@ fn build_document(
                             .filter(|item| write.emits_record(item))
                             .map(|item| item.feature.id.clone())
                             .collect(),
+                        downstream: Vec::new(),
                     });
                 }
             }
@@ -2080,6 +2099,7 @@ fn build_document(
                     targets,
                     trigger: trigger.clone(),
                     frozen: vec![trigger.clone()],
+                    downstream: Vec::new(),
                 });
             }
             (
@@ -2110,21 +2130,34 @@ fn build_document(
                 if lowered.features[cut].rolled_back {
                     break;
                 }
-                let position =
-                    Position::After(Member::Feature(lowered.features[cut].feature.id.clone()));
                 let Some(scope) = lowered.scope.as_ref() else {
                     break;
                 };
-                let state = super::lower::admit_state(
-                    ir,
-                    scope,
-                    lowered.configuration.as_ref(),
-                    &position,
-                    &cadmpeg_core::decode::ResourceLimits::default(),
-                );
-                let use_current = cut + 1 == lowered.features.len()
+                // A feature that changes no state leaves the one before it.
+                let after = lowered.features[cut + 1..].iter().take_while(|item| {
+                    !item.rolled_back
+                        && ir
+                            .is_stateless(&item.feature.id, lowered.configuration.as_ref())
+                            .unwrap_or(false)
+                });
+                let positions: Vec<_> = std::iter::once(&lowered.features[cut])
+                    .chain(after)
+                    .map(|item| Position::After(Member::Feature(item.feature.id.clone())))
+                    .collect();
+                let state = ir
+                    .usable_state_at(
+                        scope,
+                        lowered.configuration.as_ref(),
+                        &positions,
+                        &cadmpeg_core::decode::ResourceLimits::default(),
+                    )
+                    .map_err(CodecError::ResourceLimit)?
+                    .map(|(_, state)| state);
+                let use_current = cut + positions.len() == lowered.features.len()
                     && !lowered.features.iter().any(|item| item.rolled_back)
-                    && final_current(ir, &lowered, &position);
+                    && positions
+                        .last()
+                        .is_some_and(|last| final_current(ir, &lowered, last));
                 let admitted = state
                     .as_ref()
                     .filter(|s| {
@@ -2220,6 +2253,10 @@ fn build_document(
                                 .id
                                 .clone(),
                             frozen: frozen_ids,
+                            downstream: lowered.features[cut + 1..]
+                                .iter()
+                                .map(|item| item.feature.id.clone())
+                                .collect(),
                         });
                         let mut records = vec![import];
                         records.extend(downstream.records);
@@ -2292,16 +2329,12 @@ fn build_document(
     let losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
     let lowering = lowering_report(
         ir,
-        &lowered,
-        &emitted,
-        &joint_targets,
-        &write.omitted,
+        lowered.features.iter().map(|item| {
+            let id = &item.feature.id;
+            let targets = emitted.get(id).or_else(|| joint_targets.get(id));
+            (&item.feature, targets.cloned())
+        }),
         freeze,
-        if write.independent.is_some() {
-            lowered.features.len()
-        } else {
-            cut
-        },
     )?;
     Ok(BuiltDocument {
         document,
@@ -2324,16 +2357,6 @@ fn build_document(
         losses,
         lowering,
     })
-}
-
-fn zip_error(error: &zip::result::ZipError) -> CodecError {
-    CodecError::malformed(format_args!("SolidCraft container: {error}"))
-}
-
-fn options(method: CompressionMethod) -> SimpleFileOptions {
-    SimpleFileOptions::default()
-        .compression_method(method)
-        .system(System::Unix)
 }
 
 /// The disposition of each arena in the generated document.
@@ -2480,143 +2503,6 @@ fn emitted_names(
     emitted
 }
 
-fn severed_links(
-    dependencies: &DesignDependencies,
-    frozen: &[FeatureId],
-    omitted: &BTreeSet<FeatureId>,
-    joints: &BTreeMap<FeatureId, Vec<NonBlankString>>,
-    timeline_index: &BTreeMap<FeatureId, usize>,
-    live_from: usize,
-) -> (Vec<ParameterId>, Vec<FeatureId>) {
-    let frozen_set: BTreeSet<_> = frozen.iter().cloned().collect();
-    let mut seen = BTreeSet::new();
-    let mut queue = Vec::new();
-    for id in frozen {
-        let node = DependencyNode::Feature(id.clone());
-        if seen.insert(node.clone()) {
-            queue.push(node);
-        }
-    }
-    let mut severed_parameters = BTreeSet::new();
-    let mut severed_features = BTreeSet::new();
-    while let Some(node) = queue.pop() {
-        match &node {
-            DependencyNode::Parameter(id) => {
-                severed_parameters.insert(id.clone());
-            }
-            DependencyNode::Feature(id) if !frozen_set.contains(id) => {
-                severed_features.insert(id.clone());
-            }
-            DependencyNode::Feature(_) => {}
-        }
-        for edge in dependencies.direct_edges(&node) {
-            if edge.kind == DependencyEdgeKind::StateRead {
-                if let DependencyNode::Feature(id) = &edge.to {
-                    let later = timeline_index
-                        .get(id)
-                        .is_some_and(|index| *index >= live_from);
-                    if omitted.contains(id) || joints.contains_key(id) || later {
-                        continue;
-                    }
-                }
-            }
-            if seen.insert(edge.to.clone()) {
-                queue.push(edge.to);
-            }
-        }
-    }
-    (
-        severed_parameters.into_iter().collect(),
-        severed_features.into_iter().collect(),
-    )
-}
-
-fn lowering_report(
-    ir: &CadIr,
-    lowered: &LoweredDesign,
-    emitted: &BTreeMap<FeatureId, Vec<NonBlankString>>,
-    joints: &BTreeMap<FeatureId, Vec<NonBlankString>>,
-    omitted: &BTreeSet<FeatureId>,
-    freeze: Vec<FreezeCut>,
-    live_from: usize,
-) -> Result<LoweringReport, CodecError> {
-    let frozen_targets: BTreeMap<_, _> = freeze
-        .iter()
-        .flat_map(|cut| cut.frozen.iter().map(|id| (id, &cut.targets)))
-        .collect();
-    let mut live_downstream_features = Vec::new();
-    let mut features = Vec::new();
-    for (index, item) in lowered.features.iter().enumerate() {
-        let (outcome, target_features) =
-            if let Some(&targets) = frozen_targets.get(&item.feature.id) {
-                (LoweringOutcome::Frozen, targets.clone())
-            } else if let Some(names) = emitted.get(&item.feature.id) {
-                (LoweringOutcome::Editable, names.clone())
-            } else if let Some(names) = joints.get(&item.feature.id) {
-                (LoweringOutcome::Editable, names.clone())
-            } else {
-                (LoweringOutcome::Omitted, Vec::new())
-            };
-        if outcome == LoweringOutcome::Editable && index >= live_from {
-            live_downstream_features.push(item.feature.id.clone());
-        }
-        features.push(FeatureLowering::for_feature(
-            &item.feature,
-            outcome,
-            target_features,
-        ));
-    }
-    let walked: BTreeSet<_> = lowered
-        .features
-        .iter()
-        .map(|item| item.feature.id.clone())
-        .collect();
-    for feature in &ir.design.features {
-        if walked.contains(&feature.id) {
-            continue;
-        }
-        features.push(FeatureLowering::for_feature(
-            feature,
-            LoweringOutcome::Omitted,
-            Vec::new(),
-        ));
-    }
-    let mut freeze_boundaries = Vec::new();
-    if !freeze.is_empty() {
-        let dependencies = ir.design_dependencies().map_err(|error| {
-            CodecError::malformed(format_args!("SolidCraft design dependencies: {error}"))
-        })?;
-        let timeline_index = lowered
-            .features
-            .iter()
-            .enumerate()
-            .map(|(index, item)| (item.feature.id.clone(), index))
-            .collect();
-        for cut in freeze.into_iter().filter(|cut| !cut.frozen.is_empty()) {
-            let (severed_parameters, severed_features) = severed_links(
-                &dependencies,
-                &cut.frozen,
-                omitted,
-                joints,
-                &timeline_index,
-                live_from,
-            );
-            freeze_boundaries.push(FreezeBoundary {
-                boundary_targets: cut.targets,
-                trigger_feature: cut.trigger,
-                frozen_features: cut.frozen,
-                severed_parameters,
-                severed_features,
-                live_downstream_features: live_downstream_features.clone(),
-            });
-        }
-    }
-    Ok(LoweringReport {
-        features,
-        freeze_boundaries,
-    })
-}
-
 fn outcome_note(live: usize, imports: usize, cut: usize, stored_imports: usize) -> String {
     let suffix = if imports == 1 { "" } else { "s" };
     if imports > 0 && stored_imports > 0 {
@@ -2634,8 +2520,26 @@ fn outcome_note(live: usize, imports: usize, cut: usize, stored_imports: usize) 
     }
 }
 
+/// The design of `encoding` that [`write`] generates from `ir` under the
+/// default limits.
+#[cfg(test)]
+fn exported(ir: &CadIr, encoding: Encoding, exporter: crate::StepExporter) -> ExportBody {
+    crate::test_support::with_context(|ctx| {
+        let input = EncodeInput::new(ir, None);
+        write(
+            ctx,
+            input,
+            encoding,
+            Consumption::NotConsumed,
+            Some(exporter),
+        )
+    })
+    .unwrap()
+}
+
 /// Generate a design of `encoding` from the model alone.
 pub(super) fn write(
+    ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     encoding: Encoding,
     consumption: Consumption,
@@ -2651,7 +2555,7 @@ pub(super) fn write(
         omissions,
         losses,
         lowering,
-    } = build_document(input.ir, encoding, step_exporter)?;
+    } = build_document(ctx, input.ir, encoding, step_exporter)?;
     let bytes = match encoding {
         Encoding::Json => {
             let mut out =
@@ -2661,10 +2565,10 @@ pub(super) fn write(
         }
         Encoding::Container => {
             let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-            zip.start_file(MARKER_MEMBER, options(CompressionMethod::Stored))
+            zip.start_file(MARKER_MEMBER, member_options(CompressionMethod::Stored))
                 .map_err(|error| zip_error(&error))?;
             zip.write_all(format!("{{\"format\":\"{CONTAINER_FORMAT}\"}}").as_bytes())?;
-            zip.start_file(DOCUMENT_MEMBER, options(CompressionMethod::Deflated))
+            zip.start_file(DOCUMENT_MEMBER, member_options(CompressionMethod::Deflated))
                 .map_err(|error| zip_error(&error))?;
             zip.write_all(
                 &serde_json::to_vec(&document).map_err(|error| refuse(error.to_string()))?,
@@ -2674,7 +2578,7 @@ pub(super) fn write(
                 if !written_blobs.insert(path.clone()) {
                     continue;
                 }
-                zip.start_file(path, options(CompressionMethod::Deflated))
+                zip.start_file(path, member_options(CompressionMethod::Deflated))
                     .map_err(|error| zip_error(&error))?;
                 zip.write_all(&bytes)?;
             }
@@ -2991,13 +2895,11 @@ mod tests {
         use cadmpeg_ir::codec::{Codec, DecodeOptions};
         use std::io::Read;
         let ir = design::cube();
-        let body = write(
-            EncodeInput::new(&ir, None),
+        let body = exported(
+            &ir,
             Encoding::Container,
-            Consumption::NotConsumed,
-            Some(super::super::import::test_step_exporter),
-        )
-        .unwrap();
+            super::super::import::test_step_exporter,
+        );
         assert!(body
             .notes
             .iter()

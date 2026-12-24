@@ -2,10 +2,11 @@
 //! STEP product prototypes, occurrence identity, and relative placement.
 
 use crate::ids::{key_word, kind};
-use std::collections::{btree_map, BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{named_parameter, RecordExt, ValueExt};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::graph::{Descent, Refusal};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::CadIr;
@@ -62,14 +63,6 @@ pub(super) struct ProductData {
     /// The product definition that each read `PRODUCT_DEFINITION` record
     /// stands for.
     pub(super) prototypes_by_definition: BTreeMap<u64, ProductDefinitionId>,
-}
-
-/// How far the walk from the roots has reached a product definition.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reached {
-    /// On the path from a root to the definition being walked.
-    OnPath,
-    Done,
 }
 
 fn join_product_references(ids: impl IntoIterator<Item = u64>) -> String {
@@ -505,31 +498,23 @@ pub(super) fn decode(
         grouped.push(usage_id);
     }
     let had_roots = !roots.is_empty();
-    // The walk is iterative, so the session depth ceiling bounds the
-    // definition path length directly.
     let depth_limit = ctx.policy().limits.max_recursion_depth;
     let mut depth_truncated = Vec::new();
-    let mut reached = BTreeMap::<u64, Reached>::new();
+    let children = |definition: u64| {
+        usages_by_parent
+            .get(&definition)
+            .map_or(&[][..], Vec::as_slice)
+    };
+    let mut walk = Descent::new(depth_limit);
     'roots: for (root, _) in &roots {
         if output_truncated_at.is_some() {
             break;
         }
-        // Each frame is a definition, the length of its path, and its next
-        // usage.
-        let mut stack = vec![(*root, 1_usize, 0_usize)];
-        reached.insert(*root, Reached::OnPath);
-        while let Some(frame) = stack.last_mut() {
-            let (parent_definition, parent_length, next) = *frame;
-            let children = usages_by_parent
-                .get(&parent_definition)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let Some(&usage_id) = children.get(next) else {
-                reached.insert(parent_definition, Reached::Done);
-                stack.pop();
-                continue;
-            };
-            frame.2 += 1;
+        walk.start(*root);
+        while let Some((parent_definition, next)) =
+            walk.next_edge(|definition| children(definition).len())
+        {
+            let usage_id = children(parent_definition)[next];
             if ambiguous_placements.contains_key(&usage_id) {
                 continue;
             }
@@ -545,23 +530,26 @@ pub(super) fn decode(
                 );
                 continue;
             };
-            if u64_from_index(parent_length) >= depth_limit {
-                depth_truncated.push(usage_id);
-                continue;
-            }
-            if reached.get(&usage.child_definition) == Some(&Reached::OnPath) {
-                exchange.lost().give_up_for(
-                    usage_id,
-                    Cause::Unreadable,
-                    &StepLossCode::DecodeWarning.note(format!(
-                        "NAUO #{usage_id} closes an assembly definition cycle"
-                    )),
-                );
-                continue;
-            }
             let Some(owner) = definition_prototypes.get(&parent_definition).cloned() else {
                 continue;
             };
+            match walk.enter(usage.child_definition) {
+                Ok(()) => {}
+                Err(Refusal::Depth) => {
+                    depth_truncated.push(usage_id);
+                    continue;
+                }
+                Err(Refusal::Cycle) => {
+                    exchange.lost().give_up_for(
+                        usage_id,
+                        Cause::Unreadable,
+                        &StepLossCode::DecodeWarning.note(format!(
+                            "NAUO #{usage_id} closes an assembly definition cycle"
+                        )),
+                    );
+                    continue;
+                }
+            }
             let id = OccurrenceId::from(ids::product(
                 kind!("occurrence"),
                 IdentityKey::from(usage_id),
@@ -585,10 +573,6 @@ pub(super) fn decode(
                 admitted_ir_entities,
                 "step_assembly_occurrence",
             )?;
-            if let btree_map::Entry::Vacant(entry) = reached.entry(usage.child_definition) {
-                entry.insert(Reached::OnPath);
-                stack.push((usage.child_definition, parent_length + 1, 0));
-            }
             typed.insert(usage_id);
         }
     }
@@ -733,7 +717,7 @@ fn apply_body_placements(
     for (index, body) in ir.geometry.bodies.iter().enumerate() {
         body_indices.insert(body.id.clone(), index);
     }
-    let mut representation_cache = BTreeMap::new();
+    let mut represented = super::topology::representation_bodies::RepresentationBodies::default();
     let mut placements_by_body = BTreeMap::<BodyId, Vec<(u64, Transform)>>::new();
     let drawing_owned_items = drawing_owned_items(exchange, ctx)?;
     for (id, item) in exchange.entities("MAPPED_ITEM") {
@@ -752,14 +736,7 @@ fn apply_body_placements(
         if is_two_dimensional_mapping(origin, target, exchange) {
             continue;
         }
-        let body_ids = super::topology::representation_bodies(
-            representation,
-            exchange,
-            topology,
-            &mut representation_cache,
-            &mut BTreeSet::new(),
-            ctx,
-        )?;
+        let body_ids = represented.of(representation, exchange, topology, ctx)?;
         if body_ids.is_empty() {
             continue;
         }
@@ -774,10 +751,11 @@ fn apply_body_placements(
             }
             Err(error) => return Err(placement_error(error)),
         };
-        for body in body_ids {
-            let grouped = placements_by_body.entry(body).or_default();
-
-            grouped.push((id, transform));
+        for body in body_ids.iter() {
+            placements_by_body
+                .entry(body.clone())
+                .or_default()
+                .push((id, transform));
         }
     }
     for (body, placements) in placements_by_body {
@@ -888,47 +866,35 @@ fn shape_bindings(
         }
     }
     let mut result = BTreeMap::<u64, Vec<BodyId>>::new();
-    let ownership =
-        bodies::RepresentationOwnership::build(exchange, topology, &pds, definitions, ctx);
+    let ownership = bodies::RepresentationOwnership::build(exchange, topology, &pds, definitions);
     for record in exchange
         .records()
         .values()
         .filter(|record| record.partial("SHAPE_DEFINITION_REPRESENTATION").is_some())
     {
-        if let Some((definition, body_ids)) = shape_binding(record, &pds, definitions, &ownership)?
-        {
-            let grouped = result.entry(definition).or_default();
-
-            grouped.extend(body_ids);
+        if let Some((definition, representation)) = shape_binding(record, &pds, definitions) {
+            let bodies = ownership.bodies(definition, representation, ctx)?;
+            result.entry(definition).or_default().extend(bodies);
         }
     }
     Ok(result)
 }
 
+/// The definition and the representation that `record` binds.
 fn shape_binding(
     record: &RawRecord,
     pds: &BTreeMap<u64, u64>,
     definitions: &BTreeMap<u64, u64>,
-    ownership: &bodies::RepresentationOwnership<'_, '_>,
-) -> Result<Option<(u64, Vec<BodyId>)>, CodecError> {
-    let Some(shape) =
-        named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", 0).and_then(ValueExt::reference)
-    else {
-        return Ok(None);
-    };
-    let Some(&definition) = pds.get(&shape) else {
-        return Ok(None);
-    };
+) -> Option<(u64, u64)> {
+    let shape = named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", 0)
+        .and_then(ValueExt::reference)?;
+    let &definition = pds.get(&shape)?;
     if !definitions.contains_key(&definition) {
-        return Ok(None);
+        return None;
     }
-    let Some(representation) =
-        named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", 1).and_then(ValueExt::reference)
-    else {
-        return Ok(None);
-    };
-    let bodies = ownership.bodies(definition, representation)?;
-    Ok(Some((definition, bodies)))
+    let representation = named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", 1)
+        .and_then(ValueExt::reference)?;
+    Some((definition, representation))
 }
 
 fn definition_unit_systems(

@@ -44,8 +44,8 @@ pub(crate) fn with_policy_context<T>(
 pub(crate) fn lex(
     input: &[u8],
     ctx: &DecodeContext<'_>,
-) -> Result<Vec<crate::lex::Token>, crate::lex::LexError> {
-    let mut lexer = crate::lex::Lexer::new(input, ctx);
+) -> Result<Vec<cadmpeg_ir::part21::lex::Token>, cadmpeg_ir::part21::lex::LexError> {
+    let mut lexer = crate::parse::exchange_lexer(input, ctx);
     let mut tokens = Vec::new();
     while let Some(token) = lexer.next_token()? {
         tokens.push(token);

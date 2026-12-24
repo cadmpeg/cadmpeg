@@ -4,12 +4,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
+use cadmpeg_ir::design::construction::FrameAxis;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::shared::{AxisLimits, Bounds, Joint};
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::transform::Transform;
 use serde_json::{Map, Value};
 
 use super::lower::LoweredFeature;
@@ -422,15 +429,74 @@ pub(super) fn strings<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
     }
 }
 
+/// A freedom of a joint. A record holds a value and a limit for each, the turn
+/// first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Freedom {
+    Turn,
+    Slide,
+}
+
+/// The freedom that `limit` bounds, and its range: `null`, or a minimum and a
+/// maximum. A record measures a turn from `angle` and a slide from `offset`. A
+/// range with one side has no record form.
+fn limit_record(limit: &AxisLimits, offset: f64, angle: f64) -> Option<(Freedom, Value)> {
+    fn range<Q: Copy>(
+        limits: Option<&Bounds<Q>>,
+        number: fn(Q) -> f64,
+        zero: f64,
+    ) -> Option<Value> {
+        let Some(limits) = limits else {
+            return Some(Value::Null);
+        };
+        let (Some(Dimension::Literal(minimum)), Some(Dimension::Literal(maximum))) =
+            (&limits.min, &limits.max)
+        else {
+            return None;
+        };
+        Some(json!([number(*minimum) - zero, number(*maximum) - zero]))
+    }
+    match limit {
+        AxisLimits::Rotation {
+            axis: FrameAxis::Z,
+            limits,
+            rest: None,
+        } => Some((Freedom::Turn, range(limits.as_ref(), Angle::get, angle)?)),
+        AxisLimits::Translation {
+            axis: FrameAxis::Z,
+            limits,
+            rest: None,
+        } => Some((Freedom::Slide, range(limits.as_ref(), Length::get, offset)?)),
+        _ => None,
+    }
+}
+
+/// The current value of `freedom`, which this codec's reader states as a native
+/// option.
+fn coordinate(joint: &Joint, freedom: Freedom) -> Option<f64> {
+    let name = match freedom {
+        Freedom::Turn => "angle",
+        Freedom::Slide => "distance",
+    };
+    let name = CodecName::new(&cadmpeg_ir::codec_id!("solidcraft"), name)?;
+    match joint.native_options.get(&name)? {
+        NativeOption::Angle(Dimension::Literal(angle)) => Some(angle.get()),
+        NativeOption::Length(Dimension::Literal(length)) => Some(length.get()),
+        _ => None,
+    }
+}
+
+/// The record of `joint`, with the transform of an occurrence by `placement`.
+/// The z axes of a joint record oppose, and `flip` makes them agree.
 pub(super) fn joint_record(
-    joint: &cadmpeg_ir::design::ops::shared::Joint,
+    joint: &Joint,
     id: u64,
     name: &str,
     plan: &AssemblyPlan,
+    placement: impl Fn(&OccurrenceId) -> Option<Transform>,
 ) -> Result<Value, cadmpeg_core::CodecError> {
-    use cadmpeg_ir::design::construction::{FrameAxis, InputReference};
     use cadmpeg_ir::design::ops::shared::{JointConnector, JointKind, JointMotion};
-    use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
+    use cadmpeg_ir::design::selection::StepRef;
     let fail = || cadmpeg_core::CodecError::NotImplemented("unsupported joint".into());
     let JointKind::Motion {
         motion,
@@ -442,65 +508,65 @@ pub(super) fn joint_record(
     else {
         return Err(fail());
     };
-    if axes.is_some() || !limits.is_empty() || !drives.is_empty() {
+    if axes.is_some() || !drives.is_empty() {
         return Err(fail());
     }
-    let kind = match motion {
-        JointMotion::Rigid => "rigid",
-        JointMotion::Ball => "ball",
-        JointMotion::Revolute { axis: FrameAxis::Z } => "revolute",
-        JointMotion::Slider { axis: FrameAxis::Z } => "slider",
-        JointMotion::Cylindrical { axis: FrameAxis::Z } => "cylindrical",
+    let (kind, freedoms): (_, &[Freedom]) = match motion {
+        JointMotion::Rigid => ("rigid", &[]),
+        JointMotion::Ball => ("ball", &[]),
+        JointMotion::Revolute { axis: FrameAxis::Z } => ("revolute", &[Freedom::Turn]),
+        JointMotion::Slider { axis: FrameAxis::Z } => ("slider", &[Freedom::Slide]),
+        JointMotion::Cylindrical { axis: FrameAxis::Z } => {
+            ("cylindrical", &[Freedom::Turn, Freedom::Slide])
+        }
         _ => return Err(fail()),
     };
-    let length = |v: &Option<
-        cadmpeg_ir::design::dimension::Dimension<cadmpeg_ir::scalar::Length>,
-    >| match v {
+    let length = |v: &Option<Dimension<Length>>| match v {
         None => Ok(0.0),
-        Some(cadmpeg_ir::design::dimension::Dimension::Literal(v)) => Ok(v.get()),
+        Some(Dimension::Literal(v)) => Ok(v.get()),
         _ => Err(fail()),
     };
+    let along = length(&offset.z)?;
     let angle = match &offset.angle {
+        None if joint.half_turned(&placement) => std::f64::consts::PI,
         None => 0.0,
-        Some(cadmpeg_ir::design::dimension::Dimension::Literal(v)) => v.get(),
+        Some(Dimension::Literal(v)) => v.get(),
         _ => return Err(fail()),
     };
+    let mut ranges = limits
+        .iter()
+        .map(|limit| limit_record(limit, along, angle))
+        .collect::<Option<BTreeMap<_, _>>>()
+        .ok_or_else(fail)?;
+    let limits: Vec<_> = freedoms
+        .iter()
+        .map(|freedom| ranges.remove(freedom).unwrap_or(Value::Null))
+        .collect();
+    if !ranges.is_empty() {
+        return Err(fail());
+    }
     let connector = |connector: &JointConnector| -> Result<Value, cadmpeg_core::CodecError> {
-        let JointConnector::Frame(frame) = connector else {
+        let (path, frame) = connector.component_frame().ok_or_else(fail)?;
+        let component = path.and_then(|path| path.0.last()).ok_or_else(fail)?;
+        let StepRef::Occurrence(component) = &component.occurrence else {
             return Err(fail());
         };
-        let resolved = frame.resolved.as_ref().ok_or_else(fail)?;
-        let occurrence = frame
-            .inputs
-            .iter()
-            .find_map(|input| {
-                let Some(InputReference::Picks(selection)) = &input.reference else {
-                    return None;
-                };
-                let Picks::Named(picks) = &selection.picks else {
-                    return None;
-                };
-                picks.as_slice().iter().find_map(|pick| {
-                    let Some(PickContext::Occurrence(path)) = &pick.context else {
-                        return None;
-                    };
-                    let StepRef::Occurrence(id) = &path.0.last()?.occurrence else {
-                        return None;
-                    };
-                    plan.occurrences.get(id).copied()
-                })
-            })
-            .ok_or_else(fail)?;
-        let o = resolved.origin.get();
-        let x = cadmpeg_ir::math::Vector3::from(resolved.x_axis);
-        let z = cadmpeg_ir::math::Vector3::from(resolved.z_axis);
+        let occurrence = plan.occurrences.get(component).ok_or_else(fail)?;
+        let rows = frame.affine_rows();
+        let [x, z, origin] = [0, 2, 3].map(|column| rows.map(|row| row[column]));
         Ok(
-            json!({"occurrence": occurrence, "snap": {"type": "frame", "origin": [o.x,o.y,o.z], "x": [x.x,x.y,x.z], "z": [z.x,z.y,z.z]}}),
+            json!({"occurrence": occurrence, "snap": {"type": "frame", "origin": origin, "x": x, "z": z}}),
         )
     };
-    Ok(
-        json!({"id": id, "name": name, "kind": kind, "a": connector(&joint.connectors[0])?, "b": connector(&joint.connectors[1])?, "offset_xy": [length(&offset.x)?, length(&offset.y)?], "offset": length(&offset.z)?, "angle": angle, "flip": matches!(joint.alignment, Some(cadmpeg_ir::design::ops::shared::Alignment::Aligned))}),
-    )
+    let mut record = json!({"id": id, "name": name, "kind": kind, "a": connector(&joint.connectors[0])?, "b": connector(&joint.connectors[1])?, "offset_xy": [length(&offset.x)?, length(&offset.y)?], "offset": along, "angle": angle, "flip": joint.opposed(&placement) != Some(true)});
+    if !freedoms.is_empty() {
+        record["limits"] = json!(limits);
+        let values = freedoms.iter().map(|freedom| coordinate(joint, *freedom));
+        if let Some(values) = values.collect::<Option<Vec<_>>>() {
+            record["values"] = json!(values);
+        }
+    }
+    Ok(record)
 }
 
 pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) -> Value {
@@ -532,9 +598,14 @@ pub(super) fn body_appearances(ir: &CadIr, bodies: &BTreeMap<BodyId, String>) ->
 mod tests {
     use super::*;
     use cadmpeg_ir::appearance::AppearanceTarget;
+    use cadmpeg_ir::design::ops::shared::JointKind;
     use cadmpeg_ir::topology::Color;
 
     fn assembly_ir() -> CadIr {
+        displaced_ir(false, [0.0, 0.0], 0.0, 0.0)
+    }
+
+    fn displaced_ir(flip: bool, offset_xy: [f64; 2], offset: f64, angle: f64) -> CadIr {
         crate::test_support::design_ir(&json!({
             "format": "solidcraft/87", "name": "Assembly", "units": "mm",
             "params": [], "features": [],
@@ -545,10 +616,112 @@ mod tests {
             ],
             "assembly": {"joints": [{
                 "id": 1, "name": "Joint", "kind": "rigid",
+                "flip": flip, "offset_xy": offset_xy, "offset": offset, "angle": angle,
                 "a": {"occurrence": 1, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}},
                 "b": {"occurrence": 2, "snap": {"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]}}
             }]}
         }))
+    }
+
+    /// The record of the one joint of `ir`, whose parts lie at the origin.
+    fn joint_of(ir: &CadIr) -> Result<Value, cadmpeg_core::CodecError> {
+        joint_placed(ir, |_| Some(Transform::identity()))
+    }
+
+    /// The record of the one joint of `ir`, whose parts `placement` places.
+    fn joint_placed(
+        ir: &CadIr,
+        placement: impl Fn(&OccurrenceId) -> Option<Transform>,
+    ) -> Result<Value, cadmpeg_core::CodecError> {
+        let plan = AssemblyPlan::build(ir).unwrap();
+        let [feature] = ir.design.features.as_slice() else {
+            panic!("one feature")
+        };
+        let FeatureOperation::Joint(joint) = &feature.definition.operation else {
+            panic!("a joint")
+        };
+        joint_record(joint, 1, "Joint", &plan, placement)
+    }
+
+    #[test]
+    fn the_flip_of_a_joint_record_states_the_sense_of_its_frames() {
+        use cadmpeg_ir::design::ops::shared::Alignment;
+
+        let mut ir = assembly_ir();
+        for (alignment, flip) in [
+            (None, true),
+            (Some(Alignment::Aligned), true),
+            (Some(Alignment::Opposed), false),
+            (Some(Alignment::Nearest), true),
+        ] {
+            let FeatureOperation::Joint(joint) = &mut ir.design.features[0].definition.operation
+            else {
+                panic!("a joint")
+            };
+            joint.alignment = alignment;
+            assert_eq!(joint_of(&ir).unwrap()["flip"], flip);
+        }
+    }
+
+    #[test]
+    fn a_displaced_joint_record_is_written_as_it_was_read() {
+        for flip in [false, true] {
+            let record = joint_of(&displaced_ir(flip, [1.0, 2.0], 10.0, 0.5)).unwrap();
+            assert_eq!(record["flip"], flip);
+            assert_eq!(record["offset_xy"], json!([1.0, 2.0]));
+            assert_eq!(record["offset"], 10.0);
+            assert_eq!(record["angle"], 0.5);
+        }
+    }
+
+    /// The second part lies turned by a half turn about x, y or z.
+    #[test]
+    fn a_joint_without_a_stated_sense_takes_it_from_the_placed_parts() {
+        use std::f64::consts::PI;
+
+        let mut ir = assembly_ir();
+        let FeatureOperation::Joint(joint) = &mut ir.design.features[0].definition.operation else {
+            panic!("a joint")
+        };
+        joint.alignment = None;
+        let JointKind::Motion { offset, .. } = &mut joint.kind else {
+            panic!("a motion")
+        };
+        offset.angle = None;
+        for ([x, y, z], flip, angle) in [
+            ([1.0, 1.0, 1.0], true, 0.0),
+            ([1.0, -1.0, -1.0], false, 0.0),
+            ([-1.0, 1.0, -1.0], false, PI),
+            ([-1.0, -1.0, 1.0], true, PI),
+        ] {
+            let record = joint_placed(&ir, |id| {
+                if id.as_str().ends_with("#1") {
+                    return Some(Transform::identity());
+                }
+                Transform::affine([[x, 0.0, 0.0, 0.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0]])
+            })
+            .unwrap();
+            assert_eq!(record["flip"], flip, "{record}");
+            assert_eq!(record["angle"], angle, "{record}");
+        }
+    }
+
+    #[test]
+    fn a_joint_side_without_a_resolved_frame_is_written_from_its_steps() {
+        use cadmpeg_ir::design::ops::shared::JointConnector;
+
+        let mut ir = assembly_ir();
+        let stated = joint_of(&ir).unwrap();
+        let FeatureOperation::Joint(joint) = &mut ir.design.features[0].definition.operation else {
+            panic!("a joint")
+        };
+        for connector in &mut joint.connectors {
+            let JointConnector::Frame(frame) = connector else {
+                panic!("a frame")
+            };
+            frame.resolved = None;
+        }
+        assert_eq!(joint_of(&ir).unwrap(), stated);
     }
 
     #[test]

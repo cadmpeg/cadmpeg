@@ -3,18 +3,22 @@
 //! their end, and its default tree and stored body decode as a native part's
 //! do.
 
+use std::collections::BTreeSet;
 use std::io::Cursor;
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::feature::FeatureOperation as DesignOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Operand, Planar, PlanarCurve, SketchRelation,
 };
-use cadmpeg_ir::design::options::Boolean;
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::report::export::{LoweringOutcome, LoweringReport};
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::SldprtCodec;
@@ -283,6 +287,67 @@ fn generated_sketches_are_native_profile_features_that_decode_back() {
     );
 }
 
+/// The tree of a generated part holds the sketches and the one extrusion of a
+/// body as features. Where the body is the result of two extrusions, the tree
+/// holds the body alone, and both stand behind one boundary that severs them
+/// from their sketches.
+#[test]
+fn a_generated_part_reports_what_became_of_each_feature() {
+    let lowering = |ir: &cadmpeg_ir::CadIr| {
+        let plan = SldprtCodec
+            .plan(EncodeInput::new(ir, None))
+            .expect("the part plans");
+        let report = plan.write_to(&mut Vec::new()).expect("the part writes");
+        report
+            .lowering()
+            .cloned()
+            .expect("the write states a lowering")
+    };
+    let row = |lowering: &LoweringReport, id: &FeatureId| {
+        let row = lowering
+            .features
+            .iter()
+            .find(|row| row.source_feature == *id)
+            .expect("the feature has a row");
+        (row.outcome, row.target_features.clone())
+    };
+    let named = |name: &str| vec![NonBlankString::new(name).expect("a name")];
+
+    let mut ir = cube_with_extrusion();
+    let [rectangle, arcs, boss] =
+        ["Rectangle", "Arcs", "Boss"].map(|name| design::feature(&mut ir, name).id.clone());
+    let written = lowering(&ir);
+    for (id, name) in [(&rectangle, "Rectangle"), (&arcs, "Arcs"), (&boss, "Boss")] {
+        assert_eq!(row(&written, id), (LoweringOutcome::Editable, named(name)));
+    }
+    assert!(written.freeze_boundaries.is_empty());
+
+    let join = Boolean::Apply {
+        op: BooleanOp::Join,
+        targets: Some(Targets::All),
+    };
+    design::push_extrusion(&mut ir, "Second", "Arcs", join, 2.0);
+    let second = design::feature(&mut ir, "Second").id.clone();
+    let stored = lowering(&ir);
+    for (id, name) in [(&rectangle, "Rectangle"), (&arcs, "Arcs")] {
+        assert_eq!(row(&stored, id), (LoweringOutcome::Editable, named(name)));
+    }
+    for id in [&boss, &second] {
+        assert_eq!(
+            row(&stored, id),
+            (LoweringOutcome::Frozen, named("Imported1"))
+        );
+    }
+    let [boundary] = stored.freeze_boundaries.as_slice() else {
+        panic!("one boundary: {stored:?}");
+    };
+    assert_eq!(boundary.boundary_targets, named("Imported1"));
+    assert_eq!(boundary.trigger_feature, boss);
+    assert_eq!(boundary.frozen_features, [boss, second]);
+    let severed = boundary.severed_features.iter().collect::<BTreeSet<_>>();
+    assert_eq!(severed, BTreeSet::from([&rectangle, &arcs]));
+}
+
 /// The unit cube with a sketch `Disc` of one 5 mm circle about `center`.
 fn cube_with_one_circle(center: [f64; 2]) -> cadmpeg_ir::CadIr {
     let mut ir = design::cube();
@@ -532,6 +597,44 @@ fn native_sketch_relations_decode_back_and_dimensions_hold_their_values() {
 /// A driven (reference) dimension is no native sketch dimension, which is
 /// driving: the sketch leaves out the dimension, each of its records is named
 /// once, and the written part reads back with no parameter in its place.
+/// The native tree has a form for the root scope only, and for no program and
+/// no publication. Each of them is a loss (§3.4, Content the target cannot
+/// hold).
+#[test]
+fn a_design_record_without_a_native_form_is_charged() {
+    use cadmpeg_ir::design::configuration::Publication;
+    use cadmpeg_ir::design::ids::{ParameterProgramId, PublicationId};
+    use cadmpeg_ir::design::program::{ParameterProgram, ProgramBody};
+    let mut ir = cube_with_extrusion();
+    let scope = ir.design.scopes[0].definition.clone();
+    ir.design.programs.push(ParameterProgram {
+        id: ParameterProgramId::mint("synthetic:test:program#sizes").expect("an id"),
+        scope: scope.clone(),
+        owner: None,
+        stage: None,
+        name: None,
+        body: ProgramBody::Neutral(Vec::new()),
+    });
+    ir.design.publications.push(Publication {
+        id: PublicationId::mint("synthetic:test:publication#mount").expect("an id"),
+        scope,
+        name: cadmpeg_core::nonblank_literal!("Mount"),
+        target: None,
+    });
+    let (_, losses) = write_with_losses(&ir);
+    for arena in ["design.programs", "design.publications"] {
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.message.contains(&format!("`{arena}`: 1 record(s)")))
+                .map(|loss| loss.code.local_code())
+                .collect::<Vec<_>>(),
+            ["arena.omitted"],
+            "{arena}: {losses:#?}"
+        );
+    }
+}
+
 #[test]
 fn a_native_sketch_leaves_out_a_driven_dimension() {
     use cadmpeg_ir::design::parameter::ParameterDefinition;

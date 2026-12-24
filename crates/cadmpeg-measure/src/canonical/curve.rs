@@ -632,7 +632,7 @@ impl<'ir> CurveChart<'ir> {
                     let found = match inverter {
                         Some(inverter) if std::ptr::eq(inverter.curve(), nurbs) => inverter
                             .parameter(eval.ctx, local, tolerance / self.placement.scale, seed),
-                        _ => cadmpeg_ir::eval::nurbs_curve_parameter_near_point(
+                        _ => cadmpeg_ir::eval::nurbs_curve_witness_near_point(
                             eval.ctx,
                             nurbs,
                             local,

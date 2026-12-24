@@ -331,37 +331,16 @@ fn curve_through<'c>(
     // Overlapping curves: the one whose ends are the edge's ends.
     let ends = points.get(..2)?;
     let mut ending = on.into_iter().filter(|(_, curve)| {
-        curve_ends(curve).is_some_and(|curve_ends| {
+        curve.ends().is_some_and(|curve_ends| {
             ends.iter().all(|&(x, y, _)| {
                 curve_ends
                     .iter()
-                    .any(|&(u, v)| (x - u).hypot(y - v) <= EPS_ON_CURVE_MM)
+                    .any(|end| (x - end.u).hypot(y - end.v) <= EPS_ON_CURVE_MM)
             })
         })
     });
     let (entity, _) = ending.next()?;
     ending.next().is_none().then_some(*entity)
-}
-
-/// The two ends of a line or an arc of `curve`.
-fn curve_ends(curve: &PlanarCurve) -> Option<[(f64, f64); 2]> {
-    match curve {
-        PlanarCurve::Line { start, end } => {
-            let (a, b) = (start.get(), end.get());
-            Some([(a.u, a.v), (b.u, b.v)])
-        }
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let (c, r) = (center.get(), radius.get());
-            let at = |angle: f64| (c.u + r * angle.cos(), c.v + r * angle.sin());
-            Some([at(start.get()), at(end.get())])
-        }
-        _ => None,
-    }
 }
 
 /// The distance of the point `(u, v)` from `curve`; `None` for a curve the

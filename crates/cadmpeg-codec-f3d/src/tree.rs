@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::document::{EntityRewrite, Model};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
@@ -757,15 +757,11 @@ pub(crate) fn own_once(
         if path.is_empty() {
             continue;
         }
-        let path = OccurrencePath(
-            path.iter()
-                .rev()
-                .map(|step| PathStep {
-                    occurrence: StepRef::Occurrence(identities[step].clone()),
-                    configuration: None,
-                })
-                .collect(),
-        );
+        let path = path
+            .iter()
+            .rev()
+            .map(|step| identities[step].clone())
+            .collect::<OccurrencePath>();
         let entries = overrides.entry(top).or_default();
         let position = match entries.iter().position(|entry| entry.path == path) {
             Some(position) => position,

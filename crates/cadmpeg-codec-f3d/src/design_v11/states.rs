@@ -93,10 +93,11 @@ use cadmpeg_core::decode::{
     u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, DecodeTrace, ForkOptions,
     WorkBudget,
 };
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::edit::state_view::ResolvedStateView;
 use cadmpeg_ir::design::evaluation::{
-    Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::EvaluationId;
@@ -3403,7 +3404,9 @@ impl<'r> Reader<'r, '_> {
     /// The consumed bodies of the head of each of `histories`: the
     /// history-only bodies of the root document's body maps that name its
     /// blob, with their owners in `current`, where `owners` holds the one
-    /// owner of the current bodies of each history.
+    /// owner of the current bodies of each history. The model states a root
+    /// component that holds no current body as the root definition of the
+    /// scope, which then owns the bodies of that component.
     fn consumed(
         &self,
         histories: &[History<'_>],
@@ -3438,6 +3441,7 @@ impl<'r> Reader<'r, '_> {
                 Some(((stream.as_str(), *record), position))
             })
             .collect::<crate::history_records::fast_map::FastMap<_, _>>();
+        let mut root_component = None;
         for binding in self.bindings.iter().filter(|binding| binding.history_only) {
             let Some(stream) = crate::ids::native_stream(binding.id()) else {
                 continue;
@@ -3458,6 +3462,7 @@ impl<'r> Reader<'r, '_> {
                 entry.0.extend(pair.peers.iter().cloned());
                 entry.1.extend(&pair.definition);
                 entry.2.extend(&pair.container_owner);
+                root_component = root_component.or(pair.root_component.as_ref());
             }
             if !binding.consumers.is_empty() {
                 let scopes = binding.consumers.iter();
@@ -3494,6 +3499,13 @@ impl<'r> Reader<'r, '_> {
             .iter()
             .map(|definition| &definition.id)
             .collect::<BTreeSet<_>>();
+        let stated = |definition: &ProductDefinitionId| {
+            if root_component == Some(definition) && !defined.contains(definition) {
+                self.scope.definition.clone()
+            } else {
+                definition.clone()
+            }
+        };
         for ((consumed, keyed), history) in out.iter_mut().zip(keyed).zip(owners) {
             let pairs = keyed
                 .into_iter()
@@ -3508,8 +3520,9 @@ impl<'r> Reader<'r, '_> {
                         key,
                         HistoryPairOwner {
                             peers,
-                            definition: definition.cloned(),
-                            container_owner: container_owner.cloned(),
+                            definition: definition.map(stated),
+                            container_owner: container_owner.map(stated),
+                            root_component: None,
                         },
                     )
                 })
@@ -4058,9 +4071,8 @@ impl<'r> Reader<'r, '_> {
             .collect::<BTreeMap<_, _>>();
         let mut named = current.names().keys().cloned().collect::<BTreeSet<_>>();
         let mut carrying = Carrying::new(self.ir, carried, self.shared_ids, self.digests.clone());
-        let limit = self.ctx.policy().limits.max_state_chain_depth;
-        let mut depth = 0_u64;
-        let mut base = StateBase::Current(scope.at.clone());
+        let limits = &self.ctx.policy().limits;
+        let mut bases = BaseChain::new(StateBase::Current(scope.at.clone()), 0, limits);
         let mut prev_position: Option<usize> = chain
             .entries
             .iter()
@@ -4084,10 +4096,32 @@ impl<'r> Reader<'r, '_> {
         inert_entries.sort_by_key(|&(pos, entry_idx)| (pos, std::cmp::Reverse(entry_idx)));
         for (index, planned) in chain.planned.iter().enumerate() {
             let entry = &chain.entries[planned.entry];
-            if depth >= limit {
+            // Inert items that CADIR does not treat as stateless (RigidGroup, Ground,
+            // MotionLink, Canvas) carry no ASM state change of their own, yet a
+            // downstream feature anchored at Input stops at them when they have no
+            // evaluation. Forward the preceding entry's state through each such
+            // non-current, non-suppressed inert item strictly between this entry and
+            // the previously emitted (later) entry so the delta lands at the highest
+            // inert item and every lower item down to `entry` shares that state.
+            let inerts: Vec<_> = match prev_position {
+                Some(upper) if !inert_entries.is_empty() => {
+                    let start = inert_entries.partition_point(|&(pos, _)| pos <= entry.position);
+                    let end = inert_entries.partition_point(|&(pos, _)| pos < upper);
+                    inert_entries[start..end]
+                        .iter()
+                        .rev()
+                        .map(|&(_, entry_idx)| &chain.entries[entry_idx])
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
+            if bases.room() <= u64_from_index(inerts.len()) {
                 return Ok(Some(chain.stop(
                     index,
-                    format!("the state chain ceiling {limit} is reached"),
+                    format!(
+                        "the state chain ceiling {} is reached",
+                        limits.max_state_chain_depth
+                    ),
                 )));
             }
             let mut delta = StateDelta::default();
@@ -4211,25 +4245,6 @@ impl<'r> Reader<'r, '_> {
                 carrying.carried.truncate(held);
                 return Ok(Some(chain.stop(index, reason)));
             }
-            // Inert items that CADIR does not treat as stateless (RigidGroup, Ground,
-            // MotionLink, Canvas) carry no ASM state change of their own, yet a
-            // downstream feature anchored at Input stops at them when they have no
-            // evaluation. Forward the preceding entry's state through each such
-            // non-current, non-suppressed inert item strictly between this entry and
-            // the previously emitted (later) entry so the delta lands at the highest
-            // inert item and every lower item down to `entry` shares that state.
-            let inerts: Vec<_> = match prev_position {
-                Some(upper) if !inert_entries.is_empty() => {
-                    let start = inert_entries.partition_point(|&(pos, _)| pos <= entry.position);
-                    let end = inert_entries.partition_point(|&(pos, _)| pos < upper);
-                    inert_entries[start..end]
-                        .iter()
-                        .rev()
-                        .map(|&(_, entry_idx)| &chain.entries[entry_idx])
-                        .collect()
-                }
-                _ => Vec::new(),
-            };
             let delta_owner = inerts.first().copied().unwrap_or(entry);
             let delta_id = evaluation_id(delta_owner.stream, delta_owner.record)?;
             if !current.names().is_empty() {
@@ -4254,69 +4269,26 @@ impl<'r> Reader<'r, '_> {
                     .and_then(native_record_id),
                 _ => None,
             };
-            if let Some((first, rest)) = inerts.split_first() {
-                let first_id = evaluation_id(first.stream, first.record)?;
+            let forwarded = inerts.into_iter().map(|inert| (inert, None));
+            for (stated, native_ref) in forwarded.chain([(entry, entry_native_ref)]) {
+                let id = evaluation_id(stated.stream, stated.record)?;
                 out.push(Evaluation {
-                    id: first_id.clone(),
+                    id: id.clone(),
                     scope: scope.definition.clone(),
                     configuration: configuration.cloned(),
-                    of: Evaluated::State(Position::After(Member::Feature(first.feature.clone()))),
+                    of: Evaluated::State(Position::After(Member::Feature(stated.feature.clone()))),
                     status: EvaluationStatus::Current,
                     content: Some(StateContent {
-                        base: std::mem::replace(&mut base, StateBase::Evaluation(first_id)),
-                        delta,
+                        base: bases.link(id)?,
+                        delta: std::mem::take(&mut delta),
                     }),
-                    native_ref: None,
-                });
-                for inert in rest {
-                    let inert_id = evaluation_id(inert.stream, inert.record)?;
-                    out.push(Evaluation {
-                        id: inert_id.clone(),
-                        scope: scope.definition.clone(),
-                        configuration: configuration.cloned(),
-                        of: Evaluated::State(Position::After(Member::Feature(
-                            inert.feature.clone(),
-                        ))),
-                        status: EvaluationStatus::Current,
-                        content: Some(StateContent {
-                            base: std::mem::replace(&mut base, StateBase::Evaluation(inert_id)),
-                            delta: StateDelta::default(),
-                        }),
-                        native_ref: None,
-                    });
-                }
-                let entry_id = evaluation_id(entry.stream, entry.record)?;
-                out.push(Evaluation {
-                    id: entry_id.clone(),
-                    scope: scope.definition.clone(),
-                    configuration: configuration.cloned(),
-                    of: Evaluated::State(Position::After(Member::Feature(entry.feature.clone()))),
-                    status: EvaluationStatus::Current,
-                    content: Some(StateContent {
-                        base: std::mem::replace(&mut base, StateBase::Evaluation(entry_id)),
-                        delta: StateDelta::default(),
-                    }),
-                    native_ref: entry_native_ref,
-                });
-            } else {
-                out.push(Evaluation {
-                    id: delta_id.clone(),
-                    scope: scope.definition.clone(),
-                    configuration: configuration.cloned(),
-                    of: Evaluated::State(Position::After(Member::Feature(entry.feature.clone()))),
-                    status: EvaluationStatus::Current,
-                    content: Some(StateContent {
-                        base: std::mem::replace(&mut base, StateBase::Evaluation(delta_id)),
-                        delta,
-                    }),
-                    native_ref: entry_native_ref,
+                    native_ref,
                 });
             }
             for (key, body) in marking {
                 marks.entry(key).or_default().insert(body);
             }
             prev_position = Some(entry.position);
-            depth += 1;
         }
         Ok(None)
     }
@@ -5220,7 +5192,8 @@ fn histories(source: HistorySource<'_>) -> Result<Result<Vec<History<'_>>, Strin
             }
         }
     }
-    let ids = crate::history::map_headers(&blobs, |blob| {
+    let ids = Schedule::default().map(blobs.len(), |at| {
+        let blob = &blobs[at];
         if let Some(states) = known.and_then(|ids| ids.get(blob.stream)) {
             return Some(states.clone());
         }

@@ -10507,6 +10507,109 @@ source = "spec"
 anchor = "A u32 `1` follows the orientation u32"
 
 [[record]]
+name = "short_six_lane_sweep_controls"
+kind = "byte"
+section = "3.1"
+anchor = "a six-lane scope of scope type version `5` omits the u32 `3`"
+size = 132
+note = "Offsets are relative to the result-operation u32 of the Sweep scope."
+
+[[record.field]]
+name = "operation"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "When byte `1` follows the result-operation u32"
+
+[[record.field]]
+name = "lead_flag"
+offset = 4
+type = "u8"
+value = 1
+source = "spec"
+anchor = "When byte `1` follows the result-operation u32"
+
+[[record.field]]
+name = "guide_flag"
+offset = 5
+type = "u8"
+source = "spec"
+anchor = "a byte that is `1` when the scope names guide faces or a guide rail"
+
+[[record.field]]
+name = "zero_byte"
+offset = 6
+type = "u8"
+value = 0
+source = "spec"
+anchor = "a zero byte, and the solid flag"
+
+[[record.field]]
+name = "solid_flag"
+offset = 7
+type = "u8"
+source = "spec"
+anchor = "a zero byte, and the solid flag"
+
+[[record.field]]
+name = "rail_scaling_first"
+offset = 8
+type = "u8"
+source = "spec"
+anchor = "the scaling bytes are at 8 and 9"
+
+[[record.field]]
+name = "rail_scaling_second"
+offset = 9
+type = "u8"
+source = "spec"
+anchor = "the scaling bytes are at 8 and 9"
+
+[[record.gap]]
+offset = 10
+size = 68
+note = "Three f64 values and marked references of the scope body."
+
+[[record.field]]
+name = "guide_face_reference"
+offset = 78
+type = "u8"
+source = "spec"
+anchor = "a nullable reference at 78 bytes after the result-operation u32 names the guide-face group"
+
+[[record.gap]]
+offset = 79
+size = 11
+note = "Marked references of the scope body."
+
+[[record.field]]
+name = "rail_reference"
+offset = 90
+type = "u8"
+source = "spec"
+anchor = "a nullable reference at 90 names the guide-rail group when the guide-face reference is null"
+
+[[record.gap]]
+offset = 91
+size = 33
+note = "Marked references of the scope body."
+
+[[record.field]]
+name = "orientation"
+offset = 124
+type = "u32"
+source = "spec"
+anchor = "the orientation u32 is at 124 without a guide and at 134 with one"
+
+[[record.field]]
+name = "orientation_follow"
+offset = 128
+type = "u32"
+value = 1
+source = "spec"
+anchor = "A u32 `1` follows the orientation u32"
+
+[[record]]
 name = "two_lane_sweep_controls"
 kind = "byte"
 section = "3.1"

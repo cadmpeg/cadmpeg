@@ -5,14 +5,18 @@
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::{nurbs_curve_point_at, nurbs_surface_point, surface_point_solved};
+use cadmpeg_ir::eval::decode::{
+    nurbs_curve_point_at, nurbs_surface_point, pcurve_uv, surface_point_solved,
+};
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::pcurve::{CirclePcurve, PcurveGeometry, PlacedPcurve, TrimmedPcurve};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::transform::Transform2;
 
 use super::{
-    analytic_patch, composed_pcurve, conic_arcs, pcurve_point, trigonometric_curve,
-    HomogeneousSpline, ParameterMap, RationalArc,
+    analytic_patch, composed_pcurve, conic_arcs, pcurve_spline, HomogeneousSpline, ParameterMap,
+    RationalArc,
 };
 
 /// Relative distance within which an exact form and its source agree at a
@@ -54,14 +58,13 @@ fn arc_axis_parameter_map_inverts_and_reaches_the_conic_point() {
         ([-1.5, 2.0], true),
     ] {
         let arcs = conic_arcs(range, hyperbolic).expect("the range has arcs");
-        let curve = trigonometric_curve(
-            Point3::new(0.0, 0.0, 0.0),
-            reference(),
-            Vector3::new(0.0, 1.0, 0.0),
-            hyperbolic,
-            range,
-        )
-        .expect("the conic has a rational form");
+        let curve = arcs
+            .curve(
+                Point3::new(0.0, 0.0, 0.0),
+                reference(),
+                Vector3::new(0.0, 1.0, 0.0),
+            )
+            .expect("the conic has a rational form");
         for angle in samples(range) {
             let parameter = arcs.parameter(angle);
             assert!(
@@ -170,21 +173,13 @@ fn a_pcurve_along_one_angle_maps_to_the_segment_between_its_mapped_ends() {
     )
     .expect("an iso-line composes");
     for (parameter, angle) in [(0.0, 0.5), (1.0, 2.5)] {
-        let point = pcurve_point(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &pcurve,
-            parameter,
-        )
-        .expect("the pcurve has a point");
+        let point = pcurve_uv(EvaluationAdmission::Standard, &pcurve, parameter)
+            .expect("the pcurve has a point");
         assert!((point.u - around.parameter(angle)).abs() <= EXACT_FORM_AGREEMENT);
         assert!((point.v - 1.25).abs() <= EXACT_FORM_AGREEMENT);
     }
-    let middle = pcurve_point(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &pcurve,
-        0.5,
-    )
-    .expect("the pcurve has a point");
+    let middle =
+        pcurve_uv(EvaluationAdmission::Standard, &pcurve, 0.5).expect("the pcurve has a point");
     assert!((middle.v - 1.25).abs() <= EXACT_FORM_AGREEMENT);
 }
 
@@ -198,12 +193,8 @@ fn a_constant_angle_maps_to_its_nurbs_parameter() {
     )
     .expect("an axial line composes");
     for (parameter, height) in [(0.0, -1.0), (1.5, 0.5), (3.0, 2.0)] {
-        let point = pcurve_point(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &pcurve,
-            parameter,
-        )
-        .expect("the pcurve has a point");
+        let point = pcurve_uv(EvaluationAdmission::Standard, &pcurve, parameter)
+            .expect("the pcurve has a point");
         assert!((point.u - around.parameter(FRAC_PI_2)).abs() <= EXACT_FORM_AGREEMENT);
         assert!((point.v - height).abs() <= EXACT_FORM_AGREEMENT);
     }
@@ -219,4 +210,41 @@ fn compositions_without_an_exact_form_are_refused() {
     let twice = composed_pcurve(diagonal, &around, &around)
         .expect_err("a diagonal on a torus has no exact composed form");
     assert!(twice.contains("two angular parameters"));
+}
+
+/// A trim below a placement gives the spline of the placed circle; a range
+/// that runs backward gives it from its other end.
+#[test]
+fn a_placed_and_trimmed_circle_has_a_spline_in_both_directions() {
+    let circle = PcurveGeometry::Circle(
+        CirclePcurve::try_new(
+            Point2::new(1.0, 2.0),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.0, 1.0),
+            0.5,
+        )
+        .expect("a circle"),
+    );
+    let trimmed = PcurveGeometry::Trimmed(
+        TrimmedPcurve::try_new([0.0, 3.0], true, Box::new(circle)).expect("a trimmed circle"),
+    );
+    let placed = PcurveGeometry::Transformed(
+        PlacedPcurve::try_new(
+            Box::new(trimmed),
+            Transform2::affine([[0.0, -2.0, 0.0], [2.0, 0.0, 1.0]]).expect("a finite map"),
+        )
+        .expect("a placed circle"),
+    );
+    let ends = [0.5, 2.5].map(|angle| {
+        pcurve_uv(EvaluationAdmission::Standard, &placed, angle).expect("the pcurve has a point")
+    });
+    for (range, [first, last]) in [([0.5, 2.5], ends), ([2.5, 0.5], [ends[1], ends[0]])] {
+        let spline = pcurve_spline(&placed, range).expect("a placed circle has a spline");
+        let points: Vec<Point3> = spline.points().collect();
+        for (point, end) in [(points[0], first), (points[points.len() - 1], last)] {
+            assert!(point.distance(uv(end.u, end.v)) <= EXACT_FORM_AGREEMENT);
+        }
+    }
+    let error = pcurve_spline(&placed, [0.0, TAU + 0.5]).expect_err("more than one revolution");
+    assert!(error.contains("exceeds one revolution"), "{error}");
 }

@@ -362,6 +362,33 @@ fn a_state_chain_past_the_ceiling_refuses_the_session_and_is_no_finding() {
 }
 
 #[test]
+fn a_state_chain_past_the_ceiling_that_ends_in_a_cycle_refuses_the_session() {
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_state_chain_depth = 8;
+    let returning = |count| {
+        let mut ir = state_chain(count);
+        let first = id("evaluation", "e0");
+        for evaluation in &mut ir.design.evaluations {
+            if evaluation.id == first {
+                evaluation.content = Some(stored(StateBase::Evaluation(id("evaluation", "e2"))));
+            }
+        }
+        ir
+    };
+    assert!(matches!(
+        findings_under(&returning(9), &policy, Check::Design),
+        Err(CodecError::ResourceLimit(_))
+    ));
+    let findings = findings_under(&returning(8), &policy, Check::Design).unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.message.contains("its own ancestor")),
+        "{findings:#?}"
+    );
+}
+
+#[test]
 fn an_evaluation_with_no_content_is_stale_or_failed() {
     let mut ir = document();
     ir.design.evaluations[1].status = EvaluationStatus::Current;

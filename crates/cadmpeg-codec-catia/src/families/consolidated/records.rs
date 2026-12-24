@@ -5,13 +5,14 @@
 //! and their native incidence graph, and resolves edge-block side carriers
 //! against typed analytic and NURBS charts.
 
-use crate::math::{distance_at_most, distance_below};
+use crate::math::distance_at_most;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::nurbs_surface_partials;
 #[cfg(test)]
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
@@ -47,6 +48,8 @@ const EPS_TRANSVERSE_RESIDUAL: f64 = 1.0e-6;
 const EPS_SAMPLE_AGREEMENT: f64 = 1.0e-6;
 const EPS_ENDPOINT_RANGE: f64 = 1.0e-6;
 const EPS_CIRCLE_ENDPOINT: f64 = 1.0e-9;
+/// Millimetres between a lifted pcurve site and the point that it meets.
+const LIFT_TOLERANCE: f64 = 2.0e-3;
 
 /// Serialized consolidated edge block formed by two pcurves and one range packet.
 #[derive(Debug, Clone)]
@@ -436,112 +439,6 @@ pub(crate) struct ResolvedConsolidatedEdgeBlock {
     /// Unordered 3D endpoint loci when at least one uniquely bound side can be
     /// lifted and every liftable side agrees.
     pub(crate) endpoint_loci: Option<[Point3; 2]>,
-}
-
-/// The points of each grid cell with their indices, keyed by cell coordinates.
-type GridCells = HashMap<(i64, i64, i64), Vec<(Point3, usize)>, cadmpeg_ir::index::FastBuildHasher>;
-
-struct PointGrid3 {
-    cell_size: f64,
-    cells: GridCells,
-    overflow: Vec<(Point3, usize)>,
-}
-
-impl PointGrid3 {
-    fn new(cell_size: f64) -> Self {
-        Self {
-            cell_size,
-            cells: HashMap::default(),
-            overflow: Vec::new(),
-        }
-    }
-
-    fn cell_coords(&self, point: Point3) -> Option<(i64, i64, i64)> {
-        let inv = 1.0 / self.cell_size;
-        let scaled = [point.x * inv, point.y * inv, point.z * inv];
-        if scaled.iter().any(|v| !v.is_finite() || v.abs() > 1.0e15) {
-            return None;
-        }
-        let cx = cadmpeg_core::convert::truncate_f64_to_i64(scaled[0].floor())?;
-        let cy = cadmpeg_core::convert::truncate_f64_to_i64(scaled[1].floor())?;
-        let cz = cadmpeg_core::convert::truncate_f64_to_i64(scaled[2].floor())?;
-        Some((cx, cy, cz))
-    }
-
-    fn insert(&mut self, point: Point3, index: usize) {
-        if let Some(key) = self.cell_coords(point) {
-            self.cells.entry(key).or_default().push((point, index));
-        } else {
-            self.overflow.push((point, index));
-        }
-    }
-
-    fn any_within_strict(&self, point: Point3, radius: f64) -> bool {
-        if self
-            .overflow
-            .iter()
-            .any(|&(candidate, _)| distance_below(point, candidate, radius))
-        {
-            return true;
-        }
-        let Some((cx, cy, cz)) = self.cell_coords(point) else {
-            return self
-                .cells
-                .values()
-                .flatten()
-                .any(|&(candidate, _)| distance_below(point, candidate, radius));
-        };
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    if let Some(bucket) = self.cells.get(&(cx + dx, cy + dy, cz + dz)) {
-                        if bucket
-                            .iter()
-                            .any(|&(candidate, _)| distance_below(point, candidate, radius))
-                        {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        false
-    }
-
-    fn visit_within_inclusive(
-        &self,
-        point: Point3,
-        radius: f64,
-        mut visit: impl FnMut(usize) -> Result<bool, CodecError>,
-    ) -> Result<(), CodecError> {
-        for &(candidate, index) in &self.overflow {
-            if distance_at_most(point, candidate, radius) && !visit(index)? {
-                return Ok(());
-            }
-        }
-        let Some((cx, cy, cz)) = self.cell_coords(point) else {
-            for &(candidate, index) in self.cells.values().flatten() {
-                if distance_at_most(point, candidate, radius) && !visit(index)? {
-                    return Ok(());
-                }
-            }
-            return Ok(());
-        };
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    if let Some(bucket) = self.cells.get(&(cx + dx, cy + dy, cz + dz)) {
-                        for &(candidate, index) in bucket {
-                            if distance_at_most(point, candidate, radius) && !visit(index)? {
-                                return Ok(());
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
 struct ConsolidatedCarriers<'a> {
@@ -1816,10 +1713,7 @@ impl ResolvedEdgeBlocks {
         let spheres = (b2_spheres_from_records(data, records)).collect::<Vec<_>>();
         let tori = (b2_tori_from_records(data, records)).collect::<Vec<_>>();
         let planes = b2_plane_carriers_from_records(data, records);
-        let mut point_grid = PointGrid3::new(2e-3);
-        for (index, point) in points.iter().enumerate() {
-            point_grid.insert(point.get(), index);
-        }
+        let point_grid = PointGrid::of(LIFT_TOLERANCE, points.iter().map(|point| point.get()));
         let carriers = ConsolidatedCarriers::new(
             &standalone,
             &circles,
@@ -1969,7 +1863,7 @@ fn image_key(data: &[u8]) -> (usize, usize) {
 fn resolve_side_support(
     ctx: &DecodeContext<'_>,
     pcurve: &ConsolidatedPcurve,
-    point_grid: &PointGrid3,
+    point_grid: &PointGrid<Point3, 3>,
     carriers: &ConsolidatedCarriers<'_>,
 ) -> Result<Option<ConsolidatedSupportBinding>, CodecError> {
     let circle_indices = carriers
@@ -2111,20 +2005,20 @@ fn unique_agreeing_nurbs_pair(
             starts[side].push(start);
         }
     }
-    let mut second_grid = PointGrid3::new(2e-3);
-    for (second, second_start) in starts[1].iter().enumerate() {
-        if let Some(point) = second_start {
-            second_grid.insert(*point, second);
-        }
-    }
+    let (seconds, second_starts): (Vec<_>, Vec<_>) = starts[1]
+        .iter()
+        .enumerate()
+        .filter_map(|(second, start)| start.map(|start| (second, start)))
+        .unzip();
+    let second_grid = PointGrid::<_, 3>::of(LIFT_TOLERANCE, second_starts);
     let mut lifts = [vec![None; bindings.len()], vec![None; bindings.len()]];
     let mut winner = None;
-    let mut ambiguous = false;
     for (first, first_start) in starts[0].iter().enumerate() {
         let Some(first_start) = first_start else {
             continue;
         };
-        second_grid.visit_within_inclusive(*first_start, 2e-3, |second| {
+        for (near, _) in second_grid.nearby(*first_start) {
+            let second = seconds[near];
             for (side, index, pcurve) in [(0, first, first_pcurve), (1, second, second_pcurve)] {
                 if lifts[side][index].is_none() {
                     lifts[side][index] =
@@ -2134,20 +2028,15 @@ fn unique_agreeing_nurbs_pair(
             let (Some(Some(first_points)), Some(Some(second_points))) =
                 (&lifts[0][first], &lifts[1][second])
             else {
-                return Ok(true);
+                continue;
             };
             if !point_sequences_agree(first_points, second_points) {
-                return Ok(true);
+                continue;
             }
             if winner.is_some() {
-                ambiguous = true;
-                return Ok(false);
+                return Ok(None);
             }
             winner = Some([bindings[first], bindings[second]]);
-            Ok(true)
-        })?;
-        if ambiguous {
-            return Ok(None);
         }
     }
     Ok(winner)
@@ -2159,7 +2048,7 @@ fn point_sequences_agree(first: &[Point3], second: &[Point3]) -> bool {
         && first
             .iter()
             .zip(second)
-            .all(|(&left, &right)| distance_at_most(left, right, 2e-3))
+            .all(|(&left, &right)| distance_at_most(left, right, LIFT_TOLERANCE))
 }
 
 fn resolved_support_loci(
@@ -2421,7 +2310,7 @@ fn pcurve_matches_circle(pcurve: &ConsolidatedPcurve, circle: &B2Circle) -> bool
 
 fn pcurve_endpoints_match(
     pcurve: &ConsolidatedPcurve,
-    point_grid: &PointGrid3,
+    point_grid: &PointGrid<Point3, 3>,
     evaluate: impl Fn([f64; 2]) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit>,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
     let (Some(first), Some(last)) = (
@@ -2431,7 +2320,10 @@ fn pcurve_endpoints_match(
         return Ok(false);
     };
     for uv in [first, last] {
-        let matches = evaluate(uv)?.is_some_and(|point| point_grid.any_within_strict(point, 2e-3));
+        let matches = evaluate(uv)?.is_some_and(|point| {
+            let mut near = point_grid.nearby(point);
+            near.any(|(_, distance)| distance < LIFT_TOLERANCE)
+        });
         if !matches {
             return Ok(false);
         }
@@ -2746,10 +2638,10 @@ mod tests {
                 cadmpeg_ir::units::FinitePoint3::new(point).expect("finite point")
             })
             .collect();
-        let mut point_grid = super::PointGrid3::new(2e-3);
-        for (index, point) in points.iter().enumerate() {
-            point_grid.insert(point.get(), index);
-        }
+        let point_grid = super::PointGrid::of(
+            super::LIFT_TOLERANCE,
+            points.iter().map(|point| point.get()),
+        );
         let binding = crate::test_support::with_service_context(|ctx| {
             super::resolve_side_support(ctx, pcurve, &point_grid, &carriers)
         })

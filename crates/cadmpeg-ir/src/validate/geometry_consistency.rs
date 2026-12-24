@@ -7,22 +7,24 @@ use std::collections::BTreeMap;
 use crate::document::CadIr;
 use crate::eval::admission::{EvaluationAdmission, ModelEvaluationPass};
 use crate::eval::curve_parameter_near_point;
+use crate::eval::end_order::{EndMisses, EndOrder};
+use crate::eval::finite_or_refusal;
+use crate::eval::foot::pcurve_foot;
 use crate::eval::model_curve_point_by_id;
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point_by_id;
 use crate::eval::nurbs_pcurve_parameter_domain;
-use crate::eval::pcurve_tangent;
 use crate::eval::EvaluationFailure;
 use crate::geometry::{
     pcurve::PcurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use crate::math::{Point3, Vector3};
+use crate::math::Point3;
 use crate::report::{
     check::{Check, Finding},
     Severity,
 };
-use crate::scalar::{ExtendedReal, FiniteReal};
-use crate::topology::{ParameterInterval, Sense};
+use crate::scalar::FiniteReal;
+use crate::topology::Sense;
 use crate::units::{FinitePoint3, FiniteVector3};
 
 use crate::geometry::legacy_cache::FitTolerance;
@@ -882,6 +884,9 @@ pub(crate) struct VertexComparison<'ir> {
     pub(crate) ends: [ComparedEnd<'ir>; 2],
     /// Whether the positions agree with the vertices within the allowances.
     pub(crate) agrees: bool,
+    /// Whether a pcurve image agrees only in the direction opposite to the
+    /// coedge, over an interval that the coedge states.
+    pub(crate) against_use: bool,
     /// The measure a finding states where the positions disagree.
     pub(crate) mismatch: f64,
 }
@@ -1082,6 +1087,7 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
             carrier: ComparedCarrier::Curve(curve),
             ends: [end(0), end(1)],
             agrees: mismatch.is_finite() && mismatch <= measured.bound,
+            against_use: false,
             mismatch,
         }
     }
@@ -1259,17 +1265,10 @@ fn check_edges<'ir>(
         else {
             continue;
         };
-        let mismatch = worse_mismatch(
-            Point3::distance(at_start, start),
-            Point3::distance(at_end, end),
-        );
-        let reversed_mismatch = worse_mismatch(
-            Point3::distance(at_start, end),
-            Point3::distance(at_end, start),
-        );
+        let misses = EndMisses::new([at_start, at_end], [start, end]);
         let open = !crate::eval::curve_endpoints_coincident([at_start, at_end], bound);
-        let along = mismatch <= bound;
-        if open && reversed_mismatch <= bound && !along {
+        if open && misses.within(bound) == Some(EndOrder::Against) {
+            let reversed_mismatch = misses.against;
             super::record_finding(
                 findings,
                 Check::GeometricConsistency,
@@ -1314,8 +1313,8 @@ fn check_coedges<'ir>(
 /// A coedge's pcurve, mapped through its face's surface, must land on the
 /// owning edge's vertex positions over the edge's parameter interval within
 /// the topology tolerances or the evaluated pcurve carriers' fit tolerances.
-/// Pcurve parameter sign and direction are independent of edge sense, so
-/// either sign and either endpoint assignment satisfy the check.
+/// An interval that the use states runs in the direction of the use. The
+/// parameter of the pcurve itself can run either way.
 pub(super) fn check_pcurve_surface_consistency(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'_>,
@@ -1342,6 +1341,18 @@ pub(super) fn check_pcurve_surface_consistency(
                     "pcurve mapped through the face surface misses the edge's vertex positions \
                      by {mismatch:.6}"
                 ),
+                );
+            }
+            if comparison.against_use {
+                super::record_finding(
+                    findings,
+                    Check::GeometricConsistency,
+                    Severity::Error,
+                    Some(comparison.subject),
+                    crate::rule!(
+                        "geometry_consistency.pcurve-interval-runs-against-coedge",
+                        "the pcurve interval of the coedge runs from its end to its start"
+                    ),
                 );
             }
         },
@@ -1601,8 +1612,14 @@ fn compare_images<'ir>(
         let mut minimum_mismatch: Option<f64> = None;
         let mut nearest: Option<[ComparedEnd<'ir>; 2]> = None;
         let mut qualified = false;
-        let mut qualifies = |ranges: &Option<Vec<[f64; 2]>>| -> Result<bool, ResourceLimit> {
-            for [t0, t1] in ranges.iter().flat_map(|ranges| ranges.iter()).copied() {
+        let mut against_use = false;
+        let states_interval =
+            first_use.parameter_range.is_some() && last_use.parameter_range.is_some();
+        let mut qualifies = |ranges: &Option<Vec<[f64; 2]>>,
+                             first_is_stated: bool|
+         -> Result<bool, ResourceLimit> {
+            let ranges = ranges.iter().flat_map(|ranges| ranges.iter()).copied();
+            for (place, [t0, t1]) in ranges.enumerate() {
                 // A non-finite pcurve or surface point is measured as a finite
                 // one is: the distance it produces is the finding's measure.
                 let pcurve_point = |geometry, parameter| match crate::eval::decode::pcurve_uv(
@@ -1650,9 +1667,15 @@ fn compare_images<'ir>(
                     ends.iter()
                         .all(|end| end.distance.is_finite() && end.distance <= end.allowance)
                 };
-                if let Some(ends) = [forward, reversed].into_iter().find(agrees) {
-                    nearest = Some(ends);
+                if let Some(order) = EndOrder::of(agrees(&forward), agrees(&reversed)) {
+                    nearest = Some(match order {
+                        EndOrder::Along | EndOrder::Either => forward,
+                        EndOrder::Against => reversed,
+                    });
                     qualified = true;
+                    against_use = first_is_stated
+                        && place == 0
+                        && order.sense().is_some_and(|sense| sense != coedge.sense);
                     return Ok(true);
                 }
             }
@@ -1660,7 +1683,7 @@ fn compare_images<'ir>(
         };
         // A forward-evaluated declared interval already proves consistency.
         // Recover another interval only when no declared candidate qualifies.
-        if !qualifies(&declared)? {
+        if !qualifies(&declared, states_interval)? {
             let recovered = edge_pcurve_parameter_ranges(
                 ctx,
                 &surface_context,
@@ -1670,7 +1693,7 @@ fn compare_images<'ir>(
                 last,
                 recovery_bound,
             )?;
-            qualifies(&recovered)?;
+            qualifies(&recovered, false)?;
         }
         let (Some(mismatch), Some(ends)) = (minimum_mismatch, nearest) else {
             continue;
@@ -1692,6 +1715,7 @@ fn compare_images<'ir>(
             carrier: ComparedCarrier::Surface(face.surface.as_str(), geometry),
             ends,
             agrees: qualified,
+            against_use,
             mismatch,
         });
     }
@@ -1836,9 +1860,7 @@ fn parameter_pairs(starts: &[FiniteReal], ends: &[FiniteReal]) -> Vec<[f64; 2]> 
 }
 
 /// Find a pcurve parameter whose mapped surface point is near a topology
-/// vertex. Newton steps use the pcurve tangent pushed through the surface
-/// partials; a short backtracking search keeps the iteration on the selected
-/// branch of a periodic or rational carrier.
+/// vertex.
 fn mapped_pcurve_parameter_near_point(
     ctx: &DecodeContext<'_>,
     context: &SurfacePcurveContext<'_, '_, impl EvaluationWork>,
@@ -1850,123 +1872,35 @@ fn mapped_pcurve_parameter_near_point(
     if !tolerance.is_finite() || tolerance < 0.0 {
         return Ok(None);
     }
-    let domain = pcurve_geometry
-        .parameter_domain(ctx)?
-        .map(ParameterInterval::from);
-    // A step projects onto the pcurve domain. Without a domain, a step past
-    // the finite range reaches no pcurve point at a finite distance, so the
-    // search ends there.
-    let stepped = |parameter: FiniteReal, step: FiniteReal| match domain {
-        Some(domain) => {
-            Some(domain.project(ExtendedReal::stepped(parameter, FiniteReal::ONE, step)))
-        }
-        None => FiniteReal::new(parameter.get() - step.get()),
-    };
-    // A non-finite pcurve or surface point is evaluated as a finite one is;
-    // the search reads its non-finite distance.
-    let uv_at = |parameter: FiniteReal| match crate::eval::decode::pcurve_uv(
+    let solved = matches!(context.geometry, SurfaceGeometry::Solved(_));
+    let foot = pcurve_foot(
         ctx,
         pcurve_geometry,
-        parameter.get(),
-    ) {
-        Ok(uv) => Ok(Some(uv.get())),
-        Err(failure) => failure.non_finite(),
-    };
-    let point_at = |parameter: FiniteReal| -> Result<Option<Point3>, ResourceLimit> {
-        let Some(uv) = uv_at(parameter)? else {
-            return Ok(None);
-        };
-        let evaluated = if matches!(context.geometry, SurfaceGeometry::Solved(_)) {
-            crate::eval::decode::surface_point(ctx, context.geometry, uv.u, uv.v)
-        } else {
-            context
-                .model
-                .surface_point(ctx, context.surface_id, uv.u, uv.v)
-        };
-        match evaluated {
-            Ok(point) => Ok(Some(point.get())),
-            Err(failure) => failure.non_finite(),
-        }
-    };
-    // Only a Newton step reads the tangent pushed through the partials.
-    let tangent_at = |parameter: FiniteReal| -> Result<Option<Vector3>, ResourceLimit> {
-        let Some(uv) = uv_at(parameter)? else {
-            return Ok(None);
-        };
-        let tangent_uv = match pcurve_tangent(ctx, pcurve_geometry, parameter.get()) {
-            Ok(tangent) => tangent,
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit),
-            Err(
-                EvaluationFailure::NoValue
-                | EvaluationFailure::NonFinite(_)
-                | EvaluationFailure::WorkExhausted,
-            ) => return Ok(None),
-        };
-        let evaluated = if matches!(context.geometry, SurfaceGeometry::Solved(_)) {
-            crate::eval::surface_partials(ctx, context.geometry, uv.u, uv.v)
-        } else {
-            context
-                .model
-                .surface_partials(ctx, context.surface_id, uv.u, uv.v)
-        };
-        let partials = match evaluated {
-            Ok(partials) => partials,
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit),
-            Err(
-                EvaluationFailure::NoValue
-                | EvaluationFailure::NonFinite(_)
-                | EvaluationFailure::WorkExhausted,
-            ) => return Ok(None),
-        };
-        Ok(Some(Vector3::new(
-            partials.du.x * tangent_uv.u + partials.dv.x * tangent_uv.v,
-            partials.du.y * tangent_uv.u + partials.dv.y * tangent_uv.v,
-            partials.du.z * tangent_uv.u + partials.dv.z * tangent_uv.v,
-        )))
-    };
-    let mismatch = |point: Point3| Point3::distance(point, target);
-    let mut parameter = domain.map_or(seed, |domain| {
-        domain.project(ExtendedReal::from_finite(seed))
-    });
-    for _ in 0..32 {
-        let Some(point) = point_at(parameter)? else {
-            return Ok(None);
-        };
-        let error = mismatch(point);
-        if error.is_finite() && error <= tolerance {
-            return Ok(Some(parameter));
-        }
-        let Some(tangent) = tangent_at(parameter)? else {
-            return Ok(None);
-        };
-        let Some(step) = crate::math::solve::projection_step(tangent, point.vector_from(target))
-        else {
-            return Ok(None);
-        };
-        let Some(mut candidate) = stepped(parameter, step) else {
-            return Ok(None);
-        };
-        let Some(candidate_point) = point_at(candidate)? else {
-            return Ok(None);
-        };
-        let mut candidate_error = mismatch(candidate_point);
-        for _ in 0..12 {
-            if candidate_error <= error {
-                break;
-            }
-            // Both parameters lie in the domain, so their midpoint does too.
-            candidate = candidate.midpoint(parameter);
-            let Some(candidate_point) = point_at(candidate)? else {
-                return Ok(None);
-            };
-            candidate_error = mismatch(candidate_point);
-        }
-        if candidate == parameter || !candidate_error.is_finite() || candidate_error >= error {
-            return Ok(None);
-        }
-        parameter = candidate;
-    }
-    Ok(None)
+        target,
+        seed,
+        tolerance,
+        |uv| {
+            finite_or_refusal(if solved {
+                crate::eval::decode::surface_point(ctx, context.geometry, uv.u, uv.v)
+            } else {
+                context
+                    .model
+                    .surface_point(ctx, context.surface_id, uv.u, uv.v)
+            })
+        },
+        |uv| {
+            finite_or_refusal(if solved {
+                crate::eval::surface_partials(ctx, context.geometry, uv.u, uv.v)
+            } else {
+                context
+                    .model
+                    .surface_partials(ctx, context.surface_id, uv.u, uv.v)
+            })
+        },
+    )?;
+    Ok(foot
+        .filter(|foot| foot.distance <= tolerance)
+        .map(|foot| foot.parameters[0]))
 }
 
 fn unique<T>(
