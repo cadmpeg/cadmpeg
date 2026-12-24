@@ -113,24 +113,18 @@ pub(crate) fn display_parse_calls() -> usize {
 
 /// The evaluation tolerance of one face in the display lane.
 ///
-/// The display lane quantizes coordinates to `f32`, so a tolerance below
-/// [`EPS_DISPLAY_QUANTIZATION`] states a resolution the lane does not carry.
-/// [`FaceEvaluationTolerance::of`] is the only constructor: a stated tolerance
-/// under that bound is refused, so no stated value is floored, and a face that
-/// states no tolerance evaluates at the bound.
+/// The display lane quantizes coordinates to `f32`. It holds no detail finer
+/// than [`EPS_DISPLAY_QUANTIZATION`], so a face that states a finer tolerance,
+/// or none, evaluates at that bound. The face keeps the tolerance it states.
 #[derive(Debug, Clone, Copy)]
 struct FaceEvaluationTolerance(f64);
 
 impl FaceEvaluationTolerance {
-    /// The evaluation tolerance of `face`, or `None` when its stated
-    /// tolerance is finer than the display lane resolves. Callers validate
-    /// every face before evaluating any trim, so this `None` cannot silently
-    /// discard a source face during assignment.
-    fn of(face: &cadmpeg_ir::topology::Face) -> Option<Self> {
-        let Some(stated) = face.tolerance else {
-            return Some(Self(EPS_DISPLAY_QUANTIZATION));
-        };
-        (stated.get() >= EPS_DISPLAY_QUANTIZATION).then_some(Self(stated.get()))
+    /// The evaluation tolerance of `face`.
+    fn of(face: &cadmpeg_ir::topology::Face) -> Self {
+        Self(face.tolerance.map_or(EPS_DISPLAY_QUANTIZATION, |stated| {
+            stated.get().max(EPS_DISPLAY_QUANTIZATION)
+        }))
     }
 
     /// The tolerance value.
@@ -1331,18 +1325,6 @@ fn assign_unique_surface_owners_with_workers(
     work_limit: usize,
     workers: usize,
 ) -> Result<Vec<cadmpeg_ir::tessellation::TessellationId>, cadmpeg_core::CodecError> {
-    for face in &ir.geometry.faces {
-        if let Some(stated) = face.tolerance {
-            if stated.get() < EPS_DISPLAY_QUANTIZATION {
-                return Err(cadmpeg_core::CodecError::malformed(format_args!(
-                    "sldprt face {} evaluation tolerance {} is below display quantization floor {}",
-                    face.id,
-                    stated.get(),
-                    EPS_DISPLAY_QUANTIZATION
-                )));
-            }
-        }
-    }
     if !ir.model.tessellations.iter().any(needs_surface_owner) {
         return Ok(Vec::new());
     }
@@ -2748,7 +2730,7 @@ fn planar_trim(
         coordinate_scale,
     } = *topology;
     let frame = plane_frame(surface.solved()?)?;
-    let tolerance = FaceEvaluationTolerance::of(face)?.get();
+    let tolerance = FaceEvaluationTolerance::of(face).get();
     let sampling_tolerance = tolerance.max(
         coordinate_scale * f64::from(f32::EPSILON) * DISPLAY_QUANTIZATION_ULPS
             + EPS_DISPLAY_QUANTIZATION,
@@ -2915,7 +2897,7 @@ fn planar_hole_trim(
 ) -> Option<PlanarTrim> {
     let loops = topology.loops;
     let frame = plane_frame(surface.solved()?)?;
-    let tolerance = FaceEvaluationTolerance::of(face)?.get();
+    let tolerance = FaceEvaluationTolerance::of(face).get();
     let mut has_polygon_loop = false;
     for loop_id in face.loops.boundary()? {
         let loop_ = loops.get(loop_id)?;
@@ -2980,7 +2962,7 @@ fn cylindrical_trim(
     if loop_.face != face.id || loop_.coedges().is_empty() || loop_.vertices().next().is_some() {
         return None;
     }
-    let tolerance = FaceEvaluationTolerance::of(face)?.get();
+    let tolerance = FaceEvaluationTolerance::of(face).get();
     let mut axial_bounds = None::<(f64, f64)>;
     for coedge_id in loop_.coedges() {
         let coedge = *coedges.get(coedge_id)?;
@@ -3088,7 +3070,7 @@ fn conical_trim(
     if loop_.face != face.id || loop_.coedges().is_empty() || loop_.vertices().next().is_some() {
         return None;
     }
-    let tolerance = FaceEvaluationTolerance::of(face)?.get();
+    let tolerance = FaceEvaluationTolerance::of(face).get();
     let mut axial_bounds = None::<(f64, f64)>;
     let mut angles = Vec::new();
     for coedge_id in loop_.coedges() {

@@ -819,16 +819,9 @@ fn periodic_range_keeps_finite_endpoints_when_its_width_overflows() {
 
 #[test]
 fn collapsed_pcurve_ranges_are_unbounded() {
+    assert_eq!(bounded_pcurve_range(Some(admitted_range([2.0, 2.0]))), None);
     assert_eq!(
-        bounded_pcurve_range(false, Some(admitted_range([2.0, 2.0]))),
-        None
-    );
-    assert_eq!(
-        bounded_pcurve_range(true, Some(admitted_range([1.0, 3.0]))),
-        None
-    );
-    assert_eq!(
-        bounded_pcurve_range(false, Some(admitted_range([1.0, 3.0]))).map(raw_range),
+        bounded_pcurve_range(Some(admitted_range([1.0, 3.0]))).map(raw_range),
         Some([1.0, 3.0])
     );
 }

@@ -483,7 +483,8 @@ reversed. A primary and secondary pcurve in one closed-surface representation ar
 representation, not duplicate matching pcurves for one face use. Polygon carriers are separate
 representation families and are not implied by pcurve multiplicity. The
 parameter range of a representation runs in the direction of the edge. A reversed edge use
-states it from its end to its start.
+states it from its end to its start. A degenerated edge has no 3D curve; the parameter
+range of its pcurve states which part of the collapsed side of the face it covers.
 
 The neutral analytic-surface frame uses the cross product of its axis and reference direction.
 If the persisted plane frame has the opposite V direction, the pcurve V parameter is negated. If a persisted cylinder, cone, sphere, or torus frame has the
