@@ -2997,6 +2997,32 @@ The typed-reference extended tail has four 51-byte references with inline
 type GUIDs. Its previous-history word follows the added reference. Its fixed
 fields are in [the typed layout table](../layouts/f3d.md#assembly_version_three_typed_extended_tail).
 
+A fixed `Assemble` layout below can also read a version-3 scope. The decoder
+reads such a scope with the version-3 grammar when all these conditions hold:
+
+- The span is 627, 633, 637, 692, or 732 bytes, and the class pair is not
+  283/264 or 347/260.
+- `K` is `0`, and both connectors store a matrix.
+- The alignment-owner references name the alignment lanes of the fixed layout:
+  angle, Z, X, and Y.
+- The four alignment owners are the last four entries of the reference table, in
+  the order angle, X, Y, and Z. The owners of the scope have the count and the
+  local ordinals of the fixed layout.
+- Both locator references name typed operand paths.
+- The joint reference, the state bytes, and the tail are those of the version-3
+  grammar.
+
+The joint then states the facing, and the first key of each path places its
+occurrence. A joint reference to a record at another index that does not bind
+is open (DR-250), and the decoder reports `assembly.motion-binding-assumed`.
+Flag bytes other than `00 00`, and other than `01 00` in a suppressed scope, are
+open (DR-249), and the decoder reports `assembly.no-result-paths-assumed`. The
+operand paths are assumed to name the operands in both cases. A scope with a
+path that skips its wrapper index follows the rule above. The decoder reads each other version-3
+scope that a fixed layout admits with that layout. Where that layout stores no
+facing byte, the decoder reports `assembly.scope-grammar-unread`: the joint
+states no facing, and the joint reference and the flag bytes are not read for it.
+
 Version 5 uses the same type GUID and field order with these extensions.
 Its joint reference selects type version 6.
 Nine zero bytes follow the facing byte's two zero bytes. Each connector
@@ -3543,7 +3569,7 @@ A version-3 `Assemble` scope can reference a joint record at another index than 
 - The two flag bytes of the scope tail are `00 00`, or `01 00` in a suppressed scope.
 - Each path that is not a root path leads through all its keys to a projected occurrence.
 
-Another scope with a joint record at another index is open (DR-250). Its connectors keep their frames without an occurrence, and the decoder reports `assembly.connector-operands-assumed` and `assembly.motion-binding-assumed`.
+Another scope with a joint record at another index is open (DR-250). Its connectors keep their frames without an occurrence, and the decoder reports `assembly.connector-operands-assumed` and `assembly.motion-binding-assumed`. A scope that a fixed `Assemble` layout also reads follows the rules for these scopes in "Assembly operands".
 
 A freedom entry stores, in order: the lock byte, an LP-UTF16 expression, an f64, a u32 word, the u32 freedom code, and an f64 value. The first f64 is the maximum of a rotation whose limits are enabled, in radians, and π in every other entry. The word is `3` in an entry whose freedom is not driven; the expression is then empty and the value `0`. The word is `2` in an entry whose freedom is driven by the expression, and the value is the driven coordinate in radians or centimetres. The word can also be `1`, with an empty expression and a value (DR-94).
 

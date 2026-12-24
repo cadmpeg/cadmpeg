@@ -371,8 +371,9 @@ pub(crate) enum F3dLossCode {
     /// A version-5 joint scope that stores 0 in place of the marker 1 before
     /// its no-result and rolled-back flags; the flags are read at their places.
     AssemblyTailMarkerAssumed,
-    /// A version-5 joint scope with the no-result flag and no suppression keeps
-    /// its occurrence paths as the operands of its connectors.
+    /// A version-5 joint scope with the no-result flag and no suppression, or a
+    /// version-3 one of a fixed span with a set no-result or rolled-back flag,
+    /// keeps its occurrence paths as the operands of its connectors.
     AssemblyNoResultPathsAssumed,
     /// Design joints stated rigid where the motion record of their scope is
     /// unread: two motion records bind the scope, or the scope binds none
@@ -423,6 +424,9 @@ pub(crate) enum F3dLossCode {
     /// version-three grammar does not read; the decoder keeps the scope
     /// without the reference.
     AssemblyTailSlotUnverified,
+    /// A version-3 `Assemble` scope that is read with the fixed layout of its
+    /// span or class pair, without its facing, joint reference and tail flags.
+    AssemblyScopeGrammarUnread,
     /// A joint operand path continues inside an unmerged inserted document; the
     /// remaining keys stay a nested occurrence path.
     AssemblyOperandNestedPathRetained,
@@ -1969,6 +1973,7 @@ impl F3dLossCode {
             Self::AssemblyExtendedTailAssumed => "assembly.extended-tail-assumed",
             Self::AssemblyExtendedTypedTailAssumed => "assembly.extended-typed-tail-assumed",
             Self::AssemblyTailSlotUnverified => "assembly.tail-slot-unverified",
+            Self::AssemblyScopeGrammarUnread => "assembly.scope-grammar-unread",
             Self::AssemblyOperandNestedPathRetained => "assembly.operand-nested-path-retained",
             Self::AssemblyLocatorPrefixFrameAssumed => "assembly.locator-prefix-frame-assumed",
             Self::AssemblyOperandPathWordAssumed => "assembly.operand-path-word-assumed",
@@ -3129,6 +3134,7 @@ impl F3dLossCode {
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyTailSlotUnverified
+            | Self::AssemblyScopeGrammarUnread
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
@@ -4306,6 +4312,7 @@ impl F3dLossCode {
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyTailSlotUnverified
+            | Self::AssemblyScopeGrammarUnread
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
@@ -4727,6 +4734,7 @@ mod tests {
                 "assembly.extended-tail-assumed",
                 "assembly.extended-typed-tail-assumed",
                 "assembly.tail-slot-unverified",
+                "assembly.scope-grammar-unread",
                 "assembly.operand-nested-path-retained",
                 "assembly.operand-path-word-assumed",
                 "assembly.locator-prefix-frame-assumed",
