@@ -1149,6 +1149,9 @@ pub(crate) enum SldprtLossCode {
     /// surfaces, and the axis states the line of the profile sketch that lies
     /// on it (open item DI-136).
     DesignRevolveAxisDerived,
+    /// Revolves whose objects refer to different sketch lines, of which the
+    /// first is read as the axis (open item DI-86).
+    DesignRevolveAxisFirstLineAssumed,
     /// Typed revolves whose `Sketch` pick's closed regions differ from the
     /// profile loops read from the stored records.
     DesignRevolveProfileDiffers,
@@ -1599,6 +1602,7 @@ impl SldprtLossCode {
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
             Self::DesignRevolveAxisLineIndexDisagrees => "design.revolve-axis-line-index-disagrees",
             Self::DesignRevolveAxisDerived => "design.revolve-axis-derived",
+            Self::DesignRevolveAxisFirstLineAssumed => "design.revolve-axis-first-line-assumed",
             Self::DesignRevolveProfileDiffers => "design.revolve-profile-differs",
             Self::DesignRevolveProfileUnchecked => "design.revolve-profile-unchecked",
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
@@ -1993,6 +1997,7 @@ impl SldprtLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
+            | Self::DesignRevolveAxisFirstLineAssumed
             | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveSenseAssumed
@@ -2224,6 +2229,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisLineInferred
             | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveAxisDerived
+            | Self::DesignRevolveAxisFirstLineAssumed
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
@@ -2976,6 +2982,7 @@ mod tests {
                 "design.revolve-axis-line-inferred",
                 "design.revolve-axis-line-index-disagrees",
                 "design.revolve-axis-derived",
+                "design.revolve-axis-first-line-assumed",
                 "design.revolve-profile-differs",
                 "design.revolve-profile-unchecked",
                 "design.revolve-sense-assumed",

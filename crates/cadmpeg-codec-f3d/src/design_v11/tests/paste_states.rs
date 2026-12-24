@@ -52,6 +52,7 @@ fn item_flagged(
                 .map(|flags| DesignTimelineItemTail {
                     record_index: u64::from(PASTE),
                     flags,
+                    unlinked_derive: false,
                     parameter_owner_record_indices: Vec::new(),
                 })
                 .collect(),

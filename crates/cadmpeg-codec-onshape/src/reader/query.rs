@@ -364,7 +364,11 @@ impl Reader<'_> {
             bytes: size,
             height,
         };
-        self.values.push(expanded.clone());
+        // A Boolean is written in place each time: the encoding gives it no back-reference
+        // index, so it does not take a slot of the value table.
+        if !matches!(tag, 'T' | 'F') {
+            self.values.push(expanded.clone());
+        }
         Ok(expanded)
     }
 }
