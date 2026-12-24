@@ -6,10 +6,8 @@ use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::carrier::pcurves::MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES;
-use cadmpeg_parasolid::xt::carrier::support_uv::LaneAttemptLog;
-use cadmpeg_parasolid::xt::issue::{
-    completion_bound_facts, CompletionBudgetStatus, XtCarrierCensus, XtStreamCensus,
-};
+use cadmpeg_parasolid::xt::driver::XtStats;
+use cadmpeg_parasolid::xt::issue::completion_bound_facts;
 use std::fmt::{self, Display};
 
 fn push_report_loss(losses: &mut Vec<LossNote>, code: NxLossCode, message: fmt::Arguments<'_>) {
@@ -38,13 +36,10 @@ impl Display for JoinedLabels<'_> {
 // Keep the independent report facts explicit at the decode/report boundary.
 
 pub(super) struct GeometryReportFacts<'inputs> {
-    pub(super) counts: &'inputs XtCarrierCensus,
+    pub(super) stats: &'inputs XtStats,
     pub(super) has_topology: bool,
     pub(super) has_unresolved_sub_bodies: bool,
     pub(super) tessellation_count: usize,
-    pub(super) completion_budget: CompletionBudgetStatus,
-    pub(super) lane_attempts: &'inputs LaneAttemptLog,
-    pub(super) adaptive_geometry_exhausted: bool,
     pub(super) dialect_losses: &'inputs [LossNote],
     pub(super) notes: &'inputs [String],
 }
@@ -52,19 +47,8 @@ pub(super) struct GeometryReportFacts<'inputs> {
 /// Reports each model-wide geometric phase that stopped at its local work
 /// bound, and the intersection lanes geometric completion left incomplete.
 /// A bounded phase skipped its remaining items; decode continued.
-fn push_bounded_completion_losses(
-    losses: &mut Vec<LossNote>,
-    ir: &CadIr,
-    completion: (CompletionBudgetStatus, &LaneAttemptLog),
-    adaptive_geometry_exhausted: bool,
-) {
-    let (completion_budget, lane_attempts) = completion;
-    let facts = completion_bound_facts(
-        ir,
-        &completion_budget,
-        lane_attempts,
-        adaptive_geometry_exhausted,
-    );
+fn push_bounded_completion_losses(losses: &mut Vec<LossNote>, ir: &CadIr, stats: &XtStats) {
+    let facts = completion_bound_facts(ir, stats);
     if facts.reports_bounded_completion() {
         push_report_loss(
             losses,
@@ -88,16 +72,8 @@ fn push_bounded_completion_losses(
             ),
         );
     }
-    if facts.reports_unresolved_completion() {
-        push_report_loss(
-            losses,
-            NxLossCode::IntersectionPcurveCompletionUnresolved,
-            format_args!(
-                "Geometric completion ended without a certified parameterization for {} intersection pcurve lane(s): {}. The lanes were not emitted as completed parameterizations.",
-                facts.geometry_unresolved_count(),
-                facts.unresolved_causes(),
-            ),
-        );
+    if let Some(message) = facts.unresolved_message() {
+        losses.push(NxLossCode::IntersectionPcurveCompletionUnresolved.note(message));
     }
 
     if facts.adaptive_geometry_exhausted {
@@ -114,21 +90,20 @@ fn push_bounded_completion_losses(
 }
 
 pub(super) fn build_geometry_report(
-    streams: &XtStreamCensus,
     geometry_report_facts: &GeometryReportFacts<'_>,
     ir: &CadIr,
 ) -> DecodeBody {
     let &GeometryReportFacts {
-        counts,
+        stats,
         has_topology,
         has_unresolved_sub_bodies,
         tessellation_count,
-        completion_budget,
-        lane_attempts,
-        adaptive_geometry_exhausted,
         dialect_losses,
         notes,
     } = geometry_report_facts;
+    let XtStats {
+        counts, streams, ..
+    } = stats;
 
     let mut losses = Vec::new();
 
@@ -198,12 +173,7 @@ pub(super) fn build_geometry_report(
         ));
     }
 
-    push_bounded_completion_losses(
-        &mut losses,
-        ir,
-        (completion_budget, lane_attempts),
-        adaptive_geometry_exhausted,
-    );
+    push_bounded_completion_losses(&mut losses, ir, stats);
 
     if streams.deltas > 0 {
         push_report_loss(&mut losses, NxLossCode::DeltasSelectionUnresolved, format_args!(
@@ -242,89 +212,44 @@ pub(super) fn build_geometry_report(
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::document::CadIr;
-
-    fn unresolved_intersection_ir() -> CadIr {
-        use cadmpeg_ir::geometry::intersection_curves::{
-            IntcurveSupportContext, IntcurveSupportSide,
-        };
-        use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-        use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
-        use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
-
-        let mut ir = CadIr::empty();
-        let carrier = CurveId::mint("test:model:entity#report-intersection-carrier")
-            .expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: carrier.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
-        ir.geometry
-            .add_procedural_curve(
-                &carrier,
-                ProceduralCurve::new(
-                    ProceduralCurveId::mint("test:model:entity#report-intersection")
-                        .expect("identity grammar"),
-                    ProceduralCurveDefinition::Intersection {
-                        context: IntcurveSupportContext::without_discontinuities(
-                            [None, None].map(|surface| IntcurveSupportSide {
-                                surface,
-                                pcurve: None,
-                            }),
-                            [0.0, 1.0],
-                        )
-                        .expect("support context"),
-                        asm: None,
-                        cache: None,
-                    },
-                ),
-            )
-            .expect("procedural attachment");
-        ir
-    }
-
     #[test]
     fn locally_exhausted_geometry_phases_report_bounded_losses() {
         use crate::loss::NxLossCode;
         use cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget;
-        use cadmpeg_parasolid::xt::issue::{
-            CompletionBudgetStatus, GeometryWorkLimits, PcurveCompletionStatus,
-            SupportUvPhaseStatus,
-        };
+        use cadmpeg_parasolid::xt::carrier::support_uv::LaneAttemptStop;
+        use cadmpeg_parasolid::xt::driver::XtStats;
+        use cadmpeg_parasolid::xt::issue::{CompletionBudgetStatus, PcurveCompletionStatus};
 
         crate::test_support::with_decode_context(|ctx| {
             let adaptive = GeometryWorkBudget::from_context(ctx, 0);
             let completion = GeometryWorkBudget::from_context(ctx, 0);
             assert!(!adaptive.charge());
             assert!(!completion.charge());
-            let completion_budget = CompletionBudgetStatus {
-                pcurves: PcurveCompletionStatus {
-                    geometry_exhausted: completion.exhausted(),
-                    ..PcurveCompletionStatus::default()
+            let ir = cadmpeg_test_support::intersection::unbound_support(false, false);
+            let stats = XtStats {
+                completion: CompletionBudgetStatus {
+                    pcurves: PcurveCompletionStatus {
+                        geometry_exhausted: completion.exhausted(),
+                        ..PcurveCompletionStatus::default()
+                    },
+                    ..CompletionBudgetStatus::default()
                 },
-                serialized: SupportUvPhaseStatus::default(),
-                support_uv_lane_geometry_exhausted: false,
-                transfer_limit: 0,
-                support_uv_limit: 0,
-                geometry_limits: GeometryWorkLimits::default(),
-                ..CompletionBudgetStatus::default()
+                adaptive_geometry_exhausted: adaptive.exhausted(),
+                lane_attempts: [0, 1]
+                    .map(|side| {
+                        (
+                            (ir.geometry.procedural_curves[0].id.clone(), side),
+                            LaneAttemptStop::Unreached,
+                        )
+                    })
+                    .into(),
+                ..XtStats::default()
             };
-            let adaptive_geometry_exhausted = adaptive.exhausted();
-            assert!(completion_budget.pcurves.geometry_exhausted);
-            assert!(adaptive_geometry_exhausted);
+            assert!(stats.completion.pcurves.geometry_exhausted);
+            assert!(stats.adaptive_geometry_exhausted);
 
             let mut losses = Vec::new();
-            super::push_bounded_completion_losses(
-                &mut losses,
-                &unresolved_intersection_ir(),
-                (
-                    completion_budget,
-                    &cadmpeg_parasolid::xt::carrier::support_uv::LaneAttemptLog::new(),
-                ),
-                adaptive_geometry_exhausted,
-            );
+            super::push_bounded_completion_losses(&mut losses, &ir, &stats);
             for code in [
                 NxLossCode::IntersectionPcurveCompletionBounded,
                 NxLossCode::GeometryAdaptiveWorkBounded,
@@ -335,10 +260,10 @@ mod tests {
                     code.code()
                 );
             }
-            assert!(losses
-                .iter()
-                .any(|loss| loss.message.contains("pcurve geometry fitting")
-                    && loss.message.contains("2 intersection pcurve lane(s)")));
+            assert!(losses.iter().any(|loss| loss
+                .message
+                .contains("fits of parameter curves to intersection charts")
+                && loss.message.contains("2 intersection pcurve lane(s)")));
             assert!(ctx.resource_refusal().is_none());
         });
     }

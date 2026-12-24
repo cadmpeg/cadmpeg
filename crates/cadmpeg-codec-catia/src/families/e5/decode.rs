@@ -44,16 +44,16 @@ use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::assemble::{
-    annotate, circle_parameter_range_from_surface_branch, insert_unresolved_carrier_loss,
-    link_payload_carriers, neutral_model_is_admissible, ordered_range, preserve_raw_payload,
-    quintic_jet_pcurve,
+    annotate, circle_parameter_range_from_surface_branch, clear_trial_topology, give_up_faces,
+    insert_unresolved_carrier_loss, link_payload_carriers, neutral_model_is_admissible,
+    ordered_range, preserve_raw_payload, quintic_jet_pcurve,
 };
 use crate::container::ContainerScan;
+use crate::face_groups::face_groups;
 use crate::families::e5::graph::{E5Face, E5LoopMember, E5Topology};
 use crate::families::e5::records::E5Surface;
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
 use crate::loss::CatiaLossCode;
-use crate::solve::union_find::UnionFind;
 
 const EPS_E5_DECODE_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_E5_DECODE_POSITION: f64 = 1.0e-8;
@@ -417,14 +417,7 @@ parameter_range: None,
             annotations = topology_annotations.into_retained();
         } else {
             if topology.is_some() {
-                topology_ir.geometry.bodies.clear();
-                topology_ir.geometry.regions.clear();
-                topology_ir.geometry.shells.clear();
-                topology_ir.geometry.faces.clear();
-                topology_ir.geometry.loops.clear();
-                topology_ir.geometry.coedges.clear();
-                topology_ir.geometry.edges.clear();
-                topology_ir.geometry.pcurves.clear();
+                clear_trial_topology(&mut topology_ir);
                 topology_ir.geometry.procedural_curves.clear();
                 topology_ir.geometry.curves = original_curves;
                 topology_ir.geometry.surfaces.append(&mut unused_surfaces);
@@ -558,8 +551,8 @@ parameter_range: None,
                         ))
                         .with_count(u64_from_index(unread_faces.len())),
                 );
-                losses.extend(given_up_faces(
-                    unread_faces.iter().copied(),
+                losses.extend(give_up_faces(
+                    unread_faces.iter().copied().map(e5_face_identity),
                     CatiaLossCode::TopologyE5FaceUnread,
                     "the boundary of the face has no complete reading that agrees with its neighbours",
                 ));
@@ -644,8 +637,8 @@ parameter_range: None,
                 }
                 losses.push(note);
             }
-            losses.extend(given_up_faces(
-                face_records,
+            losses.extend(give_up_faces(
+                face_records.into_iter().map(e5_face_identity),
                 CatiaLossCode::TopologyE5GraphUnclosed,
                 cause,
             ));
@@ -672,24 +665,11 @@ body
     .transpose()
 }
 
-/// One give-up for each face record.
-fn given_up_faces(
-    records: impl IntoIterator<Item = u32>,
-    code: CatiaLossCode,
-    cause: &'static str,
-) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> {
-    let code = code.kind();
-    records.into_iter().map(move |record_id| {
-        cadmpeg_ir::unknown::part::GivenUpRecord::new(
-            cadmpeg_ir::ids::Identity::compose(
-                &cadmpeg_ir::identity_namespace!("catia", "e5", "face"),
-                record_id,
-            ),
-            cadmpeg_ir::unknown::part::Cause::Undecoded,
-            format_args!("{code}: {cause}"),
-        )
-        .loss()
-    })
+fn e5_face_identity(record_id: u32) -> cadmpeg_ir::ids::Identity {
+    cadmpeg_ir::ids::Identity::compose(
+        &cadmpeg_ir::identity_namespace!("catia", "e5", "face"),
+        record_id,
+    )
 }
 
 fn e5_source_ordinal(id: &str) -> (bool, usize) {
@@ -3899,49 +3879,8 @@ pub(super) fn e5_lift_plane_nurbs(
     surface_record_id: u32,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<NurbsCurve> {
-    use cadmpeg_ir::geometry::nurbs::{NurbsPoles3, WeightedPole3};
-    use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
-
-    let origin = plane.origin().get();
-    let normal = plane.frame().axis().as_raw();
-    let u_axis = plane.frame().reference().as_raw();
-    let v_axis = (*normal).cross(*u_axis);
-    if !v_axis.is_finite() {
-        return None;
-    }
-    let lift = |point: FinitePoint2| {
-        let point = point.get();
-        FinitePoint3::new(
-            origin
-                .translated(*u_axis, point.u)
-                .translated(v_axis, point.v),
-        )
-    };
-    let poles = match nurbs.pole_rows() {
-        PcurveNurbsPoles::Polynomial { points } => {
-            let points = points
-                .iter()
-                .copied()
-                .map(lift)
-                .collect::<Option<Vec<_>>>()?;
-            NurbsPoles3::Polynomial { points }
-        }
-        PcurveNurbsPoles::Rational { points } => {
-            let points = points
-                .iter()
-                .map(|pole| {
-                    Some(WeightedPole3 {
-                        point: lift(pole.point)?,
-                        weight: pole.weight,
-                    })
-                })
-                .collect::<Option<Vec<_>>>()?;
-            NurbsPoles3::Rational { points }
-        }
-    };
-    let knots = nurbs.knots().clone();
     crate::nurbs::note_refusal(
-        NurbsCurve::new(nurbs.degree(), knots, poles, nurbs.periodic()),
+        nurbs.lift(|uv| plane.point(uv)),
         refusal,
         format_args!(
             "e5 boundary curve lifted from the pcurve on surface record {surface_record_id}"
@@ -4588,11 +4527,6 @@ fn e5_ownership_plan(
             body_by_face.insert(*face, body);
         }
     }
-    let mut uses = ctx.alloc_filled(
-        body_faces.len(),
-        HashMap::<u32, usize>::new(),
-        "catia_e5_body_uses",
-    )?;
     let mut faces_by_body =
         ctx.alloc_filled(body_faces.len(), Vec::new(), "catia_e5_body_faces")?;
     let mut bodies_by_edge = HashMap::new();
@@ -4613,11 +4547,6 @@ fn e5_ownership_plan(
                 return Ok(None);
             };
             edge_bodies.insert(body);
-            if let Some(count) = uses[body].get_mut(&edge) {
-                *count += 1;
-            } else {
-                uses[body].insert(edge, 1usize);
-            }
         }
     }
     if body_by_face.len() != topology.faces.len()
@@ -4634,68 +4563,26 @@ fn e5_ownership_plan(
         if face_indices.len() != faces.len() {
             return Ok(None);
         }
-        let mut parents = UnionFind::new(faces.len());
-        let mut first_face_by_edge = HashMap::<u32, usize>::new();
+        let mut edge_uses = Vec::new();
         for face in &faces_by_body[body] {
             let face_index = face_indices[&face.record_id];
-            for edge in face
-                .loops
-                .iter()
-                .flat_map(|loop_| loop_.members.iter().map(|member| member.edge_use))
-            {
-                if let Some(other) = first_face_by_edge.get_mut(&edge) {
-                    parents.union(face_index, *other)?;
-                    *other = face_index;
-                } else {
-                    first_face_by_edge.insert(edge, face_index);
-                }
+            for loop_ in &face.loops {
+                edge_uses.extend(
+                    loop_
+                        .members
+                        .iter()
+                        .map(|member| (face_index, member.edge_use)),
+                );
             }
         }
-        let mut labels = HashMap::<usize, usize>::new();
-        let mut components = Vec::<Vec<u32>>::new();
-        let mut face_components = Vec::new();
-        for (face_index, face) in faces.iter().copied().enumerate() {
-            let root = parents.find(face_index)?;
-            let component = if let Some(&existing) = labels.get(&root) {
-                existing
-            } else {
-                let next = labels.len();
-                labels.insert(root, next);
-                next
-            };
-            face_components.push(component);
-            if component == components.len() {
-                components.push(Vec::new());
-            }
-            components[component].push(face);
-        }
-        let body_uses = &uses[body];
-        let mut closed_components =
-            ctx.alloc_filled(components.len(), true, "catia_e5_closed_components")?;
-        let mut component_has_edges =
-            ctx.alloc_filled(components.len(), false, "catia_e5_component_edges")?;
-        for (&edge, &count) in body_uses {
-            let component = face_components[first_face_by_edge[&edge]];
-            component_has_edges[component] = true;
-            closed_components[component] &= count == 2;
-        }
-        let closed_component_count = closed_components
-            .iter()
-            .zip(component_has_edges)
-            .filter(|(closed, has_edges)| **closed && *has_edges)
-            .count();
-        let kind = if body_uses.values().any(|count| *count > 2)
-            || (closed_component_count != 0 && closed_component_count != components.len())
-        {
-            BodyKind::General
-        } else if closed_component_count == components.len() && !components.is_empty() {
-            BodyKind::Solid
-        } else {
-            BodyKind::Sheet
-        };
+        let groups = face_groups(ctx, faces.len(), &edge_uses)?;
+        let components = cadmpeg_ir::disjoint_set::groups(&groups.labels)
+            .into_iter()
+            .map(|group| group.into_iter().map(|face| faces[face]).collect())
+            .collect();
         plans.push(E5BodyPlan {
             record_id: *record_id,
-            kind,
+            kind: groups.kind,
             components,
         });
     }

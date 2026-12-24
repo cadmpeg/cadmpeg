@@ -182,7 +182,7 @@ A placement maps the child definition coordinate system into the parent definiti
 | pz |   | xz yz zz |   | cz |   | tz |
 ```
 
-`c` is a point in child coordinates and `p` is the same point in parent coordinates. An encoding without a basis has the identity basis. An encoding without a translation has the zero translation. The three basis vectors are mutually perpendicular, have one common length `s`, and form a right-handed set. `s` = 1 gives a rigid placement; another `s` gives a rigid placement combined with the uniform scale `s`. Translations use the length unit of §8.21.
+`c` is a point in child coordinates and `p` is the same point in parent coordinates. An encoding without a basis has the identity basis. An encoding without a translation has the zero translation. The three basis vectors are mutually perpendicular, have one common length `s`, and form a right-handed set. `s` = 1 gives a rigid placement; another `s` gives a rigid placement combined with the uniform scale `s`. The stored digits round the vectors, so the decoder states the rotation nearest to `basis / s`. A basis that is not such a set, a mirrored one included, is kept as it is with a loss. An occurrence whose placement holds a value that is not finite states no placement. Translations use the length unit of §8.21.
 
 ### 3.11 Hierarchy and root
 
@@ -213,6 +213,8 @@ A property stream (type 3) is one element with family 3 and descriptor `0x80`. I
 A property is a descriptor-`0x02` element whose payload is two atoms: the property name, then the property value. A descriptor-`0x12` property with type `0x05` has three bytes after the two atoms; their meaning is an open item.
 
 Each property set applies to one definition. A cursor starts at definition index −1. A descriptor-`0x80` set advances the cursor by 1. A descriptor-`0x92` set with type `0x01` has a ULEB128 payload `step` and advances the cursor by `step`. The set applies to the definition at the cursor after the advance. The cursor stays less than the number of definitions. A definition without a set in a stream has no properties in that stream.
+
+The decoder states the `Title` property of the general stream as the title of the definition. Every other property is a source attribute of the definition with the stored text. A property of a named stream is named `<stream>/<name>`. Each different value under one name is one attribute.
 
 ### 3.14 XML encoding
 

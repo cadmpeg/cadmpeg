@@ -2,6 +2,7 @@
 //! Primitive feature-local to document-model frame admission.
 
 use super::property;
+use crate::attachment::SUPPORT_NAMES;
 use crate::native::{sole_named_property, ObjectRecord, PropertyRecord};
 use crate::product::ParentMap;
 use cadmpeg_core::CodecError;
@@ -18,7 +19,10 @@ pub(crate) fn resolve(
     let owned = properties
         .get(object.id().as_str())
         .map_or(&[][..], Vec::as_slice);
-    if property(owned, "AttachmentSupport").is_some() && property(owned, "Support").is_some() {
+    if SUPPORT_NAMES
+        .iter()
+        .all(|name| property(owned, name).is_some())
+    {
         return Ok(None);
     }
     if let Some(mode) = sole_named_property("primitive", owned, "MapMode")? {
@@ -32,7 +36,7 @@ pub(crate) fn resolve(
         {
             return Ok(None);
         }
-    } else if ["AttachmentSupport", "Support"]
+    } else if SUPPORT_NAMES
         .iter()
         .any(|name| property(owned, name).is_some_and(|p| p.links().iter().any(Option::is_some)))
     {

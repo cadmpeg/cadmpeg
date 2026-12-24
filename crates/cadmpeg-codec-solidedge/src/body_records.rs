@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Body records of `CLSID_JMPartOwner` (`docs/formats/solidedge.md` §12.3).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 
@@ -17,13 +17,19 @@ pub(crate) mod older;
 /// The object class that holds the body records.
 const OWNER_CLASS: &str = "CLSID_JMPartOwner";
 /// The record kind of a design body.
-const KIND_DESIGN: u8 = 1;
+pub(crate) const KIND_DESIGN: u8 = 1;
+/// The record kind of a construction body.
+pub(crate) const KIND_CONSTRUCTION: u8 = 2;
 /// The record-form bit that selects the eight zero bytes after the form.
 const LONG_FORM: u32 = 0x8000_0000;
 /// The record-form bit that states a body name and ordinal.
 const NAMED: u32 = 1;
+/// The tail flag value for a live-section ASCII-named construction body.
+const LIVE_SECTION_FLAG: u8 = 2;
 /// The value that follows the last record.
 const END: u32 = 15;
+/// The extended terminator value observed after synchronous body records.
+const END_EXTENDED: u32 = 31;
 /// The entries that one byte of the block before the entry table covers.
 const ENTRIES_PER_BLOCK_BYTE: usize = 8;
 
@@ -34,6 +40,138 @@ pub(crate) struct DesignBody {
     pub(crate) creator: u32,
     /// The feature objects that the record lists.
     pub(crate) features: BTreeSet<u32>,
+}
+
+/// A creator-to-body entry parsed from a `0x84` owner body record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CreatorBody {
+    pub(crate) kind: u8,
+    pub(crate) body_id: u32,
+    /// True when the record's feature list names any feature besides its creator.
+    pub(crate) has_other_features: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CreatorEntry {
+    creator: u32,
+    body: CreatorBody,
+}
+
+/// Unique map from creator feature object identifier to its [`CreatorBody`]
+/// across all `CLSID_JMPartOwner` objects whose body records use the `0x84` form.
+pub(crate) fn creator_body_ids(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+) -> BTreeMap<u32, CreatorBody> {
+    let mut found: BTreeMap<u32, Option<CreatorBody>> = BTreeMap::new();
+    for object in cluster
+        .objects()
+        .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
+    {
+        for entry in creator_records(object.bytes) {
+            found
+                .entry(entry.creator)
+                .and_modify(|slot| {
+                    if *slot != Some(entry.body) {
+                        *slot = None;
+                    }
+                })
+                .or_insert(Some(entry.body));
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|(creator, value)| value.map(|entry| (creator, entry)))
+        .collect()
+}
+
+/// Count and first-record offset of an owner object's `0x84` body record table.
+fn record_count_and_start(bytes: &[u8]) -> Option<(usize, usize)> {
+    let count_at = table_end(bytes)?.checked_add(record_count::RECORD_COUNT)?;
+    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+    let at = count_at.checked_add(4)?;
+    (count > 0 && count <= bytes.len().checked_sub(at)? / (record::LEN + tail::LEN))
+        .then_some((count, at))
+}
+
+/// Header fields of one `0x84` body record: `(kind, form, tail_start, body_id, flag)`.
+fn parse_body_head(bytes: &[u8], at: usize) -> Option<(u8, u32, usize, u32, u8)> {
+    let head = bytes.get(at..at.checked_add(record::LEN)?)?;
+    if head.get(record::MARKER) != Some(&record::MARKER_VALUE) {
+        return None;
+    }
+    let kind = *head.get(record::KIND)?;
+    let form = View::u32_le_at(head, record::FORM)?;
+    let skip = if form & LONG_FORM == 0 { 0 } else { zeros::LEN };
+    let start = at.checked_add(record::LEN)?.checked_add(skip)?;
+    let body_id = View::u32_le_at(bytes, start.checked_add(tail::BODY_ID)?)?;
+    let flag = *bytes.get(start.checked_add(tail::ONE)?)?;
+    Some((kind, form, start, body_id, flag))
+}
+
+/// Creator entries parsed from one owner object.
+/// Skips `kind=2, flag=2` live-section records and accepts terminator `15` or
+/// `31`; rejects the record set on any unrecognized record header, flag, or
+/// terminator.
+fn creator_records(bytes: &[u8]) -> Vec<CreatorEntry> {
+    let Some((count, mut at)) = record_count_and_start(bytes) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for _ in 0..count {
+        let Some((entry, next)) = creator_record_at(bytes, at) else {
+            return Vec::new();
+        };
+        if let Some(item) = entry {
+            out.push(item);
+        }
+        at = next;
+    }
+    match View::u32_le_at(bytes, at) {
+        Some(END | END_EXTENDED) => out,
+        _ => Vec::new(),
+    }
+}
+
+/// Offset immediately after the body record tail value and optional name/ordinal.
+fn record_tail_end(bytes: &[u8], form: u32, end: usize) -> Option<usize> {
+    let value = usize::try_from(View::u32_le_at(bytes, end)?).ok()?;
+    let mut next = end.checked_add(4)?;
+    if form & NAMED != 0 {
+        next = next.checked_add(value.checked_mul(2)?)?.checked_add(4)?;
+    }
+    Some(next)
+}
+
+/// One `0x84` body record for creator lookup: `Some(entry)` for `flag == 1`
+/// design or construction records, `None` for skipped live-section records
+/// (`kind == 2`, `flag == 2`), and the next offset.
+fn creator_record_at(bytes: &[u8], at: usize) -> Option<(Option<CreatorEntry>, usize)> {
+    let (kind, form, start, body_id, flag) = parse_body_head(bytes, at)?;
+    if flag == tail::ONE_VALUE {
+        let creator = View::u32_le_at(bytes, start.checked_add(tail::FEATURE)?)?;
+        let (features, end) = feature_list(bytes, start.checked_add(tail::FEATURE_COUNT)?)?;
+        let next = record_tail_end(bytes, form, end)?;
+        let has_other_features = features.iter().any(|&feature| feature != creator);
+        let item = matches!(kind, KIND_DESIGN | KIND_CONSTRUCTION).then_some(CreatorEntry {
+            creator,
+            body: CreatorBody {
+                kind,
+                body_id,
+                has_other_features,
+            },
+        });
+        Some((item, next))
+    } else if kind == KIND_CONSTRUCTION && flag == LIVE_SECTION_FLAG {
+        let name_at = start.checked_add(tail::FEATURE)?;
+        let name_len = usize::try_from(View::u32_le_at(bytes, name_at)?).ok()?;
+        let list_at = name_at.checked_add(4)?.checked_add(name_len)?;
+        let (_, end) = feature_list(bytes, list_at)?;
+        let next = record_tail_end(bytes, form, end)?;
+        Some((None, next))
+    } else {
+        None
+    }
 }
 
 /// The design body record of a document whose body records state one design
@@ -83,47 +221,75 @@ fn feature_list(bytes: &[u8], at: usize) -> Option<(BTreeSet<u32>, usize)> {
     Some((features, list.checked_add(count.checked_mul(4)?)?))
 }
 
+/// Explicit body styles (`body_id -> style_key`) from all `CLSID_JMPartOwner`
+/// records in `cluster` where `style != 0`.
+pub(crate) fn body_styles(cluster: &Cluster<'_>, types: &TypeTable) -> BTreeMap<u32, u32> {
+    let mut styles = BTreeMap::new();
+    for object in cluster
+        .objects()
+        .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
+    {
+        if let Some(found) = parse_records(object.bytes) {
+            for record in found {
+                if record.style != 0 {
+                    styles.entry(record.body_id).or_insert(record.style);
+                }
+            }
+        }
+    }
+    styles
+}
+
+/// One parsed body record of `CLSID_JMPartOwner`.
+struct Record {
+    body_id: u32,
+    style: u32,
+    design: Option<DesignBody>,
+}
+
 /// The design body records of one owner object. The record count follows the
 /// entry table. `None` unless the counted records end at [`END`].
 fn records(bytes: &[u8]) -> Option<Vec<DesignBody>> {
-    let count_at = table_end(bytes)?.checked_add(record_count::RECORD_COUNT)?;
-    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-    let mut at = count_at.checked_add(4)?;
-    if count == 0 || count > bytes.len().checked_sub(at)? / (record::LEN + tail::LEN) {
-        return None;
-    }
-    let mut design = Vec::new();
-    for _ in 0..count {
-        let (body, next) = record_at(bytes, at)?;
-        design.extend(body);
-        at = next;
-    }
-    (View::u32_le_at(bytes, at)? == END).then_some(design)
+    Some(
+        parse_records(bytes)?
+            .into_iter()
+            .filter_map(|record| record.design)
+            .collect(),
+    )
 }
 
-/// The record at `at`: its design body, if it is one, and the offset after it.
-fn record_at(bytes: &[u8], at: usize) -> Option<(Option<DesignBody>, usize)> {
-    let head = bytes.get(at..at.checked_add(record::LEN)?)?;
-    if head.get(record::MARKER) != Some(&record::MARKER_VALUE) {
+/// All body records of one owner object. `None` unless the counted records end
+/// at [`END`].
+fn parse_records(bytes: &[u8]) -> Option<Vec<Record>> {
+    let (count, mut at) = record_count_and_start(bytes)?;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let (record, next) = parse_record_at(bytes, at)?;
+        out.push(record);
+        at = next;
+    }
+    (View::u32_le_at(bytes, at)? == END).then_some(out)
+}
+
+/// The record at `at` and the offset after it.
+fn parse_record_at(bytes: &[u8], at: usize) -> Option<(Record, usize)> {
+    let (kind, form, start, body_id, flag) = parse_body_head(bytes, at)?;
+    if flag != tail::ONE_VALUE {
         return None;
     }
-    let form = View::u32_le_at(head, record::FORM)?;
-    let skip = if form & LONG_FORM == 0 { 0 } else { zeros::LEN };
-    let start = at.checked_add(record::LEN)?.checked_add(skip)?;
-    if bytes.get(start.checked_add(tail::ONE)?) != Some(&tail::ONE_VALUE) {
-        return None;
-    }
+    let style = View::u32_le_at(bytes, start.checked_add(tail::STYLE)?)?;
     let creator = View::u32_le_at(bytes, start.checked_add(tail::FEATURE)?)?;
     let (features, end) = feature_list(bytes, start.checked_add(tail::FEATURE_COUNT)?)?;
-    let value = usize::try_from(View::u32_le_at(bytes, end)?).ok()?;
-    let mut next = end.checked_add(4)?;
-    if form & NAMED != 0 {
-        // The name, then the body ordinal.
-        next = next.checked_add(value.checked_mul(2)?)?.checked_add(4)?;
-    }
-    let design =
-        (head.get(record::KIND) == Some(&KIND_DESIGN)).then_some(DesignBody { creator, features });
-    Some((design, next))
+    let next = record_tail_end(bytes, form, end)?;
+    let design = (kind == KIND_DESIGN).then_some(DesignBody { creator, features });
+    Some((
+        Record {
+            body_id,
+            style,
+            design,
+        },
+        next,
+    ))
 }
 
 #[cfg(test)]

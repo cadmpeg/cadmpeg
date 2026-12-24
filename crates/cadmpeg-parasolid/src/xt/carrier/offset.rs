@@ -61,7 +61,7 @@ pub(crate) fn saved_offset_carriers(
     geometry_budget: &GeometryWorkBudget<'_>,
     solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
 ) -> Result<BTreeMap<u32, (SurfaceId, f64)>, CodecError> {
-    use crate::xt::emitted::replay_solves::{CompactInputKey, SurfaceDigestScope};
+    use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink, SurfaceDigestScope};
     let _digest_scope = SurfaceDigestScope::for_surfaces(&ir.geometry.surfaces);
     let mut face_surfaces = BTreeSet::new();
     for xmt in graph
