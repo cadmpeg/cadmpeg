@@ -67,6 +67,7 @@ use crate::history::face_resolution::historical_brep_source;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::datum_input::{DesignDatumEntity, DesignDatumEntityKind};
+use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
