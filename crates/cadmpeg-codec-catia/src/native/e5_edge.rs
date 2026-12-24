@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Source E5 edge operands and their allocation terminals.
+//! Source E5 edge operands and the tails of their records.
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
-use crate::families::e5::graph::{self, E5EdgeAllocationTerminal};
+use crate::families::e5::graph::{self, E5EdgeTail};
 use crate::layout::e5_record_frame as header;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,7 +16,7 @@ pub(crate) struct CatiaE5EdgeRecord {
     byte_len: u64,
     record_id: u32,
     object_references: [u32; 5],
-    allocation_terminal: E5EdgeAllocationTerminal,
+    tail: E5EdgeTail,
 }
 
 fn records(bytes: &[u8]) -> impl Iterator<Item = CatiaE5EdgeRecord> + '_ {
@@ -32,7 +32,7 @@ fn records(bytes: &[u8]) -> impl Iterator<Item = CatiaE5EdgeRecord> + '_ {
             byte_len: u64_from_index(span.len()),
             record_id: View::u32_le_at(frame, header::RECORD_ID)?,
             object_references: edge.references,
-            allocation_terminal: edge.allocation_terminal,
+            tail: edge.tail,
         })
     })
 }
@@ -50,16 +50,16 @@ mod tests {
     use crate::test_support::test_e5::append_e5_record;
     use cadmpeg_core::serde_erase::json;
 
-    fn frame(terminal: &[u8], id: u32) -> Vec<u8> {
+    fn frame(tail: &[u8], id: u32) -> Vec<u8> {
         let mut payload = vec![0x85, 0x8d, 0x8a, 0x90, 0x8e, 0x8f];
-        payload.extend_from_slice(terminal);
+        payload.extend_from_slice(tail);
         let mut bytes = Vec::new();
         append_e5_record(&mut bytes, 0xff, id, &payload);
         bytes
     }
 
     #[test]
-    fn unused_physical_edges_keep_repeated_persistent_ids_and_terminal_forms() {
+    fn unused_physical_edges_keep_repeated_persistent_ids_and_tails() {
         let stride = frame(&[0x01], 7).len();
         let mut bytes = Vec::new();
         for terminal in [0x01, 0x02, 0x21, 0x22, 0x25, 0x29, 0x2a] {
@@ -82,25 +82,22 @@ mod tests {
             assert_eq!(record.object_references, [13, 10, 16, 14, 15]);
         }
         let wire = json::to_value(&records).expect("stored edge records");
-        for (row, (raw, value, encoding)) in wire.as_array().expect("record array").iter().zip([
-            (1, 0, "backward_distance"),
-            (2, 0, "selector2"),
-            (33, 8, "backward_distance"),
-            (34, 8, "selector2"),
-            (37, 9, "backward_distance"),
-            (41, 10, "backward_distance"),
-            (42, 10, "selector2"),
+        for (row, (byte, sense)) in wire.as_array().expect("record array").iter().zip([
+            ("01", 1),
+            ("02", -1),
+            ("21", 1),
+            ("22", -1),
+            ("25", 1),
+            ("29", 1),
+            ("2a", -1),
         ]) {
             assert_eq!(
-                row["allocation_terminal"],
-                cadmpeg_core::json!({
-                    "raw_byte": raw, "value": value, "encoding": encoding
-                })
+                row["tail"],
+                cadmpeg_core::json!({"sense": sense, "bytes": byte})
             );
         }
         assert_eq!(
-            json::from_value::<Vec<super::CatiaE5EdgeRecord>>(wire)
-                .expect("load exact terminal forms"),
+            json::from_value::<Vec<super::CatiaE5EdgeRecord>>(wire).expect("load exact tails"),
             records
         );
     }
@@ -125,26 +122,27 @@ mod tests {
     }
 
     #[test]
-    fn allocation_field_mismatches_and_unsupported_forms_do_not_load() {
+    fn tail_sense_mismatches_and_unsupported_forms_do_not_load() {
         let records =
             crate::test_support::with_service_context(|ctx| derive(ctx, &frame(&[0x21], 7)))
                 .expect("source records");
         let wire = json::to_value(&records).expect("stored records");
         for bad in [
-            cadmpeg_core::json!({"raw_byte":33,"value":10,"encoding":"backward_distance"}),
-            cadmpeg_core::json!({"raw_byte":33,"value":8,"encoding":"selector2"}),
-            cadmpeg_core::json!({"raw_byte":38,"value":9,"encoding":"selector2"}),
+            cadmpeg_core::json!({"sense":-1,"bytes":"21"}),
+            cadmpeg_core::json!({"sense":0,"bytes":"21"}),
+            cadmpeg_core::json!({"sense":1,"bytes":""}),
+            cadmpeg_core::json!({"sense":1,"bytes":"2100"}),
         ] {
             let mut malformed = wire.clone();
-            malformed[0]["allocation_terminal"] = bad;
+            malformed[0]["tail"] = bad;
             assert!(json::from_value::<Vec<super::CatiaE5EdgeRecord>>(malformed).is_err());
         }
     }
 
     #[test]
-    fn malformed_terminal_payloads_are_not_typed_edge_records() {
+    fn malformed_tails_are_not_typed_edge_records() {
         let mut bytes = Vec::new();
-        for terminal in [vec![], vec![0x26], vec![0x21, 0], vec![0x08, 8], vec![0x7f]] {
+        for terminal in [vec![], vec![0x23], vec![0x21, 0], vec![0x08, 8], vec![0x7f]] {
             bytes.extend(frame(&terminal, 7));
         }
         let records = crate::test_support::with_service_context(|ctx| derive(ctx, &bytes))

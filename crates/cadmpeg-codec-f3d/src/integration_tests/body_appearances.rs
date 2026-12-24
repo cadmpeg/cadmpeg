@@ -8,11 +8,12 @@ use cadmpeg_test_support::EditableDecodeResult;
 use super::decode;
 use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID};
 use crate::test_support::appearance_fixture::{
-    f3d_with_appearance_record, f3d_with_appearance_record_and_assets, f3d_with_body_libraries,
-    f3d_with_body_visual, f3d_with_body_visual_and_assets, f3d_with_material_appearance,
-    f3d_with_painted_face, FaceEntry, MaterialAppearance, BODY_VISUAL, EARLIER_BODY_PRESENTATION,
-    FEATURE_APPEARANCE,
+    f3d_with_appearance_record, f3d_with_appearance_record_and_assets, f3d_with_body_entry,
+    f3d_with_body_libraries, f3d_with_body_visual, f3d_with_body_visual_and_assets,
+    f3d_with_material_appearance, f3d_with_painted_face, FaceEntry, MaterialAppearance,
+    BODY_VISUAL, EARLIER_BODY_PRESENTATION, FEATURE_APPEARANCE,
 };
+use crate::test_support::push_reference_u64;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 
 const OTHER_VISUAL: &str = "00000000-2222-3333-4444-555555555555";
@@ -46,16 +47,16 @@ fn body_visuals(bytes: Vec<u8>) -> Vec<String> {
 
 #[test]
 fn a_painted_face_leaves_the_appearance_of_its_body() {
-    // The appearance of the body and the default colour of the face entry are
-    // settled for versions 15, 16, 18, and 19.
+    // The appearance of the body is settled for versions 15, 16, 18, and 19.
+    // The face entry states that it has no colour of its own.
     for (version, assumed) in [
-        (13, 2),
+        (13, 1),
         (15, 0),
         (16, 0),
-        (17, 2),
+        (17, 1),
         (18, 0),
         (19, 0),
-        (20, 2),
+        (20, 1),
     ] {
         let bytes = f3d_with_painted_face(
             &synthetic_geometry_smbh(),
@@ -65,6 +66,22 @@ fn a_painted_face_leaves_the_appearance_of_its_body() {
         let result = decode(bytes.clone());
         assert_eq!(count_losses(&result, ASSUMED), assumed, "version {version}");
         assert_eq!(body_visuals(bytes), [BODY_VISUAL], "version {version}");
+    }
+}
+
+/// A face entry of form 1 can store a colour, and the default one is assumed to
+/// state none.
+#[test]
+fn a_default_colour_that_an_entry_stores_is_assumed_in_other_versions() {
+    let entry = FaceEntry {
+        form: 1,
+        selector: "PrismOpaque",
+        ..FaceEntry::new(OTHER_VISUAL)
+    };
+    for (version, assumed) in [(13, 2), (16, 0), (17, 2), (18, 0)] {
+        let bytes = f3d_with_painted_face(&synthetic_geometry_smbh(), &entry, version);
+        let result = decode(bytes);
+        assert_eq!(count_losses(&result, ASSUMED), assumed, "version {version}");
     }
 }
 
@@ -127,6 +144,46 @@ fn an_earlier_body_record_states_the_appearance_of_the_material() {
             (bound, 0, assumed),
             "version {version}"
         );
+    }
+}
+
+#[test]
+fn a_body_entry_that_leads_to_the_end_of_its_record_states_the_appearance_of_the_body() {
+    /// The Body container of the generated design, and a record of another type.
+    const CONTAINER: u64 = 7;
+    const SCENE_NODE: u64 = 986;
+    let after_flag = |container: u64| {
+        let mut tail = vec![1, 0, 0, 0, 0];
+        push_reference_u64(&mut tail, container);
+        tail
+    };
+    let after_reference = |container: u64| {
+        let mut tail = vec![0];
+        push_reference_u64(&mut tail, container);
+        tail
+    };
+    let longer = [after_flag(CONTAINER), vec![0]].concat();
+    for (version, tail, assumed) in [
+        (10, after_reference(CONTAINER), 0),
+        (12, after_reference(CONTAINER), 0),
+        (17, after_flag(CONTAINER), 0),
+        // The members of another version.
+        (12, after_flag(CONTAINER), 1),
+        (17, after_reference(CONTAINER), 1),
+        (17, after_flag(SCENE_NODE), 1),
+        (17, longer, 1),
+        (17, Vec::new(), 1),
+        (20, after_flag(CONTAINER), 1),
+    ] {
+        for library in [APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID] {
+            let bytes = f3d_with_body_entry(&synthetic_geometry_smbh(), version, library, &tail);
+            assert_eq!(
+                body_appearance(bytes),
+                (vec![BODY_VISUAL.to_owned()], 0, assumed),
+                "version {version}, {} bytes, {library}",
+                tail.len()
+            );
+        }
     }
 }
 

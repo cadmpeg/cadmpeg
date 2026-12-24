@@ -677,7 +677,8 @@ impl NativeRecord {
         json: String,
         depth: usize,
     ) -> Result<Self, NativeConvertError> {
-        let id = crate::ids::Identity::new(id).map_err(NativeConvertError::InvalidIdentity)?;
+        let id =
+            crate::ids::Identity::try_from_str(id).map_err(NativeConvertError::InvalidIdentity)?;
         Self::from_canonical_identity(ctx, id, json, depth)
     }
 

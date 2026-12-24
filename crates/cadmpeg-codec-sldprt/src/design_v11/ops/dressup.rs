@@ -497,7 +497,8 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
 /// give the reference face there. Where that edge bounds a selected face, each edge of a selected
 /// face takes the same side: the selected face, or the other face of the edge. A chamfer that
 /// lists no selection takes the one face that all of its edges share, where the points of the
-/// dimension give the side.
+/// dimension give the side. The edges of any other chamfer take their second face, where the
+/// measured edge does by its flag.
 fn chamfer_reference(
     reader: &mut Reader<'_>,
     setback: &str,
@@ -557,6 +558,8 @@ fn chamfer_reference(
 /// The reference face of each edge between the faces `bounds` of a chamfer that selects the
 /// entries `selected`. The dimension is measured on the edge between `sides`; `measured` is the
 /// side that its points give, and `flag` the one that the flag byte before that edge gives.
+/// Edges that share no selected face take their second face, where that is the reference face of
+/// the measured edge by its flag: a chamfer whose flag turns that edge can turn some edges only.
 fn edge_references<'a>(
     bounds: &[[&'a Vec<u32>; 2]],
     selected: &'a [Option<WalkedEntity>],
@@ -564,16 +567,32 @@ fn edge_references<'a>(
     measured: Option<usize>,
     flag: Option<usize>,
 ) -> Option<Vec<&'a Vec<u32>>> {
-    let (selected, side) = if selected.is_empty() {
-        (vec![shared_face(bounds)?], measured?)
-    } else {
-        (selected_faces(selected, bounds)?, measured.or(flag)?)
+    let shared = selected.is_empty().then(|| shared_face(bounds)).flatten();
+    let selected = match shared {
+        Some(face) => Some((vec![face], measured?)),
+        None => selected_faces(selected, bounds).zip(measured.or(flag)),
     };
+    let chosen =
+        selected.and_then(|(selected, side)| selected_sides(bounds, &selected, sides[side], sides));
+    chosen.or_else(|| {
+        let plain = flag == Some(1) && measured != Some(0);
+        plain.then(|| bounds.iter().map(|edge| edge[1]).collect())
+    })
+}
+
+/// The face of each edge between the faces `bounds` on the side of the `selected` faces that
+/// `reference`, the reference face of the edge between `sides`, takes.
+fn selected_sides<'a>(
+    bounds: &[[&'a Vec<u32>; 2]],
+    selected: &[&'a Vec<u32>],
+    reference: &Vec<u32>,
+    sides: [&Vec<u32>; 2],
+) -> Option<Vec<&'a Vec<u32>>> {
     let of = |edge: [&Vec<u32>; 2]| {
         let mut faces = selected.iter().copied();
         faces.find(|face| edge.contains(face))
     };
-    let on_selected = of(sides)? == sides[side];
+    let on_selected = of(sides)? == reference;
     let faces = bounds.iter().map(|&edge| {
         let face = of(edge)?;
         let other = if edge[0] == face { edge[1] } else { edge[0] };
@@ -651,6 +670,16 @@ mod tests {
         assert_eq!(of(&selected, None, None), None);
         assert_eq!(of(&[], Some(1), None), Some(vec![&b, &c]));
         assert_eq!(of(&[], None, Some(1)), None);
+
+        // Edges of no common face.
+        let d = vec![4];
+        let apart = [[&a, &b], [&c, &d]];
+        let of = |measured, flag| edge_references(&apart, &[], [&a, &b], measured, flag);
+        assert_eq!(of(None, Some(1)), Some(vec![&b, &d]));
+        assert_eq!(of(Some(1), Some(1)), Some(vec![&b, &d]));
+        assert_eq!(of(Some(0), Some(1)), None);
+        assert_eq!(of(Some(0), Some(0)), None);
+        assert_eq!(of(Some(1), None), None);
     }
 
     #[test]
