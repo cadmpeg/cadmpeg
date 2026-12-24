@@ -28228,6 +28228,86 @@ size = 2
 note = "Two zero bytes close the frame."
 
 [[record]]
+name = "occurrence_pin_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/item_tail/pin.rs"
+kind = "byte"
+section = "3.1"
+anchor = "Its record stores nine zero bytes after the indexed header"
+size = 33
+note = "Offsets are relative to the pin's indexed header, for extension byte zero. Extension byte one is followed by a zero u32, and each later field then stands four bytes later."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "Indexed header."
+
+[[record.field]]
+name = "zero_run_9"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "Its record stores nine zero bytes after the indexed header"
+
+[[record.field]]
+name = "extension"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "an extension byte at offset 20"
+
+[[record.field]]
+name = "marker"
+offset = 21
+type = "u8"
+value = 1
+source = "spec"
+anchor = "The marker `u8 1` is at offset 21"
+
+[[record.field]]
+name = "locator_reference"
+offset = 22
+type = "bytes[11]"
+source = "spec"
+anchor = "a marked reference to a locator of type `2E3AC990-483D-4A55-8662-C064B976A957` starts at offset 22"
+
+[[record]]
+name = "occurrence_pin_locator_tail"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/item_tail/pin.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The last 28 bytes of the locator store a marked reference to the pin"
+size = 28
+note = "Offsets are relative to 28 bytes before the end of the locator."
+
+[[record.field]]
+name = "pin_backlink"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The last 28 bytes of the locator store a marked reference to the pin"
+
+[[record.field]]
+name = "wrapper_reference"
+offset = 11
+type = "bytes[11]"
+source = "spec"
+anchor = "a marked reference to a wrapper, the u32 path count `1`, and two zero bytes"
+
+[[record.field]]
+name = "path_count"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "a marked reference to a wrapper, the u32 path count `1`, and two zero bytes"
+
+[[record.field]]
+name = "zero_tail"
+offset = 26
+type = "bytes[2]"
+source = "spec"
+anchor = "a marked reference to a wrapper, the u32 path count `1`, and two zero bytes"
+
+[[record]]
 name = "local_component_occurrence_leading_flag_prefix"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/components.rs"
 kind = "byte"

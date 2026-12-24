@@ -7377,6 +7377,46 @@ pub(crate) mod local_component_occurrence_matrix_tail {
     pub(crate) const OWNER_ENTITY: usize = 138;
 }
 
+/// Byte offsets for the `occurrence_pin_prefix` record.
+///
+/// Spec §3.1. Record length 33 B.
+///
+/// ```text
+/// Offsets are relative to the pin's indexed header, for extension byte zero. Extension byte one is followed by a zero u32, and each later field then stands four bytes later.
+/// ```
+pub(crate) mod occurrence_pin_prefix {
+    /// Offset of `zero_run_9` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_9: usize = 11;
+    /// Offset of `extension` (`u8`). Spec §3.1.
+    pub(crate) const EXTENSION: usize = 20;
+    /// Offset of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER: usize = 21;
+    /// Stated value of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `locator_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const LOCATOR_REFERENCE: usize = 22;
+}
+
+/// Byte offsets for the `occurrence_pin_locator_tail` record.
+///
+/// Spec §3.1. Record length 28 B.
+///
+/// ```text
+/// Offsets are relative to 28 bytes before the end of the locator.
+/// ```
+pub(crate) mod occurrence_pin_locator_tail {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 28;
+    /// Offset of `pin_backlink` (`bytes[11]`). Spec §3.1.
+    pub(crate) const PIN_BACKLINK: usize = 0;
+    /// Offset of `wrapper_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const WRAPPER_REFERENCE: usize = 11;
+    /// Offset of `path_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const PATH_COUNT: usize = 22;
+    /// Offset of `zero_tail` (`bytes[2]`). Spec §3.1.
+    pub(crate) const ZERO_TAIL: usize = 26;
+}
+
 /// Byte offsets for the `local_component_occurrence_leading_flag_prefix` record.
 ///
 /// Spec §3.1. Record length 51 B.

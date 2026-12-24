@@ -6,7 +6,7 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::feature::scope::DesignScopeTailFlags;
 use super::identity::{DesignEntityId, Located, NativeRecordId, ReferenceRun};
-use super::mesh::DesignRelaxedGuidText;
+use super::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use super::references::DesignClassTag;
 use serde::{Deserialize, Serialize};
 
@@ -483,6 +483,21 @@ pub(crate) struct DesignFeatureTimeline {
     /// The state of each item whose record holds an item tail and whose
     /// parameter scope states none, in item order.
     item_tails: Vec<DesignTimelineItemTail>,
+    /// Each pin whose occurrence path reads, in item order.
+    pins: Vec<DesignTimelinePin>,
+}
+
+/// The type of a timeline item that pins one occurrence in place.
+pub(crate) const PIN_TYPE_GUID: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
+
+/// The occurrence path of one pin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignTimelinePin {
+    /// Design record index of the pin.
+    pub(crate) record_index: u64,
+    /// The keys of the occurrence path, outermost first.
+    pub(crate) occurrence_keys: Vec<DesignOccurrenceKey>,
 }
 
 /// The state that the item tail of one timeline item stores.
@@ -512,6 +527,7 @@ impl Clone for DesignFeatureTimeline {
             source_ordinal: self.source_ordinal,
             context_record_index: self.context_record_index,
             item_tails: self.item_tails.clone(),
+            pins: self.pins.clone(),
         }
     }
 }
@@ -551,6 +567,7 @@ impl DesignFeatureTimeline {
             source_ordinal,
             context_record_index,
             item_tails: Vec::new(),
+            pins: Vec::new(),
         })
     }
 
@@ -569,6 +586,26 @@ impl DesignFeatureTimeline {
         }
         self.item_tails = item_tails;
         Ok(self)
+    }
+
+    /// This timeline with the occurrence paths of some of its pins.
+    pub(crate) fn with_pins(mut self, pins: Vec<DesignTimelinePin>) -> Result<Self, String> {
+        let mut items = self.frame.items().iter();
+        for pin in &pins {
+            if !items.any(|item| item.value == pin.record_index) {
+                return Err("timeline.pins must name items of the timeline in item order".into());
+            }
+            if pin.occurrence_keys.is_empty() {
+                return Err("timeline.pins must name an occurrence each".into());
+            }
+        }
+        self.pins = pins;
+        Ok(self)
+    }
+
+    /// Each pin whose occurrence path reads, in item order.
+    pub(crate) fn pins(&self) -> &[DesignTimelinePin] {
+        &self.pins
     }
 
     /// Drop the stored state of each item that `stated` names.
@@ -618,6 +655,8 @@ struct DesignFeatureTimelineWireRef<'a> {
     item_record_index_offsets: TimelineOffsets<'a>,
     #[serde(skip_serializing_if = "<[DesignTimelineItemTail]>::is_empty")]
     item_tails: &'a [DesignTimelineItemTail],
+    #[serde(skip_serializing_if = "<[DesignTimelinePin]>::is_empty")]
+    pins: &'a [DesignTimelinePin],
 }
 
 impl Serialize for DesignFeatureTimeline {
@@ -635,6 +674,7 @@ impl Serialize for DesignFeatureTimeline {
             item_record_indices: TimelineValues(&self.frame.items),
             item_record_index_offsets: TimelineOffsets(&self.frame.items),
             item_tails: &self.item_tails,
+            pins: &self.pins,
         }
         .serialize(serializer)
     }
@@ -668,6 +708,9 @@ struct DesignFeatureTimelineWire {
     /// The stored state of items without a parameter scope that states it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     item_tails: Vec<DesignTimelineItemTail>,
+    /// The occurrence paths of the pins.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pins: Vec<DesignTimelinePin>,
 }
 
 impl TryFrom<DesignFeatureTimelineWire> for DesignFeatureTimeline {
@@ -700,7 +743,8 @@ impl TryFrom<DesignFeatureTimelineWire> for DesignFeatureTimeline {
             std::num::NonZeroU64::new(wire.context_record_index)
                 .ok_or("timeline.context_record_index must be nonzero")?,
         )?
-        .with_item_tails(wire.item_tails)
+        .with_item_tails(wire.item_tails)?
+        .with_pins(wire.pins)
     }
 }
 
@@ -717,6 +761,7 @@ impl From<DesignFeatureTimeline> for DesignFeatureTimelineWire {
             item_record_indices,
             item_record_index_offsets,
             item_tails: value.item_tails,
+            pins: value.pins,
             id: value.id.into_string(),
             byte_offset: value.frame.byte_offset,
             class_tag: value.class_tag.into(),
