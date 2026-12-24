@@ -16,14 +16,14 @@ use crate::records::feature::scope::DesignFeatureKind;
 
 impl ItemTails<'_> {
     /// Each paste object of `timeline` whose tail links one `Base Feature`
-    /// scope that no other of them links, in item order.
+    /// scope that no other of them links and that is no item of the timeline,
+    /// in item order.
     pub(in crate::design::decode) fn pastes(
         &self,
         timeline: &DesignFeatureTimeline,
     ) -> Vec<DesignTimelinePaste> {
-        let mut pastes = timeline
-            .frame()
-            .items()
+        let items = timeline.frame().items();
+        let mut pastes = items
             .iter()
             .filter(|item| self.registers(item.value, PASTE_BODIES_TYPE_GUID))
             .filter_map(|item| {
@@ -34,11 +34,12 @@ impl ItemTails<'_> {
             })
             .collect::<Vec<_>>();
         let mut linked = HashSet::new();
-        let shared = pastes
+        let mut shared = pastes
             .iter()
             .map(|paste| paste.scope_record_index)
             .filter(|scope| !linked.insert(*scope))
             .collect::<HashSet<_>>();
+        shared.extend(items.iter().map(|item| item.value));
         pastes.retain(|paste| !shared.contains(&paste.scope_record_index));
         pastes
     }
@@ -61,7 +62,8 @@ impl ItemTails<'_> {
 
     /// The associated references of the tail that follows the LP-UTF16 kind
     /// at `kind_at` in `record`: a counted run before the three state bytes
-    /// and the tracked-results reference.
+    /// and the tracked-results reference. A tail with a nonzero state byte
+    /// states no current result, and gives none.
     fn associated(&self, record: &[u8], kind_at: usize) -> Option<Vec<u64>> {
         let (_, kind_end) = lp_utf16_bounded_view_no_control(record, kind_at, 1..=KIND_UNITS)?;
         let label_at = kind_end.checked_add(tail::LABEL_LENGTH)?;
@@ -82,7 +84,10 @@ impl ItemTails<'_> {
         for _ in 0..count {
             associated.push(self.local(record, &mut cursor)?);
         }
+        let state = cursor;
         cursor = cursor.checked_add(tail::FIRST_REFERENCE - tail::STATE_BYTES)?;
+        (record.get(state..cursor)? == [0; tail::FIRST_REFERENCE - tail::STATE_BYTES])
+            .then_some(())?;
         let results = self.local(record, &mut cursor)?;
         self.registers(results, RESULTS_TYPE_GUID)
             .then_some(associated)

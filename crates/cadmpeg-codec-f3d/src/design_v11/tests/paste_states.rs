@@ -27,6 +27,14 @@ fn stored(record: u32, state: i64, previous: i64) -> DesignParameterScope {
 /// The state, the preceding state and the history of the item `PASTE` of
 /// `scopes`, which links the scope `LINKED`.
 fn item(scopes: Vec<DesignParameterScope>) -> Option<(Option<i64>, Option<i64>, Option<String>)> {
+    item_flagged(scopes, None)
+}
+
+/// As [`item`], where the item tail of `PASTE` stores `flags`.
+fn item_flagged(
+    scopes: Vec<DesignParameterScope>,
+    flags: Option<DesignScopeTailFlags>,
+) -> Option<(Option<i64>, Option<i64>, Option<String>)> {
     let histories = scopes
         .iter()
         .filter(|scope| scope.record_index == LINKED)
@@ -37,6 +45,17 @@ fn item(scopes: Vec<DesignParameterScope>) -> Option<(Option<i64>, Option<i64>, 
             record_index: u64::from(PASTE),
             scope_record_index: u64::from(LINKED),
         }])
+        .expect("the paste is an item")
+        .with_item_tails(
+            flags
+                .into_iter()
+                .map(|flags| DesignTimelineItemTail {
+                    record_index: u64::from(PASTE),
+                    flags,
+                    parameter_owner_record_indices: Vec::new(),
+                })
+                .collect(),
+        )
         .expect("the paste is an item");
     let records = Records {
         design_parameter_scopes: scopes,
@@ -79,4 +98,16 @@ fn a_paste_object_keeps_its_own_reading_where_the_link_gives_no_state() {
     let mut flagged = base();
     flagged.tail_flags = Some(tail_flags([false, true], true, false));
     assert_eq!(item(vec![flagged]), None);
+}
+
+#[test]
+fn a_paste_object_that_flags_no_result_takes_no_state() {
+    let base = || stored(LINKED, 44, 43);
+    let suppressed = tail_flags([true, false], true, false);
+    assert_eq!(item_flagged(vec![base()], Some(suppressed)), None);
+    let clear = tail_flags([false; 2], false, false);
+    assert!(item_flagged(vec![base()], Some(clear)).is_some());
+    let mut object = scope(STREAM, DesignFeatureKind::CopyPasteBodies, PASTE);
+    object.tail_flags = Some(suppressed);
+    assert_eq!(item(vec![object, base()]), Some((None, None, None)));
 }

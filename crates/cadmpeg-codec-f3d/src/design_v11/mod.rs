@@ -1236,7 +1236,8 @@ impl<'a> StateTailsIndex<'a> {
 /// Gives each paste object of `timelines` the state, the preceding state and
 /// the history of the `Base Feature` scope that its tail links. An object that
 /// stores a state of its own keeps it, and a linked scope that stores no
-/// state, or one that it flags as no result, gives none.
+/// state, or one that it flags as no result, gives none. An object whose own
+/// tail flags no result takes none.
 fn paste_tails<'a>(timelines: &'a [DesignFeatureTimeline], tails: &mut states::Tails<'a>) {
     for timeline in timelines {
         let Some(stream) = crate::ids::native_stream(timeline.id()) else {
@@ -1245,6 +1246,12 @@ fn paste_tails<'a>(timelines: &'a [DesignFeatureTimeline], tails: &mut states::T
         for paste in timeline.pastes() {
             let item = (stream, paste.record_index);
             let own = tails.get(&item).copied();
+            let flags = own
+                .and_then(|own| own.flags)
+                .or_else(|| timeline.item_tail(paste.record_index).copied());
+            if flags.is_some_and(|flags| flags.no_result) {
+                continue;
+            }
             let stated = tails
                 .get(&(stream, paste.scope_record_index))
                 .copied()

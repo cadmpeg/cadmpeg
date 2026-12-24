@@ -128,6 +128,31 @@ fn a_tail_that_links_no_one_base_feature_gives_no_link() {
 }
 
 #[test]
+fn a_paste_object_with_a_set_state_byte_gives_no_link() {
+    for typed in [false, true] {
+        let clear = record(ITEM, typed, "", &[ITEM, SCOPE]);
+        let mut results = Vec::new();
+        optional_reference(&mut results, RESULTS, typed.then_some(RESULTS_TYPE_GUID));
+        let state = clear.len() - 20 - results.len() - 3;
+        for byte in 0..3 {
+            let mut set = clear.clone();
+            set[state + byte] = 1;
+            assert_eq!(link(set), None, "{typed} {byte}");
+        }
+    }
+}
+
+#[test]
+fn a_base_feature_that_is_an_item_of_the_timeline_belongs_to_no_paste_object() {
+    let paste = (ITEM, record(ITEM, true, "", &[ITEM, SCOPE]));
+    assert_eq!(
+        links(&[paste.clone(), (OTHER_ITEM, Vec::new())]),
+        [(ITEM, SCOPE)]
+    );
+    assert!(links(&[paste, (SCOPE, Vec::new())]).is_empty());
+}
+
+#[test]
 fn a_base_feature_that_two_paste_objects_link_belongs_to_neither() {
     let of = |item, scope| (item, record(item, true, "", &[item, scope]));
     assert_eq!(
