@@ -694,7 +694,7 @@ fn validate_model_with_index<'ir>(
             native_links::check_native_links(ir, ids, findings);
         }),
         Pass::plain(&["drawings"], |findings| {
-            drawings::check_drawings(ir, ids, findings);
+            drawings::check_drawings(ir, findings);
         }),
         // A typed reference that an earlier referential-integrity finding of
         // its owner names is not reported again.
