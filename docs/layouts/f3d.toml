@@ -50758,7 +50758,8 @@ name = "reversed"
 offset = 101
 type = "u8"
 source = "spec"
-anchor = "a direction byte at offset 101"
+anchor = "a zero byte at offset 101"
+note = "Zero byte. The 202-byte form stores its direction byte at the matching offset 97, and the value 1 at offset 101 is open (DR-4590)."
 
 [[record.field]]
 name = "zero_run"

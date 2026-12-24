@@ -2747,15 +2747,18 @@ Joint record of version 5 or 6. Marked references at offsets 63 and 74 repeat
 the two joint identities in parent order. The u32 freedom codes at offsets 85 and 89
 name the linked motion of each joint: 2 for rotation about connector Z, and 8
 for translation along connector Z. The form stores f64 zero at
-offset 93, a direction byte at offset 101 and five zero bytes at offset
-102. Direction byte 0 links the motions in the same sense and 1 in opposite
-senses. Evaluated f64 values at offsets 107 and 115 correspond
-to the two repeated references in order. A value is positive for both
-direction bytes. It is in radians for a rotation and in centimetres for a
-translation. The second value divided by the first gives the second joint's
-change per unit of first-joint change. The 202-byte form of the
+offset 93, a zero byte at offset 101 and five zero bytes at offset
+102. Evaluated f64 values at offsets 107 and 115 correspond
+to the two repeated references in order. A value is positive. It is in
+radians for a rotation and in centimetres for a translation. The second
+value divided by the first gives the second joint's change per unit of
+first-joint change. The 202-byte form of the
 relation has the same fields. Each of its fields from the first repeated
 joint reference on stands four bytes earlier, and its tail is longer.
+The byte at offset 97 of the 202-byte form is a direction byte: 0 links the
+motions in the same sense and 1 in opposite senses. The values are positive
+for both direction bytes. The value 1 at offset 101 of the 166-byte form is
+open (DR-4590).
 
 A `MotionLink` item changes no body and no pose. The version 11 design
 layer states a link that reads as a `Joint` whose kind is a `Coupling`
