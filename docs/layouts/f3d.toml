@@ -3625,6 +3625,48 @@ source = "spec"
 anchor = "stores `1` for join, `2` for cut, `3` for intersect, or `4` for a new body"
 
 [[record]]
+name = "mirror_settings_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/mirror.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A Mirror settings record has type GUID"
+size = 44
+note = "Offsets are relative to the record's indexed header. Further fields follow the prefix."
+
+[[record.gap]]
+offset = 0
+size = 11
+note = "The indexed Design record header (indexed_design_record_header)."
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "it stores ten zero bytes at offset 11"
+
+[[record.field]]
+name = "combine"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "the Combine flag at offset 21"
+
+[[record.field]]
+name = "stitch_tolerance_reference"
+offset = 22
+type = "bytes[11]"
+source = "spec"
+anchor = "a marked reference to the stitch-tolerance owner at offset 22"
+
+[[record.field]]
+name = "plane_group_reference"
+offset = 33
+type = "bytes[11]"
+source = "spec"
+anchor = "a marked reference to the mirror-plane group at offset 33"
+
+[[record]]
 name = "design_mirror_scope_class441_count_owner"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes.rs"
 kind = "byte"
