@@ -535,20 +535,29 @@ fn circle_crossing_the_axis_stays_unresolved() {
 }
 
 #[test]
-fn only_the_first_listed_feature_creates_a_body() {
+fn the_features_up_to_the_first_active_one_create_a_body() {
     use crate::features::{Kind, Listed};
-    let entry = |object, kind| Listed {
+    let protrusion = |object, suppressed| Listed {
         object,
-        kind,
+        kind: Kind::Function(Some(EXTRUDE.to_owned())),
+        suppressed,
+    };
+    let plane = Listed {
+        object: 1,
+        kind: Kind::Other("CLSID_JMRefPlane".to_owned()),
         suppressed: None,
     };
+    let first = |listed: &[Listed]| super::first_features(listed).collect::<Vec<_>>();
+    let listed = [plane, protrusion(2, None), protrusion(3, Some(false))];
+    assert_eq!(first(&listed), [2]);
+    assert!(first(&listed[..1]).is_empty());
+    // A suppressed protrusion makes no body, so the next one creates it.
     let listed = [
-        entry(1, Kind::Other("CLSID_JMRefPlane".to_owned())),
-        entry(2, Kind::Function(Some(EXTRUDE.to_owned()))),
-        entry(3, Kind::Function(Some(EXTRUDE.to_owned()))),
+        protrusion(2, Some(true)),
+        protrusion(3, Some(false)),
+        protrusion(4, Some(false)),
     ];
-    assert_eq!(super::first_feature(&listed), Some(2));
-    assert_eq!(super::first_feature(&listed[..1]), None);
+    assert_eq!(first(&listed), [2, 3]);
 }
 
 #[test]

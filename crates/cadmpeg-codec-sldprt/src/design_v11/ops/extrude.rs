@@ -21,7 +21,6 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::super::profile_check::Unchecked;
 use super::super::read::selections::Stored;
-use super::super::swept::suppressed;
 use super::super::typed::{listed, profile_unchecked, sketch_empty};
 use super::picks::{coincident, named, text};
 use super::sizes::{ANGLE, LENGTH};
@@ -727,7 +726,7 @@ impl Reader<'_> {
             spec.and_then(|spec| spec.start),
             Some(StartCondition::Offset | StartCondition::Unresolved)
         );
-        if unplaced || suppressed(self.feature) {
+        if unplaced || self.feature.is_suppressed() {
             return None;
         }
         let op = context.read.extrusion_operation(self.record);

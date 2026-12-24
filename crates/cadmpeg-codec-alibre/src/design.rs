@@ -455,15 +455,18 @@ impl Projection<'_> {
         Ok((entities, constraints))
     }
 
+    /// The operation of the state `at`. With `no_body`, no earlier state that
+    /// reads changes the bodies.
     fn operation(
         &self,
         at: usize,
         feature: &HistoryFeature,
+        no_body: bool,
     ) -> Result<FeatureOperation, CodecError> {
         // A state that does not read may have made a body, so only a feature
         // whose earlier states all read can be a new body.
         let all_read = self.history.first_unread.is_none_or(|first| first > at);
-        let new_body = all_read && initial_solid(&self.history.features[..at]);
+        let new_body = all_read && no_body;
         let output = || SolidOutput {
             body: self
                 .history
@@ -1148,20 +1151,6 @@ impl Projection<'_> {
     }
 }
 
-fn initial_solid(features: &[HistoryFeature]) -> bool {
-    features.iter().all(|feature| {
-        matches!(
-            feature.operation,
-            Operation::Origin(_)
-                | Operation::Axis { .. }
-                | Operation::Plane { .. }
-                | Operation::OffsetPlane { .. }
-                | Operation::Sketch(_)
-                | Operation::SpatialSketch(_)
-        )
-    })
-}
-
 fn parameter_uses(operation: &Operation, mut add: impl FnMut(usize, bool)) {
     match operation {
         Operation::OffsetPlane { offset, .. } => add(*offset, false),
@@ -1477,13 +1466,14 @@ pub(crate) fn project(
             sketch_entities.extend(entities);
             sketch_constraints.extend(constraints);
         }
+        let no_body = features.iter().all(Feature::is_stateless);
         features.push(Feature {
             unstated: None,
             id: projection.features[at].clone(),
             name: Some(feature.name.clone()),
             suppressed: None,
             definition: FeatureDefinition {
-                operation: projection.operation(at, feature)?,
+                operation: projection.operation(at, feature, no_body)?,
                 refine: None,
                 fuzzy_tolerance: None,
                 assembly: None,

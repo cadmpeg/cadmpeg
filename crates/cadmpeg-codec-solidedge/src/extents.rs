@@ -1099,16 +1099,19 @@ fn profile_geometry(ir: &CadIr, id: &SketchId, frame: FrameValue) -> Profile {
     }
 }
 
-/// The object of the first listed feature that can make or change a body:
-/// a function or a pattern group. Sketches, planes and folders precede it.
-fn first_feature(listed: &[Listed]) -> Option<u32> {
+/// The objects of the listed features whose input state holds no body: the
+/// functions and pattern groups up to the first that is not suppressed.
+/// Sketches, planes and folders make no body.
+fn first_features(listed: &[Listed]) -> impl Iterator<Item = u32> + '_ {
+    let mut empty = true;
     listed
         .iter()
-        .find(|entry| matches!(entry.kind, Kind::Function(_) | Kind::Group))
+        .filter(|entry| matches!(entry.kind, Kind::Function(_) | Kind::Group))
+        .take_while(move |entry| std::mem::replace(&mut empty, entry.suppressed == Some(true)))
         .map(|entry| entry.object)
 }
 
-/// A protrusion that no feature precedes creates the part's first body.
+/// A protrusion whose input state holds no body creates the part's body.
 fn create_body(operation: &mut FeatureOperation) {
     let Some(output) = operation.solid_output_mut() else {
         return;
@@ -1124,14 +1127,13 @@ fn create_body(operation: &mut FeatureOperation) {
     }
 }
 
-/// Let the first listed feature create the part's body where it is a
-/// protrusion of any kind (§6.1).
+/// Let the first active feature, and each suppressed one before it, create the
+/// part's body where it is a protrusion of any kind (§6.1).
 pub(crate) fn create_first_body(listed: &[Listed], ir: &mut CadIr) {
-    let Some(id) = first_feature(listed).map(feature_id) else {
-        return;
-    };
-    if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
-        create_body(&mut feature.definition.operation);
+    for id in first_features(listed).map(feature_id) {
+        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+            create_body(&mut feature.definition.operation);
+        }
     }
 }
 

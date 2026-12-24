@@ -117,7 +117,7 @@ pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
         .record(feature)
         .and_then(|record| record.input_class.as_deref());
     (class == Some(MODELED_THREAD_CLASS) || operation_changes_body(&feature.definition.operation))
-        && !suppressed(feature)
+        && !feature.is_suppressed()
         && class != Some("moSketchBitmap_c")
 }
 
@@ -126,33 +126,24 @@ pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
 /// feature change the body.
 const MODELED_THREAD_CLASS: &str = "moSweepThread_c";
 
-/// Whether an operation of the kind of `operation` can change a body.
+/// Whether an operation of the kind of `operation` can change a body: one
+/// that can change a state (§5.4) and is no curve, no thread that the body
+/// does not hold, and no timeline marker.
 fn operation_changes_body(operation: &FeatureOperation) -> bool {
-    !match operation {
-        FeatureOperation::Unresolved { family, .. } => matches!(
-            family,
-            OperationFamily::Curve
-                | OperationFamily::Datum
-                | OperationFamily::Sketch
-                | OperationFamily::SpatialSketch
-                | OperationFamily::Thread
-        ),
+    match operation {
         FeatureOperation::Curve(_)
-        | FeatureOperation::Datum(_)
-        | FeatureOperation::Sketch(_)
-        | FeatureOperation::SpatialSketch(_)
         | FeatureOperation::Native {
             marker: Some(_), ..
-        } => true,
-        FeatureOperation::Thread(thread) => {
-            !matches!(thread.spec.modeled, Some(Dimension::Literal(true)))
         }
-        _ => false,
+        | FeatureOperation::Unresolved {
+            family: OperationFamily::Curve | OperationFamily::Thread,
+            ..
+        } => false,
+        FeatureOperation::Thread(thread) => {
+            matches!(thread.spec.modeled, Some(Dimension::Literal(true)))
+        }
+        _ => !operation.cannot_change_state(),
     }
-}
-
-pub(super) fn suppressed(feature: &Feature) -> bool {
-    matches!(feature.suppressed, Some(Dimension::Literal(true)))
 }
 
 type Profiled = Result<Profile, &'static str>;

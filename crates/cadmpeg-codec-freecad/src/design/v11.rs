@@ -359,8 +359,7 @@ pub(crate) fn project(
             let read = history.features.get(&feature.id);
             grouped.contains(&Member::Feature(feature.id.clone()))
                 && read.is_some_and(|read| !read.outputs.is_empty())
-                && !matches!(feature.suppressed, Some(Dimension::Literal(true)))
-                && !feature.definition.operation.cannot_change_state()
+                && !feature.is_stateless()
         })
         .map(|feature| &feature.id)
         .chain(body_containers.keys())
