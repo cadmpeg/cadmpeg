@@ -141,15 +141,12 @@ pub(crate) struct ProfileGeometryWork {
     cap_outline_assumed_selections: Cell<usize>,
     cap_carrier_assumed: Cell<bool>,
     cap_carrier_assumed_selections: Cell<usize>,
-    spatial_transition_assumed: Cell<bool>,
-    spatial_transition_assumed_selections: Cell<usize>,
     shortest_loop_assumed: Cell<bool>,
     shortest_loop_assumed_selections: Cell<usize>,
     hole_boundary_inferred_selections: Cell<usize>,
     region_hole_inferred_selections: Cell<usize>,
     crossing_runs_assumed: Cell<bool>,
     crossing_runs_assumed_selections: Cell<usize>,
-    unresolved_profile_groups: Cell<usize>,
     composed_profile_groups: Cell<usize>,
     body_circle_rings_assumed_selections: Cell<usize>,
     sampled_regions: RefCell<Vec<RegionSampleEntry>>,
@@ -215,7 +212,7 @@ fn keep_build<T, S: std::hash::BuildHasher>(
 }
 
 /// The number of flags a search sets for the open selection.
-const SEARCH_FLAGS: usize = 13;
+const SEARCH_FLAGS: usize = 12;
 
 /// The addresses of a sketch and of its entity slice, the slice length, and
 /// the bits of a tolerance.
@@ -399,7 +396,7 @@ pub(super) struct ProfileForks {
 
 pub(super) struct SelectionWork {
     join_envelope_limit: Option<usize>,
-    counts: [usize; 25],
+    counts: [usize; 23],
     arrangement: usize,
     crossing: usize,
     /// The builds that `arrangement` counts, with the work of each.
@@ -449,7 +446,7 @@ impl ProfileGeometryWork {
         })
     }
 
-    fn counters(&self) -> [&Cell<usize>; 25] {
+    fn counters(&self) -> [&Cell<usize>; 23] {
         [
             &self.crossing_run_skipped_selections,
             &self.arrangement_skipped_selections,
@@ -468,12 +465,10 @@ impl ProfileGeometryWork {
             &self.polyline_side_assumed_selections,
             &self.cap_outline_assumed_selections,
             &self.cap_carrier_assumed_selections,
-            &self.spatial_transition_assumed_selections,
             &self.shortest_loop_assumed_selections,
             &self.hole_boundary_inferred_selections,
             &self.region_hole_inferred_selections,
             &self.crossing_runs_assumed_selections,
-            &self.unresolved_profile_groups,
             &self.composed_profile_groups,
             &self.body_circle_rings_assumed_selections,
         ]
@@ -617,15 +612,12 @@ impl ProfileGeometryWork {
             cap_outline_assumed_selections: Cell::new(0),
             cap_carrier_assumed: Cell::new(false),
             cap_carrier_assumed_selections: Cell::new(0),
-            spatial_transition_assumed: Cell::new(false),
-            spatial_transition_assumed_selections: Cell::new(0),
             shortest_loop_assumed: Cell::new(false),
             shortest_loop_assumed_selections: Cell::new(0),
             hole_boundary_inferred_selections: Cell::new(0),
             region_hole_inferred_selections: Cell::new(0),
             crossing_runs_assumed: Cell::new(false),
             crossing_runs_assumed_selections: Cell::new(0),
-            unresolved_profile_groups: Cell::new(0),
             composed_profile_groups: Cell::new(0),
             body_circle_rings_assumed_selections: Cell::new(0),
             sampled_regions: RefCell::new(Vec::new()),
@@ -643,12 +635,6 @@ impl ProfileGeometryWork {
         id: &cadmpeg_ir::design::ids::SketchEntityId,
     ) -> Option<&'a crate::design::sketches::SketchEntity> {
         entities.get(self.entity_position(entities, id)?)
-    }
-
-    /// A same-sketch extrude profile group did not resolve to one selection.
-    pub(crate) fn note_unresolved_profile_group(&self) {
-        self.unresolved_profile_groups
-            .set(self.unresolved_profile_groups.get() + 1);
     }
 
     /// A same-sketch extrude profile group composed its operand regions as their union.
@@ -1068,7 +1054,6 @@ impl ProfileGeometryWork {
             &self.polyline_side_assumed,
             &self.cap_outline_assumed,
             &self.cap_carrier_assumed,
-            &self.spatial_transition_assumed,
         ]
     }
 
@@ -1226,7 +1211,6 @@ impl ProfileGeometryWork {
             &self.polyline_side_assumed_selections,
             &self.cap_outline_assumed_selections,
             &self.cap_carrier_assumed_selections,
-            &self.spatial_transition_assumed_selections,
             &self.shortest_loop_assumed_selections,
             &self.hole_boundary_inferred_selections,
             &self.region_hole_inferred_selections,
@@ -1252,7 +1236,7 @@ impl ProfileGeometryWork {
 
     /// Each flag that the open selection can set, with the count of closed
     /// selections that set it.
-    fn selection_flags(&self) -> [(&Cell<bool>, &Cell<usize>); 20] {
+    fn selection_flags(&self) -> [(&Cell<bool>, &Cell<usize>); 19] {
         [
             (
                 &self.crossing_run_skipped,
@@ -1325,10 +1309,6 @@ impl ProfileGeometryWork {
             (
                 &self.cap_carrier_assumed,
                 &self.cap_carrier_assumed_selections,
-            ),
-            (
-                &self.spatial_transition_assumed,
-                &self.spatial_transition_assumed_selections,
             ),
             (
                 &self.shortest_loop_assumed,
@@ -1443,12 +1423,6 @@ impl ProfileGeometryWork {
         self.cap_carrier_assumed.set(true);
     }
 
-    /// Record that the open selection stated the stored spatial profiles of a
-    /// spatial Sketch frame that the Extrude transition did not certify.
-    pub(crate) fn note_spatial_transition_assumed(&self) {
-        self.spatial_transition_assumed.set(true);
-    }
-
     /// Record that the open selection took the loop with the fewest curves for
     /// a picked curve that several profile loops use.
     pub(crate) fn note_shortest_loop_assumed(&self) {
@@ -1548,12 +1522,6 @@ impl ProfileGeometryWork {
                 "{cap_carrier} extrude profile selection(s) were read from an end cap with an edge whose carrier is not proven. The reading assumes, from the edge's end points and interior sample, that the edge is the straight line between its ends, or the circular arc through its ends and the sample."
             )));
         }
-        let spatial_transition = self.spatial_transition_assumed_selections.get();
-        if spatial_transition != 0 {
-            losses.push(F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
-                "{spatial_transition} extrude profile selection(s) stated the spatial profiles that the stored selection of a spatial Sketch frame names, or the one profile of the Sketch. The Extrude transition did not certify the stored spatial selection: its far caps were not compared with the union of the profiles (DR-780)."
-            )));
-        }
         let shortest_loop = self.shortest_loop_assumed_selections.get();
         if shortest_loop != 0 {
             losses.push(F3dLossCode::FeatureProfileShortestLoopAssumed.note(format!(
@@ -1582,12 +1550,6 @@ impl ProfileGeometryWork {
         if crossing_runs != 0 {
             losses.push(F3dLossCode::FeatureProfileCrossingRunsAssumed.note(format!(
                 "{crossing_runs} profile selection(s) count consecutive pieces of a curve across a pruned interior crossing as one member use. The reading assumes that this crossing preserves the stored member multiplicity."
-            )));
-        }
-        let unresolved_groups = self.unresolved_profile_groups.get();
-        if unresolved_groups != 0 {
-            losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
-                "{unresolved_groups} extrude profile group(s) remain native because their sketch-profile regions did not resolve to one selection."
             )));
         }
         let composed_groups = self.composed_profile_groups.get();

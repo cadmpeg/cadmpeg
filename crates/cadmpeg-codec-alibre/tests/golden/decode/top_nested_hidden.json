@@ -6290,7 +6290,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS; the component references of CONSTITUENTS repeat those of STEP_DATA",
+        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION",
         "severity": "warning"
       },
       {
@@ -6302,7 +6302,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3: streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS; the component references of CONSTITUENTS repeat those of STEP_DATA",
+        "message": "component sub3: streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION",
         "severity": "warning"
       },
       {

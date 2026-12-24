@@ -594,6 +594,13 @@ fn finalize_result(
                             .map_err(CodecError::malformed)
                         })
                         .transpose()?;
+                    owner.root_component = owner
+                        .root_component
+                        .map(|id| {
+                            cadmpeg_ir::ids::ProductDefinitionId::mint(map(id.as_str()))
+                                .map_err(CodecError::malformed)
+                        })
+                        .transpose()?;
                     owner.container_owner = owner
                         .container_owner
                         .map(|id| {
@@ -921,6 +928,10 @@ fn finalize_result(
         );
         crate::design_v11::restate_split_tool_faces(&ir.design, &mut body.losses);
         crate::design_v11::restate_sketch_derivation_sources(&ir.design, &mut body.losses);
+        crate::design::decode::operands::native_profiles::charge_unheld_profiles(
+            &ir.design.features,
+            &mut body.losses,
+        );
     }
     if projected.modeling_history_omitted {
         body.omit(Product::ModelingHistory);
