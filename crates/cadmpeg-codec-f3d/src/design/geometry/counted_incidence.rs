@@ -158,20 +158,7 @@ fn ring_holds_with_seams(
                             &mut circle_seams,
                         );
                     if !coincident_pair {
-                        let mut found = false;
-                        if let Some(points) = analytic_segment_intersections(left, right) {
-                            for point in points.into_iter().flatten() {
-                                cuts.push(point);
-                                found = true;
-                            }
-                        }
-                        if !found {
-                            if let Some(point) =
-                                super::segment_roundoff_touch_point(left, right, tolerance)
-                            {
-                                cuts.push(point);
-                            }
-                        }
+                        collect_crossing_cuts(left, right, tolerance, &mut cuts);
                     }
                 }
                 (RingCurveEntry::Nurbs(spans), RingCurveEntry::Analytic(segment))
@@ -348,6 +335,89 @@ fn ring_holds_with_seams(
             .all(|spans| unit_interval_covered(spans, COVERAGE_GAP_TOLERANCE)))
 }
 
+/// `ring` with its members restated in the partition that its curves have now,
+/// where a line of the ring was lengthened after its pieces were counted.
+///
+/// Such a line ended at a corner of the ring. Now it has a free end, which no
+/// other curve of the ring touches, and one more piece at that end. `None`
+/// when no line of the ring has another number of pieces than its members
+/// count, or when the free ends of a line do not account for the difference.
+pub(in crate::design) fn members_of_lengthened_lines(
+    ring: &[(SketchEntityUse, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Vec<(SketchEntityUse, [u32; 2])>>, CodecError> {
+    if !ring
+        .len()
+        .checked_mul(ring.len())
+        .is_some_and(|count| work.arrangement.charge_by(count))
+    {
+        work.arrangement_skipped.set(true);
+        return Ok(None);
+    }
+    let mut curves = Vec::<(&SketchEntity, ProfileBoundarySegment)>::new();
+    for (use_, _) in ring {
+        if curves.iter().any(|(curve, _)| curve.id() == &use_.entity) {
+            continue;
+        }
+        let Some(curve) = work.find_entity(entities, &use_.entity) else {
+            return Ok(None);
+        };
+        let Some(segment) = full_segment(curve) else {
+            return Ok(None);
+        };
+        curves.push((curve, segment));
+    }
+    let mut members = ring.to_vec();
+    let mut lengthened = false;
+    for (index, (curve, segment)) in curves.iter().enumerate() {
+        let ProfileBoundarySegment::Line { start, end } = segment else {
+            continue;
+        };
+        let mut cuts = Vec::new();
+        let mut free = [true, true];
+        for (other_index, (_, other)) in curves.iter().enumerate() {
+            if other_index == index {
+                continue;
+            }
+            if !collect_coincident_cuts(segment, other, tolerance, &mut cuts, &mut Vec::new()) {
+                collect_crossing_cuts(segment, other, tolerance, &mut cuts);
+            }
+            for (point, free) in [start, end].into_iter().zip(&mut free) {
+                *free &= super::point_boundary_segment_distance(*point, other) > tolerance;
+            }
+        }
+        let Some(partition) = curve_pieces(curve, &cuts, tolerance, ctx)? else {
+            return Ok(None);
+        };
+        let Ok(pieces) = u32::try_from(partition.pieces.len()) else {
+            return Ok(None);
+        };
+        let mut stored = None;
+        for (_, [ordinal, count]) in members
+            .iter_mut()
+            .filter(|(use_, _)| &use_.entity == curve.id())
+        {
+            let counted = *stored.get_or_insert(*count) == *count;
+            if !counted || *ordinal == 0 || *ordinal > *count {
+                return Ok(None);
+            }
+            let before = match (pieces.checked_sub(*count), free) {
+                (Some(0), _) => continue,
+                (Some(1), [false, true]) => 0,
+                (Some(1), [true, false]) | (Some(2), [true, true]) => 1,
+                _ => return Ok(None),
+            };
+            *ordinal += before;
+            *count = pieces;
+            lengthened = true;
+        }
+    }
+    Ok(lengthened.then_some(members))
+}
+
 fn same_curve_param(
     entity: &SketchEntity,
     left: f64,
@@ -377,6 +447,22 @@ fn same_curve_param(
         return Ok(point_distance(lp, rp) <= 2.0 * tolerance);
     }
     Ok(false)
+}
+
+/// Collect the points where `right` crosses or touches `left`.
+fn collect_crossing_cuts(
+    left: &ProfileBoundarySegment,
+    right: &ProfileBoundarySegment,
+    tolerance: f64,
+    cuts: &mut Vec<Point2>,
+) {
+    let found = cuts.len();
+    if let Some(points) = analytic_segment_intersections(left, right) {
+        cuts.extend(points.into_iter().flatten());
+    }
+    if cuts.len() == found {
+        cuts.extend(super::segment_roundoff_touch_point(left, right, tolerance));
+    }
 }
 
 fn collect_coincident_cuts(

@@ -42,7 +42,7 @@ macro_rules! geometric {
     };
 }
 
-mod counted_incidence;
+pub(super) mod counted_incidence;
 pub(super) mod loop_nesting;
 pub(super) mod member_loop_union;
 mod nurbs_intersections;
@@ -1302,6 +1302,12 @@ impl ProfileGeometryWork {
     /// coincident curves.
     pub(super) fn coincident_direction_assumed(&self) -> bool {
         self.coincident_direction_assumed.get()
+    }
+
+    /// Whether the open selection reads a piece of a circle with a coincident
+    /// twin over a partition with an assumed node at angle pi.
+    pub(super) fn coincident_circle_piece_assumed(&self) -> bool {
+        self.coincident_circle_piece_assumed.get()
     }
 
     /// Record that the open selection took regions from the faces a cut

@@ -344,6 +344,20 @@ fn further_regions_state_the_area_when_they_name_every_curve_of_the_first_region
 }
 
 #[test]
+fn a_ring_with_a_lengthened_line_is_read_on_request_only() {
+    let mut outline = SIDES;
+    outline[0] = Shape::Line((0.0, 0.0), (26.0, 0.0));
+    let read = |outline, coincident| {
+        let first = [WHOLE_SIDES.to_vec()];
+        read_group_with(outline, None, &[], (&first, &[]), coincident).0
+    };
+    let lengthened = Coincident::AssumedWithLengthenedLines;
+    assert_eq!(read(outline, lengthened), Some(1));
+    assert_eq!(read(outline, Coincident::Assumed), None);
+    assert_eq!(read(SIDES, lengthened), None);
+}
+
+#[test]
 fn a_curve_along_a_side_of_the_ring_names_its_own_piece() {
     let longer = Shape::Line((-4.0, 0.0), (26.0, 0.0));
     let shapes = [(longer, OLDER)];
