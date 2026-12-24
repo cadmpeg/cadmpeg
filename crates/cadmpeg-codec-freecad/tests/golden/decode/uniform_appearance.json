@@ -2317,6 +2317,7 @@
           },
           "id": "fcstd:appearance:shape-material#Box:1",
           "name": "Box face 1 material",
+          "physical_token": "7f9fd73b-50c9-41d8-b7b2-575a030c1eeb",
           "properties": {
             "ambient_packed": 1431655680.0,
             "emissive_packed": 0.0,

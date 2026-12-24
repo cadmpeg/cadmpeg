@@ -157,6 +157,8 @@ fn native_profile(
     crate::records::topology::sketch_profile::DesignSketchProfileOperand::try_new(
         crate::records::topology::sketch_profile::DesignSketchProfileOperandDraft {
             sketch_absent: false,
+            text_record_index: None,
+            selection_unread: false,
             scope_reference_ordinal: 0,
             record_index,
             byte_offset: 1_900 + u64::from(record_index),

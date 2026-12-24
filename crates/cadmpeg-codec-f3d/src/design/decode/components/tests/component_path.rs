@@ -161,11 +161,9 @@ fn registered_path(entity_id: u64, tagged: bool) -> Vec<u8> {
     bytes
 }
 
-/// The unread-path count that `decode_local_components` stores for a Design
-/// stream holding `records` as component-path records.
-fn unread_paths_of(records: &[Vec<u8>]) -> usize {
-    use std::io::{Cursor, Write};
-
+/// The `BulkStream` and the `MetaStream` of a Design stream holding `records`
+/// as component-path records with the entities from 100 on.
+fn path_stream(records: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>) {
     let mut bulk = Vec::new();
     let mut index = Vec::new();
     for (ordinal, record) in records.iter().enumerate() {
@@ -180,6 +178,15 @@ fn unread_paths_of(records: &[Vec<u8>]) -> usize {
         &[(PATH_TYPE, "", 0, "CommonData", &entities)],
         &index,
     );
+    (bulk, meta)
+}
+
+/// The unread-path count that `decode_local_components` stores for a Design
+/// stream holding `records` as component-path records.
+fn unread_paths_of(records: &[Vec<u8>]) -> usize {
+    use std::io::{Cursor, Write};
+
+    let (bulk, meta) = path_stream(records);
     let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
@@ -238,6 +245,80 @@ fn the_decoder_counts_every_component_path_record_that_no_local_form_reads() {
         cross_document_reference(10, "aaaabbbb-cccc-dddd-eeee-ffff00001111"),
     );
     assert_eq!(unread_paths_of(&[registered_path(100, true), foreign]), 1);
+}
+
+#[test]
+fn zero_fill_after_the_last_component_path_record_is_no_part_of_it() {
+    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
+    let filled = |record: &[u8], fill: &[u8]| [record, fill].concat();
+    for tagged in [true, false] {
+        let first = registered_path(100, tagged);
+        let last = registered_path(101, tagged);
+        for zeros in [1, 11, 4096] {
+            let fill = vec![0; zeros];
+            let records = [first.clone(), filled(&last, &fill)];
+            assert_eq!(unread_paths_of(&records), 0);
+            let (bulk, meta) = path_stream(&records);
+            let meta = crate::metastream::parse(&meta, "MetaStream.dat").unwrap();
+            let index = crate::metastream::RecordIndex::new(&bulk, &meta).unwrap();
+            let carriers = crate::xref::component_path_carriers(&index, magic);
+            let [_, carrier] = &carriers[..] else {
+                panic!("{} carriers", carriers.len());
+            };
+            assert_eq!(carrier.carrier_record_index, 101);
+            assert_eq!(carrier.transform, Some(translation(0.5)));
+            assert_eq!(carrier.frame_bytes, last);
+            // The bytes before the next record belong to the record.
+            assert_eq!(unread_paths_of(&[filled(&first, &fill), last.clone()]), 1);
+        }
+        assert_eq!(
+            unread_paths_of(&[filled(&registered_path(100, tagged), &[0, 0, 1])]),
+            1
+        );
+    }
+}
+
+#[test]
+fn a_component_path_record_cut_before_its_closing_targets_stays_unread_in_zero_fill() {
+    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
+    let closing = local_reference(6).len();
+    for (tagged, identity) in [(true, false), (true, true), (false, false), (false, true)] {
+        let first = registered_path(100, tagged);
+        let mut last = registered_path(101, tagged);
+        let matrix = translation(0.5)
+            .as_flattened()
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect::<Vec<_>>();
+        let mut placement_end = matrix.len()
+            + last
+                .windows(matrix.len())
+                .position(|window| window == matrix)
+                .unwrap();
+        if identity {
+            // The identity marker replaces the zero marker and the matrix.
+            let marker = placement_end - matrix.len() - 1;
+            last.splice(marker..placement_end, [1]);
+            placement_end = marker + 1;
+        }
+        let whole = [last.as_slice(), &[0; 64]].concat();
+        assert_eq!(unread_paths_of(&[first.clone(), whole]), 0);
+        // From the end of the placement to the presence byte of the second closing reference.
+        for cut in placement_end..=last.len() - closing + 1 {
+            let mut damaged = last[..cut].to_vec();
+            damaged.resize(last.len() + 64, 0);
+            let records = [first.clone(), damaged];
+            assert_eq!(unread_paths_of(&records), 1, "cut at {cut}");
+            let (bulk, meta) = path_stream(&records);
+            let meta = crate::metastream::parse(&meta, "MetaStream.dat").unwrap();
+            let index = crate::metastream::RecordIndex::new(&bulk, &meta).unwrap();
+            let carriers = crate::xref::component_path_carriers(&index, magic);
+            let [carrier] = &carriers[..] else {
+                panic!("{} carriers, cut at {cut}", carriers.len());
+            };
+            assert_eq!(carrier.carrier_record_index, 100);
+        }
+    }
 }
 
 #[test]

@@ -664,6 +664,8 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
             &crate::design::decode::operands::native_profiles::MemberRecords {
                 groups: &[],
                 faces: &[],
+                edges: &[],
+                bodies: &[],
                 curves: &[],
                 entities: &[],
                 placements,

@@ -265,7 +265,9 @@ fn offset_table_path(source: &Source<'_>) -> Option<u32> {
 fn offset_recipe_parent_record(source: &Source<'_>) -> Option<u32> {
     let path = offset_table_path(source)?;
     let stream = design_stream(source).ok()?;
-    sole_type(source, &stream, path)
+    source
+        .read
+        .sole_type(&stream, path)
         .is_some_and(crate::records::feature::path_features::pipe::is_recipe)
         .then_some(path)
 }
@@ -340,7 +342,9 @@ fn offset_known_parent(
     let frame_normal = Vector3::from(frame.normal);
     match input_selection {
         DesignWorkPlaneInput::Entity(selection) => {
-            if !sole_type(source, &stream, record)
+            if !source
+                .read
+                .sole_type(&stream, record)
                 .is_some_and(crate::records::feature::path_features::pipe::is_persistent)
             {
                 return None;
@@ -396,7 +400,7 @@ fn offset_known_parent(
                 .then_some(pick)
         }
         DesignWorkPlaneInput::SketchProfile(profile) => {
-            if !sole_type(source, &stream, record).is_some_and(|design_type| {
+            if !source.read.sole_type(&stream, record).is_some_and(|design_type| {
                 design_type.version == 0
                     && design_type.type_guid.as_str().eq_ignore_ascii_case(
                         crate::design::decode::operands::work_constructions::SKETCH_PROFILE_TYPE_GUID,
@@ -485,25 +489,6 @@ fn design_stream(source: &Source<'_>) -> Result<String, &'static str> {
         .and_then(|stream| stream.strip_prefix("f3d:"))
         .and_then(crate::ids::decode_identity_key_component)
         .ok_or("its stream is not a Design stream")
-}
-
-/// The one type registration of `record` in `stream`, where the stream's type
-/// table lists it under exactly one type.
-fn sole_type<'a>(
-    source: &Source<'a>,
-    stream: &str,
-    record: u32,
-) -> Option<&'a crate::records::entity_header::SegmentTypeData> {
-    let mut types = source.read.index.design_types.iter().filter(|design_type| {
-        crate::ids::native_stream(design_type.id()).is_some_and(|scope| {
-            crate::design::decode::meta::meta_scope_matches_bulk(scope, stream)
-        }) && design_type
-            .entities
-            .values()
-            .any(|entity| *entity == u64::from(record))
-    });
-    let design_type = types.next()?;
-    types.next().is_none().then_some(&**design_type)
 }
 
 /// Placement `refType` of a plane midway between two planar faces.
@@ -597,7 +582,9 @@ fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'sta
             }
             let stream = design_stream(source)?;
             let recipe = |input: u32| {
-                sole_type(source, &stream, input)
+                source
+                    .read
+                    .sole_type(&stream, input)
                     .is_some_and(crate::records::feature::path_features::pipe::is_recipe)
             };
             if !(recipe(first) && recipe(second)) {
@@ -796,7 +783,9 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
             );
         }
         let stream = design_stream(source)?;
-        if !sole_type(source, &stream, *axis)
+        if !source
+            .read
+            .sole_type(&stream, *axis)
             .is_some_and(crate::records::feature::path_features::pipe::is_persistent)
         {
             return Err("its compact angle input is not one persistent entity selection");
@@ -918,7 +907,7 @@ fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static
             .and_then(|frame| frame.input_selections.as_deref())
             .unwrap_or_default();
         let kind = |input: u32| {
-            let design_type = sole_type(source, &stream, input)?;
+            let design_type = source.read.sole_type(&stream, input)?;
             if crate::records::feature::path_features::pipe::is_recipe(design_type) {
                 return Some(None);
             }
@@ -1220,7 +1209,7 @@ fn path_rule_inputs(
             if !seen.insert(path) {
                 return Err(TABLE);
             }
-            let Some(design_type) = sole_type(source, &stream, path) else {
+            let Some(design_type) = source.read.sole_type(&stream, path) else {
                 return Err("its input is not a recipe selection with one registered type");
             };
             if crate::records::feature::path_features::pipe::is_recipe(design_type) {
