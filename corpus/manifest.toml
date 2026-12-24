@@ -1514,6 +1514,30 @@ sha256 = "eff0d3f93379294dee1569b3d813419d989aef02c39e7c3bc7bc10d7abff8024"
 notes = "CC0 Fusion API save. Rectangular pattern of a cut, 4 x 5, Extent 20 mm; both directions Symmetric on."
 
 [[file]]
+filename = "f3d/boundary_fill_solids.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "91a715c10e540447c4064098ecf0d50e60b920f2c891dceec96b86e6a48c4677"
+notes = "CC0 Fusion API save. New-body Boundary Fill between two overlapping boxes; the kept cell is the part of the tall box above the wide box, and both tools stay."
+
+[[file]]
+filename = "f3d/boundary_fill_two_cells.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "ff65ece5e7ba659f6f7ba1f9ee4a831d13250b2b5969577d4264b45c9b8028b9"
+notes = "CC0 Fusion API save. New-body Boundary Fill between an open box surface and three offset planes; two touching cells are kept and make one body, and the tools stay."
+
+[[file]]
 filename = "f3d/combine_keep_tools.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
