@@ -2,9 +2,10 @@
 //! The curves that a profile selection names.
 
 use super::{
-    entity_selection_matches_curve, native_stream, profile_curve_selection_names,
-    sketch_profile_member_entity, SketchProfileResolution,
+    native_stream, profile_curve_selection_names, sketch_profile_member_entity,
+    SketchProfileResolution,
 };
+use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
@@ -60,7 +61,7 @@ fn entity_selection_curves(
     stream: &str,
     resolution: &SketchProfileResolution<'_>,
 ) -> Option<(SketchId, Vec<SketchEntityId>)> {
-    let selections: Vec<_> = resolution
+    let names = resolution
         .entity_selection_operands
         .iter()
         .filter(|operand| {
@@ -70,49 +71,26 @@ fn entity_selection_curves(
                 && operand.secondary().is_some()
                 && operand.sketch_point().is_none()
         })
-        .collect();
-    let suffix = selections.first()?.primary_identity;
-    if selections
-        .iter()
-        .any(|operand| operand.primary_identity != suffix)
-    {
+        .map(|operand| CurveName::of_selection(stream, operand))
+        .collect::<Option<Vec<_>>>()?;
+    let owner = names.first()?.owner;
+    if names.iter().any(|name| name.owner != owner) {
         return None;
     }
     let mut placements = resolution.placements.iter().filter(|placement| {
-        native_stream(&placement.id) == Some(stream) && placement.entity_id.suffix() == suffix
+        native_stream(&placement.id) == Some(stream)
+            && placement.entity_id.suffix() == u64::from(owner)
     });
     let id = crate::record_ids::neutral_sketch_id(placements.next()?);
     if placements.next().is_some() {
         return None;
     }
-    let owner = u32::try_from(suffix).ok()?;
-    let held: Vec<_> = resolution
+    let index = SketchCurveIndex::new(resolution.curve_identities);
+    let curves = resolution
         .curve_identities
         .iter()
-        .filter(|curve| {
-            native_stream(&curve.id) == Some(stream) && curve.owner_reference == Some(owner)
-        })
-        .collect();
-    let curves = held
-        .iter()
-        .filter(|curve| {
-            selections
-                .iter()
-                .any(|operand| entity_selection_matches_curve(operand, curve))
-        })
-        .map(|curve| {
-            let pair = (curve.primary_id, curve.secondary_id);
-            let shared = held
-                .iter()
-                .filter(|other| (other.primary_id, other.secondary_id) == pair)
-                .count()
-                > 1;
-            if shared {
-                crate::ids::neutral_sketch_record_id(&id, curve.record_index)
-            } else {
-                crate::ids::neutral_sketch_curve_id(&id, curve.primary_id.get(), curve.secondary_id)
-            }
-        })
+        .filter(|curve| names.iter().any(|name| name.names(curve)))
+        .map(|curve| index.entity_id(&id, curve))
         .collect();
     Some((id, curves))
 }

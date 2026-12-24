@@ -11,6 +11,8 @@ use std::num::NonZeroU32;
 
 use cadmpeg_core::bytes::{find_from as find, find_in};
 use cadmpeg_core::decode::{bounded_len, index_from_u32};
+use cadmpeg_ir::math::planar::circle;
+use cadmpeg_ir::math::Point2;
 
 use crate::psb::{self, compact_int, reference_id};
 use crate::scalar;
@@ -8755,37 +8757,17 @@ pub(crate) fn fc05_circles(parameters: &[CurveParameterRecord]) -> Vec<Fc05Circl
         let first = points[0];
         let middle = points[points.len() / 2];
         let last = points[points.len() - 1];
-        let middle_delta = [middle.0 - first.0, middle.1 - first.1];
-        let last_delta = [last.0 - first.0, last.1 - first.1];
-        let scale = middle_delta
-            .into_iter()
-            .chain(last_delta)
-            .map(f64::abs)
-            .fold(0.0, f64::max);
-        if !scale.is_finite() || scale == 0.0 {
+        let Some((center, radius)) = circle::through(
+            Point2::new(first.0, first.1),
+            Point2::new(middle.0, middle.1),
+            Point2::new(last.0, last.1),
+        ) else {
             continue;
-        }
-        let middle_delta = middle_delta.map(|value| value / scale);
-        let last_delta = last_delta.map(|value| value / scale);
-        let determinant = middle_delta[0].mul_add(last_delta[1], -middle_delta[1] * last_delta[0]);
-        if determinant.abs() <= 64.0 * f64::EPSILON {
-            continue;
-        }
-        // Fit in a translated chart so subtracting squared world positions
-        // cannot erase a small circle's radius.
-        let middle_squared =
-            middle_delta[0].mul_add(middle_delta[0], middle_delta[1] * middle_delta[1]);
-        let last_squared = last_delta[0].mul_add(last_delta[0], last_delta[1] * last_delta[1]);
-        let center_u = 0.5 * middle_squared.mul_add(last_delta[1], -middle_delta[1] * last_squared)
-            / determinant;
-        let center_v = 0.5 * middle_delta[0].mul_add(last_squared, -middle_squared * last_delta[0])
-            / determinant;
-        let center_x = center_u.mul_add(scale, first.0);
-        let center_z = center_v.mul_add(scale, first.1);
-        let radius = (first.0 - center_x).hypot(first.1 - center_z);
-        if ![center_x, center_z, radius].into_iter().all(f64::is_finite) || radius <= 0.0 {
-            continue;
-        }
+        };
+        let Point2 {
+            u: center_x,
+            v: center_z,
+        } = center.get();
         let max_residual = points
             .iter()
             .map(|point| ((point.0 - center_x).hypot(point.1 - center_z) - radius).abs())

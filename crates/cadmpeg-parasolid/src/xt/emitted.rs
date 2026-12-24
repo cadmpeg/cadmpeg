@@ -7,6 +7,7 @@
 //! the saved states of one site share.
 
 pub(crate) mod blend_fit;
+mod blend_patches;
 pub(crate) mod blend_surface;
 pub mod carrier;
 pub(crate) mod chart_refine;

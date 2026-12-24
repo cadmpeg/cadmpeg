@@ -5,7 +5,7 @@ use super::{
     typed_relation_definition_with_profile_axis, unique_locus,
 };
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
-use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
+use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
@@ -18,6 +18,7 @@ use crate::test_support::sketch_records::marker_links;
 use crate::test_support::sketch_records::unstated_marker;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -64,6 +65,27 @@ fn dynamic_relation(
             })
             .collect(),
     }
+}
+
+/// `dynamic_relation` with operands of the kinds that a record of `family`
+/// states itself.
+fn static_relation(
+    family: FeatureInputRelationFamily,
+    indices: [u16; 2],
+) -> FeatureInputRelationInstance {
+    use FeatureInputOperandKind::{Native, D6, E1};
+    let kinds = match family {
+        FeatureInputRelationFamily::PointPointDistance => [D6, D6],
+        FeatureInputRelationFamily::PointLineDistance => [D6, E1],
+        FeatureInputRelationFamily::LineLineDistance => [E1, E1],
+        FeatureInputRelationFamily::Angle => [Native(NativeOperandTag::TAG_8DDA); 2],
+        _ => [Native(NativeOperandTag::TAG_8152); 2],
+    };
+    let mut relation = dynamic_relation(family, indices);
+    for (operand, kind) in relation.operands.iter_mut().zip(kinds) {
+        operand.kind = kind;
+    }
+    relation
 }
 
 /// A parameter of the dimension `D1` with no owner, display or native record.
@@ -191,7 +213,7 @@ fn explicit_point_center_binds_one_matching_dimensioned_curve() {
     let entities = vec![center, circle.clone()];
 
     assert_eq!(
-        marker_center_dimensioned_entity("center-marker", &sketch, &entities, &parameter).unwrap(),
+        marker_center_dimensioned_entity("center-marker", &sketch, &entities, &parameter),
         Some(circle.id().clone())
     );
 
@@ -207,7 +229,7 @@ fn explicit_point_center_binds_one_matching_dimensioned_curve() {
     .with_endpoint_refs(circle.endpoint_refs.clone());
     ambiguous.push(duplicate);
     assert_eq!(
-        marker_center_dimensioned_entity("center-marker", &sketch, &ambiguous, &parameter).unwrap(),
+        marker_center_dimensioned_entity("center-marker", &sketch, &ambiguous, &parameter),
         None
     );
 }
@@ -410,14 +432,14 @@ fn dynamic_point_line_relation_uses_unique_geometry_after_solver_alias() {
             &parameter,
             &sketch,
             &[
-                point.clone(),
+                point,
                 stale_line,
                 intended_line.clone(),
-                boundary_line
+                boundary_line.clone()
             ]
         ),
         Some(SketchConstraintDefinitionInput::DistanceLoci {
-            first: SketchLocus::Entity(point.id().clone()),
+            first: SketchLocus::Start(boundary_line.id().clone()),
             second: SketchLocus::Entity(intended_line.id().clone()),
             parameter: parameter.id,
         })
@@ -699,14 +721,12 @@ fn dynamic_point_relation_accepts_model_coordinate_quantization() {
         Some(&parameter),
         &definition,
         &[first.clone(), second.clone()],
-    )
-    .unwrap());
+    ));
     assert!(relation_contradicts_geometry(
         Some(&rejected_parameter),
         &definition,
         &[first, second],
-    )
-    .unwrap());
+    ));
 }
 
 #[test]
@@ -974,7 +994,7 @@ fn dynamic_axis_distance_uses_the_mapped_profile_axis() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &relation,
             Some(&parameter),
-            crate::resolved_features::relation_loci::SketchRelationEntities {
+            crate::resolved_features::roster::SketchRelationEntities {
                 sketch: &sketch,
                 sketch_entities: &[first.clone(), second.clone()]
             },
@@ -1451,7 +1471,7 @@ fn an_angle_between_two_lines_holds_for_either_supplement() {
             Angle::new(degrees.to_radians()).unwrap(),
         ));
         assert_eq!(
-            relation_contradicts_geometry(Some(&parameter), &definition, &entities).unwrap(),
+            relation_contradicts_geometry(Some(&parameter), &definition, &entities),
             contradicted,
             "{degrees} degrees"
         );

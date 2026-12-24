@@ -12,6 +12,7 @@ use crate::design::decode::meta::{
     asset_settings_registration, decode_types, stream_types_by_class_tag, AssetSettingsRegistration,
 };
 use crate::design::decode::scopes::position::has_no_references;
+use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
 use crate::layout::design_parameter_wide_expression_trailer as wide_trailer;
@@ -286,6 +287,55 @@ pub(crate) fn decode_dimension_recipe_records(
     Ok(out)
 }
 
+/// The recipe records of the faces that adjoin the face of a recipe, listed in
+/// the prefix of that recipe.
+#[derive(Clone, Copy)]
+pub(super) struct AdjacentRecipes {
+    /// Index of the first record. The others follow it without a gap.
+    pub(super) first_record_index: u32,
+    pub(super) count: u32,
+    /// Length of the two reference runs that list the records.
+    len: usize,
+}
+
+/// Read the two reference runs that stand before the recipe in the prefix of an
+/// own-face recipe record. The first run is empty or repeats the second one.
+pub(super) fn adjacent_recipes(prefix: &[u8]) -> Option<AdjacentRecipes> {
+    const RUNS_AT: usize = 10;
+    if prefix.get(..RUNS_AT)?.iter().any(|byte| *byte != 0) {
+        return None;
+    }
+    let (repeated, repeated_first, at) = consecutive_reference_run(prefix, RUNS_AT)?;
+    let (count, first_record_index, end) = consecutive_reference_run(prefix, at)?;
+    if count == 0 || (repeated != 0 && (repeated, repeated_first) != (count, first_record_index)) {
+        return None;
+    }
+    Some(AdjacentRecipes {
+        first_record_index,
+        count,
+        len: end - RUNS_AT,
+    })
+}
+
+/// The count, the first record index and the end of a counted run of marked
+/// references to consecutive records.
+fn consecutive_reference_run(prefix: &[u8], at: usize) -> Option<(u32, u32, usize)> {
+    const REFERENCE_LEN: usize = 11;
+    let count = View::u32_le_at(prefix, at)?;
+    let mut end = at.checked_add(4)?;
+    if count == 0 {
+        return Some((0, 0, end));
+    }
+    let first = marked_record_reference(prefix, end)?;
+    for ordinal in 0..count {
+        if marked_record_reference(prefix, end)? != first.checked_add(ordinal)? {
+            return None;
+        }
+        end = end.checked_add(REFERENCE_LEN)?;
+    }
+    Some((count, first, end))
+}
+
 /// The form word of the standard selector-bearing recipe prefix.
 const STANDARD_PREFIX_FORM: u32 = 3;
 
@@ -309,7 +359,17 @@ pub(crate) fn decode_recipe_references(
     if prefix
         .get(..10)
         .is_none_or(|bytes| bytes.iter().any(|byte| *byte != 0))
-        || View::u32_le_at(prefix, 10) != Some(1)
+    {
+        return Vec::new();
+    }
+    let runs = adjacent_recipes(prefix).map_or(0, |adjacent| adjacent.len);
+    let (Some(prefix), Some(prefix_offset)) = (
+        prefix.get(runs..),
+        prefix_offset.checked_add(u64_from_index(runs)),
+    ) else {
+        return Vec::new();
+    };
+    if View::u32_le_at(prefix, 10) != Some(1)
         || View::u32_le_at(prefix, 18).is_none_or(|value| value == 0)
     {
         return Vec::new();
@@ -888,23 +948,56 @@ fn recipe_reference_suffix(bytes: &[u8]) -> bool {
 pub(crate) struct RecipeTags<'a> {
     by_reference: crate::history_records::fast_map::FastMap<i64, Vec<&'a PersistentSubentityTag>>,
     discriminated: HashSet<&'a str>,
+    /// The tags of the bodies outside the current model, if any.
+    past: Option<Box<RecipeTags<'a>>>,
 }
 
 impl<'a> RecipeTags<'a> {
     pub(crate) fn new(tags: &'a [PersistentSubentityTag]) -> Self {
-        let mut index = Self {
+        let of = |discriminated: HashSet<&'a str>| Self {
             by_reference: crate::history_records::fast_map::FastMap::default(),
-            discriminated: crate::records::sketch_links::discriminated_attributes(tags),
+            discriminated,
+            past: None,
         };
+        let mut index = of(crate::records::sketch_links::discriminated_attributes(tags));
         for tag in tags {
-            for &id in &tag.design_references {
-                let group = index.by_reference.entry(id).or_default();
-                if !group.last().is_some_and(|&last| std::ptr::eq(last, tag)) {
-                    group.push(tag);
-                }
+            if tag.is_past() {
+                let discriminated = &index.discriminated;
+                index
+                    .past
+                    .get_or_insert_with(|| Box::new(of(discriminated.clone())))
+                    .insert(tag);
+            } else {
+                index.insert(tag);
             }
         }
         index
+    }
+
+    /// Index the tags of the bodies outside the current model in `tags`, and
+    /// `replaced`, for [`Self::bind_answer`].
+    pub(crate) fn of_past_bodies(
+        tags: &'a [PersistentSubentityTag],
+        replaced: &'a [PersistentSubentityTag],
+    ) -> Self {
+        let mut index = Self {
+            by_reference: crate::history_records::fast_map::FastMap::default(),
+            discriminated: HashSet::new(),
+            past: None,
+        };
+        for tag in tags.iter().filter(|tag| tag.is_past()).chain(replaced) {
+            index.insert(tag);
+        }
+        index
+    }
+
+    fn insert(&mut self, tag: &'a PersistentSubentityTag) {
+        for &id in &tag.design_references {
+            let group = self.by_reference.entry(id).or_default();
+            if !group.last().is_some_and(|&last| std::ptr::eq(last, tag)) {
+                group.push(tag);
+            }
+        }
     }
 
     fn matching(&self, id: i64) -> impl Iterator<Item = &'a PersistentSubentityTag> + '_ {
@@ -944,16 +1037,62 @@ impl<'a> RecipeTags<'a> {
         faces
     }
 
+    /// The tags that answer the recipe operand `owner` with the prefix `names`
+    /// and the recipe reference `recipe`: those of the current bodies, or
+    /// those of the bodies outside the current model where only they answer.
+    /// The names answer before the recipe reference alone does.
+    pub(crate) fn answering<'t>(
+        &'t self,
+        owner: &str,
+        names: &[crate::records::dimensions::DesignRecipeReference],
+        recipe: Option<i64>,
+    ) -> &'t Self {
+        let Some(past) = &self.past else {
+            return self;
+        };
+        let owned =
+            |tag: &PersistentSubentityTag| crate::ids::same_native_occurrence(&tag.id, owner);
+        let named = |tags: &Self| {
+            names.iter().any(|name| {
+                tags.matching(name.design_reference)
+                    .any(|tag| owned(tag) && is_named(tag, name))
+            })
+        };
+        let joined = |tags: &Self| {
+            recipe.is_some_and(|id| {
+                tags.matching(id).any(|tag| {
+                    owned(tag)
+                        && matches!(tag.target, cadmpeg_ir::attributes::AttributeTarget::Face(_))
+                })
+            })
+        };
+        if !named(self) && (named(past) || !joined(self) && joined(past)) {
+            past
+        } else {
+            self
+        }
+    }
+
+    /// Bind `reference` of `owner` to the tags of the current bodies and of
+    /// the bodies outside the current model.
     pub(crate) fn bind(
         &self,
         reference: &mut crate::records::dimensions::DesignRecipeReference,
         owner: &str,
     ) {
-        bind_recipe_reference_candidates(
-            reference,
-            self.matching(reference.design_reference),
-            Some(owner),
-        );
+        let id = reference.design_reference;
+        let past = self.past.iter().flat_map(|past| past.matching(id));
+        bind_recipe_reference_candidates(reference, self.matching(id).chain(past), Some(owner));
+    }
+
+    /// Bind `reference` of `owner` to the tags that [`Self::answering`] gives.
+    pub(crate) fn bind_answer(
+        &self,
+        reference: &mut crate::records::dimensions::DesignRecipeReference,
+        owner: &str,
+    ) {
+        let id = reference.design_reference;
+        bind_recipe_reference_candidates(reference, self.matching(id), Some(owner));
     }
 }
 
@@ -973,6 +1112,17 @@ pub(crate) fn bind_dimension_recipe_reference_candidates(
     }
 }
 
+/// Whether `tag` carries the token and the Design reference of `name`.
+fn is_named(
+    tag: &PersistentSubentityTag,
+    name: &crate::records::dimensions::DesignRecipeReference,
+) -> bool {
+    tag.token.as_str() == name.token
+        && tag.token_integer == name.token_integer
+        && tag.discriminator == name.discriminator
+        && tag.design_references.contains(&name.design_reference)
+}
+
 pub(crate) fn bind_recipe_reference_candidates<'a>(
     reference: &mut crate::records::dimensions::DesignRecipeReference,
     tags: impl IntoIterator<Item = &'a PersistentSubentityTag>,
@@ -984,13 +1134,13 @@ pub(crate) fn bind_recipe_reference_candidates<'a>(
     reference.candidate_edges.clear();
     reference.alternate_selector_faces.clear();
     reference.alternate_selector_edges.clear();
-    for tag in tags.into_iter().filter(|tag| {
-        tag.token.as_str() == reference.token
-            && tag.token_integer == reference.token_integer
-            && tag.discriminator == reference.discriminator
-            && tag.design_references.contains(&reference.design_reference)
-            && owner_id.is_none_or(|owner_id| crate::ids::same_native_occurrence(&tag.id, owner_id))
-    }) {
+    for tag in tags {
+        let named = is_named(tag, reference)
+            && owner_id
+                .is_none_or(|owner_id| crate::ids::same_native_occurrence(&tag.id, owner_id));
+        if !named {
+            continue;
+        }
         let matching_selector = tag.selector == reference.selector;
         match (&tag.target, matching_selector) {
             (AttributeTarget::Face(face), true) => reference.candidate_faces.push(face.clone()),

@@ -13,6 +13,7 @@ use crate::report::{
     Severity,
 };
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 /// Keep only field matches, in the order of the note's field paths. Native
@@ -148,28 +149,13 @@ impl<'ir> Unindexed<'ir> {
                     )?;
                     Ok::<_, CodecError>(entries)
                 };
-            let committed = if delta_list.len() >= 4 {
-                ctx.fork_prefix(
-                    cadmpeg_core::parallelism(),
-                    &delta_list,
-                    |fork_ctx, &(qualifier, records)| {
-                        project_delta(fork_ctx, qualifier, records).ok()
-                    },
-                )
-            } else {
-                Vec::new()
-            };
-            let done = committed.len();
-            for ((qualifier, _), entries) in delta_list.iter().zip(committed) {
+            let projected = ctx.try_map_ordered_with(
+                Schedule::at_once(cadmpeg_core::parallelism()).when(delta_list.len() >= 4),
+                &delta_list,
+                |ctx, &(qualifier, records)| project_delta(ctx, qualifier, records),
+            )?;
+            for (&(qualifier, _), entries) in delta_list.iter().zip(projected) {
                 for (record, matches) in entries {
-                    unindexed
-                        .resolved
-                        .entry((*qualifier, record))
-                        .or_insert(matches);
-                }
-            }
-            for &(qualifier, records) in &delta_list[done..] {
-                for (record, matches) in project_delta(ctx, qualifier, records)? {
                     unindexed
                         .resolved
                         .entry((qualifier, record))

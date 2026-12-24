@@ -262,7 +262,7 @@ fn mesh_texture_bytes_refuse_one_byte_below_their_retained_ceiling() {
 
     const ENTRY: &str = "FusionAssetName[Active]/Design1/Images.BlobParts/a.png";
     const DATA: &[u8] = b"PNG texture";
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(ENTRY, stored).unwrap();

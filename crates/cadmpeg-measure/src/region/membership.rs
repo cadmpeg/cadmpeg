@@ -12,6 +12,8 @@
 //! periods in the segment's span, and a segment whose lifts
 //! [`Lifts::periodic`] refuses gives the region no indicator.
 
+use cadmpeg_ir::math::period::nearest_lift;
+
 use super::lifts::Lifts;
 use crate::failure::Outcome;
 
@@ -113,10 +115,7 @@ impl Indicator {
 
     /// The nearest lift of `value` to `from` in a periodic direction.
     fn nearest(&self, axis: usize, from: f64, value: f64) -> f64 {
-        match self.periods[axis] {
-            Some(period) => value + ((from - value) / period).round() * period,
-            None => value,
-        }
+        nearest_lift(value, from, self.periods[axis])
     }
 
     /// The region indicator at `target`.

@@ -6,39 +6,41 @@
 //! that were authored in its frame. An occurrence places a component with a
 //! rigid transform and belongs to the definition of the component it sits
 //! in, in source order. One occurrence stands for each placement, however
-//! many times the component that holds it is itself placed. A placement of a
-//! component the document does not hold, or one that would make a component
-//! contain itself, is not placed. A hidden path of occurrences hides the
+//! many times the component that holds it is itself placed. A placement of or
+//! in a component the document does not hold, or one that would make a
+//! component contain itself, is not placed. A hidden path of occurrences hides the
 //! outermost occurrence, or overrides the nested one.
 //!
 //! A joint mates a frame of one occurrence to a frame of another. An
 //! explicit frame or point snap is a connector frame; a snap on geometry
 //! (the centre of a face or of a circular edge) has no frame without
-//! evaluating the model, so its joint stays in the retained document. A
+//! evaluating the model, so its joint stays in the retained document. A joint
+//! names no copy of an occurrence inside a repeated component, and is stated
+//! on the first placement of that component. A
 //! grounded occurrence is grounded in the design scope.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::{
-    Construction, ConstructionInput, FrameAxis, FrameValue, PostStep,
-};
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::design::construction::{FrameAxis, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{
     Alignment, AxisLimits, Bounds, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{
-    Anchor, OccurrencePath, PathStep, PickContext, PickTarget, StepRef,
-};
+use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::products::{
-    ExternalDocument, NestedOverride, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+    ExternalDocument, NestedOverride, Occurrence, Placements, ProductDefinition,
+    ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::UnitVector3;
@@ -65,13 +67,6 @@ pub(super) struct Outcome {
     pub(super) grounded: BTreeSet<OccurrenceId>,
 }
 
-/// One placement of a component.
-#[derive(Debug, Clone, Copy)]
-struct Placement {
-    parent: u64,
-    target: u64,
-}
-
 /// Whether `from` places `to`, directly or through the components it places.
 fn reaches(places: &BTreeMap<u64, BTreeSet<u64>>, from: u64, to: u64) -> bool {
     let mut seen = BTreeSet::new();
@@ -85,32 +80,6 @@ fn reaches(places: &BTreeMap<u64, BTreeSet<u64>>, from: u64, to: u64) -> bool {
         }
     }
     false
-}
-
-/// The path from the root definition to the placement `occurrence`, through
-/// the first placement of each component above it.
-fn path_to(
-    parents: &BTreeMap<u64, (u64, u64)>,
-    placed: &BTreeMap<u64, Placement>,
-    occurrence: u64,
-) -> Option<OccurrencePath> {
-    let mut steps = vec![occurrence];
-    let mut component = placed.get(&occurrence)?.parent;
-    while component != 0 {
-        let &(above, parent) = parents.get(&component)?;
-        steps.push(above);
-        component = parent;
-    }
-    Some(OccurrencePath(
-        steps
-            .into_iter()
-            .rev()
-            .map(|step| PathStep {
-                occurrence: StepRef::Occurrence(make::occurrence_id(&step.to_string())),
-                configuration: None,
-            })
-            .collect(),
-    ))
 }
 
 /// The transform of a column-major 4×4 matrix. It is absent where the shape, a
@@ -170,35 +139,18 @@ fn snap_frame(origin: &Value) -> Option<FrameValue> {
     }
 }
 
-/// The connector at `snap` in the component at the end of `path`.
-fn connector(snap: FrameValue, path: OccurrencePath) -> Option<JointConnector> {
-    let mut component = make::picked(PickTarget::Component);
-    component.context = Some(PickContext::Occurrence(path));
-    let mut reference = make::selection(vec![component])?;
-    reference.at = Anchor::Current;
-    let (x, y, z) = (
-        snap.x_axis.as_raw(),
-        snap.y_axis.as_raw(),
-        snap.z_axis.as_raw(),
-    );
-    let origin = snap.origin.get();
-    let placed = Transform::affine([
-        [x.x, y.x, z.x, origin.x],
-        [x.y, y.y, z.y, origin.y],
-        [x.z, y.z, z.z, origin.z],
-    ])?;
-    let input: ConstructionInput = ConstructionInput::coincident(reference);
-    Some(JointConnector::Frame(Construction {
-        inputs: vec![input],
-        after: vec![PostStep::Fixed(placed)],
-        resolved: Some(snap),
-        ..Construction::default()
-    }))
+/// What the kind and the numbers of a joint record state.
+struct Relation {
+    kind: JointKind,
+    /// The current coordinates of the joint.
+    coordinates: NativeOptions,
+    /// Whether a limit of the record is no range of two numbers.
+    limits_unread: bool,
 }
 
-/// The kind of a joint record, with its current coordinates as native
-/// options; `None` for a kind that has no neutral family.
-fn kind(record: &Value) -> Option<(JointKind, NativeOptions)> {
+/// The relation of a joint record; `None` for a kind that has no neutral
+/// family.
+fn relation(record: &Value) -> Option<Relation> {
     let value = |index: usize| {
         record
             .get("values")
@@ -206,36 +158,30 @@ fn kind(record: &Value) -> Option<(JointKind, NativeOptions)> {
             .and_then(|values| values.get(index))
             .and_then(Value::as_f64)
     };
-    let range = |index: usize| -> Option<(f64, f64)> {
-        let range = record.get("limits")?.as_array()?.get(index)?.as_array()?;
-        let [minimum, maximum] = range.as_slice() else {
-            return None;
-        };
-        let (minimum, maximum) = (minimum.as_f64()?, maximum.as_f64()?);
-        (minimum <= maximum).then_some((minimum, maximum))
+    let number = |key: &str| record.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    let limits_unread = Cell::new(false);
+    let limit = |index: usize| {
+        record
+            .get("limits")
+            .and_then(|limits| limits.as_array()?.get(index))
+            .filter(|range| !range.is_null())
     };
     let rotation = |index: usize| {
-        range(index).and_then(|(minimum, maximum)| {
-            Some(AxisLimits::Rotation {
-                axis: FrameAxis::Z,
-                limits: Some(Bounds {
-                    min: Some(make::angle(minimum)?),
-                    max: Some(make::angle(maximum)?),
-                }),
-                rest: None,
-            })
+        let limits = bounds(limit(index)?, number("angle"), Angle::new);
+        limits_unread.set(limits_unread.get() || limits.is_none());
+        Some(AxisLimits::Rotation {
+            axis: FrameAxis::Z,
+            limits: Some(limits?),
+            rest: None,
         })
     };
     let translation = |index: usize| {
-        range(index).and_then(|(minimum, maximum)| {
-            Some(AxisLimits::Translation {
-                axis: FrameAxis::Z,
-                limits: Some(Bounds {
-                    min: Some(make::length(minimum)?),
-                    max: Some(make::length(maximum)?),
-                }),
-                rest: None,
-            })
+        let limits = bounds(limit(index)?, number("offset"), Length::new);
+        limits_unread.set(limits_unread.get() || limits.is_none());
+        Some(AxisLimits::Translation {
+            axis: FrameAxis::Z,
+            limits: Some(limits?),
+            rest: None,
         })
     };
     let mut coordinates = NativeOptions::new();
@@ -251,7 +197,6 @@ fn kind(record: &Value) -> Option<(JointKind, NativeOptions)> {
             .map(NativeOption::Length)
     };
     let motion = |motion: JointMotion, limits: Vec<AxisLimits>| {
-        let number = |key: &str| record.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         let lateral = record
             .get("offset_xy")
             .and_then(Value::as_array)
@@ -308,7 +253,27 @@ fn kind(record: &Value) -> Option<(JointKind, NativeOptions)> {
         },
         _ => return None,
     };
-    Some((kind, coordinates))
+    Some(Relation {
+        kind,
+        coordinates,
+        limits_unread: limits_unread.get(),
+    })
+}
+
+/// The bounds that `range` states, a list of two ends in either order. A record
+/// measures them from `zero`, the coordinate at which its values start.
+fn bounds<Q: PartialOrd>(
+    range: &Value,
+    zero: f64,
+    value: impl Fn(f64) -> Option<Q>,
+) -> Option<Bounds<Q>> {
+    let [first, second] = range.as_array()?.as_slice() else {
+        return None;
+    };
+    let (first, second) = (first.as_f64()?, second.as_f64()?);
+    let minimum = value(zero + first.min(second))?;
+    let maximum = value(zero + first.max(second))?;
+    Bounds::literal(Some(minimum), Some(maximum)).ok()?
 }
 
 fn array<'a>(document: &'a Map<String, Value>, key: &str) -> &'a [Value] {
@@ -336,8 +301,8 @@ impl super::Walk<'_, '_> {
             "solidcraft components",
         )?;
         self.definitions(document, components, &known, bodies);
-        let placed = self.occurrences(document, occurrences, &known, &mut outcome)?;
-        self.joints(document, &placed, &mut outcome)?;
+        self.occurrences(document, occurrences, &known, &mut outcome)?;
+        self.joints(document, &mut outcome)?;
         Ok(outcome)
     }
 
@@ -359,7 +324,7 @@ impl super::Walk<'_, '_> {
                 component.get("name").and_then(Value::as_str),
                 component
                     .get("identification_color_index")
-                    .and_then(Value::as_u64),
+                    .and_then(Value::as_i64),
             ));
         }
         let mut seen = BTreeSet::new();
@@ -383,22 +348,25 @@ impl super::Walk<'_, '_> {
             } else {
                 Storage::Embedded
             };
-            let mut bom_properties = BTreeMap::new();
+            let key = component_id.to_string();
+            let id = make::product_id(&key);
             if let Some(color) = color {
-                bom_properties.insert(
-                    cadmpeg_core::nonblank_const!("identification_color_index"),
-                    color.to_string(),
-                );
+                self.ir.model.attributes.push(SourceAttribute {
+                    id: make::attribute_id(&key),
+                    target: AttributeTarget::ProductDefinition(id.clone()).into(),
+                    name: "identification_color_index".to_owned(),
+                    values: vec![Some(AttributeValue::Integer(color))],
+                });
             }
             self.ir.model.product_definitions.push(ProductDefinition {
-                id: make::product_id(&component_id.to_string()),
+                id,
                 kind: Some(ProductDefinitionKind::Part),
                 source_name: label.map(str::to_owned),
                 label: label.map(str::to_owned),
                 description: None,
                 part_number: None,
                 title: None,
-                bom_properties,
+                bom_properties: BTreeMap::new(),
                 generated_from: None,
                 storage,
                 bodies: bodies.get(&component_id).cloned().unwrap_or_default(),
@@ -423,7 +391,7 @@ impl super::Walk<'_, '_> {
         occurrences: &[Value],
         known: &BTreeSet<u64>,
         outcome: &mut Outcome,
-    ) -> Result<BTreeMap<u64, Placement>, CodecError> {
+    ) -> Result<(), CodecError> {
         // The occurrence ids along each hidden path, outermost first.
         let hidden: Vec<Vec<u64>> = document
             .get("visibility")
@@ -452,7 +420,7 @@ impl super::Walk<'_, '_> {
                     .push(path);
             }
         }
-        let mut placed: BTreeMap<u64, Placement> = BTreeMap::new();
+        let mut placed = BTreeSet::new();
         let mut owner: BTreeMap<u64, Vec<OccurrenceId>> = BTreeMap::new();
         // The components each component places, to refuse a cycle.
         let mut places: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
@@ -469,12 +437,15 @@ impl super::Walk<'_, '_> {
             let target = occurrence
                 .get("component")
                 .and_then(Value::as_u64)
-                .filter(|target| known.contains(target));
-            let Some(target) = target.filter(|target| !reaches(&places, *target, parent)) else {
+                .filter(|target| {
+                    [*target, parent].iter().all(|id| known.contains(id))
+                        && !reaches(&places, *target, parent)
+                });
+            let Some(target) = target else {
                 unplaced += 1;
                 continue;
             };
-            if placed.contains_key(&occurrence_id) {
+            if !placed.insert(occurrence_id) {
                 return Err(malformed(format_args!(
                     "two occurrences have the id {occurrence_id}"
                 )));
@@ -491,17 +462,10 @@ impl super::Walk<'_, '_> {
                     visible = Some(false);
                 } else {
                     overrides.push(NestedOverride {
-                        path: OccurrencePath(
-                            path[1..]
-                                .iter()
-                                .map(|step| PathStep {
-                                    occurrence: StepRef::Occurrence(make::occurrence_id(
-                                        &step.to_string(),
-                                    )),
-                                    configuration: None,
-                                })
-                                .collect(),
-                        ),
+                        path: path[1..]
+                            .iter()
+                            .map(|step| make::occurrence_id(&step.to_string()))
+                            .collect(),
                         transform: None,
                         suppressed: None,
                         visible: Some(false),
@@ -524,7 +488,6 @@ impl super::Walk<'_, '_> {
                     .map(str::to_owned),
                 native_ref: None,
             });
-            placed.insert(occurrence_id, Placement { parent, target });
             places.entry(parent).or_default().insert(target);
             owner.entry(parent).or_default().push(id);
         }
@@ -552,13 +515,12 @@ impl super::Walk<'_, '_> {
                     "{unread} occurrences have no transform that reads, so they state no placement"
                 )));
         }
-        Ok(placed)
+        Ok(())
     }
 
     fn joints(
         &mut self,
         document: &Map<String, Value>,
-        placed: &BTreeMap<u64, Placement>,
         outcome: &mut Outcome,
     ) -> Result<(), CodecError> {
         let assembly = document.get("assembly");
@@ -568,14 +530,33 @@ impl super::Walk<'_, '_> {
             .map_or(&[][..], Vec::as_slice);
         self.ctx
             .charge_entities(u64_from_index(joints.len()), "solidcraft joints")?;
-        let mut parents = BTreeMap::new();
-        for (&id, p) in placed {
-            parents.entry(p.target).or_insert((id, p.parent));
-        }
-        let operand = |origin: &Value| -> Option<JointConnector> {
+        let model = &self.ir.model;
+        let placements = Placements::new(&model.product_definitions, &model.occurrences);
+        let placed: BTreeMap<_, _> = model
+            .occurrences
+            .iter()
+            .map(|occurrence| (&occurrence.id, occurrence))
+            .collect();
+        // The connector of one side, and whether a component above its
+        // occurrence has several placements: the record names no copy.
+        let operand = |origin: &Value| -> Option<(JointConnector, bool)> {
             let occurrence = origin.get("occurrence")?.as_u64()?;
-            connector(snap_frame(origin)?, path_to(&parents, placed, occurrence)?)
+            let occurrence = placed.get(&make::occurrence_id(&occurrence.to_string()))?;
+            let mut repeated = false;
+            let path =
+                placements.path_to(occurrence, ProductDefinition::is_root, |placements| {
+                    repeated |= placements.len() > 1;
+                    placements.first().copied()
+                })?;
+            let connector = JointConnector::on_component(
+                Some(path.into_iter().map(|step| step.id.clone()).collect()),
+                Anchor::Current,
+                snap_frame(origin)?.to_transform(),
+            );
+            Some((connector, repeated))
         };
+        let mut copies_assumed = 0_usize;
+        let mut limits_unread = 0_usize;
         let mut unresolved = 0_usize;
         let mut unnamed_kind = BTreeSet::new();
         for joint in joints {
@@ -584,11 +565,13 @@ impl super::Walk<'_, '_> {
                 continue;
             };
             let connectors = ["a", "b"].map(|side| joint.get(side).and_then(operand));
-            let pair = kind(joint);
-            let (Some((pair, native_options)), [Some(a), Some(b)]) = (pair.clone(), connectors)
+            let relation = relation(joint);
+            let unnamed = relation.is_none();
+            let (Some(relation), [Some((a, a_repeated)), Some((b, b_repeated))]) =
+                (relation, connectors)
             else {
                 unresolved += 1;
-                if pair.is_none() {
+                if unnamed {
                     unnamed_kind.insert(
                         joint
                             .get("kind")
@@ -599,6 +582,8 @@ impl super::Walk<'_, '_> {
                 }
                 continue;
             };
+            copies_assumed += usize::from(a_repeated || b_repeated);
+            limits_unread += usize::from(relation.limits_unread);
             let alignment = if joint.get("flip").and_then(Value::as_bool) == Some(true) {
                 Alignment::Aligned
             } else {
@@ -617,9 +602,9 @@ impl super::Walk<'_, '_> {
                 definition: FeatureDefinition {
                     operation: FeatureOperation::Joint(Box::new(Joint {
                         connectors: [a, b],
-                        kind: pair,
+                        kind: relation.kind,
                         alignment: Some(alignment),
-                        native_options,
+                        native_options: relation.coordinates,
                         source_settings: NativeOptions::new(),
                     })),
                     assembly: None,
@@ -640,12 +625,27 @@ impl super::Walk<'_, '_> {
             if let Some(id) = occurrence
                 .get("id")
                 .and_then(Value::as_u64)
+                .map(|id| make::occurrence_id(&id.to_string()))
                 .filter(|id| placed.contains_key(id))
             {
-                outcome
-                    .grounded
-                    .insert(make::occurrence_id(&id.to_string()));
+                outcome.grounded.insert(id);
             }
+        }
+        if copies_assumed > 0 {
+            outcome
+                .losses
+                .push(SolidcraftLossCode::AssemblyJointCopyAssumed.note(format!(
+                    "{copies_assumed} joints name an occurrence inside a component that is placed \
+                     several times, and no copy; each is stated on the first placement"
+                )));
+        }
+        if limits_unread > 0 {
+            outcome
+                .losses
+                .push(SolidcraftLossCode::AssemblyJointLimitsUnread.note(format!(
+                    "{limits_unread} joints have a limit that is no range of two numbers, so \
+                     they are stated without it"
+                )));
         }
         if unresolved > 0 {
             outcome

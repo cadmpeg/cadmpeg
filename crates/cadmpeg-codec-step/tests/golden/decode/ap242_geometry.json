@@ -671,9 +671,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "step:construction:swept_surface#23"
             }
           },
           "id": "step:data:surface#23",
@@ -685,9 +685,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "step:construction:swept_surface#25"
             }
           },
           "id": "step:data:surface#25",
@@ -699,9 +699,9 @@
         },
         {
           "geometry": {
-            "kind": "solved",
+            "kind": "procedural",
             "value": {
-              "kind": "unknown"
+              "construction": "step:construction:offset_surface#27"
             }
           },
           "id": "step:data:surface#27",

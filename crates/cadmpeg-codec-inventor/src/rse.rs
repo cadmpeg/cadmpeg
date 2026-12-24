@@ -447,10 +447,7 @@ impl<'a> RseInventory<'a> {
                                 } => {
                                     let reason = DatabaseHeader::unframed_detail(schema, &detail);
                                     unread_schema = Some((schema, detail));
-                                    Err(match cause {
-                                        Cause::Unreadable => CodecError::Malformed(reason),
-                                        Cause::Undecoded => CodecError::NotImplemented(reason),
-                                    })
+                                    Err(cause.error(reason))
                                 }
                             }
                         },

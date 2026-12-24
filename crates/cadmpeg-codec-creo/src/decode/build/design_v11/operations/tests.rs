@@ -390,6 +390,34 @@ fn a_round_with_edges_the_geometry_lacks_picks_each_edge_it_can() {
 }
 
 #[test]
+fn a_shell_whose_list_holds_an_unknown_face_picks_each_face_it_can() {
+    let projected = project(Operation::Shell {
+        removed: Operand::Partial {
+            ids: vec![7, 12],
+            native: NonBlankString::new("creo:allfeatur:geoms_affected#50:7,12".to_owned())
+                .expect("record"),
+        },
+        removed_from_reference: false,
+        thickness: Some(positive(2.0)),
+        side: Some(cadmpeg_ir::design::options::WallSide::Inside),
+    });
+    assert!(projected.partial);
+    let FeatureOperation::Shell(shell) = projected.operation else {
+        panic!("shell");
+    };
+    let Picks::Named(picks) = &shell.removed.picks else {
+        panic!("named faces");
+    };
+    let picks = picks.as_slice();
+    assert_eq!(picks.len(), 2);
+    assert_eq!(picks[0].target, from_feature_10(NameKind::Face));
+    assert_eq!(picks[0].native, Some(super::super::names::native(7)));
+    assert_eq!(picks[1].target, PickTarget::Native { within: None });
+    assert_eq!(picks[1].native, Some(super::super::names::native(12)));
+    assert!(shell.removed.native.is_some());
+}
+
+#[test]
 fn an_edge_treatment_whose_size_is_not_read_is_marked() {
     let round = project(Operation::Round(Round {
         edges: Operand::Unread,

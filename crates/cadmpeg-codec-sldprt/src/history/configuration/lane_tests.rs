@@ -637,7 +637,7 @@ fn integer_parameter_refuses_real_override_outside_i64_or_fractional() {
 /// return to it inherits none.
 #[test]
 fn an_offset_plane_inherits_a_reference_through_other_offset_planes() {
-    use super::inherit_plane_references;
+    use super::SharedPlanes;
     use crate::classification::PrincipalPlane;
     use crate::design_read::nodes::{Node, Plane, PlaneReference, Role};
     use cadmpeg_ir::design::ids::FeatureId;
@@ -672,7 +672,7 @@ fn an_offset_plane_inherits_a_reference_through_other_offset_planes() {
         offset("back", of("round")),
     ];
     let mut own = ["third", "second", "round", "back"].map(|key| offset(key, None));
-    inherit_plane_references(&mut own, &base);
+    SharedPlanes::new(&base).inherit(&mut own);
     let references = own.map(|node| match node.role {
         Role::Plane(Plane::Offset { reference, .. }) => reference,
         role => panic!("an offset plane: {role:?}"),

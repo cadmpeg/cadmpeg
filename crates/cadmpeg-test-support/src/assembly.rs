@@ -45,9 +45,19 @@ pub fn translation(x: f64, y: f64, z: f64) -> Transform {
 ///
 /// # Panics
 ///
-/// Panics if an identity of the timeline breaks the identity grammar.
+/// Panics if no definition holds `occurrence`, or if an identity of the
+/// timeline breaks the identity grammar.
 #[track_caller]
 pub fn push_placing_timeline(ir: &mut CadIr, occurrence: &OccurrenceId, built: bool) {
+    let owner = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.occurrences.contains(occurrence))
+        .expect("a definition that holds the occurrence")
+        .id
+        .clone();
+    let timeline = ContainerId::mint("test:design:timeline#place").expect("identity grammar");
     let feature = crate::design::feature_id("place");
     let member = Member::Feature(feature.clone());
     ir.design.features.push(crate::design::bare_feature(
@@ -64,7 +74,7 @@ pub fn push_placing_timeline(ir: &mut CadIr, occurrence: &OccurrenceId, built: b
         })),
     ));
     ir.design.containers.push(Container::Ordered {
-        id: ContainerId::mint("test:design:timeline#place").expect("identity grammar"),
+        id: timeline.clone(),
         name: None,
         kind: OrderedKind::Timeline,
         members: vec![member.clone()],
@@ -76,6 +86,7 @@ pub fn push_placing_timeline(ir: &mut CadIr, occurrence: &OccurrenceId, built: b
         }),
         placement: None,
     });
+    ir.design.scope_entry(&owner).roots.push(timeline);
 }
 
 /// The occurrences from a root definition's occurrence down to `id`, when

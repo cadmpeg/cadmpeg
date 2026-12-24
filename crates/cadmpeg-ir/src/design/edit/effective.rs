@@ -29,7 +29,7 @@ use crate::display::{item_record, target_record, DisplayIndex};
 use crate::document::{Design, Topology};
 use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use crate::presentation::{hidden_layers, PresentationItem};
-use crate::products::{NestedOverride, Occurrence, ProductDefinition};
+use crate::products::{InstanceState, Occurrence, ProductDefinition};
 use crate::references::InstanceTarget;
 use crate::topology::Color;
 use crate::transform::Transform;
@@ -37,14 +37,6 @@ use crate::CadIr;
 
 #[cfg(test)]
 mod tests;
-
-/// One occurrence of a path, resolved (§4, §5.11).
-#[derive(Debug, Clone, Default, PartialEq)]
-struct Resolved {
-    transform: Option<Transform>,
-    visible: Option<bool>,
-    suppressed: Option<bool>,
-}
 
 #[derive(Clone, Copy)]
 struct ColorStatement {
@@ -55,20 +47,13 @@ struct ColorStatement {
     outer: bool,
 }
 
-impl Resolved {
-    /// Takes each field an override states that this level does not hold
-    /// yet: an earlier entry wins.
-    fn take(&mut self, entry: &OccurrenceOverride) {
-        self.transform = self.transform.or(entry.transform);
-        self.visible = self.visible.or(entry.visible);
-        self.suppressed = self.suppressed.or(entry.suppressed);
-    }
-
-    /// As [`Resolved::take`], for a nested override.
-    fn take_nested(&mut self, entry: &NestedOverride) {
-        self.transform = self.transform.or(entry.transform);
-        self.visible = self.visible.or(entry.visible);
-        self.suppressed = self.suppressed.or(entry.suppressed);
+impl From<&OccurrenceOverride> for InstanceState {
+    fn from(entry: &OccurrenceOverride) -> Self {
+        Self {
+            transform: entry.transform,
+            suppressed: entry.suppressed,
+            visible: entry.visible,
+        }
     }
 }
 
@@ -159,9 +144,9 @@ fn occurrence_ids(path: &OccurrencePath) -> Option<Vec<&OccurrenceId>> {
         .collect()
 }
 
-/// Whether a nested override's path is `below`, by occurrence.
-fn names_path(entry: &NestedOverride, below: &[&OccurrenceId]) -> bool {
-    occurrence_ids(&entry.path).is_some_and(|ids| ids == below)
+/// Whether `path` names the instance that `ids` reaches.
+fn names(path: &OccurrencePath, ids: &[&OccurrenceId]) -> bool {
+    path.names(ids.iter().copied())
 }
 
 /// The record of `target`, where [`DisplayIndex`] answers for it: the target
@@ -1056,7 +1041,7 @@ impl PathResolver<'_> {
 
     /// Resolves every occurrence of a path, outermost first; `None` where a
     /// step is `Native` or names an occurrence the document does not hold.
-    fn resolve_path(&self, path: &OccurrencePath) -> Result<Option<Vec<Resolved>>, EditError> {
+    fn resolve_path(&self, path: &OccurrencePath) -> Result<Option<Vec<InstanceState>>, EditError> {
         let Some((levels, ids)) = self.levels(path)? else {
             return Ok(None);
         };
@@ -1142,41 +1127,31 @@ impl PathResolver<'_> {
         levels: &[Level<'_>],
         ids: &[&OccurrenceId],
         at: usize,
-    ) -> Result<Resolved, EditError> {
+    ) -> Result<InstanceState, EditError> {
         let level = &levels[at];
-        let mut configured = Resolved::default();
+        let mut configured = InstanceState::default();
         if let Some(configuration) = &level.configuration {
             for state in self.design.configuration_chain(configuration)? {
                 if let Some(entry) = state.overrides.occurrences.get(level.occurrence) {
-                    configured.take(entry);
+                    configured = configured.or(entry.into());
                 }
             }
         }
-        let mut arranged = Resolved::default();
+        let mut arranged = InstanceState::default();
         for arrangement in &level.arrangements {
             if let Some(entry) = arrangement.overrides.occurrences.get(level.occurrence) {
-                arranged.take(entry);
+                arranged = arranged.or(entry.into());
             }
         }
-        let nested = self.nested_for(levels, ids, at)?;
-        Ok(Resolved {
-            transform: self
-                .current_pose(levels, ids, at)
-                .or(nested.transform)
-                .or(arranged.transform)
-                .or(configured.transform)
-                .or(level.record.transform),
-            visible: nested
-                .visible
-                .or(arranged.visible)
-                .or(configured.visible)
-                .or(level.record.visible),
-            suppressed: nested
-                .suppressed
-                .or(arranged.suppressed)
-                .or(configured.suppressed)
-                .or(level.record.suppressed),
-        })
+        let posed = InstanceState {
+            transform: self.current_pose(levels, ids, at),
+            ..InstanceState::default()
+        };
+        Ok(posed
+            .or(self.nested_for(levels, ids, at)?)
+            .or(arranged)
+            .or(configured)
+            .or(level.record.into()))
     }
 
     /// The nested overrides that the occurrences above the one at `at` state
@@ -1188,15 +1163,19 @@ impl PathResolver<'_> {
         levels: &[Level<'_>],
         ids: &[&OccurrenceId],
         at: usize,
-    ) -> Result<Resolved, EditError> {
-        let mut nested = Resolved::default();
+    ) -> Result<InstanceState, EditError> {
+        let mut nested = InstanceState::default();
         for above in 0..at {
             let below = &ids[above + 1..=at];
             let outer = &levels[above];
             for arrangement in &outer.arrangements {
                 if let Some(entry) = arrangement.overrides.occurrences.get(outer.occurrence) {
-                    for entry in entry.nested.iter().filter(|entry| names_path(entry, below)) {
-                        nested.take_nested(entry);
+                    for entry in entry
+                        .nested
+                        .iter()
+                        .filter(|entry| names(&entry.path, below))
+                    {
+                        nested = nested.or(entry.into());
                     }
                 }
             }
@@ -1208,8 +1187,8 @@ impl PathResolver<'_> {
                         .get(outer.occurrence)
                         .map(|entry| entry.nested.as_slice())
                         .unwrap_or_default();
-                    for entry in entries.iter().filter(|entry| names_path(entry, below)) {
-                        nested.take_nested(entry);
+                    for entry in entries.iter().filter(|entry| names(&entry.path, below)) {
+                        nested = nested.or(entry.into());
                     }
                 }
             }
@@ -1217,9 +1196,9 @@ impl PathResolver<'_> {
                 .record
                 .overrides
                 .iter()
-                .filter(|entry| names_path(entry, below))
+                .filter(|entry| names(&entry.path, below))
             {
-                nested.take_nested(entry);
+                nested = nested.or(entry.into());
             }
         }
         Ok(nested)
@@ -1255,9 +1234,7 @@ impl PathResolver<'_> {
                         .arrangements
                         .iter()
                         .flat_map(|arrangement| &arrangement.nested)
-                        .filter(|entry| {
-                            occurrence_ids(&entry.path).is_some_and(|path| path == instance)
-                        })
+                        .filter(|entry| names(&entry.path, instance))
                         .map(|entry| &entry.arrangement);
                     for reference in chosen {
                         match self.arrangement_of(reference, scope) {
@@ -1333,7 +1310,7 @@ impl PathResolver<'_> {
             .current
             .iter()
             .flat_map(|current| &current.poses)
-            .find(|(path, _)| occurrence_ids(path).is_some_and(|found| found == key))
+            .find(|(path, _)| names(path, key))
             .map(|(_, pose)| *pose)
     }
 

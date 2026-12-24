@@ -17,11 +17,16 @@ use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, PlaneSurface, SphereSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::section::{
+    plane_cone, plane_cylinder, plane_sphere, CylinderSection, CylinderSectionLimits,
+};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::Sense;
 
 const EPS_ANALYTIC_PARALLEL: f64 = 1.0e-10;
+const EPS_TANGENT_CONTACT: f64 = 1.0e-9;
 const EPS_ARC_MATCH: f64 = 1.0e-3;
 const EPS_DOMAIN_SLACK: f64 = 1.0e-7;
 const EPS_CLOSED_LOOP: f64 = 1.0e-12;
@@ -63,12 +68,44 @@ struct CurveSpan {
     tol: f64,
 }
 
+impl CurveSpan {
+    /// The middle of the chord. Where the curve is on one nappe of a cone, this
+    /// point is on the same side of the apex.
+    fn middle(&self) -> Point3 {
+        Point3::new(
+            self.p_lo.x.midpoint(self.p_hi.x),
+            self.p_lo.y.midpoint(self.p_hi.y),
+            self.p_lo.z.midpoint(self.p_hi.z),
+        )
+    }
+}
+
 /// Center and conjugate semi-axes of a conic section.
 #[derive(Clone, Copy)]
 struct ConicBasis {
     center: Point3,
     major: Vector3,
     minor: Vector3,
+}
+
+impl ConicBasis {
+    /// The ellipse in the plane with the unit `normal` that has `radii[0]`
+    /// along the unit direction `major` and runs counterclockwise about `axis`.
+    fn about(
+        axis: Vector3,
+        center: Point3,
+        normal: Vector3,
+        major: Vector3,
+        radii: [f64; 2],
+    ) -> Self {
+        Self {
+            center,
+            major: major.scale(radii[0]),
+            minor: normal
+                .cross(major)
+                .scale(radii[1].copysign(normal.dot(axis))),
+        }
+    }
 }
 
 /// Read an edge's vertex coordinates (in mm) and combined vertex/edge tolerance.
@@ -411,96 +448,46 @@ fn plane_cylinder_intersection(
     span: CurveSpan,
     mid_hint: Option<Point3>,
 ) -> Option<NurbsCurve> {
-    let n = *plane.frame().axis().as_raw();
-    let o_p = plane.origin().get();
-    let axis = *cyl.frame().axis().as_raw();
-    let o_c = cyl.origin().get();
-    let r = cyl.radius().get();
-    let cos_a = n.dot(axis);
-    let perp = Vector3::new(
-        n.x - cos_a * axis.x,
-        n.y - cos_a * axis.y,
-        n.z - cos_a * axis.z,
-    );
-    let sin_a = perp.norm();
-    let oc_op = Vector3::new(o_c.x - o_p.x, o_c.y - o_p.y, o_c.z - o_p.z);
-    if sin_a <= EPS_ANALYTIC_PARALLEL {
-        // Perpendicular plane ∩ cylinder -> circle.
-        let z_plane = -oc_op.dot(n) / cos_a;
-        let center = Point3::new(
-            o_c.x + z_plane * axis.x,
-            o_c.y + z_plane * axis.y,
-            o_c.z + z_plane * axis.z,
-        );
-        let u_dir = *cyl.frame().reference().as_raw();
-        let v_dir = axis.cross(u_dir);
-        return conic_arc_from_endpoints(
-            ConicBasis {
-                center,
-                major: u_dir.scale(r),
-                minor: v_dir.scale(r),
-            },
-            span,
-            mid_hint,
-        );
-    }
-    if cos_a.abs() <= EPS_ANALYTIC_PARALLEL {
-        // Parallel plane ∩ cylinder -> two rulings.
-        let d = oc_op.dot(n);
-        if d.abs() >= r {
-            return None;
+    let normal = *plane.frame().axis();
+    let axis = *cyl.frame().axis();
+    let radius = cyl.radius().get();
+    let limits = CylinderSectionLimits {
+        parallel: EPS_ANALYTIC_PARALLEL,
+        perpendicular: EPS_ANALYTIC_PARALLEL,
+        contact: EPS_TANGENT_CONTACT,
+    };
+    let (center, major, major_radius) = match plane_cylinder(
+        (plane.origin().get(), normal),
+        (cyl.origin().get(), axis),
+        radius,
+        limits,
+    )? {
+        CylinderSection::Rulings { middle, across } => {
+            return [1.0, -1.0].into_iter().find_map(|side| {
+                let base = middle.translated(across, side);
+                let [start, end] = [span.p_lo, span.p_hi].map(|point| {
+                    base.translated(*axis.as_raw(), point.vector_from(base).dot(*axis.as_raw()))
+                });
+                (start.distance(span.p_lo) <= span.tol && end.distance(span.p_hi) <= span.tol)
+                    .then(|| exact_line_nurbs(start, end, span.domain))
+                    .flatten()
+            });
         }
-        let offset_w = (r * r - d * d).sqrt();
-        let perp_w = axis.cross(n);
-        let candidates = [1.0, -1.0].map(|sign| {
-            Point3::new(
-                o_c.x - d * n.x + sign * offset_w * perp_w.x,
-                o_c.y - d * n.y + sign * offset_w * perp_w.y,
-                o_c.z - d * n.z + sign * offset_w * perp_w.z,
-            )
-        });
-        for base in candidates {
-            let proj = |p: Point3| {
-                let t = Vector3::new(p.x - base.x, p.y - base.y, p.z - base.z).dot(axis);
-                Point3::new(
-                    base.x + t * axis.x,
-                    base.y + t * axis.y,
-                    base.z + t * axis.z,
-                )
-            };
-            let q_lo = proj(span.p_lo);
-            let q_hi = proj(span.p_hi);
-            if q_lo.distance(span.p_lo) <= span.tol && q_hi.distance(span.p_hi) <= span.tol {
-                return exact_line_nurbs(q_lo, q_hi, span.domain);
-            }
-        }
-        return None;
-    }
-    // Oblique plane ∩ cylinder -> exact ellipse.
-    let u_c = perp.scale(1.0 / sin_a);
-    let v_c = axis.cross(u_c);
-    let z0 = -oc_op.dot(n) / cos_a;
-    let center = Point3::new(
-        o_c.x + z0 * axis.x,
-        o_c.y + z0 * axis.y,
-        o_c.z + z0 * axis.z,
-    );
-    let slope = -r * sin_a / cos_a;
-    let major = Vector3::new(
-        r * u_c.x + slope * axis.x,
-        r * u_c.y + slope * axis.y,
-        r * u_c.z + slope * axis.z,
-    );
-    let minor = v_c.scale(r);
-    conic_arc_from_endpoints(
-        ConicBasis {
+        CylinderSection::Circle { center } => (center, *cyl.frame().reference(), radius),
+        CylinderSection::Ellipse {
             center,
-            major,
-            minor,
-        },
-        span,
-        mid_hint,
-    )
+            major_direction,
+            major_radius,
+        } => (center, major_direction, major_radius),
+    };
+    let basis = ConicBasis::about(
+        *axis.as_raw(),
+        center,
+        *normal.as_raw(),
+        *major.as_raw(),
+        [major_radius, radius],
+    );
+    conic_arc_from_endpoints(basis, span, mid_hint)
 }
 
 fn plane_sphere_intersection(
@@ -509,31 +496,20 @@ fn plane_sphere_intersection(
     span: CurveSpan,
     mid_hint: Option<Point3>,
 ) -> Option<NurbsCurve> {
-    let n = *plane.frame().axis().as_raw();
-    let o_p = plane.origin().get();
-    let center_s = sphere.center().get();
-    let r = sphere.radius().get().abs();
-    let d = Vector3::new(o_p.x - center_s.x, o_p.y - center_s.y, o_p.z - center_s.z).dot(n);
-    if d.abs() >= r {
-        return None;
-    }
-    let circle_r = (r * r - d * d).sqrt();
-    let center = Point3::new(
-        center_s.x + d * n.x,
-        center_s.y + d * n.y,
-        center_s.z + d * n.z,
+    let normal = *plane.frame().axis();
+    let (center, radius) = plane_sphere(
+        (plane.origin().get(), normal),
+        sphere.center().get(),
+        sphere.radius().get(),
+    )?;
+    let basis = ConicBasis::about(
+        *normal.as_raw(),
+        center,
+        *normal.as_raw(),
+        *normal.derived_reference().as_raw(),
+        [radius; 2],
     );
-    let u_dir = cadmpeg_ir::geometry::derive_reference_direction(n);
-    let v_dir = n.cross(u_dir);
-    conic_arc_from_endpoints(
-        ConicBasis {
-            center,
-            major: u_dir.scale(circle_r),
-            minor: v_dir.scale(circle_r),
-        },
-        span,
-        mid_hint,
-    )
+    conic_arc_from_endpoints(basis, span, mid_hint)
 }
 
 fn plane_cone_intersection(
@@ -542,102 +518,30 @@ fn plane_cone_intersection(
     span: CurveSpan,
     mid_hint: Option<Point3>,
 ) -> Option<NurbsCurve> {
-    if (cone.ratio().get() - 1.0).abs() > EPS_ANALYTIC_PARALLEL {
-        return None;
-    }
-    let half_angle = cone.half_angle().get();
-    let tan_a = half_angle.tan();
-    if !tan_a.is_finite() || tan_a <= EPS_ANALYTIC_PARALLEL {
-        return None;
-    }
-    let n = *plane.frame().axis().as_raw();
-    let o_p = plane.origin().get();
-    let axis = *cone.frame().axis().as_raw();
-    let o_c = cone.origin().get();
-    let base_r = cone.radius().get();
-    let cos_g = n.dot(axis);
-    let perp = Vector3::new(
-        n.x - cos_g * axis.x,
-        n.y - cos_g * axis.y,
-        n.z - cos_g * axis.z,
-    );
-    let sin_g = perp.norm();
-    if sin_g <= EPS_ANALYTIC_PARALLEL {
-        // Perpendicular plane ∩ circular cone -> circle.
-        let z = Vector3::new(o_p.x - o_c.x, o_p.y - o_c.y, o_p.z - o_c.z).dot(axis);
-        let r = base_r + z * tan_a;
-        if r <= EPS_ANALYTIC_PARALLEL {
-            return None;
+    let section = plane_cone(
+        (plane.origin().get(), *plane.frame().axis()),
+        cone,
+        EPS_ANALYTIC_PARALLEL,
+    )?;
+    let (center, frame, radii) = match &section {
+        SolvedCurveGeometry::Circle(circle) => {
+            (circle.center(), circle.frame(), [circle.radius().get(); 2])
         }
-        let center = Point3::new(o_c.x + z * axis.x, o_c.y + z * axis.y, o_c.z + z * axis.z);
-        let u_dir = *cone.frame().reference().as_raw();
-        let v_dir = axis.cross(u_dir);
-        return conic_arc_from_endpoints(
-            ConicBasis {
-                center,
-                major: u_dir.scale(r),
-                minor: v_dir.scale(r),
-            },
-            span,
-            mid_hint,
-        );
-    }
-    // Elliptical section iff |n . axis| > sin(half_angle).
-    if cos_g.abs() <= half_angle.sin() + EPS_ANALYTIC_PARALLEL {
-        return None;
-    }
-    let u_c = perp.scale(1.0 / sin_g);
-    let v_c = axis.cross(u_c);
-    let apex_offset = base_r / tan_a;
-    let apex = Point3::new(
-        o_c.x - apex_offset * axis.x,
-        o_c.y - apex_offset * axis.y,
-        o_c.z - apex_offset * axis.z,
+        SolvedCurveGeometry::Ellipse(ellipse) => (
+            ellipse.center(),
+            ellipse.frame(),
+            [ellipse.major_radius(), ellipse.minor_radius()].map(PositiveLength::get),
+        ),
+        _ => return None,
+    };
+    let basis = ConicBasis::about(
+        *cone.frame().axis().as_raw(),
+        center.get(),
+        *frame.axis().as_raw(),
+        *frame.reference().as_raw(),
+        radii,
     );
-    let d = Vector3::new(o_p.x - apex.x, o_p.y - apex.y, o_p.z - apex.z).dot(n);
-    let denom_plus = cos_g + tan_a * sin_g;
-    let denom_minus = cos_g - tan_a * sin_g;
-    if denom_plus.abs() <= EPS_ANALYTIC_PARALLEL || denom_minus.abs() <= EPS_ANALYTIC_PARALLEL {
-        return None;
-    }
-    let z_plus = d / denom_plus;
-    let z_minus = d / denom_minus;
-    if z_plus * z_minus <= 0.0 {
-        return None;
-    }
-    let p_plus = Point3::new(
-        apex.x + z_plus * (axis.x + tan_a * u_c.x),
-        apex.y + z_plus * (axis.y + tan_a * u_c.y),
-        apex.z + z_plus * (axis.z + tan_a * u_c.z),
-    );
-    let p_minus = Point3::new(
-        apex.x + z_minus * (axis.x - tan_a * u_c.x),
-        apex.y + z_minus * (axis.y - tan_a * u_c.y),
-        apex.z + z_minus * (axis.z - tan_a * u_c.z),
-    );
-    let center = Point3::new(
-        p_plus.x.midpoint(p_minus.x),
-        p_plus.y.midpoint(p_minus.y),
-        p_plus.z.midpoint(p_minus.z),
-    );
-    let major = Vector3::new(
-        0.5 * (p_plus.x - p_minus.x),
-        0.5 * (p_plus.y - p_minus.y),
-        0.5 * (p_plus.z - p_minus.z),
-    );
-    let r_plus = (z_plus * tan_a).abs();
-    let r_minus = (z_minus * tan_a).abs();
-    let b_semi = (r_plus * r_minus).sqrt();
-    let minor = v_c.scale(b_semi);
-    conic_arc_from_endpoints(
-        ConicBasis {
-            center,
-            major,
-            minor,
-        },
-        span,
-        mid_hint,
-    )
+    conic_arc_from_endpoints(basis, span, mid_hint)
 }
 
 fn conic_arc_from_endpoints(
@@ -737,6 +641,7 @@ fn fit_from_pcurve(
     pair: Option<[&SurfaceGeometry; 2]>,
     span: CurveSpan,
 ) -> Result<Option<(NurbsCurve, f64)>, CodecError> {
+    let beside = span.middle();
     let CurveSpan {
         domain: forward_domain,
         p_lo,
@@ -782,7 +687,8 @@ fn fit_from_pcurve(
         };
         let mut tan = None;
         if let Some(supports) = pair {
-            match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, pt) {
+            match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, pt, beside)
+            {
                 Ok(Some((refined, t_vec))) => {
                     pt = refined;
                     tan = Some(t_vec);
@@ -815,6 +721,7 @@ fn march_surface_intersection(
     supports: [&SurfaceGeometry; 2],
     span: CurveSpan,
 ) -> Result<Option<(NurbsCurve, f64)>, CodecError> {
+    let beside = span.middle();
     let CurveSpan {
         domain: forward_domain,
         p_lo,
@@ -827,7 +734,8 @@ fn march_surface_intersection(
         return Ok(None);
     }
     let Some((start_pt, start_tan)) =
-        (match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, p_lo) {
+        (match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, p_lo, beside)
+        {
             Ok(res) => res,
             Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
             Err(_) => None,
@@ -836,7 +744,8 @@ fn march_surface_intersection(
         return Ok(None);
     };
     let Some((end_pt, _)) =
-        (match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, p_hi) {
+        (match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, p_hi, beside)
+        {
             Ok(res) => res,
             Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
             Err(_) => None,
@@ -880,7 +789,7 @@ fn march_surface_intersection(
                         );
                         if let Ok(Some((mid_pt, mid_tan))) =
                             cadmpeg_ir::eval::surface_intersection_point_near(
-                                admission, supports, mid_seed,
+                                admission, supports, mid_seed, beside,
                             )
                         {
                             let oriented = if mid_tan.dot(cur_tan) >= 0.0 {
@@ -910,7 +819,7 @@ fn march_surface_intersection(
                 cur.z + h * cur_tan.z,
             );
             let next = match cadmpeg_ir::eval::surface_intersection_point_near(
-                admission, supports, seed,
+                admission, supports, seed, beside,
             ) {
                 Ok(res) => res,
                 Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
@@ -1149,26 +1058,13 @@ fn point_surface_distance(
     point: Point3,
     surface: &SurfaceGeometry,
 ) -> Result<Option<f64>, CodecError> {
-    let admission: EvaluationAdmission<'_, '_> = ctx.into();
     let Some(solved) = surface.solved() else {
         return Ok(None);
     };
-    if let Some(uv) = cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point) {
-        let uv = uv.get();
-        return match cadmpeg_ir::eval::decode::surface_point(admission, surface, uv.u, uv.v) {
-            Ok(foot) => Ok(Some(foot.get().distance(point))),
-            Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
-            Err(_) => Ok(None),
-        };
-    }
-    if let SolvedSurfaceGeometry::Nurbs(nurbs) = solved {
-        return match cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
-            ctx, nurbs, point, None,
-        ) {
-            Ok(Some((_, foot))) => Ok(Some(foot.get().distance(point))),
-            Ok(None) => Ok(None),
-            Err(limit) => Err(limit.into()),
-        };
-    }
-    Ok(None)
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = solved else {
+        return Ok(solved.signed_distance(point).map(f64::abs));
+    };
+    let foot =
+        cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(ctx, nurbs, point, None)?;
+    Ok(foot.map(|(_, foot)| foot.get().distance(point)))
 }

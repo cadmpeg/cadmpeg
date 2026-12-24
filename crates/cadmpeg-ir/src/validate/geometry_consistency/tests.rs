@@ -900,6 +900,38 @@ fn stale_trimmed_pcurve_range_can_use_a_vertex_derived_interval() {
     assert!(findings.is_empty(), "{findings:#?}");
 }
 
+/// The first step from the start of the pcurve toward x = 2 lands at x = 4, as
+/// far from the vertex as the start. The other seeds lie on the arm along y,
+/// where no step leads back.
+#[test]
+fn a_pcurve_past_its_edge_is_found_across_a_step_to_an_equal_distance() {
+    let mut ir = untrimmed_surface_curve();
+    for (point, x) in ir.geometry.points.iter_mut().zip([0.0, 2.0]) {
+        point.set_position(
+            crate::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0))
+                .expect("a finite position is a point"),
+        );
+    }
+    ir.geometry.pcurves[0].geometry = PcurveGeometry::Nurbs {
+        nurbs: crate::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 2.0, 4.0, 4.0],
+            vec![
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(4.0, 0.0),
+                Point2::new(4.0, 3.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap(),
+    };
+    let mut findings = Vec::new();
+    check_pcurves(&ir, &mut findings);
+    assert!(findings.is_empty(), "{findings:#?}");
+}
+
 #[test]
 fn raw_nurbs_domain_is_not_treated_as_edge_trim() {
     let pcurve = Pcurve {
@@ -1861,3 +1893,4 @@ fn a_verified_pcurve_interval_over_dense_knots_has_no_findings() {
 }
 
 mod support_contract;
+mod use_direction;

@@ -121,8 +121,8 @@ fn a_property_set_stream_that_does_not_open_is_one_unreadable_give_up() {
 #[test]
 fn named_property_set_headers_are_read_at_both_depths() {
     for (size, order, expected) in [
-        (27_u32, 0xfffe, "section count"),
-        (64, 0x0000, "byte order"),
+        (27_u32, 0xfffe, "property-set header"),
+        (64, 0x0000, "byte-order mark"),
     ] {
         const DIRECTORY: usize = 512;
         const ENTRY: usize = DIRECTORY + 3 * 128;
