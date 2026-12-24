@@ -2,10 +2,11 @@
 //! STEP product prototypes, occurrence identity, and relative placement.
 
 use crate::ids::{key_word, kind};
-use std::collections::{btree_map, BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{named_parameter, RecordExt, ValueExt};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::graph::{Descent, Refusal};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::document::CadIr;
@@ -62,14 +63,6 @@ pub(super) struct ProductData {
     /// The product definition that each read `PRODUCT_DEFINITION` record
     /// stands for.
     pub(super) prototypes_by_definition: BTreeMap<u64, ProductDefinitionId>,
-}
-
-/// How far the walk from the roots has reached a product definition.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reached {
-    /// On the path from a root to the definition being walked.
-    OnPath,
-    Done,
 }
 
 fn join_product_references(ids: impl IntoIterator<Item = u64>) -> String {
@@ -505,31 +498,23 @@ pub(super) fn decode(
         grouped.push(usage_id);
     }
     let had_roots = !roots.is_empty();
-    // The walk is iterative, so the session depth ceiling bounds the
-    // definition path length directly.
     let depth_limit = ctx.policy().limits.max_recursion_depth;
     let mut depth_truncated = Vec::new();
-    let mut reached = BTreeMap::<u64, Reached>::new();
+    let children = |definition: u64| {
+        usages_by_parent
+            .get(&definition)
+            .map_or(&[][..], Vec::as_slice)
+    };
+    let mut walk = Descent::new(depth_limit);
     'roots: for (root, _) in &roots {
         if output_truncated_at.is_some() {
             break;
         }
-        // Each frame is a definition, the length of its path, and its next
-        // usage.
-        let mut stack = vec![(*root, 1_usize, 0_usize)];
-        reached.insert(*root, Reached::OnPath);
-        while let Some(frame) = stack.last_mut() {
-            let (parent_definition, parent_length, next) = *frame;
-            let children = usages_by_parent
-                .get(&parent_definition)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let Some(&usage_id) = children.get(next) else {
-                reached.insert(parent_definition, Reached::Done);
-                stack.pop();
-                continue;
-            };
-            frame.2 += 1;
+        walk.start(*root);
+        while let Some((parent_definition, next)) =
+            walk.next_edge(|definition| children(definition).len())
+        {
+            let usage_id = children(parent_definition)[next];
             if ambiguous_placements.contains_key(&usage_id) {
                 continue;
             }
@@ -545,23 +530,26 @@ pub(super) fn decode(
                 );
                 continue;
             };
-            if u64_from_index(parent_length) >= depth_limit {
-                depth_truncated.push(usage_id);
-                continue;
-            }
-            if reached.get(&usage.child_definition) == Some(&Reached::OnPath) {
-                exchange.lost().give_up_for(
-                    usage_id,
-                    Cause::Unreadable,
-                    &StepLossCode::DecodeWarning.note(format!(
-                        "NAUO #{usage_id} closes an assembly definition cycle"
-                    )),
-                );
-                continue;
-            }
             let Some(owner) = definition_prototypes.get(&parent_definition).cloned() else {
                 continue;
             };
+            match walk.enter(usage.child_definition) {
+                Ok(()) => {}
+                Err(Refusal::Depth) => {
+                    depth_truncated.push(usage_id);
+                    continue;
+                }
+                Err(Refusal::Cycle) => {
+                    exchange.lost().give_up_for(
+                        usage_id,
+                        Cause::Unreadable,
+                        &StepLossCode::DecodeWarning.note(format!(
+                            "NAUO #{usage_id} closes an assembly definition cycle"
+                        )),
+                    );
+                    continue;
+                }
+            }
             let id = OccurrenceId::from(ids::product(
                 kind!("occurrence"),
                 IdentityKey::from(usage_id),
@@ -585,10 +573,6 @@ pub(super) fn decode(
                 admitted_ir_entities,
                 "step_assembly_occurrence",
             )?;
-            if let btree_map::Entry::Vacant(entry) = reached.entry(usage.child_definition) {
-                entry.insert(Reached::OnPath);
-                stack.push((usage.child_definition, parent_length + 1, 0));
-            }
             typed.insert(usage_id);
         }
     }

@@ -30,7 +30,7 @@ use super::super::holes::placement::cylinder_from_complementary_outline_bounds;
 use super::super::holes::sweep::{circular_sweep_geometry, simple_hole_geometry};
 use super::super::native::annotate;
 use super::super::uniqueness::UniqueById;
-use crate::decode::analytic::equations::{plane_intersection_line, PlaneEquation};
+use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::planes::{is_axis_aligned, placed_planes, reconciled_model_plane};
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_section_sweep_semantics_conflict, FeatureSchemaClasses,
@@ -635,10 +635,11 @@ fn round_edge_cylinder_frame(
                         }),
                         normal: second_normal,
                     };
-                    let Some((origin, axis)) = plane_intersection_line(first_offset, second_offset)
-                    else {
+                    let Some(line) = first_offset.line_with(second_offset) else {
                         continue;
                     };
+                    let origin = <[f64; 3]>::from(line.origin().get());
+                    let axis = <[f64; 3]>::from(*line.direction().as_raw());
                     let first_distance = distance_from_axis(first, origin, axis);
                     let second_distance = distance_from_axis(second, origin, axis);
                     if !close_to_radius(first_distance) || !close_to_radius(second_distance) {

@@ -1499,7 +1499,9 @@ pub struct JointDrive {
 
 /// The degree of freedom a drive acts on, an axis of the first connector's
 /// frame.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

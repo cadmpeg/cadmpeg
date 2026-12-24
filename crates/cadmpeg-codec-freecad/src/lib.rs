@@ -31,7 +31,6 @@ mod layout;
 mod loss;
 mod mutation;
 mod native;
-mod parallel;
 mod persistence;
 mod placement;
 mod process;
@@ -43,6 +42,7 @@ mod writer;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, Product, View};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
@@ -57,6 +57,7 @@ use cadmpeg_ir::report::{
     check::{Check, Finding},
     Severity as FindingSeverity,
 };
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::ContainerSummary;
 
@@ -1401,15 +1402,18 @@ impl CodecBackend for FcstdCodec {
                 );
             }
             drop(topology_occurrences);
-            for part in element_maps_given_up {
-                scan.losses
-                    .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-            }
-            if let Some(part) = gui_graph.given_up.take() {
-                gui_graph
-                    .losses
-                    .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-            }
+            scan.losses.extend(GivenUpPart::commit_all(
+                element_maps_given_up,
+                ctx,
+                &mut ir,
+                &mut source_fidelity,
+            )?);
+            gui_graph.losses.extend(GivenUpPart::commit_all(
+                gui_graph.given_up.take(),
+                ctx,
+                &mut ir,
+                &mut source_fidelity,
+            )?);
             gui_losses = std::mem::take(&mut gui_graph.losses);
             ctx.admit_entities(
                 cadmpeg_core::decode::u64_from_index(ir.entity_count()),
@@ -1444,7 +1448,7 @@ impl CodecBackend for FcstdCodec {
                         entry.add_reference(owner)?;
                     }
                 }
-                native.set_arena_forked(ctx, "entries", &archived, 1)?;
+                native.set_arena_forked(ctx, Schedule::default(), "entries", &archived, 1)?;
                 native.set_arena(ctx, "gui_documents", &gui_graph.documents)?;
                 native.set_arena(ctx, "gui_view_providers", &gui_graph.providers)?;
                 native.set_arena(ctx, "gui_properties", &gui_graph.properties)?;

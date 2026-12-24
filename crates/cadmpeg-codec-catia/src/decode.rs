@@ -613,7 +613,7 @@ fn finish_decode(
         display_stream = None;
     }
     if let Some(stream) = display_stream {
-        if crate::surfacic_mesh::attach(ctx, tables, stream, &mut ir, &mut report)? {
+        if crate::surfacic_mesh::attach(tables, stream, &mut ir, &mut report) {
             tables_unread = false;
         }
     }
@@ -2540,46 +2540,39 @@ fn finish_decode(
             .map_or_else(std::collections::BTreeMap::new, |(scene, mds)| {
                 scene.symbols(mds)
             });
-        let stated_design = ir.design.clone();
-        let definitions = ir.model.product_definitions.clone();
-        let reported = report.losses.len();
-        match ctx.run_part(|| {
-            crate::design_v11::project(
-                ctx,
-                &mut ir,
-                &native,
-                &modeling_graph_scope,
-                &crate::design_v11::Records {
-                    named: &named,
-                    reports: &reports,
-                    elements: &elements,
-                    symbols: &symbols,
-                    parameters: &formula_transfer.parameters,
-                    programs: &formula_transfer.programs,
-                    table: formula_transfer.table.as_ref(),
-                    constraints: &design_feature_transfer.constraints,
-                    operations: &design_feature_transfer.operations,
-                },
-                &mut report.losses,
-            )
-        })? {
-            Err(error) => {
-                ir.design = stated_design;
-                ir.model.product_definitions = definitions;
-                report.losses.truncate(reported);
-                report.losses.push(
-                    cadmpeg_ir::unknown::part::Cause::Undecoded
-                        .note(format!("catia v11 design layer is not stated: {error}")),
-                );
-            }
-            Ok(faces) => {
-                selected = faces;
-                let mut stated =
-                    cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
-                crate::design_v11::mark_parameter_exactness(&ir, &mut stated)?;
-                crate::design_v11::mark_inferred_booleans(&ir, &mut stated)?;
-                annotations = stated.build();
-            }
+        let projected = cadmpeg_ir::design::projection::project_layer(
+            ctx,
+            &cadmpeg_ir::codec_id!("catia"),
+            &mut ir,
+            &mut report.losses,
+            |ir, losses| {
+                crate::design_v11::project(
+                    ctx,
+                    ir,
+                    &native,
+                    &modeling_graph_scope,
+                    &crate::design_v11::Records {
+                        named: &named,
+                        reports: &reports,
+                        elements: &elements,
+                        symbols: &symbols,
+                        parameters: &formula_transfer.parameters,
+                        programs: &formula_transfer.programs,
+                        table: formula_transfer.table.as_ref(),
+                        constraints: &design_feature_transfer.constraints,
+                        operations: &design_feature_transfer.operations,
+                    },
+                    losses,
+                )
+            },
+        )?;
+        if let Some(faces) = projected {
+            selected = faces;
+            let mut stated =
+                cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut annotations));
+            crate::design_v11::mark_parameter_exactness(&ir, &mut stated)?;
+            crate::design_v11::mark_inferred_booleans(&ir, &mut stated)?;
+            annotations = stated.build();
         }
     }
     let owners = transfer_presentation(
@@ -2952,10 +2945,7 @@ fn state_root<'i>(
 ) -> Result<Option<&'i mut cadmpeg_ir::products::ProductDefinition>, CodecError> {
     ir.state_root_definition(
         ctx,
-        cadmpeg_ir::ids::ProductDefinitionId::compose(
-            &cadmpeg_ir::identity_namespace!("catia", "model", "product-definition"),
-            cadmpeg_ir::identity_key!("root"),
-        ),
+        crate::design_v11::root_definition_id(),
         cadmpeg_ir::products::ExternalDocument::default(),
     )
 }

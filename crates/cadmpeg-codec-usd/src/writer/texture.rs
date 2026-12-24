@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_core::decode::CompanionError;
 use cadmpeg_ir::appearance::{Appearance, TextureAssetId, TextureRef};
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -159,7 +160,11 @@ impl<'ir> Writer<'ir, '_> {
                     return Some(uri.to_string());
                 }
                 let opened = self.assets.map_or_else(
-                    || Err("no asset source was given".to_owned()),
+                    || {
+                        Err(CompanionError::Unread(
+                            "no asset source was given".to_owned(),
+                        ))
+                    },
                     |assets| assets.open(None, uri.as_str(), usdz::MAX_MEMBER),
                 );
                 match opened {

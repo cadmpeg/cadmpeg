@@ -3,8 +3,7 @@
 use super::super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
 use super::{
     compact_radial_circle_index, dimensioned_relation_carrier,
-    project_relation_point_dimensioned_circles, radial_dimension_radius, DimensionedCurveNative,
-    DimensionedRelationCarrier,
+    project_relation_point_dimensioned_circles, DimensionedCurveNative, DimensionedRelationCarrier,
 };
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
@@ -902,16 +901,16 @@ fn radial_dimensions_normalize_radius_and_diameter_displays() {
     };
 
     assert_eq!(
-        radial_dimension_radius(&parameter(Some(DimensionDisplay::Radius), 2.0)),
+        parameter(Some(DimensionDisplay::Radius), 2.0).radius(),
         Some(2.0)
     );
     assert_eq!(
-        radial_dimension_radius(&parameter(Some(DimensionDisplay::Diameter), 4.0)),
+        parameter(Some(DimensionDisplay::Diameter), 4.0).radius(),
         Some(2.0)
     );
-    assert_eq!(radial_dimension_radius(&parameter(None, 2.0)), None);
+    assert_eq!(parameter(None, 2.0).radius(), None);
     assert_eq!(
-        radial_dimension_radius(&parameter(Some(DimensionDisplay::Radius), -2.0)),
+        parameter(Some(DimensionDisplay::Radius), -2.0).radius(),
         None
     );
 }

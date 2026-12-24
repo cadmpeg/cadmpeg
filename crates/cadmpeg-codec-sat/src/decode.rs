@@ -545,10 +545,12 @@ fn build_result(
         FORMAT,
         remainder.unknowns,
     )?;
-    for part in given_up {
-        body.losses
-            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
+    body.losses.extend(GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+    )?);
     Ok(Decoded {
         ir,
         body,

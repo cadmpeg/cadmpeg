@@ -247,7 +247,7 @@ fn open<'a>(
             member: None,
             view,
         }),
-        CompanionLoad::Unavailable(reason) => Err(reason),
+        CompanionLoad::Unavailable(error) => Err(error.to_string()),
     })
 }
 

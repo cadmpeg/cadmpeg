@@ -1288,8 +1288,8 @@ mod tests;
 
 use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
-    bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, WalkedSweep, WalkedThread,
-    WalkedThreadEnd, V,
+    bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, WalkedMirror, WalkedSweep,
+    WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -7680,9 +7680,16 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("mirror body flag"));
     }
     r.st.sk.set_mirror(true);
+    let plane_at = r.p;
     let plane = r.ptr(None);
     r.st.sk.set_mirror(false);
     let plane = plane?;
+    if let (V::Str(name), Some(plane)) = (n.get("name"), r.entity_from(plane_at)) {
+        r.mirrors.push(WalkedMirror {
+            name: name.clone(),
+            plane,
+        });
+    }
     if plane.obj_class() == Some("moSingleFaceRef_w")
         && !isclass(r, r.p, &["moMatrixIndexHelper_c"])?
     {

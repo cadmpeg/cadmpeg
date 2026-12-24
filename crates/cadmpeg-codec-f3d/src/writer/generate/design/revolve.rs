@@ -20,7 +20,9 @@ use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::topology::{BodyKind, Sense};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::extrude::profile::{ProfileLoop, ProfileRegion};
 use super::extrude::{self, add, distance_to_axis, dot, point, scale, sub, unique, vector};
@@ -447,39 +449,6 @@ fn turn<'a>(
     }
 }
 
-/// A face of the body, as the matching reads it; points and lengths in mm.
-#[derive(Clone, Copy)]
-enum Shape {
-    Plane {
-        origin: [f64; 3],
-        normal: [f64; 3],
-    },
-    Cylinder {
-        origin: [f64; 3],
-        axis: [f64; 3],
-        radius: f64,
-    },
-    /// A right circular cone whose radius is `radius` at `origin` and
-    /// changes by `slope` per unit of travel along `axis`.
-    Cone {
-        origin: [f64; 3],
-        axis: [f64; 3],
-        radius: f64,
-        slope: f64,
-    },
-    Sphere {
-        center: [f64; 3],
-        radius: f64,
-    },
-    Torus {
-        center: [f64; 3],
-        axis: [f64; 3],
-        major: f64,
-        minor: f64,
-    },
-    Other,
-}
-
 /// The kind of surface a profile curve sweeps about the axis.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -492,58 +461,20 @@ enum Kind {
 
 /// The body's faces.
 struct Faces<'a> {
-    shapes: Vec<(&'a FaceId, Shape)>,
+    surfaces: Vec<(&'a FaceId, Option<&'a SolvedSurfaceGeometry>)>,
     linear: f64,
     angular: f64,
 }
 
 impl<'a> Faces<'a> {
     fn new(bodies: &BodyFaces<'a>, body: &BodyId, linear: f64, angular: f64) -> Self {
-        let shapes = bodies
+        let surfaces = bodies
             .of(body)
             .into_iter()
-            .map(|(face, surface)| {
-                let sign = match face.sense {
-                    Sense::Forward => 1.0,
-                    Sense::Reversed => -1.0,
-                };
-                let shape = match surface {
-                    Some(SolvedSurfaceGeometry::Plane(plane)) => Shape::Plane {
-                        origin: point(plane.origin().get()),
-                        normal: scale(vector(plane.frame().axis().as_raw()), sign),
-                    },
-                    Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => Shape::Cylinder {
-                        origin: point(cylinder.origin().get()),
-                        axis: vector(cylinder.frame().axis().as_raw()),
-                        radius: cylinder.radius().get(),
-                    },
-                    Some(SolvedSurfaceGeometry::Cone(cone))
-                        if (cone.ratio().get() - 1.0).abs() <= angular =>
-                    {
-                        Shape::Cone {
-                            origin: point(cone.origin().get()),
-                            axis: vector(cone.frame().axis().as_raw()),
-                            radius: cone.radius().get(),
-                            slope: cone.half_angle().get().portable_tan(),
-                        }
-                    }
-                    Some(SolvedSurfaceGeometry::Sphere(sphere)) => Shape::Sphere {
-                        center: point(sphere.center().get()),
-                        radius: sphere.radius().get().abs(),
-                    },
-                    Some(SolvedSurfaceGeometry::Torus(torus)) => Shape::Torus {
-                        center: point(torus.center().get()),
-                        axis: vector(torus.frame().axis().as_raw()),
-                        major: torus.major_radius().get(),
-                        minor: torus.minor_radius().get().abs(),
-                    },
-                    _ => Shape::Other,
-                };
-                (&face.id, shape)
-            })
+            .map(|(face, surface)| (&face.id, surface))
             .collect();
         Self {
-            shapes,
+            surfaces,
             linear,
             angular,
         }
@@ -563,18 +494,20 @@ impl<'a> Faces<'a> {
         for &curve in curves {
             let (kind, samples) = self.sweep(sketch, frame, curve, axis)?;
             let side = unique(
-                self.shapes
+                self.surfaces
                     .iter()
-                    .filter(|(_, shape)| {
-                        self.about(*shape, kind, axis)
-                            && samples.iter().all(|at| self.holds(*shape, *at))
+                    .filter(|(_, surface)| {
+                        surface.is_some_and(|surface| {
+                            self.about(surface, kind, axis)
+                                && samples.iter().all(|at| self.holds(surface, *at))
+                        })
                     })
                     .map(|(face, _)| *face),
             )?;
             sides.push(side);
         }
         let distinct = sides.iter().collect::<BTreeSet<_>>().len();
-        (distinct == sides.len() && sides.len() == self.shapes.len()).then_some(sides)
+        (distinct == sides.len() && sides.len() == self.surfaces.len()).then_some(sides)
     }
 
     /// The surface `curve` sweeps about `axis`, and three of its points in
@@ -644,65 +577,37 @@ impl<'a> Faces<'a> {
         }
     }
 
-    /// Whether `shape` is a surface of kind `kind` about `line`.
-    fn about(&self, shape: Shape, kind: Kind, line: &ModelLine) -> bool {
-        let along = |direction: [f64; 3]| {
-            (dot(direction, line.direction).abs() - 1.0).abs() <= self.angular
+    /// Whether `surface` is a surface of kind `kind` about `line`.
+    fn about(&self, surface: &SolvedSurfaceGeometry, kind: Kind, line: &ModelLine) -> bool {
+        let along = |direction: &UnitVector3| {
+            (dot(vector(direction.as_raw()), line.direction).abs() - 1.0).abs() <= self.angular
         };
-        let on = |at: [f64; 3]| distance_to_axis(at, line.origin, line.direction) <= self.linear;
-        match (shape, kind) {
-            (Shape::Plane { normal, .. }, Kind::Plane) => along(normal),
-            (Shape::Cylinder { origin, axis, .. }, Kind::Cylinder)
-            | (Shape::Cone { origin, axis, .. }, Kind::Cone)
-            | (
-                Shape::Torus {
-                    center: origin,
-                    axis,
-                    ..
-                },
-                Kind::Torus,
-            ) => along(axis) && on(origin),
-            (Shape::Sphere { center, .. }, Kind::Sphere) => on(center),
+        let on = |at: FinitePoint3| {
+            distance_to_axis(point(at.get()), line.origin, line.direction) <= self.linear
+        };
+        match (surface, kind) {
+            (SolvedSurfaceGeometry::Plane(plane), Kind::Plane) => along(plane.frame().axis()),
+            (SolvedSurfaceGeometry::Cylinder(cylinder), Kind::Cylinder) => {
+                along(cylinder.frame().axis()) && on(cylinder.origin())
+            }
+            (SolvedSurfaceGeometry::Cone(cone), Kind::Cone) => {
+                (cone.ratio().get() - 1.0).abs() <= self.angular
+                    && along(cone.frame().axis())
+                    && on(cone.origin())
+            }
+            (SolvedSurfaceGeometry::Torus(torus), Kind::Torus) => {
+                along(torus.frame().axis()) && on(torus.center())
+            }
+            (SolvedSurfaceGeometry::Sphere(sphere), Kind::Sphere) => on(sphere.center()),
             _ => false,
         }
     }
 
-    /// Whether `shape` holds the point `at`.
-    fn holds(&self, shape: Shape, at: [f64; 3]) -> bool {
-        let near = |gap: f64| gap.abs() <= self.linear;
-        match shape {
-            Shape::Plane { origin, normal } => near(dot(sub(at, origin), normal)),
-            Shape::Cylinder {
-                origin,
-                axis,
-                radius,
-            } => near(distance_to_axis(at, origin, axis) - radius),
-            Shape::Cone {
-                origin,
-                axis,
-                radius,
-                slope,
-            } => {
-                let travel = dot(sub(at, origin), axis);
-                let off = distance_to_axis(at, origin, axis);
-                near(off - (radius + travel * slope)) || near(off - (radius - travel * slope))
-            }
-            Shape::Sphere { center, radius } => {
-                let offset = sub(at, center);
-                near(dot(offset, offset).sqrt() - radius)
-            }
-            Shape::Torus {
-                center,
-                axis,
-                major,
-                minor,
-            } => {
-                let height = dot(sub(at, center), axis);
-                let off = distance_to_axis(at, center, axis) - major;
-                near(off.portable_hypot(height) - minor)
-            }
-            Shape::Other => false,
-        }
+    /// Whether `surface` holds the point `at`.
+    fn holds(&self, surface: &SolvedSurfaceGeometry, at: [f64; 3]) -> bool {
+        surface
+            .signed_distance(Point3::from(at))
+            .is_some_and(|distance| distance.abs() <= self.linear)
     }
 }
 

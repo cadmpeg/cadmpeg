@@ -650,11 +650,7 @@ fn give_up_entry(
             cadmpeg_ir::ids::Identity::from(id),
         ));
     } else {
-        let error = match cause {
-            Cause::Unreadable => CodecError::Malformed(why),
-            Cause::Undecoded => CodecError::NotImplemented(why),
-        };
-        given_up.push(ctx.give_up_part(part, cause, error)?);
+        given_up.push(ctx.give_up_part(part, cause, cause.error(why))?);
     }
     Ok(())
 }

@@ -5,6 +5,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 use super::super::records::DesignRecords;
@@ -152,50 +153,11 @@ pub(in crate::validate) fn visit_states<'a>(
         (Forest::of_process_states(evaluations, states, &scope), true),
     ] {
         let (bottoms, children) = forest.branches();
-        let resolved_bottoms: Vec<(_, Option<State<'_>>)> =
-            if bottoms.len() >= 2 && cadmpeg_core::parallelism() >= 2 {
-                let jobs: Vec<_> = bottoms.into_iter().collect();
-                let out = std::sync::Mutex::new(
-                    std::iter::repeat_with(|| None)
-                        .take(jobs.len())
-                        .collect::<Vec<Option<Option<State<'_>>>>>(),
-                );
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let workers = cadmpeg_core::parallelism().min(jobs.len());
-                let work = || {
-                    let mut local = Vec::new();
-                    loop {
-                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some((below, _)) = jobs.get(at) else {
-                            break;
-                        };
-                        local.push((at, resolver.bottom(false, *below)));
-                    }
-                    if !local.is_empty() {
-                        let mut out = out
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        for (at, state) in local {
-                            out[at] = Some(state);
-                        }
-                    }
-                };
-                cadmpeg_core::parallelism::join_pool(workers - 1, &work, work);
-                let out = out
-                    .into_inner()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                jobs.into_iter()
-                    .zip(out)
-                    .map(|((_, roots), state)| (roots, state.flatten()))
-                    .collect()
-            } else {
-                bottoms
-                    .into_iter()
-                    .map(|(below, roots)| (roots, resolver.bottom(false, below)))
-                    .collect()
-            };
+        let bottoms: Vec<_> = bottoms.into_iter().collect();
+        let resolved = Schedule::at_once(cadmpeg_core::parallelism())
+            .map(bottoms.len(), |at| resolver.bottom(false, bottoms[at].0));
         let mut walked = Ok(());
-        for (roots, state) in resolved_bottoms {
+        for ((_, roots), state) in bottoms.into_iter().zip(resolved) {
             let Some(state) = state else {
                 continue;
             };

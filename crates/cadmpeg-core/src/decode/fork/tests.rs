@@ -9,8 +9,8 @@ use crate::parallelism::Schedule;
 use crate::CodecError;
 
 use super::super::{
-    Companion, Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit,
-    ResourceLimits, Rollback,
+    Companion, CompanionError, Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy,
+    ResourceLimit, ResourceLimits, Rollback,
 };
 use super::{ForkOptions, Forked};
 
@@ -174,6 +174,36 @@ fn a_refusal_at_every_position_matches_the_items_run_in_order() {
     }
 }
 
+/// A step that fails at any item gives the error and the charges of the items
+/// run in order up to it, and no charge of a later item.
+#[test]
+fn a_failing_step_ends_the_map_as_the_items_run_in_order_end() {
+    let items: Vec<u64> = (0..24).collect();
+    let run_to = |failing: u64, limit: u64, workers: usize| {
+        let arena = DecodeArena::new();
+        let policy = policy(limit, 1 << 20, 1 << 20, 8);
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        let result = ctx.try_map_ordered_with(Schedule::at_once(workers), &items, |ctx, &item| {
+            ctx.charge_entities(item + 1, "item entities")
+                .map_err(|error| error.to_string())?;
+            if item == failing {
+                return Err(format!("item {item}"));
+            }
+            Ok(item)
+        });
+        (result, format!("{:?}", ctx.budget.state()))
+    };
+    for failing in 0..=24 {
+        for limit in [1 << 20, 100] {
+            let expected = run_to(failing, limit, 1);
+            assert_eq!(expected.0.is_ok(), failing == 24 && limit > 300);
+            for workers in 2..=8 {
+                assert_eq!(run_to(failing, limit, workers), expected);
+            }
+        }
+    }
+}
+
 #[test]
 fn random_items_and_limits_match_the_items_run_in_order() {
     let mut random = Random(0x5eed);
@@ -276,7 +306,7 @@ fn a_fork_inside_a_fork_draws_from_the_outer_pool() {
 struct OneFile;
 
 impl Companions for OneFile {
-    fn open(&self, _: Option<&str>, path: &str, _: u64) -> Result<Companion, String> {
+    fn open(&self, _: Option<&str>, path: &str, _: u64) -> Result<Companion, CompanionError> {
         Ok(Companion {
             id: path.to_owned(),
             bytes: vec![1, 2, 3],
@@ -974,4 +1004,78 @@ fn a_nested_wait_does_not_block_on_its_own_admission_window() {
     let committed = outcome.recv_timeout(Duration::from_secs(30));
     parked::release(2);
     assert_eq!(committed, Ok(3), "the fan-out hung");
+}
+
+#[test]
+fn single_item_with_beside_runs_both_on_concurrent_forks() {
+    let pool = worker_pool(2);
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let arrived = Mutex::new((None::<std::thread::ThreadId>, None::<std::thread::ThreadId>));
+    let changed = std::sync::Condvar::new();
+    let wait_for_peer = |is_beside: bool| {
+        let id = std::thread::current().id();
+        let mut guard = arrived.lock().unwrap();
+        if is_beside {
+            guard.1 = Some(id);
+        } else {
+            guard.0 = Some(id);
+        }
+        changed.notify_all();
+        let (guard, timeout) = changed
+            .wait_timeout_while(guard, Duration::from_secs(5), |pair| {
+                pair.0.is_none() || pair.1.is_none()
+            })
+            .unwrap();
+        assert!(!timeout.timed_out(), "item and beside did not overlap");
+        assert_ne!(guard.0, guard.1, "item and beside shared a thread");
+    };
+    let items = [7_u64];
+    let (forks, beside) = ctx.fan_out(
+        &pool,
+        options(2, None),
+        &items,
+        |_| 0,
+        &|local, &weight| {
+            assert_eq!(entities(local), 0);
+            wait_for_peer(false);
+            local.charge_entities(weight, "item").ok().map(|()| weight)
+        },
+        Some(|local: &DecodeContext<'_>| {
+            assert_eq!(entities(local), 0);
+            wait_for_peer(true);
+            local.charge_entities(5, "beside").ok().map(|()| 5)
+        }),
+    );
+    assert_eq!(entities(&ctx), 0);
+    let beside = beside.expect("beside fork");
+    assert_eq!(forks.len(), 1);
+    assert_eq!(forks[0].value, 7);
+    assert_eq!(beside.value, 5);
+    assert!(ctx.commit_fork(&forks[0]));
+    assert!(ctx.commit_fork(&beside));
+    assert_eq!(entities(&ctx), 12);
+}
+
+#[test]
+fn empty_items_with_beside_stays_serial() {
+    let pool = worker_pool(2);
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let items: [u64; 0] = [];
+    let ran = std::sync::atomic::AtomicBool::new(false);
+    let (forks, beside) = ctx.fan_out(
+        &pool,
+        options(2, None),
+        &items,
+        |_| 0,
+        &|_, _| Some(()),
+        Some(|_: &DecodeContext<'_>| {
+            ran.store(true, Ordering::SeqCst);
+            Some(1_u64)
+        }),
+    );
+    assert!(forks.is_empty());
+    assert!(beside.is_none());
+    assert!(!ran.load(Ordering::SeqCst));
 }

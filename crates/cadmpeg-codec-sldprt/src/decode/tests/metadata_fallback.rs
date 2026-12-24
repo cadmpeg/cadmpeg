@@ -78,6 +78,15 @@ fn decode_surfaces_preview_and_solidworks_xml_metadata() {
         ),
     ));
 
+    let container = SldprtCodec
+        .decode(
+            &mut Cursor::new(&source),
+            &DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("decode the container");
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .expect("decode metadata fixture");
@@ -88,6 +97,16 @@ fn decode_surfaces_preview_and_solidworks_xml_metadata() {
         .expect("source metadata")
         .attributes;
     assert_eq!(attributes["png_preview_0_width"], "640");
+    assert_eq!(attributes["parasolid_description"], "partition body");
+    assert_eq!(
+        &container
+            .ir()
+            .source
+            .as_ref()
+            .expect("source metadata")
+            .attributes,
+        attributes
+    );
     assert_eq!(attributes["png_preview_0_height"], "480");
     assert_eq!(attributes["png_preview_0_color_type"], "6");
     for key in [

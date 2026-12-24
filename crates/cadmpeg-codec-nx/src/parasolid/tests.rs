@@ -6,6 +6,7 @@ use crate::test_support::decode_prt;
 use crate::test_support::test_prt::prt_with_partition;
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_parasolid::test_support::transmit::transmit_header_of;
 
 use crate::container;
 use crate::parasolid::{self, StreamKind};
@@ -14,6 +15,7 @@ use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_bytes::zlib_compress_at_level;
 use crate::test_support::test_om::segment_stream_payload;
 use crate::test_support::test_prt::prt_with_named_payloads;
+use crate::test_support::test_prt::prt_with_streams;
 use crate::test_support::test_prt::single_part_prt;
 use crate::test_support::test_streams::parasolid_entity_records_stream;
 use crate::test_support::test_streams::partition_stream;
@@ -608,6 +610,42 @@ fn extraction_uses_ordered_segment_wrappers_in_indexed_payloads() {
     assert_eq!(streams.len(), 1);
     assert_eq!(streams[0].kind(), StreamKind::Deltas);
     assert_eq!(streams[0].schema_token(), Some(&token("SCH_REAL_1_9999")));
+}
+
+#[test]
+fn a_mesh_file_joins_the_partition_or_plain_stream_directly_before_it() {
+    let partition = b": TRANSMIT FILE (partition) created by test".as_slice();
+    let deltas = b": TRANSMIT FILE (deltas) created by test".as_slice();
+    let plain = b": TRANSMIT FILE created by test".as_slice();
+    let mesh = b": MESH FILE created by test".as_slice();
+    for (order, kept, receiver) in [
+        (vec![partition, mesh], 1, Some(0)),
+        (vec![plain, mesh], 1, Some(0)),
+        (vec![partition, plain, mesh], 2, Some(1)),
+        (vec![partition, mesh, mesh], 2, Some(0)),
+        (vec![partition, deltas, mesh], 3, None),
+        (vec![mesh, partition], 2, None),
+    ] {
+        let members = order
+            .iter()
+            .map(|description| transmit_header_of(description, b"SCH_999_13006", None))
+            .collect::<Vec<_>>();
+        let file = prt_with_streams(&members.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        let streams = extract_streams(&file);
+        let order = order
+            .iter()
+            .map(|description| String::from_utf8_lossy(description))
+            .collect::<Vec<_>>();
+        assert_eq!(streams.len(), kept, "{order:?}");
+        let receivers = streams
+            .iter()
+            .enumerate()
+            .filter(|(_, stream)| stream.mesh_file.is_some())
+            .map(|(at, _)| at)
+            .collect::<Vec<_>>();
+        assert_eq!(receivers, Vec::from_iter(receiver), "{order:?}");
+        assert!(streams.iter().all(|stream| !stream.inflated.is_empty()));
+    }
 }
 
 fn indexed_member_payload(header: &[u8], member: &[u8]) -> Vec<u8> {

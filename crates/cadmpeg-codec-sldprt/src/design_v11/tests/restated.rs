@@ -24,8 +24,9 @@ fn read_fixture(diameter: f64) -> (CadIr, crate::design_read::DesignRead) {
     }
     (ir, read)
 }
-use crate::design_read::relations::{SketchConstraintDefinitionInput as Kind, SketchLocus};
+use crate::design_read::relations::SketchConstraintDefinitionInput as Kind;
 use crate::design_read::sketches::{EllipseRadii, SketchEntity, SketchGeometryDefinition};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::scalar::{Angle, Length};
 
 /// Adds the sketch point `id` at (50, 0) of the record `native_ref` to the

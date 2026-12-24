@@ -30,7 +30,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::{DecodeContext, LimitScope, ResourceDimension, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -389,14 +388,6 @@ fn resolved_stateless(
 ) -> Result<bool, CodecError> {
     ir.is_stateless(&feature.id, configuration)
         .map_err(|error| CodecError::malformed(error.to_string()))
-}
-
-/// `CadIr::is_stateless` in a configuration that overrides nothing (§5.4):
-/// the feature is suppressed, or its operation cannot change a state; an
-/// `Unresolved` operation is judged by its family.
-fn stateless(feature: &Feature) -> bool {
-    matches!(feature.suppressed, Some(Dimension::Literal(true)))
-        || feature.definition.operation.cannot_change_state()
 }
 
 /// The evaluation id of a configuration's state, in the configuration id's

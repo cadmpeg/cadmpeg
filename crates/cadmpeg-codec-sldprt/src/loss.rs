@@ -71,6 +71,9 @@ pub(crate) enum SldprtLossCode {
     /// Configuration-property carrier stores its properties in a form the
     /// decoder does not read.
     MetadataConfigurationPropertyCarrierUnsupported,
+    /// A configuration-property name states several identifiers or an
+    /// identifier that several records have.
+    MetadataConfigurationPropertyAliasAmbiguous,
     /// Configuration-property record has no supported literal scalar fact.
     MetadataConfigurationPropertyValueUnsupported,
 
@@ -900,8 +903,8 @@ pub(crate) enum SldprtLossCode {
     /// whose name is neither `Depth` nor `D1`.
     DesignExtrudeDepthAssumed,
     /// Extrudes whose Boolean operation is the subtraction that form code 1
-    /// of their `moICE_c` object states on most objects; objects that add
-    /// material also store that code.
+    /// or 5 of their `moICE_c` object states on most objects; objects that
+    /// add material can also store those codes.
     DesignExtrudeOperationAssumed,
     /// Extrudes that start on their profile plane where no start object of
     /// their feature-input object has its written form.
@@ -1475,6 +1478,9 @@ impl SldprtLossCode {
             Self::MetadataConfigurationPropertyCarrierUnsupported => {
                 "metadata.configuration-property-carrier-unsupported"
             }
+            Self::MetadataConfigurationPropertyAliasAmbiguous => {
+                "metadata.configuration-property-alias-ambiguous"
+            }
             Self::MetadataConfigurationPropertyValueUnsupported => {
                 "metadata.configuration-property-value-unsupported"
             }
@@ -1881,6 +1887,7 @@ impl SldprtLossCode {
             | Self::MetadataDefaultAliasAmbiguous
             | Self::MetadataConfigurationPropertyOwnerAmbiguous
             | Self::MetadataConfigurationPropertyCarrierUnsupported
+            | Self::MetadataConfigurationPropertyAliasAmbiguous
             | Self::MetadataConfigurationPropertyValueUnsupported
             | Self::MetadataDefaultValueUnsupported => Severity::Warning,
             Self::MetadataMassPropertiesNotCompared => Severity::Warning,
@@ -2085,6 +2092,7 @@ impl SldprtLossCode {
             | Self::MetadataDefaultAliasAmbiguous
             | Self::MetadataConfigurationPropertyOwnerAmbiguous
             | Self::MetadataConfigurationPropertyCarrierUnsupported
+            | Self::MetadataConfigurationPropertyAliasAmbiguous
             | Self::MetadataConfigurationPropertyValueUnsupported
             | Self::MetadataDefaultValueUnsupported => LossTaxonomy::AttributesNotTransferred,
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
@@ -2589,6 +2597,7 @@ mod tests {
                 "metadata.mass-properties-not-compared",
                 "metadata.configuration-property-owner-ambiguous",
                 "metadata.configuration-property-carrier-unsupported",
+                "metadata.configuration-property-alias-ambiguous",
                 "metadata.configuration-property-value-unsupported",
                 "config.active-identity-unresolved",
                 "config.active-partition-mismatch",
