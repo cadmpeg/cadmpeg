@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Detection and container inspection of standalone transmit files.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
@@ -24,9 +25,17 @@ pub(crate) fn confidence(prefix: &[u8]) -> Confidence {
     }
 }
 
-/// The losses of the preamble lines outside the entry grammar.
-pub(crate) fn preamble_losses(preamble: &TransmitFile<'_>) -> Vec<LossNote> {
-    preamble
+/// The preamble entries as source attributes, keyed
+/// `preamble.<part>.<KEY>` by the number of their `**PART<n>;` section, and the
+/// losses of the preamble text that they do not state.
+///
+/// A key that repeats in one section keeps each value: the `k`-th entry with
+/// that key, from the second on, takes the first free key
+/// `preamble.<part>.<KEY>#<k>`.
+pub(crate) fn preamble_metadata(
+    preamble: &TransmitFile<'_>,
+) -> (BTreeMap<String, String>, Vec<LossNote>) {
+    let mut losses = preamble
         .noncanonical_lines
         .iter()
         .map(|offset| {
@@ -35,16 +44,7 @@ pub(crate) fn preamble_losses(preamble: &TransmitFile<'_>) -> Vec<LossNote> {
                  `KEY=value;` line; the line is not transferred"
             ))
         })
-        .collect()
-}
-
-/// The preamble entries as source attributes, keyed
-/// `preamble.<part>.<KEY>` by the number of their `**PART<n>;` section.
-///
-/// A key that repeats in one section keeps each value: the `k`-th entry with
-/// that key, from the second on, takes the first free key
-/// `preamble.<part>.<KEY>#<k>`.
-pub(crate) fn preamble_attributes(preamble: &TransmitFile<'_>) -> BTreeMap<String, String> {
+        .collect();
     let mut attributes = BTreeMap::new();
     for entry in &preamble.entries {
         let key = format!(
@@ -58,9 +58,32 @@ pub(crate) fn preamble_attributes(preamble: &TransmitFile<'_>) -> BTreeMap<Strin
             ordinal += 1;
             name = format!("{key}#{ordinal}");
         }
-        attributes.insert(name, String::from_utf8_lossy(entry.value).into_owned());
+        insert_text(&mut attributes, &name, entry.value, &mut losses);
     }
-    attributes
+    (attributes, losses)
+}
+
+/// Puts the header text `stored` into `attributes` under `name`, and charges
+/// what the attribute does not keep of it.
+pub(crate) fn insert_text(
+    attributes: &mut BTreeMap<String, String>,
+    name: &str,
+    stored: &[u8],
+    losses: &mut Vec<LossNote>,
+) {
+    let text = String::from_utf8_lossy(stored);
+    if matches!(text, Cow::Owned(_)) {
+        losses.push(XtLossCode::HeaderMetadataNoncanonical.note(format!(
+            "the text of source attribute `{name}` is not UTF-8; U+FFFD stands for each \
+             byte sequence that does not decode"
+        )));
+    }
+    if cadmpeg_core::text::insert_attribute_text(attributes, name.to_owned(), &text) {
+        losses.push(XtLossCode::HeaderMetadataNoncanonical.note(format!(
+            "the control characters in the text of source attribute `{name}` are not \
+             transferred"
+        )));
+    }
 }
 
 /// Inspect one transmit file.
@@ -70,8 +93,9 @@ pub(crate) fn inspect(
 ) -> Result<ContainerSummary, CodecError> {
     let opened = open(root)?;
     let preamble = &opened.preamble;
-    let (layers, mut losses) = opened.layers();
-    losses.splice(0..0, preamble_losses(preamble));
+    let (preamble_attributes, mut losses) = preamble_metadata(preamble);
+    let (layers, layer_losses) = opened.layers();
+    losses.extend(layer_losses);
     let preamble_entry = ContainerEntry {
         name: "preamble".to_owned(),
         role: ContainerRole::Metadata,
@@ -79,7 +103,7 @@ pub(crate) fn inspect(
             VerbatimLabel::Stored,
             u64_from_index(preamble.stream_start),
         ),
-        attributes: preamble_attributes(preamble),
+        attributes: preamble_attributes,
     };
     let mut stream_attributes = BTreeMap::new();
     if let Some(schema) = opened.schema() {

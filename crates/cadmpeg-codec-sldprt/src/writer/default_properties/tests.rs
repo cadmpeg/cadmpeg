@@ -16,10 +16,11 @@ fn unwritten(
     notes: &Annotations,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<std::collections::BTreeMap<String, Held>, cadmpeg_core::CodecError> {
-    Ok(super::unwritten(
+    super::unwritten(
         ir,
         &PropertyReads::default().read(records, notes, None, ctx)?,
-    ))
+        &[],
+    )
 }
 
 const DEFAULT: &str = "docProps/ISolidWorksInformation.xml";

@@ -192,6 +192,7 @@ pub(crate) fn bind_datum_face_history(
         if faces.len() == unreferenced.len() + 1 {
             operands[position].candidate_faces = faces;
             operands[position].unreferenced_candidate_faces = unreferenced;
+            operands[position].past_candidate_faces.clear();
         }
     }
     Ok(())

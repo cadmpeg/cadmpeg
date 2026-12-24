@@ -53,6 +53,30 @@ fn a_compact_circle_edge_takes_its_range_from_its_vertices_and_marker() {
 }
 
 #[test]
+fn a_conic_edge_range_starts_at_zero_on_either_side_of_the_seam() {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+
+    let circle = unit_circle();
+    let bound = [crate::xt::emitted::project::LINEAR_RESOLUTION_MM; 2];
+    let top = Point3::new(0.0, 1.0, 0.0);
+    for offset in [-1.0e-15, 0.0, 1.0e-15] {
+        let start = Point3::new(1.0, offset, 0.0);
+        for (ends, marker, closed, last) in [
+            ([start, top], false, false, FRAC_PI_2),
+            ([top, start], true, false, FRAC_PI_2),
+            ([start; 2], false, true, TAU),
+        ] {
+            let (range, reversed) =
+                crate::xt::emitted::project::conic_edge_range(&circle, marker, ends, bound, closed)
+                    .expect("range");
+            assert_eq!(reversed, marker);
+            assert!(range[0].abs() < 1e-12, "{range:?}");
+            assert!((range[1] - last).abs() < 1e-12, "{range:?}");
+        }
+    }
+}
+
+#[test]
 fn a_tolerant_vertex_bounds_a_conic_within_its_tolerance() {
     let circle = unit_circle();
     // The end vertex is 0.002 mm off the circle's plane, inside a stored

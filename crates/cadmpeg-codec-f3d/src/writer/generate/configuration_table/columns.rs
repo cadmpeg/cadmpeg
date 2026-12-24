@@ -227,6 +227,20 @@ impl<'a> Columns<'a> {
         self.features.get(self.records.scope(record)?.id.as_str())
     }
 
+    /// The suppression of each design feature whose stored scope holds one.
+    pub(super) fn suppressions(&self) -> BTreeMap<&FeatureId, bool> {
+        self.records
+            .scopes
+            .iter()
+            .filter_map(|scope| {
+                Some((
+                    self.feature(scope.record_index)?,
+                    scope.stored_suppression()?,
+                ))
+            })
+            .collect()
+    }
+
     /// The target of a column that names the parameter `id`: the owner
     /// record of its stored record, else that record (f3d.md §1.2). `None`
     /// where the target names another parameter.

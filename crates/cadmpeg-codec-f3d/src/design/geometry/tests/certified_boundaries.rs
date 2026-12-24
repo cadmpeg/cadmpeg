@@ -148,7 +148,7 @@ fn a_whole_circle_holds_the_points_inside_it_at_the_height_of_its_ends() {
                     let point = Point2::new(center.u + u, center.v + v);
                     assert_eq!(
                         circle.contains_point(point),
-                        inside,
+                        Some(inside),
                         "{point:?} from {start_angle} to {end_angle}"
                     );
                 }

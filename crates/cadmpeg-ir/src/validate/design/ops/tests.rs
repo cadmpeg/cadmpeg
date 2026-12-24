@@ -1304,7 +1304,7 @@ fn a_bound_sketch_dimension_is_named_by_its_parameter_of_the_owner_scope() {
     distance.name = Some("width".to_owned());
     ir.design.sketch_constraints.push(distance);
     assert_finding(&ir, "binds a parameter states a name");
-    assert_finding(&ir, "a parameter of another scope than the sketch owner's");
+    assert_finding(&ir, "not of its owner's scope");
 }
 
 #[test]

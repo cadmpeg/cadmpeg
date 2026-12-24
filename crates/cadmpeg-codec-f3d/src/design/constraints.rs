@@ -23,8 +23,9 @@ use crate::records::{
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::topology::Sense;
 use std::collections::{HashMap, HashSet};
 
 const EPS_CONSTRAINTS_EXACT_RECTANGULAR_PATTERN_E9: f64 = 1.0e-9;
@@ -898,50 +899,13 @@ fn mapped_sketch_geometry_matches(
         (
             SketchGeometry::Curve(PlanarCurve::Nurbs(first)),
             SketchGeometry::Curve(PlanarCurve::Nurbs(second)),
-        ) => {
-            first.degree() == second.degree()
-                && first.periodic() == second.periodic()
-                && equal_scalars(first.knots(), second.knots())
-                && nurbs_poles_match(first, second, point_matches)
-        }
-        _ => false,
-    }
-}
-
-fn equal_scalars(first: &[f64], second: &[f64]) -> bool {
-    first.len() == second.len()
-        && first
-            .iter()
-            .zip(second)
-            .all(|(first, second)| scalar_close(*first, *second))
-}
-
-fn nurbs_poles_match(
-    first: &PcurveNurbs,
-    second: &PcurveNurbs,
-    point_matches: impl Fn(Point2, Point2) -> bool,
-) -> bool {
-    match (first.pole_rows(), second.pole_rows()) {
-        (
-            PcurveNurbsPoles::Polynomial { points: first },
-            PcurveNurbsPoles::Polynomial { points: second },
-        ) => {
-            first.len() == second.len()
-                && first
-                    .iter()
-                    .zip(second)
-                    .all(|(a, b)| point_matches(a.get(), b.get()))
-        }
-        (
-            PcurveNurbsPoles::Rational { points: first },
-            PcurveNurbsPoles::Rational { points: second },
-        ) => {
-            first.len() == second.len()
-                && first.iter().zip(second).all(|(a, b)| {
-                    point_matches(a.point.get(), b.point.get())
-                        && scalar_close(a.weight.get(), b.weight.get())
-                })
-        }
+        ) => first.is_same_curve(
+            second,
+            Sense::Forward,
+            ParameterRelation::Affine,
+            EPS_CONSTRAINTS_SCALAR_CLOSE_E9,
+            point_matches,
+        ),
         _ => false,
     }
 }

@@ -277,6 +277,43 @@ fn a_periodic_nurbs_inversion_continues_across_the_seam() {
     }
 }
 
+/// A prism over a square ring whose first and last sides part by `slit` at a
+/// height of an eighth and nowhere at the quarter heights.
+fn slit_prism(slit: f64) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::SurfaceId) {
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::math::Point3;
+
+    let heights = [0.0, 0.125, 0.25, 1.0];
+    let mut rows: Vec<Vec<Point3>> = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (1.0, 0.0)]
+        .map(|(x, y)| heights.map(|z| Point3::new(x, y, z)).to_vec())
+        .to_vec();
+    rows[4][1].y -= slit;
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let surface = &mut ir.geometry.surfaces[0];
+    surface.geometry = cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::new(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 0.125, 0.25, 1.0, 1.0], false),
+            NurbsPoleGrid::from_lanes(rows, None).unwrap(),
+            false,
+        )
+        .unwrap(),
+    ));
+    let id = surface.id.clone();
+    (ir, id)
+}
+
+#[test]
+fn a_surface_repeats_only_where_its_whole_sides_meet() {
+    with_carrier(slit_prism(0.0), 1000, |carrier, _| {
+        assert_eq!(carrier.periods, [Some(4.0), None]);
+    });
+    with_carrier(slit_prism(0.5), 1000, |carrier, _| {
+        assert_eq!(carrier.periods, [None, None]);
+    });
+}
+
 /// A smooth strip folded back and forth 16 times along `u`: its folds lie
 /// closer together than the steps of a coarse start grid.
 fn accordion() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::SurfaceId) {

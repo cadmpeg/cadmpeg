@@ -643,7 +643,7 @@
               "value": {
                 "measures": [],
                 "refs": [],
-                "text": "0.78740157480315[in]"
+                "text": "20[mm]"
               }
             }
           },
@@ -665,6 +665,12 @@
           },
           "scope": "alibre:model:product-definition#root",
           "source_settings": {},
+          "unit": [
+            {
+              "power": 1,
+              "symbol": "mm"
+            }
+          ],
           "value": {
             "kind": "number",
             "value": 20.0
@@ -1344,8 +1350,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#141"
             }
@@ -1424,8 +1430,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#55"
             }
@@ -1496,8 +1502,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#80"
             }
@@ -1528,8 +1534,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#93"
             }
@@ -1552,8 +1558,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#98"
             }
@@ -1584,8 +1590,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                -1.0
+                -1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#112"
             }
@@ -1616,8 +1622,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                1.0
+                1.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#119"
             }
@@ -1648,8 +1654,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                0.0,
-                2.0
+                2.0,
+                0.0
               ],
               "pcurve": "alibre:brep:entity#131"
             }
@@ -7264,7 +7270,6 @@
             "kind": "file"
           },
           "units": {
-            "angle": "deg",
             "length": "in"
           }
         }
@@ -7655,7 +7660,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length and angle units, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -8656,7 +8661,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "b7f910b958a433f93caf3914c10c3fdd3b7446774321db66defe7be3fc67c71c",
+    "content_digest": "bc8c253bc27f2714a26a02a0ca692c134e64ee69abe849fbdd588ba34ac1951e",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {},

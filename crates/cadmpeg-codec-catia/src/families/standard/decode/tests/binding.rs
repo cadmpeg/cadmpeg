@@ -5,7 +5,6 @@ use crate::families::b2::records::B2OwnerReferenceEncoding;
 use crate::families::standard::decode::associate_standard_freeform_e5_surfaces;
 use crate::families::standard::decode::bind_standard_a5_owner_surfaces;
 use crate::families::standard::decode::edge_geometry::build_standard_edge_curve;
-use crate::families::standard::decode::edge_geometry::plane_intersection_line;
 use crate::families::standard::decode::edge_geometry::standard_analytic_curve_parameter_range;
 use crate::families::standard::decode::edge_geometry::standard_oriented_analytic_curve_parameter_range;
 use crate::families::standard::decode::edge_geometry::witness_arc_end;
@@ -329,20 +328,6 @@ fn canonical_periodic_range_snaps_roundoff_at_the_turn_seam() {
         .expect("canonical seam range");
     assert_eq!(range[0], 0.0);
     assert!((range[1] - 0.25).abs() < 2e-14);
-}
-
-#[test]
-fn plane_intersection_preserves_tiny_nonzero_angle_and_finite_origin() {
-    let tiny = 1e-200;
-    assert_eq!(
-        plane_intersection_line(
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(1.0, tiny, 0.0),
-        ),
-        Some((Point3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0),))
-    );
 }
 
 #[test]

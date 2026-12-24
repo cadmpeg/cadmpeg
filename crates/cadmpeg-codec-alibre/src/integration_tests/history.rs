@@ -732,6 +732,28 @@ fn a_step_data_stream_that_does_not_read_keeps_the_body_and_charges_the_history(
 }
 
 #[test]
+fn a_record_that_does_not_read_leaves_the_other_records_of_the_history() {
+    let whole = decode(BOX_HOLE);
+    let result = decode(&with_text_replaced(
+        BOX_HOLE,
+        b"#319=REALVALUEPAIR('Text Size',8.25);",
+        b"#319=REALVALUEPAIR('Text Size',8,,5);",
+    ));
+    assert!(!whole.ir().design.features.is_empty());
+    assert_eq!(result.ir().design.features, whole.ir().design.features);
+    assert!(!has_loss(&whole, AlibreLossCode::HistoryRecordUnread));
+    assert!(!has_loss(&result, AlibreLossCode::HistoryStreamUnread));
+    let losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == AlibreLossCode::HistoryRecordUnread.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].message.contains(": #319 ("), "{losses:?}");
+}
+
+#[test]
 fn a_sheet_metal_part_states_its_rule() {
     use cadmpeg_ir::design::ops::sheet_metal::BendAllowance;
     let result = decode(SMP_BOX);

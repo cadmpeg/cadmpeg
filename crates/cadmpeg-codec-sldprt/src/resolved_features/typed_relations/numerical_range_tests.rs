@@ -20,7 +20,23 @@ fn numerical_0922_finite_line_midpoint() {
             end: Point2::new(1e308, 2.),
         },
     );
-    let r = sketch_entity_midpoint(&e).unwrap();
-    println!("SW finite midpoint (1e308,1) returned as {r:?}");
-    assert_eq!(r, Point2::new(1e308, 1.));
+    let point = entity(
+        "point",
+        SketchGeometryDefinition::Point {
+            position: Point2::new(1e308, 1.),
+        },
+    );
+    let definition = SketchConstraintDefinitionInput::Midpoint {
+        point: SketchLocus::Entity(point.id().clone()),
+        entity: e.id().clone(),
+    };
+    let (_, relation) = definition.stated();
+    let entities = [e.clone(), point];
+    let residual = measure::residual(
+        &relation,
+        None,
+        |id| find_profile_entity(&entities, id),
+        &MarkerRounding { reach: 1. },
+    );
+    assert_eq!(residual.map(Residual::off), Some(0.));
 }

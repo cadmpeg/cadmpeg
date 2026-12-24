@@ -1257,7 +1257,7 @@ pub(crate) fn missing_references(part: &Part21) -> Option<LossNote> {
         .collect();
     let rest = if missing.len() > NAMED { ", …" } else { "" };
     Some(AlibreLossCode::HistoryReferenceMissing.note(format!(
-        "the STEP_DATA stream refers to {} instance numbers that it does not hold: {}{rest}",
+        "the STEP_DATA stream refers to {} instance number(s) that no statement that reads states: {}{rest}",
         missing.len(),
         named.join(", ")
     )))
@@ -2291,7 +2291,7 @@ mod tests {
         };
         assert_eq!(
             note.message,
-            "the STEP_DATA stream refers to 1 instance numbers that it does not hold: #212 from #211"
+            "the STEP_DATA stream refers to 1 instance number(s) that no statement that reads states: #212 from #211"
         );
         assert_eq!(history.features.len(), 1);
     }

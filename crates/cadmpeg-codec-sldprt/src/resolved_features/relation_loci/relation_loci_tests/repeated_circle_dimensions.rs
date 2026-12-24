@@ -141,7 +141,11 @@ fn repeated_circle_dimension_is_contradicted_when_any_radius_differs() {
             entities: entities.iter().map(|entity| entity.id().clone()).collect(),
             parameter: parameter.id.clone(),
         };
-    assert!(!relation_contradicts_geometry(Some(&parameter), &definition, &entities,).unwrap());
+    assert!(!relation_contradicts_geometry(
+        Some(&parameter),
+        &definition,
+        &entities,
+    ));
 
     let mut mismatched = entities;
     mismatched[1].geometry = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
@@ -149,5 +153,9 @@ fn repeated_circle_dimension_is_contradicted_when_any_radius_differs() {
         radius: Length::new(2.0).unwrap(),
     })
     .unwrap();
-    assert!(relation_contradicts_geometry(Some(&parameter), &definition, &mismatched,).unwrap());
+    assert!(relation_contradicts_geometry(
+        Some(&parameter),
+        &definition,
+        &mismatched,
+    ));
 }

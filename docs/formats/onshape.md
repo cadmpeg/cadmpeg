@@ -954,7 +954,9 @@ and `type`. Its reference fields are `documentId`, `elementId`,
 `documentMicroversion`, and `configuration`. Optional `name` and `suppressed`
 fields state the instance name and suppression state.
 A `Part` instance also stores `partId`. An `Assembly` instance refers to a
-subassembly definition by document, element, microversion, and configuration.
+subassembly definition by document, element, microversion, and configuration. A
+reference to another document that has no microversion names its state by
+`documentVersion`.
 `subAssemblies` holds the corresponding definition records and their direct
 `instances`. `parts` holds part identities and names.
 
@@ -1096,7 +1098,14 @@ as the bundle's own `documentId`. Two instances of the same part place the same
 product definition. An `Assembly` instance resolves against the `subAssemblies`
 record with the same reference. External reference entries supply an omitted
 `documentMicroversion` through their `microversionId` when the document and
-element identify one microversion.
+element identify one microversion. An entry with another `versionId` than the
+reference's `documentVersion` supplies none. A reference to another document
+without a stated or supplied microversion names the state `documentVersion`:
+two instances that state two versions place two product definitions, and each
+external document states its version. A `parts` or `subAssemblies` record
+without both fields is the record of each version. A reference to another
+document that names no state resolves against the one record that differs from
+it in the state alone, and against none where several do.
 
 A part that binds no final body charges `assembly.reference-unresolved`, and
 its definition leaves its members unstated. For a part of the bundle's own
