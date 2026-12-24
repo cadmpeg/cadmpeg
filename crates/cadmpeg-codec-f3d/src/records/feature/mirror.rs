@@ -7,6 +7,8 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde::{Deserialize, Serialize};
 
+cadmpeg_core::named_optional_field!(deserialize_combine, bool, "combine");
+cadmpeg_core::named_optional_field!(deserialize_combine_offset, u64, "combine_offset");
 cadmpeg_core::named_optional_field!(
     deserialize_construction_plane_scope,
     DesignMirrorConstructionPlaneScope,
@@ -88,7 +90,13 @@ pub(crate) struct DesignMirrorConstruction {
     /// `WorkPlane` scope read from the plane selection identity when no face
     /// candidate gives a plane.
     pub(crate) assumed_plane_scope: Option<DesignMirrorAssumedPlaneScope>,
+    /// Whether each mirrored body merges with its seed, when the settings
+    /// record of the scope is read.
+    pub(crate) combine: Option<Located<bool>>,
 }
+
+/// Type GUID and version of the settings record of a Mirror scope.
+pub(crate) const MIRROR_SETTINGS_TYPE: (&str, u32) = ("C444E6AD-33DC-4877-B037-A3A5518856B1", 1);
 
 /// Stitch tolerance that a parameter owner of the Mirror scope carries.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -195,6 +203,20 @@ struct DesignMirrorConstructionWire {
         deserialize_with = "deserialize_assumed_plane_scope"
     )]
     assumed_plane_scope: Option<DesignMirrorAssumedPlaneScope>,
+    /// Combine setting.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_combine"
+    )]
+    combine: Option<bool>,
+    /// Byte offset of the Combine setting.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_combine_offset"
+    )]
+    combine_offset: Option<u64>,
 }
 
 /// `WorkPlane` scope at a construction-plane selection identity plus one.
@@ -272,6 +294,7 @@ impl TryFrom<DesignMirrorConstructionWire> for DesignMirrorConstruction {
                 (selected, _, _) => selected,
             },
             assumed_plane_scope: wire.assumed_plane_scope,
+            combine: Located::from_wire(wire.combine, wire.combine_offset, "combine")?,
         })
     }
 }
@@ -310,6 +333,8 @@ impl From<DesignMirrorConstruction> for DesignMirrorConstructionWire {
                 .map(|plane| FiniteVector3::from(plane.normal())),
             construction_plane_scope: record.construction_plane_scope,
             assumed_plane_scope: record.assumed_plane_scope,
+            combine: record.combine.map(|combine| combine.value),
+            combine_offset: record.combine.map(|combine| combine.offset),
         }
     }
 }

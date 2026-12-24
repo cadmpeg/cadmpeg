@@ -2,7 +2,7 @@
 //! Circular, mirror and path patterns in the v11 design layer (§6.5).
 
 use cadmpeg_ir::design::construction::Construction;
-use cadmpeg_ir::design::construction::{AxisValue, Relation, Subject};
+use cadmpeg_ir::design::construction::{AxisValue, PlaneValue, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::InstanceIndex;
@@ -16,9 +16,9 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::body::{input, Source, MM_PER_CM};
 use super::read;
@@ -26,6 +26,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::DesignMirrorConstruction;
 use crate::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignPathPatternSettings,
+    DesignPlane,
 };
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::identity::Located;
@@ -36,6 +37,7 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 const SEEDS: &str = "the seeds";
 const MIRROR_PLANE: &str = "the mirror plane";
 const STITCH_TOLERANCE: &str = "the stitch tolerance";
+const COMBINE: &str = "whether each mirrored body merges with its seed";
 
 pub(super) fn pattern(
     seeds: PatternSeeds,
@@ -221,7 +223,7 @@ pub(super) fn mirror(
         .and_then(|stored| stored.seed_feature_scope_record_index.as_ref())
         .and_then(|reference| source.read.scope(scope, reference.value))
         .and_then(|seed| source.read.feature(seed));
-    let seeds = match (feature, stored) {
+    let mut seeds = match (feature, stored) {
         (Some(feature), _) => PatternSeeds::Features {
             features: source.selection(vec![feature], SEEDS),
             method: None,
@@ -237,6 +239,14 @@ pub(super) fn mirror(
         }
         (None, None) => read_seeds(source)?,
     };
+    if let PatternSeeds::Bodies { join, .. } = &mut seeds {
+        *join = stored
+            .and_then(|stored| stored.combine)
+            .map(|combine| combine.value);
+        if join.is_none() {
+            source.unstated(COMBINE);
+        }
+    }
     let layout = match stored {
         Some(stored) => reflection(stored, source),
         None => {
@@ -441,7 +451,7 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
                     ..Witness::default()
                 });
             }
-            (Some(pick), None)
+            (Some(pick), stored.plane.and_then(solved_plane))
         }
     };
     let selection = source.selection(pick.into_iter().collect(), MIRROR_PLANE);
@@ -469,6 +479,27 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         ),
         stitch_tolerance,
     }
+}
+
+/// The plane that history solved for a pick. A mirror does not use an x axis,
+/// so it is the model axis that follows the largest component of the normal,
+/// projected into the plane. An origin plane then gets its stored u axis.
+fn solved_plane(plane: DesignPlane) -> Option<PlaneValue> {
+    let normal = plane.normal();
+    let n = Vector3::from(normal);
+    let [x, y, z] = [n.x.abs(), n.y.abs(), n.z.abs()];
+    let along = if x >= y && x >= z {
+        Vector3::new(0.0, 1.0, 0.0)
+    } else if y >= z {
+        Vector3::new(0.0, 0.0, 1.0)
+    } else {
+        Vector3::new(1.0, 0.0, 0.0)
+    };
+    Some(PlaneValue {
+        origin: plane.origin(),
+        normal,
+        x_axis: UnitVector3::normalized(along - n.scale(along.dot(n)))?,
+    })
 }
 
 /// A path pattern stores its path in its group of role 0x5 and its seeds in

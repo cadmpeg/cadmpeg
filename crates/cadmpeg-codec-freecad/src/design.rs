@@ -49,6 +49,7 @@ macro_rules! required {
     };
 }
 
+mod bend_wall;
 mod binder;
 mod body;
 pub(crate) mod cell_content;
@@ -74,6 +75,7 @@ pub(crate) mod primitive_placement;
 pub(crate) mod resolve;
 mod revolve;
 mod shape_copy;
+mod sheet_metal;
 mod sketch_cache;
 mod sketch_curve;
 mod stored;
@@ -102,6 +104,8 @@ pub(crate) struct DesignObjects<'a> {
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) extensions: &'a [crate::native::ExtensionRecord],
     pub(crate) products: &'a [crate::native::ProductNodeRecord],
+    /// The elements of the decoded shapes.
+    pub(crate) topology: &'a [crate::topology_transfer::TopologyOccurrence],
 }
 
 #[derive(Clone, Copy)]
@@ -138,6 +142,7 @@ pub(crate) fn transfer(
         objects,
         extensions,
         products,
+        topology,
     } = graph;
     let attachment_owners = extensions
         .iter()
@@ -415,6 +420,13 @@ pub(crate) fn transfer(
             );
         }
     }
+    bend_wall::settle(
+        ir,
+        properties,
+        topology,
+        &stored_sketches.sketches,
+        &mut features,
+    );
     append_property_expression_parameters(&mut reads, objects, &properties_by_owner)?;
     offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
     let read = FileParameters {
@@ -498,6 +510,9 @@ fn read_operation(
     } = *sources;
     let (id, kind) = (object.id().as_str(), object.type_name.as_str());
     Ok(match kind {
+        _ if bend_wall::is_bend_wall(object, owned) => {
+            Some(Read::BendWall(bend_wall::read(ctx, owned, links)?))
+        }
         kind if is_body(kind) => {
             body::read(id, owned, links.feature_ids, parent_map).map(Read::Body)
         }
@@ -580,6 +595,9 @@ fn read_operation(
         "Part::Section" => curve::read_section(ctx, owned, links)?.map(Read::Section),
         "Part::ProjectOnSurface" => {
             curve::read_projection(ctx, owned, links)?.map(Read::Projection)
+        }
+        "PartDesign::FeaturePython" | "Part::FeaturePython" => {
+            sheet_metal::read(ctx, owned, links)?
         }
         _ => None,
     })
@@ -1387,16 +1405,15 @@ fn append_operation_parameters(
         "Factor",
     ];
     let owner = feature_id(object)?;
+    let class_names = sheet_metal::parameter_names(properties);
     let mut known = reads[reads_start..]
         .iter()
         .filter(|parameter| parameter.owner.as_ref() == Some(&owner))
         .map(|parameter| parameter.name.clone())
         .collect::<std::collections::HashSet<_>>();
-    for property in properties
-        .iter()
-        .copied()
-        .filter(|property| NAMES.contains(&property.name.as_str()))
-    {
+    for property in properties.iter().copied().filter(|property| {
+        NAMES.contains(&property.name.as_str()) || class_names.contains(&property.name.as_str())
+    }) {
         if matches!(
             property.name.as_str(),
             "Offset" | "Offset2" | "TaperAngle" | "TaperAngle2"
@@ -1470,24 +1487,31 @@ fn append_operation_parameters(
             parameter.value = scalar_text(ctx, property, str::parse::<i64>)?
                 .and_then(Result::ok)
                 .map(StoredValue::Integer);
-        } else if property.name == "Factor" && is_pattern(&object.type_name) {
+        } else if (property.name == "Factor" && is_pattern(&object.type_name))
+            || (property.name == sheet_metal::NEUTRAL_FACTOR
+                && class_names.contains(&sheet_metal::NEUTRAL_FACTOR))
+        {
             parameter.value = Some(StoredValue::Real(value));
         }
         known.insert(property.name.clone());
         reads.push(parameter);
     }
-    if is_property_bag(object, properties) {
+    let is_bag = is_property_bag(object, properties);
+    let is_wall = bend_wall::is_bend_wall(object, properties);
+    if is_bag || is_wall {
         for property in properties.iter().copied().filter(|property| {
             matches!(
                 property.type_name.as_str(),
                 "App::PropertyLength" | "App::PropertyDistance" | "App::PropertyAngle"
-            ) && matches!(
-                property.body,
-                PropertyBody::Persisted {
-                    dynamic: Some(_),
-                    ..
-                }
-            )
+            ) && ((is_wall && bend_wall::DIMENSIONS.contains(&property.name.as_str()))
+                || (is_bag
+                    && matches!(
+                        property.body,
+                        PropertyBody::Persisted {
+                            dynamic: Some(_),
+                            ..
+                        }
+                    )))
         }) {
             if known.contains(&property.name) {
                 continue;

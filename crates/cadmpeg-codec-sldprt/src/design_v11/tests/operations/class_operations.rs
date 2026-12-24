@@ -417,3 +417,83 @@ fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
         assert!(notes.next().is_none());
     }
 }
+
+/// The object of a body split lists its tools and the bodies that they cut. A
+/// list that the walk read in part states neither, nor the pieces.
+#[test]
+fn a_body_split_names_its_tools_and_its_bodies() {
+    use crate::carchive::reader::WalkedEntity;
+    use crate::carchive::references::ReferenceList;
+    use crate::loss::SldprtLossCode;
+    use crate::resolved_features::profiles::ExactProfiles;
+    use cadmpeg_ir::design::ops::body::{Kept, PieceForm, SplitMode, SplitTool};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Plane1" id="5"/><Feature Name="Boss1" id="7"/><Feature Name="Split1" id="9"/></Keywords>"#,
+        &[
+            ("moRefPlane_c", "Plane1", 5),
+            ("moExtrusion_c", "Boss1", 7),
+            ("moSplit_c", "Split1", 9),
+        ],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Split1");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    let body = || Some(WalkedEntity::Body(Some(vec![0, 7, 1, 1])));
+    let plane = || Some(WalkedEntity::Datum(5));
+    for (tools, single, read) in [
+        (Some(vec![plane()]), true, true),
+        (Some(vec![plane(), body()]), false, true),
+        (Some(vec![None]), false, false),
+        (None, false, false),
+    ] {
+        let whole = tools.is_some();
+        let lists = [tools, Some(vec![body()]), Some(vec![body()])];
+        let lists = lists.into_iter().enumerate();
+        let lists = lists.map(|(index, items)| ReferenceList {
+            at: at + index,
+            items,
+        });
+        let mut exact = ExactProfiles::default();
+        exact.insert_reference_lists(&lane.id, lists.collect());
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Split1");
+        let Operation::Split(split) = &feature.definition.operation else {
+            panic!("expected split")
+        };
+        let SplitMode::ByTools {
+            targets: Some(targets),
+            tools,
+            kept,
+            ..
+        } = &split.mode
+        else {
+            panic!("expected a split by tools")
+        };
+        assert_eq!(matches!(tools, SplitTool::Plane(_)), single);
+        let named = |picks: &Picks<_>| matches!(picks, Picks::Named(_));
+        assert_eq!(named(&targets.picks), whole);
+        if let SplitTool::Geometry { tools, .. } = tools {
+            assert_eq!(named(&tools.picks), read);
+        }
+        assert_eq!(
+            matches!(
+                kept,
+                Some(Kept::All {
+                    form: Some(PieceForm::Bodies)
+                })
+            ),
+            whole
+        );
+        let code = SldprtLossCode::DesignSplitPiecesAssumed.kind();
+        assert_eq!(typed.operations.iter().any(|note| note.code == code), whole);
+    }
+}
