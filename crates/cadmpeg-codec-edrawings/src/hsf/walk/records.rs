@@ -5,11 +5,10 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::unknown::part::Cause;
 
 use super::{
-    AxisQuantization, Faces, Grid, Heuristics, Image, Material, MaterialValue, NamedStyle, Normals,
-    Points, PolyPolyline, Record, RenderingOptions, Shell, TextFont, TextRegion, Texture, UserData,
-    UserDataKind, ViewCamera, WalkError, Walker, F32_BYTES, MAX_COLOUR_MAP_ENTRIES,
-    MAX_IMAGE_PIXELS, MAX_RECORD_ITEMS, MAX_SHELL_VERTICES, MAX_TRAILER_BITMAPS, NONNEG_MAX,
-    POINT_BYTES, PRECISION_BYTE_VERSION,
+    Faces, Material, MaterialValue, NamedStyle, Normals, Points, Record, RenderingOptions, Shell,
+    TextFont, TextRegion, UserData, UserDataKind, WalkError, Walker, F32_BYTES,
+    MAX_COLOUR_MAP_ENTRIES, MAX_IMAGE_PIXELS, MAX_RECORD_ITEMS, MAX_SHELL_VERTICES,
+    MAX_TRAILER_BITMAPS, NONNEG_MAX, POINT_BYTES, PRECISION_BYTE_VERSION,
 };
 
 /// Marker byte of the application user-data envelope (`[`).
@@ -20,6 +19,8 @@ const TRAILER_DECLARED_LEN: u32 = 9;
 const BITMAP_CARRIER_LEN: u32 = 96;
 /// Size of the `BITMAPINFOHEADER` prefix inside a bitmap carrier.
 const DIB_HEADER_LEN: u32 = 40;
+/// Zero bytes following the revision in a plain terminal envelope.
+const TRAILER_ZERO_BYTES: usize = 12;
 /// Maximum bitmap width or height accepted in a terminal envelope.
 // resource-cap: MAX_BITMAP_DIM = 2
 const MAX_BITMAP_DIM: u32 = 4096;
@@ -100,27 +101,17 @@ impl<'a> Walker<'a> {
             .view
             .read_len()
             .checked_sub(self.mark)
-            .ok_or(WalkError {
-                offset: self.mark,
-                opcode: self.opcode,
-                flag: None,
-                reason: "user data header cursor precedes opcode",
-                cause: Cause::Unreadable,
-            })?;
-        let remaining = parsed.consumed.checked_sub(already_read).ok_or(WalkError {
-            offset: self.mark,
-            opcode: self.opcode,
-            flag: None,
-            reason: "user data header ended before opcode",
-            cause: Cause::Unreadable,
-        })?;
+            .ok_or_else(|| self.fail_msg("user data header cursor precedes opcode"))?;
+        let remaining = parsed
+            .consumed
+            .checked_sub(already_read)
+            .ok_or_else(|| self.fail_msg("user data header ended before opcode"))?;
         self.skip(remaining)?;
         Ok(Record::UserData(UserData {
             kind: UserDataKind::Header {
                 revision: parsed.revision,
                 include_path: parsed.include_path,
             },
-            declared_length: parsed.declared_length,
             payload: parsed.payload,
         }))
     }
@@ -151,11 +142,10 @@ impl<'a> Walker<'a> {
             return self.undecoded_flag(declared_length, "unsupported user data trailer length");
         }
         let revision = self.u32()?;
-        let zeros = if matches!(revision, 17 | 22 | 26) {
-            8
-        } else {
-            12
-        };
+        if revision < 44 {
+            return self.undecoded_flag(revision, "unsupported user data trailer layout");
+        }
+        let zeros = TRAILER_ZERO_BYTES;
         let rest = self.view.unread();
         if rest.len() >= zeros + 2
             && rest.get(zeros..zeros + 2) == Some(b"]z".as_slice())
@@ -167,11 +157,7 @@ impl<'a> Walker<'a> {
                 return self.fail("user data trailer is missing closing bracket");
             }
             return Ok(Record::UserData(UserData {
-                kind: UserDataKind::Trailer {
-                    revision,
-                    bitmap_count: 0,
-                },
-                declared_length,
+                kind: UserDataKind::Trailer,
                 payload,
             }));
         }
@@ -241,16 +227,12 @@ impl<'a> Walker<'a> {
             return self.fail("user data bitmap trailer is missing closing bracket");
         }
         Ok(Record::UserData(UserData {
-            kind: UserDataKind::Trailer {
-                revision,
-                bitmap_count: count,
-            },
-            declared_length,
+            kind: UserDataKind::Trailer,
             payload,
         }))
     }
 
-    pub(super) fn bounds(&mut self, is_info: bool) -> Result<Record<'a>, WalkError> {
+    pub(super) fn bounds(&mut self) -> Result<Record<'a>, WalkError> {
         self.precision_byte("unsupported bounds precision")?;
         let kind = self.u8()?;
         let length = match kind {
@@ -258,11 +240,8 @@ impl<'a> Walker<'a> {
             1 => 16,
             _ => return self.undecoded_flag(u32::from(kind), "unsupported bounds kind"),
         };
-        Ok(Record::Bounds {
-            is_info,
-            kind,
-            payload: self.take(length)?,
-        })
+        self.take(length)?;
+        Ok(Record::Bounds)
     }
 
     pub(super) fn view_camera(&mut self, named: bool) -> Result<Record<'a>, WalkError> {
@@ -279,13 +258,11 @@ impl<'a> Walker<'a> {
             );
         }
         let count = 11 + usize::try_from((projection & 0x1c).count_ones()).unwrap_or(0);
-        let values = self.take(count * F32_BYTES)?;
-        let name = if named { Some(self.pstr()?) } else { None };
-        Ok(Record::ViewCamera(ViewCamera {
-            projection,
-            values,
-            name,
-        }))
+        self.take(count * F32_BYTES)?;
+        if named {
+            self.pstr()?;
+        }
+        Ok(Record::ViewCamera)
     }
 
     pub(super) fn condition(&mut self) -> Result<Record<'a>, WalkError> {
@@ -297,7 +274,8 @@ impl<'a> Walker<'a> {
             255 => self.len32()?,
             n => usize::from(n),
         };
-        Ok(Record::Condition(self.take(length)?))
+        self.take(length)?;
+        Ok(Record::Condition)
     }
 
     pub(super) fn user_index(&mut self) -> Result<Record<'a>, WalkError> {
@@ -305,13 +283,9 @@ impl<'a> Walker<'a> {
         if count > MAX_RECORD_ITEMS {
             return self.undecoded_flag(count, "user index count exceeds cap");
         }
-        let indices = self.take_array(count, F32_BYTES)?;
-        let values = self.take_array(count, F32_BYTES)?;
-        Ok(Record::UserIndex {
-            count,
-            indices,
-            values,
-        })
+        self.take_array(count, F32_BYTES)?;
+        self.take_array(count, F32_BYTES)?;
+        Ok(Record::UserIndex)
     }
 
     pub(super) fn user_index_data(&mut self) -> Result<Record<'a>, WalkError> {
@@ -359,11 +333,7 @@ impl<'a> Walker<'a> {
             return self.undecoded_flag(count, "colour map entry count exceeds cap");
         }
         let colours = self.take_array(count, 3)?;
-        Ok(Record::ColourMap {
-            format,
-            count,
-            colours,
-        })
+        Ok(Record::ColourMap { count, colours })
     }
 
     fn material_value(&mut self, extended: bool) -> Result<MaterialValue<'a>, WalkError> {
@@ -389,7 +359,6 @@ impl<'a> Walker<'a> {
         }
         let mut mat = Material {
             mask,
-            channels,
             ..Material::default()
         };
         if channels & 1 != 0 {
@@ -414,10 +383,10 @@ impl<'a> Walker<'a> {
             mat.index = Some(self.f32()?);
         }
         if channels & 256 != 0 {
-            mat.environment = Some(self.pstr()?);
+            self.pstr()?;
         }
         if channels & 512 != 0 {
-            mat.bump = Some(self.pstr()?);
+            self.pstr()?;
         }
         Ok(Record::Material(mat))
     }
@@ -464,7 +433,6 @@ impl<'a> Walker<'a> {
         {
             return self.undecoded_flag(mask, "heuristics mask requires newer stream version");
         }
-        let start = self.view.read_len();
         let enabled = mask & value;
         if enabled & 0x40 != 0 {
             self.skip(4)?;
@@ -516,11 +484,7 @@ impl<'a> Walker<'a> {
         if culling & 0x800 != 0 {
             self.skip(F32_BYTES)?;
         }
-        Ok(Record::Heuristics(Heuristics {
-            mask,
-            value,
-            operands: self.slice_from(start),
-        }))
+        Ok(Record::Heuristics)
     }
 
     pub(super) fn rendering_options(&mut self) -> Result<Record<'a>, WalkError> {
@@ -542,11 +506,9 @@ impl<'a> Walker<'a> {
         } else {
             0
         };
-        let more_value = if high_mask & 0x8000_0000 != 0 {
-            self.u32()?
-        } else {
-            0
-        };
+        if high_mask & 0x8000_0000 != 0 {
+            self.u32()?;
+        }
         if mask & 0x1800_0000 != 0 {
             return self.undecoded_flag(mask, "unsupported rendering options mask bits");
         }
@@ -625,8 +587,6 @@ impl<'a> Walker<'a> {
         Ok(Record::RenderingOptions(RenderingOptions {
             mask: u64::from(mask) | (u64::from(high_mask) << 32),
             value: u64::from(value) | (u64::from(high_value) << 32),
-            extended2_mask: more_mask,
-            extended2_value: more_value,
             operands: self.slice_from(start),
         }))
     }
@@ -826,7 +786,7 @@ impl<'a> Walker<'a> {
         let units = if value < 0.0 {
             let unit = self.u8()?;
             if unit > 4 {
-                return self.undecoded_flag(u32::from(unit), "unsupported size unit code");
+                return self.undecoded_flag(u32::from(unit), "unsupported size unit");
             }
             Some(unit)
         } else {
@@ -863,7 +823,7 @@ impl<'a> Walker<'a> {
         let def_len = usize::from(self.u16()?);
         let definition = self.take(def_len)?;
         if glyph {
-            Ok(Record::Glyph { name, definition })
+            Ok(Record::Glyph)
         } else {
             Ok(Record::LineStyle { name, definition })
         }
@@ -874,18 +834,12 @@ impl<'a> Walker<'a> {
         if format != 0 {
             return self.undecoded_flag(u32::from(format), "unsupported font format");
         }
-        let name = self.pstr()?;
-        let encoding = self.u8()?;
-        let lookup = self.pstr()?;
+        self.pstr()?;
+        self.u8()?;
+        self.pstr()?;
         let data_len = self.len32()?;
-        let data = self.take(data_len)?;
-        Ok(Record::Font {
-            format,
-            name,
-            encoding,
-            lookup,
-            data,
-        })
+        self.take(data_len)?;
+        Ok(Record::Font)
     }
 
     pub(super) fn text_font(&mut self) -> Result<Record<'a>, WalkError> {
@@ -953,27 +907,23 @@ impl<'a> Walker<'a> {
         if usize::try_from(count).map_or(true, |n| n > MAX_SHELL_VERTICES) {
             return self.undecoded_flag(count, "clip region point count exceeds cap");
         }
-        let points = self.take_array(count, POINT_BYTES)?;
-        Ok(Record::ClipRegion {
-            options,
-            count,
-            points,
-        })
+        self.take_array(count, POINT_BYTES)?;
+        Ok(Record::ClipRegion)
     }
 
     pub(super) fn selectability(&mut self) -> Result<Record<'a>, WalkError> {
-        let mut mask = u16::from(self.u8()?);
+        let mask = u16::from(self.u8()?);
         let extended = mask & 0x80 != 0;
         if extended {
-            mask |= u16::from(self.u8()?) << 8;
+            self.u8()?;
         }
-        let values = self.take(if extended { 10 } else { 5 })?;
-        Ok(Record::Selectability { mask, values })
+        self.take(if extended { 10 } else { 5 })?;
+        Ok(Record::Selectability)
     }
 
     pub(super) fn texture(&mut self) -> Result<Record<'a>, WalkError> {
-        let name = self.pstr_ext()?;
-        let image = self.pstr_ext()?;
+        self.pstr_ext()?;
+        self.pstr_ext()?;
         let mut flags = u32::from(self.u16()?);
         if flags & 0x8000 != 0 {
             if self.version() < (11, 65) {
@@ -987,7 +937,6 @@ impl<'a> Walker<'a> {
         if flags & !0x7_ffff != 0 {
             return self.undecoded_flag(flags, "unsupported texture flags");
         }
-        let start = self.view.read_len();
         for bit in [1_u32, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
             if flags & bit != 0 {
                 self.skip(1)?;
@@ -1005,17 +954,12 @@ impl<'a> Walker<'a> {
         if flags & 0x4_0000 != 0 {
             self.skip(1)?;
         }
-        Ok(Record::Texture(Texture {
-            name,
-            image,
-            flags,
-            operands: self.slice_from(start),
-        }))
+        Ok(Record::Texture)
     }
 
     pub(super) fn image(&mut self) -> Result<Record<'a>, WalkError> {
         self.precision_byte("unsupported image precision")?;
-        let position = self.f32s::<3>()?;
+        self.f32s::<3>()?;
         let format_options = if self.version() >= (19, 0) {
             self.u32()?
         } else {
@@ -1040,37 +984,39 @@ impl<'a> Walker<'a> {
             return self.undecoded("image pixel count exceeds cap");
         }
         let compression = self.u8()?;
-        let data = match (format, compression) {
+        match (format, compression) {
             (2, 0) => {
                 let bytes = pixels
                     .checked_mul(3)
                     .and_then(|n| usize::try_from(n).ok())
                     .ok_or_else(|| self.fail_msg("length exceeds the address space"))?;
-                self.take(bytes)?
+                self.take(bytes)?;
             }
             (3, 0) => {
                 let bytes = pixels
                     .checked_mul(4)
                     .and_then(|n| usize::try_from(n).ok())
                     .ok_or_else(|| self.fail_msg("length exceeds the address space"))?;
-                self.take(bytes)?
+                self.take(bytes)?;
             }
             (2 | 3 | 7, 2) => {
                 let len = self.len32()?;
-                self.take(len)?
+                self.take(len)?;
             }
             _ => {
                 return self
                     .undecoded_flag(u32::from(compression), "unsupported image compression mode");
             }
-        };
-        let alpha = if format == 3 && compression != 0 {
+        }
+        if format == 3 && compression != 0 {
             let alpha_comp = self.u8()?;
-            let bytes = match alpha_comp {
-                0 => self.take(1)?,
+            match alpha_comp {
+                0 => {
+                    self.take(1)?;
+                }
                 1 => {
                     let len = self.len32()?;
-                    self.take(len)?
+                    self.take(len)?;
                 }
                 _ => {
                     return self.undecoded_flag(
@@ -1078,21 +1024,9 @@ impl<'a> Walker<'a> {
                         "unsupported image alpha compression",
                     );
                 }
-            };
-            Some((alpha_comp, bytes))
-        } else {
-            None
-        };
-        Ok(Record::Image(Image {
-            position,
-            format_options,
-            name,
-            width,
-            height,
-            compression,
-            data,
-            alpha,
-        }))
+            }
+        }
+        Ok(Record::Image)
     }
 
     fn fail_msg(&self, reason: &'static str) -> WalkError {
@@ -1106,13 +1040,11 @@ impl<'a> Walker<'a> {
     }
 
     pub(super) fn distant_light(&mut self) -> Result<Record<'a>, WalkError> {
-        let direction = self.f32s::<3>()?;
-        let options = if self.version() >= (11, 70) {
-            Some(self.u8()?)
-        } else {
-            None
-        };
-        Ok(Record::DistantLight { direction, options })
+        self.f32s::<3>()?;
+        if self.version() >= (11, 70) {
+            self.u8()?;
+        }
+        Ok(Record::DistantLight)
     }
 
     pub(super) fn nurbs_curve(&mut self) -> Result<Record<'a>, WalkError> {
@@ -1125,8 +1057,7 @@ impl<'a> Walker<'a> {
         if usize::try_from(count).map_or(true, |n| n > MAX_SHELL_VERTICES) {
             return self.undecoded_flag(count, "NURBS curve point count exceeds cap");
         }
-        let control_points = self.take_array(count, POINT_BYTES)?;
-        let rest_start = self.view.read_len();
+        self.take_array(count, POINT_BYTES)?;
         if options & 1 != 0 {
             self.take_array(count, F32_BYTES)?;
         }
@@ -1138,13 +1069,7 @@ impl<'a> Walker<'a> {
             self.take_array(knot_count, F32_BYTES)?;
         }
         self.skip(usize::try_from((options & 0x0c).count_ones()).unwrap_or(0) * F32_BYTES)?;
-        Ok(Record::NurbsCurve {
-            options,
-            degree,
-            count,
-            control_points,
-            rest: self.slice_from(rest_start),
-        })
+        Ok(Record::NurbsCurve)
     }
 
     pub(super) fn primitive(&mut self, opcode: u8) -> Result<Record<'a>, WalkError> {
@@ -1159,33 +1084,29 @@ impl<'a> Walker<'a> {
                 if usize::try_from(count).map_or(true, |n| n > MAX_SHELL_VERTICES) {
                     return self.undecoded_flag(count, "primitive point count exceeds cap");
                 }
-                let points = self.take_array(count, POINT_BYTES)?;
+                self.take_array(count, POINT_BYTES)?;
                 if opcode == b'L' {
-                    Ok(Record::Polyline { count, points })
+                    Ok(Record::Polyline)
                 } else {
-                    Ok(Record::Polygon { count, points })
+                    Ok(Record::Polygon)
                 }
             }
             b'C' | b'c' => {
                 let points = self.take(3 * POINT_BYTES)?;
-                let center = if self.version() >= (12, 15) {
+                if self.version() >= (12, 15) {
                     let flags = self.u8()?;
                     if flags & !1 != 0 {
                         return self
                             .undecoded_flag(u32::from(flags), "unsupported circle or arc flags");
                     }
                     if flags & 1 != 0 {
-                        Some(self.take(POINT_BYTES)?)
-                    } else {
-                        None
+                        self.take(POINT_BYTES)?;
                     }
-                } else {
-                    None
-                };
+                }
                 if opcode == b'C' {
-                    Ok(Record::Circle { points, center })
+                    Ok(Record::Circle { points })
                 } else {
-                    Ok(Record::CircularArc { points, center })
+                    Ok(Record::CircularArc { points })
                 }
             }
             b'T' | b'x' => {
@@ -1223,7 +1144,6 @@ impl<'a> Walker<'a> {
                         }
                         let points = self.take(usize::from(point_count) * POINT_BYTES)?;
                         Some(TextRegion {
-                            options: region_options,
                             point_count,
                             points,
                         })
@@ -1289,7 +1209,6 @@ impl<'a> Walker<'a> {
         } else {
             None
         };
-        let lengths_start = self.view.read_len();
         let mut total = 0_u32;
         let mut primitive_count = 0_u32;
         while explicit.map_or(total < point_count, |n| primitive_count < n) {
@@ -1307,7 +1226,6 @@ impl<'a> Walker<'a> {
         if total != point_count {
             return self.fail("poly-polyline lengths are incomplete");
         }
-        let lengths = self.slice_from(lengths_start);
         let leftover_count: u32 = axes
             .iter()
             .map(|&mode| match mode {
@@ -1317,19 +1235,9 @@ impl<'a> Walker<'a> {
             })
             .sum();
         if flags & 1 == 0 {
-            let points = self.take_array(point_count, usize::from(dimensions) * F32_BYTES)?;
-            let leftovers = self.take_array(leftover_count, F32_BYTES)?;
-            return Ok(Record::PolyPolyline(PolyPolyline {
-                flags,
-                point_count,
-                primitive_count,
-                dimensions,
-                lengths,
-                points,
-                leftovers,
-                point_quantization: None,
-                leftover_quantization: None,
-            }));
+            self.take_array(point_count, usize::from(dimensions) * F32_BYTES)?;
+            self.take_array(leftover_count, F32_BYTES)?;
+            return Ok(Record::PolyPolyline);
         }
         let scheme = self.u8()?;
         if scheme != 1 {
@@ -1345,7 +1253,7 @@ impl<'a> Walker<'a> {
                 "quantized poly-polyline with multiple restricted axes is unsupported",
             );
         }
-        let bounds = self.take(usize::from(dimensions) * 8)?;
+        self.take(usize::from(dimensions) * 8)?;
         let bits = self.u32()?;
         if !(2..=31).contains(&bits) || (dimensions == 3 && bits == 8) {
             return self.undecoded_flag(bits, "unsupported poly-polyline quantization width");
@@ -1355,10 +1263,8 @@ impl<'a> Walker<'a> {
         if u64::from(packed_len) != packed_length(point_count, dimensions, bits_u8) {
             return self.fail_flag(packed_len, "poly-polyline packed point length mismatch");
         }
-        let points = self.take_array(packed_len, 1)?;
-        let (leftovers, leftover_quantization) = if leftover_count == 0 {
-            (&[][..], None)
-        } else {
+        self.take_array(packed_len, 1)?;
+        if leftover_count != 0 {
             let scheme = self.u8()?;
             if scheme != 1 {
                 return self.undecoded_flag(
@@ -1366,33 +1272,14 @@ impl<'a> Walker<'a> {
                     "unsupported poly-polyline value compression",
                 );
             }
-            let range = self.take(8)?;
+            self.take(8)?;
             let len = self.nonneg_u32()?;
             if u64::from(len) != packed_length(leftover_count, 1, bits_u8) {
                 return self.fail_flag(len, "poly-polyline packed value length mismatch");
             }
-            (
-                self.take_array(len, 1)?,
-                Some(AxisQuantization {
-                    bits: bits_u8,
-                    bounds: range,
-                }),
-            )
-        };
-        Ok(Record::PolyPolyline(PolyPolyline {
-            flags,
-            point_count,
-            primitive_count,
-            dimensions,
-            lengths,
-            points,
-            leftovers,
-            point_quantization: Some(AxisQuantization {
-                bits: bits_u8,
-                bounds,
-            }),
-            leftover_quantization,
-        }))
+            self.take_array(len, 1)?;
+        }
+        Ok(Record::PolyPolyline)
     }
 
     fn quantized_points(&mut self) -> Result<(u32, Points<'a>), WalkError> {
@@ -1416,15 +1303,8 @@ impl<'a> Walker<'a> {
         if u64::from(length) != packed_length(vertex_count, 3, bits) {
             return self.fail_flag(length, "quantized point byte length mismatch");
         }
-        let codes = self.take_array(length, 1)?;
-        Ok((
-            vertex_count,
-            Points::Quantized {
-                bits,
-                bounds,
-                codes,
-            },
-        ))
+        self.take_array(length, 1)?;
+        Ok((vertex_count, Points::Quantized))
     }
 
     pub(super) fn grid_mesh(&mut self) -> Result<Record<'a>, WalkError> {
@@ -1443,39 +1323,26 @@ impl<'a> Walker<'a> {
         else {
             return self.undecoded("grid mesh vertex count exceeds the cap");
         };
-        let points = if flags & 1 != 0 {
-            let (count, quantized) = self.quantized_points()?;
+        if flags & 1 != 0 {
+            let (count, _) = self.quantized_points()?;
             if count != vertex_count {
                 return self.fail_flag(count, "grid mesh quantized point count mismatch");
             }
-            quantized
         } else {
-            Points::Raw(self.take_array(vertex_count, POINT_BYTES)?)
-        };
-        let attributes = if flags & 8 != 0 {
-            self.grid_attributes(vertex_count)?
-        } else {
-            &[]
-        };
-        Ok(Record::Grid {
-            flags,
-            grid: Grid {
-                rows,
-                columns,
-                points,
-            },
-            attributes,
-        })
+            self.take_array(vertex_count, POINT_BYTES)?;
+        }
+        if flags & 8 != 0 {
+            self.grid_attributes(vertex_count)?;
+        }
+        Ok(Record::Grid)
     }
 
-    fn grid_attributes(&mut self, vertex_count: u32) -> Result<&'a [u8], WalkError> {
-        let start = self.view.read_len();
+    fn grid_attributes(&mut self, vertex_count: u32) -> Result<(), WalkError> {
         let mut seen = 0_u8;
         loop {
             let opcode = self.u8()?;
             if opcode == 0 {
-                let end = self.view.read_len().checked_sub(1).unwrap_or(start);
-                return Ok(self.view.window().get(start..end).unwrap_or(&[]));
+                return Ok(());
             }
             let bit = match opcode {
                 17 => 1_u8,
@@ -1539,12 +1406,8 @@ impl<'a> Walker<'a> {
             if extended_flags & !0x0f != 0 {
                 return self.undecoded_flag(combined_flags, "unsupported null shell flags");
             }
-            let lod = self.u8()?;
-            return Ok(Record::NullShell {
-                flags,
-                extended_flags,
-                lod,
-            });
+            self.u8()?;
+            return Ok(Record::NullShell);
         }
         if flags & 0x20 != 0 || extended_flags & !0x04 != 0 {
             return self.undecoded_flag(combined_flags, "unsupported shell flags");
@@ -1554,9 +1417,9 @@ impl<'a> Walker<'a> {
         } else {
             None
         };
-        let lod = self.u8()?;
+        self.u8()?;
         if flags & 0x40 != 0 {
-            return self.connected_shell(flags, extended_flags, refinement_index, lod);
+            return self.connected_shell(flags, refinement_index);
         }
         let (vertex_count, points) = if flags & 1 != 0 {
             self.quantized_points()?
@@ -1590,32 +1453,26 @@ impl<'a> Walker<'a> {
                 "shell face list length is not aligned to index width",
             );
         }
-        let (normals, attributes) = if flags & 8 != 0 {
+        let normals = if flags & 8 != 0 {
             self.shell_attributes(vertex_count)?
         } else {
-            (None, &[][..])
+            None
         };
         Ok(Record::Shell {
-            flags,
-            extended_flags,
             refinement_index,
-            lod,
             shell: Shell {
                 vertex_count,
                 points,
                 faces: Faces::List { width, values },
                 normals,
             },
-            attributes,
         })
     }
 
     fn connected_shell(
         &mut self,
         flags: u8,
-        extended_flags: u16,
         refinement_index: Option<u32>,
-        lod: u8,
     ) -> Result<Record<'a>, WalkError> {
         let scheme = self.u8()?;
         if scheme != 5 {
@@ -1680,44 +1537,31 @@ impl<'a> Walker<'a> {
         let points = if flags & 1 == 0 {
             Points::Raw(self.take_array(vertex_count, POINT_BYTES)?)
         } else {
-            Points::Quantized {
-                bits: 0,
-                bounds: [0.0; 6],
-                codes: stream.get(points_start..points_end).unwrap_or(&[]),
-            }
+            Points::Quantized
         };
-        let (normals, attributes) = if flags & 8 != 0 {
+        let normals = if flags & 8 != 0 {
             self.shell_attributes(vertex_count)?
         } else {
-            (None, &[][..])
+            None
         };
         Ok(Record::Shell {
-            flags,
-            extended_flags,
             refinement_index,
-            lod,
             shell: Shell {
                 vertex_count,
                 points,
-                faces: Faces::Connectivity { stream },
+                faces: Faces::Connectivity,
                 normals,
             },
-            attributes,
         })
     }
 
-    fn shell_attributes(
-        &mut self,
-        vertex_count: u32,
-    ) -> Result<(Option<Normals<'a>>, &'a [u8]), WalkError> {
-        let start = self.view.read_len();
+    fn shell_attributes(&mut self, vertex_count: u32) -> Result<Option<Normals<'a>>, WalkError> {
         let mut seen = 0_u8;
         let mut normals = None;
         loop {
             let opcode = self.u8()?;
             if opcode == 0 {
-                let end = self.view.read_len().checked_sub(1).unwrap_or(start);
-                return Ok((normals, self.view.window().get(start..end).unwrap_or(&[])));
+                return Ok(normals);
             }
             let family_bit = match opcode {
                 1 | 17 => 1_u8,
