@@ -115,7 +115,6 @@ fn build_doc(members: &[u32], extra: Vec<(u32, &str, Vec<u8>)>) -> Vec<u8> {
     let (cluster, space_map) = cluster_and_map(&objects);
     let types = type_table(CLASSES, &[]);
     document(&[
-        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", types),
         ("PSMclustertable", cluster_table(&[0])),
         ("PSMspacemap/0x00000000", space_map),
