@@ -4584,7 +4584,7 @@ pub fn complete_boundaries(
     model.procedural_curves = brep.procedural_curves;
     model.procedural_surfaces = brep.procedural_surfaces;
     decode.annotations = annotations.build();
-    seams?;
+    move_loop_attributes(&mut decode.ir.model.attributes, &seams?);
     aligned?;
     let fitted = fitted?;
     let refined = refined?;
@@ -4868,8 +4868,23 @@ fn keep_stream_pcurve_uses(
         .retain(|pcurve| !dropped.contains(&pcurve.id) || used.contains(&pcurve.id));
 }
 
+/// Moves each attribute of a joined loop to the loop that holds its coedges.
+fn move_loop_attributes(
+    attributes: &mut [cadmpeg_ir::attributes::SourceAttribute],
+    joined: &super::seams::JoinedLoops,
+) {
+    for attribute in attributes {
+        if let cadmpeg_ir::attributes::AttributeTarget::Loop(id) = &mut attribute.target.entity {
+            if let Some(into) = joined.get(id) {
+                id.clone_from(into);
+            }
+        }
+    }
+}
+
 /// Closes each complete cylindrical face with its derived seam, then derives
-/// the seams of sphere faces over that result.
+/// the seams of sphere faces over that result. The result holds the loops
+/// that a seam joined into another loop.
 fn synthesize_seams(
     ctx: &DecodeContext<'_>,
     brep: &mut ProjectedBrep,
@@ -4877,7 +4892,7 @@ fn synthesize_seams(
     policy: &dyn EmittedProjectionHost,
     stream: &cadmpeg_ir::StreamName,
     admission: &mut dyn super::EdgeAdmission,
-) -> Result<(), CodecError> {
+) -> Result<super::seams::JoinedLoops, CodecError> {
     use super::seams::{
         apply_seam_rewrites, apply_seam_steps, synthesize_cylinder_seams, synthesize_sphere_seams,
         CylinderSeamInputs, SphereSeamInputs,
@@ -4907,7 +4922,7 @@ fn synthesize_seams(
         admission,
         cylinders,
     )?;
-    apply_seam_rewrites(brep, rewrites)?;
+    let mut joined = apply_seam_rewrites(brep, rewrites)?;
     let spheres = synthesize_sphere_seams(
         BrepArenas::of(brep),
         SphereSeamInputs {
@@ -4929,7 +4944,8 @@ fn synthesize_seams(
         admission,
         spheres,
     )?;
-    apply_seam_rewrites(brep, rewrites)
+    joined.extend(apply_seam_rewrites(brep, rewrites)?);
+    Ok(joined)
 }
 
 #[cfg(test)]
