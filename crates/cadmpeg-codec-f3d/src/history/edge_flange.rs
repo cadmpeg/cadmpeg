@@ -74,7 +74,7 @@ fn common_inside_radius<'a>(
         let [Some(first), Some(second)] = pair else {
             return None;
         };
-        if !same_axis_line((first.origin, first.axis), (second.origin, second.axis)) {
+        if !same_axis_line(first.axis_line()?, second.axis_line()?) {
             return None;
         }
         let inner = first.radius.min(second.radius);
