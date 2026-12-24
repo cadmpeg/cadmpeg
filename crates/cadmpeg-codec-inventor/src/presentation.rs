@@ -1093,9 +1093,7 @@ impl<'a> Cursor<'a> {
     }
 
     fn guid(&mut self, field: &'static str) -> Result<String, CodecError> {
-        let bytes = self.source.array().ok_or_else(|| {
-            CodecError::malformed(format_args!("truncated Inventor presentation {field}"))
-        })?;
+        let bytes = crate::reader::array(&mut self.source, field)?;
         Ok(cadmpeg_core::text::stored_guid_text(bytes))
     }
 
