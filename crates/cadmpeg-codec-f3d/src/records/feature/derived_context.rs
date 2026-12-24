@@ -19,6 +19,30 @@ cadmpeg_core::named_optional_field!(
     "other_identity"
 );
 
+/// How a `DerivedContext` record stores the document that it names, by the
+/// version of its base type `ExternalDerived`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DerivedContextForm {
+    /// A source element with an asset GUID and the URN of a cloud file.
+    Urn,
+    /// A source element with a source occurrence identity.
+    Key,
+    /// No source element: the asset GUID and the name.
+    Name,
+}
+
+impl DerivedContextForm {
+    /// `None` for a base type version whose form is not known.
+    pub(crate) fn new(version: u32) -> Option<Self> {
+        match version {
+            1 => Some(Self::Urn),
+            2 => Some(Self::Key),
+            3 => Some(Self::Name),
+            _ => None,
+        }
+    }
+}
+
 /// The kind of a source element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

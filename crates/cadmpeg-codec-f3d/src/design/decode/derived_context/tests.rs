@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    base_form, parse, Form, Parsed, BODY_TYPE, COMPONENT_GUID, CONTEXT_TYPE, HEADER_LEN, KIND,
+    base_form, parse, Parsed, BODY_TYPE, COMPONENT_GUID, CONTEXT_TYPE, HEADER_LEN, KIND,
     SKETCH_TYPE,
 };
 use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 use crate::design::test_support::design_type;
 use crate::records::feature::derived_context::{
-    DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity, DesignDerivedSource,
-    DesignDerivedSourceKind, ZERO_GUID,
+    DerivedContextForm, DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity,
+    DesignDerivedSource, DesignDerivedSourceKind, ZERO_GUID,
 };
 use crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets;
 use crate::test_support::streams_fixture::design_metastream_with_records;
@@ -61,11 +61,11 @@ impl Frame {
         self.fixed.extend([at, at + 9, at + 10]);
     }
 
-    fn element(&mut self, form: Form, (record, in_source): Body, type_guid: &str) {
+    fn element(&mut self, form: DerivedContextForm, (record, in_source): Body, type_guid: &str) {
         self.fixed(&[1]);
         self.bytes.extend_from_slice(&record.to_le_bytes());
         self.fixed(&[1]);
-        if form == Form::Urn {
+        if form == DerivedContextForm::Urn {
             self.fixed(&[0; 4]);
             self.text(if in_source { ASSET } else { OTHER_ASSET });
         } else {
@@ -74,7 +74,7 @@ impl Frame {
         }
         self.fixed(&[0]);
         lp_ascii(&mut self.bytes, type_guid);
-        if form == Form::Urn {
+        if form == DerivedContextForm::Urn {
             self.guid();
             self.fixed(&[1]);
             self.guid();
@@ -85,7 +85,12 @@ impl Frame {
     }
 }
 
-fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, &[Option<Body>])]) -> Frame {
+fn frame(
+    form: DerivedContextForm,
+    asset: &str,
+    plain: &[u32],
+    entries: &[(u32, &[Option<Body>])],
+) -> Frame {
     let mut frame = Frame {
         bytes: Vec::new(),
         fixed: Vec::new(),
@@ -101,18 +106,18 @@ fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, &[Option<Body>
         .bytes
         .extend_from_slice(&0x5d55_2347_4504_4334u64.to_le_bytes());
     match form {
-        Form::Name => {}
-        Form::Key => frame.fixed(&[0; 8]),
-        Form::Urn => frame.fixed(&[0; 4]),
+        DerivedContextForm::Name => {}
+        DerivedContextForm::Key => frame.fixed(&[0; 8]),
+        DerivedContextForm::Urn => frame.fixed(&[0; 4]),
     }
     frame.text(asset);
-    if form == Form::Name {
+    if form == DerivedContextForm::Name {
         frame.fixed(&[0]);
     } else {
         frame.element(form, (3, true), COMPONENT_GUID);
     }
     frame.text("Source v17");
-    if form == Form::Name {
+    if form == DerivedContextForm::Name {
         frame.fixed(&[0]);
     }
     frame.fixed(&[0, 1, 0, 0, 0, 0]);
@@ -176,11 +181,11 @@ fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, &[Option<Body>
 }
 
 fn scope(
-    form: Form,
+    form: DerivedContextForm,
     scope_record_index: u32,
     sources: &[Option<Body>],
 ) -> DesignDerivedContextScope {
-    let other = if form == Form::Urn {
+    let other = if form == DerivedContextForm::Urn {
         DesignDerivedIdentity::File {
             asset: OTHER_ASSET.to_owned(),
             version_urn: OTHER_URN.to_owned(),
@@ -206,7 +211,10 @@ fn scope(
 
 #[test]
 fn a_record_states_the_document_that_it_names_and_the_scopes_of_both_runs() {
-    for (form, urn) in [(Form::Key, None), (Form::Urn, Some(URN.to_owned()))] {
+    for (form, urn) in [
+        (DerivedContextForm::Key, None),
+        (DerivedContextForm::Urn, Some(URN.to_owned())),
+    ] {
         let entries: [(u32, &[Option<Body>]); 4] = [
             (490, &[Some((855, true))]),
             (492, &[Some((856, false))]),
@@ -237,9 +245,17 @@ fn a_record_states_the_document_that_it_names_and_the_scopes_of_both_runs() {
 /// A record without a root component element has no identity to compare.
 #[test]
 fn a_body_of_a_record_without_a_root_element_compares_with_no_identity() {
-    let frame = frame(Form::Name, ASSET, &[], &[(490, &[Some((855, true))])]);
-    assert_eq!(matches_source_identity(&frame.bytes, Form::Name), None);
-    let parsed = parse(&frame.bytes, RECORD, Form::Name).unwrap();
+    let frame = frame(
+        DerivedContextForm::Name,
+        ASSET,
+        &[],
+        &[(490, &[Some((855, true))])],
+    );
+    assert_eq!(
+        matches_source_identity(&frame.bytes, DerivedContextForm::Name),
+        None
+    );
+    let parsed = parse(&frame.bytes, RECORD, DerivedContextForm::Name).unwrap();
     assert_eq!(
         parsed.scopes[0].sources[0].as_ref().unwrap().other_identity,
         Some(DesignDerivedIdentity::Occurrence(KEY))
@@ -248,7 +264,7 @@ fn a_body_of_a_record_without_a_root_element_compares_with_no_identity() {
 
 /// Whether the one body of the record `bytes` has the source identity of the
 /// root component element.
-fn matches_source_identity(bytes: &[u8], form: Form) -> Option<bool> {
+fn matches_source_identity(bytes: &[u8], form: DerivedContextForm) -> Option<bool> {
     let parsed = parse(bytes, RECORD, form).expect("a record");
     let [scope] = parsed.scopes.as_slice() else {
         panic!("one scope: {parsed:?}");
@@ -286,8 +302,11 @@ fn text(value: &str) -> Vec<u8> {
 #[test]
 fn a_zero_identity_is_not_compared() {
     let entries: [(u32, &[Option<Body>]); 1] = [(490, &[Some((855, true))])];
-    let key = frame(Form::Key, ASSET, &[], &entries).bytes;
-    assert_eq!(matches_source_identity(&key, Form::Key), Some(true));
+    let key = frame(DerivedContextForm::Key, ASSET, &[], &entries).bytes;
+    assert_eq!(
+        matches_source_identity(&key, DerivedContextForm::Key),
+        Some(true)
+    );
     let element = |record: u64, key: u64| {
         [&[1], &record.to_le_bytes()[..], &[1], &key.to_le_bytes()].concat()
     };
@@ -296,24 +315,27 @@ fn a_zero_identity_is_not_compared() {
             replaced(&bytes, &element(*record, KEY), &element(*record, 0), &[0])
         });
         assert_eq!(
-            matches_source_identity(&changed, Form::Key),
+            matches_source_identity(&changed, DerivedContextForm::Key),
             None,
             "{records:?}"
         );
     }
 
-    let file = frame(Form::Urn, ASSET, &[], &entries).bytes;
-    assert_eq!(matches_source_identity(&file, Form::Urn), Some(true));
+    let file = frame(DerivedContextForm::Urn, ASSET, &[], &entries).bytes;
+    assert_eq!(
+        matches_source_identity(&file, DerivedContextForm::Urn),
+        Some(true)
+    );
     for assets in [&[0, 1, 2][..], &[0, 1], &[2]] {
         let changed = replaced(&file, &text(ASSET), &text(ZERO_GUID), assets);
         assert_eq!(
-            matches_source_identity(&changed, Form::Urn),
+            matches_source_identity(&changed, DerivedContextForm::Urn),
             None,
             "{assets:?}"
         );
         let changed = replaced(&changed, &text(URN), &text(OTHER_URN), &[1]);
         assert_eq!(
-            matches_source_identity(&changed, Form::Urn),
+            matches_source_identity(&changed, DerivedContextForm::Urn),
             None,
             "{assets:?}"
         );
@@ -323,10 +345,16 @@ fn a_zero_identity_is_not_compared() {
 #[test]
 fn a_cloud_file_element_is_compared_where_both_its_identities_agree() {
     let body = |asset: &str, urn: &str| {
-        let bytes = frame(Form::Urn, ASSET, &[], &[(490, &[Some((855, true))])]).bytes;
+        let bytes = frame(
+            DerivedContextForm::Urn,
+            ASSET,
+            &[],
+            &[(490, &[Some((855, true))])],
+        )
+        .bytes;
         let bytes = replaced(&bytes, &text(ASSET), &text(asset), &[2]);
         let bytes = replaced(&bytes, &text(URN), &text(urn), &[1]);
-        matches_source_identity(&bytes, Form::Urn)
+        matches_source_identity(&bytes, DerivedContextForm::Urn)
     };
     assert_eq!(body(ASSET, URN), Some(true));
     assert_eq!(body(&ASSET.to_ascii_uppercase(), URN), Some(true));
@@ -349,10 +377,16 @@ fn with_text(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
 
 #[test]
 fn a_cloud_file_element_with_a_text_off_its_form_leaves_the_record_unread() {
-    let bytes = frame(Form::Urn, ASSET, &[], &[(490, &[Some((855, false))])]).bytes;
+    let bytes = frame(
+        DerivedContextForm::Urn,
+        ASSET,
+        &[],
+        &[(490, &[Some((855, false))])],
+    )
+    .bytes;
     let reads = |from: &str, to: &str| {
         let changed = with_text(&bytes, from, to);
-        parse(&changed, RECORD, Form::Urn).is_some()
+        parse(&changed, RECORD, DerivedContextForm::Urn).is_some()
     };
     assert!(reads(OTHER_ASSET, UNKEPT) && reads(OTHER_URN, "a"));
     assert!(!reads(OTHER_ASSET, "9999abcd-2222-4333-8444-55555555555g"));
@@ -361,10 +395,10 @@ fn a_cloud_file_element_with_a_text_off_its_form_leaves_the_record_unread() {
 
 #[test]
 fn a_document_name_has_at_most_1024_code_units() {
-    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
     let reads = |units: usize| {
         let changed = with_text(&bytes, "Source v17", &"v".repeat(units));
-        parse(&changed, RECORD, Form::Key).is_some()
+        parse(&changed, RECORD, DerivedContextForm::Key).is_some()
     };
     assert!(reads(1) && reads(1024));
     assert!(!reads(0) && !reads(1025));
@@ -372,10 +406,10 @@ fn a_document_name_has_at_most_1024_code_units() {
 
 #[test]
 fn a_root_element_with_another_asset_than_its_record_leaves_it_unread() {
-    let bytes = frame(Form::Urn, ASSET, &[486], &[]).bytes;
+    let bytes = frame(DerivedContextForm::Urn, ASSET, &[486], &[]).bytes;
     let root = |asset: &str| {
         let bytes = replaced(&bytes, &text(ASSET), &text(asset), &[1]);
-        parse(&bytes, RECORD, Form::Urn).is_some()
+        parse(&bytes, RECORD, DerivedContextForm::Urn).is_some()
     };
     assert!(root(ASSET) && root(&ASSET.to_ascii_uppercase()));
     assert!(!root(OTHER_ASSET));
@@ -383,15 +417,15 @@ fn a_root_element_with_another_asset_than_its_record_leaves_it_unread() {
 
 #[test]
 fn a_record_with_a_guid_after_its_scopes_stays_unread() {
-    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
-    assert!(parse(&bytes, RECORD, Form::Key).is_some());
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
+    assert!(parse(&bytes, RECORD, DerivedContextForm::Key).is_some());
     let changed = replaced(&bytes, &text(ZERO_GUID), &text(OTHER_ASSET), &[0]);
-    assert_eq!(parse(&changed, RECORD, Form::Key), None);
+    assert_eq!(parse(&changed, RECORD, DerivedContextForm::Key), None);
 }
 
 #[test]
 fn a_record_whose_two_words_differ_stays_unread() {
-    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
     let words = |second: u32| {
         [
             &177u32.to_le_bytes()[..],
@@ -401,21 +435,25 @@ fn a_record_whose_two_words_differ_stays_unread() {
         .concat()
     };
     let with = |second| replaced(&bytes, &words(177), &words(second), &[0]);
-    assert!(parse(&with(177), RECORD, Form::Key).is_some());
-    assert_eq!(parse(&with(178), RECORD, Form::Key), None);
+    assert!(parse(&with(177), RECORD, DerivedContextForm::Key).is_some());
+    assert_eq!(parse(&with(178), RECORD, DerivedContextForm::Key), None);
 }
 
 #[test]
 fn the_zero_asset_states_no_asset() {
-    let frame = frame(Form::Name, ZERO_GUID, &[490], &[]);
-    let parsed = parse(&frame.bytes, RECORD, Form::Name).expect("a record");
+    let frame = frame(DerivedContextForm::Name, ZERO_GUID, &[490], &[]);
+    let parsed = parse(&frame.bytes, RECORD, DerivedContextForm::Name).expect("a record");
     assert_eq!(parsed.source_asset, None);
     assert_eq!(parsed.source_name, "Source v17");
 }
 
 #[test]
 fn a_record_without_a_scope_lists_none() {
-    for form in [Form::Name, Form::Key, Form::Urn] {
+    for form in [
+        DerivedContextForm::Name,
+        DerivedContextForm::Key,
+        DerivedContextForm::Urn,
+    ] {
         let frame = frame(form, ASSET, &[], &[]);
         assert!(parse(&frame.bytes, RECORD, form).is_some_and(|parsed| parsed.scopes.is_empty()));
     }
@@ -423,7 +461,7 @@ fn a_record_without_a_scope_lists_none() {
 
 #[test]
 fn the_name_form_can_store_a_reference_after_the_name() {
-    let mut frame = frame(Form::Name, ASSET, &[490], &[]);
+    let mut frame = frame(DerivedContextForm::Name, ASSET, &[490], &[]);
     let mut name = Vec::new();
     lp_utf16(&mut name, "Source v17");
     let at = frame
@@ -435,15 +473,19 @@ fn the_name_form_can_store_a_reference_after_the_name() {
     let mut reference = Vec::new();
     push_reference_u64(&mut reference, 20_362);
     frame.bytes.splice(at..=at, reference);
-    assert!(parse(&frame.bytes, RECORD, Form::Name).is_some());
+    assert!(parse(&frame.bytes, RECORD, DerivedContextForm::Name).is_some());
 }
 
 #[test]
 fn a_changed_fixed_byte_leaves_the_record_unread() {
     let entries: &[(u32, &[Option<Body>])] = &[(490, &[Some((855, true))]), (494, &[None])];
-    for (form, plain, entries) in [Form::Name, Form::Key, Form::Urn]
-        .into_iter()
-        .flat_map(|form| [(form, &[486][..], entries), (form, &[], &[])])
+    for (form, plain, entries) in [
+        DerivedContextForm::Name,
+        DerivedContextForm::Key,
+        DerivedContextForm::Urn,
+    ]
+    .into_iter()
+    .flat_map(|form| [(form, &[486][..], entries), (form, &[], &[])])
     {
         let frame = frame(form, ASSET, plain, entries);
         assert!(parse(&frame.bytes, RECORD, form).is_some());
@@ -457,23 +499,31 @@ fn a_changed_fixed_byte_leaves_the_record_unread() {
 
 #[test]
 fn a_record_that_ends_early_or_late_stays_unread() {
-    let frame = frame(Form::Key, ASSET, &[486], &[(490, &[Some((855, true))])]);
+    let frame = frame(
+        DerivedContextForm::Key,
+        ASSET,
+        &[486],
+        &[(490, &[Some((855, true))])],
+    );
     for end in HEADER_LEN..frame.bytes.len() {
         assert_eq!(
-            parse(&frame.bytes[..end], RECORD, Form::Key),
+            parse(&frame.bytes[..end], RECORD, DerivedContextForm::Key),
             None,
             "end {end}"
         );
     }
     let mut longer = frame.bytes;
     longer.push(0);
-    assert_eq!(parse(&longer, RECORD, Form::Key), None);
+    assert_eq!(parse(&longer, RECORD, DerivedContextForm::Key), None);
 }
 
 #[test]
 fn a_record_whose_reference_run_names_other_scopes_stays_unread() {
-    let frame = frame(Form::Key, ASSET, &[486], &[]);
-    assert_eq!(parse(&frame.bytes, RECORD + 1, Form::Key), None);
+    let frame = frame(DerivedContextForm::Key, ASSET, &[486], &[]);
+    assert_eq!(
+        parse(&frame.bytes, RECORD + 1, DerivedContextForm::Key),
+        None
+    );
     let mut kind = Vec::new();
     lp_utf16(&mut kind, KIND);
     let run = frame
@@ -485,13 +535,18 @@ fn a_record_whose_reference_run_names_other_scopes_stays_unread() {
         + 16;
     let mut changed = frame.bytes;
     changed[run + 11 + 1] ^= 1;
-    assert_eq!(parse(&changed, RECORD, Form::Key), None);
+    assert_eq!(parse(&changed, RECORD, DerivedContextForm::Key), None);
 }
 
 #[test]
 fn a_source_element_of_another_type_leaves_the_record_unread() {
     for (guid, sources) in [(COMPONENT_GUID, false), (BODY_TYPE, true)] {
-        let mut frame = frame(Form::Key, ASSET, &[], &[(490, &[Some((855, true))])]);
+        let mut frame = frame(
+            DerivedContextForm::Key,
+            ASSET,
+            &[],
+            &[(490, &[Some((855, true))])],
+        );
         let at = frame
             .bytes
             .windows(guid.len())
@@ -499,7 +554,7 @@ fn a_source_element_of_another_type_leaves_the_record_unread() {
             .unwrap();
         frame.bytes[at] = if frame.bytes[at] == b'0' { b'1' } else { b'0' };
         assert_eq!(
-            parse(&frame.bytes, RECORD, Form::Key),
+            parse(&frame.bytes, RECORD, DerivedContextForm::Key),
             None,
             "source {sources}"
         );
@@ -508,22 +563,26 @@ fn a_source_element_of_another_type_leaves_the_record_unread() {
 
 #[test]
 fn an_entry_without_a_source_count_leaves_the_record_unread() {
-    let frame = frame(Form::Key, ASSET, &[], &[(490, &[])]);
-    assert_eq!(parse(&frame.bytes, RECORD, Form::Key), None);
+    let frame = frame(DerivedContextForm::Key, ASSET, &[], &[(490, &[])]);
+    assert_eq!(parse(&frame.bytes, RECORD, DerivedContextForm::Key), None);
 }
 
 #[test]
 fn a_record_that_ends_with_a_reference_to_another_record_stays_unread() {
-    let mut frame = frame(Form::Key, ASSET, &[486], &[]);
+    let mut frame = frame(DerivedContextForm::Key, ASSET, &[486], &[]);
     let at = frame.bytes.len() - 11;
     assert_eq!(frame.bytes[at..at + 4], RECORD.to_le_bytes());
     frame.bytes[at] ^= 1;
-    assert_eq!(parse(&frame.bytes, RECORD, Form::Key), None);
+    assert_eq!(parse(&frame.bytes, RECORD, DerivedContextForm::Key), None);
 }
 
 #[test]
 fn a_record_reads_only_in_the_form_of_its_base_type_version() {
-    let forms = [Form::Urn, Form::Key, Form::Name];
+    let forms = [
+        DerivedContextForm::Urn,
+        DerivedContextForm::Key,
+        DerivedContextForm::Name,
+    ];
     for form in forms {
         let frame = frame(form, ASSET, &[486], &[(490, &[None])]);
         for other in forms {
@@ -543,9 +602,9 @@ fn the_version_of_the_base_type_selects_the_form() {
     };
     for (version, form) in [
         (0, None),
-        (1, Some(Form::Urn)),
-        (2, Some(Form::Key)),
-        (3, Some(Form::Name)),
+        (1, Some(DerivedContextForm::Urn)),
+        (2, Some(DerivedContextForm::Key)),
+        (3, Some(DerivedContextForm::Name)),
         (4, None),
     ] {
         assert_eq!(base_form(&[row(version, "Fusion")]), form, "{version}");
@@ -554,7 +613,7 @@ fn the_version_of_the_base_type_selects_the_form() {
     assert_eq!(base_form(&[row(1, "Geometry")]), None);
     assert_eq!(
         base_form(&[row(2, "Fusion"), row(2, "Fusion")]),
-        Some(Form::Key)
+        Some(DerivedContextForm::Key)
     );
     assert_eq!(base_form(&[row(2, "Fusion"), row(3, "Fusion")]), None);
 }
@@ -606,8 +665,8 @@ fn contexts(bulk: &[u8], meta: &[u8], assets: &[(&str, &[u8])]) -> Vec<DesignDer
 
 #[test]
 fn a_record_reads_from_the_streams_of_its_own_segment() {
-    let key = frame(Form::Key, ASSET, &[486], &[]).bytes;
-    let file = frame(Form::Urn, OTHER_ASSET, &[488], &[]).bytes;
+    let key = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
+    let file = frame(DerivedContextForm::Urn, OTHER_ASSET, &[488], &[]).bytes;
     let file = replaced(&file, &text(ASSET), &text(OTHER_ASSET), &[0]);
     let read = decoded(
         (&[CONTEXT_ROW, base_row(2)], &key),
@@ -621,20 +680,23 @@ fn a_record_reads_from_the_streams_of_its_own_segment() {
     assert_eq!(read.len(), 2);
     assert_eq!(
         stated(DESIGN),
-        Some((Some(ASSET.to_owned()), vec![scope(Form::Key, 486, &[])]))
+        Some((
+            Some(ASSET.to_owned()),
+            vec![scope(DerivedContextForm::Key, 486, &[])]
+        ))
     );
     assert_eq!(
         stated(SECOND_DESIGN),
         Some((
             Some(OTHER_ASSET.to_owned()),
-            vec![scope(Form::Key, 488, &[])]
+            vec![scope(DerivedContextForm::Key, 488, &[])]
         ))
     );
 }
 
 #[test]
 fn a_record_of_another_registration_stays_unread() {
-    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
     let read = |row: Row| decoded((&[row, base_row(2)], &bytes), None).len();
     let (type_guid, base, version, add_in, records) = CONTEXT_ROW;
     assert_eq!(read(CONTEXT_ROW), 1);
@@ -648,7 +710,7 @@ fn a_record_of_another_registration_stays_unread() {
 
 #[test]
 fn a_record_whose_header_names_another_type_or_record_stays_unread() {
-    let bytes = frame(Form::Key, ASSET, &[], &[]).bytes;
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[], &[]).bytes;
     let read = |bytes: &[u8]| decoded((&[CONTEXT_ROW, base_row(2)], bytes), None).len();
     assert_eq!(read(&bytes), 1);
     let header = |tag, record| {
@@ -666,7 +728,7 @@ fn a_record_whose_header_names_another_type_or_record_stays_unread() {
 
 #[test]
 fn a_record_that_its_type_row_names_twice_is_one_record() {
-    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
     let (type_guid, base, version, add_in, _) = CONTEXT_ROW;
     let twice = (type_guid, base, version, add_in, &[ENTITY; 2][..]);
     assert_eq!(decoded((&[twice, base_row(2)], &bytes), None).len(), 1);
@@ -674,7 +736,7 @@ fn a_record_that_its_type_row_names_twice_is_one_record() {
 
 #[test]
 fn a_segment_without_its_records_or_of_another_kind_states_no_derive() {
-    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
     let record = (u64::from(RECORD), 0);
     let meta = |records: &[(u64, u64)]| {
         design_metastream_with_records(&[CONTEXT_ROW, base_row(2)], records)
@@ -712,7 +774,7 @@ fn with_secondary(mut meta: Vec<u8>, entity: u64, offset: u64) -> Vec<u8> {
 
 #[test]
 fn a_record_ends_at_its_secondary_part_or_at_the_next_record() {
-    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
     let end = u64::try_from(bytes.len()).unwrap();
     let longer = [&bytes[..], &[7; 40]].concat();
     let record = u64::from(RECORD);
@@ -728,8 +790,8 @@ fn a_record_ends_at_its_secondary_part_or_at_the_next_record() {
 
 #[test]
 fn a_text_or_a_reference_off_its_form_leaves_the_record_unread() {
-    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
-    assert!(parse(&bytes, RECORD, Form::Key).is_some());
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
+    assert!(parse(&bytes, RECORD, DerivedContextForm::Key).is_some());
     let reference = |target: u64| [&[1], &target.to_le_bytes()[..], &[0; 2]].concat();
     let element = |record: u64| [&[1], &record.to_le_bytes()[..], &[1]].concat();
     for (from, to) in [
@@ -741,6 +803,10 @@ fn a_text_or_a_reference_off_its_form_leaves_the_record_unread() {
         (element(3), element(0)),
     ] {
         let changed = replaced(&bytes, &from, &to, &[0]);
-        assert_eq!(parse(&changed, RECORD, Form::Key), None, "{to:?}");
+        assert_eq!(
+            parse(&changed, RECORD, DerivedContextForm::Key),
+            None,
+            "{to:?}"
+        );
     }
 }

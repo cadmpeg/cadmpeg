@@ -17,8 +17,8 @@ use crate::design::decode::external_derive::{
 use crate::records::body_ownership::COMPONENT_GUID;
 use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::derived_context::{
-    DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity, DesignDerivedSource,
-    DesignDerivedSourceKind, Wire, ZERO_GUID,
+    DerivedContextForm, DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity,
+    DesignDerivedSource, DesignDerivedSourceKind, Wire, ZERO_GUID,
 };
 
 /// The registered type of a derive operation of this form.
@@ -36,29 +36,6 @@ const SOURCE_TYPES: [(&str, DesignDerivedSourceKind); 2] = [
     (BODY_TYPE, DesignDerivedSourceKind::Body),
     (SKETCH_TYPE, DesignDerivedSourceKind::Sketch),
 ];
-
-/// How a record spells the document that it names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Form {
-    /// A source element with an asset GUID and the URN of a cloud file.
-    Urn,
-    /// A source element with a source occurrence identity.
-    Key,
-    /// No source element: the asset GUID and the name.
-    Name,
-}
-
-impl Form {
-    /// The form of the base type `ExternalDerived` at `version`.
-    fn of(version: u32) -> Option<Self> {
-        match version {
-            1 => Some(Form::Urn),
-            2 => Some(Form::Key),
-            3 => Some(Form::Name),
-            _ => None,
-        }
-    }
-}
 
 /// Whether the identity `element` equals that of the root component element
 /// `root`. `None` where an identity is zero, and where the asset GUID and the
@@ -159,8 +136,8 @@ impl Fields<'_> {
         bounded_len(count, least, self.frame.len().checked_sub(self.at)?)
     }
 
-    fn element(&mut self, form: Form) -> Option<Element> {
-        let (record, type_guid, identity) = if form == Form::Urn {
+    fn element(&mut self, form: DerivedContextForm) -> Option<Element> {
+        let (record, type_guid, identity) = if form == DerivedContextForm::Urn {
             self.literal(&[1])?;
             let record = self.long().filter(|record| *record != 0)?;
             self.literal(&[1])?;
@@ -203,7 +180,7 @@ struct Parsed {
 
 /// Read the record `record_index` of the form `form` whose primary frame is
 /// exactly `frame`.
-fn parse(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
+fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Parsed> {
     let mut fields = Fields {
         frame,
         at: HEADER_LEN,
@@ -215,12 +192,12 @@ fn parse(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
     fields.guid()?;
     fields.long()?;
     fields.zeros(match form {
-        Form::Name => 0,
-        Form::Key => 8,
-        Form::Urn => 4,
+        DerivedContextForm::Name => 0,
+        DerivedContextForm::Key => 8,
+        DerivedContextForm::Urn => 4,
     })?;
     let asset = fields.guid()?;
-    let root = if form == Form::Name {
+    let root = if form == DerivedContextForm::Name {
         fields.zeros(1)?;
         None
     } else {
@@ -241,7 +218,7 @@ fn parse(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
         Some(DesignDerivedIdentity::Occurrence(_)) | None => None,
     };
     let source_name = fields.text()?;
-    if form == Form::Name {
+    if form == DerivedContextForm::Name {
         fields.skip_optional_reference()?;
     }
     fields.literal(&[0, 1])?;
@@ -329,7 +306,7 @@ fn parse(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
 }
 
 /// The form that the one version of the base type in `types` selects.
-fn base_form(types: &[SegmentTypeData]) -> Option<Form> {
+fn base_form(types: &[SegmentTypeData]) -> Option<DerivedContextForm> {
     let mut versions = types
         .iter()
         .filter(|row| {
@@ -342,7 +319,7 @@ fn base_form(types: &[SegmentTypeData]) -> Option<Form> {
     let version = versions.next()?;
     versions
         .all(|other| other == version)
-        .then(|| Form::of(version))?
+        .then(|| DerivedContextForm::new(version))?
 }
 
 /// Read every `DerivedContext` record of every Design stream. A record off
