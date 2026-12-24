@@ -4,6 +4,7 @@
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::analytic::{SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
@@ -11,7 +12,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::ProceduralCurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Sense, Topology};
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 

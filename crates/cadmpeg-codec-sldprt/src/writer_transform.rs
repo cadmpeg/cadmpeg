@@ -543,11 +543,9 @@ mod tests {
     #[test]
     fn a_body_under_another_placement_moves_its_own_copy_of_a_shared_edge() {
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let [body, region, shell] = [
-            id(BodyId::mint, "body", "wire"),
-            id(RegionId::mint, "region", "wire"),
-            id(ShellId::mint, "shell", "wire"),
-        ];
+        let body = id(BodyId::mint, "body", "wire");
+        let region = id(RegionId::mint, "region", "wire");
+        let shell = id(ShellId::mint, "shell", "wire");
         let mut members = Shell::new(shell.clone(), region.clone());
         members.members = vec![ShellMember::WireEdge {
             id: ir.geometry.edges[0].id.clone(),
