@@ -165,14 +165,20 @@ fn run_in(
     offset: f64,
     order: [u32; 2],
 ) -> LimitFaces {
+    run_from(OWN, histories, operand, offset, order)
+}
+
+/// [`run_in`], where the first locator names the component `own`.
+fn run_from(
+    own: &str,
+    histories: &[AsmHistory],
+    operand: &mut DesignFaceOperand,
+    offset: f64,
+    order: [u32; 2],
+) -> LimitFaces {
     let source = (source_scope(SOURCE_RECORD, 3), Some("a"));
-    run_after(
-        std::slice::from_ref(&source),
-        histories,
-        operand,
-        offset,
-        order,
-    )
+    let sources = std::slice::from_ref(&source);
+    run_scopes(own, sources, histories, operand, (offset, order))
 }
 
 /// The scope `record`, which leaves its history in the state `state`.
@@ -190,6 +196,17 @@ fn run_after(
     operand: &mut DesignFaceOperand,
     offset: f64,
     order: [u32; 2],
+) -> LimitFaces {
+    run_scopes(OWN, sources, histories, operand, (offset, order))
+}
+
+/// [`run_after`], where the first locator names the component `own`.
+fn run_scopes(
+    own: &str,
+    sources: &[(DesignParameterScope, Option<&str>)],
+    histories: &[AsmHistory],
+    operand: &mut DesignFaceOperand,
+    (offset, order): (f64, [u32; 2]),
 ) -> LimitFaces {
     let sketch = fixture().1;
     let extrude = (source_scope(EXTRUDE_RECORD, 2), Some("b"));
@@ -219,7 +236,7 @@ fn run_after(
             places: &HashMap::from([(
                 GROUP.to_owned(),
                 LimitPlaces {
-                    own: place(OWN, 1.0),
+                    own: place(own, 1.0),
                     target: place(TARGET, 1.7),
                 },
             )]),
@@ -283,6 +300,38 @@ fn a_recipe_that_names_a_face_of_its_own_history_keeps_its_reading() {
     let faces = run(&mut operand, (7.0, 0.0), AUTHORED);
     assert!(faces.is_empty());
     assert!(operand.resolved_active_face.is_some());
+}
+
+/// The recipe names a face in the history of the Extrude. That is the place of
+/// the target only where the target lies in no other occurrence.
+#[test]
+fn a_face_in_another_occurrence_of_the_same_component_takes_the_place_of_that_one() {
+    for (own, own_slots, count) in [(TARGET, &[][..], 1), (OWN, &[500], 0)] {
+        let mut operand = operand();
+        operand.recipe_references[0].candidate_faces = vec![crate::ids::brep_face_id(500)];
+        operand.resolved_face_slots = vec![500];
+        let faces = run_from(
+            own,
+            &[other_component(), own_component(7.0)],
+            &mut operand,
+            0.0,
+            AUTHORED,
+        );
+        assert_eq!(faces.len(), count, "{own}");
+        assert!(faces.iter().all(|(_, face)| !face.by_own_name));
+        assert_eq!(operand.resolved_face_slots, own_slots, "{own}");
+    }
+}
+
+/// No state of the component stands before the Extrude.
+#[test]
+fn a_face_in_another_occurrence_without_a_state_keeps_no_own_reading() {
+    let mut operand = operand();
+    operand.resolved_face_slots = vec![500];
+    let histories = [other_component(), own_component(7.0)];
+    let order = [EXTRUDE_RECORD, SOURCE_RECORD];
+    let faces = run_from(TARGET, &histories, &mut operand, 0.0, order);
+    assert!(faces.is_empty() && operand.resolved_face_slots.is_empty());
 }
 
 /// The target is face 100, 7 mm above the start. Face 104 has the same name.

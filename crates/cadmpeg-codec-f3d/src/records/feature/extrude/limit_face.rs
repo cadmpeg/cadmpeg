@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The face of another component that ends a side of an Extrude.
+//! The face in another occurrence that ends a side of an Extrude.
 
 use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Serialize};
@@ -39,7 +39,8 @@ impl DesignOccurrencePlace {
     }
 }
 
-/// The face of a body of another component that a termination group selects.
+/// The face of a body in another occurrence that a termination group selects, of
+/// another component or of the same one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignExtrudeLimitFace {

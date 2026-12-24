@@ -1738,11 +1738,21 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &sketches.entities,
         ),
     );
+    let limit_places = crate::design::decode::operands::limit_places::read(
+        scan,
+        &design.design_construction_operand_groups,
+    )?;
+    crate::history::extrude_target::other_component::withdraw(
+        &mut design.design_face_operands,
+        &design.design_construction_operand_groups,
+        &limit_places,
+    );
     let (targets, target_losses) = crate::history::extrude_target::bind(
         &extrusions,
         &sketches.planar,
         &mut crate::history::extrude_target::Inputs {
             groups: &design.design_construction_operand_groups,
+            places: &limit_places,
             operands: &mut design.design_face_operands,
             own_names: &mut own_names,
             histories: &design.asm_histories,
@@ -1785,10 +1795,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &crate::history::extrude_target::other_component::Inputs {
             sketches: &sketches.planar,
             groups: &design.design_construction_operand_groups,
-            places: &crate::design::decode::operands::limit_places::read(
-                scan,
-                &design.design_construction_operand_groups,
-            )?,
+            places: &limit_places,
             naming_spaces: &prereqs.design_component_naming_spaces,
             scopes: &design.design_parameter_scopes,
             timelines,
@@ -1800,7 +1807,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     )?;
     let trimmed =
         crate::design::trimmed_regions::TrimmedRegions::within(geometry.tolerances.linear.get());
-    let selected = crate::history::swept_selections::read(
+    let mut selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
         &revolutions,
         &crate::history::swept_selections::Sources {
@@ -1814,6 +1821,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             linear_tolerance: geometry.tolerances.linear.get(),
         },
     );
+    selected.drop_faces(|group| {
+        crate::history::extrude_target::other_component::is_elsewhere(group, &limit_places)
+    });
     losses.extend(
         crate::design::decode::operands::sketch_profiles::sketchless_profile_selection_losses(
             scan,

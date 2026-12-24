@@ -229,6 +229,11 @@ impl Selected {
         }
     }
 
+    /// Drop the faces of each group whose id `drops` holds.
+    pub(crate) fn drop_faces(&mut self, drops: impl Fn(&str) -> bool) {
+        self.groups.retain(|group, _| !drops(group));
+    }
+
     /// State the selections on the records.
     pub(crate) fn state(
         mut self,

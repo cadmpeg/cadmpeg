@@ -13,6 +13,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::face_operand_history::OwnNameFace;
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::output_chain::OutputChain;
+use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::ProfileRef;
@@ -25,6 +26,8 @@ use crate::records::topology::{
 
 pub(crate) struct Inputs<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
+    /// The two places of each group that selects in another occurrence.
+    pub(crate) places: &'a HashMap<String, LimitPlaces>,
     pub(crate) operands: &'a mut [DesignFaceOperand],
     /// The faces that the recipes of operands name, not charged yet.
     pub(crate) own_names: &'a mut Vec<OwnNameFace>,
@@ -82,6 +85,9 @@ fn reconciled(
     else {
         return Ok(None);
     };
+    if other_component::is_elsewhere(native, input.places) {
+        return Ok(None);
+    }
     let Some(state) = super::face_selections::extrude_selection_state(
         scope,
         input.scope_histories,
