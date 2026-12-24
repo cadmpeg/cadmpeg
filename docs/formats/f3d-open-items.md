@@ -451,7 +451,7 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Question.** Which record names the BREP body of a `Base Feature` body entity suffix that no body-map pair stores?
 
-**Known.** `f3d.md` §3.1 "The design BulkStream BREP body map" gives the pairs that select the result bodies of a `Base Feature`. After a body-to-component item moves the only result body, the body maps can store no pair with its suffix. The decoder reads the one body that the state directly after the feature adds as the result, and reports `feature.base-feature-state-body-assumed`. A feature with several such suffixes stays native.
+**Known.** `f3d.md` §3.1 "The design BulkStream BREP body map" gives the pairs that select the result bodies of a `Base Feature`. After a body-to-component item moves the only result body, the body maps can store no pair with its suffix. Where the state directly after the feature adds as many bodies that no pair names as there are such suffixes, the decoder reads these bodies as the results, and reports `feature.base-feature-state-body-assumed`. For several such suffixes, the set of the bodies is known, and the body of each suffix is not. The decoder lists these bodies in the order of their identities. A feature whose state adds another number of bodies stays native.
 
 **Need.** A save of a `Base Feature` with two result bodies of different size, where a later body-to-component item moves both, with the body that Fusion shows for each suffix.
 
