@@ -232,7 +232,7 @@ fn the_faces_of_both_sweeps_prove_a_section_that_follows_the_path() {
         for part in [
             "SWEEPENTIREPATHCONDITION",
             "the section keeps its angle to the path",
-            "a twist of a circle about the path does not show",
+            "a twist of circles and arcs about the path does not show",
             "the path has no sharp corner",
         ] {
             assert!(message.contains(part), "{message}");

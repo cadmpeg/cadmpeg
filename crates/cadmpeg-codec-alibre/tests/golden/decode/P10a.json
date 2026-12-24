@@ -2892,7 +2892,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "state Sweep3 holds sweep attributes, and a condition record SWEEPENTIREPATHCONDITION, that the history does not map; the stored faces are those of the whole path with no scaling; the section keeps its angle to the path; a twist of a circle about the path does not show; the path has no sharp corner, so the faces do not show how a corner is made",
+        "message": "state Sweep3 holds sweep attributes, and a condition record SWEEPENTIREPATHCONDITION, that the history does not map; the stored faces are those of the whole path with no scaling; the section keeps its angle to the path; a twist of circles and arcs about the path does not show; the path has no sharp corner, so the faces do not show how a corner is made",
         "severity": "warning"
       },
       {
