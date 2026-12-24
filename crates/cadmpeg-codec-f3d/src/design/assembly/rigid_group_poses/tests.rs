@@ -730,9 +730,9 @@ fn a_later_move_of_an_owner_carries_an_external_occurrence_that_no_own_path_plac
             assert_eq!(tables.contains_key(&reference.id), !own);
             if merged {
                 let references = references_beside(&reference);
-                place_merged(&mut ir, references, &[], &tables, &[]);
+                place_merged(&mut ir, references, &[], &tables, &mut []);
             } else {
-                place_standalone(&mut ir, &tables, &[]);
+                place_standalone(&mut ir, &tables, &mut []);
             }
             let local = |at: usize| ir.model.occurrences[at].transform.unwrap();
             assert_transform_close(local(0), recorded(10.0));
