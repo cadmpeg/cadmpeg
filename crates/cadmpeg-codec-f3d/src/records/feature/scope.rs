@@ -4421,11 +4421,11 @@ impl DesignParameterScope {
     }
     /// The parameter owners of this scope that `owners` holds at record
     /// `record_index`.
-    pub(crate) fn owners_at<'a>(
-        &self,
+    pub(crate) fn owners_at<'s, 'a: 's>(
+        &'s self,
         record_index: u32,
         owners: &'a [crate::records::parameters::DesignParameterOwner],
-    ) -> impl Iterator<Item = &'a crate::records::parameters::DesignParameterOwner> {
+    ) -> impl Iterator<Item = &'a crate::records::parameters::DesignParameterOwner> + 's {
         let stream = crate::ids::native_stream(&self.id);
         let scope_record_index = self.record_index;
         owners.iter().filter(move |owner| {

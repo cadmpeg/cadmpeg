@@ -6,7 +6,6 @@ use super::shared_frames::marked_record_reference;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::layout::chamfer_scope_prologue as prologue;
 use crate::layout::chamfer_set_compact_equal as compact;
 use crate::layout::chamfer_set_distance_angle as distance_angle;
