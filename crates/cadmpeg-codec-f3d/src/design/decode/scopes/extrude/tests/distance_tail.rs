@@ -327,3 +327,70 @@ fn a_solid_one_sided_distance_keeps_an_opaque_target_option_word() {
         assert!(read(&different).is_none());
     }
 }
+
+/// A solid eleven-byte-reference scope of a symmetric or two-sided distance
+/// with both side extents `1`.
+fn solid_two_extents(direction: u32, target_option: u32, last: u32) -> Vec<u8> {
+    let mut bytes = frame(direction, 1, target_option, last);
+    bytes[36..40].copy_from_slice(&2u32.to_le_bytes());
+    bytes[41] = 1;
+    bytes
+}
+
+fn read(bytes: &[u8]) -> Option<DesignExtrudePrologue> {
+    super::super::exact_extrude_prologue(
+        bytes,
+        0,
+        bytes.len(),
+        "300",
+        "260",
+        REFERENCE_COUNT,
+        &[TAPER],
+    )
+}
+
+#[test]
+fn a_solid_symmetric_distance_keeps_an_opaque_target_option_word() {
+    const WORD: u32 = 0x1234_abcd;
+    let last_at = TAPER_SLOT + 12;
+    for (last, measurement) in [
+        (1, DesignExtrudeMeasurement::WholeTravel),
+        (2, DesignExtrudeMeasurement::EachSide),
+    ] {
+        let parsed = read(&solid_two_extents(3, WORD, last)).unwrap();
+        assert_eq!(
+            parsed.extent(),
+            Some(DesignExtrudeExtent::SymmetricDistance)
+        );
+        assert_eq!(
+            parsed.distance_tail(),
+            Some(tail(WORD, measurement, last_at))
+        );
+        assert_eq!(parsed.opaque_distance_word().unwrap().value.get(), WORD);
+    }
+    assert!(read(&solid_two_extents(3, WORD, 0)).is_none());
+    assert!(read(&solid_two_extents(3, WORD, 3)).is_none());
+    // A sheet, another face extension, or an absent second extent refuses it.
+    for (offset, value) in [(41, 0), (36, 0), (SECOND, 0)] {
+        let mut different = solid_two_extents(3, WORD, 2);
+        different[offset] = value;
+        assert!(read(&different).is_none(), "byte {offset}");
+    }
+}
+
+#[test]
+fn a_solid_two_sided_distance_stores_two_in_both_words() {
+    let parsed = read(&solid_two_extents(2, 2, 2)).unwrap();
+    assert_eq!(parsed.extent(), Some(DesignExtrudeExtent::TwoSidedDistance));
+    assert_eq!(parsed.distance_tail(), None);
+    assert_eq!(parsed.opaque_distance_word().unwrap().value.get(), 2);
+    for (target_option, last) in [(2, 0), (2, 1), (3, 3), (3, 2)] {
+        assert!(
+            read(&solid_two_extents(2, target_option, last)).is_none(),
+            "target option {target_option}, last word {last}"
+        );
+    }
+    let mut other_face_extension = solid_two_extents(2, 2, 2);
+    other_face_extension[36] = 0;
+    assert!(read(&other_face_extension).is_none());
+}

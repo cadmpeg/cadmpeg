@@ -350,7 +350,7 @@ impl DesignEntitySelectionOperand {
     pub(crate) fn class_tag(&self) -> &DesignClassTag {
         &self.class_tag
     }
-    fn identity_record_index(&self) -> u32 {
+    pub(crate) fn identity_record_index(&self) -> u32 {
         match self.selection {
             EntitySelectionFrame::CompactPrimary { .. } => self.frame.index(2),
             _ => self.frame.index(3),

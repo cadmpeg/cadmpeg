@@ -91,6 +91,7 @@ mod pattern;
 mod pipe;
 mod primitive;
 pub(crate) mod primitive_placement;
+mod refold;
 pub(crate) mod resolve;
 mod revolve;
 mod shape_copy;
@@ -4792,7 +4793,7 @@ pub(crate) fn hide_intermediate_bodies(
     ir: &mut cadmpeg_ir::CadIr,
     intermediate: &[IntermediatePayload<'_>],
 ) {
-    let hidden = crate::gui::select_shape_bodies(
+    let hidden = crate::gui::shape_index::select_shape_bodies(
         ir,
         intermediate
             .iter()

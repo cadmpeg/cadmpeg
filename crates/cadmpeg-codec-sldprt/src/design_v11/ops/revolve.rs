@@ -68,6 +68,9 @@ pub(super) struct Losses {
     /// The revolves whose stored axis lies outside the plane of their
     /// profile sketch.
     off_plane: Vec<(FeatureId, Option<String>)>,
+    /// The revolves whose axis is the first of several different sketch lines
+    /// that their objects name.
+    first_lines: Vec<(FeatureId, Option<String>)>,
     /// The revolves whose second angle alone tells that they turn both ways.
     both_ways: Vec<(FeatureId, Option<String>)>,
 }
@@ -137,6 +140,18 @@ impl Losses {
                 ),
             ))
         });
+        let first_lines = (!self.first_lines.is_empty()).then(|| {
+            SldprtLossCode::DesignRevolveAxisFirstLineAssumed.note(format!(
+                "{} revolves hold references to different sketch lines; the first is read as \
+                 their axis (sldprt-open-items.md DI-86): {}",
+                self.first_lines.len(),
+                listed(
+                    self.first_lines
+                        .iter()
+                        .map(|(feature, name)| named(feature, name.as_deref()))
+                ),
+            ))
+        });
         let both_ways = (!self.both_ways.is_empty()).then(|| {
             SldprtLossCode::DesignRevolveSecondAngleAssumed.note(format!(
                 "{} revolves state a second angle and no end condition; the decoder takes them \
@@ -158,6 +173,7 @@ impl Losses {
             unchecked,
             sense,
             off_plane,
+            first_lines,
             both_ways,
         ]
         .into_iter()
@@ -196,6 +212,10 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     let record = reader.record;
     let input = objects.revolutions.inputs.get(&record.id);
     let stored = input.and_then(RevolutionInput::turned_axis);
+    if stored.is_some() && input.is_some_and(|input| input.first_of_several) {
+        let revolve = (reader.feature.id.clone(), reader.feature.name.clone());
+        reader.out.revolves.first_lines.push(revolve);
+    }
     let sensed = stored.is_some() && input.is_some_and(|input| input.sense.is_some());
     let named = input
         .and_then(|input| input.line)

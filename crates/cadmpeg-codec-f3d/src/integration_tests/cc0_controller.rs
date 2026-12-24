@@ -47,15 +47,11 @@ fn controller_fillets_state_the_settings_of_padded_flag_runs(decoded: &DecodeRes
     }
     assert_eq!(fillets, 5);
     let padding = F3dLossCode::FeatureFilletPaddingAssumed.kind();
-    assert_eq!(
-        decoded
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == padding)
-            .count(),
-        fillets
-    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != padding));
 }
 
 fn controller_manifest_feature_families_and_closed_bodies(decoded: &DecodeResult) {

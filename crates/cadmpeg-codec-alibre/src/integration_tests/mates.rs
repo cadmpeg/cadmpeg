@@ -11,8 +11,10 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::{NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{
     OrderedSelection, PickContext, PickTarget, Picked, Picks, StepRef,
 };
@@ -279,21 +281,55 @@ fn a_coincident_constraint_on_faces_is_a_coincident_joint_of_opposed_normals() {
     }
 }
 
+/// The parameter `id`, which the one joint of the assembly owns, in the scope
+/// of the root definition, with its value.
+fn driver<'a>(result: &'a DecodeResult, id: &ParameterId) -> (&'a DesignParameter, f64) {
+    let design = &result.ir().design;
+    let parameter = design
+        .parameters
+        .iter()
+        .find(|parameter| parameter.id == *id)
+        .expect("the parameter of the constraint");
+    assert_eq!(
+        parameter.scope,
+        super::assembly::root_scope(result.ir()).definition
+    );
+    let joint = design
+        .features
+        .iter()
+        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Joint(_)))
+        .expect("a joint");
+    assert_eq!(
+        parameter.owner,
+        Some(ParameterOwner::Feature(joint.id.clone()))
+    );
+    let Some(ParameterValue::Number(value)) = &parameter.value else {
+        panic!("a number, found {:?}", parameter.value);
+    };
+    (parameter, value.get())
+}
+
 #[test]
-fn a_distance_constraint_on_faces_states_the_signed_separation() {
+fn a_distance_constraint_on_faces_is_driven_by_its_parameter() {
     for (bytes, name, distance) in [(M03A, "M03a", 7.5), (M03B, "M03b", 20.0)] {
         let result = single(bytes, name);
         let [joint] = joints(&result)[..] else {
             panic!("one joint");
         };
         let JointKind::Coincident {
-            offset: Some(Dimension::Literal(offset)),
+            offset: Some(Dimension::Parameter(offset)),
         } = &joint.kind
         else {
             panic!("{name}: {:?}", joint.kind);
         };
         assert_eq!(joint.alignment, Some(Alignment::Opposed), "{name}");
-        assert!((offset.get() - distance).abs() < 1e-9, "{name}: {offset:?}");
+        let (parameter, value) = driver(&result, offset);
+        assert_eq!(
+            parameter.name.as_ref().map(NonBlankString::as_str),
+            Some("Mate"),
+            "{name}"
+        );
+        assert!((value - distance).abs() < 1e-9, "{name}: {value}");
         check_face(&result, &joint.connectors[0], "P01a<2>", FRONT);
         check_face(&result, &joint.connectors[1], "P01a<1>", BACK);
     }
@@ -310,13 +346,19 @@ fn an_angle_constraint_on_faces_is_the_angle_between_their_outward_normals() {
             panic!("one joint");
         };
         let JointKind::Angle {
-            angle: Some(Dimension::Literal(stated)),
+            angle: Some(Dimension::Parameter(stated)),
             limits: None,
         } = &joint.kind
         else {
             panic!("{name}: {:?}", joint.kind);
         };
-        assert!((stated.get() - angle).abs() < 1e-9, "{name}: {stated:?}");
+        let (parameter, value) = driver(&result, stated);
+        assert_eq!(
+            parameter.name.as_ref().map(NonBlankString::as_str),
+            Some("Angle"),
+            "{name}"
+        );
+        assert!((value - angle).abs() < 1e-9, "{name}: {value}");
         assert_eq!(joint.alignment, None, "{name}");
         for connector in &joint.connectors {
             assert_eq!(
@@ -596,6 +638,45 @@ fn every_specimen_mate_states_the_fields_of_its_class() {
             "{name}"
         );
     }
+}
+
+/// Each assembly displays inches and degrees, as its parts do.
+#[test]
+fn an_assembly_states_its_display_units() {
+    use cadmpeg_ir::design::units::UnitSymbol;
+
+    for (bytes, name) in [(M01A, "M01a"), (M04A, "M04a"), (ASM_REPEAT, "asm_repeat")] {
+        let result = decode_with(bytes, &Files::corpus());
+        let units = result
+            .ir()
+            .model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.is_root())
+            .and_then(|definition| definition.units.as_ref())
+            .expect("the units of the assembly");
+        assert_eq!(units.length, UnitSymbol::In, "{name}");
+        assert_eq!(units.angle, Some(UnitSymbol::Deg), "{name}");
+    }
+}
+
+/// An equation on the parameter of a distance mate is reported where it is
+/// not translated, and the joint keeps its parameter.
+#[test]
+fn an_equation_of_a_mate_parameter_is_not_dropped() {
+    let patched = swap(
+        M03A,
+        "DOUBLEPARAMETER('Mate','',$,'',",
+        "DOUBLEPARAMETER('Ma','Zz',$,'',",
+    );
+    assert_ne!(patched, M03A);
+    let result = decode_with(&patched, &Files::corpus());
+    assert_valid(&result, "M03a");
+    assert_eq!(joints(&result).len(), 1);
+    assert_eq!(
+        count_loss(&result, AlibreLossCode::HistoryParameterEquationUnmapped),
+        1
+    );
 }
 
 /// The feature that a face pick names is a feature of the part that the
