@@ -6,12 +6,12 @@ use super::{
     exact_pair, ExactPair, Point2, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
 use crate::design::dimensions::TypedFrameConflicts;
-use crate::design::sketches::SketchLocus;
 use crate::design::test_support::typed_annotation_of;
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
 };
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 
 /// The 129-byte linear measurement, then the text frame's style byte, four
 /// style values, its byte and its zero byte.
