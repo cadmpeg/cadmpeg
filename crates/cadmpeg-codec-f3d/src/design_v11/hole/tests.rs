@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    edge_at, entity, face_operand_draft, group, names, reference, scope, scope_at, state, Document,
-    Stated, SCOPE, STREAM,
+    edge_at, entity, face_at as plane_face_at, face_operand, face_operand_draft, group, names,
+    reference, scope, scope_at, state, Document, Stated, SCOPE, STREAM,
 };
 use crate::test_support::design_type_row;
 use cadmpeg_core::serde_erase::json;
@@ -626,6 +626,164 @@ fn a_point_record_on_an_edge_states_the_edge_and_the_place_on_it() {
         let stated = edge_document(11, fraction).stated();
         assert!(stated.marked && stated.lost("the place of a position on its edge"));
         assert_eq!(input(&stated), (Relation::Coincident, None));
+    }
+}
+
+/// A hole whose one point record, of `reference_type`, lies at (15, 25, 30)
+/// mm, away from the carrier position, on the face that the operand at
+/// record 101 selects: the face slot 7 of the state before the hole, on the
+/// plane at height `z`.
+fn face_point_document(reference_type: u32, z: f64) -> Document {
+    let mut document = document(extent());
+    document
+        .records
+        .design_face_operands
+        .push(face_operand(101, 7));
+    let scope = &mut document.records.design_parameter_scopes[0];
+    scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope.input_states = vec![state(4, vec![plane_face_at(7, z)])];
+    let DesignScopePayloadMut::Hole(slot) = scope.payload_mut() else {
+        panic!("hole scope")
+    };
+    let location = &mut slot.point.as_mut().unwrap().locations[0];
+    location.reference_type = reference_type;
+    location.position = crate::test_support::reals([1.5, 2.5, 3.0]);
+    location.face = Some(101);
+    document
+}
+
+/// f3d.md: a face-point carrier places its Hole at a point record on a face
+/// when the face is a plane that holds the point and whose normal is the
+/// carrier direction.
+#[test]
+fn a_point_record_on_a_plane_face_places_the_hole_away_from_the_carrier() {
+    let stated = face_point_document(6, 30.0).stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let HolePositions::Placed(points) = &hole(&stated).positions else {
+        panic!("expected a placed point")
+    };
+    let [point] = points.as_slice() else {
+        panic!("expected one point")
+    };
+    assert_eq!(
+        point.resolved,
+        FinitePoint3::new(Point3::new(15.0, 25.0, 30.0))
+    );
+    assert!(point.inputs.is_empty());
+    for unplaced in [face_point_document(6, 25.0), face_point_document(12, 30.0)] {
+        let stated = unplaced.stated();
+        assert!(matches!(
+            hole(&stated).positions,
+            HolePositions::Points { .. }
+        ));
+        assert!(stated.lost("the positions"));
+    }
+}
+
+/// The face-point hole of `face_point_document` with two reference edges on
+/// its face plane at height 30 mm and distances 6 and 7 mm: the first edge,
+/// with `first`'s witness, at slot 8, and a straight edge along `x = 0` at
+/// slot 9.
+fn offset_document(first: Witness) -> Document {
+    let edge = |record: u32| group(record, record, &[record + 1], DesignOperandRole::ROLE_0X21);
+    let mut document = face_point_document(6, 30.0)
+        .groups([edge(50), edge(60)])
+        .parameter("RefDim1", LENGTH, number(6.0))
+        .parameter("RefDim2", LENGTH, number(7.0));
+    document.records.design_entity_selection_operands =
+        vec![entity(51, 510, Some(8)), entity(61, 610, Some(9))];
+    let at = |x: f64, y: f64| FinitePoint3::new(Point3::new(x, y, 30.0)).unwrap();
+    let mut first_edge = edge_at(8, at(0.0, 0.0));
+    first_edge.witness = first;
+    let mut second_edge = edge_at(9, at(0.0, 10.0));
+    second_edge.witness.endpoints = Some([at(0.0, -20.0), at(0.0, 40.0)]);
+    second_edge.witness.direction = UnitVector3::new(Vector3::new(0.0, 1.0, 0.0));
+    let mut entities = vec![plane_face_at(7, 30.0), first_edge, second_edge];
+    entities.sort_by_key(|held| (held.entity, held.slot));
+    document.records.design_parameter_scopes[0].input_states = vec![state(4, entities)];
+    document
+}
+
+/// An edge witness along `y = 0` at height 30 mm from `(-20, 0)` to
+/// `(20, 0)`, or the reverse when `reversed`, with `point` and `curves`.
+fn chord_witness(reversed: bool, point: Option<[f64; 2]>, curves: Vec<InlineCurve>) -> Witness {
+    let at = |x: f64, y: f64| FinitePoint3::new(Point3::new(x, y, 30.0)).unwrap();
+    let (start, end, along) = if reversed {
+        (at(20.0, 0.0), at(-20.0, 0.0), -1.0)
+    } else {
+        (at(-20.0, 0.0), at(20.0, 0.0), 1.0)
+    };
+    Witness {
+        point: point.map(|[x, y]| at(x, y)),
+        direction: UnitVector3::new(Vector3::new(along, 0.0, 0.0)),
+        endpoints: Some([start, end]),
+        curves,
+        ..Witness::default()
+    }
+}
+
+/// f3d.md: two reference-edge distances place a face-point Hole whose point
+/// record has left its carrier at those distances from the two edges.
+#[test]
+fn two_straight_reference_edges_place_the_hole_at_their_distances() {
+    let stated = offset_document(chord_witness(false, Some([0.0, 0.0]), Vec::new())).stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let HolePositions::Placed(points) = &hole(&stated).positions else {
+        panic!("expected a placed point")
+    };
+    assert_eq!(
+        points[0].resolved,
+        FinitePoint3::new(Point3::new(7.0, 6.0, 30.0))
+    );
+    assert_eq!(points[0].inputs.len(), 2);
+}
+
+/// f3d.md: the record position places the Hole only when it has no edge
+/// distances. One edge with only `RefDim1` leaves its positions unread.
+#[test]
+fn one_reference_edge_leaves_a_moved_point_record_unread() {
+    let edge = group(50, 50, &[51], DesignOperandRole::ROLE_0X21);
+    let stated = face_point_document(6, 30.0)
+        .groups([edge])
+        .parameter("RefDim1", LENGTH, number(6.0))
+        .stated();
+    assert!(matches!(
+        hole(&stated).positions,
+        HolePositions::Points { .. }
+    ));
+    assert!(stated.lost("the positions"));
+}
+
+/// f3d.md: each reference edge must be straight. A semicircle whose chord
+/// lies along its midpoint tangent, or an edge whose witness carries a circle,
+/// leaves the positions unread rather than measuring from the chord.
+#[test]
+fn a_curved_reference_edge_leaves_a_moved_point_record_unread() {
+    let circle = InlineCurve::Circle(
+        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 30.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            20.0,
+        )
+        .unwrap(),
+    );
+    for witness in [
+        chord_witness(true, Some([0.0, 20.0]), Vec::new()),
+        chord_witness(true, None, vec![circle]),
+        chord_witness(true, None, Vec::new()),
+    ] {
+        let stated = offset_document(witness).stated();
+        assert!(matches!(
+            hole(&stated).positions,
+            HolePositions::Points { .. }
+        ));
+        assert!(stated.lost("the positions"));
     }
 }
 

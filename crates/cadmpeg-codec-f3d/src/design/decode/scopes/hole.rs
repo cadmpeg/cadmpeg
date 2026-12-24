@@ -207,6 +207,10 @@ fn hole_locations(
                 }),
                 _ => None,
             };
+            let face = match (point.rule.reference_type(), point.rule.inputs()) {
+                (hole::POINT_DATA_FACE_POINT, [input]) => Some(input.record_index()),
+                _ => None,
+            };
             Some(DesignHoleLocation {
                 record_index: point.point_record_index,
                 position: point.position,
@@ -218,6 +222,7 @@ fn hole_locations(
                 },
                 plane,
                 edge,
+                face,
             })
         })
         .collect::<Option<Vec<_>>>()

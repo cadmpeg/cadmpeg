@@ -283,6 +283,7 @@ fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParam
             vertex_input: None,
             plane: None,
             edge: None,
+            face: None,
         }],
     };
     let extent = DesignHoleExtent {

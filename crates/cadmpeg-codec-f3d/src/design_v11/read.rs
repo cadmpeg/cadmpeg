@@ -2638,7 +2638,18 @@ impl<'a> Read<'a> {
         let [member] = group.members() else {
             return None;
         };
-        let [slot] = self.face(scope, member.value)?.resolved_face_slots[..] else {
+        self.operand_face_plane(scope, member.value)
+    }
+
+    /// The plane of the one plane face that the face operand of `scope` at
+    /// `record` selects in the state before the feature, whose normal points
+    /// out of the body.
+    pub(super) fn operand_face_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<PlaneValue> {
+        let [slot] = self.face(scope, record)?.resolved_face_slots[..] else {
             return None;
         };
         let state = scope.previous_history_state_id()?;
