@@ -420,10 +420,11 @@ fn fast_mirror_reads_the_group_seed_and_function_plane() {
     }];
     let part = cluster.object(2).unwrap();
     let (_, end) = crate::features::function_span(&part).unwrap();
+    let listed_index = super::ListedIndex::from_listed(&listed);
     let operation = super::read_fast_mirror(
         &cluster,
         &types,
-        &listed,
+        &listed_index,
         &cluster.object(1).unwrap(),
         &part,
         end,
@@ -564,14 +565,19 @@ fn an_unlisted_seed_is_refused_with_its_class() {
         kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
         suppressed: Some(false),
     }];
-    assert_eq!(super::seed_of(&cluster, &types, &listed, 9, 1).unwrap(), 1);
-    assert!(super::seed_of(&cluster, &types, &[], 9, 1)
+    let listed_index = super::ListedIndex::from_listed(&listed);
+    let empty_index = super::ListedIndex::from_listed(&[]);
+    assert_eq!(
+        super::seed_of(&cluster, &types, &listed_index, 9, 1).unwrap(),
+        1
+    );
+    assert!(super::seed_of(&cluster, &types, &empty_index, 9, 1)
         .unwrap_err()
         .contains("CLSID_JMPart"));
-    assert!(super::seed_of(&cluster, &types, &listed, 9, 2)
+    assert!(super::seed_of(&cluster, &types, &listed_index, 9, 2)
         .unwrap_err()
         .contains("ReferencePlaneObject"));
-    assert!(super::seed_of(&cluster, &types, &listed, 9, 3).is_err());
+    assert!(super::seed_of(&cluster, &types, &listed_index, 9, 3).is_err());
 }
 
 /// The older form of a pattern of `kind` with four instances at 30 degrees.

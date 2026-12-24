@@ -2243,6 +2243,46 @@ Unstated regions:
 
 - `0..68` (68 B): Other function slots are not read.
 
+## `fast_mirror_seed_list`
+
+Spec §8.1 · layout: byte offsets · size: 104 B
+
+Offsets start after the function name, including its zero byte. Entries repeat at stride 20.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 88 | 4 | `tag` | `u32` | little | spec | header `0x80000010` at offset 88 · value `2147483664` |
+| 92 | 4 | `count` | `u32` | little | spec | `u32` seed count at 92 |
+| 96 | 4 | `mark` | `u32` | little | spec | mark `0x80000000` (or `0x10` when the count is zero) at 96 |
+| 100 | 4 | `first_seed` | `u32` | little | spec | starting 100 bytes after the |
+
+Unstated regions:
+
+- `0..88` (88 B): Plane slot and other function fields precede the seed list header.
+
+## `fast_pattern_seed_list`
+
+Spec §8.1 · layout: byte offsets · size: 132 B
+
+Offsets start after the function name, including its zero byte. Entries repeat at stride 20.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 116 | 4 | `tag` | `u32` | little | spec | header `0x80000010` at offset 116 · value `2147483664` |
+| 120 | 4 | `count` | `u32` | little | spec | `u32` seed count at 120 |
+| 124 | 4 | `mark` | `u32` | little | spec | mark `0x80000000` or `0x10` at 124 |
+| 128 | 4 | `first_seed` | `u32` | little | spec | starting 128 bytes after the name end |
+
+Unstated regions:
+
+- `0..116` (116 B): Profile slot and other function fields precede the seed list header.
+
 ## `construction_extrude_slots`
 
 Spec §12.1 · layout: byte offsets · size: 160 B

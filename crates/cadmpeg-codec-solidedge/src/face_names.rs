@@ -1010,6 +1010,36 @@ pub(crate) fn sole_stored_body_owner(ir: &CadIr) -> Option<(BodyId, FeatureId)> 
     }
 }
 
+fn collect_unstated_pattern_features(
+    name: &TopoName,
+    pattern_features: &BTreeSet<FeatureId>,
+    found: &mut BTreeSet<FeatureId>,
+) -> bool {
+    match name {
+        TopoName::Generated { feature, .. } => {
+            if pattern_features.contains(feature) {
+                found.insert(feature.clone());
+                true
+            } else {
+                false
+            }
+        }
+        TopoName::Instance { of, .. } => {
+            collect_unstated_pattern_features(of, pattern_features, found)
+        }
+        TopoName::Merged { from, .. } => {
+            let mut hit = false;
+            for part in from {
+                if collect_unstated_pattern_features(part, pattern_features, found) {
+                    hit = true;
+                }
+            }
+            hit
+        }
+        _ => false,
+    }
+}
+
 /// Resolve one `SolidEdge/MNKR_ATTR_CID` value to its structured `TopoName`
 /// when every referenced feature lies in the ordered timeline before `cutoff`.
 fn producer_topo_name(
@@ -1208,10 +1238,45 @@ pub(crate) fn project(
             _ => {}
         }
     }
+    let pattern_features: BTreeSet<FeatureId> = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                &feature.definition.operation,
+                FeatureOperation::Pattern(_)
+                    | FeatureOperation::Unresolved {
+                        family: OperationFamily::Pattern,
+                        ..
+                    }
+            )
+        })
+        .map(|feature| feature.id.clone())
+        .collect();
+    let mut unstated_pattern_faces = 0_usize;
+    let mut unstated_pattern_features = BTreeSet::new();
+    for name in face_topo.values() {
+        if collect_unstated_pattern_features(
+            name,
+            &pattern_features,
+            &mut unstated_pattern_features,
+        ) {
+            unstated_pattern_faces += 1;
+        }
+    }
     if unlinked_faces > 0 {
         losses.push(SolidEdgeLossCode::FaceProducerUnlinked.note(format!(
             "{unlinked_faces} surviving face(s) carry no resolved producing feature in the \
              ordered timeline before rollback"
+        )));
+    }
+    if unstated_pattern_faces > 0 {
+        losses.push(SolidEdgeLossCode::FacePatternCopyUnstated.note(format!(
+            "{unstated_pattern_faces} surviving face(s) across {} pattern or mirror feature(s) \
+             do not identify which copy or seed produced them; those names record only the \
+             feature, so faces of one feature can share the same name",
+            unstated_pattern_features.len()
         )));
     }
     if totals.missing > 0 {

@@ -70,20 +70,15 @@ fn chained(function: &str, previous: u32) -> Vec<u8> {
 }
 
 /// A document whose listed mirror group of `seeds` cutouts names a result
-/// group. The copy list names one part for each entry of `results`: the
-/// object offset of the identifier and the predecessor of the part.
-fn group_results(seeds: u32, results: &[(usize, u32)]) -> Vec<u8> {
+/// group using the §8.3 grammar. Each entry of `results` gives the predecessor
+/// of the copy part for the corresponding seed.
+fn group_results(seeds: u32, results: &[u32]) -> Vec<u8> {
     named_group_results(b"JMMirrorCopyFunction\0", seeds, seeds, results)
 }
 
 /// [`group_results`] for a group that stores the function name `function` and
 /// the word `count` at offset 92.
-fn named_group_results(
-    function: &[u8],
-    count: u32,
-    seeds: u32,
-    results: &[(usize, u32)],
-) -> Vec<u8> {
+fn named_group_results(function: &[u8], count: u32, seeds: u32, results: &[u32]) -> Vec<u8> {
     let object = |id, form, body| Object {
         id,
         form,
@@ -113,11 +108,12 @@ fn named_group_results(
     group[228 + shift..228 + shift + function.len()].copy_from_slice(function);
     objects.push(object(20, 2, group));
     listed.push(20);
-    let mut named = vec![0; 260];
-    for (id, &(at, previous)) in (30..).zip(results) {
-        put(&mut named, at, id);
-        objects.push(object(id, 1, chained("JMCutoutFunction", previous)));
+    let mut entries = Vec::with_capacity(results.len());
+    for ((&seed_id, copy_id), &previous) in listed.iter().zip(30_u32..).zip(results) {
+        entries.push((seed_id, copy_id));
+        objects.push(object(copy_id, 1, chained("JMCutoutFunction", previous)));
     }
+    let named = crate::test_support::mirror_copy_list_body(&entries);
     objects.push(object(40, 2, named));
     objects.push(object(5000, 3, navigator_body([1, 2, 3], &listed)));
     let (cluster, map) = cluster_and_map(&objects);
@@ -137,11 +133,7 @@ fn named_group_results(
 
 #[test]
 fn the_results_of_a_listed_group_are_not_omitted_features() {
-    let cases: [(u32, &[(usize, u32)]); 3] = [
-        (1, &[(80, 10)]),
-        (2, &[(102, 11), (117, 30)]),
-        (3, &[(155, 31), (140, 12), (125, 30)]),
-    ];
+    let cases: [(u32, &[u32]); 3] = [(1, &[10]), (2, &[11, 30]), (3, &[31, 12, 30])];
     for (seeds, results) in cases {
         let result = decode(group_results(seeds, results));
         assert_eq!(
@@ -154,7 +146,7 @@ fn the_results_of_a_listed_group_are_not_omitted_features() {
         );
     }
     // A named part that follows no seed or result stays an omitted feature.
-    let result = decode(group_results(1, &[(80, 10), (200, 99)]));
+    let result = decode(group_results(2, &[11, 99]));
     let found = messages(&result, "feature.unlisted");
     assert_eq!(found.len(), 1);
     assert!(found[0].contains("(1 JMCutoutFunction)"));
@@ -162,7 +154,7 @@ fn the_results_of_a_listed_group_are_not_omitted_features() {
 
 #[test]
 fn a_group_of_another_form_states_no_result_group() {
-    let results = [(80, 10)];
+    let results = [10];
     for count in [0, 1] {
         for function in [
             &b"JMFastPatternFunction\0"[..],
@@ -510,19 +502,16 @@ fn consecutive_mirror_groups_chain_their_result_parts() {
         body[232..253].copy_from_slice(b"JMMirrorCopyFunction\0");
         body
     };
-    let copy_group = |part: u32| {
-        let mut body = vec![0; 120];
-        put(&mut body, 80, part);
-        body
-    };
+    let copy_group =
+        |seed: u32, part: u32| crate::test_support::mirror_copy_list_body(&[(seed, part)]);
     let mut objects: Vec<_> = (1..=3).map(|id| object(id, 0, vec![0; 8])).collect();
     objects.push(object(10, 1, chained("JMCutoutFunction", 0)));
     objects.push(object(20, 2, mirror(10, 40)));
     objects.push(object(21, 2, mirror(10, 41)));
     objects.push(object(30, 1, chained("JMCutoutFunction", 10)));
     objects.push(object(31, 1, chained("JMCutoutFunction", 30)));
-    objects.push(object(40, 2, copy_group(30)));
-    objects.push(object(41, 2, copy_group(31)));
+    objects.push(object(40, 2, copy_group(10, 30)));
+    objects.push(object(41, 2, copy_group(10, 31)));
     objects.push(object(5000, 3, navigator_body([1, 2, 3], &[10, 20, 21])));
     let (cluster, map) = cluster_and_map(&objects);
     let classes = [
