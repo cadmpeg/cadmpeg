@@ -25,7 +25,7 @@ use super::Configurations;
 use crate::design_read::configurations::Configuration;
 use crate::history::configuration::configuration_lane_assignments;
 use crate::loss::{NamedCount, SldprtLossCode};
-use crate::records::{FeatureHistory, FeatureInputLane, FeatureSource};
+use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::suppression::{flags, Flag, WalkedFields};
 
 /// What the feature tree states of a feature record.
@@ -75,7 +75,7 @@ impl Suppression {
                 (
                     feature.id.clone(),
                     Record {
-                        object: feature.source_id.and_then(FeatureSource::value),
+                        object: feature.source_value(),
                         suppressed: feature.suppressed,
                     },
                 )

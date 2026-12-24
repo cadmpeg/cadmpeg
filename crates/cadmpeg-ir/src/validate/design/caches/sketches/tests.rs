@@ -17,6 +17,7 @@ use crate::document::CadIr;
 use crate::report::Severity;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveAngle, PositiveLength};
 use crate::transform::Transform2;
+use crate::units::UnitVector2;
 use crate::validate::design::fixture::{design_findings, document, id, parameter};
 
 /// The tolerances in force in these tests, exact in binary64.
@@ -214,6 +215,47 @@ fn a_point_lies_at_the_end_of_the_curve_it_bounds() {
         warnings(&ended(2.0 * LINEAR), fragment),
         vec![Some("test:design:sketch-entity#end".to_owned())]
     );
+}
+
+#[test]
+fn a_point_lies_at_the_center_of_the_conic_it_centers() {
+    let center = point2(3.0, 4.0);
+    let major = UnitVector2::new([1.0, 0.0]).unwrap();
+    let radii = [2.0, 1.0].map(|radius| PositiveLength::new(radius).unwrap());
+    for conic in [
+        PlanarCurve::Ellipse {
+            center,
+            major,
+            radii,
+            range: None,
+        },
+        PlanarCurve::Hyperbola {
+            center,
+            major,
+            radii,
+            range: None,
+        },
+    ] {
+        let centered = |v: f64| {
+            let role = EntityRole {
+                of: id("sketch-entity", "conic"),
+                role: DefiningRole::Center,
+            };
+            sketched(
+                vec![
+                    entity("conic", conic.clone(), Vec::new()),
+                    entity("center", PlanarCurve::Point(point2(3.0, v)), vec![role]),
+                ],
+                None,
+            )
+        };
+        let fragment = "from the Center of entity";
+        assert!(warnings(&centered(4.0 + LINEAR), fragment).is_empty());
+        assert_eq!(
+            warnings(&centered(4.0 + 2.0 * LINEAR), fragment),
+            vec![Some("test:design:sketch-entity#center".to_owned())]
+        );
+    }
 }
 
 #[test]

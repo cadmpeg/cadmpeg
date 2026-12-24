@@ -466,6 +466,7 @@ fn legacy_shifted(
         side_extent_discriminators,
         side_extent_discriminator_offsets: side_extents.map(|offset| FRAME_START + offset),
         extent: Some(extent),
+        distance_tail: None,
         direction_face_extend_offsets: [operation + 4, operation + 8],
         direction_reversed: false,
         direction_reversed_offset: operation + 12,
@@ -614,6 +615,30 @@ fn a_compact_distance_frame_can_hold_any_number_of_its_seven_slots() {
     }
     assert!(!frame_is_valid(["304", "261"], 80 + 146, 8, prologue(80)));
     assert!(!frame_is_valid(["304", "261"], 155 + 146, 8, prologue(155)));
+}
+
+#[test]
+fn a_shifted_frame_takes_the_extents_after_each_run_of_present_slots() {
+    let valid = |reference_count, sides| {
+        frame_is_valid(
+            ["304", "261"],
+            reference_count,
+            8,
+            legacy_shifted(
+                27,
+                [1, 2],
+                sides,
+                [1, 0],
+                DesignExtrudeExtent::OneSidedDistance,
+            ),
+        )
+    };
+    for sides in [[106, 110], [116, 130], [126, 140]] {
+        assert!(valid(262, sides), "{sides:?}");
+        assert!(!valid(261, sides), "{sides:?}");
+    }
+    assert!(!valid(262, [126, 139]));
+    assert!(!valid(262, [136, 150]));
 }
 
 #[test]

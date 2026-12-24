@@ -22,7 +22,7 @@ use crate::design::sketches::{
 };
 use crate::loss::F3dLossCode;
 use crate::records::sketch_geometry::{SketchText as Record, SketchTextLayout};
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 
 pub(super) struct Layouts<'a> {
     records: HashMap<&'a SketchEntityId, Option<&'a SketchConstraint>>,
@@ -31,7 +31,7 @@ pub(super) struct Layouts<'a> {
 
 impl<'a> Layouts<'a> {
     pub(super) fn new(held: &PlanarRecords<'a>) -> Self {
-        let records = unique_values(held.constraints.iter().filter_map(|constraint| {
+        let records = unique_index(held.constraints.iter().filter_map(|constraint| {
             match &constraint.definition {
                 Kind::TextFrame { text, .. } | Kind::TextPath { text, .. } => {
                     Some((text, *constraint))

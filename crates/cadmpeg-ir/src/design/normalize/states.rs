@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::declared_measures::DeclaredTarget;
-use crate::design::container::{Container, Rollback};
+use crate::design::container::Container;
 use crate::design::edit::effective::PathResolver;
 use crate::design::evaluation::StateBase;
 use crate::design::ids::ConfigurationId;
@@ -374,7 +374,8 @@ impl States {
             .containers
             .iter()
             .filter_map(|container| {
-                rollback_position(container)
+                container
+                    .rollback_position()
                     .map(|position| (container.id().as_str().to_owned(), position))
             })
             .collect();
@@ -541,39 +542,4 @@ impl States {
             }
         });
     }
-}
-
-/// The position an ordered container's `After(Container(c))` names: the
-/// state entering the member at its rollback position, which is `After` the
-/// nearest member before it that is a feature, or `Start(c)` where no feature
-/// of `c` precedes it (§5.3). A member that is a container is passed over:
-/// the state leaving it is the state entering it. `None` for an unordered
-/// container, for an unstated rollback, whose one spelling is
-/// `After(Container(c))` itself, and for a rollback that names no member of
-/// its container.
-fn rollback_position(container: &Container) -> Option<Position> {
-    let Container::Ordered {
-        id,
-        members,
-        rollback,
-        ..
-    } = container
-    else {
-        return None;
-    };
-    let at = match rollback {
-        None => return None,
-        Some(Rollback::End) => members.len(),
-        Some(Rollback::Before(member)) => members.iter().position(|listed| listed == member)?,
-    };
-    Some(
-        members[..at]
-            .iter()
-            .rev()
-            .find(|member| matches!(member, Member::Feature(_)))
-            .map_or_else(
-                || Position::Start(id.clone()),
-                |feature| Position::After(feature.clone()),
-            ),
-    )
 }

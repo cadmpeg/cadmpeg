@@ -21,9 +21,9 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::native::native_record_id;
 
 use crate::classification::TreeNodeRole;
-use crate::history::classify::{HistoryMetadata, HistoryRoles};
+use crate::history::classify::{HistoryMetadata, HistoryRoles, PrincipalPlanes};
 use crate::history::project::neutral_feature_id;
-use crate::records::{self, FeatureHistory, FeatureSource};
+use crate::records::{self, FeatureHistory};
 
 /// The members of a part's timeline and what the parameter projection needs
 /// to know of the tree.
@@ -123,11 +123,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
     for history in histories {
         let metadata = HistoryMetadata::new(&history.features);
         let roles = HistoryRoles::new(&history.features);
-        let by_source = history
-            .features
-            .iter()
-            .filter_map(|feature| Some((feature.source_id?, feature)))
-            .collect::<HashMap<FeatureSource, &records::Feature>>();
+        let principal_planes = PrincipalPlanes::new(&history.features);
         let NativeTree { roots, children } = NativeTree::new(&history.features);
         let mut stack = roots
             .iter()
@@ -172,7 +168,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                     let operation = if origin {
                         super::operation::origin()
                     } else {
-                        super::operation::operation(feature, &history.features, &by_source)
+                        super::operation::operation(feature, &history.features, &principal_planes)
                     };
                     let id = neutral_feature_id(&feature.id)?;
                     timeline

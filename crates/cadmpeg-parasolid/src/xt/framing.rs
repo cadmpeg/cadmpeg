@@ -11,8 +11,6 @@
 //! fixed-record profile. The XMT readers below carry no layout input.
 #![deny(clippy::disallowed_methods)]
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use cadmpeg_core::decode::View;
 
 use crate::pointer;
@@ -292,22 +290,6 @@ pub(crate) fn read_xmt_width(stream: &[u8], at: usize) -> Option<(u32, usize)> {
     let mut end = at;
     let value = pointer::read_at(stream, &mut end)?;
     Some((value, end.checked_sub(at)?))
-}
-
-/// Record an XMT-keyed entry, dropping every entry of an XMT that repeats.
-pub(crate) fn insert_unique<T>(
-    records: &mut BTreeMap<u32, T>,
-    duplicates: &mut BTreeSet<u32>,
-    xmt: u32,
-    record: T,
-) {
-    if duplicates.contains(&xmt) {
-        return;
-    }
-    if records.insert(xmt, record).is_some() {
-        records.remove(&xmt);
-        duplicates.insert(xmt);
-    }
 }
 
 #[cfg(test)]
