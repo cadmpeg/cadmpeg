@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral sheet and persisted view geometry transfer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
@@ -48,23 +49,24 @@ pub(crate) fn enrich(
                 super::typed_property(owned, "EditableTexts", "App::PropertyMap")?
             {
                 let xml = ctx.parse_xml(property.xml.text(), "drawing title block")?;
+                let mut names = BTreeSet::new();
                 for item in xml
                     .root_element()
                     .children()
                     .filter(|n| n.has_tag_name("Map"))
                     .flat_map(|n| n.children().filter(|n| n.has_tag_name("Item")))
                 {
-                    let name = item.attribute("key").unwrap_or("");
-                    if let Some(name) = cadmpeg_core::text::NonBlankString::new(name.to_owned()) {
+                    let key = item.attribute("key").unwrap_or("");
+                    let name = NonBlankString::new(key.to_owned()).filter(|_| names.insert(key));
+                    if let Some(name) = name {
                         fields.push(TitleBlockField {
                             name,
                             value: item.attribute("value").unwrap_or("").to_owned(),
                         });
                     } else {
-                        losses.push(
-                            FreecadLossCode::DrawingTitleBlockNotTransferred
-                                .note(property.id.clone()),
-                        );
+                        losses.push(FreecadLossCode::DrawingTitleBlockNotTransferred.note(
+                            format!("{}: the text name {key:?} is blank or repeats", property.id),
+                        ));
                     }
                 }
             }

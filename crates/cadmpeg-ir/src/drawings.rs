@@ -1023,6 +1023,14 @@ pub struct TemplateText {
         deserialize_with = "deserialize_template_text_height"
     )]
     pub height: Option<PositiveLength>,
+    /// The name of the title-block field of this template whose value the
+    /// text shows. Absent for a text that shows no field.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_template_text_field"
+    )]
+    pub field: Option<NonBlankString>,
 }
 
 mod identity_rewrite;
@@ -1063,6 +1071,7 @@ cadmpeg_core::named_optional_field!(deserialize_visibility, CurveVisibility, "vi
 cadmpeg_core::named_optional_field!(deserialize_displayed, bool, "displayed");
 cadmpeg_core::named_optional_field!(deserialize_curve_source, CurveSource, "source");
 cadmpeg_core::named_optional_field!(deserialize_template_text_height, PositiveLength, "height");
+cadmpeg_core::named_optional_field!(deserialize_template_text_field, NonBlankString, "field");
 
 #[cfg(test)]
 mod tests {
@@ -1254,7 +1263,14 @@ mod tests {
         let wire = cadmpeg_core::json!({"text": "label", "position": [10.0, 9.0]});
         let text: super::TemplateText = json::from_value(wire.clone()).unwrap();
         assert!(text.height.is_none());
+        assert!(text.field.is_none());
         assert_eq!(json::to_value(text).unwrap(), wire);
+        let mut of_field = wire.clone();
+        of_field["field"] = cadmpeg_core::json!("Title");
+        let text: super::TemplateText = json::from_value(of_field.clone()).unwrap();
+        assert_eq!(json::to_value(text).unwrap(), of_field);
+        of_field["field"] = cadmpeg_core::json!(" ");
+        assert!(json::from_value::<super::TemplateText>(of_field).is_err());
         for invalid in [
             serde_json::Value::Null,
             cadmpeg_core::json!(0),
