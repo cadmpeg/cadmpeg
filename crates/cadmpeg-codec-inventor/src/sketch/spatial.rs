@@ -23,7 +23,7 @@ use crate::{
     },
     record_identity::{push_record, Located, RecordPayload, RecordTypeId},
     record_issue::{RecordIssue, RecordIssueFamily},
-    rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind},
+    rse::{RseInventory, SegmentKind},
 };
 
 pub(crate) const TYPE: [u8; 16] = [
@@ -342,16 +342,13 @@ pub(crate) fn inventory(
         if segment.kind != SegmentKind::PmDc {
             continue;
         }
-        let Some(version) = segment.registry.map(|join| join.version_major) else {
+        let Some(version) = segment.version_major() else {
             continue;
         };
         if !matches!(version, 15..=31) {
             continue;
         }
-        let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let Some(table) = segment.record_table() else {
             continue;
         };
         let token = segment.pair.token.key();
@@ -375,17 +372,18 @@ pub(crate) fn inventory(
                     )?;
                     admitted.insert(record.ordinal);
                 }
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
-                    ctx.charge_entities(1, "admit Inventor spatial sketch issue")?;
-                    inventory.issues.push(RecordIssue {
-                        family: RecordIssueFamily::Sketch {
+                    RecordIssue::admit(
+                        ctx,
+                        &mut inventory.issues,
+                        RecordIssueFamily::Sketch {
                             type_id: RecordTypeId::from_bytes(TYPE),
                         },
-                        segment_token: token.clone(),
-                        record_ordinal: record.ordinal,
-                        detail: crate::issue_detail(error)?,
-                    });
+                        token,
+                        record.ordinal,
+                        "admit Inventor spatial sketch issue",
+                        error,
+                    )?;
                 }
             }
         }

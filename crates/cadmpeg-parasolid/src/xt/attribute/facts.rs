@@ -42,9 +42,9 @@ pub struct AttributeFacts {
     /// The source that supplied the facts.
     pub(crate) path: AttributeFactsPath,
     /// Type-80 declarations joined to their type-79 identifiers.
-    pub(crate) classes: Vec<AttributeClass>,
+    pub classes: Vec<AttributeClass>,
     /// Type-81 records with their declared field values.
-    pub(crate) instances: Vec<AttributeInstance>,
+    pub instances: Vec<AttributeInstance>,
     /// One fact for every attribute relation the stream does not settle.
     pub unresolved: Vec<AttributeUnresolved>,
 }
@@ -55,9 +55,9 @@ pub struct AttributeClass {
     /// Inflated-stream offset of the `00 50` declaration tag.
     pub(crate) offset: usize,
     /// Stream-local declaration identity.
-    pub(crate) xmt: NonNullXmt,
+    pub xmt: NonNullXmt,
     /// Exact printable class name from the type-79 identifier.
-    pub(crate) name: String,
+    pub name: String,
     /// Numeric attribute type identifier.
     pub(crate) type_id: NonZeroU32,
     /// Ordered actions for the eight logged event families.
@@ -66,7 +66,7 @@ pub struct AttributeClass {
     /// declares.
     pub(crate) legal_owner_flags: Vec<bool>,
     /// One declared storage code for every field.
-    pub(crate) field_codes: Vec<AttributeField>,
+    pub field_codes: Vec<AttributeField>,
     /// Ordered type-99 field names, when the name list resolves.
     pub(crate) field_names: Option<Vec<String>>,
 }
@@ -81,16 +81,16 @@ pub struct AttributeInstance {
     /// Serialized sequence value.
     pub(crate) sequence: NonZeroU32,
     /// Raw first leading reference, the owner identity.
-    pub(crate) owner_xmt: u32,
+    pub owner_xmt: u32,
     /// Raw second leading reference, the next record of the owner's
     /// attribute list.
     pub(crate) next_xmt: u32,
     /// Raw type-80 declaration reference.
     pub(crate) definition_xmt: u32,
     /// Index of the joined class in [`AttributeFacts::classes`].
-    pub(crate) class_index: Option<usize>,
+    pub class_index: Option<usize>,
     /// Ordered trailing-reference values; entry `i` supplies declared field `i`.
-    pub(crate) fields: Vec<AttributeFieldValue>,
+    pub fields: Vec<AttributeFieldValue>,
 }
 
 /// One declared attribute field value.
@@ -128,13 +128,15 @@ pub enum AttributeUnresolved {
     DefinitionRefused {
         /// Inflated-stream offset of the declaration tag.
         offset: usize,
+        /// Stream-local declaration identity.
+        xmt: u32,
     },
     /// A framed type-81 record resolves no instance.
     InstanceRefused {
         /// Inflated-stream offset of the record tag.
         offset: usize,
-        /// Stream-local record identity, when the record header states one.
-        xmt: Option<u32>,
+        /// Stream-local record identity.
+        xmt: u32,
     },
     /// A type-81 definition reference names no unique type-80 declaration.
     ClassUnresolved {
@@ -164,6 +166,8 @@ pub enum AttributeUnresolved {
     OwnerFlagExtentUnresolved {
         /// Inflated-stream offset of the declaration tag.
         offset: usize,
+        /// Stream-local declaration identity.
+        xmt: u32,
     },
     /// A topology attribute list reaches a type-81 record that did not
     /// decode, a duplicated record, or a record with no resolved class, or
@@ -182,7 +186,7 @@ impl AttributeUnresolved {
     #[must_use]
     pub fn message(&self) -> String {
         match self {
-            Self::DefinitionRefused { offset } => format!(
+            Self::DefinitionRefused { offset, .. } => format!(
                 "type-80 attribute declaration at stream byte {offset} resolves no class; its \
                  attributes are not transferred"
             ),
@@ -219,7 +223,7 @@ impl AttributeUnresolved {
                  record that did not decode or has no resolved class; the list's attributes are \
                  not all transferred"
             ),
-            Self::OwnerFlagExtentUnresolved { offset } => format!(
+            Self::OwnerFlagExtentUnresolved { offset, .. } => format!(
                 "type-80 attribute declaration at stream byte {offset} states no owner-flag extent \
                  that its instances support; the declaration keeps the extended layout"
             ),
@@ -237,7 +241,8 @@ pub fn attribute_facts(bytes: &[u8]) -> Result<AttributeFacts, CodecError> {
     attribute_facts_with_primary(bytes, primary.as_ref())
 }
 
-/// [`attribute_facts`] reusing an already-framed primary node sequence when present.
+/// [`attribute_facts`] over the stream's already framed node sequence, when it
+/// ends at its terminator.
 ///
 /// # Errors
 ///
@@ -246,6 +251,7 @@ pub fn attribute_facts_with_primary(
     bytes: &[u8],
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Result<AttributeFacts, CodecError> {
+    let primary = primary.filter(|primary| primary.is_terminated());
     let path = match primary {
         Some(_) => AttributeFactsPath::Terminated,
         None => AttributeFactsPath::Scanned,
@@ -257,7 +263,11 @@ pub fn attribute_facts_with_primary(
             (scan.records, scan.refused)
         }
     };
-    let field_names = readers::field_names_records_in(bytes, primary);
+    let readers::Settled {
+        records: instances,
+        conflicting,
+    } = readers::settled_entities(instances);
+    let field_names = readers::settled_field_names(readers::field_names_records_in(bytes, primary));
     let mut unresolved = Vec::new();
     let (definitions, values) = match primary {
         Some(primary) => {
@@ -274,7 +284,14 @@ pub fn attribute_facts_with_primary(
         }
         None => {
             let identifiers = readers::attribute_identifiers(bytes);
-            let prefixes = readers::definition_prefixes(bytes);
+            let readers::ScannedDefinitionPrefixes { prefixes, refused } =
+                readers::scanned_definition_prefixes(bytes, &identifiers);
+            unresolved.extend(refused.into_iter().map(|(offset, xmt)| {
+                AttributeUnresolved::DefinitionRefused {
+                    offset,
+                    xmt: u32::from(xmt),
+                }
+            }));
             let initial_lists = field_name_lists(
                 readers::scanned_attribute_definitions(bytes, &prefixes, &identifiers)
                     .iter()
@@ -309,27 +326,26 @@ pub fn attribute_facts_with_primary(
             (declarations, values)
         }
     };
-    let field_names = unique_field_names(field_names);
+    let field_names = field_names
+        .into_iter()
+        .map(|record| (u32::from(record.xmt), record))
+        .collect();
     let classes = class_facts(&definitions, &field_names, &values, &mut unresolved);
 
-    let (instances, duplicated) =
-        partition_duplicates(instances, |record: &Entity51Record| u32::from(record.xmt));
-    for record in &duplicated {
+    for record in &conflicting {
         unresolved.push(AttributeUnresolved::InstanceRefused {
             offset: record.offset,
-            xmt: Some(u32::from(record.xmt)),
+            xmt: u32::from(record.xmt),
         });
     }
-    match &primary {
-        Some(primary) => refused_instances(bytes, primary, &instances, &mut unresolved),
-        None => {
-            for offset in refused_scans {
-                unresolved.push(AttributeUnresolved::InstanceRefused {
-                    offset,
-                    xmt: readers::entity_51_xmt_at(bytes, offset),
-                });
+    match primary {
+        Some(primary) => refused_instances(primary, &instances, &mut unresolved),
+        None => unresolved.extend(refused_scans.into_iter().map(|(offset, xmt)| {
+            AttributeUnresolved::InstanceRefused {
+                offset,
+                xmt: u32::from(xmt),
             }
-        }
+        })),
     }
     let instances = instance_facts(instances, &classes, &values, &mut unresolved);
 
@@ -339,6 +355,17 @@ pub fn attribute_facts_with_primary(
         instances,
         unresolved,
     })
+}
+
+impl AttributeFacts {
+    /// The identities of the framed declarations that resolve no class.
+    pub fn refused_definitions(&self) -> impl Iterator<Item = u32> + '_ {
+        self.unresolved.iter().filter_map(|fact| match fact {
+            AttributeUnresolved::DefinitionRefused { xmt, .. }
+            | AttributeUnresolved::OwnerFlagExtentUnresolved { xmt, .. } => Some(*xmt),
+            _ => None,
+        })
+    }
 }
 
 /// The type-99 field-name list identities the declarations reference.
@@ -359,14 +386,16 @@ fn refused_definitions(
     for node in primary.nodes().filter(|node| node.kind() == ATTRIB_DEF) {
         let offset = node.range().start;
         if !accepted.contains(&offset) {
-            unresolved.push(AttributeUnresolved::DefinitionRefused { offset });
+            unresolved.push(AttributeUnresolved::DefinitionRefused {
+                offset,
+                xmt: node.index(),
+            });
         }
     }
 }
 
 /// Every framed instance in a terminated node sequence that yields no record.
 fn refused_instances(
-    bytes: &[u8],
     primary: &PrimaryRecords<'_>,
     records: &[Entity51Record],
     unresolved: &mut Vec<AttributeUnresolved>,
@@ -380,7 +409,7 @@ fn refused_instances(
         if !accepted.contains(&offset) {
             unresolved.push(AttributeUnresolved::InstanceRefused {
                 offset,
-                xmt: readers::entity_51_xmt_at(bytes, offset),
+                xmt: node.index(),
             });
         }
     }
@@ -404,15 +433,16 @@ fn scanned_definitions<'a>(
     let mut definitions = Vec::new();
     for prefix in prefixes {
         let offset = prefix.offset;
+        let xmt = u32::from(prefix.xmt);
         let Some(identifier) = identifiers
             .get(&u32::from(prefix.identifier_xmt))
             .and_then(Option::as_ref)
         else {
-            unresolved.push(AttributeUnresolved::DefinitionRefused { offset });
+            unresolved.push(AttributeUnresolved::DefinitionRefused { offset, xmt });
             continue;
         };
         let Ok(field_count) = usize::try_from(prefix.field_count) else {
-            unresolved.push(AttributeUnresolved::OwnerFlagExtentUnresolved { offset });
+            unresolved.push(AttributeUnresolved::OwnerFlagExtentUnresolved { offset, xmt });
             continue;
         };
         let mut candidates = [16_usize, 14].into_iter().filter_map(|flag_count| {
@@ -437,13 +467,11 @@ fn scanned_definitions<'a>(
         let extent = match (candidates.next(), candidates.next()) {
             (Some(only), None) => only,
             (Some(extended), Some(compact)) => {
-                let instances = instances
-                    .get(&u32::from(prefix.xmt))
-                    .map_or(&[][..], Vec::as_slice);
+                let instances = instances.get(&xmt).map_or(&[][..], Vec::as_slice);
                 let extended_valid = extent_agrees(instances, values, &extended.1);
                 let compact_valid = extent_agrees(instances, values, &compact.1);
                 if !extended_valid && !compact_valid {
-                    unresolved.push(AttributeUnresolved::OwnerFlagExtentUnresolved { offset });
+                    unresolved.push(AttributeUnresolved::OwnerFlagExtentUnresolved { offset, xmt });
                 }
                 if compact_valid && !extended_valid {
                     compact
@@ -452,7 +480,7 @@ fn scanned_definitions<'a>(
                 }
             }
             (None, _) => {
-                unresolved.push(AttributeUnresolved::OwnerFlagExtentUnresolved { offset });
+                unresolved.push(AttributeUnresolved::OwnerFlagExtentUnresolved { offset, xmt });
                 continue;
             }
         };
@@ -470,13 +498,18 @@ fn scanned_definitions<'a>(
             field_codes: extent.1,
         });
     }
-    let (definitions, duplicated) =
-        partition_duplicates(definitions, |definition: &Declaration<'_>| {
-            u32::from(definition.xmt)
-        });
-    for definition in &duplicated {
+    let readers::Settled {
+        records: definitions,
+        conflicting,
+    } = readers::settle(
+        definitions,
+        |definition| u32::from(definition.xmt),
+        Declaration::states_the_fields_of,
+    );
+    for definition in &conflicting {
         unresolved.push(AttributeUnresolved::DefinitionRefused {
             offset: definition.offset,
+            xmt: u32::from(definition.xmt),
         });
     }
     definitions
@@ -543,21 +576,6 @@ fn value_family(field: AttributeField) -> Option<ValueFamily> {
         AttributeField::Unicode => Some(ValueFamily::Unicode),
         AttributeField::Ignored | AttributeField::Pointer => None,
     }
-}
-
-/// The nonzero field names of a type-99 name list; a repeated identity keeps none.
-fn unique_field_names(records: Vec<FieldNamesRecord>) -> BTreeMap<u32, FieldNamesRecord> {
-    let mut index = BTreeMap::<u32, Option<FieldNamesRecord>>::new();
-    for record in records {
-        index
-            .entry(u32::from(record.xmt))
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(record));
-    }
-    index
-        .into_iter()
-        .filter_map(|(xmt, record)| record.map(|record| (xmt, record)))
-        .collect()
 }
 
 /// Join every declaration to its resolved field names.
@@ -700,24 +718,6 @@ fn unresolved_value(
         reference,
     });
     AttributeFieldValue::Unresolved
-}
-
-/// Split records whose identity is repeated from records that keep one identity.
-fn partition_duplicates<T>(records: Vec<T>, identity: impl Fn(&T) -> u32) -> (Vec<T>, Vec<T>) {
-    let mut counts = BTreeMap::<u32, usize>::new();
-    for record in &records {
-        *counts.entry(identity(record)).or_default() += 1;
-    }
-    let mut unique = Vec::new();
-    let mut duplicated = Vec::new();
-    for record in records {
-        if counts.get(&identity(&record)) == Some(&1) {
-            unique.push(record);
-        } else {
-            duplicated.push(record);
-        }
-    }
-    (unique, duplicated)
 }
 
 /// The materialized value records indexed by stream-local identity.

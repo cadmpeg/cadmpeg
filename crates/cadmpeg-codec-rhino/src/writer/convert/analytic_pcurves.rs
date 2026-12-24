@@ -11,13 +11,14 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{curve_point, surface_point};
 use cadmpeg_ir::eval::EvaluationFailure;
+use cadmpeg_ir::geometry::pcurve::image::CurveImage;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PcurveId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{Coedge, LoopBoundary, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
 
@@ -56,79 +57,62 @@ fn is_bare_ring(index: &ModelIndex<'_>, id: &LoopId) -> bool {
     })
 }
 
-/// The frame of a cylinder or a cone in which a point gives its parameters:
-/// `p = origin + r(v) (cos u · x + ratio · sin u · y) + v · z`, with
-/// `r(v) = radius + v · slope`.
-struct Revolved {
-    origin: Point3,
-    x: Vector3,
-    y: Vector3,
-    z: Vector3,
-    radius: f64,
-    slope: f64,
-    ratio: f64,
+/// The form of a cylinder or a cone.
+fn ruled_form(geometry: &SurfaceGeometry) -> Option<RevolvedForm> {
+    let SurfaceGeometry::Solved(geometry) = geometry else {
+        return None;
+    };
+    RevolvedForm::of(geometry).filter(|form| matches!(form.profile, RevolvedProfile::Ruled { .. }))
 }
 
-impl Revolved {
-    fn of(geometry: &SurfaceGeometry) -> Option<Self> {
-        match geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
-                let z = *cylinder.frame().axis().as_raw();
-                let x = *cylinder.frame().reference().as_raw();
-                Some(Self {
-                    origin: cylinder.origin().get(),
-                    x,
-                    y: z.cross(x),
-                    z,
-                    radius: cylinder.radius().get(),
-                    slope: 0.0,
-                    ratio: 1.0,
-                })
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
-                let z = *cone.frame().axis().as_raw();
-                let x = *cone.frame().reference().as_raw();
-                Some(Self {
-                    origin: cone.origin().get(),
-                    x,
-                    y: z.cross(x),
-                    z,
-                    radius: cone.radius().get(),
-                    slope: cone.half_angle().get().portable_tan(),
-                    ratio: cone.ratio().get(),
-                })
-            }
-            _ => None,
+/// The support of a projected edge, where the section of `form` is a circle.
+fn projected_support(form: &RevolvedForm) -> Result<Support, String> {
+    match form.profile {
+        RevolvedProfile::Ruled {
+            radius,
+            slope,
+            ratio: 1.0,
+        } => Ok(Support {
+            origin: form.origin,
+            x: form.x,
+            y: form.y,
+            z: form.z,
+            radius,
+            slope,
+        }),
+        RevolvedProfile::Ruled { .. } | RevolvedProfile::Circular { .. } => {
+            Err("its cone has an elliptic section".into())
         }
     }
+}
 
-    /// The support of a projected edge, where its section is a circle.
-    fn support(&self) -> Result<Support, String> {
-        if self.ratio != 1.0 {
-            return Err("its cone has an elliptic section".into());
-        }
-        Ok(Support {
-            origin: self.origin,
-            x: self.x,
-            y: self.y,
-            z: self.z,
-            radius: self.radius,
-            slope: self.slope,
-        })
+/// The parameters at `from` of a circle about the axis or of a generator, and
+/// their rate. `None` for another curve, and where the curve does not reach
+/// the nappe of positive radius within `[from, to]`.
+fn parameter_line(
+    form: &RevolvedForm,
+    curve: &SolvedCurveGeometry,
+    [from, to]: [f64; 2],
+) -> Option<(Point2, Point2)> {
+    let CurveImage {
+        pcurve: PcurveGeometry::Line(line),
+        departure,
+    } = form.image(curve, from)?
+    else {
+        return None;
+    };
+    if matches!(curve, SolvedCurveGeometry::Circle(_))
+        && departure.tilt * departure.tilt > 2.0 * AXIS_ALIGNMENT
+    {
+        return None;
     }
-
-    /// The parameters of `point`, where its distance from the axis is not
-    /// zero.
-    fn parameters(&self, point: Point3) -> Option<Point2> {
-        let relative = point.vector_from(self.origin);
-        let v = relative.dot(self.z);
-        let local = self.radius + v * self.slope;
-        let (x, y) = (relative.dot(self.x), relative.dot(self.y) / self.ratio);
-        if local <= 0.0 || x.hypot(y) <= f64::EPSILON * local {
-            return None;
-        }
-        Some(Point2::new(y.atan2(x), v))
-    }
+    let (origin, rate) = (line.origin().get(), *line.direction().as_raw());
+    let at =
+        |parameter: f64| Point2::new(origin.u + parameter * rate.u, origin.v + parameter * rate.v);
+    [from, to]
+        .into_iter()
+        .any(|end| form.radius_at(at(end).v) > 0.0)
+        .then(|| (at(from), rate))
 }
 
 /// One coedge's computed parameter line `uv(t) = start + (t - from) rate`
@@ -351,7 +335,7 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
             let Some(surface) = index.surfaces(face.surface.as_str(), StandardIndex) else {
                 continue;
             };
-            let Some(form) = Revolved::of(&surface.geometry) else {
+            let Some(form) = ruled_form(&surface.geometry) else {
                 continue;
             };
             let Some(face_loops) = face
@@ -561,7 +545,7 @@ fn loop_lines(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
     surface: &SurfaceGeometry,
-    form: &Revolved,
+    form: &RevolvedForm,
     coedges: &[&Coedge],
 ) -> Result<Result<Vec<Trace>, Untraced>, ResourceLimit> {
     let mut traced = Vec::with_capacity(coedges.len());
@@ -591,10 +575,10 @@ fn joint_tolerance(ir: &CadIr) -> f64 {
 /// `traced`, each moved by whole turns of `u` to start where the previous
 /// one ends; `None` where one starts elsewhere or the last does not end
 /// where the first starts.
-fn chained(ir: &CadIr, form: &Revolved, traced: Vec<Trace>) -> Option<Vec<Trace>> {
+fn chained(ir: &CadIr, form: &RevolvedForm, traced: Vec<Trace>) -> Option<Vec<Trace>> {
     let tolerance = joint_tolerance(ir);
     let meets = |end: Point2, start: Point2| {
-        (end.u - start.u).abs() * form.radius.max(1.0) <= tolerance
+        (end.u - start.u).abs() * form.radius_at(0.0).max(1.0) <= tolerance
             && (end.v - start.v).abs() <= tolerance
     };
     let mut chain: Vec<Trace> = Vec::new();
@@ -625,7 +609,7 @@ fn coedge_trace(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
     surface: &SurfaceGeometry,
-    form: &Revolved,
+    form: &RevolvedForm,
     coedge: &Coedge,
 ) -> Result<Result<Trace, Untraced>, ResourceLimit> {
     let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) else {
@@ -653,39 +637,18 @@ fn coedge_trace(
         .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
     };
     let (start, rate) = match solved {
-        SolvedCurveGeometry::Circle(circle) => {
-            let turn = circle.frame().axis().as_raw().dot(form.z);
-            if (turn.abs() - 1.0).abs() > AXIS_ALIGNMENT {
-                return Ok(Err(Untraced::Uncovered));
-            }
-            let Some(start) = point(from)?.and_then(|point| form.parameters(point)) else {
+        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Line(_) => {
+            let Some(line) = parameter_line(form, solved, range) else {
                 return Ok(Err(Untraced::Uncovered));
             };
-            (start, Point2::new(turn.signum(), 0.0))
-        }
-        SolvedCurveGeometry::Line(line) => {
-            let rise = line.direction().as_raw().dot(form.z);
-            let ends = [point(from)?, point(to)?];
-            let Some(anchor) = ends
-                .iter()
-                .flatten()
-                .find_map(|point| form.parameters(*point))
-            else {
-                return Ok(Err(Untraced::Uncovered));
-            };
-            let Some(first) = ends[0] else {
-                return Ok(Err(Untraced::Uncovered));
-            };
-            let start = Point2::new(anchor.u, first.vector_from(form.origin).dot(form.z));
-            (start, Point2::new(0.0, rise))
+            line
         }
         SolvedCurveGeometry::Nurbs(nurbs) => {
             if from.partial_cmp(&to) != Some(std::cmp::Ordering::Less) {
                 return Ok(Err(Untraced::Uncovered));
             }
             let tolerance = super::super::stated_write_tolerance(edge.tolerance, index.ir());
-            return Ok(form
-                .support()
+            return Ok(projected_support(form)
                 .and_then(|support| {
                     Spline::from_curve(nurbs)
                         .and_then(|spline| spline.over(nurbs.periodic(), [from, to]))

@@ -16,8 +16,7 @@ use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, LimitOffset, NativeOption, NativeOptions, SymmetricMeasure, Targets, Thickness,
-    ThinWall, WallSide,
+    BodyForm, LimitOffset, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
 };
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{NativeOwner, Ordered, OrderedSelection, PickTarget, Picks};
@@ -27,18 +26,17 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::body::{input, names_bodies, output, Source, MM_PER_CM, TARGET_BODIES};
+use super::body::{input, names_bodies, output, Source, TARGET_BODIES};
 use super::pattern::has_role;
 use super::read::{ProfileFrame, Read};
 use crate::design::decode::scopes::extrude::walls::stores_wall_block;
-use crate::design::extrude_travel::LimitGroups;
+use crate::design::extrude_travel::{
+    Held, LimitGroups, Numbers, Sides, Stored, StoredEnd, StoredExtent, StoredSides,
+};
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{
-    DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudeOperation, DesignExtrudePrologue,
-    DesignExtrudeSideControls, DesignExtrudeStart, DesignExtrudeWallLocation, DesignExtrudeWalls,
-};
-use crate::records::feature::fixed_parameters::{
-    DesignFixedExtrudeDistance, DesignFixedExtrudeScalar,
+    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeSideControls,
+    DesignExtrudeStart, DesignExtrudeWallLocation, DesignExtrudeWalls,
 };
 use crate::records::feature::scope::DesignExtrudeScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -46,12 +44,8 @@ use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
 use chain::wall_sides;
 
 type Group = DesignConstructionOperandGroup;
-
-/// A stored number, and the parameter that states it.
-struct Measure {
-    value: f64,
-    parameter: Option<ParameterId>,
-}
+type Measure = Stored<ParameterId>;
+type Measures = Numbers<ParameterId>;
 
 impl Measure {
     /// The number with its sign times `sign`.
@@ -72,43 +66,25 @@ impl Measure {
     }
 }
 
-/// The parameter of the stored role `role`, else the value of its fixed lane.
-/// The two are equal where both are stored (f3d.md §3.1).
-fn measure(
-    role: &'static str,
-    quantity: Quantity,
-    lane: Option<f64>,
-    source: &mut Source<'_>,
-) -> Option<Measure> {
-    const EPS_LANE_LENGTH: f64 = 1e-9;
-    const EPS_LANE_ANGLE: f64 = 1e-12;
-    let eps = if quantity == Quantity::ANGLE {
-        EPS_LANE_ANGLE
-    } else {
-        EPS_LANE_LENGTH
-    };
-    let parameter = match source.held(role).as_slice() {
-        [] => {
-            return lane.map(|value| Measure {
-                value,
-                parameter: None,
-            })
+/// The numbers that `stored` holds.
+fn measures(stored: &DesignExtrudeScope, source: &mut Source<'_>) -> Measures {
+    let lanes = stored.fixed_extrude_parameters.as_ref();
+    let measures = Measures::read(lanes, |role, quantity| {
+        let held = source.held(role);
+        let parameter = match held.as_slice() {
+            [] => return Held::Absent,
+            [parameter] if parameter.kind == Some(ValueKind::Quantity(quantity)) => *parameter,
+            _ => return Held::Unread,
+        };
+        match &parameter.value {
+            Some(ParameterValue::Number(value)) => Held::Number(value.get(), parameter.id.clone()),
+            _ => Held::Unread,
         }
-        [parameter] if parameter.kind == Some(ValueKind::Quantity(quantity)) => Some(*parameter),
-        _ => None,
-    };
-    let number = parameter.and_then(|parameter| match &parameter.value {
-        Some(ParameterValue::Number(value)) => Some(Measure {
-            value: value.get(),
-            parameter: Some(parameter.id.clone()),
-        }),
-        _ => None,
     });
-    let read = number.filter(|number| lane.is_none_or(|lane| (lane - number.value).abs() <= eps));
-    if read.is_none() {
-        source.unstated(role);
+    for role in &measures.unread {
+        source.unstated(*role);
     }
-    read
+    measures
 }
 
 /// The roles of the parameters that an extrusion reads.
@@ -126,106 +102,6 @@ const WALLS: [&str; 2] = ["Side1WallThickness", "Side2WallThickness"];
 
 const EPS_PARALLEL: f64 = 1e-9;
 
-/// The numbers that an extrusion stores.
-struct Measures {
-    along: Option<Measure>,
-    /// The stored distance is a magnitude, and the prologue gives its side.
-    unsigned: bool,
-    against: Option<Measure>,
-    profile_offset: Option<Measure>,
-    offsets: [Option<Measure>; 2],
-    /// The tapers that are not 0.
-    tapers: [Option<Measure>; 2],
-}
-
-impl Measures {
-    fn read(stored: &DesignExtrudeScope, source: &mut Source<'_>) -> Self {
-        let fixed = stored.fixed_extrude_parameters.as_ref();
-        let mut length = |role, lane: Option<f64>| {
-            measure(
-                role,
-                Quantity::LENGTH,
-                lane.map(|value| value * MM_PER_CM),
-                source,
-            )
-        };
-        let scalar = |lane: Option<&DesignFixedExtrudeScalar>| lane.map(|lane| lane.value.get());
-        let distance = fixed.and_then(|fixed| fixed.along_distance.as_ref());
-        let along = length(
-            "AlongDistance",
-            distance.map(|distance| match distance {
-                DesignFixedExtrudeDistance::FixedScalar(scalar) => scalar.value.get(),
-                DesignFixedExtrudeDistance::DistanceConstruction(scalar) => scalar.value.get(),
-            }),
-        );
-        let against = length(
-            "AgainstDistance",
-            fixed
-                .and_then(|fixed| fixed.against_distance.as_ref())
-                .map(|lane| lane.value.get()),
-        );
-        let profile_offset = length(
-            "ProfileOffset",
-            scalar(fixed.and_then(|fixed| fixed.profile_offset.as_ref())),
-        );
-        let offsets = [
-            length(
-                "Side1Offset",
-                scalar(fixed.and_then(|fixed| fixed.side_one_offset.as_ref())),
-            ),
-            length(
-                "Side2Offset",
-                scalar(fixed.and_then(|fixed| fixed.side_two_offset.as_ref())),
-            ),
-        ];
-        let mut taper = |role, lane| {
-            measure(role, Quantity::ANGLE, scalar(lane), source).filter(|taper| taper.value != 0.0)
-        };
-        let tapers = [
-            taper(
-                "TaperAngle",
-                fixed.and_then(|fixed| fixed.taper_angle.as_ref()),
-            ),
-            taper(
-                "Side2TaperAngle",
-                fixed.and_then(|fixed| fixed.side_two_taper_angle.as_ref()),
-            ),
-        ];
-        Self {
-            unsigned: along
-                .as_ref()
-                .is_some_and(|along| along.parameter.is_none())
-                && matches!(
-                    distance,
-                    Some(DesignFixedExtrudeDistance::DistanceConstruction(_))
-                ),
-            along,
-            against,
-            profile_offset,
-            offsets,
-            tapers,
-        }
-    }
-}
-
-/// Which stored side the end of the span is.
-#[derive(Clone, Copy, PartialEq)]
-enum Sides {
-    /// The span has one stored side.
-    One,
-    /// Both sides of the span are the one stored side.
-    Symmetric,
-    /// The end is the first side and the start is the second.
-    Two,
-    /// The end is the second side, and the first side has no extent.
-    Second,
-    /// Both stored distances lie on one side of the origin.
-    Same,
-    /// The targets of both stored sides lie on one side of the origin. The end
-    /// is the target of the side `last`, and the start that of the other side.
-    Ahead { last: usize },
-}
-
 struct Extent {
     reversed: Option<bool>,
     span: Option<Span<Length>>,
@@ -238,7 +114,7 @@ pub(super) fn extrude(
     losses: &mut Vec<LossNote>,
 ) -> Option<FeatureOperation> {
     let prologue = stored.extrude_prologue?;
-    let measures = Measures::read(stored, source);
+    let measures = measures(stored, source);
     let groups = source.read.groups(source.scope).iter().copied();
     let faces = LimitGroups::read(prologue, groups);
     let mut native_options = NativeOptions::new();
@@ -724,16 +600,6 @@ fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {
     }
 }
 
-/// The symmetric reading named by the explicit measurement word, when the
-/// record states one.
-fn symmetric_measure(prologue: DesignExtrudePrologue) -> Option<SymmetricMeasure> {
-    match prologue.distance_tail()?.measurement {
-        DesignExtrudeMeasurement::EachSide => Some(SymmetricMeasure::PerSide),
-        DesignExtrudeMeasurement::WholeTravel => Some(SymmetricMeasure::Total),
-        DesignExtrudeMeasurement::Sided => None,
-    }
-}
-
 /// The loss note emitted when a symmetric Extrude has a distance but no stated
 /// measurement convention.
 fn unstated_measure_message(feature: &cadmpeg_ir::design::ids::FeatureId) -> String {
@@ -750,140 +616,17 @@ fn extent(
     source: &mut Source<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Extent {
-    use DesignExtrudeExtent as Form;
-    let stored_reversed = prologue.direction_reversed();
-    // A signed distance gives the side that the prologue gives to the others.
-    let signed = measures.along.as_ref().filter(|_| !measures.unsigned);
-    let distance_reversed = match signed {
-        Some(_) if stored_reversed => None,
-        Some(along) => Some(along.value < 0.0),
-        None => Some(stored_reversed),
-    };
-    let sign = if distance_reversed == Some(true) && signed.is_some() {
-        -1.0
-    } else {
-        1.0
-    };
-    // The direction of a span without a distance, along the profile normal.
-    let along = if stored_reversed { -1.0 } else { 1.0 };
-    let mut target = |sense: Sense, group, side: usize, source: &mut Source<'_>| {
-        let offset = measures.offsets[side].as_ref();
-        to_group(group, (side, offset), sense, native_options, source, losses)
-    };
-    let one_target = |sign: f64, reversed: Option<bool>, source: &Source<'_>| Sense {
-        sign,
-        settled: reversed.is_some_and(|reversed| {
-            target_side::on_sides(reversed, prologue, measures, faces, source)
-        }),
-    };
-    let (reversed, start, end, sides) = match prologue.extent() {
-        None => {
-            return Extent {
-                reversed: Some(stored_reversed),
-                span: None,
-                sides: Sides::One,
-            }
-        }
-        Some(Form::OneSidedDistance) => (
-            distance_reversed,
-            Limit::AtOrigin,
-            amount(measures.along.as_ref(), sign, source),
-            Sides::One,
-        ),
-        Some(Form::TwoSidedDistance) => two_distances(measures, stored_reversed, source),
-        Some(Form::TwoSidedDistanceThroughAll) => (
-            distance_reversed,
-            Limit::ThroughAll,
-            amount(measures.along.as_ref(), sign, source),
-            Sides::Two,
-        ),
-        Some(Form::TwoSidedDistanceToFace | Form::TwoSidedDistanceToFaceControlOne) => (
-            distance_reversed,
-            target(
-                one_target(-sign, distance_reversed, source),
-                faces.end(),
-                1,
-                source,
-            ),
-            amount(measures.along.as_ref(), sign, source),
-            Sides::Two,
-        ),
-        Some(Form::TwoSidedThroughAllToFace) => (
-            Some(stored_reversed),
-            target(
-                one_target(-along, Some(stored_reversed), source),
-                faces.end(),
-                1,
-                source,
-            ),
-            Limit::ThroughAll,
-            Sides::Two,
-        ),
-        Some(Form::TwoSidedTargetToDistanceOptionZero) => {
-            let distance = measures.along.as_ref().or(measures.against.as_ref());
-            let start = match distance {
-                Some(distance) if distance.value == 0.0 => Limit::AtOrigin,
-                Some(distance) => amount(Some(distance), distance.value.signum(), source),
-                None => amount(None, 1.0, source),
-            };
-            (
-                Some(stored_reversed),
-                start,
-                target(
-                    one_target(along, Some(stored_reversed), source),
-                    faces.end(),
-                    0,
-                    source,
-                ),
-                Sides::Two,
-            )
-        }
-        Some(
-            Form::TwoSidedToTargetsOptionZero
-            | Form::TwoSidedToTargetsOptionTwo
-            | Form::TwoSidedToFaces,
-        ) => {
-            let targets = faces.two_ends();
-            let placed = target_side::between(targets, prologue, measures, faces, source);
-            let order = placed.map_or(
-                target_side::Order {
-                    reversed: stored_reversed,
-                    last: 0,
-                    same: false,
-                },
-                |(order, _)| order,
-            );
-            let along = if order.reversed { -1.0 } else { 1.0 };
-            let near = 1 - order.last;
-            let assumed = match placed {
-                None => Some("by its stored direction reversal: its start and its two targets are not read as distinct planes parallel to the profile plane"),
-                Some((_, true)) => {
-                    Some("between its two target planes in the order that their offsets give them")
-                }
-                Some(_) if stored_reversed && !order.reversed => {
-                    Some("between its two target planes, against its stored direction reversal")
-                }
-                Some(_) => None,
-            };
-            let sense = |sign: f64| Sense {
-                sign,
-                settled: assumed.is_none(),
-            };
-            let start = target(sense(-along), targets[near], near, source);
-            let end = target(sense(along), targets[order.last], order.last, source);
-            if let Some(reading) = assumed {
-                losses.push(target_direction(source, reading));
-            }
-            let sides = if order.same {
-                Sides::Ahead { last: order.last }
-            } else {
-                Sides::Two
-            };
-            (Some(order.reversed), start, end, sides)
-        }
-        Some(Form::SymmetricDistance) => {
-            let amount = measures.along.as_ref().and_then(|along| along.length(sign));
-            let measure = symmetric_measure(prologue);
+    let mut stored = StoredSides::read(prologue, measures, faces);
+    let assumed = target_side::settle(&mut stored, prologue, measures, faces, source);
+    let StoredSides { reversed, extent } = stored;
+    let (span, sides) = match extent {
+        StoredExtent::Unread => (None, Sides::One),
+        StoredExtent::Symmetric {
+            distance,
+            sign,
+            measure,
+        } => {
+            let amount = distance.and_then(|distance| distance.length(sign));
             if amount.is_none() {
                 source.unstated("the distance of the extent");
             } else if measure.is_none() {
@@ -892,76 +635,46 @@ fn extent(
                         .note(unstated_measure_message(source.feature)),
                 );
             }
-            return Extent {
-                reversed: distance_reversed,
-                span: Some(Span::Symmetric {
-                    amount,
-                    measure,
-                    limit: None,
-                }),
-                sides: Sides::Symmetric,
+            let span = Span::Symmetric {
+                amount,
+                measure,
+                limit: None,
             };
+            (Some(span), Sides::Symmetric)
         }
-        Some(Form::TwoSidedThroughAll) => (
-            Some(stored_reversed),
-            Limit::ThroughAll,
-            Limit::ThroughAll,
-            Sides::Two,
-        ),
-        Some(Form::SymmetricThroughAll) => (
-            Some(stored_reversed),
-            Limit::ThroughAll,
-            Limit::ThroughAll,
-            Sides::Symmetric,
-        ),
-        Some(Form::OneSidedToFace) => {
-            let toward = target_side::toward(faces.end(), prologue, measures, faces, source);
-            let reversed = toward.as_ref().map_or(stored_reversed, |to| to.reversed);
-            let along = if reversed { -1.0 } else { 1.0 };
-            let assumed = match toward {
-                None => Some("by its stored direction reversal: its target is not read as a plane that the whole profile meets on one side of its start plane"),
-                Some(to) if to.by_offset => {
-                    Some("to its target plane as its offset moves it across the start plane")
+        StoredExtent::Between { start, end, sides } => {
+            // The sign of the direction along the profile normal.
+            let along = if reversed == Some(true) { -1.0 } else { 1.0 };
+            let settled = reversed.is_some() && assumed.is_none();
+            let mut limit = |end: StoredEnd<'_, ParameterId>, sign| match end {
+                StoredEnd::Origin => Limit::AtOrigin,
+                StoredEnd::Distance { number, sign, .. } => amount(number, sign, source),
+                StoredEnd::Target { group, side } => {
+                    let offset = measures.offsets[side].as_ref();
+                    let sense = Sense { sign, settled };
+                    to_group(group, (side, offset), sense, native_options, source, losses)
                 }
-                Some(_) => None,
+                StoredEnd::Next => Limit::Next,
+                StoredEnd::ThroughAll => Limit::ThroughAll,
             };
-            let sense = Sense {
-                sign: along,
-                settled: assumed.is_none(),
+            let span = Span::Between {
+                start: Box::new(limit(start, -along)),
+                end: Box::new(limit(end, along)),
             };
-            let end = target(sense, faces.end(), 0, source);
-            if let Some(reading) = assumed {
-                losses.push(target_direction(source, reading));
-            }
-            (Some(reversed), Limit::AtOrigin, end, Sides::One)
+            (Some(span), sides)
         }
-        Some(Form::OneSidedThroughNext) => (
-            Some(stored_reversed),
-            Limit::AtOrigin,
-            Limit::Native(cadmpeg_core::nonblank_literal!("f3d:through_next")),
-            Sides::One,
-        ),
-        Some(Form::OneSidedThroughAll) => (
-            Some(stored_reversed),
-            Limit::AtOrigin,
-            Limit::ThroughAll,
-            Sides::One,
-        ),
     };
-    if reversed
-        .is_some_and(|reversed| !target_side::on_sides(reversed, prologue, measures, faces, source))
-    {
-        losses.push(target_direction(
-            source,
-            "as its stored direction reversal or the sign of its distance states: the target of one of its two sides is not read on its own side of the start",
-        ));
+    if let Some(reading) = assumed {
+        losses.push(
+            F3dLossCode::FeatureExtrudeTargetDirectionAssumed.note(format!(
+                "Extrude {} travels {reading} (DR-461).",
+                source.feature
+            )),
+        );
     }
     Extent {
         reversed,
-        span: Some(Span::Between {
-            start: Box::new(start),
-            end: Box::new(end),
-        }),
+        span,
         sides,
     }
 }
@@ -974,42 +687,6 @@ fn amount(measure: Option<&Measure>, sign: f64, source: &mut Source<'_>) -> Limi
             Limit::Unread
         }
     }
-}
-
-/// The span between the two ends that two signed distances place on the profile
-/// normal: the first at its distance, and the second at the negative of its
-/// distance. The span ends at the end that is farther from the profile plane,
-/// and at the first where the profile plane lies between them.
-fn two_distances(
-    measures: &Measures,
-    stored_reversed: bool,
-    source: &mut Source<'_>,
-) -> (Option<bool>, Limit<Length>, Limit<Length>, Sides) {
-    let (along, against) = (measures.along.as_ref(), measures.against.as_ref());
-    let (a, b) = (
-        along.map_or(0.0, |along| along.value),
-        against.map_or(0.0, |against| against.value),
-    );
-    let sign = |value: f64| if value < 0.0 { -1.0 } else { 1.0 };
-    let same = a * b < 0.0;
-    let second = (same && a.abs() < b.abs()) || (a == 0.0 && b != 0.0);
-    let (sense, start, end) = if second {
-        let sense = sign(-b);
-        (sense, (along, -sense), (against, -sense))
-    } else {
-        let sense = sign(a);
-        (sense, (against, sense), (along, sense))
-    };
-    (
-        (!stored_reversed).then_some(sense < 0.0),
-        amount(start.0, start.1, source),
-        amount(end.0, end.1, source),
-        match (same, second) {
-            (true, _) => Sides::Same,
-            (false, true) => Sides::Second,
-            (false, false) => Sides::Two,
-        },
-    )
 }
 
 /// The direction in which a side of the span is measured.
@@ -1152,14 +829,6 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     let outward = Vector3::from(source.read.face_plane(source.scope, group)?.normal);
     let normal = source.read.profile_normal_at_bodies(source.scope)?;
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
-}
-
-/// The assumed `reading` of the direction of an extrusion to a target.
-fn target_direction(source: &Source<'_>, reading: &str) -> LossNote {
-    F3dLossCode::FeatureExtrudeTargetDirectionAssumed.note(format!(
-        "Extrude {} travels {reading} (DR-461).",
-        source.feature
-    ))
 }
 
 /// Whether an extrusion with a selected-face start holds no start group, and

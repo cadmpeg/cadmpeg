@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Sketch, SketchEntity, SketchPlane, SketchSolve,
 };
-use cadmpeg_ir::design::options::{Boolean, BooleanOp};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection, SetSelection, Witness};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::InlineSurface;
@@ -488,7 +488,6 @@ fn a_symmetric_distance_keeps_the_stored_number_and_records_its_measure() {
 
 #[test]
 fn extents_through_the_target_bodies_have_no_amount() {
-    let next = Limit::Native(cadmpeg_core::nonblank_literal!("f3d:through_next"));
     for (extent, start, end) in [
         (
             DesignExtrudeExtent::OneSidedThroughAll,
@@ -498,7 +497,7 @@ fn extents_through_the_target_bodies_have_no_amount() {
         (
             DesignExtrudeExtent::OneSidedThroughNext,
             Limit::AtOrigin,
-            next,
+            Limit::Next,
         ),
         (
             DesignExtrudeExtent::TwoSidedThroughAll,

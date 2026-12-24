@@ -2,7 +2,7 @@
 //! Neutral targets and values of resolved XT attribute rows.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -12,8 +12,7 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::xt::attribute::{
-    omitted_entity_51_xmts, AttributeClass, AttributeFacts, AttributeFieldValue, AttributeInstance,
-    AttributeUnresolved,
+    AttributeClass, AttributeFacts, AttributeFieldValue, AttributeInstance, AttributeUnresolved,
 };
 use crate::xt::identity::{XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
 use crate::xt::node_kind::NodeKind;
@@ -130,37 +129,18 @@ impl TopologyPositions {
     }
 }
 
-/// Reads the attribute facts and owner record kinds of one stream.
+/// Joins the attribute facts of one stream to the record kinds of its graph.
 ///
-/// The facts include one [`AttributeUnresolved::ListUnresolved`] for every
+/// The result adds one [`AttributeUnresolved::ListUnresolved`] for every
 /// topology attribute list that reaches a type-81 record that did not decode,
 /// a duplicated record, or a record with no resolved class, and for every
 /// topology record that owns a record with no resolved class.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when the attribute records exceed a decode limit.
+#[must_use]
 pub fn stream_attributes(
-    graph: &Graph,
-    source: &[u8],
-    ordinal: usize,
-) -> Result<StreamAttributes, CodecError> {
-    let facts = crate::xt::attribute::attribute_facts(source)?;
-    let omitted = omitted_entity_51_xmts(source);
-    stream_attributes_with_preparsed(graph, ordinal, facts, &omitted)
-}
-
-/// [`stream_attributes`] reusing pre-parsed [`AttributeFacts`] and omitted type-51 identities.
-///
-/// # Errors
-///
-/// Returns [`CodecError`] when the attribute records exceed a decode limit.
-pub fn stream_attributes_with_preparsed(
     graph: &Graph,
     ordinal: usize,
     mut facts: AttributeFacts,
-    omitted: &BTreeSet<u32>,
-) -> Result<StreamAttributes, CodecError> {
+) -> StreamAttributes {
     let owners = graph
         .nodes()
         .fold(BTreeMap::<u32, Vec<NodeKind>>::new(), |mut owners, node| {
@@ -176,13 +156,13 @@ pub fn stream_attributes_with_preparsed(
             ))
         })
     });
-    let lists = list_facts(heads, &facts, omitted);
+    let lists = list_facts(heads, &facts);
     facts.unresolved.extend(lists);
-    Ok(StreamAttributes {
+    StreamAttributes {
         ordinal,
         owners,
         facts,
-    })
+    }
 }
 
 /// The topology node kinds whose records state an attribute-list reference.
@@ -212,12 +192,10 @@ fn attribute_list_head(node: &Node) -> Option<u32> {
 /// Every topology attribute list whose attributes do not all transfer.
 ///
 /// Each head is the attribute-list field offset, the owning topology record
-/// identity, and the list head reference. `omitted` holds the identities of
-/// the framed type-81 records that did not decode.
+/// identity, and the list head reference.
 fn list_facts(
     heads: impl IntoIterator<Item = (usize, u32, u32)>,
     facts: &AttributeFacts,
-    omitted: &BTreeSet<u32>,
 ) -> Vec<AttributeUnresolved> {
     use cadmpeg_ir::index::FastBuildHasher;
     use std::collections::HashSet;
@@ -233,15 +211,14 @@ fn list_facts(
             unclassified_owners.insert(instance.owner_xmt);
         }
     }
-    let mut refused: HashSet<u32, FastBuildHasher> = HashSet::with_capacity_and_hasher(
-        omitted.len() + facts.unresolved.len(),
-        FastBuildHasher::default(),
-    );
-    refused.extend(omitted.iter().copied());
-    refused.extend(facts.unresolved.iter().filter_map(|fact| match fact {
-        AttributeUnresolved::InstanceRefused { xmt, .. } => *xmt,
-        _ => None,
-    }));
+    let refused = facts
+        .unresolved
+        .iter()
+        .filter_map(|fact| match fact {
+            AttributeUnresolved::InstanceRefused { xmt, .. } => Some(*xmt),
+            _ => None,
+        })
+        .collect::<HashSet<u32, FastBuildHasher>>();
     let mut lists = Vec::new();
     let mut visited: HashSet<u32, FastBuildHasher> = HashSet::default();
     for (offset, owner, head) in heads {
