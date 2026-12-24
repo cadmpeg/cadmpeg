@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::added_cylinders::{coaxial_radii, parallel_directions, AddedCylinders};
 use super::edge_operand_history::historical_edge_axis;
-use super::hem_gap_forms::parallel_directions;
-use crate::history_records::same_axis_line;
-use crate::history_records::states::unique_history_state_pair;
 use crate::history_records::{AsmHistoricalCylinder, AsmHistory};
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::{math::Vector3, scalar::PositiveLength};
@@ -17,36 +15,12 @@ pub(super) fn inside_radius_for_scope(
     thickness: f64,
     histories: &[AsmHistory],
 ) -> Option<PositiveLength> {
-    let state_id = scope.history_state_id()?;
-    let previous_id = crate::history_records::states::effective_scope_previous_history_state_id(
-        scope, histories,
-    )?;
-    let (history, state, previous) = unique_history_state_pair(histories, state_id, previous_id)?;
-    let previous_topology = history.topology(previous)?;
-    let current_topology = history.topology(state)?;
-    let transition = state.transition.as_ref()?;
+    let added = AddedCylinders::of_scope(scope, histories)?;
     let axes = [
-        historical_edge_axis(edge_slots[0], &previous_topology)?.1,
-        historical_edge_axis(edge_slots[1], &previous_topology)?.1,
+        historical_edge_axis(edge_slots[0], &added.before)?.1,
+        historical_edge_axis(edge_slots[1], &added.before)?.1,
     ];
-    common_inside_radius(
-        current_topology
-            .surface_cylinders
-            .iter()
-            .filter(|cylinder| {
-                transition
-                    .topology
-                    .surfaces
-                    .inserted
-                    .contains(&cylinder.surface)
-                    && !previous_topology
-                        .surface_cylinders
-                        .iter()
-                        .any(|old| old.surface == cylinder.surface)
-            }),
-        axes,
-        thickness,
-    )
+    common_inside_radius(added.iter(), axes, thickness)
 }
 
 fn common_inside_radius<'a>(
@@ -74,13 +48,8 @@ fn common_inside_radius<'a>(
         let [Some(first), Some(second)] = pair else {
             return None;
         };
-        if !same_axis_line((first.origin, first.axis), (second.origin, second.axis)) {
-            return None;
-        }
-        let inner = first.radius.min(second.radius);
-        let outer = first.radius.max(second.radius);
-        if !first.radius.is_finite() || !second.radius.is_finite() || inner <= 0.0 || outer <= inner
-        {
+        let [inner, outer] = coaxial_radii(first, second)?;
+        if inner == 0.0 {
             return None;
         }
         let thickness_tolerance = PAIR_THICKNESS_REL_TOLERANCE * (1.0 + outer.abs() + thickness);

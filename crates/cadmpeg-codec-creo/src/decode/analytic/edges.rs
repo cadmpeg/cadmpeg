@@ -662,42 +662,11 @@ pub(in crate::decode) fn orient_nonperiodic_conic_edge_carrier(
         return Some([first, second]);
     }
     (first - second > EPS_NEAR_ZERO).then_some(())?;
-    reverse_conic_parameterization(geometry)?;
+    let CurveGeometry::Solved(curve) = geometry else {
+        return None;
+    };
+    curve.reverse_parameterization()?;
     Some([-first, -second])
-}
-
-/// Reverse a conic carrier's parameter direction: its frame axis turns, so
-/// parameter `t` maps to the point that `-t` mapped to.
-fn reverse_conic_parameterization(geometry: &mut CurveGeometry) -> Option<()> {
-    match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
-            circle.reverse_parameterization();
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)) => {
-            ellipse.reverse_parameterization();
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Parabola(parabola)) => {
-            let mut frame = *parabola.frame();
-            frame.reverse_axis();
-            *parabola = cadmpeg_ir::geometry::analytic::ParabolaCurve::new(
-                parabola.vertex(),
-                frame,
-                parabola.focal_distance(),
-            );
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola)) => {
-            let mut frame = *hyperbola.frame();
-            frame.reverse_axis();
-            *hyperbola = cadmpeg_ir::geometry::analytic::HyperbolaCurve::new(
-                hyperbola.center(),
-                frame,
-                hyperbola.major_radius(),
-                hyperbola.minor_radius(),
-            );
-        }
-        _ => return None,
-    }
-    Some(())
 }
 
 /// `angle` wrapped into the canonical turn `[0, tau)`.
@@ -802,7 +771,10 @@ pub(in crate::decode) fn orient_periodic_conic_edge_carrier(
     ] {
         [true, _] => Ok(Some(range)),
         [false, true] => {
-            require_some!(reverse_conic_parameterization(geometry));
+            let CurveGeometry::Solved(curve) = geometry else {
+                return Ok(None);
+            };
+            require_some!(curve.reverse_parameterization());
             let tau = std::f64::consts::TAU;
             let turn = if tau - range[1] < 0.0 { tau } else { 0.0 };
             Ok(Some([tau - range[1] + turn, tau - range[0] + turn]))

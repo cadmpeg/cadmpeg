@@ -624,6 +624,7 @@ pub(super) fn name_result<'f>(
                 token: cadmpeg_core::text::NonBlankString::new(text)
                     .ok_or_else(|| CodecError::Malformed("face token".into()))?,
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![reference],
                 ordinal: 0,
             });
