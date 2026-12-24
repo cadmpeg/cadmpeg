@@ -638,7 +638,8 @@ pub(crate) enum F3dLossCode {
     BaseFlangeSideAssumed,
     /// Decoded feature scopes have no neutral construction-history feature. A
     /// Thread scope is not one of them when the feature of its Hole states its
-    /// thread, its suppression state and its result.
+    /// thread, its suppression state and its result, and each Thread scope of the
+    /// stream is read.
     FeatureScopeUnprojected,
     FeaturePointDirectionInputsUnrepresented,
     HoleParametersIndependentAssumed,

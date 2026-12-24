@@ -22,6 +22,7 @@ pub(super) fn report(
     stored: &[Feature<'_>],
     design: &Design,
     unread: &BTreeSet<FeatureId>,
+    histories: super::thread::ScopeHistories<'_>,
     losses: &mut Vec<LossNote>,
 ) {
     losses.extend(definition_incomplete(records, design, unread));
@@ -35,8 +36,12 @@ pub(super) fn report(
                 .map(cadmpeg_ir::ids::Identity::as_str)
         })
         .collect::<HashSet<_>>();
-    let hole_threads =
-        super::thread::stated_by_hole(&design.features, stored, &records.design_parameter_scopes);
+    let hole_threads = super::thread::stated_by_hole(
+        &design.features,
+        stored,
+        &records.design_parameter_scopes,
+        histories,
+    );
     let missing = stored
         .iter()
         .map(|feature| feature.scope.id.as_str())
@@ -53,7 +58,7 @@ pub(super) fn report(
             if unstated_threads == 0 {
                 String::new()
             } else {
-                format!(" {unstated_threads} Thread scope(s) of them have a suppression state or a result that the feature of the Hole does not state.")
+                format!(" For {unstated_threads} Thread scope(s) of them the feature of the Hole states the thread, but it does not state their suppression state or result, or their stream has a Thread scope that is not read.")
             }
         )));
     }

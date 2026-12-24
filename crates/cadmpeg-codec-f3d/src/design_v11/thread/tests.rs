@@ -235,7 +235,8 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
     without_thread.thread = None;
     let unprojected = |operation: &FeatureOperation,
                        scopes: &[&DesignParameterScope],
-                       suppressed: [bool; 2]| {
+                       suppressed: [bool; 2],
+                       histories: [Option<&HashMap<String, String>>; 2]| {
         let [hole, thread] = [scopes[0], scopes[1]];
         let records = crate::design_v11::records::Records {
             design_parameter_scopes: scopes.iter().map(|scope| (*scope).clone()).collect(),
@@ -263,7 +264,14 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
             native_ref: cadmpeg_ir::native::native_record_id(hole.id.clone()),
         });
         let mut losses = Vec::new();
-        crate::design_v11::gaps::report(&records, &entries, &design, &BTreeSet::new(), &mut losses);
+        crate::design_v11::gaps::report(
+            &records,
+            &entries,
+            &design,
+            &BTreeSet::new(),
+            histories,
+            &mut losses,
+        );
         losses
             .into_iter()
             .filter(|loss| loss.code == F3dLossCode::FeatureScopeUnprojected.kind())
@@ -274,8 +282,24 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
     let without_thread = FeatureOperation::Hole(without_thread);
     let pair = [&hole, &thread];
     let idle = [&idle_hole, &idle_thread];
-    assert!(unprojected(&with_thread, &pair, [false; 2]).is_empty());
-    assert!(unprojected(&with_thread, &idle, [true; 2]).is_empty());
+    assert!(unprojected(&with_thread, &pair, [false; 2], [None; 2]).is_empty());
+    assert!(unprojected(&with_thread, &idle, [true; 2], [None; 2]).is_empty());
+    let bound = |thread_history: &str| {
+        HashMap::from([
+            (hole.id.clone(), "history a".to_owned()),
+            (thread.id.clone(), thread_history.to_owned()),
+        ])
+    };
+    let [same, other, none] = [bound("history a"), bound("history b"), HashMap::new()];
+    for histories in [[Some(&same), None], [Some(&none), Some(&same)]] {
+        assert!(unprojected(&with_thread, &pair, [false; 2], histories).is_empty());
+    }
+    for histories in [[Some(&other), None], [Some(&none), None]] {
+        assert_eq!(
+            unprojected(&with_thread, &pair, [false; 2], histories).len(),
+            1
+        );
+    }
     let mut other_stream = thread.clone();
     other_stream.id = "f3d:Other/BulkStream.dat:design-parameter-scope#40".into();
     let mut other_result = thread.clone();
@@ -321,10 +345,14 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
             true,
         ),
     ] {
-        let messages = unprojected(operation, scopes, suppressed);
+        let messages = unprojected(operation, scopes, suppressed, [None; 2]);
         assert_eq!(messages.len(), 1, "{name}");
         assert!(messages[0].starts_with("1 "), "{name}: {}", messages[0]);
-        assert_eq!(messages[0].contains("Thread"), of_hole, "{name}");
+        assert_eq!(
+            messages[0].contains("or their stream has a Thread scope that is not read"),
+            of_hole,
+            "{name}"
+        );
     }
 }
 

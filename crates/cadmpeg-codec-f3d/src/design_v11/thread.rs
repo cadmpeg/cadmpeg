@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Threads in the v11 design layer (§6.4).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -41,13 +41,17 @@ pub(super) fn result_scope<'a>(
                 .is_some_and(|reference| reference.value.get() == hole.record_index)
     });
     let thread = threads.next()?;
-    (threads.next().is_none()
-        && hole.history_state_id().is_some()
+    (threads.next().is_none() && continues(hole, thread)).then_some(thread)
+}
+
+/// Whether the state after `thread` follows the state after `hole` on the same
+/// result bodies.
+fn continues(hole: &DesignParameterScope, thread: &DesignParameterScope) -> bool {
+    hole.history_state_id().is_some()
         && thread.previous_history_state_id() == hole.history_state_id()
         && thread.history_state_id().is_some()
         && !hole.output_bodies.is_empty()
-        && thread.output_bodies == hole.output_bodies)
-        .then_some(thread)
+        && thread.output_bodies == hole.output_bodies
 }
 
 /// A thread of the faces of its groups. A thread that names a hole is the
@@ -199,15 +203,21 @@ fn named_by_hole<'a>(
     [stated, unstated]
 }
 
+/// The ASM histories of the parameter scopes, by scope id: those of the root
+/// document and those of the archive members. A projection that walks no states
+/// has neither.
+pub(super) type ScopeHistories<'a> = [Option<&'a HashMap<String, String>>; 2];
+
 /// The ids of the thread scopes whose hole feature states their thread, each
 /// with whether that feature also states their suppression state and result.
-/// The result of the hole is that of its thread; a suppressed pair has none.
-/// A stream with a thread scope without a construction gives `false`, because
-/// that scope can name the hole too.
+/// The result of the hole is that of its one thread in the same history of
+/// `histories`; a suppressed pair has none. A stream with a thread scope without
+/// a construction gives `false`, because that scope can name the hole too.
 pub(super) fn stated_by_hole<'a>(
     features: &[Feature],
     stored: &[crate::design::features::Feature<'_>],
     scopes: &'a [DesignParameterScope],
+    histories: ScopeHistories<'_>,
 ) -> BTreeMap<&'a str, bool> {
     let [stated, _] = named_by_hole(features, scopes);
     if stated.is_empty() {
@@ -232,12 +242,27 @@ pub(super) fn stated_by_hole<'a>(
         .iter()
         .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
         .collect::<BTreeMap<_, _>>();
+    let mut threads = BTreeMap::<HoleKey<'_>, usize>::new();
+    for (hole, _) in &stated {
+        *threads.entry(*hole).or_default() += 1;
+    }
+    let history = |scope: &DesignParameterScope| {
+        histories
+            .into_iter()
+            .flatten()
+            .find_map(|all| all.get(&scope.id))
+    };
+    let walked = histories.into_iter().any(|all| all.is_some());
+    let same_history = |hole: &DesignParameterScope, thread: &DesignParameterScope| {
+        !walked || (history(hole).is_some() && history(hole) == history(thread))
+    };
     let no_state = |scope: &DesignParameterScope| {
         scope.history_state_id().is_none() && scope.previous_history_state_id().is_none()
     };
     stated
         .into_iter()
         .map(|((stream, hole), thread)| {
+            let alone = threads.get(&(stream, hole)) == Some(&1);
             let own = suppressed.get(&(stream, thread.record_index));
             let same_result =
                 holes
@@ -247,7 +272,7 @@ pub(super) fn stated_by_hole<'a>(
                         if *suppressed {
                             no_state(scope) && no_state(thread)
                         } else {
-                            result_scope(scope, scopes).is_some_and(|result| result.id == thread.id)
+                            alone && continues(scope, thread) && same_history(scope, thread)
                         }
                     });
             let whole =
