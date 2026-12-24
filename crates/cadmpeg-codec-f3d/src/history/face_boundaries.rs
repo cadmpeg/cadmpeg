@@ -183,9 +183,10 @@ pub(super) fn face_boundary_edges<'a>(
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Vec<i64> {
-    let boundaries = topology_queries
-        .boundaries
-        .get(topology, super::topology_cache::FaceBoundaries::new);
+    let boundaries = topology_queries.boundaries.get(
+        topology,
+        crate::history_records::face_points::FaceBoundaries::new,
+    );
     let mut edges = Vec::new();
     for face in faces.iter().filter_map(|face| stable_ref(face.as_str())) {
         edges.extend(boundaries.stated_edges(face));
@@ -574,97 +575,5 @@ pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
         shared_edge_slots,
         changed_shared_edge_slots,
         changed_reference_edge_slots,
-    }
-}
-
-/// The one candidate edge that every face set named by the first side of a
-/// standard edge recipe bounds, with no incidence fallback.
-pub(super) fn side_one_common_edge(
-    structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
-    reference_contexts: &[crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext],
-    candidate_edges: &[i64],
-) -> Option<i64> {
-    let side = structure.and_then(|structure| structure.sides.first())?;
-    let mut ordinals = Vec::new();
-    for value in std::iter::once(side.header_value)
-        .chain(side.scalars.iter().copied())
-        .filter(|value| *value != 0)
-    {
-        ordinals.push(usize::try_from(value).ok()?.checked_sub(1)?);
-    }
-    ordinals.sort_unstable_by(Ord::cmp);
-    ordinals.dedup();
-    if ordinals.len() < 2 {
-        return None;
-    }
-    let mut candidates: Option<Vec<i64>> = None;
-    for ordinal in ordinals {
-        let context = reference_contexts.get(ordinal)?;
-        if Some(context.reference_ordinal) != u32::try_from(ordinal).ok() {
-            return None;
-        }
-        let edges = &context.shared_edge_slots;
-        match &mut candidates {
-            None => candidates = Some(edges.clone()),
-            Some(candidates) => candidates.retain(|edge| edges.contains(edge)),
-        }
-    }
-    let mut candidates = candidates?;
-    candidates.retain(|edge| candidate_edges.contains(edge));
-    candidates.sort_unstable_by(Ord::cmp);
-    candidates.dedup();
-    match candidates.as_slice() {
-        [edge] => Some(*edge),
-        _ => None,
-    }
-}
-
-/// Resolve the unique candidate edge shared by the non-null face references
-/// in the first side of a standard edge recipe.
-pub(super) fn side_one_recipe_edge(
-    structure: Option<&crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>,
-    reference_contexts: &[crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext],
-    selectors: &[crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext],
-    candidate_edges: &[i64],
-) -> Option<i64> {
-    let side = structure.and_then(|structure| structure.sides.first())?;
-    let mut ordinals = Vec::new();
-    for value in std::iter::once(side.header_value)
-        .chain(side.scalars.iter().copied())
-        .filter(|value| *value != 0)
-    {
-        let ordinal = usize::try_from(value)
-            .ok()
-            .and_then(|value| value.checked_sub(1))?;
-
-        ordinals.push(ordinal);
-    }
-    ordinals.sort_unstable_by(Ord::cmp);
-    ordinals.dedup();
-    let mut edge_sets = Vec::new();
-    for ordinal in ordinals {
-        let context = reference_contexts.get(ordinal)?;
-        if Some(context.reference_ordinal) != u32::try_from(ordinal).ok() {
-            return None;
-        }
-
-        edge_sets.push(context.shared_edge_slots.as_slice());
-    }
-    if edge_sets.iter().any(|edges| edges.is_empty()) {
-        return None;
-    }
-    let first = edge_sets.first()?;
-    let mut candidates = first.to_vec();
-    for edges in edge_sets.iter().skip(1) {
-        candidates.retain(|candidate| edges.contains(candidate));
-    }
-    candidates.retain(|candidate| candidate_edges.contains(candidate));
-    candidates.sort_unstable_by(Ord::cmp);
-    candidates.dedup();
-    match candidates.as_slice() {
-        [edge] => Some(*edge),
-        _ => {
-            crate::design::edge_resolve::resolved_edge_candidate_intersection(selectors, edge_sets)
-        }
     }
 }

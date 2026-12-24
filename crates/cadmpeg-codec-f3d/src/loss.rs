@@ -416,6 +416,9 @@ pub(crate) enum F3dLossCode {
     /// Joint features whose motion record stores another maximum of a rotation
     /// than the joint record. The feature states the range of the joint record.
     AssemblyJointLimitsAssumed,
+    /// Joint offsets stated for aligned frames, where neither the scope nor the
+    /// placed frames state the sense.
+    AssemblyJointOffsetAssumed,
     /// Joint features with a freedom that is driven to a stored value. The
     /// value is a native option and the expression stays in the native record.
     AssemblyJointDriveNative,
@@ -502,6 +505,10 @@ pub(crate) enum F3dLossCode {
     /// An Extrude start or termination face recipe binds several faces, and
     /// the one face whose operands carry every persistent name is selected.
     FeatureExtrudeFaceRecipeEveryNameAssumed,
+    /// An Extrude start or termination face recipe binds the complete boundary
+    /// of one face and names another face as its own, and the bound face is
+    /// selected.
+    FeatureExtrudeFaceRecipeBoundFaceAssumed,
     /// A face recipe binds no complete boundary, or that of a face that its
     /// names or its operation contradict, and the face that carries the
     /// persistent names of its first prefix operand is selected.
@@ -674,7 +681,7 @@ pub(crate) enum F3dLossCode {
     /// inserts.
     FeatureBodyTailSlotAssumed,
     /// Slots of an operand that the input state omits are assumed to belong to
-    /// a body that an earlier item consumed, and the pick leaves them out.
+    /// a consumed body that it omits too, and the pick leaves them out.
     FeatureConsumedBodySlotAssumed,
     /// A stored Design identity selects a body in the input states when the
     /// historical slot is unavailable or its face clauses name another body.
@@ -785,7 +792,7 @@ pub(crate) enum F3dLossCode {
     AlignConstructionUnparsed,
     /// A decoded native feature envelope has no interpreted specialized payload.
     FeatureScopePayloadUninterpreted,
-    /// A Fillet set list contradicts the radius group that the indexed-owner path projects.
+    /// A Fillet set names other parameters than the order of the owners gives its edge group.
     FeatureFilletSetConflict,
     /// A Chamfer set list pairs groups and specifications against owner order.
     FeatureChamferSetConflict,
@@ -1147,6 +1154,9 @@ pub(crate) enum F3dLossCode {
     /// the plane, or states no travel direction for the offset of a start face, or
     /// starts at a face that does not have the frame of its profile sketch.
     FeatureExtrudeStartOffsetDirectionAssumed,
+    /// An Extrude of a spatial Sketch is assumed to start at the plane of its
+    /// curves, which is not the Sketch plane (DR-4750).
+    FeatureExtrudeSpatialProfileStartAssumed,
     /// An Extrude reads the offset of a target plane that is not known to face along
     /// the profile normal along the normal of the plane, or states the offset of a
     /// target face where the direction that its sign is relative to is open.
@@ -1281,8 +1291,8 @@ pub(crate) enum F3dLossCode {
     /// Extrude profile selections assume the smallest concentric sketch-circle ring set that
     /// covers a cap bounded by a preceding body cylinder.
     FeatureProfileBodyCircleRingsAssumed,
-    /// Extrude profile selections stated the stored spatial profiles of a
-    /// spatial Sketch frame that the Extrude transition did not certify.
+    /// An Extrude states the stored profile of a spatial Sketch that its
+    /// transition does not certify.
     FeatureSpatialProfileTransitionAssumed,
     DeleteFaceFrameControlsAssumed,
     SurfaceDeleteFaceWidePrologueAssumed,
@@ -1713,6 +1723,8 @@ pub(crate) enum F3dLossCode {
     /// A face states no loop on a plane, cylinder, or cone; the face is
     /// stated partial.
     TopologyFaceBoundaryUnstated,
+    /// Faces state no surface record. They are not in the document.
+    TopologyFacesNotEmitted,
     /// No ASM BREP stream was found or selected as the document geometry stream.
     MissingGeometryStream,
     /// An `XREF` path cycles through a member already on the resolution stack.
@@ -2045,6 +2057,7 @@ impl F3dLossCode {
             Self::AssemblyJointAngularLimitsNative => "assembly.joint-angular-limits-native",
             Self::AssemblyJointLimitsUnread => "assembly.joint-limits-unread",
             Self::AssemblyJointLimitsAssumed => "assembly.joint-limits-assumed",
+            Self::AssemblyJointOffsetAssumed => "assembly.joint-offset-assumed",
             Self::AssemblyJointDriveNative => "assembly.joint-drive-native",
             Self::AssemblyJointMotionRecordAssumed => "assembly.joint-motion-record-assumed",
             Self::AssemblyJointMotionRecordUnbound => "assembly.joint-motion-record-unbound",
@@ -2095,6 +2108,9 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeFaceRecipeEveryNameAssumed => {
                 "feature.extrude-face-recipe-every-name-assumed"
+            }
+            Self::FeatureExtrudeFaceRecipeBoundFaceAssumed => {
+                "feature.extrude-face-recipe-bound-face-assumed"
             }
             Self::FeatureFaceRecipeOwnNameAssumed => "feature.face-recipe-own-name-assumed",
             Self::FeatureExtrudeTargetCandidateAssumed => {
@@ -2493,6 +2509,9 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeStartOffsetDirectionAssumed => {
                 "feature.extrude-start-offset-direction-assumed"
+            }
+            Self::FeatureExtrudeSpatialProfileStartAssumed => {
+                "feature.extrude-spatial-profile-start-assumed"
             }
             Self::FeatureExtrudeTargetOffsetAssumed => "feature.extrude-target-offset-assumed",
             Self::FeatureExtrudeTargetDirectionAssumed => {
@@ -2915,6 +2934,7 @@ impl F3dLossCode {
             Self::GeometryNotTransferred => "geometry.not-transferred",
             Self::TopologyNotTransferred => "topology.not-transferred",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::MissingGeometryStream => "container.missing-geometry-stream",
             Self::XrefCycle => "xref.cycle",
             Self::XrefMemberMissing => "xref.member-missing",
@@ -3029,6 +3049,7 @@ impl F3dLossCode {
             | Self::HemFormAssumed
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
+            | Self::FeatureExtrudeFaceRecipeBoundFaceAssumed
             | Self::FeatureFaceRecipeOwnNameAssumed
             | Self::FeatureExtrudeTargetCandidateAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
@@ -3067,6 +3088,7 @@ impl F3dLossCode {
             Self::WriterSourceAssociationOmitted => Severity::Info,
             Self::WriterBodyOmitted => Severity::Error,
             Self::WriterFaceOmitted => Severity::Error,
+            Self::TopologyFacesNotEmitted => Severity::Error,
             Self::WriterGeometryOmitted => Severity::Warning,
             Self::WriterEdgeRangeAssumed => Severity::Warning,
             Self::WriterRollbackAssumed => Severity::Warning,
@@ -3219,6 +3241,7 @@ impl F3dLossCode {
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointLimitsUnread
             | Self::AssemblyJointLimitsAssumed
+            | Self::AssemblyJointOffsetAssumed
             | Self::AssemblyJointDriveNative
             | Self::AssemblyJointMotionRecordAssumed
             | Self::AssemblyJointMotionRecordUnbound
@@ -3502,6 +3525,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
+            | Self::FeatureExtrudeSpatialProfileStartAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeTargetDirectionAssumed
             | Self::FeatureExtrudeSameSideShapeAssumed
@@ -3989,6 +4013,7 @@ impl F3dLossCode {
             | Self::FaceRecipeMatchWorkExceeded
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
+            | Self::FeatureExtrudeFaceRecipeBoundFaceAssumed
             | Self::FeatureFaceRecipeOwnNameAssumed
             | Self::FeatureExtrudeTargetCandidateAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
@@ -4230,6 +4255,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
+            | Self::FeatureExtrudeSpatialProfileStartAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeTargetDirectionAssumed
             | Self::FeatureExtrudeSameSideShapeAssumed
@@ -4430,6 +4456,7 @@ impl F3dLossCode {
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointLimitsUnread
             | Self::AssemblyJointLimitsAssumed
+            | Self::AssemblyJointOffsetAssumed
             | Self::AssemblyJointDriveNative
             | Self::AssemblyJointMotionRecordAssumed
             | Self::AssemblyJointMotionRecordUnbound
@@ -4598,7 +4625,9 @@ impl F3dLossCode {
             | Self::BlendSupportPartial => LossTaxonomy::ProceduralReduced,
             Self::MaterialNotTransferred => LossTaxonomy::MaterialNotTransferred,
             Self::TopologyNotTransferred => LossTaxonomy::TopologyNotTransferred,
-            Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
+            Self::TopologyFaceBoundaryUnstated | Self::TopologyFacesNotEmitted => {
+                LossTaxonomy::TopologyNotTransferred
+            }
             Self::MissingGeometryStream => LossTaxonomy::MissingGeometryStream,
             Self::SourceDialectUnverified | Self::KernelDialectUnverified => {
                 LossTaxonomy::SourceDialectUnverified
@@ -4640,20 +4669,6 @@ impl F3dLossCode {
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
-    }
-}
-
-pub(crate) fn give_up_error(
-    cause: cadmpeg_ir::unknown::part::Cause,
-    message: impl std::fmt::Display,
-) -> cadmpeg_core::CodecError {
-    match cause {
-        cadmpeg_ir::unknown::part::Cause::Unreadable => {
-            cadmpeg_core::CodecError::malformed(message)
-        }
-        cadmpeg_ir::unknown::part::Cause::Undecoded => {
-            cadmpeg_core::CodecError::NotImplemented(message.to_string())
-        }
     }
 }
 
@@ -4877,6 +4892,7 @@ mod tests {
                 "assembly.joint-angular-limits-native",
                 "assembly.joint-limits-unread",
                 "assembly.joint-limits-assumed",
+                "assembly.joint-offset-assumed",
                 "assembly.joint-drive-native",
                 "assembly.joint-motion-record-assumed",
                 "assembly.joint-motion-record-unbound",
@@ -4913,6 +4929,7 @@ mod tests {
                 "feature.face-recipe-feature-side-assumed",
                 "feature.extrude-termination-changed-support-assumed",
                 "feature.extrude-face-recipe-every-name-assumed",
+                "feature.extrude-face-recipe-bound-face-assumed",
                 "feature.face-recipe-own-name-assumed",
                 "feature.extrude-target-candidate-assumed",
                 "feature.extrude-limit-face-unresolved",
@@ -5188,6 +5205,7 @@ mod tests {
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
                 "feature.extrude-start-offset-direction-assumed",
+                "feature.extrude-spatial-profile-start-assumed",
                 "feature.extrude-target-offset-assumed",
                 "feature.extrude-target-direction-assumed",
                 "feature.extrude-same-side-shape-assumed",
@@ -5467,6 +5485,7 @@ mod tests {
                 "geometry.not-transferred",
                 "topology.not-transferred",
                 "topology.face-boundary-unstated",
+                "topology.faces-not-emitted",
                 "container.missing-geometry-stream",
                 "xref.cycle",
                 "xref.member-missing",

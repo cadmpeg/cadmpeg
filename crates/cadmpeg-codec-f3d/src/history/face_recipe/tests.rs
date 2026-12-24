@@ -911,32 +911,6 @@ fn counted_shell_program_reports_work_exhaustion() {
 }
 
 #[test]
-fn complete_assignment_reassigns_an_earlier_node() {
-    assert!(super::complete_assignment(
-        &[vec![10, 11], vec![10]],
-        &cadmpeg_core::decode::WorkBudget::new(100),
-    )
-    .unwrap());
-}
-
-#[test]
-fn complete_assignment_rejects_a_shared_single_edge() {
-    assert!(!super::complete_assignment(
-        &[vec![10], vec![10]],
-        &cadmpeg_core::decode::WorkBudget::new(100),
-    )
-    .unwrap());
-}
-
-#[test]
-fn complete_assignment_reports_work_exhaustion() {
-    assert!(
-        super::complete_assignment(&[vec![10]], &cadmpeg_core::decode::WorkBudget::new(0),)
-            .is_err()
-    );
-}
-
-#[test]
 fn a_complete_profile_boundary_can_name_one_prior_feature() {
     let topology = tetrahedron_topology();
     let mut operand = four_face_bounded_operand();

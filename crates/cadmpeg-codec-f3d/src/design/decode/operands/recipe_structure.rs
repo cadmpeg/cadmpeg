@@ -189,9 +189,10 @@ pub(super) fn edge_recipe_local_topology_references(
     reference_count: usize,
 ) -> Option<Vec<std::num::NonZeroU32>> {
     topology_recipe_references(
-        structure.sides.iter().flat_map(|side| {
-            std::iter::once(side.header_value).chain(side.scalars.iter().copied())
-        }),
+        structure
+            .sides
+            .iter()
+            .flat_map(DesignTopologyRecipeSide::values),
         reference_count,
     )
 }

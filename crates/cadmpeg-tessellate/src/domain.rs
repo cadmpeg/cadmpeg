@@ -9,10 +9,12 @@
 //! hole crosses.
 
 use cadmpeg_ir::compare::floats_agree;
+use cadmpeg_ir::math::period::whole_periods;
+use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::Point3;
 
 use crate::face::Refusal;
-use crate::plane::{contains, cross, length, signed_area, sub, Uv};
+use crate::plane::{cross, length, signed_area, sub, Uv};
 
 /// Ratio to a period, or to the extent of a loop, below which a closure
 /// displacement is zero.
@@ -308,8 +310,62 @@ fn rectangle(domain: [[f64; 2]; 2], frame: &Frame, holes: &[Vec<Node>]) -> Vec<N
     .collect()
 }
 
-/// Gives each hole to the outer polygon that contains it, moving it by whole
-/// periods where that places it inside.
+/// An outer polygon that takes holes.
+struct Outline {
+    /// The position of its region.
+    region: usize,
+    corners: Vec<Uv>,
+    area: f64,
+    /// The smallest and the largest value of each parameter.
+    extent: [[f64; 2]; 2],
+}
+
+impl Outline {
+    fn new(region: usize, outer: &[Node]) -> Self {
+        let corners = uvs(outer);
+        let extent = std::array::from_fn(|axis| {
+            corners
+                .iter()
+                .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], corner| {
+                    [low.min(corner[axis]), high.max(corner[axis])]
+                })
+        });
+        Self {
+            region,
+            area: signed_area(&corners).abs(),
+            corners,
+            extent,
+        }
+    }
+
+    /// The whole periods that move `probe` into the polygon: none, or those
+    /// that bring it to the low side of the extent or a period above it.
+    fn shift_inside(&self, probe: Uv, periods: [Option<f64>; 2]) -> Option<Uv> {
+        let shifts = |axis: usize| {
+            let period = periods[axis].unwrap_or(0.0);
+            let base = if period > 0.0 {
+                ((self.extent[axis][0] - probe[axis]) / period).ceil() * period
+            } else {
+                0.0
+            };
+            [0.0, base, base + period]
+        };
+        let along = shifts(1);
+        shifts(0)
+            .into_iter()
+            .flat_map(|du| along.map(|dv| [du, dv]))
+            .find(|shift| {
+                let moved: Uv = std::array::from_fn(|axis| probe[axis] + shift[axis]);
+                (0..2).all(|axis| {
+                    let [low, high] = self.extent[axis];
+                    low <= moved[axis] && moved[axis] <= high
+                }) && encloses(self.corners.iter().copied(), moved)
+            })
+    }
+}
+
+/// Gives each hole to the innermost outer polygon that contains it, moving it
+/// by whole periods where that places it inside.
 fn assign(
     outers: Vec<Vec<Node>>,
     holes: Vec<Vec<Node>>,
@@ -322,76 +378,33 @@ fn assign(
             holes: Vec::new(),
         })
         .collect();
-    let shifts = |axis: usize| -> Vec<f64> {
-        frame.periods[axis].map_or_else(|| vec![0.0], |period| vec![0.0, -period, period])
-    };
-    for hole in holes {
+    if holes.is_empty() {
+        return Ok(regions);
+    }
+    let mut outlines: Vec<Outline> = regions
+        .iter()
+        .enumerate()
+        .map(|(at, region)| Outline::new(at, &region.outer))
+        .collect();
+    // Polygons that do not cross and hold one point nest, the smallest inside.
+    outlines.sort_by(|a, b| a.area.total_cmp(&b.area));
+    for mut hole in holes {
         let Some(probe) = hole.first().map(|node| node.uv) else {
             continue;
         };
-        let mut placed = false;
-        'search: for du in shifts(0) {
-            for dv in shifts(1) {
-                let moved = [probe[0] + du, probe[1] + dv];
-                if let Some(region) = regions
-                    .iter_mut()
-                    .find(|region| contains(&uvs(&region.outer), moved))
-                {
-                    let mut hole = hole.clone();
-                    for node in &mut hole {
-                        node.uv = [node.uv[0] + du, node.uv[1] + dv];
-                    }
-                    region.holes.push(hole);
-                    placed = true;
-                    break 'search;
-                }
-            }
-        }
-        if !placed {
-            placed = place_by_periods(&mut regions, hole, probe, frame);
-        }
-        if !placed {
+        let Some((region, [du, dv])) = outlines.iter().find_map(|outline| {
+            Some((outline.region, outline.shift_inside(probe, frame.periods)?))
+        }) else {
             return Err(Refusal::misoriented(
                 "an inner loop lies outside every outer loop",
             ));
+        };
+        for node in &mut hole {
+            node.uv = [node.uv[0] + du, node.uv[1] + dv];
         }
+        regions[region].holes.push(hole);
     }
     Ok(regions)
-}
-
-/// Gives `hole` to the first region that contains `probe` after a move by
-/// whole periods to the low side of the region's extent in each periodic
-/// parameter, or one period above it.
-fn place_by_periods(regions: &mut [Region], hole: Vec<Node>, probe: Uv, frame: &Frame) -> bool {
-    for region in regions.iter_mut() {
-        let outer = uvs(&region.outer);
-        let shifts = |axis: usize| -> Vec<f64> {
-            frame.periods[axis].map_or_else(
-                || vec![0.0],
-                |period| {
-                    let low = outer
-                        .iter()
-                        .map(|uv| uv[axis])
-                        .fold(f64::INFINITY, f64::min);
-                    let base = ((low - probe[axis]) / period).ceil() * period;
-                    vec![base, base + period]
-                },
-            )
-        };
-        for du in shifts(0) {
-            for dv in shifts(1) {
-                if contains(&outer, [probe[0] + du, probe[1] + dv]) {
-                    let mut hole = hole;
-                    for node in &mut hole {
-                        node.uv = [node.uv[0] + du, node.uv[1] + dv];
-                    }
-                    region.holes.push(hole);
-                    return true;
-                }
-            }
-        }
-    }
-    false
 }
 
 /// The strips between wrapping rings that run along `axis`.
@@ -594,13 +607,13 @@ fn strip(
                 .min_by(|a, b| {
                     let gap = |at: usize| {
                         let x = ring[at].uv[0];
-                        (x - target - ((x - target) / period).round() * period).abs()
+                        (x - target - whole_periods(x - target, period)).abs()
                     };
                     gap(*a).total_cmp(&gap(*b))
                 })
                 .ok_or_else(|| Refusal::new("a wrapping loop has no samples"))?;
             ring.rotate_left(nearest);
-            let shift = ((target - ring[0].uv[0]) / period).round() * period;
+            let shift = whole_periods(target - ring[0].uv[0], period);
             let mut offset = shift;
             let mut previous = ring[0].uv[0] + shift;
             for (position, node) in ring.iter().enumerate() {

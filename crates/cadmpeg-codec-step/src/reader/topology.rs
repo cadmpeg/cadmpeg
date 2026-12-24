@@ -18,13 +18,16 @@ use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::draft::{CommitSession, DraftError, ModelDraft};
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
+use cadmpeg_ir::eval::end_order::EndMisses;
+use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::eval::foot::pcurve_foot;
 use cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance;
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
-use cadmpeg_ir::eval::pcurve_tangent;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::periods::{joint, unwrap_lane};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
@@ -32,14 +35,16 @@ use cadmpeg_ir::ids::{
     PointId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::planar::polygon_area_twice;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, Loop, PcurveUse,
     Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3, COINCIDENCE_TOLERANCE};
+use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3, COINCIDENCE_TOLERANCE};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids;
@@ -47,8 +52,9 @@ use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
 use self::admissions::{pcurve_admission_note, PcurveAdmission};
+use self::representation_bodies::RepresentationBodies;
 use super::claims::Claims;
-use super::geometry::surface_periodic_domains;
+use super::geometry::directed_curve_range;
 use super::groups::NonemptyGroup;
 use super::index::CarrierIndex;
 use super::StageOutcome;
@@ -57,6 +63,7 @@ const EPS_TOPOLOGY_READ_DEGENERATE: f64 = 1.0e-10;
 const EPS_TOPOLOGY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 mod admissions;
+pub(super) mod representation_bodies;
 pub(crate) mod roots;
 pub(super) mod tolerances;
 
@@ -208,80 +215,6 @@ fn settle_lost_members(
             .lost()
             .drop_record_with(member, record(member), owner);
     }
-}
-
-/// Resolve the bodies represented by a representation item graph.
-///
-/// A representation can contain a body root directly or contain mapped items
-/// whose representation map points at another representation. Keep this
-/// traversal shared by topology classification and product placement so both
-/// consumers apply the same graph and cycle rules.
-pub(super) fn representation_bodies(
-    representation: u64,
-    exchange: &Exchange,
-    topology: &TopologyData,
-    cache: &mut BTreeMap<u64, Vec<BodyId>>,
-    active: &mut BTreeSet<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Vec<BodyId>, cadmpeg_core::CodecError> {
-    if let Some(bodies) = cache.get(&representation) {
-        return Ok(bodies.clone());
-    }
-    let _depth_guard = ctx.enter_nested("step_representation_body_walk")?;
-    if let Some(bodies) = topology.body_by_root.get(&representation) {
-        cache.insert(representation, bodies.clone());
-        return Ok(bodies.clone());
-    }
-    if active.contains(&representation) {
-        return Ok(Vec::new());
-    }
-    active.insert(representation);
-    let mut body_ids = BTreeSet::new();
-    if let Some(items) = exchange
-        .records()
-        .get(representation)
-        .and_then(representation_item_values)
-    {
-        for item in items.iter().filter_map(ValueExt::reference) {
-            let Some(record) = exchange.records().get(item) else {
-                continue;
-            };
-            if let Some(bodies) = topology.body_by_root.get(&item) {
-                body_ids.extend(bodies.iter().cloned());
-                continue;
-            }
-            if record.partial("MAPPED_ITEM").is_none() {
-                continue;
-            }
-            let Some(mapped_representation) = mapped_representation(record, exchange) else {
-                continue;
-            };
-            let nested = representation_bodies(
-                mapped_representation,
-                exchange,
-                topology,
-                cache,
-                active,
-                ctx,
-            )?;
-            body_ids.extend(nested);
-        }
-    }
-    for related in topology
-        .shape_representation_relationships
-        .get(&representation)
-        .into_iter()
-        .flatten()
-        .copied()
-    {
-        let nested = representation_bodies(related, exchange, topology, cache, active, ctx)?;
-        body_ids.extend(nested);
-    }
-
-    let bodies = body_ids.into_iter().collect::<Vec<_>>();
-    active.remove(&representation);
-    cache.insert(representation, bodies.clone());
-    Ok(bodies)
 }
 
 /// Which representation of an assembly placement is the PARENT's and which the CHILD's.
@@ -724,7 +657,6 @@ pub(super) fn decode(
     }
     let scope_distinct_roots = root_sources.len() > 1;
     let mut built_roots = BTreeMap::<RootKey, RootBuilt>::new();
-    let mut representation_cache = BTreeMap::new();
     let mut admissions: Vec<PcurveAdmission> = Vec::new();
     // Pcurve evaluation uses the geometry fixed before topology drafting.
     // Build each distinct root against one index, then admit its draft through
@@ -1012,6 +944,7 @@ pub(super) fn decode(
         }
         mark_standalone_geometric_set(id, record, exchange, carrier_index, &mut result.claims);
     }
+    let mut represented = RepresentationBodies::default();
     for (id, record) in exchange.entities_any(&[
         "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
         "ADVANCED_BREP_REPRESENTATION",
@@ -1031,16 +964,7 @@ pub(super) fn decode(
         {
             continue;
         }
-        let has_body = !representation_bodies(
-            id,
-            exchange,
-            &result,
-            &mut representation_cache,
-            &mut BTreeSet::new(),
-            ctx,
-        )?
-        .is_empty();
-        if has_body {
+        if !represented.of(id, exchange, &result, ctx)?.is_empty() {
             result.claims.insert(id);
         }
     }
@@ -2200,9 +2124,7 @@ fn boundary_parameter_area(
     segments: &[BoundarySegment],
     sources: CurveBoundedSources<'_, '_>,
 ) -> Result<Option<f64>, CodecError> {
-    let periods =
-        surface_periodic_domains(support).map(|domain| domain.map(|[low, high]| high - low));
-    let mut uvs: Vec<[f64; 2]> = Vec::new();
+    let mut uvs: Vec<Point2> = Vec::new();
     for segment in segments {
         for step in 0..BOUNDARY_WINDING_SAMPLES {
             let fraction = index_fraction(step, BOUNDARY_WINDING_SAMPLES);
@@ -2228,32 +2150,19 @@ fn boundary_parameter_area(
             else {
                 return Ok(None);
             };
-            let mut uv = [uv.get().u, uv.get().v];
-            if let Some(previous) = uvs.last() {
-                for axis in 0..2 {
-                    if let Some(period) = periods[axis] {
-                        uv[axis] += ((previous[axis] - uv[axis]) / period).round() * period;
-                    }
-                }
-            }
-            uvs.push(uv);
+            uvs.push(uv.get());
         }
     }
+    let periods = support.parameter_periods();
+    unwrap_lane(periods, &mut uvs);
     let (Some(first), Some(last)) = (uvs.first(), uvs.last()) else {
         return Ok(None);
     };
-    for axis in 0..2 {
-        if let Some(period) = periods[axis] {
-            if (last[axis] - first[axis]).abs() > period / 2.0 {
-                return Ok(None);
-            }
-        }
+    let around = joint((*first).into(), (*last).into(), periods).shift;
+    if around != [0.0; 2] {
+        return Ok(None);
     }
-    let mut area = 0.0;
-    for (current, next) in uvs.iter().zip(uvs.iter().cycle().skip(1)) {
-        area += current[0] * next[1] - next[0] * current[1];
-    }
-    Ok(Some(area))
+    Ok(polygon_area_twice(&uvs).map(cadmpeg_ir::scalar::FiniteReal::get))
 }
 
 /// Stages one ring loop over `segments`. Consecutive segments share the
@@ -3707,7 +3616,7 @@ fn build_one(
                                         surface,
                                         coedge_use: use_step,
                                     });
-                                    vec![(selected.id, selected.parameter_range)]
+                                    vec![(selected.id, selected.curve_interval)]
                                 }
                                 Err(PcurveSelectionFailure::ResourceLimit(limit)) => {
                                     return Err(CodecError::ResourceLimit(limit).into());
@@ -3752,13 +3661,25 @@ fn build_one(
                         )));
                         Vec::new()
                     };
+                    let sense = if (o.forward == edge.same()) == bound_forward {
+                        Sense::Forward
+                    } else {
+                        Sense::Reversed
+                    };
                     let mut pcurve_uses = Vec::new();
-                    for (pcurve, parameter_range) in pcurves {
-                        let parameter_range = match parameter_range
-                            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new)
-                            .transpose()
-                        {
-                            Ok(range) => range,
+                    for (pcurve, curve_interval) in pcurves {
+                        let pcurve_use = match curve_interval {
+                            Some(interval) => {
+                                PcurveUse::over(pcurve, interval, sense == Sense::Reversed)
+                            }
+                            None => Ok(PcurveUse {
+                                pcurve,
+                                isoparametric: None,
+                                parameter_range: None,
+                            }),
+                        };
+                        match pcurve_use {
+                            Ok(pcurve_use) => pcurve_uses.push(pcurve_use),
                             Err(error) => {
                                 losses.push(
                                     StepLossCode::DecodeWarning
@@ -3766,12 +3687,7 @@ fn build_one(
                                 );
                                 return Err(BuildError::Absent);
                             }
-                        };
-                        pcurve_uses.push(PcurveUse {
-                            pcurve,
-                            isoparametric: None,
-                            parameter_range,
-                        });
+                        }
                     }
                     coedge_ids.push(cid.clone());
                     coedges.push(Coedge {
@@ -3779,11 +3695,7 @@ fn build_one(
                         owner_loop: lid.clone(),
                         edge: scoped_edge_id(o.edge, id, shell_step, scope_edges, scope_root),
                         radial_next: cid,
-                        sense: if (o.forward == edge.same()) == bound_forward {
-                            Sense::Forward
-                        } else {
-                            Sense::Reversed
-                        },
+                        sense,
                         pcurves: pcurve_uses,
                         use_curve: None,
                     });
@@ -4484,11 +4396,14 @@ fn associated_pcurves(
 /// Select the only non-seam pcurve candidate with endpoint and locus witnesses.
 /// Part 42 supplies no selector for competing same-surface pcurves; the CADIR
 /// policy leaves that set detached. A sole candidate uses its declared trim or
-/// a bounded search when no usable finite trim is declared. The model-space
-/// samples are an admission witness, not a global equality proof.
+/// a bounded search when no usable finite trim is declared. The interval found
+/// is stated where neither the trim nor the domain of the pcurve runs from
+/// vertex to vertex. The model-space samples are an admission witness, not a
+/// global equality proof.
 struct SelectedPcurve {
     id: PcurveId,
-    parameter_range: Option<[f64; 2]>,
+    /// The interval that the edge runs over, in the direction of its curve.
+    curve_interval: Option<[f64; 2]>,
 }
 
 #[derive(Debug)]
@@ -4591,24 +4506,23 @@ fn select_associated_pcurve(
     if !endpoint.max_residual.is_finite() || !bound.is_finite() || endpoint.max_residual > bound {
         return Err(PcurveSelectionFailure::Endpoint);
     }
-    if !pcurve_locus_witness(
-        index,
-        exchange,
-        edge,
-        &surface_id,
-        geometry,
-        PcurveWitness {
-            endpoint,
-            curve_start,
-            curve_end,
-            bound,
-        },
-        ctx,
-    )? {
+    let witness = PcurveWitness {
+        endpoint,
+        curve_start,
+        curve_end,
+        bound,
+    };
+    if !pcurve_locus_witness(index, exchange, edge, &surface_id, geometry, witness, ctx)? {
         return Err(PcurveSelectionFailure::Locus);
     }
-    let parameter_range = if let Some(range) = pcurve_declared_parameter_range(geometry) {
-        let declared = pcurve_declared_endpoint_fit_directed(
+    let stated = match geometry.trim_range(ctx)? {
+        Some(trim) => Some((trim, COINCIDENCE_TOLERANCE)),
+        None => geometry
+            .parameter_domain(ctx)?
+            .map(|domain| (domain.endpoints(), bound)),
+    };
+    let whole_is_the_edge = match stated {
+        Some((range, allowance)) => pcurve_declared_endpoint_fit_directed(
             ctx,
             index,
             &surface_id,
@@ -4616,17 +4530,131 @@ fn select_associated_pcurve(
             range,
             curve_start,
             curve_end,
-        )?;
-        declared
-            .filter(|declared| declared.is_finite() && *declared > COINCIDENCE_TOLERANCE)
-            .map(|_| [endpoint.start_parameter, endpoint.end_parameter])
-    } else {
+        )?
+        .is_none_or(|miss| !miss.is_finite() || miss <= allowance),
+        None => true,
+    };
+    let curve_interval = if whole_is_the_edge {
         None
+    } else {
+        let seeds = cached_pcurve_selection_seeds(
+            index,
+            &surface_id,
+            &pcurve.id,
+            geometry,
+            &surface.geometry,
+            seed_cache,
+            ctx,
+        )?;
+        let middle = || edge_middle(ctx, index, exchange, edge, witness);
+        pcurve_interval_of_edge(ctx, index, &surface_id, geometry, witness, middle, &seeds)?
     };
     Ok(SelectedPcurve {
         id: candidate,
-        parameter_range,
+        curve_interval,
     })
+}
+
+/// The point halfway along the edge by the parameter of its curve.
+fn edge_middle(
+    ctx: &DecodeContext<'_>,
+    index: &ModelIndex<'_>,
+    exchange: &Exchange,
+    edge: &EdgeDef,
+    witness: PcurveWitness,
+) -> Result<Option<Point3>, CodecError> {
+    let Some(curve) = edge
+        .curve()
+        .and_then(|curve| curve_carrier_record(curve, exchange))
+    else {
+        return Ok(None);
+    };
+    let curve = CurveId::from(ids::data(kind!("curve"), curve));
+    let (start, end) = edge.vertices();
+    let Some([first, last]) = directed_curve_range(
+        ctx,
+        index,
+        &curve,
+        [witness.curve_start, witness.curve_end].map(|point| (point, witness.bound)),
+        start == end,
+    )?
+    else {
+        return Ok(None);
+    };
+    let middle = finite_or_refusal(model_curve_point_by_id(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+        index,
+        &curve,
+        first.midpoint(last),
+    ))?;
+    Ok(middle.map(FinitePoint3::get))
+}
+
+/// The interval of the pcurve that the edge runs over, from vertex to vertex.
+/// Both ends of a pcurve that closes over its domain carry one point, so an end
+/// of the edge there can stand for either; the interval is the one that passes
+/// `middle`, a point inside the edge. `None` where no interval does, as for an
+/// edge that runs across the closing point.
+fn pcurve_interval_of_edge(
+    ctx: &DecodeContext<'_>,
+    index: &ModelIndex<'_>,
+    surface_id: &SurfaceId,
+    geometry: &PcurveGeometry,
+    witness: PcurveWitness,
+    middle: impl FnOnce() -> Result<Option<Point3>, CodecError>,
+    seeds: &[f64],
+) -> Result<Option<[f64; 2]>, CodecError> {
+    let PcurveWitness {
+        endpoint,
+        curve_start,
+        curve_end,
+        bound,
+    } = witness;
+    let [start, end] = [endpoint.start_parameter, endpoint.end_parameter];
+    let meet = |first: f64, second: f64| -> Result<bool, ResourceLimit> {
+        let first = mapped_pcurve_point(ctx, index, surface_id, geometry, first)?;
+        let second = mapped_pcurve_point(ctx, index, surface_id, geometry, second)?;
+        Ok(first
+            .zip(second)
+            .is_some_and(|(first, second)| first.distance(second) <= bound))
+    };
+    let closed = match geometry.parameter_domain(ctx)? {
+        Some(domain) => {
+            let [low, high] = domain.endpoints();
+            meet(low, high)?.then_some([low, high])
+        }
+        None => None,
+    };
+    let admitted = if let Some([low, high]) = closed {
+        let candidates = match [meet(start, low)?, meet(end, low)?] {
+            [false, false] => [[start, end]; 3],
+            [true, false] => [[start, end], [low, end], [high, end]],
+            [false, true] => [[start, end], [start, low], [start, high]],
+            [true, true] => return Ok(None),
+        };
+        let Some(middle) = middle()? else {
+            return Ok(None);
+        };
+        pcurve_surface_closest(ctx, index, surface_id, geometry, middle, seeds)?
+            .filter(|(miss, _)| *miss <= bound)
+            .and_then(|(_, inside)| {
+                candidates
+                    .into_iter()
+                    .find(|[first, last]| first.min(*last) < inside && inside < first.max(*last))
+            })
+    } else {
+        Some([start, end])
+    };
+    let Some([first, last]) = admitted else {
+        return Ok(None);
+    };
+    // The search for the endpoints ends within the coincidence tolerance.
+    let at_vertex = |vertex: Point3, parameter: f64| -> Result<f64, ResourceLimit> {
+        let foot = mapped_pcurve_closest(ctx, index, surface_id, geometry, vertex, parameter, 0.0)?;
+        Ok(foot.map_or(parameter, |(_, parameter)| parameter))
+    };
+    let interval = [at_vertex(curve_start, first)?, at_vertex(curve_end, last)?];
+    Ok((interval[0] != interval[1]).then_some(interval))
 }
 
 const PCURVE_LOCUS_SAMPLE_COUNT: usize = 23;
@@ -4717,10 +4745,8 @@ fn pcurve_locus_witness(
         let pcurve_parameter = endpoint
             .start_parameter
             .mul_add(1.0 - fraction, endpoint.end_parameter * fraction);
-        let Some(uv) = pcurve_selection_uv(ctx, geometry, pcurve_parameter)? else {
-            return Ok(false);
-        };
-        let Some(mapped) = surface_selection_point(ctx, index, surface_id, uv.u, uv.v)? else {
+        let Some(mapped) = mapped_pcurve_point(ctx, index, surface_id, geometry, pcurve_parameter)?
+        else {
             return Ok(false);
         };
         let curve_seed =
@@ -4796,7 +4822,7 @@ fn pcurve_endpoint_fit(
     let surface_id = &surface.id;
     let geometry = &pcurve.geometry;
     let surface = &surface.geometry;
-    if let Some(parameter_range) = pcurve_declared_parameter_range(geometry) {
+    if let Some(parameter_range) = geometry.trim_range(ctx)? {
         let Some(declared_score) = pcurve_declared_endpoint_fit_directed(
             ctx,
             index,
@@ -4853,31 +4879,6 @@ fn pcurve_endpoint_fit(
     }))
 }
 
-fn pcurve_declared_parameter_range(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
-    match geometry {
-        PcurveGeometry::Trimmed(trimmed_pcurve) => {
-            let parameter_range = trimmed_pcurve.parameter_range();
-            Some(parameter_range.endpoints())
-        }
-        PcurveGeometry::Offset(offset_pcurve) => {
-            let basis = offset_pcurve.basis();
-            pcurve_declared_parameter_range(basis)
-        }
-        PcurveGeometry::Transformed(placed) => pcurve_declared_parameter_range(placed.basis()),
-        PcurveGeometry::Line(_)
-        | PcurveGeometry::Circle(_)
-        | PcurveGeometry::Ellipse(_)
-        | PcurveGeometry::Harmonic(_)
-        | PcurveGeometry::Parabola(_)
-        | PcurveGeometry::Hyperbola(_)
-        | PcurveGeometry::Hyperbolic(_)
-        | PcurveGeometry::PolarHarmonic(_)
-        | PcurveGeometry::PolarNurbs { .. }
-        | PcurveGeometry::SphericalGreatCircle(_)
-        | PcurveGeometry::Nurbs { .. } => None,
-    }
-}
-
 fn surface_selection_parameters(
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
@@ -4919,8 +4920,8 @@ fn surface_selection_point(
     v: f64,
 ) -> Result<Option<Point3>, ResourceLimit> {
     let [u, v] = surface_selection_parameters(index, surface_id, u, v, ctx)?;
-    // A non-finite point is returned as the evaluation reached it; the
-    // selection measures read it as a miss.
+    // A non-finite point is returned as the evaluation reached it. The
+    // endpoint measures leave a distance that is not a number to the other end.
     match model_surface_point_by_id(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
         index,
@@ -4933,6 +4934,20 @@ fn surface_selection_point(
     }
 }
 
+/// The image of the pcurve at `parameter` on its surface.
+fn mapped_pcurve_point(
+    ctx: &DecodeContext<'_>,
+    index: &ModelIndex<'_>,
+    surface_id: &SurfaceId,
+    geometry: &PcurveGeometry,
+    parameter: f64,
+) -> Result<Option<Point3>, ResourceLimit> {
+    let Some(uv) = pcurve_selection_uv(ctx, geometry, parameter)? else {
+        return Ok(None);
+    };
+    surface_selection_point(ctx, index, surface_id, uv.u, uv.v)
+}
+
 #[cfg(test)]
 fn pcurve_declared_endpoint_fit(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -4943,22 +4958,15 @@ fn pcurve_declared_endpoint_fit(
     start: Point3,
     end: Point3,
 ) -> Result<Option<f64>, ResourceLimit> {
-    let Some(first_uv) = pcurve_selection_uv(ctx, geometry, range[0])? else {
+    let [first, last] = range;
+    let Some(first) = mapped_pcurve_point(ctx, index, surface_id, geometry, first)? else {
         return Ok(None);
     };
-    let Some(last_uv) = pcurve_selection_uv(ctx, geometry, range[1])? else {
+    let Some(last) = mapped_pcurve_point(ctx, index, surface_id, geometry, last)? else {
         return Ok(None);
     };
-    let Some(first) = surface_selection_point(ctx, index, surface_id, first_uv.u, first_uv.v)?
-    else {
-        return Ok(None);
-    };
-    let Some(last) = surface_selection_point(ctx, index, surface_id, last_uv.u, last_uv.v)? else {
-        return Ok(None);
-    };
-    let forward = first.distance(start).max(last.distance(end));
-    let reversed = first.distance(end).max(last.distance(start));
-    Ok(Some(forward.min(reversed)))
+    let misses = EndMisses::of_known_images([first, last], [start, end]);
+    Ok(Some(misses.along.min(misses.against)))
 }
 
 fn pcurve_declared_endpoint_fit_directed(
@@ -4970,25 +4978,20 @@ fn pcurve_declared_endpoint_fit_directed(
     start: Point3,
     end: Point3,
 ) -> Result<Option<f64>, ResourceLimit> {
-    let Some(first_uv) = pcurve_selection_uv(ctx, geometry, range[0])? else {
+    let [first, last] = range;
+    let Some(first) = mapped_pcurve_point(ctx, index, surface_id, geometry, first)? else {
         return Ok(None);
     };
-    let Some(last_uv) = pcurve_selection_uv(ctx, geometry, range[1])? else {
+    let Some(last) = mapped_pcurve_point(ctx, index, surface_id, geometry, last)? else {
         return Ok(None);
     };
-    let Some(first) = surface_selection_point(ctx, index, surface_id, first_uv.u, first_uv.v)?
-    else {
-        return Ok(None);
-    };
-    let Some(last) = surface_selection_point(ctx, index, surface_id, last_uv.u, last_uv.v)? else {
-        return Ok(None);
-    };
-    Ok(Some(first.distance(start).max(last.distance(end))))
+    Ok(Some(
+        EndMisses::of_known_images([first, last], [start, end]).along,
+    ))
 }
 
-/// The pcurve point at `parameter`. A non-finite offset-pcurve point is
-/// returned as the evaluation reached it; the selection measures read it as a
-/// miss.
+/// The pcurve point at `parameter`. A non-finite point is returned as the
+/// evaluation reached it; its distance decides in `surface_selection_point`.
 fn pcurve_selection_uv(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     geometry: &PcurveGeometry,
@@ -5017,8 +5020,15 @@ fn pcurve_surface_closest(
     // otherwise retain the best residual over the finite seed set.
     let mut best: Option<(f64, f64)> = None;
     for &seed in seeds {
-        let Some(candidate) =
-            mapped_pcurve_closest(ctx, index, surface_id, geometry, target, seed)?
+        let Some(candidate) = mapped_pcurve_closest(
+            ctx,
+            index,
+            surface_id,
+            geometry,
+            target,
+            seed,
+            COINCIDENCE_TOLERANCE,
+        )?
         else {
             continue;
         };
@@ -5036,7 +5046,7 @@ fn pcurve_surface_closest(
 /// 3D surface curve need not share parameter units, so this is an independent
 /// one-dimensional inverse rather than a parameter copy. The returned distance
 /// is evaluated at the returned parameter and is an admission witness, not a
-/// proof of a global minimum.
+/// proof of a global minimum. The search is done within `reach`.
 fn mapped_pcurve_closest(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     index: &ModelIndex<'_>,
@@ -5044,98 +5054,33 @@ fn mapped_pcurve_closest(
     geometry: &PcurveGeometry,
     target: Point3,
     seed: f64,
+    reach: f64,
 ) -> Result<Option<(f64, f64)>, ResourceLimit> {
-    if !seed.is_finite() {
+    let Some(seed) = FiniteReal::new(seed) else {
         return Ok(None);
-    }
-    let domain = pcurve_selection_parameter_domain(geometry);
-    let clamp_to_domain =
-        |parameter: f64| domain.map_or(parameter, |[lower, upper]| parameter.clamp(lower, upper));
-    let evaluate_point = |parameter: f64| -> Result<Option<Point3>, ResourceLimit> {
-        let Some(uv) = pcurve_selection_uv(ctx, geometry, parameter)? else {
-            return Ok(None);
-        };
-        surface_selection_point(ctx, index, surface_id, uv.u, uv.v)
     };
-    let evaluate_tangent = |parameter: f64| -> Result<Option<Vector3>, ResourceLimit> {
-        let Some(uv) = pcurve_selection_uv(ctx, geometry, parameter)? else {
-            return Ok(None);
-        };
-        let tangent_uv = match pcurve_tangent(ctx, geometry, parameter) {
-            Ok(value) => value,
-            Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => return Err(limit),
-            Err(_) => return Ok(None),
-        };
-        let [u, v] = surface_selection_parameters(index, surface_id, uv.u, uv.v, ctx)?;
-        let partials = match model_surface_partials_by_id(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
-            index,
-            surface_id,
-            u,
-            v,
-        ) {
-            Ok(value) => value,
-            Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => return Err(limit),
-            Err(_) => return Ok(None),
-        };
-        Ok(Some(Vector3::new(
-            partials.du.x * tangent_uv.u + partials.dv.x * tangent_uv.v,
-            partials.du.y * tangent_uv.u + partials.dv.y * tangent_uv.v,
-            partials.du.z * tangent_uv.u + partials.dv.z * tangent_uv.v,
-        )))
-    };
-
-    let mut parameter = clamp_to_domain(seed);
-    let mut best = f64::INFINITY;
-    let mut best_parameter = parameter;
-    for _ in 0..32 {
-        let Some(point) = evaluate_point(parameter)? else {
-            return Ok(None);
-        };
-        let error = point.distance(target);
-        if !error.is_finite() {
-            return Ok(None);
-        }
-        if error <= COINCIDENCE_TOLERANCE {
-            return Ok(Some((error, parameter)));
-        }
-        if error < best {
-            best = error;
-            best_parameter = parameter;
-        }
-        let Some(tangent) = evaluate_tangent(parameter)? else {
-            break;
-        };
-        let Some(step) =
-            cadmpeg_ir::math::solve::projection_step(tangent, point.vector_from(target))
-                .map(cadmpeg_ir::scalar::FiniteReal::get)
-        else {
-            break;
-        };
-        let mut candidate = clamp_to_domain(parameter - step);
-        let Some(candidate_point) = evaluate_point(candidate)? else {
-            break;
-        };
-        let mut candidate_error = candidate_point.distance(target);
-        for _ in 0..12 {
-            if candidate_error < error {
-                break;
-            }
-            let Some(midpoint) = cadmpeg_ir::math::interpolate(candidate, parameter, 0.5) else {
-                return Ok(None);
-            };
-            candidate = clamp_to_domain(midpoint.get());
-            let Some(candidate_point) = evaluate_point(candidate)? else {
-                break;
-            };
-            candidate_error = candidate_point.distance(target);
-        }
-        if candidate == parameter || !candidate_error.is_finite() || candidate_error >= error {
-            break;
-        }
-        parameter = candidate;
-    }
-    Ok(best.is_finite().then_some((best, best_parameter)))
+    let foot = pcurve_foot(
+        ctx,
+        geometry,
+        target,
+        seed,
+        reach,
+        |uv| {
+            Ok(surface_selection_point(ctx, index, surface_id, uv.u, uv.v)?
+                .and_then(FinitePoint3::new))
+        },
+        |uv| {
+            let [u, v] = surface_selection_parameters(index, surface_id, uv.u, uv.v, ctx)?;
+            finite_or_refusal(model_surface_partials_by_id(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                index,
+                surface_id,
+                u,
+                v,
+            ))
+        },
+    )?;
+    Ok(foot.map(|foot| (foot.distance, foot.parameters[0].get())))
 }
 
 fn add_pcurve_break_fraction(parameter: f64, parameters: [f64; 2], fractions: &mut Vec<f64>) {
@@ -5239,7 +5184,10 @@ fn pcurve_selection_seeds(
     ctx: &DecodeContext<'_>,
 ) -> Result<Vec<f64>, CodecError> {
     let mut seeds = vec![0.0];
-    if let Some([start, end]) = pcurve_selection_parameter_domain(geometry) {
+    let domain = geometry
+        .parameter_domain(ctx)?
+        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+    if let Some([start, end]) = domain {
         let at_fraction = |fraction: f64| {
             let ordinary = start + (end - start) * fraction;
             if ordinary.is_finite() {
@@ -5293,7 +5241,7 @@ fn pcurve_selection_seeds(
     if let Some((origin, direction)) = geometry.line_parameters(ctx)? {
         if let Some(domain) = surface
             .solved()
-            .and_then(|surface| surface_periodic_domains(surface)[0])
+            .and_then(|surface| surface.periodic_domains()[0])
         {
             if direction.u != 0.0 {
                 for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
@@ -5305,7 +5253,7 @@ fn pcurve_selection_seeds(
         }
         if let Some(domain) = surface
             .solved()
-            .and_then(|surface| surface_periodic_domains(surface)[1])
+            .and_then(|surface| surface.periodic_domains()[1])
         {
             if direction.v != 0.0 {
                 for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
@@ -5376,42 +5324,6 @@ fn pcurve_has_angular_parameterization(geometry: &PcurveGeometry) -> bool {
         | PcurveGeometry::Parabola(_)
         | PcurveGeometry::Hyperbola(_)
         | PcurveGeometry::Hyperbolic(_) => false,
-    }
-}
-
-fn pcurve_selection_parameter_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
-    match geometry {
-        PcurveGeometry::Nurbs { nurbs } => {
-            nurbs_pcurve_parameter_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-        }
-        PcurveGeometry::PolarNurbs { nurbs } => {
-            nurbs_pcurve_parameter_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-        }
-        PcurveGeometry::Trimmed(trimmed_pcurve) => {
-            let parameter_range = trimmed_pcurve.parameter_range();
-            let basis = trimmed_pcurve.basis();
-            if parameter_range.endpoints()[0] < parameter_range.endpoints()[1] {
-                Some(parameter_range.endpoints())
-            } else {
-                pcurve_selection_parameter_domain(basis)
-            }
-        }
-        PcurveGeometry::Offset(offset_pcurve) => {
-            let basis = offset_pcurve.basis();
-            pcurve_selection_parameter_domain(basis)
-        }
-        PcurveGeometry::Transformed(placed) => pcurve_selection_parameter_domain(placed.basis()),
-        PcurveGeometry::Line(_)
-        | PcurveGeometry::Circle(_)
-        | PcurveGeometry::Ellipse(_)
-        | PcurveGeometry::PolarHarmonic(_)
-        | PcurveGeometry::SphericalGreatCircle(_)
-        | PcurveGeometry::Harmonic(_)
-        | PcurveGeometry::Parabola(_)
-        | PcurveGeometry::Hyperbola(_)
-        | PcurveGeometry::Hyperbolic(_) => None,
     }
 }
 

@@ -69,8 +69,8 @@ fn owner_with_several_frames_takes_the_one_that_measures_its_parameter() {
         assert!(matches!(
             resolve(&frames),
             Some(SketchConstraintDefinition::VerticalDistance { first, second, .. })
-                if first == crate::design::sketches::SketchLocus::Entity(entities[0].id().clone())
-                    && second == crate::design::sketches::SketchLocus::Entity(entities[1].id().clone())
+                if first == cadmpeg_ir::design::stated_relation::SketchLocus::Entity(entities[0].id().clone())
+                    && second == cadmpeg_ir::design::stated_relation::SketchLocus::Entity(entities[1].id().clone())
         ));
     }
     assert!(resolve(&[&stale]).is_none());

@@ -1186,7 +1186,7 @@ fn dimension_annotation_interval_of_zero_bytes_has_no_frames() {
         42,
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(STREAM, stored).unwrap();
     zip.write_all(&[0; 58]).unwrap();
@@ -1244,6 +1244,47 @@ fn recipe_references_preserve_signed_design_keys_and_refuse_truncation() {
     for end in 0..prefix.len() {
         assert!(super::decode_recipe_references(&prefix[..end], 0).is_empty());
     }
+}
+
+#[test]
+fn past_tags_answer_an_operand_that_no_current_tag_answers() {
+    let mut prefix = vec![0; 10];
+    for word in [1u32, 3, 1, 2, 2] {
+        prefix.extend_from_slice(&word.to_le_bytes());
+    }
+    prefix.extend_from_slice(b"37");
+    for word in [0i32, 1, 40, 0, 0] {
+        prefix.extend_from_slice(&word.to_le_bytes());
+    }
+    let names = super::decode_recipe_references(&prefix, 0);
+    assert_eq!((names.len(), names[0].design_reference), (1, 40));
+    let tag = |family: &str, face: &str, token: &str| {
+        json::from_value::<PersistentSubentityTag>(cadmpeg_core::json!({
+            "id": format!("f3d:design:{family}-subentity-tag#{face}:0"),
+            "target": {"kind": "face", "value": format!("test:model:face#{face}")},
+            "selector": 2,
+            "token": token,
+            "design_references": [40],
+            "ordinal": 0,
+        }))
+        .unwrap()
+    };
+    let answer = |tags: &[PersistentSubentityTag], names: &[_]| {
+        super::RecipeTags::new(tags)
+            .answering("f3d:design:operand#1", names, Some(40))
+            .matching(40)
+            .map(|tag| tag.target.clone())
+            .collect::<Vec<_>>()
+    };
+    let current = tag("persistent", "x", "37");
+    let other = tag("persistent", "x", "38");
+    let past = tag("past", "y", "37");
+    let [x, y] = [current.target.clone(), past.target.clone()];
+    // The names answer first, then the recipe reference alone.
+    assert_eq!(answer(&[current, past.clone()], &names), [x.clone()]);
+    assert_eq!(answer(&[other.clone(), past.clone()], &names), [y.clone()]);
+    assert_eq!(answer(&[other, past.clone()], &[]), [x]);
+    assert_eq!(answer(&[past], &[]), [y]);
 }
 
 #[test]

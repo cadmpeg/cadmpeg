@@ -101,7 +101,7 @@ impl cadmpeg_core::decode::Companions for Server {
         anchor: Option<&str>,
         path: &str,
         _max_bytes: u64,
-    ) -> Result<cadmpeg_core::decode::Companion, String> {
+    ) -> Result<cadmpeg_core::decode::Companion, cadmpeg_core::decode::CompanionError> {
         self.requests
             .borrow_mut()
             .push((anchor.map(str::to_owned), path.to_owned()));
@@ -109,7 +109,7 @@ impl cadmpeg_core::decode::Companions for Server {
         let bytes = match id.as_str() {
             "omniverse://nucleus/lib/assembly.usda" => "#usda 1.0\n(\n    defaultPrim = \"Assembly\"\n    metersPerUnit = 0.001\n)\ndef Xform \"Assembly\"\n{\n    def Xform \"Bolt\" (\n        references = @./parts/bolt.usda@\n    )\n    {\n    }\n}\n",
             "omniverse://nucleus/lib/parts/bolt.usda" => PART,
-            _ => return Err("not served".to_owned()),
+            _ => return Err(cadmpeg_core::decode::CompanionError::NotFound),
         };
         Ok(cadmpeg_core::decode::Companion {
             id,

@@ -2,7 +2,7 @@
 
 use super::marker;
 use crate::design_read::relations::{
-    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchLocus, SketchNativeOperand,
+    SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchNativeOperand,
 };
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
@@ -20,6 +20,7 @@ use crate::resolved_features::typed_relations::typed_marker_relation_definition_
 use crate::test_support::design::point_entity;
 use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveAngle;
 use std::collections::HashMap;

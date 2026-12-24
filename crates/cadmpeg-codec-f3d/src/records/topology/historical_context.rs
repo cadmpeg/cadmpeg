@@ -100,6 +100,16 @@ pub(crate) struct DesignEdgeRecipeReferenceContext {
     pub(crate) changed_reference_edge_slots: Vec<i64>,
 }
 
+impl DesignEdgeRecipeReferenceContext {
+    /// The context of the prefix reference `ordinal`, where `contexts` holds it
+    /// at its own position.
+    pub(crate) fn at(contexts: &[Self], ordinal: usize) -> Option<&Self> {
+        contexts
+            .get(ordinal)
+            .filter(|context| usize::try_from(context.reference_ordinal) == Ok(ordinal))
+    }
+}
+
 /// Ordered loop topology of one face in one historical ASM state.
 ///
 /// One record exists for each state and face slot that an edge-recipe

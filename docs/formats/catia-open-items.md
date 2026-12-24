@@ -882,11 +882,11 @@ model-space vertices to identify the map and permitted continuation.
 
 **Need.** Save two nested rolling offsets, reverse each support's orientation separately while keeping the resulting radii fixed, and compare the distance signs, support incidences, controls, and result rail values.
 
-### PT-01. Padded single-span pcurve terminal control
+### PT-01. Padded pcurve terminal control
 
-**Question.** What does terminal control 2 select in the padded `0x7e` pcurve form?
+**Question.** What does terminal control 2 select in the padded pcurve forms `7a` and `7e`?
 
-**Known.** `catia.md` §6.3 gives the compact class-`21` pcurve. Forms `7a` and `7e` store a terminal control after the count of trailing spans. The control is 1 in the ordinary form. Form `7e` carries control 2 when it has leading or trailing spans. The stored knots and poles define its curve. The selected reading reports `geometry.pcurve-terminal-reading-inferred`; the control remains native and unassigned.
+**Known.** `catia.md` §6.3 gives the compact class-`21` pcurve. Forms `7a` and `7e` store a terminal control after the count of trailing spans. The control is 1 in the ordinary form. A form with leading or trailing spans can carry control 2. The stored knots and poles define its curve. The selected reading reports `geometry.pcurve-terminal-reading-inferred`; the control remains native and unassigned.
 
 **Need.** Save a quintic pcurve with one active span, vary the leading and trailing continuation spans and endpoint orientation separately, and compare the terminal control, knot lane, poles, and active interval.
 

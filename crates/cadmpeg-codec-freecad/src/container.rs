@@ -2,16 +2,18 @@
 //! Bounded `FCStd` archive scanning and physical byte accounting.
 
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::parallelism::Schedule;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use cadmpeg_container::ArchiveSnapshot;
+use cadmpeg_container::{ArchiveSnapshot, MemberPath, PackageEvidence};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{ArenaClass, ByteRange, DecodeArena, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
+use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
@@ -23,52 +25,24 @@ use crate::native::{
     LogicalSpan, PropertyFamily, PropertyRecord, StringTableRecord,
 };
 
-const DETECTION_XML_BYTES: usize = 8 * 1024;
+/// Whether `name` is the member that every `FCStd` archive holds.
+pub(crate) fn is_document_member(name: &str) -> bool {
+    name == "Document.xml"
+}
 
-/// Inspect the first local entry deeply enough to confirm `FCStd` document markers.
-pub(crate) fn has_document_markers(
-    ctx: &DecodeContext<'_>,
-    prefix: &[u8],
-) -> Result<bool, CodecError> {
-    if prefix.len() < 30 || &prefix[..4] != b"PK\x03\x04" {
-        return Ok(false);
-    }
-    let Some(method) = View::u16_le_at(prefix, 8) else {
-        return Ok(false);
-    };
-    let Some(name_len) = View::u16_le_at(prefix, 26).map(usize::from) else {
-        return Ok(false);
-    };
-    let Some(extra_len) = View::u16_le_at(prefix, 28).map(usize::from) else {
-        return Ok(false);
-    };
-    let Some(name_end) = 30_usize.checked_add(name_len) else {
-        return Ok(false);
-    };
-    let Some(data_start) = name_end.checked_add(extra_len) else {
-        return Ok(false);
-    };
-    if name_end > prefix.len()
-        || data_start > prefix.len()
-        || &prefix[30..name_end] != b"Document.xml"
-    {
-        return Ok(false);
-    }
-    let compressed = &prefix[data_start..];
-    let inflated;
-    let document = match method {
-        0 => compressed,
-        8 => {
-            inflated =
-                ctx.inflate_probe(View::over_retained(compressed), DETECTION_XML_BYTES, false)?;
-            let Some(ref output) = inflated else {
-                return Ok(false);
-            };
-            output.as_slice()
-        }
-        _ => return Ok(false),
-    };
-    Ok(contains(document, b"<Document") && contains(document, b"SchemaVersion"))
+/// How strongly a byte prefix names an `FCStd` archive: High when its first
+/// member is a persistence document, Medium when it has such a member any
+/// other way, and Low for any other ZIP, as for every ZIP-based format.
+pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
+    let evidence = PackageEvidence::read(ctx, prefix, is_document_member, |head| {
+        contains(head, b"<Document") && contains(head, b"SchemaVersion")
+    })?;
+    Ok(match evidence {
+        PackageEvidence::Signed => Confidence::High,
+        PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
+        PackageEvidence::Zip => Confidence::Low,
+        PackageEvidence::None => Confidence::No,
+    })
 }
 
 /// The persistence document admitted from `Document.xml`.
@@ -109,11 +83,7 @@ impl UnreadableEntry<'_> {
                 .collect::<Result<Vec<_>, _>>()?;
             part = part.dropping(records);
         }
-        let cause = match self.error {
-            CodecError::NotImplemented(_) => Cause::Undecoded,
-            _ => Cause::Unreadable,
-        };
-        ctx.give_up_part(part, cause, self.error)
+        ctx.give_up_part(part, Cause::Unreadable, self.error)
     }
 }
 
@@ -193,11 +163,11 @@ pub(crate) fn scan<'a>(
     let mut accept = |file: &cadmpeg_container::EntryRecord,
                       expanded: Option<Vec<u8>>|
      -> Result<(), CodecError> {
-        if is_folder(file) {
+        if file.is_folder() {
             return Ok(());
         }
         let name = file.name.clone();
-        if !crate::native::is_safe_entry_name(&name) {
+        if MemberPath::of(&name) != MemberPath::File {
             return Err(CodecError::malformed(format_args!(
                 "unsafe ZIP entry path {name:?}"
             )));
@@ -205,7 +175,7 @@ pub(crate) fn scan<'a>(
         let opened = if let Some(bytes) = expanded {
             let deflate = file.compression == cadmpeg_container::ZipCompression::Deflate;
             if deflate {
-                deflated.insert(name.clone(), stored_bytes(root, file)?.window());
+                deflated.insert(name.clone(), file.stored(root)?.window());
             }
             let span = ByteRange {
                 start: 0,
@@ -235,14 +205,14 @@ pub(crate) fn scan<'a>(
         let error = match opened {
             Ok(view) => {
                 if file.compression == cadmpeg_container::ZipCompression::Deflate {
-                    deflated.insert(name.clone(), stored_bytes(root, file)?.window());
+                    deflated.insert(name.clone(), file.stored(root)?.window());
                 }
                 data.insert(name, view);
                 return Ok(());
             }
             Err(error) => error,
         };
-        let stored = stored_bytes(root, file)?;
+        let stored = file.stored(root)?;
         // The ledger span of the stored payload names the entry; an empty
         // payload has no span and belongs to the document, or with no
         // document, to the span of its name. A decode that does not store
@@ -281,7 +251,7 @@ pub(crate) fn scan<'a>(
         unreadable.push(UnreadableEntry { name, part, error });
         Ok(())
     };
-    open_members(ctx, root, &archive, &mut accept)?;
+    open_members(ctx, &archive, &mut accept)?;
     Ok(Scan {
         losses,
         entries: archive.container_entries(classify),
@@ -295,22 +265,11 @@ pub(crate) fn scan<'a>(
     })
 }
 
-/// Whether an archive member is a folder: a safe path with one trailing `/`,
-/// and no content. The scan refuses every other name that ends in `/`.
-fn is_folder(file: &cadmpeg_container::EntryRecord) -> bool {
-    file.uncompressed_size == 0
-        && file
-            .name
-            .strip_suffix('/')
-            .is_some_and(crate::native::is_safe_entry_name)
-}
-
 /// Admit the aggregate extent before any worker can allocate. A session
 /// with less headroom opens members serially, as does a failed frame, so
 /// the ZIP reader owns the exact refusal and part recovery.
 fn open_members<'a>(
     ctx: &DecodeContext<'a>,
-    root: View<'a>,
     archive: &ArchiveSnapshot<'a>,
     mut accept: impl FnMut(&cadmpeg_container::EntryRecord, Option<Vec<u8>>) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
@@ -356,32 +315,10 @@ fn open_members<'a>(
             {
                 return None;
             }
-            archive.validate_member(&file.name).ok()?;
-            let source = stored_bytes(root, file).ok()?;
             let arena = DecodeArena::new();
             let worker = start.resume(&arena);
-            let spec = ExpandSpec::Exact(file.uncompressed_size);
-            let bytes = match file.compression {
-                ZipCompression::Deflate => {
-                    cadmpeg_container::compression::inflate_deflate_owned(&worker, source, spec)
-                        .ok()?
-                }
-                ZipCompression::Zstd => {
-                    let mut decoder = worker.open_zstd(source).ok()?;
-                    let mut writer = worker.begin_expand(spec).ok()?;
-                    let mut chunk = [0; 16 * 1024];
-                    loop {
-                        let read = decoder.read_chunk(&mut chunk).ok()?;
-                        if read == 0 {
-                            break;
-                        }
-                        writer.write(&chunk[..read]).ok()?;
-                    }
-                    writer.finalize_owned().ok()?
-                }
-                _ => return None,
-            };
-            (crc32fast::hash(&bytes) == file.crc32).then(|| (bytes, worker.take_trace()))
+            let bytes = archive.open_owned(&worker, &file.name).ok()?;
+            Some((bytes, worker.take_trace()))
         },
         |_| 0,
         |index, prepared| {
@@ -392,19 +329,6 @@ fn open_members<'a>(
         },
     );
     result
-}
-
-/// The stored bytes of archive member `file`.
-fn stored_bytes<'a>(
-    root: View<'a>,
-    file: &cadmpeg_container::EntryRecord,
-) -> Result<View<'a>, CodecError> {
-    let range = file.stored_range()?;
-    usize::try_from(range.start)
-        .ok()
-        .zip(usize::try_from(range.end).ok())
-        .and_then(|(start, end)| root.child(start, end))
-        .ok_or_else(|| CodecError::malformed("ZIP payload escapes archive"))
 }
 
 /// Admits the opened `Document.xml`, returning its view, the persistence
@@ -495,7 +419,8 @@ pub(crate) fn entry_records<'a>(
         };
         readable.push((entry, bytes));
     }
-    let built = crate::parallel::ordered(&readable, |&(entry, bytes)| {
+    let built = Schedule::default().map(readable.len(), |at| {
+        let (entry, bytes) = readable[at];
         let owners = references
             .get(entry.name.as_str())
             .map_or(&[][..], Vec::as_slice);

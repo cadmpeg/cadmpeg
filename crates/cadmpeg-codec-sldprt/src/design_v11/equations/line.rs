@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One equation-manager line (`docs/formats/sldprt.md`): a comment that opens
 //! with an apostrophe, or a double-quoted name, `=`, and an expression, which
-//! an apostrophe outside double quotes ends before a trailing comment. Two
-//! double quotes inside a quoted name are one.
+//! an apostrophe outside double quotes ends before a trailing comment.
+
+use crate::equation::quoted_name;
 
 /// A line that assigns a name.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,33 +54,13 @@ pub(super) fn parse(text: &str) -> Parsed {
         return Parsed::Malformed;
     }
     Parsed::Line(Line {
-        name,
+        name: name.into_owned(),
         expression: expression.to_owned(),
         segments,
         comment: comment
             .filter(|comment| !comment.is_empty())
             .map(str::to_owned),
     })
-}
-
-/// The quoted name that opens `text`, unquoted, and the text after it.
-fn quoted_name(text: &str) -> Option<(String, &str)> {
-    let body = text.strip_prefix('"')?;
-    let mut name = String::new();
-    let mut chars = body.char_indices();
-    while let Some((at, character)) = chars.next() {
-        if character != '"' {
-            name.push(character);
-            continue;
-        }
-        if body[at + 1..].starts_with('"') {
-            name.push('"');
-            chars.next();
-            continue;
-        }
-        return Some((name, &body[at + 1..]));
-    }
-    None
 }
 
 /// The byte offset of the first apostrophe outside double quotes.
@@ -105,16 +86,11 @@ fn segments(expression: &str) -> Option<Vec<Segment>> {
             segments.push(Segment::Text(rest[..at].to_owned()));
         }
         let (name, after) = quoted_name(&rest[at..])?;
-        segments.push(Segment::Name(name));
+        segments.push(Segment::Name(name.into_owned()));
         rest = after;
     }
     if !rest.is_empty() {
         segments.push(Segment::Text(rest.to_owned()));
     }
     Some(segments)
-}
-
-/// A name as a line quotes it.
-pub(super) fn quoted(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
 }
