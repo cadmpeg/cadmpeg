@@ -304,9 +304,6 @@ impl Parameters {
             ));
         }
         let by_id: BTreeMap<_, _> = records.iter().map(|p| (&p.id, p)).collect();
-        if by_id.len() != records.len() {
-            return Err(CodecError::malformed("duplicate parameter id"));
-        }
         let rows: BTreeMap<_, _> = by_id.keys().copied().zip(1..).collect();
         let mut pending = BTreeMap::new();
         let mut dependents = BTreeMap::<usize, Vec<&ParameterId>>::new();
