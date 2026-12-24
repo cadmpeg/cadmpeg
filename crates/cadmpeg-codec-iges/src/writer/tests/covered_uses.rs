@@ -10,7 +10,7 @@ use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::pcurve::{
-    LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
+    LinePcurve, OffsetPcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
 };
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SurfaceGeometry;
@@ -596,7 +596,35 @@ fn an_unbounded_parameter_curve_that_reaches_a_seam_over_no_interval_is_not_disc
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
         .expect("a write session");
     let result =
-        super::super::unbounded_uses::bound_or_omit_uses(&ctx, &ir, true).expect("no refusal");
+        super::super::unwritable_uses::bound_or_omit_uses(&ctx, &ir, true).expect("no refusal");
     assert!(result.losses.is_empty());
     assert_eq!(result.ir.geometry.coedges[0].pcurves[0].pcurve, pcurve_id);
+}
+
+#[test]
+fn a_parameter_curve_with_no_spline_form_keeps_its_face() {
+    for bounded in [true, false] {
+        let mut ir = cube_with_pcurves(false);
+        let id = ir.geometry.coedges[0].pcurves[0].pcurve.clone();
+        if !bounded {
+            unbound_first_pcurve(&mut ir);
+        }
+        let pcurve = ir.geometry.pcurves.iter_mut().find(|p| p.id == id);
+        let pcurve = pcurve.expect("pcurve");
+        pcurve.geometry = PcurveGeometry::Offset(
+            OffsetPcurve::try_new(0.0, Box::new(pcurve.geometry.clone())).expect("an offset"),
+        );
+        let (losses, read) = written_and_read(&ir);
+        assert_eq!(read.geometry.bodies.len(), 1, "bounded: {bounded}");
+        assert_eq!(read.geometry.faces.len(), 6, "bounded: {bounded}");
+        let omitted = losses
+            .iter()
+            .filter(|loss| loss.code.to_string() == "iges/writer.pcurve-omitted")
+            .collect::<Vec<_>>();
+        let [omitted] = omitted[..] else {
+            panic!("bounded: {bounded}: {omitted:?}");
+        };
+        assert!(omitted.message.contains(ir.geometry.coedges[0].id.as_str()));
+        assert!(omitted.message.contains("no spline form"));
+    }
 }

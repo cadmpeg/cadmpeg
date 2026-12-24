@@ -172,8 +172,8 @@ mod source_global;
 mod subset_carriers;
 pub(crate) mod target;
 mod turn_cut;
-mod unbounded_uses;
 mod unjoined;
+mod unwritable_uses;
 
 fn body(
     bytes: Vec<u8>,
@@ -729,10 +729,16 @@ fn synthesize(
         pole_edges::pole_edges_as_vertex_uses(ctx, resolved.as_ref()).map_err(CodecError::from)?;
     let brep = has_brep_topology(poles.as_ref());
     let bounded =
-        unbounded_uses::bound_or_omit_uses(ctx, poles.as_ref(), brep).map_err(CodecError::from)?;
+        unwritable_uses::bound_or_omit_uses(ctx, poles.as_ref(), brep).map_err(CodecError::from)?;
     let covered = covered_uses::covered_pcurve_uses(bounded.ir.as_ref());
     let (covered, undrawn) =
         with_redrawn_pcurves(EvaluationAdmission::Write(ctx), covered).map_err(CodecError::from)?;
+    let formed = if brep {
+        unwritable_uses::omit_formless_uses(covered.as_ref())
+    } else {
+        unwritable_uses::WritableUses::unchanged(covered.as_ref())
+    };
+    let covered = formed.ir;
     let dissimilar = placement::dissimilar_supports(covered.as_ref());
     let signed = signed_supports(covered.as_ref());
     let admitted =
@@ -745,9 +751,10 @@ fn synthesize(
         .filter(|coedge| coedge.pcurves.is_empty())
         .map(|coedge| &coedge.id)
         .collect::<BTreeSet<_>>();
-    let unbounded_losses = bounded
+    let unwritable_losses = bounded
         .losses
         .into_iter()
+        .chain(formed.losses)
         .filter(|(coedge, _)| without_pcurve.contains(coedge))
         .map(|(_, loss)| loss)
         .collect::<Vec<_>>();
@@ -774,7 +781,7 @@ fn synthesize(
     );
     losses.extend(omitted_pcurves);
     losses.extend(pole_losses);
-    losses.extend(unbounded_losses);
+    losses.extend(unwritable_losses);
     losses.extend(placement_losses);
     losses.extend(unbounded_analytic);
     losses.extend(procedural_reduction_losses(&index)?);
