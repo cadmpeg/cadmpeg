@@ -456,6 +456,23 @@ fn an_image_on_a_plane_is_the_orthogonal_projection() {
 }
 
 #[test]
+fn the_image_of_a_line_on_a_plane_has_a_unit_direction() {
+    for rise in [0.0, 1.0e-4, 0.5] {
+        let curve = line([1.0, 2.0, 0.0], [4.0, 6.0, 5.0 * rise]);
+        let CurveImage { pcurve, departure } =
+            plane().image(&curve).expect("finite").expect("closed form");
+        let PcurveGeometry::Line(line) = pcurve else {
+            panic!("{pcurve:?} is not a line");
+        };
+        let along = line.direction().as_raw();
+        assert!((along.u - 0.6).abs() < 1.0e-14 && (along.v - 0.8).abs() < 1.0e-14);
+        assert!((departure.tilt - rise / (1.0 + rise * rise).sqrt()).abs() < 1.0e-12);
+    }
+    let upright = line([1.0, 2.0, 0.0], [1.0, 2.0, 3.0]);
+    assert!(plane().image(&upright).expect("finite").is_none());
+}
+
+#[test]
 fn a_spline_on_a_plane_keeps_its_knots_and_weights() {
     let curve = spline(
         &[[1.0, 0.0, 0.1], [2.0, 3.0, -0.2], [4.0, 5.0, 0.0]],
