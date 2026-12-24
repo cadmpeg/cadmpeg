@@ -25,7 +25,7 @@ pub(super) fn check(index: &DesignIndex<'_>, states: &States<'_>, findings: &mut
     let ir = index.records.ir;
     let creators: BTreeMap<&str, Vec<&str>> = creating_features(&ir.design.features)
         .into_iter()
-        .map(|(occurrence, creating)| {
+        .map(|(occurrence, (_, creating))| {
             let features = creating.into_iter().map(FeatureId::as_str);
             (occurrence.as_str(), features.collect())
         })

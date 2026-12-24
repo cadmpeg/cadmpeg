@@ -1314,18 +1314,19 @@ fn a_later_placement_creates_nothing() {
     assert_eq!(absent(&document), [occurrence(2), occurrence(3)]);
 }
 
+fn cut(key: u32) -> FeatureOperation {
+    let FeatureOperation::Place(mut cut) = place(key) else {
+        panic!("expected a placement")
+    };
+    cut.source_settings.insert(
+        crate::codec_name!("f3d:item_kind"),
+        NativeOption::Text(Dimension::Literal(NonBlankString::new("CutPaste").unwrap())),
+    );
+    FeatureOperation::Place(cut)
+}
+
 #[test]
 fn a_cut_and_paste_creates_nothing() {
-    let cut = |key| {
-        let FeatureOperation::Place(mut cut) = place(key) else {
-            panic!("expected a placement")
-        };
-        cut.source_settings.insert(
-            crate::codec_name!("f3d:item_kind"),
-            NativeOption::Text(Dimension::Literal(NonBlankString::new("CutPaste").unwrap())),
-        );
-        FeatureOperation::Place(cut)
-    };
     let absent_before = |operations, key| {
         let containers = vec![ordered(
             1,
@@ -1340,6 +1341,47 @@ fn a_cut_and_paste_creates_nothing() {
     assert!(absent_before(vec![native(), cut(1)], 1).is_empty());
     assert!(absent_before(vec![place(1), cut(1)], 2).is_empty());
     assert_eq!(absent_before(vec![place(1), cut(1)], 1), [occurrence(1)]);
+}
+
+/// The document lists an existing occurrence below occurrences that features
+/// after the rollback create.
+#[test]
+fn a_rolled_back_cut_and_paste_keeps_what_is_above_its_occurrence() {
+    let rolled_back = |operations: Vec<FeatureOperation>, first| {
+        let members = (1..).zip(&operations).map(|(key, _)| member(key)).collect();
+        let containers = vec![ordered(1, members, Some(Rollback::Before(member(first))))];
+        with_history(operations, containers)
+    };
+    let native = || FeatureOperation::unresolved(OperationFamily::Place);
+    for created in [place(2), native()] {
+        let document = rolled_back(vec![created, place(1), cut(2)], 2);
+        assert!(absent(&document).is_empty());
+    }
+    let nested = vec![place(3), place(1), place(2), cut(3)];
+    assert!(absent(&rolled_back(nested, 2)).is_empty());
+
+    // No cut-and-paste moved the occurrence there.
+    let document = rolled_back(vec![place(2), place(1)], 2);
+    assert_eq!(absent(&document), [occurrence(1)]);
+    // The moved occurrence does not exist.
+    let document = rolled_back(vec![place(1), place(2), cut(2)], 1);
+    assert_eq!(absent(&document), [occurrence(1), occurrence(2)]);
+
+    // The root lists the occurrence.
+    let mut document = rolled_back(vec![place(2), place(1), cut(2)], 2);
+    let moved = document.model.product_definitions[1].occurrences.remove(0);
+    document.model.product_definitions[0]
+        .occurrences
+        .push(moved);
+    assert_eq!(absent(&document), [occurrence(1)]);
+    // Another placement of the owner exists.
+    let mut document = rolled_back(vec![place(2), place(1), cut(2)], 2);
+    let (_, other) = placement(1, 4, 2, shift(0.0, 5.0, 0.0));
+    document.model.product_definitions[0]
+        .occurrences
+        .push(other.id.clone());
+    document.model.occurrences.push(other);
+    assert_eq!(absent(&document), [occurrence(1)]);
 }
 
 #[test]

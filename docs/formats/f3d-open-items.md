@@ -1605,11 +1605,11 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ### DR-4065R. Occurrence poses and membership before a later item
 
-**Question.** Which records give the pose of each occurrence, and the set of occurrences, after each timeline item that precedes an item that moves, removes, or re-owns occurrences?
+**Question.** Which records give the pose of each occurrence, and the set of occurrences, after each timeline item that precedes an item that moves, removes, or re-owns occurrences? Which component does the document list as the owner of an occurrence when it is saved with the marker before the cut-and-paste item that moves the occurrence?
 
 **Known.** `f3d.md` "**States of a document.**" gives the states before an item that only creates the occurrences that it places. An operation table (`f3d.md` §1.4 "**Direct operation-table poses.**") names one operation reference for each entry, in timeline order, and stores one matrix for each entry. In a table whose final entry has the flag pair `01 01`, the operation of that entry removes the occurrence. The matrix of an entry differs from the matrix of the entry before it only where the operation is a Position scope or an Assemble scope. A cut-and-paste item gives an occurrence another owner, and a body-to-component item moves a body into a new component. The tables do not state the owner before the first of these items or the membership of the body before the second.
 
-**Need.** The meaning of the first and the second flag byte of an entry. Saves of a design with one nested occurrence that a joint moves and that a later item removes, before and after each of the two items: the entries of the operation table of the occurrence and of its containing occurrence, and the poses that the design shows at each timeline position.
+**Need.** The meaning of the first and the second flag byte of an entry. Saves of a design with one nested occurrence that a joint moves and that a later item removes, before and after each of the two items: the entries of the operation table of the occurrence and of its containing occurrence, and the poses that the design shows at each timeline position. A save of a design with a component `A`, a later component `X` and a cut-and-paste of `A:1` into `X:1`, with the marker directly after the item of `A`: the owner collection that lists `A:1`, and the occurrence path and the pose that the design shows.
 
 **Conflict.** None.
 

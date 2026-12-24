@@ -308,21 +308,17 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         Some(&occurrence_id)
     );
 
-    // The item that creates the occurrence is read, then unread.
+    // A cut-and-paste after the rollback names its occurrence, also where
+    // the item that creates the occurrence is unread.
     let groups = records.design_new_components.clone();
-    for (read, built) in [(true, false), (false, true), (false, false)] {
+    for read in [true, false] {
         if !read {
             records.design_new_components.clear();
         }
         let cut = Member::Feature(cut_id.clone());
-        let rollback = if built {
-            Rollback::End
-        } else {
-            Rollback::Before(cut.clone())
-        };
         let containers = [container_at(
-            vec![Member::Feature(group_id.clone()), cut],
-            Some(rollback),
+            vec![Member::Feature(group_id.clone()), cut.clone()],
+            Some(Rollback::Before(cut)),
         )];
         let moved = creations(
             &mut initial.clone(),
@@ -332,8 +328,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
             &places,
             &spanned,
         );
-        let expected = (read || built).then_some(&occurrence_id);
-        assert_eq!(moved.get(&cut_id), expected, "{read} {built}");
+        assert_eq!(moved.get(&cut_id), Some(&occurrence_id), "{read}");
     }
     records.design_new_components = groups;
 

@@ -75,28 +75,32 @@ pub(crate) fn named_occurrences(
     }
 }
 
-/// Whether the operation moves an occurrence that exists before it: a Fusion
-/// cut-and-paste, which its item kind names (§6.7).
-fn moves(operation: &FeatureOperation) -> bool {
+/// The occurrence that the operation moves, where the occurrence exists before
+/// it: a Fusion cut-and-paste, which its item kind names (§6.7).
+pub(crate) fn moved_occurrence(operation: &FeatureOperation) -> Option<&OccurrenceId> {
     let FeatureOperation::Place(place) = operation else {
-        return false;
+        return None;
     };
     matches!(
         place.source_settings.get(&crate::codec_name!("f3d:item_kind")),
         Some(NativeOption::Text(Dimension::Literal(kind))) if kind.as_str() == "CutPaste"
     )
+    .then_some(&place.occurrence)
 }
 
 /// The features that create each occurrence (§6.7, Existence): of the
-/// features that name it, those of the first [`Namer`]. The first `Placement`
+/// features that name it, those of the first [`Namer`], in arena order, with
+/// that [`Namer`]. The first `Placement`
 /// in order creates the occurrence, so it exists where any of them is built.
 /// A cut-and-paste creates nothing. An occurrence that no other feature names
 /// is absent.
-pub(crate) fn creating_features(features: &[Feature]) -> BTreeMap<&OccurrenceId, Vec<&FeatureId>> {
+pub(crate) fn creating_features(
+    features: &[Feature],
+) -> BTreeMap<&OccurrenceId, (Namer, Vec<&FeatureId>)> {
     let mut named: BTreeMap<&OccurrenceId, (Namer, Vec<&FeatureId>)> = BTreeMap::new();
     for feature in features {
         let operation = &feature.definition.operation;
-        if moves(operation) {
+        if moved_occurrence(operation).is_some() {
             continue;
         }
         let Some((namer, occurrences)) = named_occurrences(operation) else {
@@ -116,9 +120,6 @@ pub(crate) fn creating_features(features: &[Feature]) -> BTreeMap<&OccurrenceId,
         }
     }
     named
-        .into_iter()
-        .map(|(occurrence, (_, ids))| (occurrence, ids))
-        .collect()
 }
 
 /// The placement of one occurrence, where the source orders a component's
