@@ -2104,13 +2104,25 @@ A `JMFastPatternFunction` or `JMBodyPatternFunction` carrier part names no
 per-copy instance identifier or seed face in the face attributes, so faces
 referencing that carrier link to `TopoName::Generated` for the group feature.
 A `JMFastMirrorFunction` carrier part stores a variable-length seed list
-after the end of its function name (header `0x80000010`, `u32` seed count,
-`0x80000000`, then `count` entries at stride 20 starting 100 bytes after the
-name end, with the `u32` seed identifier first in each entry). When that list
-holds exactly one seed and it resolves to a solid or group feature, faces
-referencing the carrier link to `TopoName::Instance` with index `[1]` over that
-seed; when the list is absent, empty, or names several seeds, faces link to
-`TopoName::Generated` for the mirror feature instead.
+after the end of its function name: header `0x80000010` at offset 88, `u32`
+seed count at 92, mark `0x80000000` (or `0x10` when the count is zero) at 96,
+then `count` entries at stride 20 starting 100 bytes after the
+name end, with the `u32` seed identifier first in each entry and a 16-byte
+type identifier following it. A `JMFastPatternFunction` carrier part stores
+the same variable-length seed list 28 bytes later: header `0x80000010` at
+offset 116, `u32` seed count at 120, mark `0x80000000` or `0x10` at 124, and
+entries at stride 20 starting 128 bytes after the name end. For both carriers,
+the decoder reads all listed seed identifiers in stored order in preference to
+the wrapper seed slot. An empty or malformed carrier seed list, or a listed
+seed that does not resolve to a readable feature listed before the group,
+leaves the group unresolved with `feature.pattern-unread`. When a
+`JMFastMirrorFunction` list holds exactly one seed and it resolves to a solid
+or group feature, faces referencing the carrier link to `TopoName::Instance`
+with index `[1]` over that seed; when the list is absent, empty, or names
+several seeds, faces link to `TopoName::Generated` for the mirror feature
+instead. Multi-seed `JMFastMirrorFunction` carriers and
+`JMFastPatternFunction` carriers store no per-face seed or copy identifier on
+the carrier, wrapper group, or face attributes.
 
 All values are in profile coordinates, metres and radians.
 
@@ -2131,11 +2143,13 @@ A fast-mirror group is a `JMGroupDummyFastPatternFunction` wrapper group
 without that name storing its `JMFastMirrorFunction` part identifier at object
 offset 106 and its seed feature identifier at offset 337. The part stores the
 `ReferencePlaneObject` identifier 68 bytes after the end of its function name,
-including its zero byte. When the carrier seed list (§8.1) names a single seed,
-the decoder reads that seed in preference to the wrapper slot. For a wrapper
-group, the decoder reads the seed and
+including its zero byte. When the carrier stores a seed list (§8.1), the
+decoder reads all listed seeds in stored order in preference to the wrapper
+slot; an empty or malformed carrier seed list leaves the group unresolved with
+`feature.pattern-unread` instead of falling back to the wrapper slot. For a
+wrapper group, the decoder reads the seeds and
 plane directly with no loss. For a group without the wrapper name, the reader
-assumes these operands state one mirror of the seed and reports
+assumes these operands state a mirror of the seeds and reports
 `feature.mirror-layout-assumed`. An unread seed or plane slot leaves the group
 unresolved. A wrapper group whose reference triples do not read leaves the
 group unresolved instead of falling back to fixed offsets.
@@ -3351,7 +3365,11 @@ before the rollback position. Child `JMHoleFunction` parts of expanded
 and link directly. Surviving faces that carry no resolved producer (such as
 `CLSID_JFaceSet` objects, unlisted features outside the navigator, or faces
 under an unread rollback) charge one `face.producer-unlinked` summary note per
-document.
+document. When surviving faces carry `TopoName::Generated` for a pattern or
+mirror feature (directly, inside `TopoName::Merged`, or inside a nested
+`TopoName::Instance`), those names record only the feature and not the copy
+or seed; the decoder charges one `face.pattern-copy-unstated` summary note
+per document.
 
 The feature that creates a construction body is an object of class
 `CLSID_JMConstruction`. The object stays in the document when the body is

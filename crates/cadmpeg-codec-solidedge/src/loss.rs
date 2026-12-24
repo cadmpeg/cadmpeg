@@ -131,6 +131,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeaturePickFaceMissing,
     FeaturePickNameAmbiguous,
     FaceProducerUnlinked,
+    FacePatternCopyUnstated,
     FeaturePatternUnread,
     FeatureConstructionOffsetAssumed,
     FeatureConstructionOffsetUnread,
@@ -603,6 +604,10 @@ impl SolidEdgeLossCode {
                 "face.producer-unlinked",
                 LossTaxonomy::MetadataNotTransferred,
             ),
+            Self::FacePatternCopyUnstated => (
+                "face.pattern-copy-unstated",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::FeatureMirrorLayoutAssumed => (
                 "feature.mirror-layout-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -1032,6 +1037,7 @@ mod tests {
             SolidEdgeLossCode::FeaturePickFaceMissing,
             SolidEdgeLossCode::FeaturePickNameAmbiguous,
             SolidEdgeLossCode::FaceProducerUnlinked,
+            SolidEdgeLossCode::FacePatternCopyUnstated,
             SolidEdgeLossCode::ParametersUnread,
             SolidEdgeLossCode::ParameterValueUnread,
             SolidEdgeLossCode::ParameterExpressionUnread,
@@ -1104,6 +1110,13 @@ mod tests {
                 .code
                 .local_code(),
             "face.producer-unlinked"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::FacePatternCopyUnstated
+                .note("")
+                .code
+                .local_code(),
+            "face.pattern-copy-unstated"
         );
         assert_eq!(
             SolidEdgeLossCode::ParametersUnread
