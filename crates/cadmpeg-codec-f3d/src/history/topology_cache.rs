@@ -6,9 +6,12 @@ use super::selection::EdgeContextIndex;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalTopology};
 use std::collections::{HashMap, HashSet};
 
-pub(super) type EdgeEndpoints = HashMap<i64, Option<[i64; 2]>>;
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
-pub(super) type BoundaryEdges = HashMap<i64, HashSet<i64>>;
+pub(super) type EdgeEndpoints = FastMap<i64, Option<[i64; 2]>>;
+
+pub(super) type BoundaryEdges = FastMap<i64, FastSet<i64>>;
 
 #[derive(Default)]
 pub(super) struct TopologyQueryCache<'a> {
@@ -23,23 +26,15 @@ pub(super) struct TopologyQueryCache<'a> {
 
 pub(super) struct VertexBoundaryIndex {
     pub(super) boundaries: BoundaryEdges,
-    pub(super) vertices: HashSet<i64>,
-    pub(super) faces: HashSet<i64>,
+    pub(super) vertices: FastSet<i64>,
+    pub(super) faces: FastSet<i64>,
 }
 impl VertexBoundaryIndex {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let boundaries = super::treatment_candidates::face_boundary_edge_index(topology);
-        let vertices = topology
-            .vertices
-            .iter()
-            .copied()
-            .collect::<std::collections::HashSet<_>>();
+        let vertices = topology.vertices.iter().copied().collect::<FastSet<_>>();
 
-        let faces = topology
-            .faces
-            .iter()
-            .copied()
-            .collect::<std::collections::HashSet<_>>();
+        let faces = topology.faces.iter().copied().collect::<FastSet<_>>();
         Self {
             boundaries,
             vertices,
@@ -49,7 +44,7 @@ impl VertexBoundaryIndex {
 }
 
 pub(super) fn endpoint_index(topology: &AsmHistoricalTopology) -> EdgeEndpoints {
-    let mut endpoints = HashMap::new();
+    let mut endpoints = FastMap::default();
     for edge in &topology.edge_vertices {
         endpoints
             .entry(edge.edge)
@@ -108,7 +103,7 @@ fn members(relations: &[AsmHistoricalRelation], owner: i64) -> &[i64] {
 }
 
 fn aggregate_boundaries(topology: &AsmHistoricalTopology) -> BoundaryEdges {
-    let mut loop_coedges: HashMap<_, Vec<_>> = HashMap::new();
+    let mut loop_coedges: FastMap<_, Vec<_>> = FastMap::default();
     for relation in &topology.loop_coedges {
         for member in &relation.member_refs {
             loop_coedges
@@ -117,14 +112,14 @@ fn aggregate_boundaries(topology: &AsmHistoricalTopology) -> BoundaryEdges {
                 .push(*member);
         }
     }
-    let mut coedge_edges: HashMap<_, Vec<_>> = HashMap::new();
+    let mut coedge_edges: FastMap<_, Vec<_>> = FastMap::default();
     for coedge in &topology.coedge_topology {
         coedge_edges
             .entry(coedge.coedge)
             .or_default()
             .push(coedge.edge);
     }
-    let mut boundaries = HashMap::<i64, HashSet<i64>>::new();
+    let mut boundaries = FastMap::<i64, FastSet<i64>>::default();
     for relation in &topology.face_loops {
         let edges = boundaries.entry(relation.owner_ref).or_default();
         for loop_slot in &relation.member_refs {

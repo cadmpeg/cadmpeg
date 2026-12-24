@@ -217,6 +217,36 @@ impl Identity {
         Self::admit_text(value.into()).map_err(|value| IdentityError::InvalidId { value })
     }
 
+    /// Admit borrowed identity text, allocating shared storage once when valid.
+    pub fn try_from_str(value: &str) -> Result<Self, IdentityError> {
+        if is_valid_identity(value) {
+            Ok(Self(Arc::from(value)))
+        } else {
+            Err(IdentityError::InvalidId {
+                value: value.to_owned(),
+            })
+        }
+    }
+
+    /// Construct an identity from a prefix and suffix whose concatenation is
+    /// already guaranteed to satisfy [`is_valid_identity`].
+    pub(crate) fn join_admitted(prefix: &str, suffix: &str) -> Self {
+        if let Some(total) = prefix.len().checked_add(suffix.len()).filter(|&n| n <= 192) {
+            let mut buf = [0_u8; 192];
+            buf[..prefix.len()].copy_from_slice(prefix.as_bytes());
+            buf[prefix.len()..total].copy_from_slice(suffix.as_bytes());
+            if let Ok(text) = std::str::from_utf8(&buf[..total]) {
+                debug_assert!(is_valid_identity(text));
+                return Self(Arc::from(text));
+            }
+        }
+        let mut out = String::with_capacity(prefix.len() + suffix.len());
+        out.push_str(prefix);
+        out.push_str(suffix);
+        debug_assert!(is_valid_identity(&out));
+        Self(Arc::from(out))
+    }
+
     /// Admit owned text, returning it unchanged when the grammar does not match.
     pub(crate) fn admit_text(value: String) -> Result<Self, String> {
         if is_valid_identity(&value) {
