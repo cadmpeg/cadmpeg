@@ -1745,6 +1745,18 @@ impl<'a> Read<'a> {
             .collect()
     }
 
+    /// Whether the entities `ids` are planar entities of one sketch.
+    pub(super) fn in_one_sketch(&self, ids: &[&SketchEntityId]) -> bool {
+        let mut sketches = ids.iter().map(|id| {
+            self.planar_entities
+                .iter()
+                .find(|entity| entity.id == **id)
+                .map(|entity| &entity.sketch)
+        });
+        let first = sketches.next().flatten();
+        first.is_some() && sketches.all(|sketch| sketch == first)
+    }
+
     fn target(&self, scope: &'a DesignParameterScope, record: u32) -> Option<PickTarget> {
         let stream = native_stream(&scope.id)?;
         if let Some(Some(selection)) =

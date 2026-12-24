@@ -1378,6 +1378,12 @@ pub(crate) enum F3dLossCode {
     FeatureSurfaceBoundaryFlagRecordAssumed,
     FeaturePathPatternFeatureSeedAssumed,
     FeaturePathPatternReorderedSettingsAssumed,
+    /// The lists or the owner references of a path-pattern settings record do
+    /// not agree with the place at which its controls are read.
+    FeaturePathPatternSettingsFrameAssumed,
+    /// The first placement distance of a path pattern with a start point is
+    /// read as the step between its instances in a form that is open.
+    FeaturePathPatternStartPlacementAssumed,
     /// A `SurfaceRuled` scope stores another property-block presence byte than
     /// `1`, and its controls are read where they fit.
     SurfaceRuledHeaderAssumed,
@@ -2643,6 +2649,12 @@ impl F3dLossCode {
             Self::FeaturePathPatternReorderedSettingsAssumed => {
                 "feature.path-pattern-reordered-settings-assumed"
             }
+            Self::FeaturePathPatternSettingsFrameAssumed => {
+                "feature.path-pattern-settings-frame-assumed"
+            }
+            Self::FeaturePathPatternStartPlacementAssumed => {
+                "feature.path-pattern-start-placement-assumed"
+            }
             Self::SurfaceRuledHeaderAssumed => "feature.surface-ruled-header-assumed",
             Self::SurfaceRuledInputAssumed => "feature.surface-ruled-input-assumed",
             Self::ThickenFrameAssumed => "feature.thicken-frame-assumed",
@@ -3516,6 +3528,8 @@ impl F3dLossCode {
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
             | Self::FeaturePathPatternReorderedSettingsAssumed
+            | Self::FeaturePathPatternSettingsFrameAssumed
+            | Self::FeaturePathPatternStartPlacementAssumed
             | Self::SurfaceRuledHeaderAssumed
             | Self::SurfaceRuledInputAssumed
             | Self::ThickenThicknessUnresolved
@@ -4223,6 +4237,8 @@ impl F3dLossCode {
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
             | Self::FeaturePathPatternReorderedSettingsAssumed
+            | Self::FeaturePathPatternSettingsFrameAssumed
+            | Self::FeaturePathPatternStartPlacementAssumed
             | Self::SurfaceRuledHeaderAssumed
             | Self::SurfaceRuledInputAssumed
             | Self::ThickenThicknessUnresolved
@@ -5150,6 +5166,8 @@ mod tests {
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",
                 "feature.path-pattern-reordered-settings-assumed",
+                "feature.path-pattern-settings-frame-assumed",
+                "feature.path-pattern-start-placement-assumed",
                 "feature.surface-ruled-header-assumed",
                 "feature.surface-ruled-input-assumed",
                 "feature.thicken-frame-assumed",
