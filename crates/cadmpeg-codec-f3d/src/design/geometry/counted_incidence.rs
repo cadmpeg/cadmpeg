@@ -6,7 +6,8 @@ use super::nurbs_intersections::{
     split_parameters_for_nodes, NurbsSpans,
 };
 use super::{
-    analytic_segment_intersections, arrangement_split_parameters_with_context, point_distance,
+    analytic_segment_intersections, arrangement_split_parameters_with_context,
+    boundary_segment_endpoints, point_boundary_segment_distance, point_distance,
     profile_use_segment, sketch_geometry_parameter_range, sketch_geometry_point,
     sketch_geometry_speed_bound, ArrangementRing, CodecError, Point2, ProfileBoundarySegment,
     ProfileGeometryWork,
@@ -47,7 +48,8 @@ fn ring_curve_entry(entity: &SketchEntity) -> Option<RingCurveEntry> {
 
 /// Whether each member `(use, [k, n])` names a distinct fragment of `ring`
 /// with its curve and direction, and that fragment is piece `k` of the `n`
-/// pieces into which the other curves of the ring cut the curve. Pieces
+/// pieces into which the other curves of the ring cut the curve. An end point
+/// of one curve on another curve cuts that curve. Pieces
 /// follow the curve's parameter direction. The first piece of a circle
 /// holds angle zero, or ends there.
 pub(super) fn ring_holds(
@@ -172,6 +174,7 @@ fn ring_holds_with_seams(
                                 cuts.push(point);
                             }
                         }
+                        cuts.extend(end_points_on(left, right, tolerance));
                     }
                 }
                 (RingCurveEntry::Nurbs(spans), RingCurveEntry::Analytic(segment))
@@ -377,6 +380,27 @@ fn same_curve_param(
         return Ok(point_distance(lp, rp) <= 2.0 * tolerance);
     }
     Ok(false)
+}
+
+/// The end points of `other` that lie on `curve` within `tolerance`. A full
+/// circle has no end point.
+fn end_points_on(
+    curve: &ProfileBoundarySegment,
+    other: &ProfileBoundarySegment,
+    tolerance: f64,
+) -> impl Iterator<Item = Point2> {
+    let closed = matches!(
+        other,
+        ProfileBoundarySegment::Arc { start_angle, end_angle, .. }
+            if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE
+    );
+    let (start, end) = boundary_segment_endpoints(other);
+    [start, end]
+        .map(|point| {
+            (!closed && point_boundary_segment_distance(point, curve) <= tolerance).then_some(point)
+        })
+        .into_iter()
+        .flatten()
 }
 
 fn collect_coincident_cuts(
