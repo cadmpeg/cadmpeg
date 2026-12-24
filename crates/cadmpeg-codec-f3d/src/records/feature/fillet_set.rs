@@ -109,7 +109,7 @@ impl TryFrom<DesignFilletSetListWire> for DesignFilletSetList {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum DesignFilletSetListForm {
-    /// The rolling-ball byte, `00 01`, and nine zero bytes.
+    /// The rolling-ball byte, `00 01`, and nine padding bytes.
     Current,
     /// `01 01` and nine padding bytes.
     Compact,
