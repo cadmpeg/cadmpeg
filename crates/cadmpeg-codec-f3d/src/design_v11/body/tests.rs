@@ -384,7 +384,7 @@ impl Document {
         let places = Places::new(
             &self.definitions,
             &self.occurrences,
-            OperandKeys::new(&[], &[], &[]),
+            &OperandKeys::new(&[], &[], &[]),
         );
         let scope = Scope {
             definition: &root,

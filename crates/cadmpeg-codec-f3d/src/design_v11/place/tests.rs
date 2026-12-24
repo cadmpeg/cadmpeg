@@ -235,7 +235,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
     let places = super::super::joint::Places::new(
         &definitions,
         &occurrences,
-        OperandKeys::new(&[], &[], &[]),
+        &OperandKeys::new(&[], &[], &[]),
     );
     let spanned = BTreeSet::from([root]);
     let items = BTreeMap::from([
@@ -352,7 +352,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
     let ambiguous = super::super::joint::Places::new(
         &duplicate_definitions,
         &duplicate_occurrences,
-        OperandKeys::new(&[], &[], &[]),
+        &OperandKeys::new(&[], &[], &[]),
     );
     let mut features = initial;
     let containers = [container(vec![

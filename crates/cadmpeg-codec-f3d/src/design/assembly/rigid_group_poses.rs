@@ -12,7 +12,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use super::operand_keys::OperandKeys;
+use super::operand_keys::{KeyedOccurrences, OperandKeys};
 use super::{release_joint_placed, rigid_as_built_scope};
 use crate::loss::F3dLossCode;
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
@@ -22,6 +22,7 @@ use crate::records::feature::scope_joint::{
     first_by_scope, Connector, Operand, OperandContainer, ScopeJoint,
 };
 use crate::records::xref::XrefReference;
+use crate::tree::{pose_below, InstanceTree};
 
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
 const POSE_ROTATION: f64 = 1.0e-7;
@@ -86,12 +87,14 @@ pub(crate) fn state_member_poses(
     }
 
     let explicit_pose_refs = explicit_pose_native_refs(&carriers, &references);
-    let keys = OperandKeys::new(&carriers, &references, &scopes);
-    let parents = crate::tree::parent_ids_in_members(
+    let tree = InstanceTree::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
         instance_scopes,
     );
+    let parents = tree.parent_ids(&ir.model.occurrences);
+    let children =
+        OperandKeys::new(&carriers, &references, &scopes).children(&ir.model.occurrences, &parents);
     let primary = first_by_scope(joints);
     let mut by_scope: BTreeMap<&str, Vec<&ScopeJoint>> = BTreeMap::new();
     for joint in &*joints {
@@ -133,23 +136,22 @@ pub(crate) fn state_member_poses(
         let reached = connectors
             .iter()
             .map(|connector| {
-                reach_occurrence(&keys, &ir.model.occurrences, &parents, &connector.operand)
+                reach_occurrence(&children, &connector.operand)
                     .filter(|_| !connector.names_origin())
             })
             .collect::<Vec<_>>();
         let origin = match scope_owners.get(scope_id) {
             Some(DesignScopeOwner::Component(owner)) => {
                 let mut placements = Vec::new();
-                for occurrence in &ir.model.occurrences {
+                for (idx, occurrence) in ir.model.occurrences.iter().enumerate() {
                     if occurrence.prototype != *owner {
                         continue;
                     }
-                    let Some(parent_world) = compose_parent_world(
-                        &occurrence.id,
-                        scope_member.as_deref(),
-                        &parents,
-                        &occ_index,
+                    let Some(parent_world) = parent_world(
+                        &tree,
                         &ir.model.occurrences,
+                        idx,
+                        scope_member.as_deref(),
                         instance_scopes,
                     )?
                     else {
@@ -200,12 +202,11 @@ pub(crate) fn state_member_poses(
             let Some(&idx) = occ_index.get(&occ_id) else {
                 continue;
             };
-            let Some(parent_world) = compose_parent_world(
-                &occ_id,
-                scope_member.as_deref(),
-                &parents,
-                &occ_index,
+            let Some(parent_world) = parent_world(
+                &tree,
                 &ir.model.occurrences,
+                idx,
+                scope_member.as_deref(),
                 instance_scopes,
             )?
             else {
@@ -233,15 +234,21 @@ pub(crate) fn state_member_poses(
         }
 
         let Some(group_frame) = agreed_group_frame(&resolved)? else {
-            let foreign = |id: &OccurrenceId| {
-                occ_index
-                    .get(id)
-                    .is_some_and(|&idx| places_linked_design(&ir.model.occurrences[idx]))
-                    && (scope_member.is_none() || instance_scopes.get(id) != scope_member.as_ref())
+            let foreign = |idx: usize| {
+                let occurrence = &ir.model.occurrences[idx];
+                places_linked_design(occurrence)
+                    && (scope_member.is_none()
+                        || instance_scopes.get(&occurrence.id) != scope_member.as_ref())
             };
-            for (idx, local) in
-                majority_targets(ir, &resolved, &connectors, &parents, protected, foreign)?
-            {
+            for (idx, local) in majority_targets(
+                ir,
+                &resolved,
+                &connectors,
+                &tree,
+                &parents,
+                protected,
+                foreign,
+            )? {
                 moved.entry(idx).or_default().push((scope_id, local));
             }
             continue;
@@ -256,15 +263,12 @@ pub(crate) fn state_member_poses(
             let Ok(inv_locator) = member.locator.try_inverse_affine() else {
                 continue;
             };
-            let Ok(inv_parent) = member.parent_world.try_inverse_affine() else {
-                continue;
-            };
             let target_world = group_frame
                 .compose(inv_locator)
                 .map_err(|_| CodecError::malformed("F3D rigid-group solved pose overflow"))?;
-            let local = inv_parent
-                .compose(target_world)
-                .map_err(|_| CodecError::malformed("F3D rigid-group local pose overflow"))?;
+            let Ok(local) = pose_below(member.parent_world, target_world) else {
+                continue;
+            };
             if !is_identity(local) {
                 candidates.entry(idx).or_default().push(local);
             }
@@ -370,15 +374,15 @@ fn majority_targets(
     ir: &CadIr,
     resolved: &[ResolvedMember],
     connectors: &[&Connector],
+    tree: &InstanceTree,
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
     protected: &BTreeSet<OccurrenceId>,
-    foreign: impl Fn(&OccurrenceId) -> bool,
+    foreign: impl Fn(usize) -> bool,
 ) -> Result<Vec<(usize, Transform)>, CodecError> {
     let overflow = |_| CodecError::malformed("F3D rigid-group majority frame overflow");
     let direct = resolved
         .iter()
         .filter_map(|member| member.occ_idx)
-        .map(|idx| &ir.model.occurrences[idx].id)
         .collect::<BTreeSet<_>>();
     let mut ballot = Vec::new();
     for member in resolved {
@@ -404,14 +408,11 @@ fn majority_targets(
             {
                 continue;
             }
-            let mut carrier = &occ.id;
+            let mut carrier = idx;
             let mut inner = occ.transform.unwrap_or_default();
-            for id in ancestors(&occ.id, parents) {
-                let Some(at) = ir.model.occurrences.iter().position(|occ| &occ.id == id) else {
-                    break;
-                };
-                let local = ir.model.occurrences[at].transform.unwrap_or_default();
-                if !foreign(id) {
+            for owner in tree.owners(idx) {
+                let local = ir.model.occurrences[owner].transform.unwrap_or_default();
+                if !foreign(owner) {
                     inner = local.compose(inner).map_err(overflow)?;
                     continue;
                 }
@@ -419,14 +420,17 @@ fn majority_targets(
                 else {
                     break;
                 };
-                carrier = id;
-                vote.carrier = Some(at);
+                carrier = owner;
+                vote.carrier = Some(owner);
                 vote.kept = false;
                 vote.locator = inner.compose(member.locator).map_err(overflow)?;
                 vote.parent_world = member.member_world.compose(inv_pose).map_err(overflow)?;
                 break;
             }
-            if ancestors(carrier, parents).any(|id| direct.contains(id) || foreign(id)) {
+            if tree
+                .owners(carrier)
+                .any(|owner| direct.contains(&owner) || foreign(owner))
+            {
                 continue;
             }
         }
@@ -463,17 +467,14 @@ fn majority_targets(
         if vote.kept || members.contains(&vote.carrier) {
             continue;
         }
-        let (Ok(inv_locator), Ok(inv_parent)) = (
-            vote.locator.try_inverse_affine(),
-            vote.parent_world.try_inverse_affine(),
-        ) else {
+        let Ok(inv_locator) = vote.locator.try_inverse_affine() else {
             continue;
         };
         let world = shared.compose(inv_locator).map_err(overflow)?;
-        targets
-            .entry(carrier)
-            .or_default()
-            .push(inv_parent.compose(world).map_err(overflow)?);
+        let Ok(local) = pose_below(vote.parent_world, world) else {
+            continue;
+        };
+        targets.entry(carrier).or_default().push(local);
     }
     Ok(targets
         .into_iter()
@@ -645,12 +646,7 @@ fn explicit_pose_native_refs<'a>(
     set
 }
 
-fn reach_occurrence(
-    keys: &OperandKeys<'_>,
-    occurrences: &[Occurrence],
-    parents: &BTreeMap<OccurrenceId, OccurrenceId>,
-    operand: &Operand,
-) -> Option<OccurrenceId> {
+fn reach_occurrence(children: &KeyedOccurrences<'_>, operand: &Operand) -> Option<OccurrenceId> {
     let OperandContainer::Occurrence {
         occurrence,
         occurrence_path,
@@ -658,65 +654,39 @@ fn reach_occurrence(
     else {
         return None;
     };
-    let mut occurrence = occurrence.clone();
-    let mut path = occurrence_path
-        .iter()
-        .chain(&operand.subelements)
-        .cloned()
-        .collect::<Vec<_>>();
-    keys.descend(occurrences, parents, &mut occurrence, &mut path);
-    path.is_empty().then_some(occurrence)
+    let descent = children.descend(
+        occurrence,
+        occurrence_path.iter().chain(&operand.subelements),
+    );
+    (descent.consumed == occurrence_path.len() + operand.subelements.len())
+        .then(|| descent.occurrence.clone())
 }
 
-fn compose_parent_world(
-    occ_id: &OccurrenceId,
-    scope_member: Option<&str>,
-    parents: &BTreeMap<OccurrenceId, OccurrenceId>,
-    occ_index: &HashMap<&OccurrenceId, usize>,
+/// The pose of the frame that the occurrence at `idx` is placed in, relative to
+/// the archive member `scope_member`, or to the root of the document. `None` for
+/// an occurrence outside the member.
+fn parent_world(
+    tree: &InstanceTree,
     occurrences: &[Occurrence],
+    idx: usize,
+    scope_member: Option<&str>,
     instance_scopes: &BTreeMap<OccurrenceId, String>,
 ) -> Result<Option<Transform>, CodecError> {
-    let mut chain = Vec::new();
-    let mut at = occ_id;
-    let mut in_scope = scope_member.is_none();
-    while let Some(parent) = parents.get(at) {
-        if chain.len() > occurrences.len() {
-            return Err(CodecError::malformed("F3D rigid-group occurrence cycle"));
-        }
-        if let Some(expected_scope) = scope_member {
-            if instance_scopes
-                .get(parent)
-                .is_some_and(|scope| scope == expected_scope)
-            {
-                in_scope = true;
-                break;
-            }
-        }
-        let Some(&idx) = occ_index.get(parent) else {
+    let mut member = None;
+    if let Some(scope) = scope_member {
+        member = tree.owners(idx).find(|&owner| {
+            instance_scopes
+                .get(&occurrences[owner].id)
+                .is_some_and(|instance| instance == scope)
+        });
+        // The root of the member can be the top of the tree.
+        let in_member = crate::ids::member_key(occurrences[idx].id.as_str())
+            .is_some_and(|key| scope.strip_prefix(crate::ids::SCHEME_PREFIX) == Some(key));
+        if member.is_none() && !in_member {
             return Ok(None);
-        };
-        chain.push(occurrences[idx].transform.unwrap_or_default());
-        at = parent;
-    }
-    if !in_scope {
-        // Fallback when `scope_member` root is already the top of `parents`.
-        if let Some(expected_scope) = scope_member {
-            let occ_scope = crate::ids::member_key(occ_id.as_str())
-                .map(|key| format!("{}{key}", crate::ids::SCHEME_PREFIX));
-            if occ_scope.as_deref() != Some(expected_scope) {
-                return Ok(None);
-            }
         }
     }
-    chain
-        .into_iter()
-        .rev()
-        .try_fold(Transform::identity(), |world, local| {
-            world
-                .compose(local)
-                .map_err(|_| CodecError::malformed("F3D rigid-group parent transform overflow"))
-        })
-        .map(Some)
+    Ok(Some(tree.owner_world(occurrences, idx, member)?))
 }
 
 fn agreed_group_frame(resolved: &[ResolvedMember]) -> Result<Option<Transform>, CodecError> {

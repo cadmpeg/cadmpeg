@@ -4,6 +4,8 @@
 
 use super::compact_wide::{push_header, push_marked, push_wide_operand_path};
 use crate::test_support::lp_utf16;
+use cadmpeg_ir::design::construction::FrameAxis;
+use cadmpeg_ir::design::ops::shared::JointMotion;
 
 #[test]
 fn compact_placement_as_built_projects_a_slider_with_resolved_paths() {
@@ -42,7 +44,7 @@ fn assert_compact_slider(
     };
     use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointMotion};
     use crate::records::feature::scope::DesignScopePayloadMut;
-    use crate::records::feature::scope_joint::{JointForm, OperandContainer};
+    use crate::records::feature::scope_joint::OperandContainer;
     use crate::records::identity::Located;
     use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
     use cadmpeg_ir::ids::ProductDefinitionId;
@@ -338,10 +340,10 @@ fn assert_compact_slider(
     let [joint] = projected.joints.as_slice() else {
         panic!("one As-built joint");
     };
-    let JointForm::Slider { offset } = &joint.form else {
-        panic!("qualified slider");
-    };
-    assert!(offset
+    let motion = joint.motion();
+    assert_eq!(motion.kind, JointMotion::Slider { axis: FrameAxis::Z });
+    assert!(motion
+        .offset
         .iter()
         .zip([10.0, 20.0, 30.0])
         .all(|(actual, expected)| (actual.get() - expected).abs() < f64::EPSILON));
@@ -1557,7 +1559,7 @@ fn assert_ownerless_connectors(
     };
     use crate::records::feature::joint_motion::DesignJointMotion;
     use crate::records::feature::scope::DesignScopePayloadMut;
-    use crate::records::feature::scope_joint::{JointForm, OperandContainer};
+    use crate::records::feature::scope_joint::OperandContainer;
     use crate::records::identity::Located;
     use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 
@@ -1819,13 +1821,15 @@ fn assert_ownerless_connectors(
             joint.connectors[0].operand.container,
             joint.connectors[1].operand.container
         );
-        assert!(if motions.is_empty() {
-            matches!(joint.form, JointForm::Fixed { .. })
+        let axis = FrameAxis::Z;
+        let kind = if motions.is_empty() {
+            JointMotion::Rigid
         } else if count == 2 {
-            matches!(joint.form, JointForm::Slider { .. })
+            JointMotion::Slider { axis }
         } else {
-            matches!(joint.form, JointForm::Revolute { .. })
-        });
+            JointMotion::Revolute { axis }
+        };
+        assert_eq!(joint.motion().kind, kind);
     }
 }
 

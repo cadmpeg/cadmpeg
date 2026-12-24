@@ -312,9 +312,9 @@ pub(crate) enum F3dLossCode {
     /// A `JointOrigin` keeps another frame, or none, although its placement
     /// carrier stores the identity marker.
     AssemblyJointOriginIdentityMarkerDiscarded,
-    /// Design assembly joints projected as fixed: their joint record's motion
-    /// is not decoded, or, in a decode below the design depth, their freedom
-    /// codes or limit lanes do not map to a joint kind.
+    /// Design assembly joints projected as fixed, because their joint record's
+    /// motion is not decoded, or, in a decode below the design depth, joints
+    /// whose freedom codes do not map to a joint kind.
     AssemblyJointMotionUndecoded,
     /// Projected Design assembly joints whose stored rest is malformed, or
     /// enabled in a decode below the design depth. The neutral joint carries

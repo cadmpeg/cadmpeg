@@ -17,10 +17,12 @@ use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
 use crate::records::feature::joint_motion::DesignJointMotion;
-use crate::records::feature::scope_joint::{JointForm, OperandContainer, ScopeJoint};
+use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::feature::scope_layout::OptionalTailReference;
 use crate::test_support::zip_fixture::{f3d_with_configuration, with_scan};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::construction::FrameAxis;
+use cadmpeg_ir::design::ops::shared::JointMotion;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 
@@ -34,6 +36,7 @@ const MOTION_TYPE_GUID: &str = "8C188F11-5D1B-4E1C-8E87-AF7214CA3C83";
 const WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
 const ROOT_KEY: &str = "00000000-0000-0000-0000-000000000000";
 const TRANSLATE_Z: u32 = 8;
+const SLIDER: JointMotion = JointMotion::Slider { axis: FrameAxis::Z };
 const MAXIMUM: f64 = 5.08;
 
 /// The occurrences of the design: the second is in the component of the first.
@@ -451,7 +454,7 @@ fn assert_unbound(projection: &AssemblyJointProjection, scope: &DesignParameterS
         "{what}"
     );
     let joint = one_joint(projection);
-    assert!(matches!(joint.form, JointForm::Fixed { .. }), "{what}");
+    assert_eq!(joint.motion().kind, JointMotion::Rigid, "{what}");
     for connector in &joint.connectors {
         assert_eq!(
             connector.operand.container,
@@ -500,10 +503,9 @@ fn a_joint_record_that_names_both_paths_binds_its_scope_and_motion() {
     assert_eq!(scope, design.scope);
     assert_bound(&projection, [&occurrence(301), &occurrence(302)]);
     let joint = one_joint(&projection);
-    let JointForm::Slider { offset } = &joint.form else {
-        panic!("a slider: {:?}", joint.form);
-    };
-    for (actual, expected) in offset.iter().zip([20.0, -30.0, 40.0]) {
+    let motion = joint.motion();
+    assert_eq!(motion.kind, SLIDER);
+    for (actual, expected) in motion.offset.iter().zip([20.0, -30.0, 40.0]) {
         assert!((actual.get() - expected).abs() < EPS_ALIGNMENT);
     }
     assert!(!charges(
@@ -583,10 +585,7 @@ fn the_optional_members_of_the_joint_record_do_not_change_the_binding() {
         let design = decode(&stored, carriers());
         let (projection, _) = project(&design, &ALL);
         assert_bound(&projection, [&occurrence(301), &occurrence(302)]);
-        assert!(matches!(
-            one_joint(&projection).form,
-            JointForm::Slider { .. }
-        ));
+        assert_eq!(one_joint(&projection).motion().kind, SLIDER);
     }
 }
 
@@ -629,10 +628,7 @@ fn a_joint_record_without_a_motion_record_states_its_freedom_in_its_lane() {
     );
     let (projection, _) = project(&design, &ALL);
     assert_bound(&projection, [&occurrence(301), &occurrence(302)]);
-    assert!(matches!(
-        one_joint(&projection).form,
-        JointForm::Slider { .. }
-    ));
+    assert_eq!(one_joint(&projection).motion().kind, SLIDER);
 }
 
 #[test]
@@ -646,10 +642,7 @@ fn a_joint_record_without_a_freedom_binds_a_fixed_joint() {
     );
     let (projection, _) = project(&design, &ALL);
     assert_bound(&projection, [&occurrence(301), &occurrence(302)]);
-    assert!(matches!(
-        one_joint(&projection).form,
-        JointForm::Fixed { .. }
-    ));
+    assert_eq!(one_joint(&projection).motion().kind, JointMotion::Rigid);
 }
 
 #[test]
@@ -761,17 +754,11 @@ fn a_withheld_scope_keeps_the_freedom_of_the_joint_record_before_it() {
     let (projection, scope) = project(&design, &ALL);
     assert_eq!(joint_reference(&scope), Some(JOINT));
     assert_bound(&projection, [&occurrence(301), &occurrence(302)]);
-    assert!(matches!(
-        one_joint(&projection).form,
-        JointForm::Fixed { .. }
-    ));
+    assert_eq!(one_joint(&projection).motion().kind, JointMotion::Rigid);
 
     let (projection, scope) = project(&design, &[300, 302]);
     assert_eq!(joint_reference(&scope), None);
-    assert!(matches!(
-        one_joint(&projection).form,
-        JointForm::Slider { .. }
-    ));
+    assert_eq!(one_joint(&projection).motion().kind, SLIDER);
     for code in [
         F3dLossCode::AssemblyConnectorOperandsAssumed,
         F3dLossCode::AssemblyMotionBindingAssumed,
