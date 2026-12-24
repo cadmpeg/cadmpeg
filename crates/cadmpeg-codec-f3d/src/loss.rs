@@ -103,6 +103,9 @@ pub(crate) enum F3dLossCode {
     SceneOverrideAmbiguous,
     /// A displayed path has no neutral occurrence.
     SceneOverrideUnbound,
+    /// A displayed path continues inside an external document that the decode
+    /// did not read.
+    SceneOverrideDocumentUnread,
     /// A direct operation-table pose is applied uniformly to its definition.
     OperationPoseApplied,
     /// A version-four operation table is applied with its path-ordinal value read as leaving the pose unchanged.
@@ -371,8 +374,9 @@ pub(crate) enum F3dLossCode {
     /// A version-5 joint scope that stores 0 in place of the marker 1 before
     /// its no-result and rolled-back flags; the flags are read at their places.
     AssemblyTailMarkerAssumed,
-    /// A version-5 joint scope with the no-result flag and no suppression keeps
-    /// its occurrence paths as the operands of its connectors.
+    /// A version-5 joint scope with the no-result flag and no suppression, or a
+    /// version-3 one of a fixed span with a set no-result or rolled-back flag,
+    /// keeps its occurrence paths as the operands of its connectors.
     AssemblyNoResultPathsAssumed,
     /// Design joints stated rigid where the motion record of their scope is
     /// unread: two motion records bind the scope, or the scope binds none
@@ -423,6 +427,9 @@ pub(crate) enum F3dLossCode {
     /// version-three grammar does not read; the decoder keeps the scope
     /// without the reference.
     AssemblyTailSlotUnverified,
+    /// A version-3 `Assemble` scope that is read with the fixed layout of its
+    /// span or class pair, without its facing, joint reference and tail flags.
+    AssemblyScopeGrammarUnread,
     /// A joint operand path continues inside an unmerged inserted document; the
     /// remaining keys stay a nested occurrence path.
     AssemblyOperandNestedPathRetained,
@@ -1810,6 +1817,7 @@ impl F3dLossCode {
             Self::EdgeTangentDatumAssumed => "feature.edge-flange-tangent-datum-assumed",
             Self::SceneOverrideAmbiguous => "scene.override-ambiguous",
             Self::SceneOverrideUnbound => "scene.override-unbound",
+            Self::SceneOverrideDocumentUnread => "scene.override-document-unread",
             Self::ScopeOwnerUnresolved => "scope.owner-unresolved",
             Self::ScopeOutputOwnerMismatch => "scope.output-owner-mismatch",
             Self::ScopeOutputOwnerUnresolved => "scope.output-owner-unresolved",
@@ -1969,6 +1977,7 @@ impl F3dLossCode {
             Self::AssemblyExtendedTailAssumed => "assembly.extended-tail-assumed",
             Self::AssemblyExtendedTypedTailAssumed => "assembly.extended-typed-tail-assumed",
             Self::AssemblyTailSlotUnverified => "assembly.tail-slot-unverified",
+            Self::AssemblyScopeGrammarUnread => "assembly.scope-grammar-unread",
             Self::AssemblyOperandNestedPathRetained => "assembly.operand-nested-path-retained",
             Self::AssemblyLocatorPrefixFrameAssumed => "assembly.locator-prefix-frame-assumed",
             Self::AssemblyOperandPathWordAssumed => "assembly.operand-path-word-assumed",
@@ -2930,7 +2939,9 @@ impl F3dLossCode {
             Self::SettingsLengthUnitCustomAssumed => Severity::Warning,
             Self::SettingsLengthUnitRecordZeroAssumed => Severity::Warning,
             Self::SettingsLengthUnitPrefixAssumed => Severity::Warning,
-            Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => Severity::Info,
+            Self::SceneOverrideAmbiguous
+            | Self::SceneOverrideUnbound
+            | Self::SceneOverrideDocumentUnread => Severity::Info,
             Self::ScopeOutputOwnerMismatch | Self::ScopeSketchOwnerMismatch => Severity::Warning,
             Self::WriterAppearancePropertiesOmitted => Severity::Warning,
             Self::WriterProceduralReduced => Severity::Warning,
@@ -3129,6 +3140,7 @@ impl F3dLossCode {
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyTailSlotUnverified
+            | Self::AssemblyScopeGrammarUnread
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
@@ -3715,6 +3727,7 @@ impl F3dLossCode {
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => {
                 LossTaxonomy::FeatureHistoryRetained
             }
+            Self::SceneOverrideDocumentUnread => LossTaxonomy::AssemblyComponentsExternal,
             Self::ScopeOutputOwnerMismatch
             | Self::ScopeOutputOwnerUnresolved
             | Self::ScopeSketchOwnerMismatch => LossTaxonomy::FeatureHistoryRetained,
@@ -4306,6 +4319,7 @@ impl F3dLossCode {
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyTailSlotUnverified
+            | Self::AssemblyScopeGrammarUnread
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
@@ -4590,6 +4604,7 @@ mod tests {
                 "feature.convert-rule-assumed",
                 "scene.override-ambiguous",
                 "scene.override-unbound",
+                "scene.override-document-unread",
                 "assembly.operation-table-pose",
                 "assembly.operation-table-path-ordinal-assumed",
                 "assembly.operation-table-version-assumed",
@@ -4727,6 +4742,7 @@ mod tests {
                 "assembly.extended-tail-assumed",
                 "assembly.extended-typed-tail-assumed",
                 "assembly.tail-slot-unverified",
+                "assembly.scope-grammar-unread",
                 "assembly.operand-nested-path-retained",
                 "assembly.operand-path-word-assumed",
                 "assembly.locator-prefix-frame-assumed",
