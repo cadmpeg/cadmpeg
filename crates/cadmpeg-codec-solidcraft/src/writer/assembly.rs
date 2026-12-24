@@ -461,8 +461,8 @@ fn limit_record(limit: &AxisLimits) -> Option<(Freedom, Value)> {
     }
 }
 
-/// The current value of `freedom` that the design of a SolidCraft document
-/// states.
+/// The current value of `freedom`, which this codec's reader states as a native
+/// option.
 fn coordinate(joint: &Joint, freedom: Freedom) -> Option<f64> {
     let name = match freedom {
         Freedom::Turn => "angle",
