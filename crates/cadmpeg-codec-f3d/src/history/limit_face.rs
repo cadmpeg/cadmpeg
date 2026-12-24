@@ -34,10 +34,24 @@ enum Offset {
     None,
     /// Along the outward normal of the face.
     Outward(f64),
-    /// Along a direction.
-    Along(Vector3, f64),
-    /// The records do not state the direction.
-    Unsettled,
+    /// From the face of an end. It runs along the outward normal of a face
+    /// parallel to the profile plane. For another face the records do not
+    /// settle whether it runs along that normal or along the travel.
+    End {
+        distance: f64,
+        profile_normal: Option<UnitVector3>,
+        travel: Option<Vector3>,
+    },
+    /// The offset is not read.
+    Unread,
+}
+
+/// A direction of an [`Offset::End`] from a face that is not parallel to the
+/// profile plane.
+#[derive(Clone, Copy)]
+enum Along {
+    Outward,
+    Travel,
 }
 
 /// A face whose boundary the nodes of a limit recipe bind, and that an operand
@@ -70,10 +84,7 @@ impl BoundFace {
 /// A limit of an extrusion.
 struct Limit<'a> {
     group: &'a str,
-    /// The two readings of the stored offset. The records do not settle whether
-    /// the offset of an end runs along the outward normal of the face or along
-    /// the travel.
-    offsets: [Offset; 2],
+    offset: Offset,
     /// For the end of the one side of an extrusion, the start point and the
     /// travel direction, where the records state both.
     travel: Option<(Point3, Vector3)>,
@@ -94,18 +105,37 @@ struct StateChange<'a> {
 impl StateChange<'_> {
     /// The plane at which `face` limits the extrusion, or `None` for a face
     /// without a plane and without an offset.
-    fn limit_plane(&self, face: i64, offset: Offset) -> Result<Option<Plane>, Unsettled> {
+    fn limit_plane(
+        &self,
+        face: i64,
+        offset: Offset,
+        along: Along,
+    ) -> Result<Option<Plane>, Unsettled> {
         let plane = exact_plane(self.before, face).and_then(AsmHistoricalPlane::point_normal);
-        let (direction, distance) = match offset {
-            Offset::None => return Ok(plane),
-            Offset::Outward(distance) => {
-                let outward = self.before.outward_normal(face).and_then(Vector3::unit);
-                (outward.ok_or(Unsettled)?, distance)
-            }
-            Offset::Along(direction, distance) => (direction, distance),
-            Offset::Unsettled => return Err(Unsettled),
-        };
+        if matches!(offset, Offset::None) {
+            return Ok(plane);
+        }
         let (origin, normal) = plane.ok_or(Unsettled)?;
+        let outward = || self.before.outward_normal(face).and_then(Vector3::unit);
+        let (direction, distance) = match offset {
+            Offset::None | Offset::Unread => return Err(Unsettled),
+            Offset::Outward(distance) => (outward(), distance),
+            Offset::End {
+                distance,
+                profile_normal,
+                travel,
+            } => {
+                let parallel = profile_normal.is_some_and(|profile| {
+                    parallel::directions(profile, normal, self.angular_tolerance).is_some()
+                });
+                let direction = match along {
+                    Along::Travel if !parallel => travel,
+                    Along::Outward | Along::Travel => outward(),
+                };
+                (direction, distance)
+            }
+        };
+        let direction = direction.ok_or(Unsettled)?;
         Ok(Some((origin.translated(direction, distance), normal)))
     }
 
@@ -117,20 +147,19 @@ impl StateChange<'_> {
             .any(|(_, distance)| distance.abs() <= self.linear_tolerance)
     }
 
-    /// Whether each reading of the offset of `limit` lets the states support
-    /// `face` as its face and not support `other`.
+    /// Whether each direction that the offset of `limit` can have lets the
+    /// states support `face` as its face and not support `other`.
     fn supports_alone(&self, limit: &Limit<'_>, face: i64, other: i64) -> bool {
-        limit
-            .offsets
-            .iter()
-            .all(|offset| self.supports_alone_at(limit, *offset, face, other))
+        [Along::Outward, Along::Travel]
+            .into_iter()
+            .all(|along| self.supports_alone_along(limit, along, face, other))
     }
 
-    fn supports_alone_at(&self, limit: &Limit<'_>, offset: Offset, face: i64, other: i64) -> bool {
+    fn supports_alone_along(&self, limit: &Limit<'_>, along: Along, face: i64, other: i64) -> bool {
         // The caps are planes, so they show nothing about a curved other face.
         let (Ok(Some(other_plane)), Ok(plane)) = (
-            self.limit_plane(other, offset),
-            self.limit_plane(face, offset),
+            self.limit_plane(other, limit.offset, along),
+            self.limit_plane(face, limit.offset, along),
         ) else {
             return false;
         };
@@ -177,11 +206,11 @@ fn limits<'a>(extrusion: &'a Extrusion<'_>, sketches: &[Sketch]) -> Vec<Limit<'a
     if let TravelStart::Faces { group, offset } = &travel.start {
         limits.push(Limit {
             group,
-            offsets: [if *offset == 0.0 {
+            offset: if *offset == 0.0 {
                 Offset::None
             } else {
                 Offset::Outward(*offset)
-            }; 2],
+            },
             travel: None,
             start: true,
         });
@@ -206,12 +235,15 @@ fn limits<'a>(extrusion: &'a Extrusion<'_>, sketches: &[Sketch]) -> Vec<Limit<'a
         if let TravelEnd::Faces { group, offset } = end {
             limits.push(Limit {
                 group,
-                offsets: match direction {
-                    _ if *offset == 0.0 => [Offset::None; 2],
-                    Some(direction) if sole => {
-                        [Offset::Outward(*offset), Offset::Along(direction, *offset)]
-                    }
-                    _ => [Offset::Unsettled; 2],
+                offset: match *offset {
+                    None => Offset::Unread,
+                    Some(0.0) => Offset::None,
+                    Some(distance) => Offset::End {
+                        distance,
+                        profile_normal: frame
+                            .and_then(|frame| UnitVector3::normalized(frame.normal.get())),
+                        travel: direction.filter(|_| sole),
+                    },
                 },
                 travel: start.zip(direction).filter(|_| sole),
                 start: false,

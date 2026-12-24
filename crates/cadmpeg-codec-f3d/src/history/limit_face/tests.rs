@@ -89,7 +89,7 @@ fn from_face(offset: f64) -> (TravelStart, TravelSides) {
 fn to_face(offset: f64) -> TravelEnd {
     TravelEnd::Faces {
         group: GROUP.into(),
-        offset,
+        offset: Some(offset),
     }
 }
 
@@ -281,41 +281,85 @@ fn an_offset_start_compares_the_cap_at_the_offset_on_both_sides() {
     }
 }
 
-/// The offset runs along the travel in one reading, and along the outward
-/// normal of the face in the other.
+/// f3d.md §3.1: the offset of a target face parallel to the profile plane runs
+/// along the outward normal of the face, whatever the travel direction.
 #[test]
-fn an_offset_end_takes_the_own_face_where_both_directions_of_the_offset_do() {
+fn an_offset_end_across_the_travel_compares_the_cap_along_the_outward_normal() {
     for offset in [2.0, -2.0] {
         let one = || (TravelStart::ProfilePlane, TravelSides::One(to_face(offset)));
-        let caps = [5.0 + offset, 5.0 - offset];
-        // The two directions are one.
-        let own_cap = limit(one(), [5.0, 20.0, caps[0]], &[], Some(true));
-        assert_limit(&own_cap, OWN);
-        for cap in caps {
-            for forward in [Some(false), None] {
-                let own_cap = limit(one(), [5.0, 20.0, cap], &[], forward);
-                assert_limit(&own_cap, ASSUMED);
+        for (forward, side) in [(true, 1.0), (false, -1.0)] {
+            let [cap, opposite] = [5.0 + side * offset, 5.0 - side * offset];
+            let own_cap = limit(one(), [5.0, 20.0, cap], &[], Some(forward));
+            assert_limit(&own_cap, OWN);
+            let bound_cap = limit(one(), [20.0, 5.0, cap], &[], Some(forward));
+            assert_limit(&bound_cap, BOUND);
+            for cap in [5.0, opposite] {
+                let other = limit(one(), [5.0, 20.0, cap], &[], Some(forward));
+                assert_limit(&other, ASSUMED);
             }
-            // The cap agrees with the bound face in one of the directions.
-            let bound_cap = limit(one(), [20.0, 5.0, cap], &[100], Some(false));
-            assert_limit(&bound_cap, ASSUMED);
+            // The cap is no support for the bound face, and the Extrude changes
+            // the own face.
+            let updated = limit(one(), [20.0, 5.0, opposite], &[100], Some(forward));
+            assert_limit(&updated, OWN);
+            // The cap agrees with the bound face too.
+            let both = limit(one(), [20.0, 5.0, cap], &[100], Some(forward));
+            assert_limit(&both, ASSUMED);
+            // The end of one of two sides has the same direction. Its cap is no
+            // support for the own face.
+            let updates: [(&[i64], Found); 2] = [(&[100], OWN), (&[], ASSUMED)];
+            for (updated, expected) in updates {
+                let two = (
+                    TravelStart::ProfilePlane,
+                    TravelSides::Two(to_face(offset), distance(1.0)),
+                );
+                let found = limit(two, [5.0, 20.0, cap], updated, Some(forward));
+                assert_limit(&found, expected);
+            }
         }
-        let bound_cap = limit(one(), [20.0, 5.0, caps[0]], &[], Some(true));
-        assert_limit(&bound_cap, BOUND);
-        // No direction gives the bound face a cap, and the Extrude changes the
-        // own face.
-        let updated = limit(one(), [5.0, 20.0, 9.0], &[100], Some(false));
-        assert_limit(&updated, OWN);
-        let other = limit(one(), [5.0, 20.0, 5.0], &[], Some(true));
-        assert_limit(&other, ASSUMED);
-        // The records do not settle the direction of an offset on two sides.
-        let two = (
-            TravelStart::ProfilePlane,
-            TravelSides::Two(to_face(offset), distance(1.0)),
-        );
-        let unsettled = limit(two, [5.0, 20.0, caps[0]], &[100], Some(true));
+        // The outward normal is not known.
+        let unsettled = limit(one(), [5.0, 20.0, 5.0 + offset], &[], None);
         assert_limit(&unsettled, ASSUMED);
     }
+}
+
+/// The offset of an inclined face runs along the travel in one reading, and
+/// along the outward normal of the face in the other (DR-461). The Extrude
+/// changes the own face.
+#[test]
+fn an_offset_end_at_an_inclined_face_takes_the_own_face_where_both_directions_do() {
+    let normal = Vector3::new(0.0, 0.6, 0.8);
+    let one = || TravelSides::One(to_face(2.0));
+    let two = || TravelSides::Two(to_face(2.0), distance(1.0));
+    // The caps at 22.5 and 22 lie in the plane of the bound face, moved along
+    // its normal and along the travel.
+    for (sides, cap, expected) in [
+        (one(), 9.0, OWN),
+        (one(), 22.5, ASSUMED),
+        (one(), 22.0, ASSUMED),
+        (two(), 9.0, ASSUMED),
+    ] {
+        let (operand, mut topology) = copied_body();
+        for (face, z) in [(100, 5.0), (104, 20.0), (106, cap)] {
+            inclined_plane(&mut topology, face, z, normal);
+            topology.face_senses.push(AsmHistoricalFaceSense {
+                face,
+                forward: true,
+            });
+        }
+        let travels = (TravelStart::ProfilePlane, sides);
+        assert_limit(&limit_in(travels, (operand, topology), &[100]), expected);
+    }
+}
+
+#[test]
+fn an_end_with_an_unread_offset_keeps_the_bound_face() {
+    let end = TravelEnd::Faces {
+        group: GROUP.into(),
+        offset: None,
+    };
+    let one = (TravelStart::ProfilePlane, TravelSides::One(end));
+    let unread = limit(one, [5.0, 20.0, 5.0], &[100], Some(true));
+    assert_limit(&unread, ASSUMED);
 }
 
 /// The bound face of the first row has no plane.
