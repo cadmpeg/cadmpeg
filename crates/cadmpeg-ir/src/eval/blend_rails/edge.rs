@@ -115,8 +115,7 @@ impl BlendEdge {
         };
         let section = Section::turned(circle, self.start, 0.0)?;
         let sweep = section.angle(self.end).rem_euclid(TAU);
-        let beyond =
-            through.is_some_and(|point| section.angle(point).rem_euclid(TAU) > sweep);
+        let beyond = through.is_some_and(|point| section.angle(point).rem_euclid(TAU) > sweep);
         if beyond {
             let axis = circle.axis.scale(-1.0);
             Section::turned(Circle { axis, ..circle }, self.start, TAU - sweep)
@@ -255,10 +254,6 @@ impl Section {
         self.axes
     }
 
-    pub(super) fn along(&self) -> Vector3 {
-        self.along
-    }
-
     /// The profile of `surface`, where the section of the surface is the same
     /// along the whole edge to `resolution`. A cone has two halves, and the
     /// profile is of the half at the height of `near`.
@@ -299,11 +294,7 @@ impl Section {
 
     /// The profile of a plane along a straight edge, or of a cylinder whose
     /// axis runs along it.
-    fn swept_profile(
-        &self,
-        surface: &SolvedSurfaceGeometry,
-        resolution: f64,
-    ) -> Option<Profile> {
+    fn swept_profile(&self, surface: &SolvedSurfaceGeometry, resolution: f64) -> Option<Profile> {
         match surface {
             SolvedSurfaceGeometry::Plane(plane) => {
                 let normal = *plane.frame().axis().as_raw();

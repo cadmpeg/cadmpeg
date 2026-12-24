@@ -69,7 +69,13 @@ impl BlendRails<'_> {
         let [Some(own), Some(across)] = sides.map(|side| self.surfaces.get(side).copied()) else {
             return Ok(Err(Unproven::EdgeUnread));
         };
-        let edge = edge_near([own, across], [one, other], [from, to], [first, last], resolution);
+        let edge = edge_near(
+            [own, across],
+            [one, other],
+            [from, to],
+            [first, last],
+            resolution,
+        );
         Ok(edge.unwrap_or(Err(Unproven::EdgeUnread)))
     }
 
@@ -81,11 +87,7 @@ impl BlendRails<'_> {
     }
 
     /// The middle of the border between `blend` and `face`.
-    fn border_point(
-        &self,
-        blend: &FaceId,
-        face: &FaceId,
-    ) -> Result<Option<Point3>, ResourceLimit> {
+    fn border_point(&self, blend: &FaceId, face: &FaceId) -> Result<Option<Point3>, ResourceLimit> {
         let edges = self.edges.get(blend).into_iter().flatten();
         let shared = edges.copied().find(|edge| {
             let beside = self.beside.get(edge);
@@ -222,10 +224,9 @@ fn motion([one, other]: [&SolvedSurfaceGeometry; 2]) -> Option<Motion> {
 /// The axis of a surface of revolution that has one.
 fn axis_of(surface: &SolvedSurfaceGeometry) -> Option<(Point3, Vector3)> {
     match surface {
-        SolvedSurfaceGeometry::Cylinder(cylinder) => Some((
-            cylinder.origin().get(),
-            *cylinder.frame().axis().as_raw(),
-        )),
+        SolvedSurfaceGeometry::Cylinder(cylinder) => {
+            Some((cylinder.origin().get(), *cylinder.frame().axis().as_raw()))
+        }
         SolvedSurfaceGeometry::Cone(cone) => {
             Some((cone.origin().get(), *cone.frame().axis().as_raw()))
         }

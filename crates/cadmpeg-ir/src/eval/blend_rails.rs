@@ -245,8 +245,8 @@ impl<'a> BlendRails<'a> {
             return Ok(Err(Unproven::NoBall));
         };
         let length = section.length();
-        let law = Fit::new(&measured.places, length, resolution)
-            .and_then(|fit| fit.law(resolution));
+        let law =
+            Fit::new(&measured.places, length, resolution).and_then(|fit| fit.law(resolution));
         Ok(law.map(|(law, ends)| Shown {
             radius: ProvenRadius {
                 law,
@@ -305,9 +305,7 @@ impl<'a> BlendRails<'a> {
             })
             .collect::<Option<Vec<_>>>();
         let rails = rails.and_then(|rails| Rails::new(rails, section.edge()));
-        Ok(rails
-            .map(|rails| (section, rails))
-            .ok_or(Unproven::NoRails))
+        Ok(rails.map(|rails| (section, rails)).ok_or(Unproven::NoRails))
     }
 
     /// The edges between `blend` and a face that holds the edge of `section`,

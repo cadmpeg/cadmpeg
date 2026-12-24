@@ -82,12 +82,7 @@ impl Profile {
             Self::Line { normal, .. } => Some(normal),
             Self::Circle { center, .. } => {
                 let size = apart(point, center);
-                (size > 0.0).then(|| {
-                    [
-                        (point[0] - center[0]) / size,
-                        (point[1] - center[1]) / size,
-                    ]
-                })
+                (size > 0.0).then(|| [(point[0] - center[0]) / size, (point[1] - center[1]) / size])
             }
         }
     }
@@ -165,9 +160,7 @@ pub(super) fn ball(point: Place, own: Sided, other: Sided, resolution: f64) -> O
         }
     };
     let fits = |(profile, side): Sided| match profile {
-        Profile::Circle {
-            radius: around, ..
-        } if side < 0.0 => radius < around,
+        Profile::Circle { radius: around, .. } if side < 0.0 => radius < around,
         _ => true,
     };
     if !radius.is_finite() || radius < -resolution || !fits((own, own_side)) || !fits((other, side))
@@ -284,8 +277,7 @@ impl Rails {
     /// ball. The normals toward the ball then have the cosine `-cos a`.
     fn wedge(&self, profiles: [Profile; 2], signs: [f64; 2]) -> Option<f64> {
         let [one, other] = profiles;
-        let cosine =
-            signs[0] * signs[1] * dot(one.normal(self.edge)?, other.normal(self.edge)?);
+        let cosine = signs[0] * signs[1] * dot(one.normal(self.edge)?, other.normal(self.edge)?);
         Some(((1.0 + cosine) / (1.0 - cosine)).sqrt())
     }
 
@@ -295,10 +287,12 @@ impl Rails {
     fn ball_sides(&self, profiles: [Profile; 2], resolution: f64) -> Option<[f64; 2]> {
         let mut nearest: Option<(f64, [f64; 2])> = None;
         for signs in SIDES {
-            let gap = [(0, 1), (1, 0)].into_iter().try_fold(0.0, |sum, (at, other)| {
-                let gap = self.gap(at, other, profiles, signs, resolution)?;
-                Some(sum + gap)
-            });
+            let gap = [(0, 1), (1, 0)]
+                .into_iter()
+                .try_fold(0.0, |sum, (at, other)| {
+                    let gap = self.gap(at, other, profiles, signs, resolution)?;
+                    Some(sum + gap)
+                });
             let Some(gap) = gap else {
                 continue;
             };
@@ -330,8 +324,9 @@ impl Rails {
                 )?;
                 let across = self.sides[other].iter().flat_map(|rail| &rail.samples);
                 let beside = across.min_by(|one, two| {
-                    let from = |place: &Sample| (place.station - sample.station).abs();
-                    from(one).total_cmp(&from(two))
+                    let one = (one.station - sample.station).abs();
+                    let two = (two.station - sample.station).abs();
+                    one.total_cmp(&two)
                 })?;
                 sum += apart(ball.contact, beside.point);
             }
