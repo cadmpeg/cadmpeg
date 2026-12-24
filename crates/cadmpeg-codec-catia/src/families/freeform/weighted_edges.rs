@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::topology::{ParameterInterval, PcurveUse};
+use cadmpeg_ir::topology::{ParameterInterval, PcurveUse, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::{ConsolidatedCarrierChart, FamilyEntityAdmission, RevolutionChart};
@@ -2103,12 +2103,13 @@ pub(in crate::families) fn attach_with_journal(
                     fit_tolerance,
                 ),
             });
-            ir.geometry.coedges[coedge_index].pcurves.push(PcurveUse {
-                pcurve: id,
+            let coedge = &mut ir.geometry.coedges[coedge_index];
+            let against = coedge.sense == Sense::Reversed;
+            coedge.pcurves.push(PcurveUse {
                 isoparametric,
-                parameter_range: None,
+                ..PcurveUse::over(id, range.endpoints(), against).map_err(CodecError::malformed)?
             });
-            annotations.derived(&ir.geometry.coedges[coedge_index].id, "pcurves")?;
+            annotations.derived(&coedge.id, "pcurves")?;
         }
     }
     Ok(AttachResult {
