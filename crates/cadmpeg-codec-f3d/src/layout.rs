@@ -13027,6 +13027,8 @@ pub(crate) mod assembly_freedom_entry {
 ///
 /// Spec §Assembly operands. Record length 6 B.
 pub(crate) mod assembly_motion_suffix {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 6;
     /// Offset of `suppressed` (`u8`). Spec §Assembly operands.
     pub(crate) const SUPPRESSED: usize = 0;
     /// Offset of `light_bulb` (`u8`). Spec §Assembly operands.

@@ -17931,12 +17931,20 @@ Parsed by:
 | 62 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
 | 73 | 11 | `joint_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
 | 163 | 4 | `reference_count` | `u32` | little | spec | An ownerless As-built scope |
+| 246 | 4 | `feature_ordinal` | `u32` | little | spec | The feature ordinal starts at offset 246 |
+| 262 | 3 | `state_bytes` | `bytes[3]` | little | spec | the 78-byte feature item tail with a reference in its null reference slot |
+| 318 | 1 | `tail_marker` | `u8` | little | spec | the 78-byte feature item tail with a reference in its null reference slot · value `1` |
+| 319 | 1 | `no_result` | `u8` | little | spec | the 78-byte feature item tail with a reference in its null reference slot |
+| 320 | 1 | `rolled_back` | `u8` | little | spec | the 78-byte feature item tail with a reference in its null reference slot |
 
 Unstated regions:
 
 - `0..21` (21 B): Fields outside the connector reference run.
 - `84..163` (79 B): Fields outside the connector reference run.
-- `167..334` (167 B): Reference members, family name and scope tail.
+- `167..246` (79 B): Reference members and family name.
+- `250..262` (12 B): Zero word, empty custom label, and zero word.
+- `265..318` (53 B): Tail references, history-state identity, and evaluation fields.
+- `321..334` (13 B): Record-timestamp table reference and two zero bytes.
 
 ## `joint_origin_direct_carrier_v16`
 
