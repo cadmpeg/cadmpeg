@@ -20,6 +20,10 @@ pub(crate) mod reference_fields;
 pub(crate) mod utf16;
 use utf16::Utf16View;
 
+/// The least length of a property of a design record: two empty names and a
+/// Boolean value.
+pub(crate) const MIN_PROPERTY_LEN: usize = 9;
+
 /// Read a u32-length-prefixed byte slice and return it with the end offset.
 pub(crate) fn lp_u32_bytes_at(bytes: &[u8], offset: usize) -> Option<(&[u8], usize)> {
     let length = usize::try_from(View::u32_le_at(bytes, offset)?).ok()?;

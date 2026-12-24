@@ -16,7 +16,11 @@ pub(super) fn index_records(
 ) -> MeshOperationRecords<'_> {
     let frames = crate::design::decode::meta::collect_cached_design_primary_frames(bytes, &meta)
         .unwrap_or_default();
-    MeshOperationRecords::index(View::over_retained(bytes), meta, &frames)
+    MeshOperationRecords::index(
+        View::over_retained(bytes),
+        meta,
+        std::sync::Arc::new(frames),
+    )
 }
 
 fn put(bytes: &mut [u8], offset: usize, value: &[u8]) {

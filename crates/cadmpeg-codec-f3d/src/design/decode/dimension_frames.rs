@@ -1653,10 +1653,10 @@ pub(super) fn annotation_property_block(
     at: usize,
 ) -> Option<(Option<u64>, bool, usize)> {
     let properties = PropertyBlock::read(bytes, at)?;
-    let entity_genesis = properties.unsigned("EntityGenesis");
-    if properties.count() != usize::from(entity_genesis.is_some()) {
-        return None;
-    }
+    let entity_genesis = match properties.find("EntityGenesis") {
+        Some(genesis) => Some(genesis.value.unsigned()?),
+        None => None,
+    };
     let absent = bytes.get(at) == Some(&annotation_absent_metadata::PRESENT_VALUE);
     Some((entity_genesis, absent, properties.end()))
 }

@@ -5,13 +5,12 @@
 use crate::bytes::utf16::Utf16View;
 use crate::bytes::{
     lp_ascii_filtered_view, lp_u32_bytes_at, lp_utf16_bounded_view, take_reference,
+    MIN_PROPERTY_LEN,
 };
 use cadmpeg_core::decode::{bounded_count, View};
 
 /// The longest key and type name that a property can have.
 const MAX_NAME_LEN: usize = 256;
-/// Two empty names and a Boolean value.
-const MIN_PROPERTY_LEN: usize = 9;
 
 /// The type that a property names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

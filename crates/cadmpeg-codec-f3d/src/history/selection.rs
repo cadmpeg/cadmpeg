@@ -1393,7 +1393,9 @@ pub(crate) fn bind_mirror_selection_planes(
         let stream = crate::ids::native_stream(&scope.id).map(str::to_owned);
         let record_index = scope.record_index;
         let histories = histories_of_scope(&scope.id, scope_histories, histories);
-        let history_context = scope_state_pair(scope, histories)
+        let history_context = scope
+            .mirror_construction()
+            .and_then(|_| scope_state_pair(scope, histories))
             .map(|(history, _, previous)| (history, previous.state_id));
         let Some(construction) = scope.mirror_construction_mut() else {
             continue;

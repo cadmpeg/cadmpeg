@@ -757,6 +757,48 @@ mod tests {
         )
     }
 
+    /// A Move Face scope that stores the state `state_id` and, as the state
+    /// before it, `previous_state_id`.
+    fn move_face_scope(
+        record_index: u32,
+        state_id: i64,
+        previous_state_id: i64,
+    ) -> DesignParameterScope {
+        let mut scope = DesignParameterScope::empty(
+            &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record_index}"),
+            DesignFeatureKind::MoveFace,
+            record_index,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(state_id);
+                draft.previous_history_state_id = Some(previous_state_id);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let DesignScopePayloadMut::MoveFace(slot) = scope.payload_mut() else {
+            panic!("move_face scope");
+        };
+        *slot = Some(DesignMoveOperation::default());
+        scope
+    }
+
+    #[test]
+    fn a_history_that_links_the_states_of_a_scope_in_reverse_is_not_retained() {
+        for (state_id, previous_state_id, retained) in [(11, 10, 1), (10, 11, 0)] {
+            let history = make_history("f3d:BREP.move.smbh:asm-history#1", 11, 10);
+            let scope = move_face_scope(1, state_id, previous_state_id);
+            let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
+            let mut records = Records {
+                design_parameter_scopes: vec![scope],
+                histories: vec![history],
+                ..Default::default()
+            };
+            records.compact_histories(&[], Some(&scope_histories));
+            assert_eq!(records.histories.len(), retained);
+        }
+    }
+
     #[test]
     fn selective_compact_histories_retains_only_referenced_histories() {
         let h_move = make_history("f3d:BREP.move.smbh:asm-history#1", 11, 10);
@@ -765,22 +807,7 @@ mod tests {
         let h_ambiguous_a = make_history("f3d:BREP.ambig_a.smbh:asm-history#4", 41, 40);
         let h_ambiguous_b = make_history("f3d:BREP.ambig_b.smbh:asm-history#5", 41, 40);
 
-        let mut move_scope = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#1",
-            DesignFeatureKind::MoveFace,
-            1,
-        );
-        move_scope
-            .try_edit(|draft| {
-                draft.history_state_id = Some(11);
-                draft.previous_history_state_id = Some(10);
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        let DesignScopePayloadMut::MoveFace(slot) = move_scope.payload_mut() else {
-            panic!("move_face scope");
-        };
-        *slot = Some(DesignMoveOperation::default());
+        let move_scope = move_face_scope(1, 11, 10);
 
         let mut combine_scope = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#2",
@@ -832,22 +859,7 @@ mod tests {
             })
             .unwrap();
 
-        let mut ambiguous_move = DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#4",
-            DesignFeatureKind::MoveFace,
-            4,
-        );
-        ambiguous_move
-            .try_edit(|draft| {
-                draft.history_state_id = Some(41);
-                draft.previous_history_state_id = Some(40);
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        let DesignScopePayloadMut::MoveFace(slot) = ambiguous_move.payload_mut() else {
-            panic!("ambiguous move_face scope");
-        };
-        *slot = Some(DesignMoveOperation::default());
+        let ambiguous_move = move_face_scope(4, 41, 40);
 
         let mut records = Records {
             design_parameter_scopes: vec![

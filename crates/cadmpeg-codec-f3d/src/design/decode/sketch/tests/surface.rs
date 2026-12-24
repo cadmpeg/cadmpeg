@@ -98,15 +98,8 @@ fn sketch_surface_parser_recovers_tensor_product_grid() {
 
 #[test]
 fn a_sketch_surface_reads_its_tag_beside_another_property() {
-    use crate::test_support::lp_ascii;
-
     let canonical = canonical_surface_payload();
-    let mut payload = canonical[..25].to_vec();
-    payload[21..25].copy_from_slice(&3u32.to_le_bytes());
-    lp_ascii(&mut payload, "SelfGated");
-    lp_ascii(&mut payload, "IntrinsicMetaTypebool");
-    payload.push(0);
-    payload.extend_from_slice(&canonical[25..]);
+    let payload = crate::test_support::with_another_property(&canonical, 21);
     let expected = tested_parse_sketch_surface(&canonical, 0)
         .unwrap()
         .expect("canonical surface payload");

@@ -96,7 +96,7 @@ pub(crate) fn read(
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                     Err(_) => std::sync::Arc::default(),
                 };
-                entry.insert(meta.map(|meta| MeshOperationRecords::index(bytes, meta, &frames)))
+                entry.insert(meta.map(|meta| MeshOperationRecords::index(bytes, meta, frames)))
             }
         };
         let Some(records) = indexed.as_ref() else {
@@ -809,7 +809,9 @@ pub(crate) fn read_scope(
 pub(crate) struct MeshOperationRecords<'a> {
     bytes: View<'a>,
     meta: std::sync::Arc<crate::metastream::MetaStream>,
-    frames: HashMap<u64, CachedDesignPrimaryFrame>,
+    frames: std::sync::Arc<Vec<CachedDesignPrimaryFrame>>,
+    /// The place in `frames` of the frame of each entity.
+    frame_of_entity: HashMap<u64, usize>,
     /// The row that registers each entity, or `None` where two do.
     registrations: HashMap<u64, Option<usize>>,
 }
@@ -820,11 +822,12 @@ impl<'a> MeshOperationRecords<'a> {
     pub(crate) fn index(
         bytes: View<'a>,
         meta: std::sync::Arc<crate::metastream::MetaStream>,
-        frames: &[CachedDesignPrimaryFrame],
+        frames: std::sync::Arc<Vec<CachedDesignPrimaryFrame>>,
     ) -> Self {
-        let frames = frames
+        let frame_of_entity = frames
             .iter()
-            .map(|frame| (frame.entity_id, frame.clone()))
+            .enumerate()
+            .map(|(place, frame)| (frame.entity_id, place))
             .collect();
         let mut registrations = HashMap::new();
         for (ordinal, row) in meta.types.iter().enumerate() {
@@ -839,6 +842,7 @@ impl<'a> MeshOperationRecords<'a> {
             bytes,
             meta,
             frames,
+            frame_of_entity,
             registrations,
         }
     }
@@ -887,7 +891,8 @@ impl<'a> MeshOperationRecords<'a> {
             return Err(error);
         }
         let entity = u64::from(record_index);
-        let frame = self.frames.get(&entity).ok_or(error)?;
+        let place = *self.frame_of_entity.get(&entity).ok_or(error)?;
+        let frame = self.frames.get(place).ok_or(error)?;
         let kind = self.meta.types.get(frame.type_ordinal).ok_or(error)?;
         if !kind.type_guid.as_str().eq_ignore_ascii_case(guid)
             || !kind

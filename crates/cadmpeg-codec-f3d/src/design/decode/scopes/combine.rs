@@ -1325,13 +1325,15 @@ fn combine_operation_identity_role(
     {
         return None;
     }
-    if properties.unsigned("DcFeatureOperationIdFlag").is_some() {
-        Some(CombineOperandRole::Tool)
-    } else {
-        (properties.count() == 0).then_some(CombineOperandRole::Target)
+    match properties.find("DcFeatureOperationIdFlag") {
+        Some(flag) => flag.value.unsigned().map(|_| CombineOperandRole::Tool),
+        None => Some(CombineOperandRole::Target),
     }
 }
 
 fn operation_identity_selection(frame: &[u8], mut cursor: usize, selection: u32) -> bool {
     matches!(take_reference(frame, &mut cursor), Some(Reference::Local { target, .. }) if target == u64::from(selection))
 }
+
+#[cfg(test)]
+mod tests;

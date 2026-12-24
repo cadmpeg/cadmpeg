@@ -204,15 +204,8 @@ fn decode_two_curves_in_version(
 
 #[test]
 fn a_curve_reads_its_identities_beside_another_property() {
-    use crate::test_support::lp_ascii;
-
     let plain = curve_record(7);
-    let mut extended = plain[..25].to_vec();
-    extended[21..25].copy_from_slice(&3u32.to_le_bytes());
-    lp_ascii(&mut extended, "SelfGated");
-    lp_ascii(&mut extended, "IntrinsicMetaTypebool");
-    extended.push(0);
-    extended.extend_from_slice(&plain[25..]);
+    let extended = crate::test_support::with_another_property(&plain, 21);
     let read = |record: &[u8]| {
         let mut bytes = record.to_vec();
         bytes.extend(curve_record(8));
