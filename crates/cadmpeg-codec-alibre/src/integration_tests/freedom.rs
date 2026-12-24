@@ -75,14 +75,14 @@ fn element(ir: &CadIr, connector: &JointConnector) -> Element {
             let value = axis.resolved.as_ref().expect("the value of the axis");
             (
                 picks(axis.inputs[0].reference.as_ref()),
-                Some((value.origin.get(), value.direction.as_raw())),
+                Some((value.origin.get(), *value.direction.as_raw())),
             )
         }
         JointConnector::Plane(plane) => {
             let value = plane.resolved.as_ref().expect("the value of the plane");
             (
                 picks(plane.inputs[0].reference.as_ref()),
-                Some((value.origin.get(), value.normal.as_raw())),
+                Some((value.origin.get(), *value.normal.as_raw())),
             )
         }
         other => panic!("a connector on picks, found {other:?}"),
@@ -167,10 +167,10 @@ fn face(ir: &CadIr, name: &TopoName) -> (Point3, Vector3) {
         .expect("a solved surface");
     match surface {
         SolvedSurfaceGeometry::Plane(plane) => {
-            (plane.origin().get(), plane.frame().axis().as_raw())
+            (plane.origin().get(), *plane.frame().axis().as_raw())
         }
         SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            (cylinder.origin().get(), cylinder.frame().axis().as_raw())
+            (cylinder.origin().get(), *cylinder.frame().axis().as_raw())
         }
         other => panic!("a plane or a cylinder, found {other:?}"),
     }
