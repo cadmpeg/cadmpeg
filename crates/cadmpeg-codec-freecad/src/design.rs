@@ -53,6 +53,7 @@ mod bend_wall;
 mod binder;
 mod body;
 pub(crate) mod cell_content;
+mod chamfer_side;
 pub(crate) mod clone;
 mod combine;
 mod curve;

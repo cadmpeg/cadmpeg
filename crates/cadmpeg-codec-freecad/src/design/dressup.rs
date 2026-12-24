@@ -42,6 +42,11 @@ pub(crate) struct ReadChamfer {
     pub(super) size: ReadChamferSize,
     /// Whether the two sides of the edge exchange their distances.
     pub(super) flip: bool,
+    /// Whether the first face of each edge, in the order of its shape, goes
+    /// along the edge against the edge's own direction. The first size is on
+    /// that face. `None` where the shape does not show it, or where the sizes
+    /// are equal.
+    pub(super) against: Option<Vec<bool>>,
 }
 
 /// The `Mode` of an offset or a thickness.
@@ -173,6 +178,7 @@ pub(super) fn read_chamfer(
             edges,
             size,
             flip: flip != legacy_flip,
+            against: None,
         }));
     }
     let (edges, values) = required!(part_edges(ctx, properties, entries, links)?);
@@ -194,6 +200,7 @@ pub(super) fn read_chamfer(
         edges,
         size,
         flip: false,
+        against: None,
     }))
 }
 

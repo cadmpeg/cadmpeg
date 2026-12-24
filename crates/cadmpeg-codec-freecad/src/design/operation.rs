@@ -14,13 +14,13 @@ use super::clone::ReadClone;
 use super::combine::ReadCombine;
 use super::curve::{ReadCurve, ReadHelix, ReadProjection, ReadSection};
 use super::datum::ReadDatum;
-use super::dressup::{ReadChamfer, ReadDraft, ReadFillet, ReadThickness};
+use super::dressup::{ReadChamfer, ReadChamferSize, ReadDraft, ReadFillet, ReadThickness};
 use super::edge_sizes::ReadEdgeSizes;
 use super::extrude::ReadExtrude;
 use super::helical_sweep::ReadHelicalSweep;
 use super::hole::ReadHole;
 use super::loft::ReadLoft;
-use super::operand::{ReadBoolean, ReadSelection, Resolvable};
+use super::operand::{ReadBoolean, ReadEdges, ReadSelection, Resolvable};
 use super::pattern::ReadPattern;
 use super::pipe::{ReadOrientation, ReadPipe};
 use super::primitive::{ReadPlane, ReadPrimitive};
@@ -83,6 +83,23 @@ pub(crate) enum ReadOperation {
 }
 
 impl ReadOperation {
+    /// The edges of each chamfer whose two sizes differ, and where the side of
+    /// the first size goes.
+    pub(super) fn uneven_edges(&mut self) -> Vec<(&ReadEdges, &mut Option<Vec<bool>>)> {
+        match self {
+            Self::Chamfer(read) if !matches!(read.size, ReadChamferSize::Distance(_)) => {
+                vec![(&read.edges, &mut read.against)]
+            }
+            Self::SizedChamfer(read) => read
+                .sets
+                .iter_mut()
+                .filter(|set| set.sizes[0] != set.sizes[1])
+                .map(|set| (&set.edges, &mut set.against))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The scalar properties of an object whose operation is not read or stays native.
     pub(super) fn native_parameters(&self) -> Option<&BTreeMap<NonBlankString, String>> {
         match self {

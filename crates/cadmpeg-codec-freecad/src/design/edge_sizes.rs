@@ -26,6 +26,11 @@ pub(super) struct ReadSizedEdges {
     pub(super) edges: ReadEdges,
     /// The two values of each edge, in stored order.
     pub(super) sizes: [PositiveLength; 2],
+    /// Whether the first face of each edge, in the order of its shape, goes
+    /// along the edge against the edge's own direction. The first size is on
+    /// that face. `None` where the shape does not show it, or where the sizes
+    /// are equal, and for a fillet.
+    pub(super) against: Option<Vec<bool>>,
 }
 
 /// The sized edges of an object of class `kind`. `None` where an edge is
@@ -83,6 +88,7 @@ pub(super) fn read(
                     resolved: Vec::new(),
                 },
                 sizes,
+                against: None,
             })
             .collect(),
     }))

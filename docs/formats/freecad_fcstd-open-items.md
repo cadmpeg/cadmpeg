@@ -172,25 +172,13 @@ that identify the side of the travel.
 
 **Conflict.** None.
 
-## DU-01. Order of the two values of a Part fillet or chamfer edge
-
-**Question.** At which end of the edge is `radius1` of a `Part::Fillet` row, and on which of the two faces of the edge is `radius1` of a `Part::Chamfer` row?
-
-**Known.** `core_operations.FCStd` holds one `Part::Fillet` row, with two equal radii, and one `Part::Chamfer` row, with the values 1.5 and 2.5. In the stored chamfer, 1.5 is on the face whose loop goes along the edge in the edge's own direction. That face is also the first face of the edge in the order of the shape.
-
-**Need.** A saved `Part::Fillet` with two different radii, on edges that are stored forward and reversed, and a saved two-value `Part::Chamfer` on an edge whose first face goes along it in the opposite direction.
-
-**Conflict.** None.
-
-**Note.** The decoder takes the ends of a fillet from the stored result, and keeps the two radii native where the result does not show them. It puts `radius1` of a chamfer on the face whose loop goes along the edge.
-
 ## CL-01. Draft clone with a scale, with several sources, or with a fused result
 
-**Question.** What shape does a Draft clone have where a factor of `Scale` is not 1, where `Objects` links more than one object, or where `Fuse` or `ForceCompound` is true?
+**Question.** Which neutral operation states a Draft clone whose `Scale` is not 1, whose `Objects` links more than one object, or whose `Fuse` or `ForceCompound` is true?
 
-**Known.** The clones in `cam-1.1.4.FCStd` link one object each, have a `Scale` of 1 on each axis, and have `Fuse` and `ForceCompound` false. Their stored shape is that of the source, at the placement of the clone. The clones in the committed files are resources of CAM jobs.
+**Known.** In `draft_clones.FCStd`, the clone with `Scale` (2, 1, 1) is twice as long as its source along the source's own X axis, and the clone of two objects is a compound of both. The clone of one object with a `Scale` of 1 is that object at the placement of the clone.
 
-**Need.** Saved clones with each of these settings, and a saved clone outside a CAM job.
+**Need.** Saved clones with `Fuse` and `ForceCompound` true, and one of several sources that have placements of their own and a `Scale`.
 
 **Conflict.** None.
 

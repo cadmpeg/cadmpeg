@@ -173,6 +173,7 @@ fn transfers_revolution_fillet_and_chamfer_semantics() {
     use cadmpeg_ir::design::feature::FeatureOperation as Operation;
     use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize};
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::options::{Boolean, BooleanOp as DesignBoolean};
     use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -268,7 +269,14 @@ fn transfers_revolution_fillet_and_chamfer_semantics() {
         panic!("chamfer set")
     };
     assert!(matches!(set.size, Some(ChamferSize::DistanceAngle { .. })));
-    assert_eq!(set.flip, Some(Dimension::Literal(true)));
+    // The base has no shape, so the face of the first size is not known.
+    assert_eq!(set.flip, None);
+    assert_eq!(
+        chamfer
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("fcstd:FlipDirection")),
+        Some(&NativeOption::Bool(Dimension::Literal(true)))
+    );
     let Operation::Chamfer(chamfer) = &feature("LegacyChamfer").definition.operation else {
         panic!("legacy chamfer")
     };
@@ -365,7 +373,13 @@ fn distinguishes_absent_and_malformed_dress_up_flags() {
         let [set] = chamfer.sets.as_slice() else {
             panic!("chamfer set")
         };
-        assert_eq!(set.flip, Some(Dimension::Literal(flip_direction)));
+        assert_eq!(set.flip, None);
+        assert_eq!(
+            chamfer
+                .native_options
+                .contains_key(&cadmpeg_ir::codec_name!("fcstd:FlipDirection")),
+            flip_direction
+        );
         assert_eq!(matches!(set.edges.picks, Picks::Rule { .. }), all_edges);
         if !all_edges {
             assert!(matches!(set.edges.picks, Picks::Named(_)));
@@ -483,10 +497,13 @@ fn applies_legacy_partdesign_chamfer_flip_migration() {
         let [set] = chamfer.sets.as_slice() else {
             panic!("set")
         };
-        let Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) = set.flip else {
-            panic!("flip")
-        };
-        value
+        match &set.flip {
+            Some(cadmpeg_ir::design::dimension::Dimension::Literal(value)) => *value,
+            None => chamfer
+                .native_options
+                .contains_key(&cadmpeg_ir::codec_name!("fcstd:FlipDirection")),
+            other => panic!("{other:?}"),
+        }
     }
 
     for (program_version, chamfer_type, expected) in [
@@ -504,7 +521,11 @@ fn applies_legacy_partdesign_chamfer_flip_migration() {
             .expect("versioned chamfer");
         assert_eq!(flip_direction(&result), expected);
         assert_valid_document(result.ir());
-        assert!(crate::test_support::non_component_losses(result.report()).is_empty());
+        // Without a shape, the face of the first of two sizes is not known.
+        assert_eq!(
+            crate::test_support::non_component_losses(result.report()).len(),
+            usize::from(chamfer_type != 0)
+        );
         if program_version.is_some() {
             let conflicting = document(program_version, chamfer_type)
                 .replace("<Document ", "<Document programVersion=\"2.0\" ");
@@ -1984,45 +2005,6 @@ fn part_fillet_edges_of_one_radius_are_one_set() {
         .collect::<Vec<_>>();
     assert_eq!(sets, [(2, 2.0), (1, 1.0)]);
     assert!(fillet.native_options.is_empty());
-}
-
-/// The stored result has the radius 2 at both ends of the edge, so it shows
-/// neither order of 2 and 3.
-#[test]
-fn part_fillet_radii_that_the_result_does_not_show_stay_native() {
-    use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
-    use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
-    use cadmpeg_ir::design::options::NativeOption;
-
-    let (operation, losses) = dressup_with("Edges", "PartFillet", &[(1, 2.0, 3.0)]);
-    let Operation::Fillet(fillet) = operation else {
-        panic!("{operation:?}");
-    };
-    let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
-        panic!("{:?}", fillet.sets);
-    };
-    assert!(
-        matches!(&section.size, Some(FilletSize::Native(name)) if name.as_str() == "fcstd:Edges")
-    );
-    let kept = fillet.native_options.values().collect::<Vec<_>>();
-    let [NativeOption::List(rows)] = kept.as_slice() else {
-        panic!("{kept:?}");
-    };
-    let [NativeOption::List(row)] = rows.as_slice() else {
-        panic!("{rows:?}");
-    };
-    assert!(matches!(
-        row.as_slice(),
-        [
-            NativeOption::Integer(Dimension::Literal(1)),
-            NativeOption::Length(Dimension::Literal(first)),
-            NativeOption::Length(Dimension::Literal(second)),
-        ] if first.get() == 2.0 && second.get() == 3.0
-    ));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.message.contains("end of the edge")));
 }
 
 #[test]

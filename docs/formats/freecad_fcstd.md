@@ -1404,15 +1404,18 @@ carries `FlipDirection` as an `App::PropertyBool` with absent value `false`; a d
 reverses the chamfer direction. Part `Fillet` and `Chamfer` do not use these PartDesign carriers;
 their `Base` and `Edges` properties provide the source edge selection and dimensions.
 The rows of `Edges` with the same two values are one set of the feature, in the order of their first
-row. A `Part::Fillet` row with two different radii is a set by itself. The file does not state the
-end of the edge that each radius is at, so the decoder takes it from the stored result. On an edge
-between two flat faces that meet at the angle `a`, the tangent points of the radius `r` are
-`r / tan(a / 2)` from the edge, one in each face. Where the result has vertices at these points for
-one order of the two radii only, that order is the radius at the start and at the end of the edge.
-In all other cases the size is the native value `fcstd:Edges`, the native option `fcstd:Edges` holds
-the edge number and the two radii of each such row, and the decoder emits
-`feature.operand-not-transferred`. An `Edges` property that repeats an edge, or that has a value
-that is not positive, states no sets.
+row. A `Part::Fillet` row with two different radii is a set by itself: `radius1` is at the start of
+the edge's curve and `radius2` at its end, whichever way the faces go along the edge
+(`part_edge_sizes.FCStd`). An `Edges` property that repeats an edge, or that has a value that is not
+positive, states no sets.
+The first size of a chamfer with two sizes, and the distance of one with a distance and an angle, is
+on the first face of the edge in the order of the shape, for `Part::Chamfer` and for
+`PartDesign::Chamfer` without `FlipDirection`; `FlipDirection` puts it on the other face
+(`part_edge_sizes.FCStd`, `chamfer_sides.FCStd`). A neutral chamfer has it on the face whose loop
+goes along the edge in the edge's own direction. The edges whose first face goes along them against
+that direction are therefore a set of their own, with the opposite `flip`. Where the shape does not
+show the first face of each edge, the set has no `flip`, the native option `fcstd:FlipDirection`
+holds a true flag, and the decoder emits `feature.operand-not-transferred`.
 For a PartDesign chamfer with `ChamferType` index `1` or `2`, a `ProgramVersion` attribute whose
 value begins with `0` inverts the stored `FlipDirection` during restore. The stored value is
 used directly for index `0`, for `ProgramVersion` values beginning with `1`, and when the
@@ -2504,7 +2507,6 @@ place for the stored value.
 | Pipe, sweep | `SpineTangent` (field `path`), `AllowMultiFace` (a), and where the operation is a loft `Transition` (a) | `Linearize`, `Transformation`, `Sections` |
 | Helical sweep | `AllowMultiFace` (a) | `Tolerance` |
 | Hole | `TaperedAngle` (field `taper`), `AllowMultiFace` (a), `CosmeticThread` (a), `CustomThreadClearance` (a), `ThreadSize` (field `size`) and `ThreadClass` and `ThreadFit` (field `class`) where the stored text is blank, and for a clearance hole `ModelThread`, `ThreadDirection`, `ThreadDepth`, `ThreadDepthType` (a) | |
-| Fillet | `Edges` (a), a list of an edge number and its two radii, where the result does not show the end that each radius is at | |
 | Thickness | | `Mode`, `SelfIntersection` |
 | Offset of a solid or a face | `Fill` (a) | `Mode`, `SelfIntersection` |
 | Offset in a plane, an unresolved operation | `Source`, `Value`, `Join`, `Intersection`, `Fill`, `Mode`, `SelfIntersection` (the operands of the offset) | |

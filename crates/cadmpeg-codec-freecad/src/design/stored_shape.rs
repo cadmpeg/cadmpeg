@@ -11,13 +11,13 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
 /// The distance in millimetres below which two stored positions agree.
-pub(super) const POSITION_TOLERANCE: f64 = 1.0e-5;
+const POSITION_TOLERANCE: f64 = 1.0e-5;
 
 /// The shape of an object, in the space of its placement.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct StoredShape {
-    pub(super) faces: usize,
-    pub(super) vertices: Vec<Point3>,
+    faces: usize,
+    vertices: Vec<Point3>,
 }
 
 /// The shape of each body of a model.
