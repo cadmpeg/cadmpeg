@@ -83,12 +83,22 @@ pub(crate) enum FreecadLossCode {
     FeatureOperandNotTransferred,
     /// A `Draft` array does not state its copies as occurrences of its base.
     FeatureArrayCopiesUnstated,
+    /// The numbers of a `Draft` array do not state the layout of its copies.
+    FeatureArrayLayoutUnstated,
+    /// The copies of a polar `Draft` array of 360 degrees are read as equal
+    /// steps of a full turn.
+    FeatureArrayFullTurnAssumed,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
+    /// A sheet metal object cannot be stated in the design layer.
+    FeatureSheetMetalNotTransferred,
     /// The design has no state that identifies a feature's stored output bodies.
     FeatureOutputNotStated,
     /// A revolution has no complete admitted angular construction.
     FeatureRevolutionNotTransferred,
+    /// A wall of the `SheetMetal` add-on whose shape is absent or does not
+    /// follow from its properties, or whose options have no neutral form.
+    FeatureSheetMetalWallNotTransferred,
     /// A removal feature starts from an empty body.
     FeatureRemovalWithoutBase,
     /// A primitive has no admitted local-to-model frame.
@@ -137,6 +147,9 @@ pub(crate) enum FreecadLossCode {
     ParameterStageNotTransferred,
     /// A bound enumeration configuration table is not stated as configurations.
     ParameterConfigurationTableNotTransferred,
+    /// No design parameter holds the target of an `ExpressionEngine` entry;
+    /// the entry stays in the native record.
+    ParameterBindingUnheld,
     /// Sketch geometry record retains a native kind without solved geometry.
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
@@ -217,6 +230,12 @@ pub(crate) enum FreecadLossCode {
     /// A sketch relation states a curve for a point whose position the curve
     /// does not store.
     DesignSketchLocusUnplaced,
+    /// A text that a step takes as its profile is a sketch of the curves of
+    /// its stored outline. The text and its font are not editable.
+    DesignTextOutlineAsCurves,
+    /// The stored outline of a text that a step takes as its profile does not
+    /// make a sketch; the text keeps its native kind.
+    DesignTextOutlineUnstated,
     /// A manufacturing operand is stored and no process field states it.
     ProcessOperandNotTransferred,
 }
@@ -265,9 +284,13 @@ impl FreecadLossCode {
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
             Self::FeatureArrayCopiesUnstated => "feature.array-copies-unstated",
+            Self::FeatureArrayLayoutUnstated => "feature.array-layout-unstated",
+            Self::FeatureArrayFullTurnAssumed => "feature.array-full-turn-assumed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
+            Self::FeatureSheetMetalNotTransferred => "feature.sheet-metal-not-transferred",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
+            Self::FeatureSheetMetalWallNotTransferred => "feature.sheet-metal-wall-not-transferred",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
             Self::ParameterKindUnread => "parameter.kind-unread",
@@ -278,6 +301,7 @@ impl FreecadLossCode {
             Self::ParameterConfigurationTableNotTransferred => {
                 "parameter.configuration-table-not-transferred"
             }
+            Self::ParameterBindingUnheld => "parameter.binding-unheld",
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
             Self::SketchConicNormalAssumed => "sketch.conic-normal-assumed",
@@ -320,6 +344,8 @@ impl FreecadLossCode {
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
+            Self::DesignTextOutlineAsCurves => "design.text-outline-as-curves",
+            Self::DesignTextOutlineUnstated => "design.text-outline-unstated",
             Self::ProcessOperandNotTransferred => "process.operand-not-transferred",
         }
     }
@@ -333,6 +359,7 @@ impl FreecadLossCode {
             | Self::FeatureCyclicHistory
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
+            | Self::FeatureSheetMetalWallNotTransferred
             | Self::FeatureRemovalWithoutBase
             | Self::FeaturePrimitivePlacementUnresolved
             | Self::SketchNativeGeometry
@@ -340,6 +367,7 @@ impl FreecadLossCode {
             | Self::SketchNativeConstraint
             | Self::SketchConstraintBindingConflict
             | Self::PcurveLocationAmbiguous
+            | Self::FeatureSheetMetalNotTransferred
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
             Self::WriterRecordOmitted
             | Self::WriterIntervalAssumed
@@ -368,6 +396,7 @@ impl FreecadLossCode {
             | Self::ParameterDependencyDropped
             | Self::ParameterStageNotTransferred
             | Self::ParameterConfigurationTableNotTransferred
+            | Self::ParameterBindingUnheld
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
@@ -376,6 +405,8 @@ impl FreecadLossCode {
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
             | Self::FeatureArrayCopiesUnstated
+            | Self::FeatureArrayLayoutUnstated
+            | Self::FeatureArrayFullTurnAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated
             | Self::AssemblyPlacementAliasNoncanonical
@@ -409,6 +440,8 @@ impl FreecadLossCode {
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
             | Self::DesignSketchLocusUnplaced
+            | Self::DesignTextOutlineAsCurves
+            | Self::DesignTextOutlineUnstated
             | Self::ProcessOperandNotTransferred => Severity::Warning,
         }
     }
@@ -439,6 +472,7 @@ impl FreecadLossCode {
             Self::FeatureCyclicHistory
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
+            | Self::FeatureSheetMetalWallNotTransferred
             | Self::FeatureRemovalWithoutBase
             | Self::FeaturePrimitivePlacementUnresolved
             | Self::FeatureLinkPlacementUnresolved
@@ -449,7 +483,10 @@ impl FreecadLossCode {
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
             | Self::FeatureArrayCopiesUnstated
+            | Self::FeatureArrayLayoutUnstated
+            | Self::FeatureArrayFullTurnAssumed
             | Self::FeatureNativeValueOmitted
+            | Self::FeatureSheetMetalNotTransferred
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchConicNormalAssumed
             | Self::SketchExternalCacheUnresolved
@@ -465,6 +502,7 @@ impl FreecadLossCode {
             | Self::ParameterDependencyDropped
             | Self::ParameterStageNotTransferred
             | Self::ParameterConfigurationTableNotTransferred
+            | Self::ParameterBindingUnheld
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
@@ -492,7 +530,9 @@ impl FreecadLossCode {
             | Self::DesignSketchOffsetUnbound
             | Self::DesignSketchEntityNative
             | Self::DesignSketchRelationNative
-            | Self::DesignSketchLocusUnplaced => LossTaxonomy::FeatureHistoryRetained,
+            | Self::DesignSketchLocusUnplaced
+            | Self::DesignTextOutlineAsCurves
+            | Self::DesignTextOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
             Self::ProcessOperandNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::AssemblyPlacementAliasNoncanonical => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
@@ -571,9 +611,13 @@ mod tests {
                 "feature.native-kind-retained",
                 "feature.operand-not-transferred",
                 "feature.array-copies-unstated",
+                "feature.array-layout-unstated",
+                "feature.array-full-turn-assumed",
                 "feature.native-value-omitted",
+                "feature.sheet-metal-not-transferred",
                 "feature.output-not-stated",
                 "feature.revolution-not-transferred",
+                "feature.sheet-metal-wall-not-transferred",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
                 "feature.link-placement-unresolved",
@@ -590,6 +634,7 @@ mod tests {
                 "parameter.dependency-dropped",
                 "parameter.stage-not-transferred",
                 "parameter.configuration-table-not-transferred",
+                "parameter.binding-unheld",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
                 "sketch.conic-normal-assumed",
@@ -625,6 +670,8 @@ mod tests {
                 "design.sketch-entity-native",
                 "design.sketch-relation-native",
                 "design.sketch-locus-unplaced",
+                "design.text-outline-as-curves",
+                "design.text-outline-unstated",
                 "process.operand-not-transferred",
             ]
         );

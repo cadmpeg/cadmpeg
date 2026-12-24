@@ -12,6 +12,8 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 
@@ -114,55 +116,66 @@ pub(crate) fn loft_groups<'a>(
     })
 }
 
-pub(super) fn spatial_sketch_entity_endpoints(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    entity: &crate::design::sketches::SpatialSketchEntity,
-) -> Result<Option<[Point3; 2]>, CodecError> {
-    match &entity.geometry {
-        SpatialSketchGeometry::Line { start, end } => Ok(Some([start.get(), end.get()])),
+/// The angles or the knot parameters of the ends of an arc or an open spline.
+fn spatial_curve_range(geometry: &SpatialSketchGeometry) -> Option<[f64; 2]> {
+    match geometry {
+        SpatialSketchGeometry::Arc {
+            start_angle,
+            end_angle,
+            ..
+        } => Some([start_angle.get(), end_angle.get()]),
+        SpatialSketchGeometry::Nurbs { curve } if !curve.periodic() => {
+            let degree = usize::try_from(curve.degree()).ok()?;
+            Some([curve.knots()[degree], curve.knots()[curve.pole_count()]])
+        }
+        _ => None,
+    }
+}
+
+/// The point of an arc or a spline at an angle or a knot parameter.
+fn spatial_curve_point(
+    ctx: &DecodeContext<'_>,
+    geometry: &SpatialSketchGeometry,
+    at: f64,
+) -> Result<Option<Point3>, CodecError> {
+    match geometry {
         SpatialSketchGeometry::Arc {
             center,
             normal,
             reference_direction,
             radius,
-            start_angle,
-            end_angle,
+            ..
         } => {
-            let normal = normal.as_raw();
             let reference_direction = reference_direction.as_raw();
-            let transverse = normal.cross(*reference_direction);
-            let at = |angle: f64| {
-                center.translated(
-                    reference_direction.scale(angle.cos()) + transverse.scale(angle.sin()),
-                    radius.get(),
-                )
-            };
-            Ok(Some([at(start_angle.get()), at(end_angle.get())]))
+            let transverse = normal.as_raw().cross(*reference_direction);
+            Ok(Some(center.translated(
+                reference_direction.scale(at.cos()) + transverse.scale(at.sin()),
+                radius.get(),
+            )))
         }
-        SpatialSketchGeometry::Nurbs { curve } if !curve.periodic() => {
-            let Ok(degree) = usize::try_from(curve.degree()) else {
-                return Ok(None);
-            };
-            let start = curve.knots()[degree];
-            let end = curve.knots()[curve.pole_count()];
-            let Some(first) =
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, curve, start),
-                )?)?
-            else {
-                return Ok(None);
-            };
-            let Some(last) =
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, curve, end),
-                )?)?
-            else {
-                return Ok(None);
-            };
-            Ok(Some([first.get(), last.get()]))
-        }
+        SpatialSketchGeometry::Nurbs { curve } => Ok(cadmpeg_ir::eval::finite_or_refusal(
+            cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, curve, at),
+            )?,
+        )?
+        .map(cadmpeg_ir::units::FinitePoint3::get)),
         _ => Ok(None),
     }
+}
+
+fn spatial_sketch_entity_endpoints(
+    ctx: &DecodeContext<'_>,
+    geometry: &SpatialSketchGeometry,
+) -> Result<Option<[Point3; 2]>, CodecError> {
+    if let SpatialSketchGeometry::Line { start, end } = geometry {
+        return Ok(Some([start.get(), end.get()]));
+    }
+    let Some([start, end]) = spatial_curve_range(geometry) else {
+        return Ok(None);
+    };
+    let start = spatial_curve_point(ctx, geometry, start)?;
+    let end = spatial_curve_point(ctx, geometry, end)?;
+    Ok(start.zip(end).map(|(start, end)| [start, end]))
 }
 
 /// Closed profiles of one spatial sketch, or `None` when the chain search
@@ -200,110 +213,67 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
                 }
             }
             _ => {
-                if let Some(ends) = spatial_sketch_entity_endpoints(ctx, entity)? {
+                if let Some(ends) = spatial_sketch_entity_endpoints(ctx, &entity.geometry)? {
                     edges.push((entity, ends));
                 }
             }
         }
     }
-    let close = |a: Point3, b: Point3| (a.x - b.x).hypot(a.y - b.y).hypot(a.z - b.z) <= tolerance;
-    let mut unused = FastSet::default();
-    for index in 0..edges.len() {
-        unused.insert(index);
+    edges.sort_by(|a, b| a.0.id().cmp(b.0.id()));
+    if !budget.charge_by(edges.len()) {
+        return Ok(None);
     }
-    loop {
-        if !budget.charge_by(unused.len()) {
-            return Ok(None);
-        }
-        let Some(&first) = unused
-            .iter()
-            .min_by(|a, b| edges[**a].0.id().cmp(edges[**b].0.id()))
-        else {
-            break;
-        };
-        unused.remove(&first);
-        let mut uses = Vec::new();
-        uses.push((first, false));
-        let start = edges[first].1[0];
-        let mut end = edges[first].1[1];
-        while !close(end, start) {
-            if !budget.charge_by(unused.len()) {
-                return Ok(None);
-            }
-            let mut candidate = None;
-            let mut ambiguous = false;
-            for &index in &unused {
-                let [candidate_start, candidate_end] = edges[index].1;
-                let match_ = if close(end, candidate_start) {
-                    Some((index, false))
-                } else if close(end, candidate_end) {
-                    Some((index, true))
-                } else {
-                    None
-                };
-                if let Some(match_) = match_ {
-                    if candidate.replace(match_).is_some() {
-                        ambiguous = true;
-                        break;
-                    }
-                }
-            }
-            if ambiguous {
-                break;
-            }
-            let Some(next) = candidate else {
-                break;
-            };
-            unused.remove(&next.0);
-            uses.push(next);
-            end = if next.1 {
-                edges[next.0].1[0]
-            } else {
-                edges[next.0].1[1]
-            };
-        }
-        if !budget.charge_by(edges.len()) {
-            return Ok(None);
-        }
-        let start_degree = edges
-            .iter()
-            .filter(|(_, [edge_start, edge_end])| {
-                close(*edge_start, start) || close(*edge_end, start)
-            })
-            .count();
-        if !close(end, start) || uses.len() < 3 || start_degree != 2 {
+    let mut joints = PointGrid::<Point3, 3>::new(tolerance);
+    let ends = edges
+        .iter()
+        .map(|(_, ends)| ends.map(|end| joints.weld(end)))
+        .collect::<Vec<_>>();
+    let is_line =
+        |edge: usize| matches!(edges[edge].0.geometry, SpatialSketchGeometry::Line { .. });
+    for uses in loops(&ends).closed {
+        if uses.len() < 2 || !bounds_area(&uses, is_line) {
             continue;
         }
-        let point_for = |(index, reversed): &(usize, bool)| edges[*index].1[usize::from(*reversed)];
-        let origin = point_for(&uses[0]);
+        let mut points = Vec::new();
+        for link in &uses {
+            let (entity, ends) = &edges[link.curve];
+            points.push(ends[usize::from(link.reversed)]);
+            // Two joints span no plane; the middle of an arc or a spline does.
+            if uses.len() == 2 {
+                if let Some([start, end]) = spatial_curve_range(&entity.geometry) {
+                    let middle = f64::midpoint(start, end);
+                    points.extend(spatial_curve_point(ctx, &entity.geometry, middle)?);
+                }
+            }
+        }
+        let origin = points[0];
         let mut normal = Vector3::new(0.0, 0.0, 0.0);
-        for pair in uses[1..].windows(2) {
-            let a = point_for(&pair[0]).vector_from(origin);
-            let b = point_for(&pair[1]).vector_from(origin);
+        for pair in points[1..].windows(2) {
+            let a = pair[0].vector_from(origin);
+            let b = pair[1].vector_from(origin);
             normal = normal + a.cross(b);
         }
         let normal_length = normal.norm();
-        let first_end = edges[uses[0].0].1[1];
-        let u = first_end.vector_from(origin);
+        let u = edges[uses[0].curve].1[1].vector_from(origin);
         let u_length = u.norm();
         if normal_length <= tolerance || u_length <= tolerance {
             continue;
         }
         normal = normal.scale(1.0 / normal_length);
         let u_axis = u.scale(1.0 / u_length);
-        if uses
+        if points
             .iter()
-            .any(|use_| point_for(use_).vector_from(origin).dot(normal).abs() > tolerance)
+            .any(|point| point.vector_from(origin).dot(normal).abs() > tolerance)
         {
             continue;
         }
-        let mut boundary = Vec::new();
-        for (index, reversed) in uses {
-            boundary.push(SpatialSketchEntityUse {
-                entity: edges[index].0.id().clone(),
-                reversed,
-            });
-        }
+        let boundary = uses
+            .iter()
+            .map(|link| SpatialSketchEntityUse {
+                entity: edges[link.curve].0.id().clone(),
+                reversed: link.reversed,
+            })
+            .collect();
         if let Some(profile) = SpatialSketchProfile::new(origin, normal, u_axis, boundary) {
             profiles.push(profile);
         }

@@ -227,18 +227,65 @@ pub(crate) struct DesignSurfaceTrimChainRecord {
     pub(crate) frame_length: u64,
 }
 
-/// One source `BRep` cell entry in a `SurfaceTrim` cell table.
+/// One entry of a `SurfaceTrim` cell table: a record that generates topology of
+/// the operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct DesignSurfaceTrimCellEntry {
-    /// Indexed cell-record identity.
+    /// Indexed identity of the generating record.
     pub(crate) record_index: u32,
-    /// Byte offset of the marked cell-record reference.
+    /// Byte offset of the marked reference to the record.
     pub(crate) record_reference_offset: u64,
-    /// One-based entry value; a removed-cell partition ordinal when the entry count is below the trailing value.
+    /// One-based entry value. The names of the topology that the record
+    /// generates have this value as their token.
     pub(crate) ordinal: u64,
     /// Byte offset of the serialized entry ordinal.
     pub(crate) ordinal_offset: u64,
 }
+
+/// One piece of a face that a `SurfaceTrim` operation removes.
+///
+/// A removed region is connected and can have pieces of several faces.
+///
+/// The recipe of a removed piece names the piece itself by its first operand:
+/// the name of the divided face, whose token integer is the one-based number
+/// of the piece.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignSurfaceTrimPiece {
+    /// Position of the removed region in the scope's run of piece lists.
+    pub(crate) region_ordinal: u32,
+    /// Indexed record of the bounded-face recipe of the piece.
+    pub(crate) record_index: u32,
+    /// Persistent token of the divided face.
+    pub(crate) token: String,
+    /// One-based number of the piece in the partition of the face.
+    pub(crate) number: std::num::NonZeroU32,
+    /// Design references of the divided face.
+    pub(crate) design_references: Vec<i64>,
+    /// The partition of the face, read from the states around the operation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_trim_partition"
+    )]
+    pub(crate) partition: Option<DesignSurfaceTrimPartition>,
+}
+
+/// The face that a trim divides and the number of its pieces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignSurfaceTrimPartition {
+    /// Stable slot of the face in the state before the trim.
+    pub(crate) face_slot: i64,
+    /// Number of the pieces.
+    pub(crate) piece_count: u32,
+}
+
+cadmpeg_core::named_optional_field!(
+    deserialize_trim_partition,
+    DesignSurfaceTrimPartition,
+    "partition"
+);
 
 /// Exact auxiliary carrier of a `SurfaceTrim` operation.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
@@ -250,7 +297,7 @@ pub(crate) struct DesignSurfaceTrimOperation {
     pub(crate) scope_record_index: u32,
     /// The scope's record-timestamp table and the indexed record that follows it.
     pub(crate) chain_records: [DesignSurfaceTrimChainRecord; 2],
-    /// Indexed record carrying the counted BRep-cell table.
+    /// Indexed record carrying the counted cell table.
     pub(crate) cell_table_record_index: u32,
     /// Byte offset of the cell-table primary header.
     cell_table_byte_offset: u64,
@@ -272,6 +319,8 @@ pub(crate) struct DesignSurfaceTrimOperation {
     pub(crate) trailing_value_offset: u64,
     /// Byte offset of the zero value after `trailing_value`.
     pub(crate) trailing_zero_offset: u64,
+    /// Pieces that the operation removes, in region and list order.
+    pub(crate) removed_pieces: Vec<DesignSurfaceTrimPiece>,
 }
 
 #[cfg(test)]
@@ -298,6 +347,7 @@ impl Clone for DesignSurfaceTrimOperation {
             trailing_value: self.trailing_value,
             trailing_value_offset: self.trailing_value_offset,
             trailing_zero_offset: self.trailing_zero_offset,
+            removed_pieces: self.removed_pieces.clone(),
         }
     }
 }
@@ -318,6 +368,8 @@ struct DesignSurfaceTrimOperationRef<'a> {
     trailing_value: u32,
     trailing_value_offset: u64,
     trailing_zero_offset: u64,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    removed_pieces: &'a [DesignSurfaceTrimPiece],
 }
 
 impl Serialize for DesignSurfaceTrimOperation {
@@ -337,6 +389,7 @@ impl Serialize for DesignSurfaceTrimOperation {
             trailing_value: self.trailing_value,
             trailing_value_offset: self.trailing_value_offset,
             trailing_zero_offset: self.trailing_zero_offset,
+            removed_pieces: &self.removed_pieces,
         }
         .serialize(serializer)
     }
@@ -350,7 +403,7 @@ pub(crate) struct DesignSurfaceTrimOperationWire {
     pub(crate) scope_record_index: u32,
     /// The scope's record-timestamp table and the indexed record that follows it.
     pub(crate) chain_records: [DesignSurfaceTrimChainRecord; 2],
-    /// Indexed record carrying the counted BRep-cell table.
+    /// Indexed record carrying the counted cell table.
     pub(crate) cell_table_record_index: u32,
     /// Byte offset of the cell-table primary header.
     pub(crate) cell_table_byte_offset: u64,
@@ -372,6 +425,9 @@ pub(crate) struct DesignSurfaceTrimOperationWire {
     pub(crate) trailing_value_offset: u64,
     /// Byte offset of the zero value after `trailing_value`.
     pub(crate) trailing_zero_offset: u64,
+    /// Pieces that the operation removes, in region and list order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) removed_pieces: Vec<DesignSurfaceTrimPiece>,
 }
 
 impl TryFrom<DesignSurfaceTrimOperationWire> for DesignSurfaceTrimOperation {
@@ -394,6 +450,7 @@ impl TryFrom<DesignSurfaceTrimOperationWire> for DesignSurfaceTrimOperation {
             trailing_value: wire.trailing_value,
             trailing_value_offset: wire.trailing_value_offset,
             trailing_zero_offset: wire.trailing_zero_offset,
+            removed_pieces: wire.removed_pieces,
         })
     }
 }
@@ -416,10 +473,12 @@ impl From<DesignSurfaceTrimOperation> for DesignSurfaceTrimOperationWire {
             trailing_value: value.trailing_value,
             trailing_value_offset: value.trailing_value_offset,
             trailing_zero_offset: value.trailing_zero_offset,
+            removed_pieces: value.removed_pieces,
         }
     }
 }
 
+#[cfg(test)]
 impl DesignSurfaceTrimOperation {
     pub(crate) fn cell_entries(&self) -> &[DesignSurfaceTrimCellEntry] {
         self.cell_entries.as_slice()
@@ -759,6 +818,7 @@ mod tests {
             trailing_value: 10,
             trailing_value_offset: 110,
             trailing_zero_offset: 114,
+            removed_pieces: Vec::new(),
         })
         .unwrap()
     }

@@ -29,6 +29,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::carchive::declaration::schema_one_declarations;
 use crate::design_read::relations::{
     SketchConstraint, SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchLocus,
     SketchNativeOperand, SketchSameCoordinate,
@@ -551,24 +552,12 @@ pub(crate) fn operand_kind(
 }
 
 pub(crate) fn handle_declarations(payload: &[u8]) -> Vec<(usize, String)> {
-    let finder = memchr::memmem::Finder::new(&[0xff, 0xff, 0x01, 0x00]);
-    let mut out = Vec::new();
-    let mut offset = 0;
-    while let Some(found) = payload.get(offset..).and_then(|rest| finder.find(rest)) {
-        let at = offset + found;
-        if let Some(length) = View::u16_le_at(payload, at + 4).map(usize::from) {
-            if let Some(name) = payload.get(at + 6..at + 6 + length) {
-                if name.starts_with(b"sg")
-                    && name.ends_with(b"Handle")
-                    && name.iter().all(u8::is_ascii_alphanumeric)
-                {
-                    out.push((at, String::from_utf8_lossy(name).into_owned()));
-                }
-            }
-        }
-        offset = at + 1;
-    }
-    out
+    schema_one_declarations(payload)
+        .filter(|declaration| {
+            declaration.name.starts_with("sg") && declaration.name.ends_with("Handle")
+        })
+        .map(|declaration| (declaration.offset, declaration.name.to_owned()))
+        .collect()
 }
 
 /// Native coordinates (metres) of a local point record with tag `1e 00`.
@@ -1171,10 +1160,7 @@ pub(super) fn project_relation_tables_with_cache(
             .or_insert(index);
     }
     for (lane, sketches) in lanes.iter().zip(&tables) {
-        let lane_key = lane
-            .id
-            .rsplit_once('#')
-            .map_or(lane.id.as_str(), |(_, key)| key);
+        let lane_key = lane.key();
         let markers_by_offset = lane
             .sketch_entities
             .iter()

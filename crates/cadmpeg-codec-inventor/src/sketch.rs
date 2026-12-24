@@ -9,6 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
 use serde::ser::SerializeMap;
@@ -4275,7 +4276,8 @@ fn placed_endpoint_refs(
         PmDcSketchEntityKind::Line { points, .. } => {
             points.references().get(..2).unwrap_or(&[]).to_vec()
         }
-        PmDcSketchEntityKind::Circle { points, .. } => match curve_ends(points) {
+        PmDcSketchEntityKind::Circle { points, .. }
+        | PmDcSketchEntityKind::Ellipse { points, .. } => match curve_ends(points) {
             Some(CurveEnds::Bounded(..)) => points.references()[..2].to_vec(),
             _ => return Vec::new(),
         },
@@ -4291,7 +4293,11 @@ fn placed_endpoint_refs(
             endpoint_refs.push(value.id());
         }
     }
-    if placement.mirrored() && matches!(entity.kind, PmDcSketchEntityKind::Circle { .. }) {
+    let round = matches!(
+        entity.kind,
+        PmDcSketchEntityKind::Circle { .. } | PmDcSketchEntityKind::Ellipse { .. }
+    );
+    if placement.mirrored() && round {
         endpoint_refs.reverse();
     }
     endpoint_refs
@@ -4365,153 +4371,51 @@ pub(crate) fn project_placement(
     read::SketchAxes::new(axes.origin, axes.normal, axes.u_axis)
 }
 
+/// The closed profiles of the curves of one sketch, by their first curve: each
+/// closed curve, and each loop of curves that share end records. A curve with a
+/// free end does not take the loop that it hangs on.
 fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
-    let source_positions = entities
-        .iter()
-        .enumerate()
-        .map(|(index, entity)| (entity.id.as_str(), index))
-        .collect::<HashMap<_, _>>();
     let mut profiles = Vec::new();
-    for entity in entities
-        .iter()
-        .filter(|entity| !entity.construction)
-        .filter(|entity| {
-            matches!(
-                entity.curve.planar,
-                Some(PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. })
-            ) || spline::is_closed(&entity.curve)
-        })
-    {
-        profiles.push(vec![read::CurveUse {
-            entity: entity.id.clone(),
-            reversed: false,
-        }]);
-    }
-    let lines = entities
-        .iter()
-        .copied()
-        .filter(|entity| !entity.construction)
-        .filter(|entity| {
-            matches!(
-                entity.curve.planar,
-                Some(
-                    PlanarCurve::Line { .. }
-                        | PlanarCurve::Arc { .. }
-                        | PlanarCurve::Ellipse { range: Some(_), .. },
-                )
-            )
-        })
-        .filter(|entity| entity.endpoint_refs.len() == 2)
-        .collect::<Vec<_>>();
-    let mut adjacency = HashMap::<&str, Vec<usize>>::new();
-    for (index, line) in lines.iter().enumerate() {
-        for endpoint in &line.endpoint_refs {
-            adjacency.entry(endpoint.as_str()).or_default().push(index);
-        }
-    }
-    let mut visited = HashSet::new();
-    for start_index in 0..lines.len() {
-        if visited.contains(&start_index) {
+    let mut curves = Vec::new();
+    let mut ends = Vec::new();
+    for (position, entity) in entities.iter().enumerate() {
+        if entity.construction || entity.is_point() {
             continue;
         }
-        let component = line_component(start_index, &lines, &adjacency);
-        if component.iter().any(|index| {
-            lines[*index]
-                .endpoint_refs
-                .iter()
-                .any(|point| adjacency.get(point.as_str()).map_or(0, Vec::len) != 2)
-        }) {
-            for index in component {
-                visited.insert(index);
-            }
-            continue;
+        let closed = matches!(
+            entity.curve.planar,
+            Some(PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. })
+        ) || spline::is_closed(&entity.curve);
+        if closed {
+            let whole = read::CurveUse {
+                entity: entity.id.clone(),
+                reversed: false,
+            };
+            profiles.push((position, vec![whole]));
+        } else if let (Some(_), [start, end]) =
+            (&entity.curve.planar, entity.endpoint_refs.as_slice())
+        {
+            curves.push(position);
+            ends.push([start.as_str(), end.as_str()]);
         }
-        let first = lines[start_index];
-        let start_point = first.endpoint_refs[0].as_str();
-        let mut point = first.endpoint_refs[1].as_str();
-        let mut current = start_index;
-        let mut loop_uses = vec![read::CurveUse {
-            entity: first.id.clone(),
-            reversed: false,
-        }];
-        visited.insert(current);
-        while point != start_point {
-            let Some(next) = adjacency
-                .get(point)
-                .and_then(|indices| indices.iter().copied().find(|index| *index != current))
-            else {
-                loop_uses.clear();
-                break;
-            };
-            if visited.contains(&next) {
-                loop_uses.clear();
-                break;
-            }
-            let line = lines[next];
-            let reversed = line.endpoint_refs[1] == point;
-            point = if reversed {
-                line.endpoint_refs[0].as_str()
-            } else {
-                line.endpoint_refs[1].as_str()
-            };
-            current = next;
-            visited.insert(next);
-            loop_uses.push(read::CurveUse {
-                entity: line.id.clone(),
-                reversed,
+    }
+    let is_line = |curve: usize| {
+        matches!(
+            entities[curves[curve]].curve.planar,
+            Some(PlanarCurve::Line { .. })
+        )
+    };
+    for links in loops(&ends).closed {
+        if links.len() > 1 && bounds_area(&links, is_line) {
+            let uses = links.iter().map(|link| read::CurveUse {
+                entity: entities[curves[link.curve]].id.clone(),
+                reversed: link.reversed,
             });
-        }
-        // Two lines between the same two points bound no area; an arc with
-        // one other curve does.
-        let encloses = loop_uses.len() >= 3
-            || (loop_uses.len() == 2
-                && component.iter().any(|index| {
-                    matches!(lines[*index].curve.planar, Some(PlanarCurve::Arc { .. }))
-                }));
-        for index in component {
-            visited.insert(index);
-        }
-        if encloses && point == start_point {
-            profiles.push(loop_uses);
+            profiles.push((curves[links[0].curve], uses.collect()));
         }
     }
-    profiles.sort_unstable_by(|left, right| {
-        let key = |profile: &Vec<read::CurveUse>| {
-            let first = profile
-                .iter()
-                .filter_map(|entity| source_positions.get(entity.entity.as_str()))
-                .copied()
-                .min();
-            // A profile whose entities state no source position sorts after every
-            // profile that states one.
-            (first.is_none(), first)
-        };
-        key(left).cmp(&key(right))
-    });
-    profiles
-}
-
-fn line_component(
-    start: usize,
-    lines: &[&read::ReadEntity],
-    adjacency: &HashMap<&str, Vec<usize>>,
-) -> HashSet<usize> {
-    let mut component = HashSet::from([start]);
-    let mut expanded = HashSet::new();
-    let mut pending = vec![start];
-    while let Some(index) = pending.pop() {
-        for point in &lines[index].endpoint_refs {
-            if !expanded.insert(point.as_str()) {
-                continue;
-            }
-            for &neighbour in adjacency.get(point.as_str()).into_iter().flatten() {
-                if component.insert(neighbour) {
-                    pending.push(neighbour);
-                }
-            }
-        }
-    }
-    component
+    profiles.sort_by_key(|(first, _)| *first);
+    profiles.into_iter().map(|(_, uses)| uses).collect()
 }
 
 /// A rigid placement of block-definition geometry in its consuming sketch,
@@ -4803,6 +4707,7 @@ use cadmpeg_core::serde_erase::json as json_wire;
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod profile_loops;
     pub(crate) mod repeated_blocks;
     use super::{
         block_curve_offsets, block_definition_curves, distinct_operand_keys, entity_endpoint_refs,
@@ -4852,47 +4757,6 @@ pub(crate) mod tests {
 
     fn circle_profile_entity() -> super::read::ReadEntity {
         test_entity(1, test_circle())
-    }
-
-    #[test]
-    fn line_component_collects_a_single_line() {
-        let mut entity = test_entity(2, test_line());
-        entity.endpoint_refs = vec!["point-a".into(), "point-b".into()];
-        let adjacency = std::collections::HashMap::from([
-            ("point-a", vec![0_usize]),
-            ("point-b", vec![0_usize]),
-        ]);
-        assert_eq!(super::line_component(0, &[&entity], &adjacency).len(), 1);
-    }
-
-    #[test]
-    fn lines_sharing_one_endpoint_form_one_component_and_no_profile() {
-        const LINES: u32 = 1 << 14;
-        let lines = (0..LINES)
-            .map(|ordinal| {
-                let mut line = test_entity(
-                    ordinal,
-                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
-                        start: finite_point(0.0, 0.0),
-                        end: finite_point(1.0, f64::from(ordinal)),
-                    },
-                );
-                line.endpoint_refs = vec!["hub".to_owned(), format!("tip-{ordinal}")];
-                line
-            })
-            .collect::<Vec<_>>();
-        let entities = lines.iter().collect::<Vec<_>>();
-        let mut adjacency = std::collections::HashMap::<&str, Vec<usize>>::new();
-        for (index, line) in lines.iter().enumerate() {
-            for endpoint in &line.endpoint_refs {
-                adjacency.entry(endpoint.as_str()).or_default().push(index);
-            }
-        }
-
-        let component = super::line_component(0, &entities, &adjacency);
-
-        assert_eq!(component, (0..entities.len()).collect());
-        assert!(super::build_profiles(&entities).is_empty());
     }
 
     #[test]
