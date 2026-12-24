@@ -103,6 +103,9 @@ pub(crate) enum F3dLossCode {
     SceneOverrideAmbiguous,
     /// A displayed path has no neutral occurrence.
     SceneOverrideUnbound,
+    /// A displayed path continues inside an external document that the decode
+    /// did not read.
+    SceneOverrideDocumentUnread,
     /// A direct operation-table pose is applied uniformly to its definition.
     OperationPoseApplied,
     /// A version-four operation table is applied with its path-ordinal value read as leaving the pose unchanged.
@@ -1814,6 +1817,7 @@ impl F3dLossCode {
             Self::EdgeTangentDatumAssumed => "feature.edge-flange-tangent-datum-assumed",
             Self::SceneOverrideAmbiguous => "scene.override-ambiguous",
             Self::SceneOverrideUnbound => "scene.override-unbound",
+            Self::SceneOverrideDocumentUnread => "scene.override-document-unread",
             Self::ScopeOwnerUnresolved => "scope.owner-unresolved",
             Self::ScopeOutputOwnerMismatch => "scope.output-owner-mismatch",
             Self::ScopeOutputOwnerUnresolved => "scope.output-owner-unresolved",
@@ -2935,7 +2939,9 @@ impl F3dLossCode {
             Self::SettingsLengthUnitCustomAssumed => Severity::Warning,
             Self::SettingsLengthUnitRecordZeroAssumed => Severity::Warning,
             Self::SettingsLengthUnitPrefixAssumed => Severity::Warning,
-            Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => Severity::Info,
+            Self::SceneOverrideAmbiguous
+            | Self::SceneOverrideUnbound
+            | Self::SceneOverrideDocumentUnread => Severity::Info,
             Self::ScopeOutputOwnerMismatch | Self::ScopeSketchOwnerMismatch => Severity::Warning,
             Self::WriterAppearancePropertiesOmitted => Severity::Warning,
             Self::WriterProceduralReduced => Severity::Warning,
@@ -3721,6 +3727,7 @@ impl F3dLossCode {
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => {
                 LossTaxonomy::FeatureHistoryRetained
             }
+            Self::SceneOverrideDocumentUnread => LossTaxonomy::AssemblyComponentsExternal,
             Self::ScopeOutputOwnerMismatch
             | Self::ScopeOutputOwnerUnresolved
             | Self::ScopeSketchOwnerMismatch => LossTaxonomy::FeatureHistoryRetained,
@@ -4597,6 +4604,7 @@ mod tests {
                 "feature.convert-rule-assumed",
                 "scene.override-ambiguous",
                 "scene.override-unbound",
+                "scene.override-document-unread",
                 "assembly.operation-table-pose",
                 "assembly.operation-table-path-ordinal-assumed",
                 "assembly.operation-table-version-assumed",
