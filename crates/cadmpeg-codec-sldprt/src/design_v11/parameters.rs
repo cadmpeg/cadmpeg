@@ -417,6 +417,29 @@ impl<'a> Decoded<'a> {
         typed(*first).map(|(_, value)| (value, unread))
     }
 
+    /// Whether every scalar that the history feature `feature` holds under
+    /// `name` is a plain real (`moScalerParameter_c`) of the value `real`, and
+    /// no record of one states another class. Two lanes that hold one
+    /// dimension can leave its parameter bound to no scalar.
+    fn named_real(&self, feature: &str, name: &str, real: f64) -> bool {
+        let scalars = self.named.get(&(feature, name));
+        scalars.is_some_and(|scalars| {
+            !scalars.is_empty()
+                && scalars.iter().all(|scalar| {
+                    let stated = match scalar.stated {
+                        Some(Statement::Contested) => false,
+                        Some(Statement::Parameter(stated) | Statement::Assumed(stated)) => {
+                            stated.class() == ArchiveParameterClass::Scaler
+                        }
+                        None => true,
+                    };
+                    stated
+                        && scalar.class == Some(ArchiveParameterClass::Scaler)
+                        && scalar.value.is_some_and(|value| same_stored(value, real))
+                })
+        })
+    }
+
     /// The cache of a dimension whose kind no record states: the value of the
     /// decoder's parameter of the same id and name where a stored record gave
     /// it, in the variant a `Native` kind holds it in (§5.12): a real as
@@ -2007,10 +2030,18 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
                         assumed = from_lane;
                         Some((kind, value))
                     }
-                    _ => Some((
-                        ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND)),
-                        ParameterValue::Number(FiniteReal::new(real.get())?),
-                    )),
+                    read => {
+                        let plain = read.is_ok()
+                            && readings
+                                .decoded
+                                .named_real(&entry.feature.id, name, real.get());
+                        let kind = if plain {
+                            ValueKind::Quantity(Quantity::REAL)
+                        } else {
+                            ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND))
+                        };
+                        Some((kind, ParameterValue::Number(FiniteReal::new(real.get())?)))
+                    }
                 }
             }
             Stored::Integer(integer) => {

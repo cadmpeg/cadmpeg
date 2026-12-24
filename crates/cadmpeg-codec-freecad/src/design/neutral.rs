@@ -7,11 +7,12 @@ use std::ops::Range;
 
 use cadmpeg_ir::design::edit::parameter_expression_matches;
 use cadmpeg_ir::design::expr::{
-    self, format_number, format_unit, shortest_decimal, Expression, ExpressionDialect, Node,
+    self, format_unit, shortest_decimal, Expression, ExpressionDialect, Node,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 
-use super::cell_content::formula::{self, Kind, Path};
+use super::cell_content::formula::{self, Kind, Scope};
+use super::cell_content::neutral;
 
 /// The unit in which `FreeCAD` stores a quantity.
 pub(crate) fn stored_unit(quantity: Quantity) -> Unit {
@@ -129,15 +130,17 @@ impl<R: Clone + PartialEq> Operands<R> {
     /// The formula `node`, whose result has the kind `kind`, as a neutral tree
     /// of the value that `FreeCAD` gives the property `assigned`, or of the
     /// result where the formula sets no typed property. `None` where a construct
-    /// has no neutral form, or where the kinds do not agree.
+    /// has no neutral form, or where the kinds do not agree. `scope` gives the
+    /// kinds that the paths of the formula name.
     pub(crate) fn neutral(
         &self,
         node: &formula::Node<'_>,
+        scope: &mut dyn Scope,
         kind: Kind,
         assigned: Option<&Assigned<'_>>,
     ) -> Option<Node<R>> {
         let mut operands = Vec::<&Operand<R>>::new();
-        let text = neutral_text(node, &mut |path| {
+        let text = neutral::text(node, scope, &mut |path| {
             let (_, operand) = self.0.get(&path.span.start)?;
             let index = operands
                 .iter()
@@ -223,50 +226,4 @@ impl Assigned<'_> {
 
 fn one(unit: &Unit) -> String {
     format!("1[{}]", format_unit(unit))
-}
-
-/// The neutral text of a formula of numbers, units, the constants `pi` and
-/// `e`, paths whose text `reference` gives, signs, groups, and `+ - * / ^`.
-/// Each operation is parenthesized, since the neutral syntax binds `^` tighter
-/// than a sign.
-fn neutral_text(
-    node: &formula::Node<'_>,
-    reference: &mut dyn FnMut(&Path) -> Option<String>,
-) -> Option<String> {
-    use formula::{Node as Formula, Operator};
-    Some(match node {
-        Formula::Number { text, unit } => {
-            let number = format_number(text.replace(',', ".").parse().ok()?).ok()?;
-            match unit {
-                None => number,
-                Some(unit) => format!("{number}[{}]", unit.spelling()?),
-            }
-        }
-        Formula::Constant { name, unit, .. } if matches!(*name, "pi" | "e") => match unit {
-            None => (*name).to_owned(),
-            Some(unit) => format!("({name} * 1[{}])", unit.spelling()?),
-        },
-        Formula::Path(path) => reference(path)?,
-        Formula::Negate(inner) => format!("(-({}))", neutral_text(inner, reference)?),
-        Formula::Plus(inner) | Formula::Group(inner) => {
-            format!("({})", neutral_text(inner, reference)?)
-        }
-        Formula::Binary { op, left, right } => {
-            let symbol = match op {
-                Operator::Add => "+",
-                Operator::Subtract => "-",
-                Operator::Multiply => "*",
-                Operator::Divide => "/",
-                Operator::Power => "^",
-                Operator::Remainder | Operator::Equal | Operator::Order => return None,
-            };
-            let left = neutral_text(left, reference)?;
-            let right = match right.as_ref() {
-                Formula::Unit(unit) => format!("1[{}]", unit.spelling()?),
-                right => neutral_text(right, reference)?,
-            };
-            format!("({left} {symbol} {right})")
-        }
-        _ => return None,
-    })
 }

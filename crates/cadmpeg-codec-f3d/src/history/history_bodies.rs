@@ -118,7 +118,11 @@ pub(crate) fn derived_base_snapshots(
         let Some(topology) = history.topology(state) else {
             continue;
         };
-        let [slot] = topology.bodies.as_slice() else {
+        let Some(&slot) = topology
+            .bodies
+            .first()
+            .filter(|_| topology.bodies.len() == 1)
+        else {
             continue;
         };
         let source = *source_of_blob.entry(blob).or_insert_with(|| {
@@ -139,7 +143,7 @@ pub(crate) fn derived_base_snapshots(
                 feature: crate::record_ids::neutral_feature_id(scope),
                 source,
                 state: current,
-                slot: *slot,
+                slot,
             });
         }
     }

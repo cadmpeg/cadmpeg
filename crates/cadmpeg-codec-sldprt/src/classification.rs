@@ -587,6 +587,20 @@ pub(crate) fn classify_type_token(kind: &str) -> Option<FeatureClass> {
     })
 }
 
+/// Whether `record` is a feature that makes a curve and no sketch.
+pub(crate) fn makes_curve(record: &Feature) -> bool {
+    record.input_class.as_deref() == Some("moRefCurve_c")
+        || matches!(
+            classify(record),
+            Some(
+                FeatureClass::Helix
+                    | FeatureClass::ProjectedCurve
+                    | FeatureClass::CompositeCurve
+                    | FeatureClass::EquationCurve
+            )
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::TreeNodeRole;
@@ -1009,6 +1023,19 @@ mod tests {
                 FeatureInputClassRole::Native,
                 "missing role for {name}"
             );
+        }
+    }
+
+    #[test]
+    fn a_curve_feature_makes_a_curve_and_a_sketch_makes_none() {
+        for (class, curve) in [
+            ("moHelix_c", true),
+            ("moRefCurve_c", true),
+            ("moCompositeCurve_c", true),
+            ("moProfileFeature_c", false),
+        ] {
+            let record = crate::test_support::history::classed_feature("curve", 7, Some(class));
+            assert_eq!(super::makes_curve(&record), curve, "{class}");
         }
     }
 }

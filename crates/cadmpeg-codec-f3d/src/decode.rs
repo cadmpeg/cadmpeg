@@ -193,9 +193,9 @@ fn unresolved_dimension_companion_count(
     sources: &DimensionCompanionSources<'_>,
     sketches: &crate::design::sketches::Sketches,
 ) -> usize {
-    use std::collections::{HashMap, HashSet};
+    use crate::history_records::fast_map::{FastMap, FastSet};
 
-    let mut parameters = HashMap::new();
+    let mut parameters = FastMap::default();
 
     for parameter in sources.parameters {
         parameters.insert(
@@ -206,7 +206,7 @@ fn unresolved_dimension_companion_count(
             parameter.kind(),
         );
     }
-    let mut dimension_owners = HashSet::new();
+    let mut dimension_owners = FastSet::default();
     for owner in sources.owners {
         let stream = crate::ids::native_stream(owner.id()).unwrap_or(crate::ids::DEFAULT_STREAM);
         if parameters.get(&(stream, owner.parameter_record_index()))
@@ -216,7 +216,7 @@ fn unresolved_dimension_companion_count(
             dimension_owners.insert((stream, owner.record_index()));
         }
     }
-    let mut typed = HashSet::new();
+    let mut typed = FastSet::default();
     let mut insert_typed = |key| {
         if !typed.contains(&key) {
             typed.insert(key);
@@ -243,7 +243,7 @@ fn unresolved_dimension_companion_count(
                 .map(|constraint| constraint.native_ref.as_deref()),
         )
         .flatten()
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     for frame in sources
         .annotation_frames
         .iter()

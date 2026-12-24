@@ -196,7 +196,7 @@ fn bounded_shell_input() -> (
     use crate::test_support::history::recipe_operand_reference;
 
     let mut input = AsmHistoricalTopology {
-        faces: vec![100, 101, 102, 103],
+        faces: vec![100, 101, 102, 103].into(),
         edges: (10..16).collect(),
         vertices: (1..5).collect(),
         edge_vertices: [
@@ -226,7 +226,7 @@ fn bounded_shell_input() -> (
         let loop_ = face + 100;
         let coedges: Vec<_> = (face * 10..face * 10 + 3).collect();
         input.loops.push(loop_);
-        input.coedges.extend(&coedges);
+        input.coedges.extend(coedges.iter().copied());
         input.face_loops.push(AsmHistoricalRelation {
             owner_ref: face,
             member_refs: vec![loop_],
