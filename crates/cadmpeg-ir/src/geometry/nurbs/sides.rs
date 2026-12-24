@@ -67,7 +67,7 @@ pub const SIDE_CORNERS: [[usize; 2]; 4] = [[0, 1], [1, 2], [3, 2], [0, 3]];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NaturalBoundary {
     collapsed: [bool; 4],
-    seams: [bool; 2],
+    same: [bool; 2],
     counterclockwise: bool,
 }
 
@@ -89,12 +89,10 @@ impl NaturalBoundary {
     /// curve. The loop runs counterclockwise in `(u, v)` for a face on the
     /// side that `∂S/∂u × ∂S/∂v` points to.
     #[must_use]
-    pub fn new(collapsed: [bool; 4], same: [bool; 2], counterclockwise: bool) -> Self {
+    pub const fn new(collapsed: [bool; 4], same: [bool; 2], counterclockwise: bool) -> Self {
         Self {
             collapsed,
-            seams: std::array::from_fn(|side| {
-                same[side] && !collapsed[side] && !collapsed[side + 2]
-            }),
+            same,
             counterclockwise,
         }
     }
@@ -102,7 +100,8 @@ impl NaturalBoundary {
     /// Whether `side` and the side opposite it share one edge.
     #[must_use]
     pub const fn is_seam(&self, side: usize) -> bool {
-        self.seams[side % 2]
+        let side = side % 2;
+        self.same[side] && !self.collapsed[side] && !self.collapsed[side + 2]
     }
 
     /// Whether the curve of `side` is an edge of the loop.
@@ -126,7 +125,7 @@ impl NaturalBoundary {
                 union_to_least(&mut corners, start, end);
             }
         }
-        for side in (0..2).filter(|side| self.seams[*side]) {
+        for side in (0..2).filter(|side| self.same[*side]) {
             for (first, second) in SIDE_CORNERS[side].into_iter().zip(SIDE_CORNERS[side + 2]) {
                 union_to_least(&mut corners, first, second);
             }
@@ -252,5 +251,8 @@ mod tests {
         let sphere = NaturalBoundary::new([true, false, true, false], [false, true], true);
         assert!(sphere.is_closed());
         assert_eq!(corners(sphere), [0, 0, 2, 2]);
+        let horn_torus = NaturalBoundary::new([true, false, true, false], [true; 2], true);
+        assert!(horn_torus.is_closed());
+        assert_eq!(corners(horn_torus), [0; 4]);
     }
 }
