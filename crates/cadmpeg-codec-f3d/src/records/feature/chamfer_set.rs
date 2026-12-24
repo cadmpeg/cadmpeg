@@ -13,14 +13,14 @@ pub(crate) struct DesignChamferScope {
 }
 
 /// The one specification that the prefix of a `Chamfer` scope stores in place
-/// of a set list. The form has no field for a reversal of the setback side.
+/// of a set list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignChamferSpecification {
     /// Parameter owners of the specification.
     pub(crate) spec: DesignChamferSetSpec,
-    /// Construction-operand groups that take the specification.
-    pub(crate) group_record_indices: Vec<u32>,
+    /// Construction-operand group that takes the specification.
+    pub(crate) group_record_index: u32,
 }
 
 /// Ordered chamfer sets named by the prefix of a `Chamfer` scope.
@@ -95,8 +95,6 @@ pub(crate) enum DesignChamferSetListForm {
     Current,
     /// `01`.
     Compact,
-    /// `00`.
-    CompactZero,
 }
 
 /// One chamfer set record: an edge group and the owners of its dimensional specification.

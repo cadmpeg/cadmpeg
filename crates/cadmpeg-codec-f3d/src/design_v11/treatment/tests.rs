@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    edge_at, face_operand, group, names, picks, referring, scope, state, Document, Stated, STREAM,
+    edge_at, face_operand, group, names, noted_with, picks, referring, scope, state, Document,
+    Stated, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::fixed_parameters::{
@@ -887,7 +888,7 @@ fn a_chamfer_whose_prefix_stores_its_specification_is_not_reversed() {
                 "kind": "two_distances",
                 "first_owner_record_index": 20, "second_owner_record_index": 24
             },
-            "group_record_indices": [100]
+            "group_record_index": 100
         }))
         .unwrap(),
     );
@@ -897,7 +898,11 @@ fn a_chamfer_whose_prefix_stores_its_specification_is_not_reversed() {
         .parameter("rightDistance", length, number(2.0))
         .stated();
     assert!(!stated.lost("the side of a set"));
-    assert!(stated.noted(F3dLossCode::ChamferReferenceFaceAssumed));
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::ChamferReferenceFaceAssumed,
+        "no known field for a reversal"
+    ));
     let [set] = chamfer(&stated).sets.as_slice() else {
         panic!("expected one set")
     };

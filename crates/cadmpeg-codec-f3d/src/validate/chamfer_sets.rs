@@ -10,20 +10,21 @@ use std::collections::HashSet;
 /// role-`0x08` edge group and a role-`0x10` face group.
 pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     use crate::design::decode::scopes::chamfer_set::{
-        names_scope_groups, two_distance_kinds_pair, ANGLE_KINDS, DISTANCE_KINDS,
-        FIRST_DISTANCE_KINDS, SECOND_DISTANCE_KINDS,
+        two_distance_kinds_pair, ANGLE_KINDS, DISTANCE_KINDS, FIRST_DISTANCE_KINDS,
+        SECOND_DISTANCE_KINDS,
     };
+    use crate::design::decode::scopes::chamfer_specification::fits_scope;
     use crate::records::feature::chamfer_set::DesignChamferSetSpec;
     use crate::records::topology::extrude_selection::DesignOperandRole;
     for scope in &ctx.native.design_parameter_scopes {
-        if scope.chamfer_specification().is_some_and(|stored| {
-            stored.group_record_indices.is_empty()
-                || !names_scope_groups(scope, &stored.group_record_indices)
-        }) {
+        if scope
+            .chamfer_specification()
+            .is_some_and(|stored| !fits_scope(scope, stored, &ctx.native.design_parameter_owners))
+        {
             push_constant_finding(
                 findings,
                 Check::NativeLinks,
-                "Fusion Design Chamfer specification names a group outside its scope",
+                "Fusion Design Chamfer specification names a group outside its scope or leaves out a parameter owner",
                 Some(scope.id.clone()),
             );
         }

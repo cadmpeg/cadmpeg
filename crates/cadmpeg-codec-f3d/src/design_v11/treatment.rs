@@ -555,7 +555,11 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
     if sided && !settled {
         source.assume(
             F3dLossCode::ChamferReferenceFaceAssumed,
-            "the first size of a set that is not known to treat one convex edge between two unsplit plane faces, or whose parameters do not have the current names, is read as the size on its reference face (DR-341)",
+            if entry_count.is_none() && reversed.is_some() {
+                "the prefix of the scope stores one specification with no known field for a reversal, which is read as not reversed, with the first size on the reference face (DR-341, DR-460)"
+            } else {
+                "the first size of a set that is not known to treat one convex edge between two unsplit plane faces, or whose parameters do not have the current names, is read as the size on its reference face (DR-341)"
+            },
         );
     }
     if matches!(size, Some(ChamferSize::DistanceAngle { .. })) && !settled {

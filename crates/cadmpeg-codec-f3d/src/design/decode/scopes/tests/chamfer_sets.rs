@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::chamfer_set::{
-    chamfer_set_conflict_loss, chamfer_set_conflicts, chamfer_set_list, chamfer_specification,
+    chamfer_set_conflict_loss, chamfer_set_conflicts, chamfer_set_list,
 };
 use crate::records::feature::chamfer_set::{DesignChamferSetListForm, DesignChamferSetSpec};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -421,153 +421,10 @@ fn corner_type_and_tangent_chain_read_from_their_bytes() {
 #[test]
 fn every_entry_names_a_set_and_every_set_has_an_entry() {
     use super::super::chamfer_set::set_entry_counts;
-    assert_eq!(set_entry_counts(&[1, 2, 2], 2), Some(vec![(1, 1), (2, 2)]));
+    assert_eq!(set_entry_counts(&[1, 2, 2], 2), Some(vec![1, 2]));
     assert_eq!(set_entry_counts(&[1, 1], 2), None);
-    assert_eq!(set_entry_counts(&[4, 1, 4], 2), Some(vec![(1, 1), (4, 2)]));
-    assert_eq!(set_entry_counts(&[1, 2, 3], 2), None);
+    assert_eq!(set_entry_counts(&[1, 3], 2), None);
     assert_eq!(set_entry_counts(&[0, 1], 1), None);
-}
-
-#[test]
-fn a_set_number_can_differ_from_the_position_of_the_set() {
-    let (mut bytes, scope) = stream(Form::TwoDistances, false);
-    let set_start =
-        crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
-    for entry in 0..2 {
-        bytes[31 + entry * 10 + 8] = 4;
-    }
-    assert!(decode_bytes(&bytes, &scope).is_none());
-    bytes[set_start + 63] = 4;
-    let list = decode_bytes(&bytes, &scope).unwrap();
-    assert_eq!(list.sets.len(), 1);
-    assert_eq!(list.sets[0].entry_count, 2);
-}
-
-#[test]
-fn a_one_byte_marker_of_either_value_starts_the_entry_run() {
-    let (mut bytes, scope) = stream(Form::TwoDistances, true);
-    assert_eq!(
-        decode_bytes(&bytes, &scope).unwrap().form,
-        DesignChamferSetListForm::Compact
-    );
-    assert_eq!(bytes[29], 1);
-    bytes[29] = 0;
-    let list = decode_bytes(&bytes, &scope).unwrap();
-    assert_eq!(list.form, DesignChamferSetListForm::CompactZero);
-    assert_eq!(list.entry_keys, [1, 2]);
-    bytes[29] = 2;
-    assert!(decode_bytes(&bytes, &scope).is_none());
-}
-
-#[test]
-fn a_one_byte_zero_marker_before_one_entry_is_not_the_two_byte_marker() {
-    let (mut bytes, scope) = stream(Form::TwoDistances, true);
-    bytes[29] = 0;
-    bytes[30] = 1;
-    bytes.drain(44..54);
-    let frame_length = usize::try_from(scope.frame_length()).unwrap();
-    bytes.splice(frame_length - 10..frame_length - 10, [0; 10]);
-    let list = decode_bytes(&bytes, &scope).unwrap();
-    assert_eq!(list.form, DesignChamferSetListForm::CompactZero);
-    assert_eq!(list.entry_keys, [1]);
-    assert_eq!(list.sets[0].entry_count, 1);
-}
-
-/// The bytes of a scope whose prefix stores a specification of `kind` with
-/// `owners` for one group.
-fn specification_stream(
-    kind: u32,
-    owners: [Option<u32>; 3],
-    typed: bool,
-) -> (Vec<u8>, DesignParameterScope) {
-    let (_, mut scope) = stream(Form::Equal, false);
-    crate::design::test_support::name_scope_references(&mut scope, 900..906);
-    let mut bytes = header(b"261", SCOPE);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.extend_from_slice(&kind.to_le_bytes());
-    bytes.push(1);
-    let push = |bytes: &mut Vec<u8>, target: u32, guid: &str| {
-        if typed {
-            crate::test_support::typed_local_reference(bytes, u64::from(target), guid);
-        } else {
-            bytes.extend(reference(target));
-        }
-    };
-    for owner in owners {
-        match owner {
-            Some(owner) => push(&mut bytes, owner, "D91D429C-1BB5-4640-B49F-69AF14F463E9"),
-            None => bytes.push(0),
-        }
-    }
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    push(&mut bytes, GROUP, "2CA5A1CD-C99B-4C9B-91AF-57989148E841");
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    let frame_length = usize::try_from(scope.frame_length()).unwrap();
-    assert!(frame_length > bytes.len());
-    bytes.resize(frame_length, 0);
-    (bytes, scope)
-}
-
-#[test]
-fn a_prefix_without_sets_stores_one_specification() {
-    let (first, second) = (Some(FIRST_OWNER), Some(SECOND_OWNER));
-    let cases = [
-        (
-            1,
-            [first, None, None],
-            DesignChamferSetSpec::EqualDistance {
-                distance_owner_record_index: FIRST_OWNER,
-            },
-        ),
-        (
-            2,
-            [first, second, None],
-            DesignChamferSetSpec::TwoDistances {
-                first_owner_record_index: FIRST_OWNER,
-                second_owner_record_index: SECOND_OWNER,
-            },
-        ),
-        (
-            3,
-            [first, None, second],
-            DesignChamferSetSpec::DistanceAngle {
-                distance_owner_record_index: FIRST_OWNER,
-                angle_owner_record_index: SECOND_OWNER,
-            },
-        ),
-    ];
-    for (kind, owners, spec) in cases {
-        for typed in [false, true] {
-            let (bytes, scope) = specification_stream(kind, owners, typed);
-            let stored = chamfer_specification(&bytes, &scope).unwrap();
-            assert_eq!(stored.spec, spec);
-            assert_eq!(stored.group_record_indices, [GROUP]);
-            assert!(decode_bytes(&bytes, &scope).is_none());
-        }
-    }
-}
-
-#[test]
-fn a_specification_with_other_slots_or_a_foreign_group_is_refused() {
-    let (first, second) = (Some(FIRST_OWNER), Some(SECOND_OWNER));
-    for (kind, owners) in [
-        (1, [first, second, None]),
-        (2, [first, None, second]),
-        (3, [first, second, None]),
-        (4, [first, None, None]),
-    ] {
-        let (bytes, scope) = specification_stream(kind, owners, false);
-        assert!(chamfer_specification(&bytes, &scope).is_none());
-    }
-    let (mut bytes, scope) = specification_stream(2, [first, second, None], false);
-    bytes[25] = 0;
-    assert!(chamfer_specification(&bytes, &scope).is_none());
-    bytes[25] = 1;
-    assert!(chamfer_specification(&bytes, &scope).is_some());
-    bytes[54..58].copy_from_slice(&999_u32.to_le_bytes());
-    assert!(chamfer_specification(&bytes, &scope).is_none());
-    let (bytes, scope) = stream(Form::TwoDistances, true);
-    assert!(chamfer_specification(&bytes, &scope).is_none());
 }
 
 #[test]

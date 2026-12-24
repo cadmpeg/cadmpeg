@@ -862,7 +862,7 @@ fn chamfer_sets_round_trip_and_belong_to_chamfer_scopes() {
             spec: DesignChamferSetSpec::EqualDistance {
                 distance_owner_record_index: 4,
             },
-            group_record_indices: vec![3],
+            group_record_index: 3,
         });
     }
     let wire = json::to_value(&scope).unwrap();

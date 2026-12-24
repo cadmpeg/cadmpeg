@@ -420,8 +420,8 @@ pub(crate) fn bevels<'a>(
     }
 }
 
-/// The sets of a scope without a set list, on the reference side where the
-/// prefix of the scope stores the specification, which has no reversal.
+/// The sets of a scope without a set list, read as not reversed where the
+/// prefix of the scope stores the specification.
 fn unreversed<'a>(stored: &DesignChamferScope, mut sets: Vec<BevelSet<'a>>) -> Vec<BevelSet<'a>> {
     if stored.specification.is_some() {
         sets.iter_mut().for_each(|set| set.reversed = Some(false));

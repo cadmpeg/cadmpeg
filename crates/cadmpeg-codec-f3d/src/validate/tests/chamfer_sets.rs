@@ -165,12 +165,12 @@ fn a_chamfer_set_with_a_face_group_names_a_role_0x08_edge_group_and_a_role_0x10_
 }
 
 #[test]
-fn a_chamfer_specification_names_groups_of_its_scope() {
+fn a_chamfer_specification_names_the_group_and_the_owners_of_its_scope() {
     use crate::records::feature::chamfer_set::{DesignChamferSetSpec, DesignChamferSpecification};
     use crate::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
-    let findings = |group_record_indices: Vec<u32>| {
+    let findings = |group_record_index: u32, distance_owner_record_index: u32| {
         let mut native = super::fillet_group::radius_native(true);
         native.design_parameter_scopes[0] = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
@@ -184,9 +184,9 @@ fn a_chamfer_specification_names_groups_of_its_scope() {
         };
         slot.specification = Some(DesignChamferSpecification {
             spec: DesignChamferSetSpec::EqualDistance {
-                distance_owner_record_index: 204,
+                distance_owner_record_index,
             },
-            group_record_indices,
+            group_record_index,
         });
         crate::test_support::with_decode_context(|service_ctx| {
             let ir = cadmpeg_ir::examples::unit_cube().unwrap();
@@ -196,8 +196,7 @@ fn a_chamfer_specification_names_groups_of_its_scope() {
             findings.len()
         })
     };
-    assert_eq!(findings(vec![100]), 0);
-    assert_eq!(findings(vec![101]), 1);
-    assert_eq!(findings(vec![100, 100]), 1);
-    assert_eq!(findings(Vec::new()), 1);
+    assert_eq!(findings(100, 200), 0);
+    assert_eq!(findings(101, 200), 1);
+    assert_eq!(findings(100, 204), 1);
 }
