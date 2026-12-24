@@ -27,17 +27,22 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 
 use crate::extents::{
-    double_slot, is, profile_of, MM_PER_M, SIDE_AFTER_NAME, SIDE_AGAINST, SIDE_ALONG,
+    dimension_slot, double_slot, is, measure_slot, optional_double_slot, profile_of, slot,
+    MM_PER_M, SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{feature_id, part_functions, Listed};
-use crate::layout::{base_tab_slots, variable_record as record, variable_table_header as header};
+use crate::layout::{variable_record as record, variable_table_header as header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
+use crate::sketches::{tab_profiles, BASE_TAB_FUNCTION, INSERT_BEND_FUNCTION, TAB_FUNCTION};
+use cadmpeg_ir::design::ops::sheet_metal::RadiusSide;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::topology::Unstated;
 
 /// The stream that lists the document variables.
 const STREAM: &str = "CustomPropertyVariableInfo";
-/// The function of a sheet-metal base tab.
-const BASE_TAB_FUNCTION: &str = "JMBaseTabFunction";
 
 /// The variable indices of §15.1.
 const THICKNESS: usize = 4;
@@ -373,51 +378,53 @@ fn wall(
     end: usize,
     ir: &CadIr,
     id: &FeatureId,
+    is_tab: bool,
 ) -> Result<FeatureOperation, String> {
-    let end = if types.has_legacy_feature_storage() {
-        end.checked_sub(4)
-            .ok_or_else(|| "the base-tab slot base underflows".to_owned())?
-    } else {
-        end
-    };
-    let profile = end
-        .checked_add(crate::sketches::PROFILE_AFTER_NAME)
-        .and_then(|at| View::u32_le_at(object.bytes, at))
-        .ok_or_else(|| "the profile slot does not read".to_owned())?;
-    let sketch = crate::sketches::stated_sketch(ir, id, profile, "base tab")?;
-    profile_of(ir, &sketch).ok_or_else(|| "the profile is not a stated sketch".to_owned())?;
+    let tab = tab_profiles(object, end, types.has_legacy_feature_storage())?;
+    let what = if is_tab { "tab" } else { "base tab" };
+    if tab.profiles.is_empty() {
+        return Err("the tab stores no profile".to_owned());
+    }
+    for &profile in &tab.profiles {
+        let sketch = crate::sketches::stated_sketch(ir, id, profile, what)?;
+        profile_of(ir, &sketch).ok_or_else(|| "the profile is not a stated sketch".to_owned())?;
+    }
     let selection =
-        crate::sketches::profiles_selection(ir, cluster, types, id, &[profile], false, "base tab")?;
-    let thickness = double_slot(
-        cluster,
-        types,
-        object,
-        end,
-        base_tab_slots::THICKNESS,
-        "thickness",
-    )?;
+        crate::sketches::profiles_selection(ir, cluster, types, id, &tab.profiles, false, what)?;
+    let (thickness_after, side_after) = if is_tab {
+        (tab.first_slot + 28, tab.first_slot)
+    } else {
+        (tab.first_slot, tab.first_slot + 28)
+    };
+    let thickness = double_slot(cluster, types, object, end, thickness_after, "thickness")?;
     let thickness =
         positive(thickness).ok_or_else(|| format!("the thickness {thickness} is not positive"))?;
-    let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
-    let side = if is(side, SIDE_ALONG) {
-        NormalSide::Along
-    } else if is(side, SIDE_AGAINST) {
-        NormalSide::Against
+    let side_raw = double_slot(cluster, types, object, end, side_after, "side")?;
+    let mut native_options = BTreeMap::new();
+    let side = if is_tab {
+        if let (Some(key), Some(value)) = (option_key("tab_side_code"), FiniteReal::new(side_raw)) {
+            native_options.insert(key, NativeOption::Real(Dimension::Literal(value)));
+        }
+        None
+    } else if is(side_raw, SIDE_ALONG) {
+        Some(NormalSide::Along)
+    } else if is(side_raw, SIDE_AGAINST) {
+        Some(NormalSide::Against)
     } else {
-        return Err(format!("the side value {side} is not 1 or 2"));
+        return Err(format!("the side value {side_raw} is not 1 or 2"));
     };
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind: SheetMetalKind::Wall {
             profile: selection,
             thickness: Some(thickness),
-            side: Some(side),
+            side,
             rule: ir
                 .design
                 .sheet_metal_rules
                 .first()
                 .map(|rule| rule.id.clone()),
         },
-        native_options: BTreeMap::new(),
+        native_options,
         source_settings: BTreeMap::new(),
     })))
 }
@@ -435,7 +442,7 @@ pub(crate) fn project_base_tabs(
         function == BASE_TAB_FUNCTION
     }) {
         let id = feature_id(object_id);
-        match wall(cluster, types, &object, end, ir, &id) {
+        match wall(cluster, types, &object, end, ir, &id, false) {
             Ok(operation) => {
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = operation;
@@ -445,6 +452,227 @@ pub(crate) fn project_base_tabs(
                 "the base tab of feature object {object_id:#x} does not read: {reason}; the feature stays \
                  unresolved"
             ))),
+        }
+    }
+}
+
+/// State each `JMTabFunction` as a wall with `sheet-metal.tab-assumed`.
+pub(crate) fn project_tabs(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    for (object_id, _, object, end) in
+        part_functions(cluster, types, listed, |function| function == TAB_FUNCTION)
+    {
+        let id = feature_id(object_id);
+        match wall(cluster, types, &object, end, ir, &id, true) {
+            Ok(operation) => {
+                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                    feature.definition.operation = operation;
+                }
+                losses.push(SolidEdgeLossCode::SheetMetalTabAssumed.note(format!(
+                    "feature object {object_id:#x}: the tab uses the profile and thickness slots swapped relative to a base tab; its side value is kept as native option solidedge:tab_side_code because the side meaning is not settled, and tab attachment options are not read"
+                )));
+            }
+            Err(reason) => losses.push(SolidEdgeLossCode::SheetMetalBaseTabUnread.note(format!(
+                "the tab of feature object {object_id:#x} does not read: {reason}; the feature stays unresolved"
+            ))),
+        }
+    }
+}
+
+fn insert_bend(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &crate::psm::Object<'_>,
+    end: usize,
+    ir: &CadIr,
+    id: &FeatureId,
+) -> Result<FeatureOperation, String> {
+    let profile = slot(object, end, crate::sketches::PROFILE_AFTER_NAME_SHORT)?;
+    let selection = crate::sketches::profiles_selection(
+        ir,
+        cluster,
+        types,
+        id,
+        &[profile],
+        false,
+        "insert bend",
+    )?;
+    let selected_ids: Option<Vec<_>> = match &selection.picks {
+        Picks::Named(members)
+            if members
+                .as_slice()
+                .iter()
+                .all(|pick| matches!(pick.target, PickTarget::SketchEntity(_))) =>
+        {
+            Some(
+                members
+                    .as_slice()
+                    .iter()
+                    .filter_map(|pick| match &pick.target {
+                        PickTarget::SketchEntity(entity) => Some(entity.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+            )
+        }
+        _ => None,
+    };
+    let sketch = crate::sketches::stated_sketch(ir, id, profile, "insert bend")?;
+    let mut lines = ir.design.sketch_entities.iter().filter(|entity| {
+        let in_profile = match &selected_ids {
+            Some(ids) => ids.contains(&entity.id),
+            None => entity.sketch == sketch,
+        };
+        in_profile
+            && matches!(
+                entity.definition,
+                EntityDefinition::Free(PlanarCurve::Line { .. })
+            )
+    });
+    let line_entity = lines
+        .next()
+        .ok_or_else(|| "the insert-bend profile states no line".to_owned())?;
+    if lines.next().is_some() {
+        return Err("the insert-bend profile states more than one line".to_owned());
+    }
+    let radius_metres = double_slot(
+        cluster,
+        types,
+        object,
+        end,
+        crate::layout::insert_bend_slots::RADIUS,
+        "bend radius",
+    )?;
+    let radius = NonNegativeLength::new(radius_metres * MM_PER_M)
+        .map(Dimension::Literal)
+        .ok_or_else(|| format!("the bend radius {radius_metres} is not non-negative"))?;
+    let angle_rad = dimension_slot(
+        cluster,
+        types,
+        object,
+        end,
+        crate::layout::insert_bend_slots::ANGLE,
+        "bend angle",
+    )
+    .or_else(|_| {
+        measure_slot(
+            cluster,
+            types,
+            object,
+            end,
+            crate::layout::insert_bend_slots::ANGLE,
+            "bend angle",
+        )
+    })?;
+    let angle = Angle::new(angle_rad)
+        .map(Dimension::Literal)
+        .ok_or_else(|| format!("the bend angle {angle_rad} is not finite"))?;
+    let mut native_options = NativeOptions::new();
+    for (after, name, is_length) in [
+        (
+            crate::layout::insert_bend_slots::THICKNESS,
+            "thickness",
+            true,
+        ),
+        (
+            crate::layout::insert_bend_slots::CODE_1,
+            "bend_code_1",
+            false,
+        ),
+        (
+            crate::layout::insert_bend_slots::CODE_2,
+            "bend_code_2",
+            false,
+        ),
+        (
+            crate::layout::insert_bend_slots::CODE_3,
+            "bend_code_3",
+            false,
+        ),
+        (
+            crate::layout::insert_bend_slots::NEUTRAL_FACTOR,
+            "neutral_factor",
+            false,
+        ),
+    ] {
+        if let Ok(Some(value)) = optional_double_slot(cluster, types, object, end, after, name) {
+            if let Some(key) = option_key(name) {
+                let option = if is_length {
+                    millimetres(value).map(|v| NativeOption::Length(Dimension::Literal(v)))
+                } else {
+                    FiniteReal::new(value).map(|v| NativeOption::Real(Dimension::Literal(v)))
+                };
+                if let Some(option) = option {
+                    native_options.insert(key, option);
+                }
+            }
+        }
+    }
+    let line = Selection {
+        at: Anchor::Input,
+        picks: Picks::Named(
+            Members::new(vec![Picked {
+                target: PickTarget::SketchEntity(line_entity.id.clone()),
+                context: None,
+                native: None,
+                domain: None,
+                witness: None,
+                resolved: None,
+                resolution: None,
+            }])
+            .map_err(|_| "the bend line selection is invalid".to_owned())?,
+        ),
+        native: None,
+    };
+    Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
+        kind: SheetMetalKind::Bend {
+            line,
+            angle: Some(angle),
+            radius: Some(radius),
+            radius_side: Some(RadiusSide::Inside),
+            flat_length: None,
+            zone: None,
+            line_face: None,
+            fixed_side: None,
+        },
+        native_options,
+        source_settings: BTreeMap::new(),
+    })))
+}
+
+/// State each `JMInsertBendFunction` as a bend with
+/// `sheet-metal.insert-bend-assumed`.
+pub(crate) fn project_insert_bends(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    for (object_id, _, object, end) in part_functions(cluster, types, listed, |function| {
+        function == INSERT_BEND_FUNCTION
+    }) {
+        let id = feature_id(object_id);
+        match insert_bend(cluster, types, &object, end, ir, &id) {
+            Ok(operation) => {
+                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                    feature.definition.operation = operation;
+                    feature.unstated = Some(Unstated::Members);
+                }
+                losses.push(SolidEdgeLossCode::SheetMetalInsertBendAssumed.note(format!(
+                    "feature object {object_id:#x}: the inserted bend assumes inside radius at +208 and deflection angle at +236 over its single sketch line; fixed side, bend zone, line face, neutral factor, thickness, option codes, and the scalar at +284 stay unstated or native and could differ"
+                )));
+            }
+            Err(reason) => losses.push(SolidEdgeLossCode::SheetMetalBendOperandUnread.note(
+                format!(
+                    "the insert bend of feature object {object_id:#x} does not read: {reason}; the feature stays unresolved"
+                ),
+            )),
         }
     }
 }

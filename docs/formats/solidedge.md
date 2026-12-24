@@ -692,11 +692,14 @@ An extended profile has the same frame fields and these references:
 
 The decoder uses the reference at 127 when it names a profile-2d object.
 Otherwise it uses the extended reference when both plane markers match
-and the reference at 148 names a profile-2d object. It charges
-`feature.legacy-operands-assumed`. The extended plane identifier is retained
-as the integer native option `solidedge:profile-plane-object`. Sketch placement
-uses the stored frame without a dependency on that plane. The loss names
-the feature, profile and plane reference.
+and the reference at 148 names a profile-2d object. It also uses the
+reference at 148 when the `u32` at 126 is `18` and bytes `130..148` hold
+UTF-16LE `Profile2d`, without reading offset `300` as a plane reference. It
+charges `feature.legacy-operands-assumed`. For the marker form, the extended
+plane identifier is retained as the integer native option
+`solidedge:profile-plane-object`. Sketch placement uses the stored frame
+without a dependency on that plane. The loss names the feature, profile and
+plane reference.
 
 The local y axis is `A` × `B`. A point (x, y) of the profile is the model
 point origin + x·`B` + y·(`A` × `B`).
@@ -894,14 +897,18 @@ each sketch in stored order. When a feature names only some profiles of a
 multi-profile sketch, it selects only the non-construction curve entities of
 the profiles it names.
 
-A feature with function `JMLoftedProtrusionFunction` stores the identifiers
-of its section profiles in loft order. The first is the `u32` 72 bytes after
-the end of its function name. Each later one is 20 bytes after the one
-before it, and each entry is a `u32` identifier followed by 16 bytes. The
-list ends at the first entry whose identifier does not name a
-`CLSID_JProfile` object or a pattern profile with inline members (§5.4). Each
-section lies on the frame of its profile (§5.1), and its curves are in that
-frame (§5.2).
+A feature with function `JMLoftedProtrusionFunction` or
+`JMLoftedCutoutFunction` stores the identifiers of its section profiles in
+loft order. The first is the `u32` 72 bytes after the end of its function
+name. Each later one is 20 bytes after the one before it, and each entry is a
+`u32` identifier followed by 16 bytes. The list ends at the first entry whose
+identifier names neither a `CLSID_JProfile` object, a pattern profile with
+inline members (§5.4), nor a `CLSID_JMTopologyProxy` holding readable edge
+records (§7.6). Each profile section lies on the frame of its profile (§5.1),
+and its curves are in that frame (§5.2). A `CLSID_JMTopologyProxy` section
+reads as its stored edge records without linking to a creating feature and
+charges `feature.loft-proxy-section-assumed`. A `JMLoftedCutoutFunction` reads
+with a cut boolean and charges `feature.loft-cutout-assumed`.
 
 The section count `n` is the `u32` 64 bytes after the end of the function
 name. The `u32` `0x80000010` is 60 bytes after that end, and the `u32`
@@ -947,10 +954,11 @@ store `47` for a closed loft. A closed loft has one periodic face through the
 sections. Extent objects that hold another value, or that disagree, add
 `feature.extent-unread` and mark the feature as incomplete.
 
-A feature with function `JMMultiSweepProtrusionFunction` stores two lists of
-profiles. The first list holds the trace curves and the second holds the
-section profiles. A list starts with a 12-byte header: the `u32` `0x80000010`,
-the `u32` entry count `n`, and the `u32` `0x80000000`. The header of the
+A feature with function `JMMultiSweepProtrusionFunction` or
+`JMMultiSweepCutoutFunction` stores two lists of profiles. The first list holds
+the trace curves and the second holds the section profiles. A cutout uses the
+same operand layout with a cut boolean. A list starts with a 12-byte header:
+the `u32` `0x80000010`, the `u32` entry count `n`, and the `u32` `0x80000000`. The header of the
 first list starts 60 bytes after the end of the function name. `n` entries
 follow the header. An entry has 20 bytes: the `u32` identifier of a
 `CLSID_JProfile` object or of a pattern profile with inline members (§5.4), and
@@ -976,8 +984,12 @@ object is an earlier intersection curve (§12.1), the decoder reads the trace as
 these edges in the result of that curve and charges
 `feature.sweep-curve-path-assumed`. A record that does not read charges
 `feature.selection-unread` and marks the feature as incomplete. A proxy that
-does not name such a curve, or that holds no readable edge, leaves the sweep
-unresolved and charges `feature.extent-unread`.
+holds one or more counted ASCII occurrences of `SEGetSmoothEdgeSeq` or
+`JMConnectedEdgeSeqBindFunc` without naming an intersection curve reads its
+stored edge records (§7.6) directly as the trace and charges
+`feature.sweep-curve-path-assumed`. A proxy that does not name such a curve,
+or that holds no readable edge, leaves the sweep unresolved and charges
+`feature.extent-unread`.
 
 The sweep scale pair consists of two `Double Value Object` references.
 Relative to the end of the section list, the start reference is at byte 600
@@ -1370,9 +1382,9 @@ Extent kind `72` ends at a key point. Its slot at name-end + 184 names a
 | 280 | `f64` finite depth in metres |
 | 288 | three `f64` direction components |
 
-The limiting object can also have class `CLSID_JExtRefObject` with the
-vertex geometry class of §7.6. The same point record applies. A link without
-that geometry record does not state a point.
+The limiting object can also have class `CLSID_JExtRefObject` or
+`CLSID_JMembassy` with the vertex geometry class of §7.6. The same point
+record applies. A link without that geometry record does not state a point.
 
 The topology proxy has the vertex geometry class of §7.6. Its geometry
 record stores the model point in metres. The key-point object does not
@@ -1404,7 +1416,8 @@ last finite state; the extent does not use it.
 The axis of a revolved feature is a `CLSID_JMRefAxis` object. Its byte at
 object offset 12 is `3`. The three `f64` at offset 13 are a point on the
 axis in model space, and the three `f64` at offset 37 are the unit axis
-direction. The sweep angle is a `Double Value Object` or a `CLSID_JDim`.
+direction. When present, the `f64` at offset 69 is the finite axis length in
+metres. The sweep angle is a `Double Value Object` or a `CLSID_JDim`.
 
 A revolved feature of extent kind `13` turns by the stored angle, which can be
 a full turn. A feature of extent kind `17` stores the same side, axis and angle
@@ -1413,8 +1426,14 @@ keeps the stored angle and charges `feature.revolve-angle-assumed`.
 
 ### 6.5 Helical protrusion
 
-A `CLSID_JMPart` feature with function `JMHelixProtrusionFunction` stores
-these object identifiers after the end of its function name (§4.2):
+A `CLSID_JMPart` feature with function `JMHelixProtrusionFunction` or
+`JMHelixCutoutFunction` stores these object identifiers after the end of its
+function name (§4.2). A cutout uses a cut boolean and charges
+`feature.helix-cutout-assumed`. When stored height is zero and the axis at
+offset 68 stores a positive finite length at offset 69 (§6.4), that length
+supplies the height and derives whichever of pitch or turns is zero. The
+thin-wall slots at offsets 636 to 716 are read only when offset 624 holds the
+list header `0x80000010`, count `5`, and `0x80000000`.
 
 | Bytes after the name | Object |
 | ---: | --- |
@@ -1557,6 +1576,12 @@ Older layouts hold the same fields at an earlier offset: `p` is 128 in the
 434-byte layout, 124 in the 423-byte layout, and 116 in the 395-byte and
 402-byte layouts.
 
+The 450-byte dimension form stores marker `1` at offset 136, target `T` at
+140, repeated target `T` at 190, and the `f64` value at 194.
+The 410-byte dimension form stores marker `1` at offset 116, target `T` at
+120, repeated target `T` at 170, and the `f64` value at 174.
+The 358-byte dimension form stores marker `1` at offset 104, target `T` at
+108, repeated target `T` at 158, and the `f64` value at 162.
 The 325-byte dimension form stores marker `1` at offset 92, target `T`
 at 96, repeated target `T` at 138, and the `f64` value at 142.
 The 289-byte form stores marker `1` at 88, target `T` at 92, repeated
@@ -1580,7 +1605,7 @@ identifiers after the end of its function name:
 | 152 | the countersink angle, a `CLSID_JDim`, or `0` |
 | 208 | the extent kind (§6.2) |
 | 236 | the side (§6.2) |
-| 264 | the depth of a finite hole, a `CLSID_JDim`, or `0` |
+| 264 | the depth of a finite hole, a `CLSID_JDim` or `Double Value Object`, or `0` |
 | 460 | the thread depth, a `Double Value Object`, or `0` |
 | 488 | the hole diameter, a `Double Value Object`, or `0` |
 | 516 | the counterbore or countersink diameter, a `Double Value Object`, or `0` |
@@ -1602,29 +1627,42 @@ is not settled (DR-1281).
 
 Each `CLSID_JHole2d` member of the profile is one hole position. Its `f64`
 values at object offsets 8 and 16 are the position x and y in the profile
-frame (§5.1).
+frame (§5.1). When present, the `f64` at object offset 40 is the bore diameter
+cut in the solid, in metres.
 
 A `CLSID_JMHolePropData` object stores:
 
 | Offset | Field |
 | ---: | --- |
 | 8 | `u32` hole type: `0` simple, `1` countersink, `2` counterbore, `3` tapped |
-| 12 | `f64` hole diameter; the tap drill diameter of a tapped hole |
-| 20 | `f64` counterbore or countersink diameter |
-| 28 | `f64` counterbore depth |
+| 12 | `f64` hole diameter in metres, even in inch documents; the tap drill or nominal thread diameter of a tapped hole |
+| 20 | `f64` counterbore or countersink diameter in metres, even in inch documents |
+| 28 | `f64` counterbore depth in metres, even in inch documents |
 | 36 | `f64` countersink angle, in degrees |
-| 72 | `f64` hole depth |
-| 92 | `f64` thread depth, in millimetres |
+| 72 | `f64` hole depth in metres, even in inch documents |
+| 80 | `u32` threaded flag: `1` for a tapped hole, `0` otherwise |
+| 92 | `f64` thread depth: in millimetres for hole type `3`, and in the thread standard's unit (`mm` for `DIN Metric`, `in` for `ANSI Inch`) for inline threaded holes |
 | 1053 | `f64` thread minor diameter, in millimetres |
 | 1061 | `f64` thread major diameter, in millimetres |
 | 1069 | `u32` thread designation length `k`, in UTF-16 code units |
 | 1073 | `k` UTF-16LE code units: the thread designation |
 
+When the threaded flag at offset 80 is `1` and hole type is not `3`, the
+thread specification follows the last counted `JMHoleDataToHole2dUpdateFunc`
+or `JMDimToHoleDataUpdateFunc` name and its counted reference slots, after a
+4-byte gap: three `f64` diameters (major, internal minor, minor), a counted
+UTF-16LE designation, and an optional standard name (`DIN Metric` in
+millimetres, `ANSI Inch` in inches). The decoder states the `CLSID_JHole2d`
+offset-40 bore diameter as the hole diameter when all members agree on a
+positive finite value, and states the thread in `Hole.thread` with the
+internal minor diameter as `minor_diameter`.
+
 A hole of type `3` can store a counterbore diameter and depth at offsets 20
 and 28, together with the thread depth at offset 92.
 
 A hole of type `3` is threaded with the stored thread. A hole of another
-type can keep thread values from an earlier type; they do not apply. The
+type with offset-80 flag `0` can keep thread values from an earlier type; they
+do not apply. The
 thread depth at offset 92 is stored for every hole type. It does not change
 the solid. The field that stores the thread depth method is not known
 (DR-1027). The decoder states the depth as a blind thread length and reports
@@ -3313,6 +3351,27 @@ unresolved, marks the feature members unstated and charges
 An extruded surface and an intersection curve add no design body and change
 none.
 
+A construction object with the counted ASCII function name
+`JMSketch3DFeatureRecompute` stores a single-slot header at name end + 88 and a
+`CLSID_JMSketch3D` identifier at + 96. The `CLSID_JMSketch3D` object holds the
+member count `n` (`u32`) at offset 20, a `ceil(n / 8)`-byte bitmap at offset
+24, and `n` `u32` member identifiers after the bitmap. A `CLSID_JLine` member
+holds kind byte `3` at offset 8, start point (`f64[3]`, metres) at 9, unit
+direction (`f64[3]`) at 33, start parameter (`f64`, metres) at 57, and positive
+length (`f64`, metres) at 65. The decoder states a spatial sketch with its
+readable line members, marks any other members unstated, and charges
+`feature.spatial-sketch-assumed`.
+
+A construction object with the counted ASCII function name
+`JMCurveByTableFeatureAssocFunc` stores a single-slot `CLSID_JPointSet`
+identifier at name end + 68 and a single-slot `CLSID_JMCoordinateSystem`
+identifier at + 96. The `CLSID_JPointSet` object stores the point count `n`
+(`u32`) at offset 408 and `n` model-space `f64[3]` points in metres from offset
+412. The decoder states `CurveDefinition::Spline` through those points, closes
+the spline and drops the repeated final point when the endpoints lie within
+`1e-6` mm, keeps the coordinate-system identifier as a native option, and
+charges `feature.curve-by-table-assumed`.
+
 ### 12.2 Body entries of PartsLiteData
 
 The root stream `PartsLiteData` holds entries. An entry starts with the ASCII
@@ -4000,10 +4059,29 @@ two outer surfaces. The flat length `L` along the bend direction is
 A `CLSID_JMPart` feature with function `JMBaseTabFunction` stores its
 profile at the §5.3 position, the identifier of the material-thickness
 variable object (§15.1) 100 bytes after the end of its function name, and a
-side `Double Value Object` 128 bytes after the end of its function name.
+side `Double Value Object` 128 bytes after the end of its function name. When
+name end + 60 holds a list header (`0x80000010`, count `n`, `0x80000000`), `n`
+profiles lie at `72 + 20 * k`, thickness lies at `100 + 20 * (n - 1)`, and side
+lies at `128 + 20 * (n - 1)`. When name end + 60 holds a single-slot header
+(`0x10`, `0x80000000`), the profile lies at `68`, thickness at `96`, and side
+at `124`.
 The base tab is a flat sheet of the material thickness over the region of
 its profile. Side `2` puts the material along the profile normal `A`
 (§5.1) and side `1` against it.
+
+A `CLSID_JMPart` feature with function `JMTabFunction` uses the same counted
+profile list header at name end + 60, with a side scalar at `100 + 20 * (n - 1)`
+and a thickness `Double Value Object` at `128 + 20 * (n - 1)` (swapped relative
+to `JMBaseTabFunction`). The side meaning is not settled: the decoder states
+`SheetMetalKind::Wall` with `side` unstated, retains the side scalar as native
+option `solidedge:tab_side_code`, and charges `sheet-metal.tab-assumed`.
+
+A `CLSID_JMPart` feature with function `JMInsertBendFunction` stores a
+single-slot profile containing one `CLSID_JLine2d` at name end + 68, thickness
+at + 96, option codes at + 124, + 152, and + 180, inside radius at + 208,
+deflection angle (`CLSID_JDim`) at + 236, neutral factor at + 264, and an
+unread scalar at + 284. The decoder states `SheetMetalKind::Bend` with
+`RadiusSide::Inside` and charges `sheet-metal.insert-bend-assumed`.
 
 ### 15.3 Flange
 
@@ -4543,10 +4621,14 @@ negative revolved sweep angle):
 | `JMProtrusionFunction`, `JMCutoutFunction`, `JMSheetMetalCutoutFunction` | `184 + 20 * (profiles - 1)` (§6.1) | extrude finite depth |
 | `JMExtrudedSurfaceAssocFunc` | `156` (§12.1) | surface extrude finite depth |
 | `JMRevolvedProtrusionFunction`, `JMRevolvedCutoutFunction` | `212` (§6.1) | revolve sweep angle |
+| `JMHelixProtrusionFunction`, `JMHelixCutoutFunction` | `212` (§6.5) | helix pitch (skipped when the stored parameter is `0`) |
 | `JMRoundFunction` | `96 + 40 * n + 20 * k` (§7.3) | constant-radius set `k` |
 | `JMHoleFunction` | `124`, `152`, `264`, `460`, `488`, `516` (§7.2) | counterbore depth, countersink angle, finite depth, thread depth, bore diameter, head diameter |
 | `JMChamferFunction` | `156`, `184` (§7.4) | first setback, second setback or angle |
 | `JMThinwallAssocFunctionNew` | `96` (§7.5) | wall thickness |
+| `JMBaseTabFunction` | `100`, `100 + 20 * (n - 1)`, or `96` (§15.2) | wall thickness |
+| `JMTabFunction` | `128 + 20 * (n - 1)` or `124` (§15.2) | wall thickness |
+| `JMInsertBendFunction` | `208`, `236` (§15.2) | inside bend radius, bend angle |
 | `JMBaseContourFlangeFunction` | `96`, `208`, `236` (§15.5) | sheet thickness, extent distance, inside bend radius |
 | `JMScaleBodyFunction` | `160`, `180`, `200` (§7.7) | x, y, and z scale factors |
 

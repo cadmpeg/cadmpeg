@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape};
 use cadmpeg_ir::design::options::{SymmetricMeasure, Thickness};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::document::CadIr;
@@ -24,12 +25,15 @@ use crate::dressup::{round_radius_offset, round_set_count};
 use crate::extents::extrude_profile_shift;
 use crate::features::{construction_function, feature_id, function_span};
 use crate::layout::{
-    chamfer_slots, construction_extrude_slots, contour_slots, extent_slots, hole_slots,
-    revolve_slots, scale_body, thin_wall_slots,
+    chamfer_slots, construction_extrude_slots, contour_slots, extent_slots, helix_options,
+    hole_slots, insert_bend_slots, revolve_slots, scale_body, thin_wall_slots,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::extrusion_profiles;
+use crate::sketches::{
+    extrusion_profiles, tab_profiles, BASE_TAB_FUNCTION, HELIX_CUTOUT_FUNCTION, HELIX_FUNCTION,
+    INSERT_BEND_FUNCTION, TAB_FUNCTION,
+};
 
 pub(super) const EPS_LINK: f64 = 1e-9;
 
@@ -43,6 +47,7 @@ enum FeatureClassKind {
 enum SlotOffset {
     Fixed(usize),
     ExtrudeProfileShifted(usize),
+    TabThickness { is_tab: bool },
     RoundSetRadii,
 }
 
@@ -50,6 +55,7 @@ enum SlotOffset {
 enum FeatureInput {
     ExtrudeDepth,
     RevolveAngle,
+    HelixPitch,
     FilletRadius,
     HoleDiameter,
     HoleDepth,
@@ -60,6 +66,9 @@ enum FeatureInput {
     ChamferFirst,
     ChamferSecond,
     ShellThickness,
+    WallThickness,
+    BendRadius,
+    BendAngle,
     ContourFlangeExtent,
     ContourFlangeBendRadius,
     ContourFlangeThickness,
@@ -189,6 +198,48 @@ const PARAM_LINKS: &[ParamSlotSpec] = &[
     },
     ParamSlotSpec {
         class_kind: FeatureClassKind::Part,
+        function: HELIX_FUNCTION,
+        offset: SlotOffset::Fixed(helix_options::PITCH),
+        input: FeatureInput::HelixPitch,
+        input_name: "pitch",
+    },
+    ParamSlotSpec {
+        class_kind: FeatureClassKind::Part,
+        function: HELIX_CUTOUT_FUNCTION,
+        offset: SlotOffset::Fixed(helix_options::PITCH),
+        input: FeatureInput::HelixPitch,
+        input_name: "pitch",
+    },
+    ParamSlotSpec {
+        class_kind: FeatureClassKind::Part,
+        function: BASE_TAB_FUNCTION,
+        offset: SlotOffset::TabThickness { is_tab: false },
+        input: FeatureInput::WallThickness,
+        input_name: "thickness",
+    },
+    ParamSlotSpec {
+        class_kind: FeatureClassKind::Part,
+        function: TAB_FUNCTION,
+        offset: SlotOffset::TabThickness { is_tab: true },
+        input: FeatureInput::WallThickness,
+        input_name: "thickness",
+    },
+    ParamSlotSpec {
+        class_kind: FeatureClassKind::Part,
+        function: INSERT_BEND_FUNCTION,
+        offset: SlotOffset::Fixed(insert_bend_slots::RADIUS),
+        input: FeatureInput::BendRadius,
+        input_name: "inside bend radius",
+    },
+    ParamSlotSpec {
+        class_kind: FeatureClassKind::Part,
+        function: INSERT_BEND_FUNCTION,
+        offset: SlotOffset::Fixed(insert_bend_slots::ANGLE),
+        input: FeatureInput::BendAngle,
+        input_name: "bend angle",
+    },
+    ParamSlotSpec {
+        class_kind: FeatureClassKind::Part,
         function: "JMBaseContourFlangeFunction",
         offset: SlotOffset::Fixed(contour_slots::WIDTH),
         input: FeatureInput::ContourFlangeExtent,
@@ -311,6 +362,35 @@ pub(super) fn link_feature_inputs(
                     if let Some(slot_oid) = shift
                         .and_then(|s| end.checked_add(s))
                         .and_then(|base| base.checked_add(after))
+                        .and_then(|at| View::u32_le_at(object.bytes, at))
+                    {
+                        resolve_feature_slot(
+                            slot_oid,
+                            by_oid,
+                            spec.input,
+                            &LinkCtx {
+                                function: &function,
+                                feature_oid: object.id,
+                                input_name: spec.input_name,
+                                set_index: 0,
+                            },
+                            &mut ir.design.features[idx].definition.operation,
+                            losses,
+                        );
+                    }
+                }
+                SlotOffset::TabThickness { is_tab } => {
+                    let after = tab_profiles(&object, end, types.has_legacy_feature_storage())
+                        .ok()
+                        .and_then(|tab| {
+                            if is_tab {
+                                tab.first_slot.checked_add(28)
+                            } else {
+                                Some(tab.first_slot)
+                            }
+                        });
+                    if let Some(slot_oid) = after
+                        .and_then(|after| end.checked_add(after))
                         .and_then(|at| View::u32_le_at(object.bytes, at))
                     {
                         resolve_feature_slot(
@@ -590,6 +670,57 @@ fn resolve_feature_slot(
                 }
             }
         }
+        (FeatureInput::HelixPitch, FeatureOperation::HelicalSweep(sweep)) => {
+            if param_value == 0.0 {
+                return;
+            }
+            if let HelixShape::Helix {
+                law:
+                    Some(HelixLaw::PitchHeight {
+                        pitch: Some(dim @ Dimension::Literal(_)),
+                        ..
+                    }),
+                ..
+            } = &mut sweep.helix.shape
+            {
+                if let Dimension::Literal(len) = *dim {
+                    ctx.bind(dim, len.get(), LEN_POS, param, param_value, losses);
+                }
+            }
+        }
+        (FeatureInput::WallThickness, FeatureOperation::SheetMetal(sheet)) => {
+            if let SheetMetalKind::Wall {
+                thickness: Some(dim @ Dimension::Literal(_)),
+                ..
+            } = &mut sheet.kind
+            {
+                if let Dimension::Literal(len) = *dim {
+                    ctx.bind(dim, len.get(), LEN_POS, param, param_value, losses);
+                }
+            }
+        }
+        (FeatureInput::BendRadius, FeatureOperation::SheetMetal(sheet)) => {
+            if let SheetMetalKind::Bend {
+                radius: Some(dim @ Dimension::Literal(_)),
+                ..
+            } = &mut sheet.kind
+            {
+                if let Dimension::Literal(len) = *dim {
+                    ctx.bind(dim, len.get(), LEN_NONNEG, param, param_value, losses);
+                }
+            }
+        }
+        (FeatureInput::BendAngle, FeatureOperation::SheetMetal(sheet)) => {
+            if let SheetMetalKind::Bend {
+                angle: Some(dim @ Dimension::Literal(_)),
+                ..
+            } = &mut sheet.kind
+            {
+                if let Dimension::Literal(ang) = *dim {
+                    ctx.bind(dim, ang.get(), ANG_ANY, param, param_value, losses);
+                }
+            }
+        }
         (FeatureInput::ContourFlangeExtent, FeatureOperation::SheetMetal(sheet)) => {
             if let SheetMetalKind::ContourFlange { extent, .. } = &mut sheet.kind {
                 if let Some(dim) = span_amount_mut(extent.as_mut(), true) {
@@ -726,7 +857,9 @@ mod tests {
     };
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, SheetMetal, SheetMetalKind};
-    use cadmpeg_ir::design::ops::swept::{Extrude, Revolve};
+    use cadmpeg_ir::design::ops::swept::{
+        Extrude, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, Revolve,
+    };
     use cadmpeg_ir::design::options::{SolidOutput, SymmetricMeasure, Thickness};
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
     use cadmpeg_ir::design::refs::Member;
@@ -879,6 +1012,10 @@ mod tests {
             (21, "sc_x", Quantity::REAL, &real, 1.5, 2.0),
             (22, "sc_y", Quantity::REAL, &real, 2.0, 3.0),
             (23, "sc_z", Quantity::REAL, &real, 0.5, 1.25),
+            (24, "h_pitch", Quantity::LENGTH, &mm, 4.5, 6.25),
+            (25, "w_t", Quantity::LENGTH, &mm, 1.9, 3.2),
+            (26, "b_r", Quantity::LENGTH, &mm, 1.0, 2.4),
+            (27, "b_a", Quantity::ANGLE, &rad, 1.5, 1.1),
         ];
         for &(oid, name, qty, unit, initial, _) in specs {
             add_param(&mut ir, &mut by_oid, &def, (oid, name, qty, unit, initial));
@@ -1125,6 +1262,48 @@ mod tests {
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             })),
+            FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
+                section: HelicalSection::Profile(unread()),
+                helix: Helix {
+                    placement: cadmpeg_ir::design::construction::Construction::default(),
+                    start: None,
+                    shape: HelixShape::Helix {
+                        law: Some(HelixLaw::PitchHeight {
+                            pitch: Some(Dimension::Literal(PositiveLength::new(4.5).unwrap())),
+                            height: Some(Dimension::Literal(PositiveLength::new(18.0).unwrap())),
+                        }),
+                        taper: None,
+                    },
+                    hand: None,
+                },
+                output: solid_out(),
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
+            FeatureOperation::SheetMetal(Box::new(SheetMetal {
+                kind: SheetMetalKind::Wall {
+                    profile: unread(),
+                    thickness: Some(Dimension::Literal(PositiveLength::new(1.9).unwrap())),
+                    side: None,
+                    rule: None,
+                },
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
+            FeatureOperation::SheetMetal(Box::new(SheetMetal {
+                kind: SheetMetalKind::Bend {
+                    line: unread(),
+                    angle: Some(Dimension::Literal(Angle::new(1.5).unwrap())),
+                    radius: Some(Dimension::Literal(NonNegativeLength::new(1.0).unwrap())),
+                    radius_side: None,
+                    flat_length: None,
+                    zone: None,
+                    line_face: None,
+                    fixed_side: None,
+                },
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
         ];
 
         bind_slot(&mut ops[0], &by_oid, FeatureInput::ExtrudeDepth, 1, 0);
@@ -1180,6 +1359,10 @@ mod tests {
         bind_slot(&mut ops[11], &by_oid, FeatureInput::ScaleFactor(0), 21, 0);
         bind_slot(&mut ops[11], &by_oid, FeatureInput::ScaleFactor(1), 22, 0);
         bind_slot(&mut ops[11], &by_oid, FeatureInput::ScaleFactor(2), 23, 0);
+        bind_slot(&mut ops[12], &by_oid, FeatureInput::HelixPitch, 24, 0);
+        bind_slot(&mut ops[13], &by_oid, FeatureInput::WallThickness, 25, 0);
+        bind_slot(&mut ops[14], &by_oid, FeatureInput::BendRadius, 26, 0);
+        bind_slot(&mut ops[14], &by_oid, FeatureInput::BendAngle, 27, 0);
 
         let container_id = ContainerId::from(Identity::compose(
             &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
@@ -1484,5 +1667,108 @@ mod tests {
                 "scale",
             );
         }
+
+        let FeatureOperation::HelicalSweep(hx) = &f[12].definition.operation else {
+            panic!()
+        };
+        let HelixShape::Helix {
+            law: Some(HelixLaw::PitchHeight {
+                pitch: Some(hp), ..
+            }),
+            ..
+        } = &hx.helix.shape
+        else {
+            panic!()
+        };
+        check(
+            ir.dimension_value(hp).unwrap().unwrap().get(),
+            6.25,
+            "h_pitch",
+        );
+
+        let FeatureOperation::SheetMetal(wl) = &f[13].definition.operation else {
+            panic!()
+        };
+        let SheetMetalKind::Wall {
+            thickness: Some(wt),
+            ..
+        } = &wl.kind
+        else {
+            panic!()
+        };
+        check(ir.dimension_value(wt).unwrap().unwrap().get(), 3.2, "w_t");
+
+        let FeatureOperation::SheetMetal(bd) = &f[14].definition.operation else {
+            panic!()
+        };
+        let SheetMetalKind::Bend {
+            radius: Some(br),
+            angle: Some(ba),
+            ..
+        } = &bd.kind
+        else {
+            panic!()
+        };
+        check(ir.dimension_value(br).unwrap().unwrap().get(), 2.4, "b_r");
+        check(ir.dimension_value(ba).unwrap().unwrap().get(), 1.1, "b_a");
+    }
+
+    #[test]
+    fn zero_helix_pitch_parameter_is_skipped_without_mismatch() {
+        let mut op = FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
+            section: HelicalSection::Profile(unread()),
+            helix: Helix {
+                placement: cadmpeg_ir::design::construction::Construction::default(),
+                start: None,
+                shape: HelixShape::Helix {
+                    law: Some(HelixLaw::PitchHeight {
+                        pitch: Some(Dimension::Literal(PositiveLength::new(40.0).unwrap())),
+                        height: Some(Dimension::Literal(PositiveLength::new(200.0).unwrap())),
+                    }),
+                    taper: None,
+                },
+                hand: None,
+            },
+            output: solid_out(),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }));
+        let mut by_oid = BTreeMap::new();
+        by_oid.insert(
+            99,
+            BoundParam {
+                id: parameter_id(99),
+                quantity: Some(Quantity::LENGTH),
+                value: Some(0.0),
+            },
+        );
+        let mut losses = Vec::new();
+        resolve_feature_slot(
+            99,
+            &by_oid,
+            FeatureInput::HelixPitch,
+            &LinkCtx {
+                function: "JMHelixProtrusionFunction",
+                feature_oid: 1,
+                input_name: "pitch",
+                set_index: 0,
+            },
+            &mut op,
+            &mut losses,
+        );
+        assert!(losses.is_empty(), "{losses:?}");
+        let FeatureOperation::HelicalSweep(hx) = &op else {
+            panic!()
+        };
+        assert!(matches!(
+            &hx.helix.shape,
+            HelixShape::Helix {
+                law: Some(HelixLaw::PitchHeight {
+                    pitch: Some(Dimension::Literal(p)),
+                    ..
+                }),
+                ..
+            } if (p.get() - 40.0).abs() <= EPS
+        ));
     }
 }

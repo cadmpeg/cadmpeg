@@ -368,7 +368,7 @@ pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, S
     profiles_selection(std::slice::from_ref(sketch))
 }
 
-fn profiles_selection(sketches: &[SketchId]) -> Result<OrderedSelection, String> {
+pub(crate) fn profiles_selection(sketches: &[SketchId]) -> Result<OrderedSelection, String> {
     input_selection(
         sketches
             .iter()
@@ -422,7 +422,10 @@ fn key_point_limit(
     )?;
     let proxy_id = slot(&extent, 0, key_point_extent::VERTEX)?;
     let (proxy, class) = named(cluster, types, proxy_id, "limiting vertex")?;
-    if !matches!(class, "CLSID_JMTopologyProxy" | "CLSID_JExtRefObject") {
+    if !matches!(
+        class,
+        "CLSID_JMTopologyProxy" | "CLSID_JExtRefObject" | "CLSID_JMembassy"
+    ) {
         return Err(format!("the limiting vertex object is of class {class}"));
     }
     let point = crate::proxy::key_point(proxy.bytes)
@@ -936,6 +939,24 @@ pub(crate) fn axis_at(
         direction: UnitVector3::normalized(direction)
             .ok_or_else(|| "the axis direction is not a unit vector".to_owned())?,
     })
+}
+
+/// The stored finite length of the `CLSID_JMRefAxis` object at `after` bytes
+/// past `end` (§6.4), in metres. `None` where the axis lacks a positive finite
+/// length.
+pub(crate) fn axis_length_at(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    after: usize,
+) -> Option<f64> {
+    let id = slot(object, end, after).ok()?;
+    let found = named_of_class(cluster, types, id, "axis", AXIS_CLASS).ok()?;
+    if found.bytes.get(ref_axis::MARKER).copied() != Some(ref_axis::MARKER_VALUE) {
+        return None;
+    }
+    View::f64_le_at(found.bytes, ref_axis::LENGTH).filter(|&value| value.is_finite() && value > 0.0)
 }
 
 /// The sign of the rotation about `axis` that moves the profile towards its

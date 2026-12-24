@@ -60,7 +60,7 @@ struct ParsedProp {
     depth_mode: Option<u32>,
 }
 
-fn skip_slot(bytes: &[u8], at: usize) -> Option<usize> {
+pub(crate) fn skip_slot(bytes: &[u8], at: usize) -> Option<usize> {
     let tag = View::u32_le_at(bytes, at)?;
     let second = View::u32_le_at(bytes, at.checked_add(4)?)?;
     if tag == TAG_ONE && (second == MARK_REF || second == MARK_ALT) {
@@ -84,7 +84,7 @@ fn skip_slot(bytes: &[u8], at: usize) -> Option<usize> {
     None
 }
 
-fn read_utf16_counted(bytes: &[u8], at: usize) -> Option<(String, usize)> {
+pub(crate) fn read_utf16_counted(bytes: &[u8], at: usize) -> Option<(String, usize)> {
     let units = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     let start = at.checked_add(4)?;
     let byte_len = units.checked_mul(2)?;
@@ -103,7 +103,10 @@ fn read_utf16_counted(bytes: &[u8], at: usize) -> Option<(String, usize)> {
     Some((text, end))
 }
 
-fn parse_standard_after_designation(bytes: &[u8], after_designation: usize) -> Option<String> {
+pub(crate) fn parse_standard_after_designation(
+    bytes: &[u8],
+    after_designation: usize,
+) -> Option<String> {
     let mut at = after_designation;
     for expected in [1_u32, 2, 1] {
         if View::u32_le_at(bytes, at)? != expected {
@@ -123,13 +126,13 @@ fn parse_standard_after_designation(bytes: &[u8], after_designation: usize) -> O
     at = at.checked_add(28)?;
     let (_, after_prefix) = read_utf16_counted(bytes, at)?;
     at = after_prefix;
-    if View::u32_le_at(bytes, at)? != 0
-        || View::u32_le_at(bytes, at.checked_add(4)?)? != 3
-        || View::u32_le_at(bytes, at.checked_add(8)?)? != 2
-    {
+    if View::u32_le_at(bytes, at)? != 0 || View::u32_le_at(bytes, at.checked_add(4)?)? != 3 {
         return None;
     }
-    at = at.checked_add(24)?;
+    let entry_count = usize::try_from(View::u32_le_at(bytes, at.checked_add(8)?)?).ok()?;
+    at = at
+        .checked_add(12)?
+        .checked_add(entry_count.checked_mul(6)?)?;
     let (standard, _) = read_utf16_counted(bytes, at)?;
     (!standard.is_empty()).then_some(standard)
 }
