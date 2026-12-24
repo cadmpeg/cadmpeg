@@ -507,8 +507,8 @@ fn run(
         .collect();
     Some(LinearRun {
         direction: Construction::new(inputs, direction),
-        run: PatternRun {
-            spacing: if adjacent {
+        run: PatternRun::new(
+            if adjacent {
                 Spacing::Pitch {
                     count: Some(count),
                     pitch: Some(distance),
@@ -519,7 +519,7 @@ fn run(
                     span: Some(distance),
                 }
             },
-            sides: symmetric(stored, axis).map(|symmetric| {
+            symmetric(stored, axis).map(|symmetric| {
                 if symmetric {
                     RunSides::Symmetric {
                         count: Some(SymmetricMeasure::Total),
@@ -529,9 +529,7 @@ fn run(
                     RunSides::One
                 }
             }),
-            seed: None,
-            increments: Vec::new(),
-        },
+        ),
     })
 }
 

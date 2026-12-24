@@ -18,12 +18,10 @@ use crate::decode::feature_history::dependencies::{
     native_feature_dependency_ids, surface_merge_entity_dependencies, surface_merge_quilt_ids,
 };
 use crate::decode::feature_history::knit::{
-    generated_surface_face_refs, knit_class_100_operand_entity_ids, knit_operand_surface_ids,
+    knit_class_100_operand_entity_ids, knit_operand_surface_ids,
 };
 use crate::decode::feature_history::link::profile_segment_ids;
-use crate::decode::feature_history::selections::{
-    feature_edge_selection, generated_curve_edge_refs,
-};
+use crate::decode::feature_history::selections::{feature_edge_selection, generated_entity_refs};
 use crate::decode::holes::placement::{cylinder_from_complementary_outline_bounds, hole_placement};
 use crate::decode::holes::sweep::extrusion_extent_and_direction;
 use crate::decode::section::{SectionGeometry, SectionUse};
@@ -63,7 +61,7 @@ fn generated_curve_edge_refs_with_service(
     available_features: &BTreeSet<IrFeatureId>,
     result_edge_ids: &BTreeMap<u32, Vec<u32>>,
 ) -> Option<Vec<(IrFeatureId, u32)>> {
-    generated_curve_edge_refs(curve_ids, rows, available_features, result_edge_ids)
+    generated_entity_refs(curve_ids, rows, available_features, result_edge_ids)
         .expect("compute the generated curve edge refs")
 }
 
@@ -73,7 +71,7 @@ fn generated_surface_face_refs_with_service(
     result_surface_ids: &BTreeMap<u32, Vec<u32>>,
     available_features: &BTreeSet<IrFeatureId>,
 ) -> Option<Vec<(IrFeatureId, u32)>> {
-    generated_surface_face_refs(source_ids, rows, result_surface_ids, available_features)
+    generated_entity_refs(source_ids, rows, available_features, result_surface_ids)
         .expect("compute the generated surface face refs")
 }
 

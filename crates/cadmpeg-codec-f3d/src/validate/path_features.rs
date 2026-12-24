@@ -155,9 +155,9 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                     || crate::design::feature_project::sweep_loft::loft_groups(
                         construction,
                         &groups,
+                        unclosed,
                     )
-                    .is_ok()
-                    || loft_lists_fit_with_unclosed(construction, &groups, unclosed))
+                    .is_ok())
                     && loft_flags_hold(scope, construction)
                     && loft_merge_flag_holds(scope, construction)
                     && loft_conditions_hold(scope, construction)
@@ -226,44 +226,26 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                 });
                 let body_count = role_count(DesignOperandRole::BODIES_A)
                     + role_count(DesignOperandRole::BODIES_B);
-                let common_roles =
-                    (profile_count == 1 && guide_surface_count == 0 && matches!(path_count, 1 | 2))
-                        || (profile_count == 2
-                            && guide_surface_count == 1
-                            && path_count == 1
-                            && guide_profile_frame);
-                let closed_groups_hold = common_roles
-                    && match operation {
-                        records::feature::extrude::DesignExtrudeOperation::NewBody => {
-                            groups.len() == path_count + profile_count + guide_surface_count
-                                && body_count == 0
-                        }
-                        records::feature::extrude::DesignExtrudeOperation::Join
-                        | records::feature::extrude::DesignExtrudeOperation::Cut
-                        | records::feature::extrude::DesignExtrudeOperation::Intersect => {
-                            guide_surface_count == 0
-                                && groups.len() == path_count + 2
-                                && body_count == 1
-                        }
-                    };
                 let expected_body_count = usize::from(
                     *operation != records::feature::extrude::DesignExtrudeOperation::NewBody,
                 );
-                let unclosed_groups_complete = SWEEP_GUIDELESS_PATH_COUNTS.iter().any(|&paths| {
-                    !unclosed.is_empty()
-                        && roles_fit_with_unclosed(
-                            &[
-                                (path_count, paths),
-                                (profile_count, 1),
-                                (guide_surface_count, 0),
-                                (body_count, expected_body_count),
-                            ],
-                            groups.len(),
-                            paths + 1 + expected_body_count,
-                            unclosed.len(),
-                        )
+                let guide_surface_groups = guide_profile_frame
+                    && (path_count, profile_count, guide_surface_count) == (1, 2, 1)
+                    && (groups.len(), expected_body_count) == (4, 0);
+                let guideless_groups = SWEEP_GUIDELESS_PATH_COUNTS.iter().any(|&paths| {
+                    roles_fit_with_unclosed(
+                        &[
+                            (path_count, paths),
+                            (profile_count, 1),
+                            (guide_surface_count, 0),
+                            (body_count, expected_body_count),
+                        ],
+                        groups.len(),
+                        paths + 1 + expected_body_count,
+                        unclosed.len(),
+                    )
                 });
-                (closed_groups_hold || unclosed_groups_complete)
+                (guide_surface_groups || guideless_groups)
                     && sweep_flag_holds(scope, *operation_offset, *solid_flag)
                     && sweep_controls_hold(
                         *operation_offset,
@@ -286,7 +268,6 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
     }
 }
 
-/// The role counts of one Sweep construction form, before its body group.
 /// The path-group counts of a Sweep with one profile group and no closed
 /// guide-surface group.
 const SWEEP_GUIDELESS_PATH_COUNTS: [usize; 2] = [1, 2];
@@ -305,77 +286,6 @@ fn roles_fit_with_unclosed(
         && counts.iter().map(|(closed, _)| closed).sum::<usize>() == closed_total
         && closed_total <= expected_total
         && closed_total + unclosed >= expected_total
-}
-
-/// Whether a Loft's section and rail lists can name their groups when some
-/// of its groups are unclosed: each entry names an unclosed member or one
-/// closed group of a role its list admits, no two entries name one record,
-/// and the closed groups that no entry names, with the unclosed members that
-/// no entry names, can form the existing-body group of the operation.
-fn loft_lists_fit_with_unclosed(
-    construction: &records::feature::path_features::DesignLoftConstruction,
-    groups: &[&records::topology::construction::DesignConstructionOperandGroup],
-    unclosed: &[u32],
-) -> bool {
-    use crate::design::feature_project::sweep_loft::{LOFT_RAIL_ROLES, LOFT_SECTION_ROLES};
-    let Ok(centerline) = construction.reference_target.map(u32::try_from).transpose() else {
-        return false;
-    };
-    let names = |record_index: u32, roles: &[DesignOperandRole]| {
-        let mut matches = groups
-            .iter()
-            .filter(|group| group.record_index == record_index);
-        unclosed.contains(&record_index)
-            || (matches
-                .next()
-                .is_some_and(|group| roles.contains(&group.role()))
-                && matches.next().is_none())
-    };
-    let sections = construction
-        .section_records
-        .iter()
-        .map(|record| record.checked_add(1))
-        .collect::<Option<Vec<_>>>();
-    let Some(sections) = sections else {
-        return false;
-    };
-    let guides = construction
-        .rail_groups
-        .iter()
-        .copied()
-        .chain(centerline)
-        .collect::<Vec<_>>();
-    let named = sections
-        .iter()
-        .chain(&guides)
-        .copied()
-        .collect::<std::collections::HashSet<_>>();
-    let expected_body_count = usize::from(
-        construction.operation != records::feature::extrude::DesignExtrudeOperation::NewBody,
-    );
-    let bodies = groups
-        .iter()
-        .filter(|group| !named.contains(&group.record_index))
-        .collect::<Vec<_>>();
-    let free_unclosed = unclosed
-        .iter()
-        .filter(|record_index| !named.contains(record_index))
-        .count();
-    !unclosed.is_empty()
-        && sections.len() >= 2
-        && named.len() == sections.len() + guides.len()
-        && sections
-            .iter()
-            .all(|record| names(*record, &LOFT_SECTION_ROLES))
-        && guides.iter().all(|record| names(*record, &LOFT_RAIL_ROLES))
-        && bodies.len() <= expected_body_count
-        && bodies.len() + free_unclosed >= expected_body_count
-        && bodies.iter().all(|group| {
-            matches!(
-                group.role(),
-                DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
-            )
-        })
 }
 
 /// The fewest bytes from a Loft result operation to its rail-list trailer:

@@ -24,11 +24,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};
 
 use super::{
-    millimetres, option_key, positive, METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION,
-    METHOD_CODE_MAX, METHOD_NEUTRAL_FACTOR,
+    code_of, millimetres, option_key, positive, METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION,
+    METHOD_NEUTRAL_FACTOR,
 };
 use crate::extents::{dimension_slot, double_slot, is, named, named_of_class, slot, MM_PER_M};
-use crate::features::{feature_id, part_functions, Listed};
+use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::{
     flange_centred_extension, flange_offset_extension, flange_slots, standard_relation,
 };
@@ -317,14 +317,8 @@ fn bend_method(
     if governed && !own {
         return;
     }
-    if let (Some(key), Some(code)) = (
-        option_key("bend_method"),
-        (0..=METHOD_CODE_MAX).find(|n| is(code, f64::from(*n))),
-    ) {
-        options.insert(
-            key,
-            NativeOption::Integer(Dimension::Literal(i64::from(code))),
-        );
+    if let (Some(key), Some(code)) = (option_key("bend_method"), code_of(code)) {
+        options.insert(key, NativeOption::Integer(Dimension::Literal(code)));
     }
     let value = take(losses, object, slots.double(value_at, what)).and_then(|value| {
         if value_at == flange_slots::NEUTRAL_FACTOR {
@@ -450,7 +444,8 @@ fn flange(
     // A value bound to a document variable follows the rule (§15.3), which
     // the feature states as `None`.
     let governed = !ir.design.sheet_metal_rules.is_empty();
-    let radius = if governed && matches!(slots.bound(flange_slots::RADIUS, bound), Ok(true)) {
+    let radius_bound = slots.bound(flange_slots::RADIUS, bound);
+    let radius = if governed && matches!(radius_bound, Ok(true)) {
         None
     } else {
         take(
@@ -462,7 +457,7 @@ fn flange(
         )
     };
     let mut overrides = Vec::new();
-    if radius.is_some() && matches!(slots.bound(flange_slots::RADIUS, bound), Ok(false)) {
+    if radius.is_some() && matches!(radius_bound, Ok(false)) {
         overrides.push("bend_radius");
     }
     let side = take(losses, object, slots.double(flange_slots::SIDE, "side"));
@@ -661,10 +656,12 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let bound = bound_objects(cluster, types);
+    let feature_indices = feature_indices(&ir.design.features);
+    let mut bound = None;
     for (object_id, _, object, end) in
         part_functions(cluster, types, listed, |function| function == FUNCTION)
     {
+        let bound = bound.get_or_insert_with(|| bound_objects(cluster, types));
         let slots = Slots {
             cluster,
             types,
@@ -676,11 +673,14 @@ pub(crate) fn project(
             dropped: false,
         };
         let operation = FeatureOperation::SheetMetal(Box::new(flange(
-            &slots, object_id, ir, &bound, &mut found,
+            &slots, object_id, ir, bound, &mut found,
         )));
         let dropped = found.dropped;
         let id = feature_id(object_id);
-        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+        if let Some(feature) = feature_indices
+            .get(&id)
+            .and_then(|&index| ir.design.features.get_mut(index))
+        {
             feature.definition.operation = operation;
             if dropped {
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
