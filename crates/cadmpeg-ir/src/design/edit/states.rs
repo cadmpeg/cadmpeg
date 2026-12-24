@@ -363,6 +363,16 @@ impl<'t> ExtentIndex<'t> {
             &walked.visited,
         ))
     }
+
+    /// The ids of the records that `bodies` reach.
+    pub(super) fn ids(&self, bodies: &[BodyId]) -> Result<Vec<&'t str>, EditError> {
+        let walked = self.graph.walk(bodies)?;
+        Ok((0_u32..)
+            .zip(&self.graph.ids)
+            .filter(|(slot, _)| slot_visited(&walked.visited, *slot))
+            .map(|(_, id)| *id)
+            .collect())
+    }
 }
 
 /// The records one walk of a [`ReachGraph`] reached.
