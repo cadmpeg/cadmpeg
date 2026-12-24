@@ -170,6 +170,19 @@ fn listed_profile_part(
     roster: &[u8],
     records: Vec<ProfileRecord>,
 ) -> EditableDecodeResult {
+    let result = sketches_part(members, listed, solid, roster, records);
+    assert_eq!(result.ir().design.sketches.len(), 1);
+    result
+}
+
+/// [`listed_profile_part`] whose `records` can hold more sketches.
+fn sketches_part(
+    members: &[u8],
+    listed: impl Fn(u8) -> Vec<u8>,
+    solid: u8,
+    roster: &[u8],
+    records: Vec<ProfileRecord>,
+) -> EditableDecodeResult {
     let mut tree = part();
     tree.remove(4);
     let mut body = vec![FTR_LIST, 0x81 + u8::try_from(members.len()).unwrap(), 0x81];
@@ -205,7 +218,6 @@ fn listed_profile_part(
     catalog.extend(["PRTSketch", "Profile", "ProfileList", "Pocket", "Sketch"]);
     bytes.extend(catalog_stream(&catalog));
     let result = decode(outer_container_catpart(&bytes).0, &DecodeOptions::default());
-    assert_eq!(result.ir().design.sketches.len(), 1);
     assert_eq!(design_findings(&result), Vec::<String>::new());
     result
 }
@@ -529,4 +541,87 @@ fn a_profile_identity_that_one_side_does_not_state_is_not_compared() {
             "{case}"
         );
     }
+}
+
+/// A `Pad` whose `Profile` names sketch 17 with the identity of sketch 9, and
+/// a `Pocket` that states sketch 17 with its own identity.
+#[test]
+fn a_member_that_names_another_listed_sketch_withholds_only_its_own_feature() {
+    let renamed = profile_list_stating(17, &escaped(listed_identity(9)));
+    let records = vec![
+        feature(5, PAD, &profile_keys(&[11])),
+        owned(11, 5, PROFILE_CLASS, &renamed),
+        feature(13, POCKET_TAG, &profile_keys(&[14])),
+        owned(14, 13, PROFILE_CLASS, &profile_list(&[17])),
+        owned_named(17, 3, SKETCH_CLASS, SKETCH_NAME, &[0xfe]),
+        owned(18, 17, SKETCH_CLASS, &[0xfe]),
+    ];
+    let listed = |member| escaped(listed_identity(member));
+    let result = sketches_part(&[9, 17, 5, 13], listed, PAD, &[0xfe], records);
+    assert_eq!(result.ir().design.sketches.len(), 2);
+
+    let profile_of = |feature: u32| {
+        let record = object_record(&result, feature);
+        extrudes(&result)
+            .into_iter()
+            .find(|(object_ref, _)| *object_ref == record)
+            .map(|(_, extrude)| extrude.profile.clone())
+            .expect("extrude")
+    };
+    let record = object_record(&result, 11);
+    let native = selections::picked_record(PickTarget::Native { within: None }, &record).unwrap();
+    assert_eq!(
+        profile_of(5),
+        selections::named(Anchor::Input, vec![native]).unwrap()
+    );
+    let sketch = result
+        .ir()
+        .design
+        .sketches
+        .iter()
+        .find(|sketch| entity(sketch.owner.as_str()) == 17)
+        .expect("sketch 17");
+    assert_eq!(
+        profile_of(13),
+        selections::named(
+            Anchor::Input,
+            vec![selections::picked(PickTarget::Sketch(sketch.id.clone()))]
+        )
+        .unwrap()
+    );
+    assert!(has_loss(
+        &result,
+        CatiaLossCode::DesignProfileIdentityMismatch,
+        &format!(
+            "member {}, body {}",
+            listed_identity(9),
+            listed_identity(17)
+        )
+    ));
+    assert!(!has_loss(
+        &result,
+        CatiaLossCode::DesignProfileIdentityMismatch,
+        &object_record(&result, 13)
+    ));
+    assert_design_survives_cadir(result.ir());
+}
+
+/// The member and the body are the only two copies that are compared.
+#[test]
+fn a_member_and_a_body_that_agree_on_another_identity_keep_the_sketch() {
+    let other = escaped(70_000);
+    let listed = |member| {
+        if member == 9 {
+            other.clone()
+        } else {
+            escaped(listed_identity(member))
+        }
+    };
+    let result = listed_profile_part(&[9, 5], listed, PAD, &[0xfe], pad_stating(&other));
+    assert_takes_whole_sketch(&result);
+    assert!(!has_loss(
+        &result,
+        CatiaLossCode::DesignProfileIdentityMismatch,
+        ""
+    ));
 }
