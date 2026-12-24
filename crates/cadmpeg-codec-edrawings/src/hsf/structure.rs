@@ -168,6 +168,8 @@ pub(super) struct Structure {
     pub(super) active_config: Option<SegmentId>,
     /// Whether multiple configurations had no unique active marker.
     pub(super) configuration_ambiguous: bool,
+    /// Header include base path used to canonicalize relative body paths.
+    pub(super) header_include_path: Option<String>,
     /// Library bodies reachable from the active configuration (or root).
     pub(super) bodies: Vec<LibraryBody>,
     /// Tree nodes reachable from the active configuration (or root).
@@ -197,6 +199,7 @@ impl Default for Structure {
             configurations: Vec::new(),
             active_config: None,
             configuration_ambiguous: false,
+            header_include_path: None,
             bodies: Vec::new(),
             nodes: Vec::new(),
             document_slot: None,
@@ -308,7 +311,7 @@ fn mbd_leaf_name(value: &str) -> Option<String> {
 
 /// Canonicalizes a library body or include path relative to the open segment
 /// path stack (`ancestor_names`) and the header include base.
-fn canonical_include_path(
+pub(super) fn canonical_include_path(
     raw: &str,
     ancestor_names: &[&str],
     header_include_path: Option<&str>,
@@ -402,7 +405,7 @@ impl Structure {
 
         let mut extractor = Extractor {
             tree,
-            header_include_path,
+            header_include_path: header_include_path.clone(),
             is_exchange_writer,
             root_model_units: None,
             includes_model_units: None,
@@ -423,6 +426,7 @@ impl Structure {
                 configurations,
                 active_config: active_config_seg,
                 configuration_ambiguous,
+                header_include_path,
                 ..Self::default()
             },
         };

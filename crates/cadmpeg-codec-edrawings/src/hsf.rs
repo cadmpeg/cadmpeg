@@ -9,6 +9,7 @@
 //! meshes only, so every body is a faceted B-rep.
 
 mod annotations;
+mod appearance;
 mod drawings;
 mod emit;
 mod mesh_decode;
@@ -72,6 +73,7 @@ fn give_up_span(
 pub(crate) fn decode_body(
     ctx: &DecodeContext<'_>,
     body: View<'_>,
+    materials_xml: Option<View<'_>>,
     grammar: Grammar,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
@@ -139,7 +141,18 @@ pub(crate) fn decode_body(
         )));
     }
     let mut claimed = ClaimedSide::default();
-    let transferred = emit::emit(ctx, &tree, &structure, ir, &mut claimed, losses, given_up)?;
+    let transferred = emit::emit(
+        ctx,
+        &emit::EmitInputs {
+            tree: &tree,
+            structure: &structure,
+            materials_xml,
+        },
+        ir,
+        &mut claimed,
+        losses,
+        given_up,
+    )?;
     if let Some(error) = tree.stop {
         if !transferred {
             losses.truncate(saved_losses);

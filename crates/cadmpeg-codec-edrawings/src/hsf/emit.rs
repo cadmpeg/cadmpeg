@@ -17,7 +17,7 @@
 
 use std::collections::{btree_map, BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::{
@@ -39,6 +39,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpPart, GivenUpRecord};
 
+use super::appearance::{self, AppearanceInputs, BuiltBody, EmittedOccurrence};
 use super::shape::{append_shell, MeshData};
 use super::structure::{Component, Structure};
 use super::tree::{ClaimedSide, SegmentTree};
@@ -400,45 +401,6 @@ fn body_sets(structure: &Structure, instances: &[usize]) -> BodySets {
     result
 }
 
-/// Appearance that the stream holds and the output cannot carry: the colour
-/// precedence between body, sub-segment, and part is open item EDR-13.
-fn appearance_losses(structure: &Structure, built: &[usize], losses: &mut Vec<LossNote>) {
-    let mut faces = 0_usize;
-    let mut bodies = 0_usize;
-    for library in built.iter().filter_map(|&i| structure.bodies.get(i)) {
-        let differing = library
-            .sub_colours
-            .iter()
-            .filter(|colour| colour.is_some() && **colour != library.colour)
-            .count();
-        if differing > 0 {
-            bodies += 1;
-            faces += differing;
-        }
-    }
-    if faces > 0 {
-        losses.push(EdrawingsLossCode::AppearanceFaceColourReduced.note(format!(
-            "{faces} face group colours in {bodies} bodies were reduced to the colour of their body"
-        )));
-    }
-    let leaves = structure
-        .nodes
-        .iter()
-        .filter(|n| n.is_instance && (n.colour.is_some() || n.default_colour.is_some()))
-        .count();
-    let states = structure
-        .components
-        .iter()
-        .filter(|c| c.overrides_appearance)
-        .count();
-    if leaves + states > 0 {
-        losses.push(EdrawingsLossCode::AppearanceOverrideDropped.note(format!(
-            "{leaves} part colour overrides and {states} display state colour or transparency \
-             overrides were not transferred"
-        )));
-    }
-}
-
 /// Computes area-weighted unit vertex normals for triangles with no stored normals.
 fn compute_vertex_normals(positions: &[[f64; 3]], triangles: &[[u32; 3]]) -> Vec<[f64; 3]> {
     let mut accum = vec![[0.0_f64; 3]; positions.len()];
@@ -515,7 +477,6 @@ fn build_tessellation(scope: &str, body: &BodyId, mesh: &MeshData) -> Option<Tes
             })
         })
 }
-
 /// The id of the body built under `scope`.
 fn body_id(scope: &str) -> BodyId {
     BodyId::compose(
@@ -709,18 +670,29 @@ fn emit_design(
     Ok(())
 }
 
+/// Inputs to [`emit`].
+pub(super) struct EmitInputs<'a, 't> {
+    pub(super) tree: &'t SegmentTree<'a>,
+    pub(super) structure: &'t Structure,
+    pub(super) materials_xml: Option<View<'a>>,
+}
+
 /// Emits `structure` into `ir`, and gives up into `given_up` the object
 /// records and the tree nodes it does not transfer. Returns whether any body
 /// or drawing was built.
 pub(super) fn emit(
     ctx: &DecodeContext<'_>,
-    tree: &SegmentTree<'_>,
-    structure: &Structure,
+    inputs: &EmitInputs<'_, '_>,
     ir: &mut CadIr,
     claimed: &mut ClaimedSide,
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<bool, CodecError> {
+    let EmitInputs {
+        tree,
+        structure,
+        materials_xml,
+    } = *inputs;
     let unit_scale = structure.unit_scale;
     let unit_system = structure.unit_symbol.map(|length| UnitSystem {
         length,
@@ -1023,15 +995,19 @@ pub(super) fn emit(
     if let Some(message) = dropped_message(&totals) {
         losses.push(EdrawingsLossCode::GeometryDegenerateTriangles.note(message));
     }
-    let built_libraries: Vec<usize> = builds
+    let built_bodies: Vec<BuiltBody> = builds
         .iter()
         .zip(&built)
-        .filter(|(_, body)| body.is_some())
-        .map(|(&(library, _), _)| library)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
+        .filter_map(|((library_index, scope), body)| {
+            let body = body.as_ref()?;
+            Some(BuiltBody {
+                library_index: *library_index,
+                body_id: body.id.clone(),
+                scope: scope.clone(),
+                world,
+            })
+        })
         .collect();
-    appearance_losses(structure, &built_libraries, losses);
     structure_losses(structure, losses);
 
     // Definitions: one part per body set with at least one built body.
@@ -1088,6 +1064,20 @@ pub(super) fn emit(
         if let Some(root_id) = root_def_id.as_ref() {
             emit_design(structure, root_id, None, None, ir, claimed, losses)?;
         }
+        appearance::apply(
+            ctx,
+            &AppearanceInputs {
+                tree,
+                structure,
+                materials_xml,
+                builds: &built_bodies,
+                occurrences: &[],
+                root_definition: root_def_id.clone(),
+            },
+            ir,
+            claimed,
+            losses,
+        )?;
         // discarded-value: bodies were already emitted; return value only suppresses model.no-geometry.
         let _ = super::drawings::emit(tree, structure, ir, claimed, losses);
         return finish(ctx, ir, &mut admitted);
@@ -1147,6 +1137,8 @@ pub(super) fn emit(
     let mut dropped_occurrences = Vec::new();
     let mut emitted_occurrences: HashMap<usize, OccurrenceId> =
         HashMap::with_capacity(structure.nodes.len());
+    let mut emitted_occurrence_list: Vec<EmittedOccurrence> =
+        Vec::with_capacity(structure.nodes.len());
     for (index, node) in structure.nodes.iter().enumerate() {
         let definition = if node.is_instance {
             sets.of_instance
@@ -1185,6 +1177,11 @@ pub(super) fn emit(
         if inferred {
             inferred_visibility.push(display_name(tree, structure, index));
         }
+        emitted_occurrence_list.push(EmittedOccurrence {
+            node_index: index,
+            occurrence_id: occ_id.clone(),
+            parent_node: node.parent,
+        });
         ir.model.product_definitions[owner]
             .occurrences
             .push(occurrence.id.clone());
@@ -1256,6 +1253,20 @@ pub(super) fn emit(
             lead(&inferred_visibility)
         )));
     }
+    appearance::apply(
+        ctx,
+        &AppearanceInputs {
+            tree,
+            structure,
+            materials_xml,
+            builds: &built_bodies,
+            occurrences: &emitted_occurrence_list,
+            root_definition: Some(root_id),
+        },
+        ir,
+        claimed,
+        losses,
+    )?;
     // discarded-value: bodies were already emitted; return value only suppresses model.no-geometry.
     let _ = super::drawings::emit(tree, structure, ir, claimed, losses);
     finish(ctx, ir, &mut admitted)

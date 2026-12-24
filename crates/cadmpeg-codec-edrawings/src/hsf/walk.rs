@@ -195,11 +195,13 @@ pub(super) struct Image<'a> {
     pub(super) name: &'a [u8],
     pub(super) compression: u8,
     pub(super) data: &'a [u8],
+    pub(super) alpha: Option<(u8, &'a [u8])>,
 }
 
 /// A texture definition (`t`).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Texture<'a> {
+    pub(super) name: &'a [u8],
     pub(super) image: &'a [u8],
 }
 
@@ -350,6 +352,7 @@ pub(super) enum Record<'a> {
     Shell {
         refinement_index: Option<u32>,
         shell: Shell<'a>,
+        attributes: &'a [u8],
     },
     NullShell,
     RepeatObject(Instance),

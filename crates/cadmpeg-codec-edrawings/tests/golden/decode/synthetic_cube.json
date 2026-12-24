@@ -1115,8 +1115,33 @@
     },
     "ir_version": "11",
     "model": {
-      "appearance_bindings": [],
-      "appearances": [],
+      "appearance_bindings": [
+        {
+          "appearance": "edrawings:model:appearance#0",
+          "channels": {},
+          "id": "edrawings:model:appearance-binding#0",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "edrawings:model:body#body0"
+            }
+          }
+        }
+      ],
+      "appearances": [
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.19607843137254902,
+            "g": 0.39215686274509803,
+            "r": 0.7843137254901961
+          },
+          "id": "edrawings:model:appearance#0",
+          "properties": {},
+          "schema": "eDrawings material",
+          "textures": []
+        }
+      ],
       "articulations": [],
       "assets": [],
       "attributes": [],

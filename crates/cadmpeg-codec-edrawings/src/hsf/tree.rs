@@ -114,6 +114,7 @@ pub(super) struct StoredObject<'a> {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StoredShell<'a> {
     pub(super) shell: Shell<'a>,
+    pub(super) attributes: &'a [u8],
 }
 
 /// An object of the store.
@@ -994,8 +995,9 @@ impl<'a> TreeBuilder<'a> {
             Record::Shell {
                 refinement_index: Some(id),
                 shell,
+                attributes,
             } => {
-                let stored = StoredShell { shell };
+                let stored = StoredShell { shell, attributes };
                 self.insert_object(id, Object::Shell(stored), span)?;
             }
             Record::Shell {

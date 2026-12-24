@@ -50,12 +50,17 @@ pub(crate) enum EdrawingsLossCode {
     GeometryDegenerateTriangles,
     /// An instance matrix holds a non-finite value; the identity replaced it.
     StructurePlacementInvalid,
-    /// Face group colours differ from their body colour; the body colour
-    /// replaced them.
+    /// Face group colours differ from their body colour and could not be
+    /// assigned to faces or a display mesh.
     AppearanceFaceColourReduced,
-    /// Part-level or display-state colour and transparency overrides were not
+    /// Colour, transparency, or texture-scale overrides could not be
     /// transferred.
     AppearanceOverrideDropped,
+    /// Texture, bump, or image metadata could not be represented completely in
+    /// the neutral model.
+    AppearanceTextureReduced,
+    /// `materials.xml` could not be parsed and was ignored.
+    AppearanceMaterialsUnreadable,
     /// An occurrence takes its visibility from `defaultvisibility=off` or from
     /// a listed ancestor, or keeps its own listing against a listed ancestor
     /// with the other value: a reading that the format does not settle.
@@ -141,6 +146,8 @@ impl EdrawingsLossCode {
             Self::StructurePlacementInvalid => "structure.placement-invalid",
             Self::AppearanceFaceColourReduced => "appearance.face-colour-reduced",
             Self::AppearanceOverrideDropped => "appearance.override-dropped",
+            Self::AppearanceTextureReduced => "appearance.texture-reduced",
+            Self::AppearanceMaterialsUnreadable => "appearance.materials-unreadable",
             Self::StructureVisibilityInferred => "structure.visibility-inferred",
             Self::AnnotationNotTransferred => "annotation.not-transferred",
             Self::StructureSubassemblyPlacementAssumed => "structure.subassembly-placement-assumed",
@@ -188,6 +195,8 @@ impl EdrawingsLossCode {
             | Self::StructurePlacementInvalid
             | Self::AppearanceFaceColourReduced
             | Self::AppearanceOverrideDropped
+            | Self::AppearanceTextureReduced
+            | Self::AppearanceMaterialsUnreadable
             | Self::StructureVisibilityInferred
             | Self::AnnotationNotTransferred
             | Self::StructureSubassemblyPlacementAssumed
@@ -257,10 +266,12 @@ impl EdrawingsLossCode {
                 LossTaxonomy::AssetNotTransferred
             }
             Self::MassPropertiesConfigDropped => LossTaxonomy::PhysicsNotTransferred,
-            Self::AppearanceFaceColourReduced | Self::DrawingsStyleDropped => {
-                LossTaxonomy::AppearanceReduced
+            Self::AppearanceFaceColourReduced
+            | Self::AppearanceTextureReduced
+            | Self::DrawingsStyleDropped => LossTaxonomy::AppearanceReduced,
+            Self::AppearanceOverrideDropped | Self::AppearanceMaterialsUnreadable => {
+                LossTaxonomy::MaterialNotTransferred
             }
-            Self::AppearanceOverrideDropped => LossTaxonomy::MaterialNotTransferred,
             Self::StreamTrailingBytes => LossTaxonomy::RecordNotTyped,
         }
     }
@@ -317,6 +328,8 @@ mod tests {
                 "structure.placement-invalid",
                 "appearance.face-colour-reduced",
                 "appearance.override-dropped",
+                "appearance.texture-reduced",
+                "appearance.materials-unreadable",
                 "structure.visibility-inferred",
                 "annotation.not-transferred",
                 "structure.subassembly-placement-assumed",

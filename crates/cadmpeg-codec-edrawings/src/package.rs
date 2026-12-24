@@ -184,6 +184,22 @@ impl<'a> Package<'a> {
         }
     }
 
+    /// Opens `materials.xml` when the package includes it.
+    pub(crate) fn materials(
+        &self,
+        ctx: &DecodeContext<'a>,
+    ) -> Result<Option<View<'a>>, CodecError> {
+        match self {
+            Self::Zip { archive, .. } => {
+                if archive.entry(MATERIALS_MEMBER).is_none() {
+                    return Ok(None);
+                }
+                archive.open(ctx, MATERIALS_MEMBER).map(Some)
+            }
+            Self::RawModel { .. } => Ok(None),
+        }
+    }
+
     /// The stored bytes of the model member, as the container frames them.
     pub(crate) fn stored_model(&self) -> Result<View<'a>, CodecError> {
         match self {

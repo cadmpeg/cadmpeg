@@ -322,6 +322,7 @@ fn shell_variants_quantized_connectivity_and_attributes_walk() {
         Record::Shell {
             refinement_index: None,
             shell,
+            ..
         } => {
             assert!(matches!(shell.points, Points::Quantized));
         }

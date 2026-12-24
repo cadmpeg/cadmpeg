@@ -149,8 +149,11 @@ fn decode_synthetic(bytes: &[u8]) -> (CadIr, Vec<LossNote>, bool) {
     let mut given_up = Vec::new();
     let transferred = emit::emit(
         &ctx,
-        &tree,
-        &structure,
+        &emit::EmitInputs {
+            tree: &tree,
+            structure: &structure,
+            materials_xml: None,
+        },
         &mut ir,
         &mut claimed,
         &mut losses,

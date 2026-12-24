@@ -124,17 +124,38 @@ pub(super) fn strip_triangles(strip: &[u32], out: &mut Vec<[u32; 3]>) {
     }
 }
 
-/// Resolves object `id` to its source shell and the affine to apply.
-fn resolve<'a>(
-    tree: &SegmentTree<'a>,
-    id: u32,
-) -> Result<(Shell<'a>, Option<[f32; 12]>), ShellError> {
+/// A single shell decoded with its raw attribute bytes intact.
+#[derive(Debug)]
+pub(super) struct ShellMesh<'a> {
+    /// Positions in millimetres.
+    pub(super) positions: Vec<[f64; 3]>,
+    /// Counter-clockwise triangles.
+    pub(super) triangles: Vec<[u32; 3]>,
+    /// Raw shell attribute bytes (excluding the trailing terminator byte).
+    pub(super) attributes: &'a [u8],
+}
+
+/// Source shell resolved through at most one repeat-object instance.
+struct ResolvedShell<'a> {
+    shell: Shell<'a>,
+    attributes: &'a [u8],
+    affine: Option<[f32; 12]>,
+}
+
+/// Resolves object `id` to its source shell, attribute bytes, and the affine to apply.
+fn resolve<'a>(tree: &SegmentTree<'a>, id: u32) -> Result<ResolvedShell<'a>, ShellError> {
     let mut current = id;
     let mut affine: Option<[f32; 12]> = None;
     for _ in 0..MAX_INSTANCE_CHAIN {
         match tree.objects.get(&current).map(|stored| stored.object) {
             None => return Err(ShellError::Missing),
-            Some(Object::Shell(stored)) => return Ok((stored.shell, affine)),
+            Some(Object::Shell(stored)) => {
+                return Ok(ResolvedShell {
+                    shell: stored.shell,
+                    attributes: stored.attributes,
+                    affine,
+                });
+            }
             Some(Object::Instance(instance)) => {
                 if affine.is_some() {
                     // A chained instance would need a composed affine; the
@@ -147,6 +168,36 @@ fn resolve<'a>(
         }
     }
     Err(ShellError::NotShell)
+}
+
+/// Decodes one shell (resolving a single repeat-object instance) into
+/// millimetre positions, triangles, and its raw attribute bytes.
+pub(super) fn decode_shell_with_attrs<'a>(
+    tree: &SegmentTree<'a>,
+    id: u32,
+    world: Option<&[f32; 12]>,
+    unit_scale: f64,
+    limits: (usize, usize),
+) -> Result<ShellMesh<'a>, ShellError> {
+    let ResolvedShell {
+        shell,
+        attributes,
+        affine,
+    } = resolve(tree, id)?;
+    let mut mesh = MeshData::default();
+    append_shell_data(
+        &shell,
+        affine.as_ref(),
+        world,
+        unit_scale,
+        limits,
+        &mut mesh,
+    )?;
+    Ok(ShellMesh {
+        positions: mesh.positions,
+        triangles: mesh.triangles,
+        attributes,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -282,7 +333,7 @@ pub(super) fn append_shell(
     limits: (usize, usize),
     mesh: &mut MeshData,
 ) -> Result<(), ShellError> {
-    let (shell, affine) = resolve(tree, id)?;
+    let ResolvedShell { shell, affine, .. } = resolve(tree, id)?;
     append_shell_data(&shell, affine.as_ref(), world, unit_scale, limits, mesh)
 }
 

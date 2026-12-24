@@ -927,7 +927,7 @@ impl<'a> Walker<'a> {
     }
 
     pub(super) fn texture(&mut self) -> Result<Record<'a>, WalkError> {
-        self.pstr_ext()?;
+        let name = self.pstr_ext()?;
         let image = self.pstr_ext()?;
         let mut flags = u32::from(self.u16()?);
         if flags & 0x8000 != 0 {
@@ -959,12 +959,12 @@ impl<'a> Walker<'a> {
         if flags & 0x4_0000 != 0 {
             self.skip(1)?;
         }
-        Ok(Record::Texture(Texture { image }))
+        Ok(Record::Texture(Texture { name, image }))
     }
 
     pub(super) fn image(&mut self) -> Result<Record<'a>, WalkError> {
         self.precision_byte("unsupported image precision")?;
-        self.f32s::<3>()?;
+        let _position = self.f32s::<3>()?;
         let format_options = if self.version() >= (19, 0) {
             self.u32()?
         } else {
@@ -1013,15 +1013,13 @@ impl<'a> Walker<'a> {
                     .undecoded_flag(u32::from(compression), "unsupported image compression mode");
             }
         };
-        if format == 3 && compression != 0 {
+        let alpha = if format == 3 && compression != 0 {
             let alpha_comp = self.u8()?;
-            match alpha_comp {
-                0 => {
-                    self.take(1)?;
-                }
+            let bytes = match alpha_comp {
+                0 => self.take(1)?,
                 1 => {
                     let len = self.len32()?;
-                    self.take(len)?;
+                    self.take(len)?
                 }
                 _ => {
                     return self.undecoded_flag(
@@ -1029,12 +1027,16 @@ impl<'a> Walker<'a> {
                         "unsupported image alpha compression",
                     );
                 }
-            }
-        }
+            };
+            Some((alpha_comp, bytes))
+        } else {
+            None
+        };
         Ok(Record::Image(Image {
             name,
             compression,
             data,
+            alpha,
         }))
     }
 
@@ -1502,10 +1504,10 @@ impl<'a> Walker<'a> {
                 "shell face list length is not aligned to index width",
             );
         }
-        let normals = if flags & 8 != 0 {
+        let (normals, attributes) = if flags & 8 != 0 {
             self.shell_attributes(vertex_count)?
         } else {
-            None
+            (None, &[][..])
         };
         Ok(Record::Shell {
             refinement_index,
@@ -1515,6 +1517,7 @@ impl<'a> Walker<'a> {
                 faces: Faces::List { width, values },
                 normals,
             },
+            attributes,
         })
     }
 
@@ -1588,10 +1591,10 @@ impl<'a> Walker<'a> {
         } else {
             Points::Quantized
         };
-        let normals = if flags & 8 != 0 {
+        let (normals, attributes) = if flags & 8 != 0 {
             self.shell_attributes(vertex_count)?
         } else {
-            None
+            (None, &[][..])
         };
         Ok(Record::Shell {
             refinement_index,
@@ -1601,16 +1604,23 @@ impl<'a> Walker<'a> {
                 faces: Faces::Connectivity,
                 normals,
             },
+            attributes,
         })
     }
 
-    fn shell_attributes(&mut self, vertex_count: u32) -> Result<Option<Normals<'a>>, WalkError> {
+    fn shell_attributes(
+        &mut self,
+        vertex_count: u32,
+    ) -> Result<(Option<Normals<'a>>, &'a [u8]), WalkError> {
+        let start = self.view.read_len();
         let mut seen = 0_u8;
         let mut normals = None;
         loop {
             let opcode = self.u8()?;
             if opcode == 0 {
-                return Ok(normals);
+                let end = self.view.read_len().checked_sub(1).unwrap_or(start);
+                let attributes = self.view.window().get(start..end).unwrap_or(&[]);
+                return Ok((normals, attributes));
             }
             let family_bit = match opcode {
                 1 | 17 => 1_u8,

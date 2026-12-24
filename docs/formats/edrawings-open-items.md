@@ -59,11 +59,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-06. Auxiliary members
 
-**Question.** What are the child elements of `CustomProperties` and `ConfigSpecificProperties` in `FileProperties.xml`, and how do `scene.xml` lighting and `materials.xml` entries map onto the model stream?
+**Question.** What are the child elements of `CustomProperties` and `ConfigSpecificProperties` in `FileProperties.xml`, and how does `scene.xml` lighting relate to the model stream?
 
-**Known.** `edrawings.md` §1.2 documents the verified layouts of `OLE`, `scene.xml`, `materials.xml`, `attachments.xml`, `Attachments.zip`, `AttachmentPreviews`, `*.markup`, and the outer elements of `FileProperties.xml` (`FileProperties`, `Entity`, empty `CustomProperties`, and empty `ConfigSpecificProperties`). The `OLE` member holds a little-endian `u32` equal to `(year - 2007) * 1000` followed by eight zero bytes.
+**Known.** `edrawings.md` §1.2 documents the verified layouts of `OLE`, `scene.xml`, `materials.xml`, `attachments.xml`, `Attachments.zip`, `AttachmentPreviews`, `*.markup`, and the outer elements of `FileProperties.xml` (`FileProperties`, `Entity`, empty `CustomProperties`, and empty `ConfigSpecificProperties`). Section 3.11 gives the `materials.xml` fields that the codec reads. The `OLE` member holds a little-endian `u32` equal to `(year - 2007) * 1000` followed by eight zero bytes.
 
-**Need.** Save a part or assembly with populated custom and configuration-specific properties to establish the entry child elements of `FileProperties.xml`, and verify how `materials.xml` and `scene.xml` override or supplement HSF attributes.
+**Need.** Save a part or assembly with populated custom and configuration-specific properties to establish the entry child elements of `FileProperties.xml`, and verify how `scene.xml` lighting maps onto the model stream.
 
 ## 2. Model stream
 ### EDR-08. Exact geometry and annotations
@@ -88,12 +88,12 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** Save files from writers that emit revisions below `44` or inspect the opaque header fields to settle their exact layouts.
 
-### EDR-13. Colour precedence and face colours
-**Question.** Which colour wins when a part, a sub-segment, and a body each hold a material? Which faces does a sub-segment colour cover?
+### EDR-14. Visibility inheritance
+**Question.** Does a part below a sub-assembly with `vis=off` stay hidden when a state lists the part with `vis=on`? Does a sub-assembly with `vis=on` show a part with `defaultvisibility=off` that no state lists?
 
-**Known.** `edrawings.md` §3.11 gives the three levels. The decoder uses the body material. It reports the sub-segment colours that differ as `edrawings/appearance.face-colour-reduced` and the part-level and display-state overrides as `edrawings/appearance.override-dropped`.
+**Known.** The decoder reads the visibility of a part in this order: the listing of the part in the applied state (the `current=` state, else the `default=` state) decides; if the state does not list the part, `defaultvisibility=off` hides it; otherwise the nearest listed ancestor decides, and a state that lists a sub-assembly with `vis=off` hides its unlisted parts; a part below no listed ancestor and without the option is not hidden. A sub-assembly shows only its own listing. The decoder reports a value from `defaultvisibility` or from an ancestor, and a listing that a listed ancestor with the other value contests, as `edrawings/structure.visibility-inferred`. The observed file has no case that separates the readings.
 
-**Need.** We must give the faces and the occurrences their colours.
+**Need.** We must show the visibility of every part as the source application shows it.
 
 ### EDR-15. Text object long length
 **Question.** Does a text record (`x`) with the `0xfe` 16-bit length form occur in older stream versions?
@@ -118,11 +118,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-20. Unmapped node user options and `configname` text slot
 
-**Question.** What do the `showbits0` and `defaulttransmission` user-option fields and the `configname` text slot of an instance node control?
+**Question.** What do the `showbits0` user-option field and the `configname` text slot of an instance node control?
 
-**Known.** `edrawings.md` §3.9 gives the occurrence-name precedence including `mbd_comp_name` (last `/`-separated component before `@`) and `display name=`. `componentdescription`, `componentreference`, `refconfigname`, `mbd_comp_name`, `fulldescriptionname`, `display name`, `hx3d_type`, `__step/productname`, `__step/productid`, and `defaultdisplaymode` are emitted as `SourceAttribute` records, and `axislineseg` binds hole markers to their occurrence. The decoder does not apply `showbits0`, `defaulttransmission`, or the `configname` slot.
+**Known.** `edrawings.md` §3.9 gives the occurrence-name precedence including `mbd_comp_name` (last `/`-separated component before `@`) and `display name=`. `componentdescription`, `componentreference`, `refconfigname`, `mbd_comp_name`, `fulldescriptionname`, `display name`, `hx3d_type`, `__step/productname`, `__step/productid`, and `defaultdisplaymode` are emitted as `SourceAttribute` records, and `axislineseg` binds hole markers to their occurrence. `defaultcolor` and `defaulttransmission` are applied in appearance resolution (§3.11). The decoder does not apply `showbits0` or the `configname` slot.
 
-**Need.** Save assemblies with a changed component description, a changed transparency/transmission, a non-default configuration name, and changed `showbits0` settings, one change per save. Compare the node user-option records and `configname` text slots.
+**Need.** Save assemblies with a changed `showbits0` setting and a non-default configuration name, one change per save. Compare the node user-option records and `configname` text slots.
 
 ### EDR-21. Unobserved surface mesh encodings
 

@@ -32,6 +32,7 @@ pub fn stream<'a>(ctx: &DecodeContext<'a>, member: View<'a>) -> Result<(), Codec
     crate::hsf::decode_body(
         ctx,
         model.body,
+        None,
         grammar,
         &mut ir,
         &mut losses,
@@ -51,8 +52,16 @@ pub fn model<'a>(ctx: &DecodeContext<'a>, body: View<'a>) -> Result<(), CodecErr
     ] {
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         let mut losses = Vec::new();
-        crate::hsf::decode_body(ctx, body, grammar, &mut ir, &mut losses, &mut Vec::new())
-            .map(|_| ())?;
+        crate::hsf::decode_body(
+            ctx,
+            body,
+            None,
+            grammar,
+            &mut ir,
+            &mut losses,
+            &mut Vec::new(),
+        )
+        .map(|_| ())?;
     }
     Ok(())
 }
