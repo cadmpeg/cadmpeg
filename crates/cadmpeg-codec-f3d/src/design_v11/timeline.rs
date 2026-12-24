@@ -209,7 +209,10 @@ pub(super) fn project(
                     },
                 };
                 if let Some(tail) = tail {
-                    losses.extend(tail.assumption_notes(&format!("feature {}", feature.id)));
+                    losses.extend(tail.assumption_notes(
+                        &format!("feature {}", feature.id),
+                        scope.is_some_and(DesignParameterScope::commits_no_history_state),
+                    ));
                     if let Some(suppressed) =
                         tail_suppression(tail, scope, stored.map(|stored| stored.scope).or(scope))
                     {
@@ -535,8 +538,10 @@ fn unprojected_item(
     losses: &mut Vec<LossNote>,
 ) -> Feature {
     let id = item_feature_id(stream, record);
-    if let Some(flags) = scope.and_then(|scope| scope.tail_flags) {
-        losses.extend(flags.assumption_notes(&format!("feature {id}")));
+    if let Some((scope, flags)) = scope.and_then(|scope| Some((scope, scope.tail_flags?))) {
+        losses.extend(
+            flags.assumption_notes(&format!("feature {id}"), scope.commits_no_history_state()),
+        );
     }
     Feature {
         unstated: None,

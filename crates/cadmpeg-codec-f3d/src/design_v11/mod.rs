@@ -351,6 +351,7 @@ pub(crate) fn project_with_states(
                 &crate::design::parameters::Inputs {
                     parameters: &records.design_parameters,
                     owners: &records.design_parameter_owners,
+                    companions: &records.design_parameter_companions,
                     scopes: scope_records,
                     ordinals,
                     annotation_frames: &records.design_dimension_annotation_frames,
