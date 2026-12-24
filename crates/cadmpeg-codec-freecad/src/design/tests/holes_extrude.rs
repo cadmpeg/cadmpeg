@@ -1745,9 +1745,11 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_flags() {
                     matches!(&feature.definition.operation, Operation::Native { kind, .. } if kind.as_str() == format!("fcstd:PartDesign::{name}"))
                 );
             }
-            assert_eq!(
-                crate::test_support::non_component_losses(result.report()).len(),
-                2
+            crate::test_support::assert_native_feature_losses(
+                &result,
+                &["Pad", "Pocket"],
+                "feature.native-kind-retained",
+                false,
             );
             assert_valid_document(result.ir());
         }

@@ -2,6 +2,7 @@
 //! Directory display attributes and color definitions.
 
 use super::geometry::ProjectionOutcome;
+use super::properties::{attached_properties, attached_property, PropertyRead, PropertyValue};
 use super::{mirror_flag_valid, push_attributed_loss, vertical_text_flag_valid};
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -646,8 +647,13 @@ pub(super) fn project(
         body.visible = entries
             .get(&sequence)
             .map(|entry| entry.status.is_visible());
-        match name_property(sequence, &entries, &records, trailing_pointer_analysis) {
-            NameProperty::Conflicting => {
+        match attached_property(
+            attached_properties(trailing_pointer_analysis, sequence),
+            15,
+            &entries,
+            &records,
+        ) {
+            PropertyRead::Conflicting => {
                 if let Some(entry) = entries.get(&sequence) {
                     push_attributed_loss(
                         &mut losses,
@@ -659,8 +665,11 @@ pub(super) fn project(
                     );
                 }
             }
-            NameProperty::Name(name) => body.name = Some(name.to_owned()),
-            NameProperty::None => {}
+            PropertyRead::Value {
+                value: PropertyValue::Name(name),
+                ..
+            } => body.name = Some(String::from_utf8_lossy(name).into_owned()),
+            _ => {}
         }
     }
     for face in &mut ir.geometry.faces {
@@ -671,15 +680,23 @@ pub(super) fn project(
         else {
             continue;
         };
-        match name_property(sequence, &entries, &records, trailing_pointer_analysis) {
-            NameProperty::Conflicting => push_attributed_loss(
+        match attached_property(
+            attached_properties(trailing_pointer_analysis, sequence),
+            15,
+            &entries,
+            &records,
+        ) {
+            PropertyRead::Conflicting => push_attributed_loss(
                 &mut losses,
                 entry,
                 IgesLossCode::FaceNameAmbiguous,
                 format_args!("IGES face D{sequence} has conflicting valid Type 406 Form 15 names"),
             ),
-            NameProperty::Name(name) => face.name = Some(name.to_owned()),
-            NameProperty::None => {}
+            PropertyRead::Value {
+                value: PropertyValue::Name(name),
+                ..
+            } => face.name = Some(String::from_utf8_lossy(name).into_owned()),
+            _ => {}
         }
     }
 
@@ -726,48 +743,6 @@ pub(super) fn project(
     )?;
 
     Ok(ProjectionOutcome { decoded, losses })
-}
-
-/// What the Type 406 Form 15 Name properties of one entity state.
-enum NameProperty<'a> {
-    None,
-    Name(&'a str),
-    Conflicting,
-}
-
-/// The name that the valid Name properties (Type 406 Form 15) in the
-/// property group of the entity of Directory sequence `sequence` state.
-fn name_property<'a>(
-    sequence: u32,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &'a ParameterRecord>,
-    trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
-) -> NameProperty<'a> {
-    let Some(TrailingPointerAnalysis::Unambiguous(groups)) =
-        trailing_pointer_analysis.get(&sequence)
-    else {
-        return NameProperty::None;
-    };
-    let mut names = groups.properties().iter().filter_map(|pointer| {
-        entries
-            .get(pointer)
-            .filter(|entry| entry.entity_type == 406 && entry.form == 15)?;
-        let record = records.get(pointer)?;
-        (record.integer(1) == Some(1))
-            .then(|| record.string(2))
-            .flatten()
-            .filter(|name| !name.is_empty())
-            .filter(|name| {
-                name.iter()
-                    .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
-            })
-            .and_then(|name| std::str::from_utf8(name).ok())
-    });
-    match names.next() {
-        None => NameProperty::None,
-        Some(first) if names.any(|name| name != first) => NameProperty::Conflicting,
-        Some(first) => NameProperty::Name(first),
-    }
 }
 
 mod carriers;

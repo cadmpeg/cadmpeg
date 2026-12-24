@@ -1253,7 +1253,10 @@ fn b2_centres_and_the_cone_half_angle_are_admitted_when_the_record_is_read() {
     }
     match crate::families::b2::records::b2_cone_geometry(&cone) {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(surface)) => {
-            assert_eq!(surface.half_angle(), cone.half_angle);
+            assert_eq!(
+                surface.half_angle().get(),
+                std::f64::consts::FRAC_PI_2 - cone.radial_angle.get()
+            );
         }
         other => panic!("expected a cone, got {other:?}"),
     }

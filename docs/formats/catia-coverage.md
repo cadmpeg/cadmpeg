@@ -813,8 +813,8 @@ current levels require those matrices and representative fixtures.
 - Zero-entity surface carriers retain their complete face-local `21xx` support
   tapes. Every occurrence keeps its framed local slot, record family, and
   complete clamped `2118`, `2145`, `2171`, `2172`, `2191`, `2199`, `219f`,
-  `21d6`, or `21e8` parameter-space NURBS curve, including rational `2199`
-  weights, together with its inline UV endpoint pair. Plane pcurves lift
+  `21d6`, or `21e8` parameter-space NURBS curve, including the weights of
+  `2199` and `21d6`, together with its inline UV endpoint pair. Plane pcurves lift
   affinely to exact model-space NURBS carriers. Constant-coordinate pcurves on
   cylinder, cone, torus, and NURBS surfaces retain their exact analytic or
   contracted NURBS carriers.
@@ -979,9 +979,9 @@ current levels require those matrices and representative fixtures.
   the generator translation matching the source/result V-shift difference.
   Its explicit result cone supplies the neutral geometry and translated chart;
   the complete native offset construction remains retained.
-  Exact circular-helix constructions retain degree-1 sampled caches whose first
-  and last knots are bit-identical to the analytic angular interval, so their
-  edge ranges remain inside the canonical cache domain.
+  Exact circular-helix constructions retain cubic caches whose first and last
+  knots are bit-identical to the analytic angular interval, so their edge
+  ranges remain inside the canonical cache domain.
   A transferred standard-nested, E5, object-stream, or zero-entity loop is a
   ring of oriented edge uses. The edges of the ring give the vertices of its
   corners. A vertex use marks a pole on a loop, and these loops state none.

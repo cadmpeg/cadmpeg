@@ -62,7 +62,7 @@ fn unreferenced_design_identity_keeps_components_local() {
     for retain_table in [false, true] {
         let base = f3d_with_smbh(&synthetic_geometry_smbh());
         let mut zip = zip::ZipWriter::new_append(Cursor::new(base)).unwrap();
-        let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+        let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
         if retain_table {
             zip.start_file("RedirectionsStream.dat", options).unwrap();
             zip.write_all(&json::to_vec(&table).unwrap()).unwrap();
@@ -325,7 +325,7 @@ fn api_export_rewrite(
     use std::io::Read;
     let mut source = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
         let name = entry.name().unwrap().into_owned();
@@ -846,10 +846,10 @@ fn with_unreadable_entry(archive: &[u8], name: &str) -> Vec<u8> {
     use std::io::Read;
     let mut source = zip::ZipArchive::new(Cursor::new(archive.to_vec())).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let deflated = crate::zip_write::file_options(zip::CompressionMethod::Deflated);
+    let deflated = cadmpeg_container::member_options(zip::CompressionMethod::Deflated);
     zip.start_file(name, deflated).unwrap();
     zip.write_all(&[b'x'; 64]).unwrap();
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         let mut entry = source.by_index(index).unwrap();
         let entry_name = entry.name().unwrap().into_owned();

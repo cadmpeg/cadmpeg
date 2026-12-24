@@ -1660,7 +1660,7 @@ pub(super) fn push_part21_real(out: &mut String, v: f64) -> bool {
 /// Apostrophes are doubled. Non-ASCII and control characters use
 /// `\X2\..\X0\` or `\X4\..\X0\` hexadecimal notation, keeping the encoded file 7-bit.
 pub(crate) fn string(s: &str) -> String {
-    format!("'{}'", crate::strings::encode(s))
+    format!("'{}'", cadmpeg_ir::part21::strings::encode(s))
 }
 
 /// Join instance references into a Part 21 aggregate such as `(#1,#2,#3)`.

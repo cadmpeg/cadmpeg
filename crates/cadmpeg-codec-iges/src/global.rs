@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Global delimiters, count-driven Hollerith values, units, and metadata.
 
-use crate::card::{hollerith_marker, CardScan, Section};
+use crate::card::{counted_string, CardScan, CountedStringFault, Section};
 use crate::loss::IgesLossCode;
 use crate::version::{DialectRecovery, UnverifiedDialectRecovery, VersionFlag};
 use cadmpeg_core::CodecError;
@@ -191,7 +191,7 @@ impl GlobalTable {
         matches!(self, Self::V5_0 | Self::V5Later)
     }
 
-    const fn string_byte_is_forbidden(self, byte: u8) -> bool {
+    pub(crate) const fn string_byte_is_forbidden(self, byte: u8) -> bool {
         !byte.is_ascii() || (byte.is_ascii_control() && !matches!(self, Self::V4_0))
     }
 
@@ -434,135 +434,6 @@ fn ended(message: impl Into<String>) -> GlobalFault {
     GlobalFault::Ended(malformed(message))
 }
 
-fn layout_hollerith(bytes: &[u8], start: usize) -> Result<Option<(usize, usize)>, CodecError> {
-    let Some(cursor) = hollerith_marker(bytes, start) else {
-        return Ok(None);
-    };
-    let count = std::str::from_utf8(&bytes[start..cursor])
-        .map_err(|_| malformed("Hollerith count is not ASCII"))?
-        .parse::<usize>()
-        .map_err(|_| malformed("Hollerith count is out of range"))?;
-    let payload_start = cursor
-        .checked_add(1)
-        .ok_or_else(|| malformed("Hollerith payload offset overflows"))?;
-    let payload_end = payload_start
-        .checked_add(count)
-        .ok_or_else(|| malformed("Hollerith payload length overflows"))?;
-    bytes
-        .get(payload_start..payload_end)
-        .ok_or_else(|| malformed("Hollerith payload is truncated"))?;
-    Ok(Some((cursor + 1, payload_end)))
-}
-
-/// Lay out a logical Global stream into 72-column card payloads.
-///
-/// Spaces inserted before a field are ignored by the Global reader. They let
-/// generated output keep a Hollerith count and `H` on one card and keep every
-/// non-string field together with its delimiter. Hollerith payload bytes may
-/// cross cards.
-pub(crate) fn layout_global_cards(bytes: &[u8]) -> Result<Vec<Vec<u8>>, CodecError> {
-    let (parameter_delimiter, mut cursor) = if bytes.first() == Some(&b',') {
-        (b',', 1)
-    } else {
-        let Some((header_end, payload_end)) = layout_hollerith(bytes, 0)? else {
-            return Err(malformed("parameter delimiter is not a Hollerith string"));
-        };
-        let payload = bytes
-            .get(header_end..payload_end)
-            .ok_or_else(|| malformed("parameter delimiter is truncated"))?;
-        if payload.len() != 1 {
-            return Err(malformed("parameter delimiter must contain one byte"));
-        }
-        let delimiter = payload[0];
-        if bytes.get(payload_end) != Some(&delimiter) {
-            return Err(malformed(
-                "parameter delimiter does not terminate its Global field",
-            ));
-        }
-        (delimiter, payload_end + 1)
-    };
-
-    let record_delimiter = if bytes.get(cursor) == Some(&parameter_delimiter) {
-        cursor += 1;
-        b';'
-    } else {
-        let Some((header_end, payload_end)) = layout_hollerith(bytes, cursor)? else {
-            return Err(malformed("record delimiter is not a Hollerith string"));
-        };
-        let payload = bytes
-            .get(header_end..payload_end)
-            .ok_or_else(|| malformed("record delimiter is truncated"))?;
-        if payload.len() != 1 {
-            return Err(malformed("record delimiter must contain one byte"));
-        }
-        let delimiter = payload[0];
-        if bytes.get(payload_end) != Some(&parameter_delimiter) {
-            return Err(malformed(
-                "record delimiter does not terminate its Global field",
-            ));
-        }
-        cursor = payload_end + 1;
-        delimiter
-    };
-
-    let mut fields: Vec<_> = std::iter::once(0..cursor).collect();
-    while cursor < bytes.len() {
-        let start = cursor;
-        let mut end = cursor;
-        if let Some((_, payload_end)) = layout_hollerith(bytes, cursor)? {
-            end = payload_end;
-        }
-        while end < bytes.len()
-            && bytes[end] != parameter_delimiter
-            && bytes[end] != record_delimiter
-        {
-            end += 1;
-        }
-        let is_record = bytes
-            .get(end)
-            .ok_or_else(|| malformed("Global record delimiter is missing"))?
-            == &record_delimiter;
-        end += 1;
-        fields.push(start..end);
-        cursor = end;
-        if is_record {
-            break;
-        }
-    }
-
-    let mut cards = Vec::new();
-    let mut card = Vec::new();
-    for field in fields.iter().map(|range| &bytes[range.clone()]) {
-        let leading = field
-            .iter()
-            .position(|byte| !byte.is_ascii_whitespace())
-            .unwrap_or(field.len());
-        let header_end = if leading < field.len() {
-            layout_hollerith(field, leading)?.map(|(header_end, _)| header_end)
-        } else {
-            None
-        };
-        let minimum = header_end.map_or(field.len(), |end| leading + end);
-        if minimum > 72 {
-            return Err(malformed("Global field exceeds one card"));
-        }
-        if card.len() + minimum > 72 {
-            card.extend(std::iter::repeat_with(|| b' ').take(72 - card.len()));
-            cards.push(std::mem::take(&mut card));
-        }
-        for byte in field.iter().copied() {
-            if card.len() == 72 {
-                cards.push(std::mem::take(&mut card));
-            }
-            card.push(byte);
-        }
-    }
-    if !card.is_empty() {
-        cards.push(card);
-    }
-    Ok(cards)
-}
-
 fn field_name(index: usize) -> &'static str {
     FIELD_NAMES.get(index).copied().unwrap_or("extra field")
 }
@@ -579,23 +450,15 @@ fn source_span_crosses_card(start: usize, end: usize) -> bool {
 }
 
 fn hollerith(bytes: &[u8], start: usize) -> Result<Option<(&[u8], usize)>, GlobalFault> {
-    let Some(cursor) = hollerith_marker(bytes, start) else {
+    let Some(string) = counted_string(bytes, start) else {
         return Ok(None);
     };
-    let count = std::str::from_utf8(&bytes[start..cursor])
-        .map_err(|_| defect("Hollerith count is not ASCII"))?
-        .parse::<usize>()
-        .map_err(|_| defect("Hollerith count is out of range"))?;
-    let payload_start = cursor
-        .checked_add(1)
-        .ok_or_else(|| defect("Hollerith payload offset overflow"))?;
-    let payload_end = payload_start
-        .checked_add(count)
-        .ok_or_else(|| defect("Hollerith payload length overflow"))?;
-    let payload = bytes
-        .get(payload_start..payload_end)
-        .ok_or_else(|| ended("Hollerith payload is truncated"))?;
-    Ok(Some((payload, payload_end)))
+    let payload = string.payload.map_err(|fault| match fault {
+        CountedStringFault::Count => defect("Hollerith count is out of range"),
+        CountedStringFault::Truncated => ended("Hollerith payload is truncated"),
+    })?;
+    let end = payload.end;
+    Ok(Some((&bytes[payload], end)))
 }
 
 fn first_delimiter(bytes: &[u8]) -> Result<(u8, usize), GlobalFault> {

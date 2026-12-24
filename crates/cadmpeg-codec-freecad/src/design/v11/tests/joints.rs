@@ -146,6 +146,39 @@ fn frame_picks(
     picks
 }
 
+/// `FreeCAD` exchanges two enabled limits whose minimum is above the maximum
+/// before it solves, so the joint holds the range between them.
+#[test]
+fn enabled_limits_in_reverse_order_bound_the_range_between_them() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::shared::{AxisLimits, Bounds, JointKind};
+
+    let document = ASSEMBLY
+        .replace(r#"<Float value="-30"/>"#, r#"<Float value="90"/>"#)
+        .replace(r#"<Float value="45"/>"#, r#"<Float value="-90"/>"#);
+    let ir = decode(&archive(&document), DecodeDepth::Design);
+    let (_, hinge) = joint_feature(&ir, "Hinge");
+    let JointKind::Motion { limits, .. } = &hinge.kind else {
+        panic!("{:?}", hinge.kind);
+    };
+    let [AxisLimits::Rotation {
+        limits:
+            Some(Bounds {
+                min: Some(Dimension::Literal(min)),
+                max: Some(Dimension::Literal(max)),
+            }),
+        ..
+    }] = limits.as_slice()
+    else {
+        panic!("{limits:?}");
+    };
+    assert!((min.get().to_degrees() + 90.0).abs() < EPS_ANGLE_DEGREES);
+    assert!((max.get().to_degrees() - 90.0).abs() < EPS_ANGLE_DEGREES);
+    for used in ["AngleMin", "AngleMax"] {
+        assert_eq!(option(&hinge.source_settings, used), None, "{used}");
+    }
+}
+
 #[test]
 fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
     use cadmpeg_ir::design::construction::{FrameAxis, PostStep};

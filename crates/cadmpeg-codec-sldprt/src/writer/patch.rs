@@ -13,7 +13,9 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edit_dropped_note;
+use cadmpeg_ir::codec::write::edits::{
+    dropped_edits, replay_expressions, unwritten_edits, DesignEdit,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::edit::EditError;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
@@ -24,12 +26,10 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
-use cadmpeg_ir::document::{ArenaName, CadIr};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::report::strictness::Strictness;
-use cadmpeg_ir::schema::EntityKind;
 
 use super::RetainedImage;
 use crate::design_read::DesignRead;
@@ -250,8 +250,8 @@ pub(super) struct Patcher<'a> {
     /// `stored` with each written edit applied, and what it derives.
     replayed: CadIr,
     edits: Vec<Edit>,
-    /// The path of each edit that is not written, with why.
-    refused: Vec<(String, String)>,
+    /// The edits that are not written, each with why.
+    refused: Vec<DesignEdit>,
     renames: Vec<FeatureInputRename>,
     values: HashSet<ParameterId>,
     shaped: Vec<ShapingEdit>,
@@ -259,17 +259,19 @@ pub(super) struct Patcher<'a> {
 }
 
 impl Patcher<'_> {
-    /// Records `edit` as written, or the edit at `path` as one the output
-    /// keeps as stored.
+    /// Records `edit` as written, or the edit of the `field` of the `record`
+    /// of `arena` as one the output keeps as stored.
     fn settle(
         &mut self,
         edit: Edit,
-        path: String,
+        (arena, record, field): (&str, &str, &str),
         written: Result<(), Unwritable>,
     ) -> Result<(), CodecError> {
         match written {
             Ok(()) => self.edits.push(edit),
-            Err(Unwritable::Edit(why)) => self.refused.push((path, why)),
+            Err(Unwritable::Edit(why)) => self
+                .refused
+                .push(DesignEdit::refused(arena, record, field, why)),
             Err(Unwritable::Session(limit)) => return Err(limit.into()),
         }
         Ok(())
@@ -286,7 +288,8 @@ impl Patcher<'_> {
             .iter()
             .map(|parameter| (&parameter.id, parameter))
             .collect::<HashMap<_, _>>();
-        let mut edits = Vec::new();
+        let mut expressions = Vec::new();
+        let mut texts = HashMap::new();
         for parameter in &read.design.parameters {
             let Some(before) = stored.get(&parameter.id).copied() else {
                 continue;
@@ -295,37 +298,35 @@ impl Patcher<'_> {
                 continue;
             };
             match self.parameter_text(before, &definition) {
-                Ok(text) => edits.push((&parameter.id, definition, text)),
+                Ok(text) => {
+                    expressions.push((parameter.id.clone(), definition));
+                    texts.insert(parameter.id.clone(), text);
+                }
                 Err(why) => self.settle(
                     Edit::Parameter(parameter.id.clone()),
-                    format!("design.parameters[{}]", parameter.id),
+                    ("parameters", parameter.id.as_str(), ""),
                     Err(why),
                 )?,
             }
         }
-        let mut texts = HashMap::new();
-        let mut replayed = std::mem::replace(&mut self.replayed, CadIr::empty());
-        let mut editor = (!edits.is_empty())
-            .then(|| replayed.edit(&Strictness::default()))
-            .transpose()
-            .map_err(CodecError::malformed)?;
-        for (id, definition, text) in edits {
-            let written = editor.as_mut().map_or(Ok(()), |editor| {
-                editor
-                    .set_parameter_expression(id, definition)
-                    .map_err(Unwritable::from)
-            });
-            if written.is_ok() {
-                texts.insert(id.clone(), text);
-            }
-            self.settle(
-                Edit::Parameter(id.clone()),
-                format!("design.parameters[{id}]"),
-                written,
-            )?;
+        let edited = expressions
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        let mut refused = replay_expressions(&mut self.replayed, expressions)?
+            .into_iter()
+            .collect::<HashMap<_, _>>();
+        for id in edited {
+            let written = match refused.remove(&id) {
+                Some(error) => {
+                    texts.remove(&id);
+                    Err(Unwritable::from(error))
+                }
+                None => Ok(()),
+            };
+            let at = ("parameters", id.as_str(), "");
+            self.settle(Edit::Parameter(id.clone()), at, written)?;
         }
-        drop(editor);
-        self.replayed = replayed;
         let changed = self
             .replayed
             .design
@@ -382,7 +383,7 @@ impl Patcher<'_> {
             let Some((at, before)) = before.get(&feature.id).copied() else {
                 continue;
             };
-            let path = |field: &str| format!("design.features[{}].{field}", feature.id);
+            let id = feature.id.as_str();
             if feature.name != before.name {
                 let written = self.write_feature_name(before, feature.name.as_deref());
                 if written.is_ok() {
@@ -390,7 +391,11 @@ impl Patcher<'_> {
                         .name
                         .clone_from(&feature.name);
                 }
-                self.settle(Edit::FeatureName(feature.id.clone()), path("name"), written)?;
+                self.settle(
+                    Edit::FeatureName(feature.id.clone()),
+                    ("features", id, ".name"),
+                    written,
+                )?;
             }
             if feature.suppressed != before.suppressed {
                 let written = match &feature.suppressed {
@@ -405,7 +410,7 @@ impl Patcher<'_> {
                 }
                 self.settle(
                     Edit::Suppressed(feature.id.clone()),
-                    path("suppressed"),
+                    ("features", id, ".suppressed"),
                     written,
                 )?;
             }
@@ -452,7 +457,7 @@ impl Patcher<'_> {
                 }
                 self.settle(
                     Edit::ExtrudeReversed(feature.id.clone()),
-                    path("definition.operation.value.direction"),
+                    ("features", id, ".definition.operation.value.direction"),
                     written,
                 )?;
             }
@@ -462,26 +467,30 @@ impl Patcher<'_> {
 
     /// The patched document with every difference accounted for.
     fn finish(mut self, held: bool) -> Result<Patch, CodecError> {
-        let read = difference::json(&self.read.design)?;
-        let before = difference::json(&self.stored.design)?;
-        let replayed = difference::json(&self.replayed.design)?;
-        let refused = std::mem::take(&mut self.refused);
-        let mut dropped = difference::residue(difference::DOCUMENT, &read, &before, &replayed)
-            .into_iter()
-            .filter(|(path, _)| !refused.iter().any(|(edit, _)| path.starts_with(edit)))
-            .collect::<Vec<_>>();
-        dropped.extend(refused.into_iter().map(|(path, why)| (path, Some(why))));
-        dropped.sort();
-        self.losses.extend(dropped_losses(&dropped));
-        let expected = (!self.edits.is_empty()).then(|| {
+        let mut dropped = unwritten_edits(
+            &self.read.design,
+            &self.stored.design,
+            &self.replayed.design,
+        )?;
+        dropped.retain(|edit| !self.refused.iter().any(|refused| edit.is_part_of(refused)));
+        dropped.append(&mut self.refused);
+        self.losses.extend(dropped_edits("SLDPRT", &dropped));
+        let expected = if self.edits.is_empty() {
+            None
+        } else {
             let rewritten = self.read.geometry != self.stored.geometry
                 || self.read.native.own(self.token) != self.stored.native.own(self.token)
                 || self
                     .edits
                     .iter()
                     .any(|edit| matches!(edit, Edit::ActiveConfiguration(_)));
-            Expected::new(&before, &replayed, &self.edits, !rewritten)
-        });
+            Some(Expected::new(
+                &difference::json(&self.stored.design)?,
+                &difference::json(&self.replayed.design)?,
+                &self.edits,
+                !rewritten,
+            ))
+        };
         self.mark_stale();
         let active_configuration = self.edits.iter().any(|edit| match edit {
             Edit::ActiveConfiguration(_) => true,
@@ -564,44 +573,6 @@ fn reversal(feature: &Feature, direction: Option<&ExtrudeDirection>) -> Option<b
         },
         _ => None,
     }
-}
-
-/// One `export:edit.dropped` loss per design arena of `dropped`, naming each
-/// edit by its path, with why where the write knows it.
-fn dropped_losses(dropped: &[(String, Option<String>)]) -> Vec<LossNote> {
-    let mut arenas: Vec<(EntityKind, Vec<String>)> = Vec::new();
-    for (path, why) in dropped {
-        let kind = ArenaName::ALL
-            .iter()
-            .zip(EntityKind::ALL.iter().copied())
-            .find(|(arena, _)| {
-                path.strip_prefix("design.")
-                    .and_then(|path| path.strip_prefix(arena.as_str()))
-                    .is_some_and(|rest| rest.starts_with('['))
-            })
-            .map_or(EntityKind::DesignScope, |(_, kind)| kind);
-        let entry = match why {
-            Some(why) => format!("{path} ({why})"),
-            None => path.clone(),
-        };
-        match arenas.iter_mut().find(|(seen, _)| *seen == kind) {
-            Some((_, paths)) => paths.push(entry),
-            None => arenas.push((kind, vec![entry])),
-        }
-    }
-    arenas
-        .into_iter()
-        .map(|(kind, paths)| {
-            edit_dropped_note(
-                kind,
-                format!(
-                    "the stored records of the SLDPRT source part do not carry these design \
-                     edits, so the output keeps the stored state: {}",
-                    paths.join("; ")
-                ),
-            )
-        })
-        .collect()
 }
 
 #[cfg(test)]

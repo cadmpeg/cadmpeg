@@ -9,6 +9,7 @@ use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_pcurve_uv, nurbs_surf
 use cadmpeg_ir::geometry::nurbs::homogeneous::{RestrictionError, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
@@ -413,29 +414,6 @@ fn nurbs_curve_surface_deviation(
     Ok(maximum.is_finite().then_some(maximum))
 }
 
-/// `parameter` moved by whole periods to the value nearest `seed`, on a
-/// periodic axis.
-fn parameter_nearest_seed(
-    parameter: f64,
-    seed: f64,
-    knots: &[f64],
-    degree: u32,
-    count: usize,
-    periodic: bool,
-) -> f64 {
-    let bounds = usize::try_from(degree)
-        .ok()
-        .and_then(|degree| knots.get(degree))
-        .zip(knots.get(count));
-    match bounds {
-        Some((start, end)) if periodic && start < end => {
-            let period = end - start;
-            parameter + ((seed - parameter) / period).round() * period
-        }
-        _ => parameter,
-    }
-}
-
 /// The surface parameters of one pole of a degree-one curve, on the branch of
 /// the preceding pole.
 ///
@@ -467,26 +445,8 @@ fn nurbs_pole_parameters(
         ),
         NURBS_ENDPOINT_TOLERANCE_MM,
     );
-    let nearest = |parameters: cadmpeg_ir::math::Point2| {
-        cadmpeg_ir::math::Point2::new(
-            parameter_nearest_seed(
-                parameters.u,
-                seed.u,
-                surface.u_knots(),
-                surface.u_degree(),
-                surface.u_count(),
-                surface.u_periodic(),
-            ),
-            parameter_nearest_seed(
-                parameters.v,
-                seed.v,
-                surface.v_knots(),
-                surface.v_degree(),
-                surface.v_count(),
-                surface.v_periodic(),
-            ),
-        )
-    };
+    let periods = surface.parameter_periods();
+    let nearest = |parameters| lifted(parameters, seed, periods);
     let seeded = evaluate::nurbs_surface_parameter_near_point(ctx, surface, point, Some(seed))?
         .map(cadmpeg_ir::units::FinitePoint2::get)
         .map(nearest);

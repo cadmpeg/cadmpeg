@@ -109,7 +109,7 @@ fn prereq_mode_prefilter_keeps_placements_joints_and_parameter_owners() {
         append_named_scope_frame(&mut bytes, tag, rec, kind, label);
     }
 
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -187,7 +187,7 @@ fn non_history_design_deduplicates_duplicate_scope_envelopes() {
     append_named_scope_frame(&mut bytes, *b"256", 100, "Assemble", "Assemble1");
     append_named_scope_frame(&mut bytes, *b"256", 100, "Assemble", "Assemble1");
 
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
