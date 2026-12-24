@@ -5,13 +5,13 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::dressup::{
     Bore, CenterSource, Cone, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape,
     Thread, ThreadLength, ThreadSpec,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{NativeOptions, Targets};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Members, PickTarget, Picks};
 use cadmpeg_ir::design::units::ValueKind;
@@ -35,9 +35,12 @@ use crate::records;
 use crate::resolved_features::hole_profile::{
     drawn_hole, DrawnHole, HoleHead as Head, HoleTip, Shown,
 };
-use crate::resolved_features::holes::catalog::{self, EndCondition, Family, HoleData, TypeEnd};
-use crate::resolved_features::holes::{axial_hole_profile, ProfileGeometry};
+use crate::resolved_features::holes::catalog::{EndCondition, Family, HoleData, TypeEnd};
+use crate::resolved_features::holes::{
+    axial_hole_profile, stated_recesses, thread_major_diameter, ProfileGeometry,
+};
 use crate::resolved_features::transforms::Frame;
+use crate::sole::sole;
 
 /// The sizes of a hole that the dimensions of the sketch of `owner` hold.
 struct Sizes<'r, 'a> {
@@ -140,25 +143,6 @@ impl Sizes<'_, '_> {
 }
 
 impl<'a> Reader<'a> {
-    /// The data records of the hole in every lane, merged field by field.
-    fn hole_data(&self) -> HoleData {
-        self.hole_data_of(self.record)
-    }
-
-    /// The data record of `record`.
-    fn hole_data_of(&self, record: &records::Feature) -> HoleData {
-        let read = self.context.read;
-        read.lanes
-            .iter()
-            .filter_map(|lane| {
-                let (start, end) =
-                    crate::resolved_features::holes::hole_data_block(read.histories, lane, record)?;
-                lane.native_payload.get(start..end).map(catalog::read)
-            })
-            .fold(HoleData::UNSTATED, HoleData::merge)
-            .checked()
-    }
-
     /// The sketch of the positions and the sketch of the profile of the hole
     /// `hole`, each where one is established.
     fn hole_sketches(&self, hole: &records::Feature) -> [Option<&'a records::Feature>; 2] {
@@ -232,31 +216,15 @@ impl<'a> Reader<'a> {
                     SketchInputKind::Point | SketchInputKind::ConstrainedPoint
                 )
             });
+        let helpers = self
+            .context
+            .entities
+            .iter()
+            .filter(|entity| self.context.helper_points.contains_key(&entity.id))
+            .filter_map(|entity| Some(entity.native_ref.as_ref()?.as_str()))
+            .collect::<HashSet<_>>();
         let mut points = HashMap::new();
-        let mut helpers = HashSet::new();
-        for entity in self.context.entities {
-            if self.context.helper_points.contains_key(&entity.id) {
-                helpers.extend(
-                    entity
-                        .native_ref
-                        .as_ref()
-                        .map(cadmpeg_ir::ids::Identity::as_str),
-                );
-                continue;
-            }
-            if entity.sketch != sketch
-                || entity.construction == Some(true)
-                || !matches!(
-                    &entity.definition,
-                    EntityDefinition::Free(PlanarCurve::Point(_))
-                        | EntityDefinition::Defined {
-                            solved: Some(PlanarCurve::Point(_)),
-                            ..
-                        }
-                )
-            {
-                continue;
-            }
+        for (entity, _) in self.context.position_points(&sketch) {
             if let Some(id) = entity.native_ref.as_ref() {
                 *points.entry(id.as_str()).or_insert(0usize) += 1;
             }
@@ -314,24 +282,9 @@ impl<'a> Reader<'a> {
             .filter_map(|face| surfaces.get(&face.surface).copied())
             .collect::<Vec<_>>();
         let (mut points, mut drilled) = (0usize, 0usize);
-        for entity in context.entities {
-            if entity.sketch != sketch
-                || entity.construction == Some(true)
-                || context.helper_points.contains_key(&entity.id)
-            {
-                continue;
-            }
-            let (EntityDefinition::Free(PlanarCurve::Point(point))
-            | EntityDefinition::Defined {
-                solved: Some(PlanarCurve::Point(point)),
-                ..
-            }) = &entity.definition
-            else {
-                continue;
-            };
+        for (_, point) in context.position_points(&sketch) {
             points += 1;
-            let point = point.get();
-            let at = model_point(frame, [point.u, point.v]);
+            let at = model_point(frame, point);
             if bores
                 .iter()
                 .any(|surface| cylinder_through(surface, normal, at).is_some())
@@ -359,22 +312,10 @@ impl<'a> Reader<'a> {
         position: &records::Feature,
     ) -> Option<cadmpeg_ir::design::selection::OrderedSelection> {
         use crate::records::SketchInputKind;
-        use cadmpeg_ir::design::ops::sketch::SpatialCurve;
 
-        let feature = self.context.features.get(&position.id)?;
-        if !self.context.precedes(feature, &self.feature.id) {
-            return None;
-        }
-        let mut spatial = self
+        let spatial = self
             .context
-            .spatial
-            .iter()
-            .filter(|sketch| &sketch.sketch.owner == feature);
-        let first = spatial.next()?;
-        if spatial.next().is_some() {
-            return None;
-        }
-        let spatial = first;
+            .position_sketch(&position.id, &self.feature.id)?;
         let markers = self
             .context
             .read
@@ -383,30 +324,14 @@ impl<'a> Reader<'a> {
             .filter(|lane| lane.configuration == spatial.configuration)
             .flat_map(|lane| &lane.sketch_entities)
             .filter(|marker| marker.feature_ref.as_deref() == Some(position.id.as_str()));
+        let helpers = spatial
+            .entities
+            .iter()
+            .filter(|entity| spatial.helper_points.contains_key(&entity.id))
+            .filter_map(|entity| Some(entity.native_ref.as_ref()?.as_str()))
+            .collect::<HashSet<_>>();
         let mut points = HashMap::new();
-        let mut helpers = HashSet::new();
-        for entity in &spatial.entities {
-            if spatial.helper_points.contains_key(&entity.id) {
-                helpers.extend(
-                    entity
-                        .native_ref
-                        .as_ref()
-                        .map(cadmpeg_ir::ids::Identity::as_str),
-                );
-                continue;
-            }
-            if entity.construction == Some(true)
-                || !matches!(
-                    &entity.definition,
-                    EntityDefinition::Free(SpatialCurve::Point(_))
-                        | EntityDefinition::Defined {
-                            solved: Some(SpatialCurve::Point(_)),
-                            ..
-                        }
-                )
-            {
-                continue;
-            }
+        for (entity, _) in spatial.position_points() {
             if let Some(native) = entity.native_ref.as_ref() {
                 points
                     .entry(native.as_str())
@@ -503,17 +428,10 @@ pub(super) fn hole_profile<'a>(
         .iter()
         .filter(|entity| Some(&entity.sketch) == sketch && entity.construction != Some(true))
     {
-        match &entity.definition {
-            EntityDefinition::Free(curve)
-            | EntityDefinition::Defined {
-                solved: Some(curve),
-                ..
-            } => match curve {
-                PlanarCurve::Line { start, end } => geometry.lines.push((*start, *end)),
-                PlanarCurve::Point(point) => geometry.points.push(*point),
-                _ => {}
-            },
-            EntityDefinition::Defined { solved: None, .. } => {}
+        match entity.definition.solved_curve() {
+            Some(PlanarCurve::Line { start, end }) => geometry.lines.push((*start, *end)),
+            Some(PlanarCurve::Point(point)) => geometry.points.push(*point),
+            _ => {}
         }
     }
     axial_hole_profile(profile, &geometry, &length).map(ProfileEvidence::Geometry)
@@ -632,7 +550,10 @@ fn on_placement(
     match surface.geometry.solved() {
         Some(SolvedSurfaceGeometry::Plane(_)) => Some(!off_plane(surface, frame)),
         Some(geometry) => {
-            let points = placement_points(context, &sketch, frame);
+            let points = context
+                .position_points(&sketch)
+                .map(|(_, at)| model_point(frame, at))
+                .collect::<Vec<_>>();
             surface_distance(geometry, *points.first()?)?;
             Some(points.iter().all(|at| {
                 surface_distance(geometry, *at)
@@ -641,30 +562,6 @@ fn on_placement(
         }
         None => None,
     }
-}
-
-/// The points that the placement sketch `sketch` states, in model space, in
-/// the frame `frame`: its point entities, other than construction points and
-/// the records that are no position of a hole.
-fn placement_points(context: &Context<'_>, sketch: &SketchId, frame: Frame) -> Vec<[f64; 3]> {
-    context
-        .entities
-        .iter()
-        .filter(|entity| &entity.sketch == sketch)
-        .filter(|entity| entity.construction != Some(true))
-        .filter(|entity| !context.helper_points.contains_key(&entity.id))
-        .filter_map(|entity| match &entity.definition {
-            EntityDefinition::Free(PlanarCurve::Point(point))
-            | EntityDefinition::Defined {
-                solved: Some(PlanarCurve::Point(point)),
-                ..
-            } => {
-                let at = point.get();
-                Some(model_point(frame, [at.u, at.v]))
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 /// Whether the plane of `surface` is the plane of the sketch frame `frame`: the
@@ -755,48 +652,6 @@ fn plane_start(
     named_face_start(reader, &id)
 }
 
-/// The points that the 3D position sketch of `position` states, in model space,
-/// other than its construction points and the records that are no position of a
-/// hole. `None` where that feature holds no single 3D sketch before `hole`.
-fn spatial_points(
-    context: &Context<'_>,
-    position: &records::Feature,
-    hole: &FeatureId,
-) -> Option<Vec<[f64; 3]>> {
-    use cadmpeg_ir::design::ops::sketch::SpatialCurve;
-
-    let feature = context.features.get(&position.id)?;
-    if !context.precedes(feature, hole) {
-        return None;
-    }
-    let mut spatial = context
-        .spatial
-        .iter()
-        .filter(|sketch| &sketch.sketch.owner == feature);
-    let first = spatial.next()?;
-    if spatial.next().is_some() {
-        return None;
-    }
-    let points = first
-        .entities
-        .iter()
-        .filter(|entity| entity.construction != Some(true))
-        .filter(|entity| !first.helper_points.contains_key(&entity.id))
-        .filter_map(|entity| match &entity.definition {
-            EntityDefinition::Free(SpatialCurve::Point(point))
-            | EntityDefinition::Defined {
-                solved: Some(SpatialCurve::Point(point)),
-                ..
-            } => {
-                let at = point.get();
-                Some([at.x, at.y, at.z])
-            }
-            _ => None,
-        })
-        .collect::<Vec<[f64; 3]>>();
-    (!points.is_empty()).then_some(points)
-}
-
 /// Whether the stored `FACE_ID_2001` list of `face` names a feature that
 /// precedes `hole`. The reading stamps no pick of its own, so the comparison
 /// states no name relation.
@@ -829,7 +684,14 @@ fn point_start(
     position: &records::Feature,
 ) -> Option<cadmpeg_ir::design::selection::SetSelection> {
     let context = reader.context;
-    let points = spatial_points(context, position, &reader.feature.id)?;
+    let points = context
+        .position_sketch(&position.id, &reader.feature.id)?
+        .position_points()
+        .map(|(_, at)| at)
+        .collect::<Vec<_>>();
+    if points.is_empty() {
+        return None;
+    }
     let mut holding = context.faces.iter().filter(|face| {
         context
             .surfaces
@@ -910,17 +772,12 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         type_end,
         family,
         designation,
-    } = reader.hole_data();
+    } = reader.context.read.hole_data(reader.record);
     let family = family.value();
     let type_end = type_end.value();
     let drawn = profile
-        .and_then(|profile| hole_profile(reader.context, profile).map(ProfileEvidence::into_hole))
-        .map(|hole| match family {
-            Some(Family::Counterbore | Family::CounterboreSlot) => {
-                hole.counterbored().unwrap_or(hole)
-            }
-            _ => hole,
-        });
+        .and_then(|profile| hole_profile(reader.context, profile))
+        .map(|profile| profile.into_hole().of_family(family));
     let owner = profile.and_then(|profile| reader.context.features.get(&profile.id));
     let explicit_diameter = reader.named_size("Diameter", &LENGTH, PositiveLength::new);
     let mut extent = None;
@@ -957,11 +814,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     if let (HoleShape::Bore(bore), Some(diameter)) = (&mut shape, explicit_diameter) {
         bore.diameter = Some(diameter);
     }
-    let parameters = &reader.record.parameters;
-    let counterbore = parameters.contains_key("CounterboreDiameter")
-        || parameters.contains_key("CounterboreDepth");
-    let countersink = parameters.contains_key("CountersinkDiameter")
-        || parameters.contains_key("CountersinkAngle");
+    let [counterbore, countersink] = stated_recesses(reader.record);
     if let HoleShape::Bore(bore) = &mut shape {
         if counterbore && countersink {
             bore.head = None;
@@ -1260,15 +1113,6 @@ fn holes_on_path<'a>(context: &Context<'a>, faces: &[Stored<'a>]) -> Vec<&'a rec
     holes
 }
 
-/// The one hole that the path of `faces` names (`sldprt.md` §2).
-fn producing_hole<'a>(context: &Context<'a>, faces: &[Stored<'a>]) -> Option<&'a records::Feature> {
-    let holes = holes_on_path(context, faces);
-    let [hole] = holes[..] else {
-        return None;
-    };
-    Some(hole)
-}
-
 /// The length that the dimension `name` of `record` states, as the parameter
 /// of that record where the lane states one.
 fn other_length(
@@ -1385,10 +1229,10 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
     })
 }
 
-/// A cosmetic thread: its diameter is the dimension shown as one, else that
-/// of the one thread of the holes on the path of its face, a value where
-/// several holes show it; its length is its other dimension, else that of its
-/// face.
+/// A cosmetic thread: its diameter is the dimension shown as one, else the
+/// major diameter that the holes on the path of its face agree on, a value
+/// where several dimensions show it; its length is its other dimension, else
+/// that of its face.
 pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     let mut major_diameter = None;
     let mut length = Some(ThreadLength::Full);
@@ -1402,13 +1246,17 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     }
     let context = reader.context;
     let faces = context.read.faces(reader.record);
+    let holes = holes_on_path(context, &faces);
+    let hole = sole(holes.iter().copied());
     if major_diameter.is_none() {
-        let mut threads = holes_on_path(context, &faces)
+        let mut threads = holes
             .into_iter()
             .filter_map(|hole| {
                 let [_, sketch] = reader.hole_sketches(hole);
-                let (major, _) = hole_profile(reader.context, sketch?)?.into_hole().thread?;
-                Some((sketch?, major))
+                let profile = sketch
+                    .and_then(|sketch| Some((sketch, hole_profile(context, sketch)?.into_hole())));
+                let family = || context.read.hole_data(hole).family.value();
+                thread_major_diameter(hole, profile.as_ref(), family)
             })
             .collect::<Vec<_>>();
         threads.dedup_by(|(later, major), (kept, shown)| {
@@ -1418,8 +1266,8 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
             }
             agree
         });
-        if let [(sketch, major)] = threads[..] {
-            if let Some(owner) = context.features.get(&sketch.id) {
+        if let [(record, major)] = threads[..] {
+            if let Some(owner) = context.features.get(&record.id) {
                 let mut sizes = Sizes::new(&mut reader, owner);
                 major_diameter = Some(sizes.length(major));
                 reader.inferred("definition.operation.value.spec.major_diameter");
@@ -1429,8 +1277,7 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     if major_diameter.is_none() {
         reader.unread("the diameter of a thread");
     }
-    let hole = producing_hole(context, &faces);
-    let standard = hole.and_then(|hole| reader.hole_data_of(hole).designation.value());
+    let standard = hole.and_then(|hole| context.read.hole_data(hole).designation.value());
     if standard.is_some() {
         reader.inferred("definition.operation.value.spec.standard");
     }

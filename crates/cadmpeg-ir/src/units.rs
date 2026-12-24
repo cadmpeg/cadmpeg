@@ -480,6 +480,12 @@ impl UnitVector3 {
     pub fn derived_reference(self) -> Self {
         Self(crate::geometry::derive_reference_direction(self.0))
     }
+    /// The part of `value` perpendicular to this direction: `value` less its
+    /// projection onto the direction, at its own length.
+    #[must_use]
+    pub fn perpendicular_part(self, value: Vector3) -> Vector3 {
+        value - self.0.scale(value.dot(self.0))
+    }
     /// Admit a unit direction.
     pub fn new(value: Vector3) -> Option<Self> {
         ((value.norm() - 1.0).abs() <= EPS_UNIT_FRAME).then_some(Self(value))
@@ -2919,3 +2925,4 @@ mod tests {
 }
 
 mod identity_rewrite;
+pub mod reference;
