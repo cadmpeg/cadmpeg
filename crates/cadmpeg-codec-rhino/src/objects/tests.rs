@@ -1154,5 +1154,6 @@ fn an_object_record_with_a_null_class_wrapper_is_an_empty_object() {
         &mut Diagnostics::new(),
     )
     .expect("null object");
-    assert!(parsed.class_data_range.is_empty());
+    let object = parsed.framed().expect("framed null object");
+    assert!(object.class_data_range.is_empty());
 }
