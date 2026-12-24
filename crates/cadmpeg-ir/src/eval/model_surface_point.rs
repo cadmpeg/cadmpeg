@@ -17,7 +17,9 @@ use super::{
     vector_sum, EvaluationFailure, ModelEvaluationDepthGuard, ModelEvaluationIdentity,
     SurfaceFirstOrder, SurfaceJet, UNREACHED_POINT,
 };
+use crate::geometry::procedural_curves::DirectedParameterRange;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use crate::geometry::surface_payloads::SubsetSurfaceConstruction;
 use crate::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use crate::ids::SurfaceId;
 use crate::index::{ModelIndex, SurfaceLookup};
@@ -530,6 +532,23 @@ fn construction_mapping(
                 .map_err(|failure| failure.map(|_| UNREACHED_POINT))
         }
     }
+}
+
+/// For each parameter of `subset`, the interval from zero that it runs over and
+/// the interval of its support parameter from the same end.
+pub(crate) fn subset_intervals(subset: &SubsetSurfaceConstruction) -> Option<[[[f64; 2]; 2]; 2]> {
+    let interval = |range: DirectedParameterRange, sense| {
+        let range = range.finite_endpoints();
+        let [start, end] = range.map(FiniteReal::get);
+        let span = (end - start).abs();
+        let (last, _) = subset_parameter(range, span, sense)?;
+        Some([[0.0, span], [start, last]])
+    };
+    let [u, v] = subset.parameter_ranges();
+    Some([
+        interval(u, *subset.u_sense())?,
+        interval(v, *subset.v_sense())?,
+    ])
 }
 
 /// Map a subset parameter onto its support: the support parameter, and
