@@ -158,7 +158,7 @@ fn spatial_curve_point(
                 cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, curve, at),
             )?,
         )?
-        .map(|point| point.get())),
+        .map(cadmpeg_ir::units::FinitePoint3::get)),
         _ => Ok(None),
     }
 }
