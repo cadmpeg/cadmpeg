@@ -15,8 +15,8 @@ fn carrier_version_three(mut payload: Vec<u8>, fit_tolerance_at: usize) -> Vec<u
 
 const CARRIER: &str = "EE518F9E-9CC3-4424-9CAB-2B92426E5312";
 
-fn read(payload: &[u8], carrier_version: Option<u32>) -> Option<(SketchCurveGeometry, usize)> {
-    tested_decode_carried_sketch_nurbs(payload, carrier_version, 0)
+fn read(payload: &[u8]) -> Option<(SketchCurveGeometry, usize)> {
+    tested_decode_carried_sketch_nurbs(payload, 0)
         .transpose()
         .expect("valid source scaling")
 }
@@ -28,17 +28,13 @@ fn a_sketch_nurbs_reads_in_the_layout_that_it_stores() {
     for (later, fit_tolerance_at) in [plain, typed] {
         let earlier = carrier_version_three(later.clone(), fit_tolerance_at);
         for payload in [earlier, later] {
-            // A version that does not agree with the stored bytes, another
-            // version, and no version give the same reading.
-            for version in [Some(3), Some(4), Some(5), None] {
-                let (geometry, end) = read(&payload, version).expect("carried NURBS");
-                let SketchCurveGeometry::Nurbs { geometry, .. } = geometry else {
-                    panic!("expected NURBS");
-                };
-                assert_eq!(end, payload.len());
-                assert_eq!(geometry.knots(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
-                assert!((geometry.fit_tolerance().get() - 0.000_1).abs() <= f64::EPSILON);
-            }
+            let (geometry, end) = read(&payload).expect("carried NURBS");
+            let SketchCurveGeometry::Nurbs { geometry, .. } = geometry else {
+                panic!("expected NURBS");
+            };
+            assert_eq!(end, payload.len());
+            assert_eq!(geometry.knots(), [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+            assert!((geometry.fit_tolerance().get() - 0.000_1).abs() <= f64::EPSILON);
         }
     }
 }
@@ -58,11 +54,9 @@ fn a_sketch_nurbs_with_other_bytes_in_its_fixed_members_does_not_read() {
         (flags + 6, "token, first byte"),
         (flags + 13, "token, last byte"),
     ] {
-        for version in [Some(3), Some(4)] {
-            let mut payload = payload.clone();
-            payload[at] ^= 2;
-            assert!(read(&payload, version).is_none(), "{what}");
-        }
+        let mut payload = payload.clone();
+        payload[at] ^= 2;
+        assert!(read(&payload).is_none(), "{what}");
     }
 }
 
@@ -75,7 +69,7 @@ fn a_sketch_nurbs_reads_each_of_its_last_three_references_as_null() {
         let at = references + null * 11;
         payload.splice(at..at + 11, [0]);
         assert!(
-            tested_decode_carried_sketch_nurbs(&payload, Some(4), 0)
+            tested_decode_carried_sketch_nurbs(&payload, 0)
                 .transpose()
                 .expect("valid source scaling")
                 .is_some(),
@@ -85,11 +79,11 @@ fn a_sketch_nurbs_reads_each_of_its_last_three_references_as_null() {
     for reference in [27, 55, 66, 77] {
         let mut payload = payload.clone();
         payload[133 + reference + 1..133 + reference + 5].fill(0);
-        assert!(read(&payload, Some(4)).is_some(), "{reference}");
+        assert!(read(&payload).is_some(), "{reference}");
     }
     let mut payload = payload;
     payload.splice(133 + 27..133 + 38, [0]);
-    assert!(tested_decode_carried_sketch_nurbs(&payload, Some(4), 0).is_none());
+    assert!(tested_decode_carried_sketch_nurbs(&payload, 0).is_none());
 }
 
 #[test]
@@ -98,29 +92,29 @@ fn a_sketch_nurbs_edit_writes_at_the_offsets_of_its_carrier_layout() {
     let typed = (typed_reference_run_sketch_nurbs_payload(), 133 + 82);
     for (later, fit_tolerance_at) in [plain, typed] {
         let earlier = carrier_version_three(later.clone(), fit_tolerance_at);
-        for (payload, version) in [(earlier, Some(3)), (later, Some(4))] {
-            let read = |bytes: &[u8]| {
-                tested_decode_carried_sketch_nurbs(bytes, version, 0)
-                    .transpose()
-                    .expect("valid source scaling")
-                    .expect("carried NURBS")
-                    .0
-            };
-            let edited = edited(read(&payload));
-            let mut bytes = payload.clone();
-            crate::writer::patch::records::patch_sketch_curves(
-                &mut bytes,
-                &[crate::writer::patch::edits::SketchCurveEdit {
-                    offset: 0,
-                    geometry_offset: 133,
-                    geometry: edited.clone(),
-                }],
-            )
-            .expect("spline edit");
-            assert_eq!(read(&bytes), edited, "{version:?}");
-            assert_eq!(bytes.len(), payload.len());
+        for payload in [earlier, later] {
+            let edited = edited(read(&payload).expect("carried NURBS").0);
+            // The record starts at a nonzero offset of its stream.
+            let mut bytes = [&[7; 5][..], &payload].concat();
+            patch(&mut bytes, 5, &edited);
+            assert_eq!(bytes[..5], [7; 5]);
+            assert_eq!(read(&bytes[5..]).expect("carried NURBS").0, edited);
+            assert_eq!(bytes.len(), payload.len() + 5);
         }
     }
+}
+
+/// Write `geometry` into the curve record at `offset`.
+fn patch(bytes: &mut [u8], offset: u64, geometry: &SketchCurveGeometry) {
+    crate::writer::patch::records::patch_sketch_curves(
+        bytes,
+        &[crate::writer::patch::edits::SketchCurveEdit {
+            offset,
+            geometry_offset: 133,
+            geometry: geometry.clone(),
+        }],
+    )
+    .expect("spline edit");
 }
 
 #[test]
@@ -132,60 +126,12 @@ fn a_sketch_nurbs_record_keeps_its_fit_tolerance_under_each_carrier_version() {
     let earlier = carrier_version_three(later.clone(), 133 + 42);
     for payload in [&earlier, &later] {
         for version in [3, 4] {
-            let (curve, _) = identity(payload, version);
+            let (curve, reported) = identity(payload, version);
+            assert!(reported, "{version}");
             let Some(SketchCurveGeometry::Nurbs { geometry, .. }) = curve.geometry else {
                 panic!("expected NURBS");
             };
             assert!((geometry.fit_tolerance().get() - 0.000_1).abs() <= f64::EPSILON);
-        }
-    }
-}
-
-#[test]
-fn a_sketch_nurbs_outside_the_settled_carrier_layout_reports_the_assumption() {
-    const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
-    let plain = (legacy_sketch_nurbs_payload(), 133 + 42, false);
-    let typed = (typed_reference_run_sketch_nurbs_payload(), 133 + 82, true);
-    for (mut later, fit_tolerance_at, typed) in [plain, typed] {
-        later[4..7].copy_from_slice(b"256");
-        later[133 + 12..133 + 15].copy_from_slice(b"257");
-        let earlier = carrier_version_three(later.clone(), fit_tolerance_at);
-        for (payload, version, assumed) in [
-            (&earlier, 3, true),
-            (&earlier, 4, true),
-            (&earlier, 5, true),
-            (&later, 3, true),
-            (&later, 4, typed),
-            (&later, 5, true),
-        ] {
-            let (curve, reported) = identity(payload, version);
-            assert!(curve.geometry.is_some(), "{version}");
-            assert_eq!(reported, assumed, "{version}");
-        }
-        for (state, assumed) in [(0u32, false), (3, false), (1, true), (5, true)] {
-            let at = fit_tolerance_at + 8;
-            later[at..at + 4].copy_from_slice(&state.to_le_bytes());
-            let (curve, reported) = identity(&later, 4);
-            assert!(curve.geometry.is_some(), "{state}");
-            assert_eq!(reported, assumed || typed, "{state}");
-        }
-    }
-    // One reference in another spelling, or a null one, is not settled.
-    let plain = legacy_sketch_nurbs_payload();
-    let mut typed = Vec::new();
-    push_typed_member_reference(&mut typed, 42, POINT);
-    for at in [27, 55, 66, 77] {
-        for reference in [&typed[..], &[0]] {
-            if at == 27 && reference.len() == 1 {
-                continue;
-            }
-            let mut payload = plain.clone();
-            payload[4..7].copy_from_slice(b"256");
-            payload[133 + 12..133 + 15].copy_from_slice(b"257");
-            payload.splice(133 + at..133 + at + 11, reference.iter().copied());
-            let (curve, reported) = identity(&payload, 4);
-            assert!(curve.geometry.is_some(), "{at}");
-            assert!(reported, "{at}");
         }
     }
 }
@@ -261,7 +207,7 @@ fn a_sketch_nurbs_in_neither_carrier_layout_reports_the_assumption() {
         assert!(curve.geometry.is_some(), "{version}");
         assert!(reported, "{version}");
     }
-    // A class tag that names another type gives no carrier version.
+    // The type that the class tag names does not change the reading.
     payload[133 + 12..133 + 15].copy_from_slice(b"258");
     for zero in [2, 0] {
         payload[133 + 38] = zero;
@@ -273,19 +219,27 @@ fn a_sketch_nurbs_in_neither_carrier_layout_reports_the_assumption() {
 
 #[test]
 fn a_sketch_nurbs_with_an_unusable_member_in_a_carrier_layout_reports_the_assumption() {
-    // The record fits the version 4 layout, but its fit tolerance is negative,
-    // and the first Boolean byte gives the form without the sequence.
+    // The record fits a layout, but its fit tolerance is negative or not
+    // finite in millimetres. The first Boolean byte gives the form without the
+    // sequence.
     let mut payload = legacy_sketch_nurbs_payload();
-    payload[133 + 88] = 1;
-    payload[133 + 42..133 + 50].copy_from_slice(&(-1.0f64).to_le_bytes());
-    for class_tag in [b"257", b"258"] {
-        payload[133 + 12..133 + 15].copy_from_slice(class_tag);
+    for tolerance in [-1.0f64, 1e308] {
+        payload[133 + 88] = 1;
+        payload[133 + 42..133 + 50].copy_from_slice(&tolerance.to_le_bytes());
         let (curve, reported) = identity(&payload, 4);
-        assert!(curve.geometry.is_some());
+        let edited = edited(curve.geometry.expect("NURBS"));
         assert!(reported);
+
+        // An edit writes in the form that is read.
+        let mut bytes = payload.clone();
+        patch(&mut bytes, 0, &edited);
+        assert_eq!(bytes[133 + 42..133 + 50], tolerance.to_le_bytes());
+        assert_eq!(bytes[133 + 94..133 + 102], 0.025f64.to_le_bytes());
+        assert_eq!(identity(&bytes, 4).0.geometry, Some(edited));
     }
     // A spline that no form reads reports no assumed form.
     payload[133 + 88] = 0;
+    assert!(crate::design::decode::sketch::read_sketch_nurbs(&payload, 0).is_err());
     let (curve, reported) = identity(&payload, 4);
     assert!(curve.geometry.is_none());
     assert!(!reported);
@@ -301,35 +255,17 @@ fn a_sketch_nurbs_reads_references_in_both_spellings() {
         push_typed_member_reference(&mut typed, u32::MAX, POINT);
         let mut payload = plain.clone();
         payload.splice(at..at + 11, typed);
-        let (_, end) = read(&payload, Some(4)).expect("mixed spellings");
+        let (_, end) = read(&payload).expect("mixed spellings");
         assert_eq!(end, payload.len());
         // A same-segment target is a u32.
         let mut wide = payload.clone();
         wide[at + 5] = 1;
-        assert!(read(&wide, Some(4)).is_none(), "{at}");
+        assert!(read(&wide).is_none(), "{at}");
         // A reference that names another segment is no local reference.
         let mut other = payload.clone();
         other[at + 50] = 1;
         other.splice(at + 51..at + 51, 7u32.to_le_bytes());
-        assert!(read(&other, Some(4)).is_none(), "{at}");
-    }
-}
-
-#[test]
-fn the_nested_class_tag_names_the_carrier_version_of_a_sketch_nurbs() {
-    let payload = legacy_sketch_nurbs_payload();
-    let other = "00000000-0000-0000-0000-000000000001";
-    for (type_guid, module, version, stated) in [
-        (CARRIER, "Geometry", 3, Some(3)),
-        (CARRIER, "Geometry", 4, Some(4)),
-        (CARRIER, "MSketch", 3, None),
-        (other, "Geometry", 3, None),
-    ] {
-        let meta = meta(type_guid, module, version);
-        assert_eq!(
-            crate::design::decode::sketch::sketch_nurbs_carrier_version(&meta, &payload),
-            stated
-        );
+        assert!(read(&other).is_none(), "{at}");
     }
 }
 
@@ -450,26 +386,4 @@ fn edited(curve: SketchCurveGeometry) -> SketchCurveGeometry {
         )
         .expect("edited NURBS"),
     )
-}
-
-#[test]
-fn a_sketch_nurbs_edit_replaces_an_unusable_fit_tolerance() {
-    // The record fits the version 4 layout with an unusable fit tolerance, so
-    // it is read in the form without the sequence.
-    let mut payload = legacy_sketch_nurbs_payload();
-    payload[133 + 88] = 1;
-    payload[133 + 42..133 + 50].copy_from_slice(&(-1.0f64).to_le_bytes());
-    let geometry = |bytes: &[u8]| identity(bytes, 4).0.geometry.expect("NURBS");
-    let edited = edited(geometry(&payload));
-    let mut bytes = payload.clone();
-    crate::writer::patch::records::patch_sketch_curves(
-        &mut bytes,
-        &[crate::writer::patch::edits::SketchCurveEdit {
-            offset: 0,
-            geometry_offset: 133,
-            geometry: edited.clone(),
-        }],
-    )
-    .expect("spline edit");
-    assert_eq!(geometry(&bytes), edited);
 }

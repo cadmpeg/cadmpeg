@@ -754,9 +754,13 @@ fn patch_sketch_nurbs(
     knots: &[f64],
     poles: &crate::records::sketch_geometry::SketchNurbsPoles,
 ) -> Result<(), CodecError> {
-    let members = crate::design::decode::sketch::sketch_nurbs_members(bytes, start, None);
+    let shift = start
+        .checked_sub(133)
+        .ok_or_else(|| CodecError::Malformed("sketch NURBS starts before its record".into()))?;
+    let members = crate::design::decode::sketch::read_sketch_nurbs(&bytes[shift..], shift)?
+        .and_then(|(_, _, members)| members);
     let (fit_at, knots_at) = members.map_or((start + 94, start + 114), |members| {
-        (members.fit_tolerance, members.knots + 12)
+        (shift + members.fit_tolerance, shift + members.knots + 12)
     });
     let weights_header = knots_at + knots.len() * 8;
     let weights_at = weights_header + 12;

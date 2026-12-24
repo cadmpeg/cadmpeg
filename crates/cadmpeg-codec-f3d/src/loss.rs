@@ -171,8 +171,7 @@ pub(crate) enum F3dLossCode {
     /// Sketch curves with construction value `2`, or whose base members do not
     /// have the layout of their base-type version, are read as profile geometry.
     SketchCurveTailConstructionAssumed,
-    /// Sketch splines that do not read in the settled layout of carrier type
-    /// version `4` are read in the form that their stored values fit.
+    /// Sketch splines are read in the form that their stored values fit.
     SketchSplineLayoutAssumed,
     /// Sketch lines, circles, arcs, and ellipses with an inline-typed reference after
     /// their identity properties take their values from the bytes after it.

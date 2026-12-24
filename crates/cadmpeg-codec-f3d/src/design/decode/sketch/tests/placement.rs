@@ -672,16 +672,14 @@ fn tested_decode_legacy_sketch_nurbs(
     payload: &[u8],
     record_at: usize,
 ) -> Option<Result<(SketchCurveGeometry, usize), cadmpeg_core::CodecError>> {
-    tested_decode_carried_sketch_nurbs(payload, Some(4), record_at)
+    tested_decode_carried_sketch_nurbs(payload, record_at)
 }
 
 pub(super) fn tested_decode_carried_sketch_nurbs(
     payload: &[u8],
-    carrier_version: Option<u32>,
     record_at: usize,
 ) -> Option<Result<(SketchCurveGeometry, usize), cadmpeg_core::CodecError>> {
-    let members =
-        crate::design::decode::sketch::sketch_nurbs_members(payload, 133, carrier_version)?;
+    let members = crate::design::decode::sketch::sketch_nurbs_members(payload, 133)?;
     crate::design::decode::sketch::decode_carried_sketch_nurbs(payload, &members, record_at)
 }
 
