@@ -387,6 +387,14 @@ Built through the Fusion API in Fusion `2706.1.17`. A `Sketch` on the `XZ` origi
 | `symmetric_surface_revolve.f3d` | Closed rectangle at `x = 5..10 mm`, `z = 0..10 mm` | 1 surface body | `706.85835` | 4 (cylinders at radii `5` and `10 mm`, plus two planar annular faces) |
 | `open_profile_surface_revolve.f3d` | Open line from `(10, 0, 0)` to `(10, 0, 10) mm` via `createOpenProfile` | 1 surface body | `314.15927` | 1 cylindrical face |
 
+### Thickened surfaces
+
+Built through the Fusion API in Fusion `2706.1.17`. The four side faces of an open `40 × 30 × 10 mm` surface box are thickened by `2 mm` outward as a new body.
+
+| File | Corner type | Volume of the new body (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `thicken_corner_rounded.f3d` | Rounded | `2925.6637` | 14 |
+
 ### T-spline forms
 
 Authored in Fusion `2706.1.17`. Each file holds one Form on the root `XY` plane with a T-spline plane of `40 × 30 mm`, `2 × 2` faces, centred at the origin. `form_plane.f3d` was built through the Fusion API, and `form_plane_thickened.f3d` was placed in the Fusion UI.

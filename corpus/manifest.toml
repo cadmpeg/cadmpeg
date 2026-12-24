@@ -1862,6 +1862,18 @@ sha256 = "a6ebb991b7b624f321d0db705824533282199d3703a587a1a33186dbbdfdcc27"
 notes = "CC0 Fusion API save. One default Mesh Tessellate of one 20 mm box, then one Convert Mesh, giving one B-rep body."
 
 [[file]]
+filename = "f3d/thicken_corner_rounded.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "f2ff3ea9c69a1bb9331811f9378f1ad370c63e071bad63e8337adf05e43a6327"
+notes = "CC0 Fusion API save. The four side faces of an open 40 x 30 x 10 mm surface box thickened 2 mm outward with rounded corners."
+
+[[file]]
 filename = "f3d/combine_pattern_copies.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

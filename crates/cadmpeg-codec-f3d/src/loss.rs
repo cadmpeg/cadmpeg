@@ -1354,8 +1354,6 @@ pub(crate) enum F3dLossCode {
     /// ruled edge, or hold an input that is read as adding nothing, or a
     /// boundary group is no edge group and is read as one.
     SurfaceRuledInputAssumed,
-    /// A `Thicken` scope stores a prologue flag byte `1` whose Thicken setting is unresolved.
-    FeatureThickenFlagsAssumed,
     ThickenFrameAssumed,
     ThickenThicknessUnresolved,
     /// A `Shell` reference table stores references outside its walls, its body and removed-face groups, and their members.
@@ -2603,7 +2601,6 @@ impl F3dLossCode {
             }
             Self::SurfaceRuledHeaderAssumed => "feature.surface-ruled-header-assumed",
             Self::SurfaceRuledInputAssumed => "feature.surface-ruled-input-assumed",
-            Self::FeatureThickenFlagsAssumed => "feature.thicken-flags-assumed",
             Self::ThickenFrameAssumed => "feature.thicken-frame-assumed",
             Self::ThickenThicknessUnresolved => "feature.thicken-thickness-unresolved",
             Self::FeatureShellTableMembersAssumed => "feature.shell-table-members-assumed",
@@ -3468,7 +3465,6 @@ impl F3dLossCode {
             | Self::FeaturePathPatternReorderedSettingsAssumed
             | Self::SurfaceRuledHeaderAssumed
             | Self::SurfaceRuledInputAssumed
-            | Self::FeatureThickenFlagsAssumed
             | Self::ThickenThicknessUnresolved
             | Self::ThickenFrameAssumed
             | Self::FeatureShellTableMembersAssumed
@@ -4169,7 +4165,6 @@ impl F3dLossCode {
             | Self::FeaturePathPatternReorderedSettingsAssumed
             | Self::SurfaceRuledHeaderAssumed
             | Self::SurfaceRuledInputAssumed
-            | Self::FeatureThickenFlagsAssumed
             | Self::ThickenThicknessUnresolved
             | Self::ThickenFrameAssumed
             | Self::FeatureShellTableMembersAssumed
@@ -5086,7 +5081,6 @@ mod tests {
                 "feature.path-pattern-reordered-settings-assumed",
                 "feature.surface-ruled-header-assumed",
                 "feature.surface-ruled-input-assumed",
-                "feature.thicken-flags-assumed",
                 "feature.thicken-frame-assumed",
                 "feature.thicken-thickness-unresolved",
                 "feature.shell-table-members-assumed",
