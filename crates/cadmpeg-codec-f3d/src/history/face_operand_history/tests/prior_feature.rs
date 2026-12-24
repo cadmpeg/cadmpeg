@@ -50,10 +50,10 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
                     entity_kind: AsmHistoricalEntityKind::Face,
                     entity_ref: 100 + face,
                     selector: 1,
-                    token: format!("face{face}"),
+                    token: format!("face{face}").into(),
                     token_integer: 0,
                     discriminator: 0,
-                    design_references: vec![-5],
+                    design_references: vec![-5].into(),
                     ordinal: 0,
                 });
         }
@@ -165,10 +165,10 @@ pub(super) fn deletion_topologies(deleted: i64) -> (AsmHistoricalTopology, AsmHi
                 entity_kind: AsmHistoricalEntityKind::Face,
                 entity_ref: 100 + face,
                 selector: 1,
-                token: format!("face{face}"),
+                token: format!("face{face}").into(),
                 token_integer: 0,
                 discriminator: 0,
-                design_references: vec![face],
+                design_references: vec![face].into(),
                 ordinal: 0,
             });
     }
@@ -411,10 +411,10 @@ fn stale_positive_references_require_one_complete_token_boundary() {
                 entity_kind: AsmHistoricalEntityKind::Face,
                 entity_ref: 100 + i64::try_from(ordinal).unwrap(),
                 selector: 1,
-                token: reference.token.clone(),
+                token: reference.token.as_str().into(),
                 token_integer: reference.token_integer,
                 discriminator: 0,
-                design_references: vec![1000],
+                design_references: vec![1000].into(),
                 ordinal: 0,
             });
         reference.candidate_faces.clear();

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::curve::CurveTopologyRow;
 use crate::feature::dimensions::RoundDimensionRadius;
-use crate::legacy::{self, ObjectPayload, ObjectRecord, Persistence};
+use crate::legacy::{self, ObjectRecord, ObjectTree, Persistence};
 
 const ROUND_SCHEMA_CLASS: i32 = 913;
 const DIMENSION_TYPE: i32 = 8;
@@ -32,23 +32,18 @@ pub(crate) struct LegacyFeatureScan {
     pub(crate) rounds: Vec<LegacyRoundFeature>,
 }
 
-type ObjectIndex<'a> = BTreeMap<String, &'a ObjectRecord>;
-type ChildrenIndex<'a> = BTreeMap<(usize, &'a str), Vec<&'a ObjectRecord>>;
 type IntegerIndex<'a> = legacy::ValueIndex<'a, legacy::IntegerCode>;
 type RealIndex<'a> = legacy::ValueIndex<'a, legacy::RealCode>;
 
 struct Index<'a> {
-    objects: ObjectIndex<'a>,
-    children: ChildrenIndex<'a>,
+    objects: ObjectTree<'a>,
     integers: IntegerIndex<'a>,
     reals: RealIndex<'a>,
 }
 
 impl<'a> Index<'a> {
     fn build(persistence: &'a Persistence) -> Option<Self> {
-        let mut objects = BTreeMap::new();
-        let mut children = BTreeMap::new();
-        for object in persistence.objects.iter().filter(|object| {
+        let objects = ObjectTree::new(persistence.objects.iter().filter(|object| {
             matches!(
                 object.name.as_str(),
                 "Sld_Features"
@@ -59,27 +54,9 @@ impl<'a> Index<'a> {
                     | "feat_type_ptr"
                     | "dim_dat_ptr"
             )
-        }) {
-            let id = legacy::checked_object_node_id(object.offset);
-            match objects.entry(id) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(object);
-                }
-                std::collections::btree_map::Entry::Occupied(_) => return None,
-            }
-            if let Some(parent) = object.parent {
-                let key = (parent, object.name.as_str());
-                match children.entry(key) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        let rows = vec![object];
-                        entry.insert(rows);
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        let rows = entry.get_mut();
-                        rows.push(object);
-                    }
-                }
-            }
+        }));
+        if objects.has_shared_offset() {
+            return None;
         }
         let integers = value_index(persistence.integer_values.rows.iter().filter(|record| {
             matches!(record.name.as_str(), "id" | "type" | "dim_type" | "feat_id")
@@ -93,24 +70,9 @@ impl<'a> Index<'a> {
         );
         Some(Self {
             objects,
-            children,
             integers,
             reals,
         })
-    }
-
-    fn children(&self, parent: usize, name: &'static str) -> &[&'a ObjectRecord] {
-        self.children
-            .get(&(parent, name))
-            .map_or(&[], Vec::as_slice)
-    }
-
-    fn unique_child(&self, parent: usize, name: &'static str) -> Option<&ObjectRecord> {
-        let children = self.children(parent, name);
-        let [child] = children else {
-            return None;
-        };
-        Some(*child)
     }
 
     fn unique_integer_scalar(&self, parent: usize, name: &str) -> Option<i32> {
@@ -139,16 +101,21 @@ pub(crate) fn scan(
     let Some(index) = Index::build(persistence) else {
         return LegacyFeatureScan::default();
     };
-    let Some(features_root) = unique_root(&index, "Sld_Features") else {
+    let Some(features_root) = index.objects.child(None, "Sld_Features") else {
         return LegacyFeatureScan::default();
     };
     let radius_rows = full_data_dimension_rows(&index);
     let mut rounds = BTreeMap::new();
     let mut ambiguous_feature_ids = BTreeSet::new();
     let feature_nodes = index
-        .children(features_root.offset, "first_feat_ptr")
+        .objects
+        .children(Some(features_root.offset), "first_feat_ptr")
         .iter()
-        .chain(index.children(features_root.offset, "next_feat_ptr"));
+        .chain(
+            index
+                .objects
+                .children(Some(features_root.offset), "next_feat_ptr"),
+        );
     for feature in feature_nodes {
         let Some(feature_id) = index
             .unique_integer_scalar(feature.offset, "id")
@@ -156,7 +123,8 @@ pub(crate) fn scan(
         else {
             continue;
         };
-        let Some(feature_type_object) = index.unique_child(feature.offset, "feat_type_ptr") else {
+        let Some(feature_type_object) = index.objects.child(Some(feature.offset), "feat_type_ptr")
+        else {
             continue;
         };
         let Some(schema_class) = index.unique_integer_scalar(feature_type_object.offset, "type")
@@ -195,43 +163,10 @@ pub(crate) fn scan(
     }
 }
 
-fn unique_root<'a>(index: &'a Index<'a>, name: &str) -> Option<&'a ObjectRecord> {
-    let mut roots = index
-        .objects
-        .values()
-        .filter(|object| object.name == name && object.parent.is_none())
-        .copied();
-    let root = roots.next()?;
-    roots.next().is_none().then_some(root)
-}
-
-fn full_data_dimension_rows<'a>(index: &'a Index<'a>) -> Option<Vec<&'a ObjectRecord>> {
-    let root = unique_root(index, "Sld_FullData")?;
-    let arrays = index.children(root.offset, "dim_array");
-    let [array] = arrays else {
-        return None;
-    };
-    let array = *array;
-    if !array.payload.is_complete() {
-        return None;
-    }
-    let ObjectPayload::Array { elements, .. } = &array.payload else {
-        return None;
-    };
-    let mut seen = BTreeSet::new();
-    let mut rows = Vec::new();
-    for element_id in elements {
-        if seen.contains(element_id.as_str()) {
-            return None;
-        }
-        seen.insert(element_id.as_str());
-        let element = index.objects.get(element_id.as_str()).copied()?;
-        if element.parent != Some(array.offset) || element.name != "dim_array" {
-            return None;
-        }
-        rows.push(element);
-    }
-    Some(rows)
+fn full_data_dimension_rows<'a>(index: &Index<'a>) -> Option<Vec<&'a ObjectRecord>> {
+    let root = index.objects.child(None, "Sld_FullData")?;
+    let array = index.objects.child(Some(root.offset), "dim_array")?;
+    index.objects.elements(array)
 }
 
 fn round_radius(
@@ -257,7 +192,8 @@ fn round_radius(
             })
             .map(|row| {
                 index
-                    .unique_child(row.offset, "dim_dat_ptr")
+                    .objects
+                    .child(Some(row.offset), "dim_dat_ptr")
                     .and_then(|data| index.unique_real_scalar(data.offset, "value"))
             }),
     )

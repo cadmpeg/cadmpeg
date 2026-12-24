@@ -1078,3 +1078,81 @@ fn unscoped_spatial_sketch_owner_keeps_its_source_record() {
     assert_eq!(owner.name.as_deref(), Some("Path"));
     assert_eq!(owner.suppressed, None);
 }
+
+#[test]
+fn a_spatial_elliptical_arc_is_its_ellipse_and_a_curve_without_one_states_its_kind() {
+    let mut model = model();
+    model.planar.clear();
+    model.entities.clear();
+    model.constraints.clear();
+    let sketch = SpatialSketchId::mint(SPATIAL).unwrap();
+    let stored = |key: &str, geometry| {
+        SpatialSketchEntity::new(
+            SpatialSketchEntityId::mint(format!("f3d:model:spatial-sketch-entity#20:{key}"))
+                .unwrap(),
+            sketch.clone(),
+            geometry,
+        )
+    };
+    let arc = SpatialSketchGeometry::ellipse(
+        Point3::new(0.0, 0.0, 0.0),
+        [
+            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+        ],
+        [
+            cadmpeg_ir::scalar::PositiveLength::new(4.0).unwrap(),
+            cadmpeg_ir::scalar::PositiveLength::new(2.0).unwrap(),
+        ],
+        Some([Angle::new(0.5).unwrap(), Angle::new(1.5).unwrap()]),
+    )
+    .unwrap();
+    model.spatial = vec![SpatialSketch {
+        id: sketch.clone(),
+        name: None,
+        visible: None,
+        profiles: Vec::new(),
+        native_ref: None,
+    }];
+    model.spatial_entities = vec![
+        stored("arc", arc),
+        stored("curve", SpatialSketchGeometry::Native { kind: "curve" }),
+    ];
+    model.spatial_constraints.clear();
+
+    let (out, losses) = restated(&model, &NO_INCIDENCE);
+    let [arc, native] = out.spatial_entities.as_slice() else {
+        panic!("two entities: {:#?}", out.spatial_entities);
+    };
+    let EntityDefinition::Free(cadmpeg_ir::design::ops::sketch::SpatialCurve::Bounded(bounded)) =
+        &arc.definition
+    else {
+        panic!("a bounded curve: {arc:#?}");
+    };
+    let cadmpeg_ir::geometry::InlineCurve::Ellipse(ellipse) = &bounded.carrier else {
+        panic!("an ellipse: {bounded:#?}");
+    };
+    assert_eq!(
+        [ellipse.major_radius().get(), ellipse.minor_radius().get()],
+        [4.0, 2.0]
+    );
+    assert_eq!(
+        bounded.range.map(|range| [range.lower(), range.upper()]),
+        Some([0.5, 1.5])
+    );
+    assert!(matches!(
+        &native.definition,
+        EntityDefinition::Defined { form, solved: None }
+            if matches!(**form, EntityForm::Native(_))
+    ));
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchEntityNative,
+        native.id.as_str()
+    ));
+    assert!(!names(
+        &losses,
+        F3dLossCode::DesignSketchEntityNative,
+        arc.id.as_str()
+    ));
+}

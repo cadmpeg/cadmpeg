@@ -4,7 +4,6 @@ use crate::design::{
 };
 use crate::test_support::indexed_header;
 use crate::test_support::optional_reference;
-use std::collections::HashMap;
 
 fn reference(out: &mut Vec<u8>, index: u32, guid: Option<&str>) {
     optional_reference(out, u64::from(index), guid);
@@ -69,7 +68,7 @@ fn fixture(
 }
 
 fn types() -> Types<'static> {
-    HashMap::from([
+    crate::design::decode::meta::StreamTypes::from_iter([
         (10, (CONTOUR_GUID, 4)),
         (30, (SETTINGS_GUID, 3)),
         (40, (CARRIER_GUID, 0)),

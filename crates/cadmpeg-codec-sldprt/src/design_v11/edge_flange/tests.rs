@@ -235,6 +235,7 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
                 side: Some(NormalSide::Along),
                 rule: Some(rule.id.clone()),
             },
+            allowance: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         }));

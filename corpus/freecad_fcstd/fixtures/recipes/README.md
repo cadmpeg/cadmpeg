@@ -24,9 +24,20 @@ S02d: S02a with the length from the inner sharp.
 S02e: S02a with Material Outside.
 S02f: S02a with gaps 30 and 20, which cut rectangular reliefs.
 S02g: S02a with gaps 30 and 10.
-S03a: S02a on two adjacent edges, with an automatic miter.
+S03a: S02a on two adjacent edges, with an automatic miter, and a round corner relief of size 4.
+S03b: S03a with a square corner relief of size 4.
+S03e: S03a with a miter gap of 0.8 instead of 0.5.
+S05a: S03a with a flat pattern about the top face of the plate.
 S06a: S02a with a round relief that no gap cuts.
 S09a: S02a with a contour sketch.
 S11a: S02a in its unfolded state.
+S13d: the plate with a pattern of holes and no wall, with a flat pattern about its top face.
+
+Assemblies of two linked files, P01a (a pad) and P02a (a revolution), which are
+not in the corpus. P01a is grounded, and P02a is at x=70. Each has a Distance
+joint between the end face of the pad and a face of the revolution:
+
+A02a: distance 0.
+A02b: distance 5, with P02a 5 mm higher.
 
 Source: cad-fixture-recipes-creo/generated/freecad-<version>/<recipe>.FCStd.

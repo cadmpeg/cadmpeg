@@ -80,7 +80,7 @@ fn parses_fixed_attributes_through_every_minor_gate() {
         assert_eq!(parsed.plot_color_source, 0);
         assert!(parsed.groups.is_empty());
         assert_eq!(parsed.linetype_index, if minor >= 5 { 4 } else { -1 });
-        assert_eq!(parsed.rendering_range.is_some(), minor >= 7);
+        assert_eq!(parsed.rendering.is_some(), minor >= 7);
     }
 }
 
@@ -317,7 +317,7 @@ fn object_rendering_attributes_consume_mapping_reference_and_channel() {
 
     let parsed = parse_whole(&bytes, ArchiveVersion::V8, None)
         .expect("mapping reference and channel have source-shaped framing");
-    assert!(parsed.rendering_range.is_some());
+    assert!(parsed.rendering.is_some());
 }
 
 #[test]
@@ -425,7 +425,7 @@ pub(crate) fn identity_resolution_defers_material_and_parent_colors() {
         display_material_id: None,
         no_clipping_planes: None,
         visible_in_new_details: None,
-        rendering_range: None,
+        rendering: None,
         extension_items: Vec::new(),
         embedded_linetype: None,
         embedded_section_style: None,
@@ -1117,4 +1117,43 @@ fn trailer_route_maps_each_state_and_chunk_kind() {
             "{state:?} with {kind:?}"
         );
     }
+}
+
+/// A null class wrapper holds only the nil class UUID child, in an object
+/// record as everywhere else.
+#[test]
+fn an_object_record_with_a_null_class_wrapper_is_an_empty_object() {
+    let archive = ArchiveVersion::V8;
+    let mut uuid_body = [0_u8; 16].to_vec();
+    uuid_body.extend(crc32fast::hash(&uuid_body).to_le_bytes());
+    let null_wrapper = long_chunk(
+        archive,
+        0x0002_7ffa,
+        &long_chunk(archive, 0x0002_fffb, &uuid_body),
+    );
+    let mut body = short_chunk(archive, 0x8200_0071, 1);
+    body.extend(null_wrapper);
+    body.extend(short_chunk(archive, 0x8200_007f, 0));
+    let bytes = crc_chunk(archive, 0x2000_8070, &body);
+    let chunk = crate::chunks::chunk_at(&bytes, 0, bytes.len(), archive, false).expect("record");
+    let record = crate::container::Record::long(chunk.typecode, chunk.range(), chunk.body());
+
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &bytes,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("build the decode context");
+    let parsed = crate::objects::parse_object_record(
+        &ctx,
+        &bytes,
+        &record,
+        archive,
+        None,
+        &mut Diagnostics::new(),
+    )
+    .expect("null object");
+    let object = parsed.framed().expect("framed null object");
+    assert!(object.class_data_range.is_empty());
 }
