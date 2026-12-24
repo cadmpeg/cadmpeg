@@ -693,28 +693,38 @@ pub(crate) fn bind_body_recipe_operand_candidates(
             .and_then(|recipe| recipe.design.as_ref()?.selector)
             .map(|selector| i64::from(selector.value));
         let operand_id = operand.id.clone();
-        for reference in operand.reference_bindings_mut() {
-            reference.candidate_faces.clear();
-            let Ok(design_reference) = i64::try_from(reference.design_reference) else {
-                continue;
-            };
-            let named = tags_by_reference
-                .get(&design_reference)
-                .map_or(&[][..], Vec::as_slice);
-            for tag in named.iter().filter(|tag| {
-                crate::ids::same_native_occurrence(&tag.id, &operand_id)
-                    && (reference.form != 3
-                        || !form_three_uses_recipe_selector
-                        || tag_selector == Some(tag.selector))
-            }) {
-                if let AttributeTarget::Face(face) = &tag.target {
-                    reference.candidate_faces.push(face.clone());
+        // The tags of the bodies outside the current model answer an operand
+        // that no tag of a current body answers.
+        for past in [false, true] {
+            let mut answered = false;
+            for reference in operand.reference_bindings_mut() {
+                reference.candidate_faces.clear();
+                let Ok(design_reference) = i64::try_from(reference.design_reference) else {
+                    continue;
+                };
+                let named = tags_by_reference
+                    .get(&design_reference)
+                    .map_or(&[][..], Vec::as_slice);
+                for tag in named.iter().filter(|tag| {
+                    tag.is_past() == past
+                        && crate::ids::same_native_occurrence(&tag.id, &operand_id)
+                        && (reference.form != 3
+                            || !form_three_uses_recipe_selector
+                            || tag_selector == Some(tag.selector))
+                }) {
+                    if let AttributeTarget::Face(face) = &tag.target {
+                        reference.candidate_faces.push(face.clone());
+                    }
                 }
+                reference
+                    .candidate_faces
+                    .sort_by(|left, right| left.as_str().cmp(right.as_str()));
+                reference.candidate_faces.dedup();
+                answered |= !reference.candidate_faces.is_empty();
             }
-            reference
-                .candidate_faces
-                .sort_by(|left, right| left.as_str().cmp(right.as_str()));
-            reference.candidate_faces.dedup();
+            if answered {
+                break;
+            }
         }
     }
 }

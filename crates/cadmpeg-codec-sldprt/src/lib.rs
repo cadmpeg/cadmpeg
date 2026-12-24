@@ -99,6 +99,7 @@ mod decode;
 mod design_read;
 mod design_v11;
 mod dialect;
+mod equation;
 mod framed_string;
 #[doc(hidden)]
 pub mod fuzz;
@@ -129,6 +130,7 @@ use cadmpeg_ir::ContainerSummary;
 use std::io::Write;
 
 use cadmpeg_ir::codec::write::{
+    kept_source::{admitted, read_back, KeptSource},
     target::{Catalog, ResolvedWrite},
     ArenaCoverage, ArenaDispositions, Consumption, EditSupport, EncodeInput, EncoderBackend,
     ExportBody, NativeDisposition, NativeDispositions, PatchConsumption, WritePath,
@@ -136,6 +138,7 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::{report::check::Finding, Annotations, SourceFidelity};
 
@@ -170,9 +173,8 @@ struct SourceRecord<'a> {
 }
 
 impl SldprtCodec {
-    /// Replay the retained source image when the document is the one the
-    /// decode returned (not `edited`, §3.1, Rule B), and write it
-    /// semantically otherwise.
+    /// Replay the retained source image where the document is the one its
+    /// decode returned (§3.1, Rule B), and write it semantically otherwise.
     ///
     /// The returned [`WritePath`] is the branch this function took, not a
     /// judgement made about its output afterwards. The semantic writer can
@@ -183,33 +185,21 @@ impl SldprtCodec {
     fn write_preserved_with_annotations(
         ir: &CadIr,
         fidelity: &SourceFidelity,
-        edited: bool,
+        kept: KeptSource<'_>,
         retained: RetainedRecords<'_, '_, '_>,
         ctx: &DecodeContext<'_>,
         token: NativeToken,
         writer: &mut dyn Write,
     ) -> Result<Written, CodecError> {
-        let image = retained
-            .records
-            .iter()
-            .find(|record| record.id.as_str() == SOURCE_IMAGE_ID)
-            .and_then(|record| record.data);
-        let skipped = if edited {
-            ReplaySkipped::DigestMismatch
-        } else if let Some(data) = image {
-            writer.write_all(data)?;
-            return Ok(Written::Replayed);
-        } else {
-            ReplaySkipped::ImageMissing
+        let consumed = match kept {
+            KeptSource::Unedited(image) => {
+                writer.write_all(image)?;
+                return Ok(Written::Replayed);
+            }
+            KeptSource::Edited(_) => SemanticFidelity::SourceEdited,
+            KeptSource::Unavailable => SemanticFidelity::SourceUnavailable,
         };
-        let (written, bytes) = Self::write_semantic(
-            ir,
-            fidelity,
-            retained,
-            SemanticFidelity::ReplaySkipped(skipped),
-            ctx,
-            token,
-        )?;
+        let (written, bytes) = Self::write_semantic(ir, fidelity, retained, consumed, ctx, token)?;
         writer.write_all(&bytes)?;
         Ok(written)
     }
@@ -260,23 +250,16 @@ impl SldprtCodec {
             &mut bytes,
         )?;
         if let Some(expected) = &output.expected {
-            // The written part is no input of the caller, whose ceiling the
-            // retained source already counts against.
-            let mut limits = ctx.policy().limits;
-            limits.max_input_bytes = limits
-                .max_input_bytes
-                .max(cadmpeg_core::decode::u64_from_index(bytes.len()));
-            let read = match decode::decode_for_read_back(token, &bytes, limits) {
-                Ok(read) => read,
-                Err(cadmpeg_ir::codec::DecodeFailure::Codec(
-                    error @ CodecError::ResourceLimit(_),
-                )) => return Err(error),
-                Err(error) => {
-                    return Err(CodecError::malformed(format_args!(
-                        "the written part does not read back: {error}"
-                    )))
-                }
-            };
+            let read = read_back(&bytes, ctx.policy().limits, |ctx, root| {
+                let decoded = decode::decode_without_digests(ctx, token, root)?;
+                admitted(ctx, decoded, <Self as CodecBackend>::FORMAT)
+            })
+            .map_err(|error| match error {
+                CodecError::ResourceLimit(_) => error,
+                error => CodecError::malformed(format_args!(
+                    "the written part does not read back: {error}"
+                )),
+            })?;
             let unmet = expected.unmet(&read.ir().design)?;
             if !unmet.is_empty() {
                 return Err(CodecError::NotImplemented(format!(
@@ -293,6 +276,7 @@ impl SldprtCodec {
             history_dropped: None,
             unwritten: output.unwritten,
             losses: output.losses,
+            lowering: output.lowering,
         };
         Ok((written, bytes))
     }
@@ -322,45 +306,28 @@ impl SldprtCodec {
             history_dropped: None,
             unwritten: output.unwritten,
             losses: output.losses,
+            lowering: output.lowering,
         };
         Ok((written, bytes))
     }
 }
 
-/// Why an eligible retained-image replay took the semantic path instead.
+/// How a semantic write consumed the fidelity it was given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReplaySkipped {
-    DigestMismatch,
-    ImageMissing,
-}
-
-impl ReplaySkipped {
-    fn consumption(self) -> Consumption {
-        Consumption::Degraded {
-            reason: match self {
-                Self::DigestMismatch => {
-                    "decoded model no longer matches the preserved SLDPRT source digest"
-                }
-                Self::ImageMissing => "preserved SLDPRT source image is unavailable",
-            }
-            .into(),
-        }
-    }
-}
-
-/// How a semantic write consumed the fidelity it was given. A replay skip
-/// carries the sole typed reason from which both the consumption and any
-/// applicable loss are derived.
 enum SemanticFidelity {
     NotConsumed,
-    ReplaySkipped(ReplaySkipped),
+    /// The document is not the one the decode of the source image returned.
+    SourceEdited,
+    /// The fidelity keeps no source image.
+    SourceUnavailable,
 }
 
 impl SemanticFidelity {
-    fn consumption(&self) -> Consumption {
+    fn consumption(self) -> Consumption {
         match self {
             Self::NotConsumed => Consumption::NotConsumed,
-            Self::ReplaySkipped(reason) => reason.consumption(),
+            Self::SourceEdited => Consumption::source_edited("SLDPRT"),
+            Self::SourceUnavailable => Consumption::source_unavailable("SLDPRT"),
         }
     }
 }
@@ -429,6 +396,9 @@ enum Written {
         unwritten: writer::UnwrittenAttributes,
         /// The write's other losses.
         losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+        /// What became of each feature, where the part holds none of its
+        /// source.
+        lowering: Option<LoweringReport>,
     },
 }
 
@@ -493,16 +463,17 @@ impl Written {
         native
     }
 
-    /// The semantic path that ran instead of an eligible replay, with why.
-    fn replay_skipped(&self) -> Option<(SemanticPath, ReplaySkipped)> {
-        match self {
+    /// Whether the write patched retained records without the image of their
+    /// source part.
+    fn patched_without_image(&self) -> bool {
+        matches!(
+            self,
             Self::Semantic {
-                path,
-                fidelity: SemanticFidelity::ReplaySkipped(reason),
+                path: SemanticPath::Patched,
+                fidelity: SemanticFidelity::SourceUnavailable,
                 ..
-            } => Some((*path, *reason)),
-            _ => None,
-        }
+            }
+        )
     }
 }
 

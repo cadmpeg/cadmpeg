@@ -5,7 +5,7 @@
 use cadmpeg_core::decode::WorkBudget;
 
 use super::{
-    rational_patch_distance_bounds_with_budget, rational_surface_residual_patches,
+    rational_patch_distance_bounds_with_budget, rational_surface_residual_patches_near,
     split_rational_surface_patch,
 };
 use crate::geometry::nurbs::NurbsSurface;
@@ -27,10 +27,11 @@ pub(crate) fn nurbs_surface_clears_point_with_budget(
     radius: f64,
     budget: &WorkBudget,
 ) -> Option<bool> {
-    let mut patches: Vec<_> = rational_surface_residual_patches(surface, point, budget)?
-        .into_iter()
-        .map(|patch| (patch, true))
-        .collect();
+    let mut patches: Vec<_> =
+        rational_surface_residual_patches_near(surface, point, radius, budget)?
+            .into_iter()
+            .map(|patch| (patch, true))
+            .collect();
     while let Some((patch, split_u)) = patches.pop() {
         let (lower_bound, _) = rational_patch_distance_bounds_with_budget(&patch, budget)?;
         if lower_bound >= radius {

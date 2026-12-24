@@ -205,6 +205,21 @@ pub enum Limit<Q> {
     Unread,
 }
 
+impl<Q> Span<Q> {
+    /// The signed amount of a span that reaches from the operation's origin
+    /// to one side, and whether that side is the one against the direction.
+    pub fn one_sided(&self) -> Option<(&Dimension<Q>, bool)> {
+        let Self::Between { start, end } = self else {
+            return None;
+        };
+        match (start.as_ref(), end.as_ref()) {
+            (Limit::AtOrigin, Limit::Amount(amount)) => Some((amount, false)),
+            (Limit::Amount(amount), Limit::AtOrigin) => Some((amount, true)),
+            _ => None,
+        }
+    }
+}
+
 /// A function of a quantity along a path parameter from 0 to 1.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1500,7 +1515,9 @@ pub struct JointDrive {
 
 /// The degree of freedom a drive acts on, an axis of the first connector's
 /// frame.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

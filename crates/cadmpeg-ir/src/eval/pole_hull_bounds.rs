@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lower bounds of the distance from a point to a NURBS surface, from the
-//! bounding boxes of the poles that state each start node.
+//! bounding boxes of the poles that state each start node or each knot span.
 
 use super::admission::{EvaluationAdmission, EvaluationRefusal};
 use super::basis;
@@ -8,6 +8,7 @@ use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
 use crate::math::Point3;
 use crate::scalar::FiniteReal;
 use crate::units::FinitePoint3;
+use cadmpeg_core::decode::WorkBudget;
 
 /// Grid subdivisions per axis for the unseeded coarse start grid.
 pub(super) const COARSE_GRID: usize = 8;
@@ -19,6 +20,82 @@ pub(super) const COARSE_NODES: usize = COARSE_AXIS * COARSE_AXIS;
 /// Relative rounding allowance of an evaluated surface point against the
 /// hull of the poles that state it.
 const EPS_HULL_ROUNDING: f64 = 1.0e-9;
+
+/// The lowest and the highest coordinates of a box.
+type Aabb = ([f64; 3], [f64; 3]);
+
+/// The first poles, as `[u, v]`, of the knot spans on which `surface` can come
+/// within `reach` of `point`. Over one knot span a surface with positive
+/// weights lies in the box of the poles that act on it. `None` where a weight
+/// is not positive.
+///
+/// Each span along `u` costs one unit of work, and one unit for each span along
+/// `v` where its poles come near the point.
+pub(super) fn spans_near(
+    surface: &NurbsSurface,
+    point: Point3,
+    reach: f64,
+    budget: &WorkBudget,
+) -> Option<Vec<[usize; 2]>> {
+    let u_degree = usize::try_from(surface.u_degree()).ok()?;
+    let v_degree = usize::try_from(surface.v_degree()).ok()?;
+    let u_spans = first_poles(surface.u_knots(), u_degree, surface.u_count())?;
+    let v_spans = first_poles(surface.v_knots(), v_degree, surface.v_count())?;
+    let far = |boxes: &[Aabb]| {
+        let mut joined = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for (low, high) in boxes {
+            for axis in 0..3 {
+                joined.0[axis] = joined.0[axis].min(low[axis]);
+                joined.1[axis] = joined.1[axis].max(high[axis]);
+            }
+        }
+        box_distance(joined.0, joined.1, point) > reach
+    };
+    let mut spans = Vec::new();
+    let mut columns = Vec::with_capacity(surface.v_count());
+    for u in u_spans {
+        if !budget.charge() {
+            return None;
+        }
+        columns.clear();
+        for v in 0..surface.v_count() {
+            let u_range = [u, u + u_degree];
+            columns.push(match surface.pole_grid() {
+                NurbsPoleGrid::Polynomial { rows } => {
+                    support_aabb(rows, u_range, [v, v], |pole| Some(*pole))
+                }
+                NurbsPoleGrid::Rational { rows } => {
+                    support_aabb(rows, u_range, [v, v], positive_weight_point)
+                }
+            }?);
+        }
+        if far(&columns) {
+            continue;
+        }
+        if !budget.charge_by(v_spans.len()) {
+            return None;
+        }
+        for &v in &v_spans {
+            if !far(columns.get(v..=v + v_degree)?) {
+                spans.push([u, v]);
+            }
+        }
+    }
+    Some(spans)
+}
+
+/// The first of the `degree + 1` poles that act on each knot span of an axis
+/// with `count` poles, without the empty spans.
+fn first_poles(knots: &[f64], degree: usize, count: usize) -> Option<Vec<usize>> {
+    let active = knots.get(degree..=count)?;
+    let mut poles = Vec::new();
+    for (first, pair) in active.windows(2).enumerate() {
+        if pair[0] < pair[1] {
+            poles.push(first);
+        }
+    }
+    Some(poles)
+}
 
 /// The coarse-grid hull of one surface.
 pub(super) enum CoarseHullState {
@@ -53,7 +130,7 @@ impl CoarseHullState {
 pub(super) struct CoarseHull {
     /// Unique `(u_span, v_span)` support pole AABBs (`None` if out of bounds or
     /// any pole has weight `<= 0`). Length is in `1..=COARSE_NODES`.
-    boxes: Vec<Option<([f64; 3], [f64; 3])>>,
+    boxes: Vec<Option<Aabb>>,
     /// Maps each coarse node index `0..COARSE_NODES` into `boxes`.
     node_box: [u8; COARSE_NODES],
 }
@@ -213,7 +290,7 @@ fn support_aabb<P>(
     u_range: [usize; 2],
     v_range: [usize; 2],
     point: impl Fn(&P) -> Option<FinitePoint3>,
-) -> Option<([f64; 3], [f64; 3])> {
+) -> Option<Aabb> {
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
     for row in rows.get(u_range[0]..=u_range[1])? {
@@ -259,7 +336,6 @@ fn box_distance(low: [f64; 3], high: [f64; 3], point: Point3) -> f64 {
 mod tests {
     use super::*;
     use crate::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
-    use cadmpeg_core::decode::WorkBudget;
 
     fn multi_span_surface(rational: bool) -> NurbsSurface {
         let u_knots = vec![0.0, 0.0, 0.0, 0.0, 0.4, 0.7, 1.0, 1.0, 1.0, 1.0];

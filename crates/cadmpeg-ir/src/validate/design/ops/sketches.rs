@@ -17,68 +17,25 @@ use crate::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DerivationMode, DistanceAxis,
     EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, RadialMeasure, Sketch,
     SketchConstraint, SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout,
-    SketchPlane, SketchRelation, SketchSpace, Spatial, SpatialCurve, TextLayout, TextVerticalBox,
+    SketchPlane, SketchRelation, SketchSpace, Spatial, SpatialCurve, TextAlign, TextLayout,
+    TextVerticalBox,
 };
-use crate::design::ops::sketch::{SketchPolygon, SketchSlot, TextAlign};
 use crate::design::selection::{BoundaryUse, PickTarget, PrincipalEntity, SketchRegion};
-use crate::geometry::InlineCurve;
 use crate::math::Vector3;
 use crate::report::check::Finding;
 
 use super::super::records::{DesignRecords, MemberKey};
-
-/// The shape of an entity's curve, as far as the rules read it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shape {
-    Point,
-    Line,
-    InfiniteLine,
-    Circle,
-    Arc,
-    /// An ellipse, with whether it is bounded.
-    Ellipse(bool),
-    Parabola(bool),
-    Hyperbola(bool),
-    /// A NURBS curve, with whether it is rational, and its pole and knot
-    /// counts.
-    Nurbs {
-        rational: bool,
-        poles: usize,
-        knots: usize,
-    },
-    /// A non-planar curve in a planar sketch.
-    Spatial,
-    Other,
-}
-
-impl Shape {
-    const fn bounded(self) -> bool {
-        matches!(
-            self,
-            Self::Line
-                | Self::Arc
-                | Self::Ellipse(true)
-                | Self::Parabola(true)
-                | Self::Hyperbola(true)
-                | Self::Nurbs { .. }
-                | Self::Spatial
-                | Self::Other
-        )
-    }
-
-    const fn circular(self) -> bool {
-        matches!(self, Self::Circle | Self::Arc)
-    }
-}
+use super::super::sketch_shape::{stated_shape, Shape, Shaped};
 
 /// The ids and curves of one sketch space.
-trait Space: SketchSpace + Sized {
+trait Space: Shaped + Sized {
     const PLANAR: bool;
     const NAME: &'static str;
     fn sketch(id: &Self::Sketch) -> &str;
     fn entity(id: &Self::Entity) -> &str;
     fn constraint(id: &Self::Constraint) -> &str;
-    fn shape(curve: &Self::Curve) -> Shape;
+    /// Whether a sketch of the space holds the curve as one off its plane.
+    fn off_plane(curve: &Self::Curve) -> bool;
     /// Whether the curve is an ellipse whose second radius exceeds its first.
     fn minor_exceeds_major(curve: &Self::Curve) -> bool;
     fn entities<'a>(index: &DesignRecords<'a>) -> &'a [SketchEntity<Self>];
@@ -102,23 +59,8 @@ impl Space for Planar {
         id.as_str()
     }
 
-    fn shape(curve: &PlanarCurve) -> Shape {
-        match curve {
-            PlanarCurve::Point(_) => Shape::Point,
-            PlanarCurve::Line { .. } => Shape::Line,
-            PlanarCurve::InfiniteLine { .. } => Shape::InfiniteLine,
-            PlanarCurve::Circle { .. } => Shape::Circle,
-            PlanarCurve::Arc { .. } => Shape::Arc,
-            PlanarCurve::Ellipse { range, .. } => Shape::Ellipse(range.is_some()),
-            PlanarCurve::Parabola { range, .. } => Shape::Parabola(range.is_some()),
-            PlanarCurve::Hyperbola { range, .. } => Shape::Hyperbola(range.is_some()),
-            PlanarCurve::Nurbs(nurbs) => Shape::Nurbs {
-                rational: nurbs.weights().is_some(),
-                poles: nurbs.control_points().len(),
-                knots: nurbs.knots().len(),
-            },
-            PlanarCurve::Spatial(_) => Shape::Spatial,
-        }
+    fn off_plane(curve: &PlanarCurve) -> bool {
+        matches!(curve, PlanarCurve::Spatial(_))
     }
 
     fn minor_exceeds_major(curve: &PlanarCurve) -> bool {
@@ -157,26 +99,8 @@ impl Space for Spatial {
         id.as_str()
     }
 
-    fn shape(curve: &SpatialCurve) -> Shape {
-        let SpatialCurve::Bounded(curve) = curve else {
-            return Shape::Point;
-        };
-        let bounded = curve.range.is_some();
-        match &curve.carrier {
-            InlineCurve::Line(_) if bounded => Shape::Line,
-            InlineCurve::Line(_) => Shape::InfiniteLine,
-            InlineCurve::Circle(_) if bounded => Shape::Arc,
-            InlineCurve::Circle(_) => Shape::Circle,
-            InlineCurve::Ellipse(_) => Shape::Ellipse(bounded),
-            InlineCurve::Parabola(_) => Shape::Parabola(bounded),
-            InlineCurve::Hyperbola(_) => Shape::Hyperbola(bounded),
-            InlineCurve::Nurbs(nurbs) => Shape::Nurbs {
-                rational: nurbs.weights().is_some(),
-                poles: nurbs.control_points().len(),
-                knots: nurbs.knots().len(),
-            },
-            InlineCurve::Polyline(_) | InlineCurve::Transformed { .. } => Shape::Other,
-        }
+    fn off_plane(_: &SpatialCurve) -> bool {
+        false
     }
 
     fn minor_exceeds_major(_: &SpatialCurve) -> bool {
@@ -223,7 +147,7 @@ impl<'a, S: Space> Entities<'a, S> {
 
     /// The shape of an entity's curve: its free curve or its solved one.
     fn shape(&self, id: &str) -> Option<Shape> {
-        self.by_id.get(id)?.definition.solved_curve().map(S::shape)
+        stated_shape(&self.by_id.get(id)?.definition)
     }
 
     fn form(&self, id: &str) -> Option<&'a EntityForm<S>> {
@@ -278,9 +202,7 @@ fn role_key(role: &DefiningRole) -> String {
 }
 
 fn shape_in<'a, S: Space + 'a>(index: &DesignRecords<'a>, id: &str) -> Option<Shape> {
-    S::entity_by_id(index, id)
-        .and_then(|entity| entity.definition.solved_curve())
-        .map(S::shape)
+    stated_shape(&S::entity_by_id(index, id)?.definition)
 }
 
 /// The stated shape of the sketch entity a pick targets. `None` where the
@@ -603,7 +525,7 @@ fn check_entity<S: Space>(
     }
     match &entity.definition {
         EntityDefinition::Free(curve) => {
-            if S::shape(curve) == Shape::Spatial {
+            if S::off_plane(curve) {
                 refuse(crate::rule!(
                     "design.free-entity-planar-sketch-spatial-curve",
                     "a Free entity of a planar sketch has a Spatial curve"
@@ -626,7 +548,7 @@ fn check_entity<S: Space>(
                     "the entity's solved curve is None; only Derived, Text, BlockInstance, and Native forms omit it"
                 ));
             }
-            if shape == Some(Shape::Spatial) && !derived {
+            if curve.is_some_and(S::off_plane) && !derived {
                 refuse(crate::rule!(
                     "design.planarcurve-spatial-occurs-solved-curve-form",
                     "PlanarCurve::Spatial occurs as the solved curve of a form other than Derived"
@@ -834,7 +756,7 @@ fn check_role<S: Space>(
         );
         return;
     }
-    let holder_shape = holder.definition.solved_curve().map(S::shape);
+    let holder_shape = stated_shape(&holder.definition);
     let derived_unsolved = matches!(
         &holder.definition,
         EntityDefinition::Defined { form, solved: None } if matches!(**form, EntityForm::Derived(_))
@@ -1134,88 +1056,6 @@ fn check_constraint<S: Space>(
             id,
             crate::rule!("design.dimension-constraint-binds-parameter-states-name", "a dimension constraint that binds a parameter states a name; the parameter's name is its name"),
         );
-    }
-    if may_bind(&constraint.relation) {
-        check_bound_scope(index, sketches, id, sketch, &constraint.relation, findings);
-    }
-}
-
-/// Whether a relation has a place that can bind a parameter: a dimension of
-/// its own, or one of a model selection it names.
-fn may_bind<S: Space>(relation: &SketchRelation<S>) -> bool {
-    let model = |operand: &Operand<S>| matches!(operand, Operand::Model(_));
-    match relation {
-        SketchRelation::Coincident { a, b }
-        | SketchRelation::Concentric { a, b }
-        | SketchRelation::Collinear { a, b }
-        | SketchRelation::Parallel { a, b }
-        | SketchRelation::Perpendicular { a, b }
-        | SketchRelation::Tangent { a, b, contact: _ }
-        | SketchRelation::Curvature { a, b, contact: _ } => model(a) || model(b),
-        SketchRelation::Horizontal { a, b } | SketchRelation::Vertical { a, b } => {
-            model(a) || b.as_ref().is_some_and(model)
-        }
-        SketchRelation::Midpoint { point: _, of } | SketchRelation::Fixed { of } => model(of),
-        SketchRelation::Symmetric { a, b, about } => model(a) || model(b) || model(about),
-        SketchRelation::Equal { members } => members.iter().any(model),
-        SketchRelation::EqualDistance { first, second } => first.iter().chain(second).any(model),
-        SketchRelation::Pierce { point: _, curve } => model(curve),
-        SketchRelation::Polygon(SketchPolygon {
-            center: _,
-            edges: _,
-            circle: _,
-            inscribed: _,
-        })
-        | SketchRelation::Slot(SketchSlot {
-            kind: _,
-            centers: _,
-            edges: _,
-        })
-        | SketchRelation::FixedLength { of: _ }
-        | SketchRelation::FixedAngle { of: _ } => false,
-        SketchRelation::Distance { .. }
-        | SketchRelation::Angle { .. }
-        | SketchRelation::Radial { .. }
-        | SketchRelation::Length { .. }
-        | SketchRelation::Offset(_)
-        | SketchRelation::Pattern(_)
-        | SketchRelation::Weight { .. }
-        | SketchRelation::Native { .. } => true,
-    }
-}
-
-/// A sketch dimension binds only design parameters of the sketch owner's
-/// scope.
-fn check_bound_scope<T: serde::Serialize>(
-    index: &DesignRecords<'_>,
-    sketches: &Sketches<'_>,
-    id: &str,
-    sketch: &str,
-    value: &T,
-    findings: &mut Vec<Finding>,
-) {
-    let Some(scope) = sketches.owner_scope(index, sketch) else {
-        return;
-    };
-    let Ok(wire) =
-        cadmpeg_core::serde_erase::serialize_to_json_value(&|adapter| value.serialize(adapter))
-    else {
-        return;
-    };
-    let bound = super::tagged(&wire, "parameter")
-        .into_iter()
-        .chain(super::tagged(&wire, "negated"))
-        .filter_map(|found| found.get("value")?.as_str());
-    for parameter in bound {
-        if let Some(record) = index.parameters.get(parameter) {
-            if record.scope.as_str() != scope {
-                error(
-                    findings,
-                    id,
-                    crate::rule!("design.sketch-dimension-binds-parameter-another-scope", "the sketch dimension binds {parameter}, a parameter of another scope than the sketch owner's"),
-                );
-            }
-        }
     }
 }
 
@@ -1938,10 +1778,7 @@ fn names_region_curve(
         .is_some_and(|entity| {
             &entity.sketch == sketch
                 && entity.construction != Some(true)
-                && entity
-                    .definition
-                    .solved_curve()
-                    .is_none_or(|c| Planar::shape(c) != Shape::Point)
+                && stated_shape(&entity.definition) != Some(Shape::Point)
         })
 }
 

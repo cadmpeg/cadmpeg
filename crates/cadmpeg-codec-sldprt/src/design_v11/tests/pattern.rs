@@ -34,6 +34,7 @@ use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 
 mod axis_reference;
+mod direction_reference;
 
 /// An operand of a pattern that names a seed.
 #[derive(Clone, Copy, PartialEq)]
@@ -63,6 +64,8 @@ struct Stored<'a> {
     axis_reference: Option<usize>,
     /// What the axis reference names.
     axis_entity: Option<WalkedEntity>,
+    /// What its direction references name.
+    directions: [Option<WalkedEntity>; 2],
     /// One face the pattern's object stores.
     face: bool,
     /// The reverse flags that the walk reads.
@@ -144,6 +147,7 @@ fn pattern(
         axis_line: stored.axis_line,
         axis_reference: stored.axis_reference,
         axis_entity: stored.axis_entity.clone(),
+        directions: stored.directions.clone(),
         mirror_plane: None,
         reverse: stored.reverse,
         other_sources: false,
@@ -194,6 +198,16 @@ fn pattern(
             == SldprtLossCode::DesignOperandUnread.kind()
             && note.message.contains("the seeds of a pattern")));
     }
+    let unsided = matches!(&pattern.layout, PatternLayout::Linear(layout)
+        if [Some(&layout.first), layout.second.as_ref()].into_iter().flatten().any(|run|
+            run.direction.resolved.is_some() && run.run.sides.is_none()));
+    assert_eq!(
+        super::noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_some_and(|note| {
+            note.message
+                .contains("the sense of a direction of a linear pattern")
+        }),
+        unsided
+    );
     let noted = |code: SldprtLossCode| {
         typed
             .operations
@@ -956,6 +970,7 @@ fn a_mirror_plane_names_its_walked_datum_plane() {
         axis_line: false,
         axis_reference: None,
         axis_entity: None,
+        directions: [None, None],
         body_carrier: None,
         other_sources: false,
     };
@@ -1211,6 +1226,7 @@ fn copied_about(
         axis_line: true,
         axis_reference: Some(88),
         axis_entity: None,
+        directions: [None, None],
         mirror_plane: None,
         reverse: None,
         other_sources: false,
@@ -1728,6 +1744,7 @@ fn face_roster(
                 axis_line: false,
                 axis_reference: None,
                 axis_entity: None,
+                directions: [None, None],
                 mirror_plane: None,
                 reverse: None,
                 other_sources: false,

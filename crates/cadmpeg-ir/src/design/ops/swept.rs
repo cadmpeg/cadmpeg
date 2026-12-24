@@ -107,6 +107,55 @@ pub struct Extrude {
     pub source_settings: NativeOptions,
 }
 
+impl Extrude {
+    /// Whether the material lies against the profile normal before the span
+    /// turns it (`false` where the extrude states no direction or no
+    /// reversal), or `None` along a constructed direction.
+    #[must_use]
+    pub fn normal_reversal(&self) -> Option<Dimension<bool>> {
+        match &self.direction {
+            None => Some(Dimension::Literal(false)),
+            Some(ExtrudeDirection::ProfileNormal { reversed }) => {
+                Some(reversed.clone().unwrap_or(Dimension::Literal(false)))
+            }
+            Some(ExtrudeDirection::Along { .. }) => None,
+        }
+    }
+
+    /// The typed options that make the swept material another than the
+    /// span of the profile's regions from the profile plane. A stated
+    /// default is no option.
+    pub fn options(&self) -> impl Iterator<Item = ExtrudeOption> {
+        let outside = !matches!(self.outside, None | Some(Dimension::Literal(false)));
+        let origin = !matches!(self.origin, None | Some(ExtrudeOrigin::ProfilePlane));
+        [
+            (origin, ExtrudeOption::Origin),
+            (self.draft.is_some(), ExtrudeOption::Draft),
+            (self.fit.is_some(), ExtrudeOption::Fit),
+            (outside, ExtrudeOption::Outside),
+            (self.sheet_cut.is_some(), ExtrudeOption::SheetCut),
+        ]
+        .into_iter()
+        .filter_map(|(stated, option)| stated.then_some(option))
+    }
+}
+
+/// An option of an [`Extrude`] that its typed fields state and that changes
+/// the swept material.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtrudeOption {
+    /// An origin other than the profile plane.
+    Origin,
+    /// A draft.
+    Draft,
+    /// An offset of the profile in its plane.
+    Fit,
+    /// The outside of the profile, or a flag that a parameter holds.
+    Outside,
+    /// The way a sheet-metal wall is cut.
+    SheetCut,
+}
+
 /// The direction an extrude sweeps its profile along.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

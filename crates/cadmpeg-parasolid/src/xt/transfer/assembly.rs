@@ -16,9 +16,10 @@
 //! each transform component it keeps under an assumption, and for each
 //! ASSEMBLY it reads by one of these three assumptions.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::graph::{Descent, Refusal};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
@@ -370,12 +371,6 @@ struct KnownBodies<'a> {
     decomposed: &'a BTreeMap<BodyId, Vec<BodyId>>,
 }
 
-/// One assembly definition whose instances wait for placement.
-struct Pending {
-    assembly: u32,
-    path: Vec<u32>,
-}
-
 /// States the part records of every stream as product definitions and
 /// occurrences.
 ///
@@ -473,8 +468,7 @@ fn attach_stream(
     };
     let mut placed = BTreeSet::new();
     let mut assumed = BTreeSet::new();
-    let mut pending = VecDeque::new();
-    let mut expanded = BTreeSet::new();
+    let mut starts = Vec::new();
     let mut part_uses = BTreeMap::<u32, usize>::new();
     for part in stream.instances.iter().filter_map(|instance| instance.part) {
         let count = part_uses.entry(part).or_default();
@@ -486,12 +480,12 @@ fn attach_stream(
     for assembly in &stream.assemblies {
         let rows = children.get(&assembly.xmt).map_or(&[][..], Vec::as_slice);
         let leading = leading_bodies(&minted, stream, rows, &part_uses, known)?;
-        part_bodies.insert(assembly.xmt, (assembly.pos, leading));
+        part_bodies.insert(assembly.xmt, leading);
     }
     let owned = |xmt: u32| {
         part_bodies
             .get(&xmt)
-            .map(|(_, leading)| leading.bodies.clone())
+            .map(|leading| leading.bodies.clone())
             .unwrap_or_default()
     };
     for assembly in &stream.assemblies {
@@ -503,7 +497,7 @@ fn attach_stream(
             profiles.identity.kind(XtIdentityKind::RootOccurrence),
             assembly.xmt,
         )?;
-        let leading = part_bodies.get(&assembly.xmt).map(|(_, leading)| leading);
+        let leading = part_bodies.get(&assembly.xmt);
         let (definition, transform, nested) =
             match root_form(&minted, stream, rows, leading, known)? {
                 RootForm::Bodies(bodies) => {
@@ -549,14 +543,14 @@ fn attach_stream(
                         None => (
                             minted.definition(ir, part, owned(part), "ASSEMBLY")?,
                             transform,
-                            Some((part, vec![assembly.xmt, part])),
+                            Some(part),
                         ),
                     }
                 }
                 RootForm::Assembly => (
                     minted.definition(ir, assembly.xmt, owned(assembly.xmt), "ASSEMBLY")?,
                     Transform::identity(),
-                    Some((assembly.xmt, vec![assembly.xmt])),
+                    Some(assembly.xmt),
                 ),
             };
         let root = minted.root(ir)?;
@@ -564,32 +558,27 @@ fn attach_stream(
         let mut occurrence = Occurrence::new(id, definition, Some(transform));
         occurrence.native_ref = Some(minted.native_ref("ASSEMBLY", assembly.xmt)?);
         push_occurrence(ctx, ir, admitted, root, occurrence)?;
-        if let Some((assembly, path)) = nested {
-            if expanded.insert(assembly) {
-                pending.push_back(Pending { assembly, path });
-            }
-        }
+        starts.extend(nested);
     }
-    let depth_limit = ctx.policy().limits.max_recursion_depth;
-    let mut charged = BTreeSet::new();
-    while let Some(parent) = pending.pop_front() {
-        let owner = minted.definition(ir, parent.assembly, owned(parent.assembly), "ASSEMBLY")?;
-        let rows = children
-            .get(&parent.assembly)
-            .map_or(&[][..], Vec::as_slice);
-        let (offset, held) = part_bodies
-            .get(&parent.assembly)
-            .map_or((0, 0), |(offset, leading)| (*offset, leading.instances));
-        let (held_rows, placed_rows) = rows.split_at(held.min(rows.len()));
-        placed.extend(held_rows.iter().map(|row| row.xmt));
-        if held > 0 && charged.insert(parent.assembly) {
-            issues.push(AssemblyIssue::PartBodiesAssumed {
-                stream: ordinal,
-                offset,
-                instances: held,
-            });
-        }
-        for instance in placed_rows {
+    let held = |assembly: u32| {
+        part_bodies
+            .get(&assembly)
+            .map_or(0, |leading| leading.instances)
+    };
+    let placed_rows = |assembly: u32| {
+        children
+            .get(&assembly)
+            .and_then(|rows| rows.get(held(assembly)..))
+            .unwrap_or_default()
+    };
+    let mut walk = Descent::new(ctx.policy().limits.max_recursion_depth);
+    for start in starts {
+        walk.start(start);
+        while let Some((parent, next)) = walk.next_edge(|assembly| placed_rows(assembly).len()) {
+            let instance = placed_rows(parent)[next];
+            let Some(&owner) = minted.definitions.get(&parent) else {
+                continue;
+            };
             let Some(part) = instance.part else {
                 report(issues, instance, UnplacedCause::PartNull);
                 continue;
@@ -609,23 +598,23 @@ fn attach_stream(
                     continue;
                 }
             };
-            let (definition, nested) = if assemblies.contains(&part) {
-                if parent.path.contains(&part) {
-                    report(issues, instance, UnplacedCause::Cycle(part));
+            let definition = if assemblies.contains(&part) {
+                if let Err(refusal) = walk.enter(part) {
+                    let cause = match refusal {
+                        Refusal::Cycle => UnplacedCause::Cycle(part),
+                        Refusal::Depth => UnplacedCause::DepthLimit,
+                    };
+                    report(issues, instance, cause);
                     continue;
                 }
-                if u64_from_index(parent.path.len()) >= depth_limit {
-                    report(issues, instance, UnplacedCause::DepthLimit);
-                    continue;
-                }
-                (minted.definition(ir, part, owned(part), "ASSEMBLY")?, true)
+                minted.definition(ir, part, owned(part), "ASSEMBLY")?
             } else if stream.bodies.contains(&part) {
                 let bodies = neutral_bodies(&minted, part, known)?;
                 if bodies.is_empty() {
                     report(issues, instance, UnplacedCause::BodyNotTransferred(part));
                     continue;
                 }
-                (minted.definition(ir, part, bodies, "BODY")?, false)
+                minted.definition(ir, part, bodies, "BODY")?
             } else {
                 report(issues, instance, UnplacedCause::PartUnresolved(part));
                 continue;
@@ -648,15 +637,21 @@ fn attach_stream(
             occurrence.native_ref = Some(minted.native_ref("INSTANCE", instance.xmt)?);
             push_occurrence(ctx, ir, admitted, owner, occurrence)?;
             placed.insert(instance.xmt);
-            if nested && expanded.insert(part) {
-                let mut path = parent.path.clone();
-                path.push(part);
-                pending.push_back(Pending {
-                    assembly: part,
-                    path,
-                });
-            }
         }
+    }
+    for assembly in &stream.assemblies {
+        let instances = held(assembly.xmt);
+        if instances == 0 || !walk.has_reached(assembly.xmt) {
+            continue;
+        }
+        if let Some(rows) = children.get(&assembly.xmt) {
+            placed.extend(rows.iter().take(instances).map(|row| row.xmt));
+        }
+        issues.push(AssemblyIssue::PartBodiesAssumed {
+            stream: ordinal,
+            offset: assembly.pos,
+            instances,
+        });
     }
     for instance in &stream.instances {
         if !placed.contains(&instance.xmt) {

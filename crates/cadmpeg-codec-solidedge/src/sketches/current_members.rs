@@ -113,52 +113,11 @@ pub(super) fn read_tables(list: &Object<'_>, first: Vec<u32>) -> MemberTables {
 /// The stored start and end of a curve that has them. `Ok(None)` is a curve
 /// with no end, and an error a curve whose ends are not known.
 pub(crate) fn curve_ends(curve: &PlanarCurve) -> Result<Option<[(f64, f64); 2]>, ()> {
-    match curve {
-        PlanarCurve::Point(_)
-        | PlanarCurve::Circle { .. }
-        | PlanarCurve::Ellipse { range: None, .. } => Ok(None),
-        PlanarCurve::Line { start, end } => {
-            let (a, b) = (start.get(), end.get());
-            Ok(Some([(a.u, a.v), (b.u, b.v)]))
-        }
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let (c, r) = (center.get(), radius.get());
-            let at = |angle: f64| (c.u + r * angle.cos(), c.v + r * angle.sin());
-            Ok(Some([at(start.get()), at(end.get())]))
-        }
-        PlanarCurve::Ellipse {
-            center,
-            major,
-            radii: [first, second],
-            range: Some(range),
-        } => {
-            let (c, [x, y]) = (center.get(), major.get());
-            Ok(Some(range.map(|angle| {
-                let along = first.get() * angle.get().cos();
-                let across = second.get() * angle.get().sin();
-                (c.u + along * x - across * y, c.v + along * y + across * x)
-            })))
-        }
-        PlanarCurve::Nurbs(spline) => {
-            // The reader takes the order from the first knot, so the start is
-            // clamped. The end pole is the curve end only for a clamped end.
-            let knots = spline.knots();
-            let poles = spline.pole_rows().raw_points();
-            let (Some(first), Some(last)) = (poles.first(), poles.last()) else {
-                return Err(());
-            };
-            if knots.get(poles.len()) != knots.last() {
-                return Err(());
-            }
-            Ok(Some([(first.u, first.v), (last.u, last.v)]))
-        }
-        _ => Err(()),
+    if matches!(curve, PlanarCurve::Point(_)) || curve.closes() {
+        return Ok(None);
     }
+    let ends = curve.ends().ok_or(())?;
+    Ok(Some(ends.map(|end| (end.u, end.v))))
 }
 
 /// Whether the line `curve` runs between two ends of `curves` that meet no

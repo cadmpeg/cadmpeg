@@ -41,9 +41,8 @@ impl OpenedStream<'_> {
     }
 
     /// The description of the transmit header.
-    pub(crate) fn description(&self) -> Option<String> {
-        read_transmit_header(&self.neutral, TransmitForm::Transmit)
-            .map(|header| String::from_utf8_lossy(header.description).into_owned())
+    pub(crate) fn description(&self) -> Option<&[u8]> {
+        read_transmit_header(&self.neutral, TransmitForm::Transmit).map(|header| header.description)
     }
 }
 

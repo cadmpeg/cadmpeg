@@ -223,6 +223,18 @@ fn a_missing_face_without_one_owner_is_assumed_to_leave_with_the_consumed_body()
 }
 
 #[test]
+fn a_missing_face_that_passed_to_a_consumed_body_is_assumed_to_leave_with_it() {
+    // The first state holds the face without the consumed body.
+    let outcome = picked(&[KEPT], &[CONSUMED], &[KEPT, CONSUMED]);
+    assert_eq!(
+        outcome.resolved,
+        Some(vec![EntityRef::Face(FaceId::mint(KEPT_FACE).unwrap())])
+    );
+    assert_eq!(outcome.exactness, Some(Exactness::Inferred));
+    assert_eq!(outcome.assumed.len(), 1);
+}
+
+#[test]
 fn a_missing_face_that_no_consumed_body_explains_keeps_the_operand_native() {
     // No body is consumed.
     assert_eq!(picked(&[KEPT, CONSUMED], &[], &[]), native());

@@ -288,6 +288,18 @@ impl Reader<'_> {
         Some(self.selection(picks))
     }
 
+    /// The direction `index` along the normal of the face that its reference
+    /// names.
+    fn direction_face(&mut self, index: usize) -> Option<Construction<kinds::Direction>> {
+        let (_, list) = self.context.read.seeds(self.record)?;
+        let face = list.directions.get(index)?.as_ref()?;
+        if !matches!(face, WalkedEntity::Face(_)) {
+            return None;
+        }
+        let picks = picks::named(std::iter::once(self.entity(face)))?;
+        Some(picks::along(self.selection(picks)))
+    }
+
     fn linear_run(
         &mut self,
         operands: &PatternOperands<'_>,
@@ -307,16 +319,24 @@ impl Reader<'_> {
         let reversed =
             direction.and_then(|direction| walked.map(|flags| flags[index]).or(direction.reversed));
         let resolved = direction.map(|direction| direction.line);
+        let edge = self.direction_edge(operands, index);
+        let face = match edge {
+            Some(_) => None,
+            None => self.direction_face(index),
+        };
+        // The segment of a face stands on its normal: it is no line that the pattern picks.
+        let segment = direction
+            .and_then(|direction| direction.segment)
+            .filter(|_| face.is_none());
         let mut construction: Construction<kinds::Direction> =
-            match self.direction_edge(operands, index) {
-                Some(edge) => {
-                    let mut construction = picks::construction(edge);
+            match edge.map(picks::construction).or(face) {
+                Some(mut construction) => {
                     construction.resolved = resolved;
                     construction
                 }
                 None => self.placed("the direction references of a linear pattern", resolved),
             };
-        if let Some(segment) = direction.and_then(|direction| direction.segment) {
+        if let Some(segment) = segment {
             // The direction before its flip runs with the line; an unread
             // flag leaves the sense of the direction unstated.
             construction = on_segment(
@@ -351,6 +371,10 @@ impl Reader<'_> {
             || operands.directions.len() == 2;
         let first = self.linear_run(operands, 0, count, pitch);
         let second = second.then(|| self.linear_run(operands, 1, "D2", "D4"));
+        let unsided = |run: &LinearRun| run.direction.resolved.is_some() && run.run.sides.is_none();
+        if unsided(&first) || second.as_ref().is_some_and(unsided) {
+            self.unread("the sense of a direction of a linear pattern");
+        }
         PatternLayout::Linear(LinearLayout {
             first,
             second,

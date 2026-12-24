@@ -19,11 +19,13 @@ fn sheet_metal_samples() -> Vec<SheetMetal> {
     vec![
         SheetMetal {
             kind: sheet_metal_kind_samples().remove(0),
+            allowance: Some(bend_allowance_samples().remove(0)),
             native_options: native_options(),
             source_settings: native_options(),
         },
         SheetMetal {
             kind: sheet_metal_kind_samples().remove(0),
+            allowance: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         },
@@ -545,6 +547,10 @@ fn corner_seam_form_samples() -> Vec<CornerSeamForm> {
             gap: None,
             over: None,
         },
+        CornerSeamForm::Open {
+            gap: Some(lit(nonnegative(0.5))),
+        },
+        CornerSeamForm::Open { gap: None },
         CornerSeamForm::Native(text("codec:native")),
     ]
 }
@@ -741,6 +747,7 @@ fn flange_samples() -> Vec<Flange> {
             rule: Some(id("sheet-metal-rule", 1)),
             height_datum: Some(height_datum_samples().remove(0)),
             position: Some(bend_position_samples().remove(0)),
+            corner: Some(corner_seam_form_samples().remove(0)),
             outline: Some(selection(3)),
         },
         Flange {
@@ -752,6 +759,7 @@ fn flange_samples() -> Vec<Flange> {
             rule: None,
             height_datum: None,
             position: None,
+            corner: None,
             outline: None,
         },
     ]
@@ -1096,6 +1104,48 @@ fn a_corner_relief_has_one_spelling() {
     let mut extra = written;
     extra["value"]["rule"] = json!(null);
     refuses::<SheetMetalKind>(&extra.to_string());
+}
+
+/// A feature's own allowance and a flange's corner are absent where the source
+/// states none, never `null`.
+#[test]
+fn a_feature_allowance_and_a_flange_corner_have_one_spelling() {
+    let flange = |corner| {
+        let mut flange = flange_samples().remove(1);
+        flange.corner = corner;
+        SheetMetal {
+            kind: SheetMetalKind::Flange(flange),
+            allowance: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }
+    };
+    let absent = to_value(&flange(None));
+    assert!(absent.get("allowance").is_none());
+    assert!(absent["kind"]["value"].get("corner").is_none());
+
+    let mut sheet = flange(Some(CornerSeamForm::Open {
+        gap: Some(lit(nonnegative(0.5))),
+    }));
+    sheet.allowance = Some(BendAllowance::KFactor(lit(real(0.44))));
+    let written = to_value(&sheet);
+    assert_eq!(
+        written["allowance"],
+        json!({"kind": "k_factor", "value": {"kind": "literal", "value": 0.44}})
+    );
+    assert_eq!(
+        written["kind"]["value"]["corner"],
+        json!({"kind": "open", "value": {"gap": {"kind": "literal", "value": 0.5}}})
+    );
+    round_trip(&sheet).unwrap();
+
+    let mut null = written.clone();
+    null["allowance"] = json!(null);
+    refuses::<SheetMetal>(&null.to_string());
+    let mut null = written;
+    null["kind"]["value"]["corner"] = json!(null);
+    refuses::<SheetMetal>(&null.to_string());
+    refuses::<CornerSeamForm>(r#"{"kind": "open", "value": {"over": "first"}}"#);
 }
 
 /// A corner seam's corner is a fixed pair of selections, and its optional

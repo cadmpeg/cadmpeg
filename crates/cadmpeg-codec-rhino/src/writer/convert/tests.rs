@@ -15,15 +15,11 @@ fn segment(from: [f64; 2], to: [f64; 2]) -> super::CoedgePcurve {
         )
         .expect("a line pcurve"),
     );
-    let spline = super::super::exact::pcurve_spline(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &line,
-        [0.0, length],
-    )
-    .expect("a line spline");
+    let spline = super::super::exact::pcurve_spline(&line, [0.0, length]).expect("a line spline");
     super::CoedgePcurve {
         id: format!("test:model:pcurve#{from:?}-{to:?}"),
         form: super::PcurveForm::Stated(spline),
+        directed: true,
     }
 }
 

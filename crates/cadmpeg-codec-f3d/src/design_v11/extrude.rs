@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusions in the v11 design layer (§6.3).
 
+pub(super) mod absent_limit;
 mod at_target;
 mod chain;
 mod target_side;
@@ -29,6 +30,8 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::body::{input, names_bodies, output, Source, TARGET_BODIES};
 use super::pattern::has_role;
 use super::read::{ProfileFrame, Read};
+use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
+use crate::design::decode::meta::bulk_stream_types;
 use crate::design::decode::scopes::extrude::walls::stores_wall_block;
 use crate::design::extrude_travel::{
     Held, LimitGroups, Numbers, Sides, Stored, StoredEnd, StoredExtent, StoredSides,
@@ -120,7 +123,7 @@ pub(super) fn extrude(
     let prologue = stored.extrude_prologue?;
     let measures = measures(stored, source);
     let groups = source.read.groups(source.scope).iter().copied();
-    let faces = LimitGroups::read(prologue, groups);
+    let faces = LimitGroups::read(source.scope, prologue, groups);
     let mut native_options = NativeOptions::new();
     if crate::design::decode::scopes::extrude::is_tapered_through_all(prologue) {
         native_options.insert(
@@ -164,7 +167,7 @@ pub(super) fn extrude(
         }
     }
     unused(prologue, &measures, &faces, source);
-    at_target::state(stored, last, at_body, &mut span, source, losses);
+    at_target::state(stored, last, at_body, &mut span, &faces, source, losses);
     if let Some(Span::Between { start, end }) = &span {
         if [start, end]
             .iter()
@@ -225,12 +228,11 @@ pub(super) fn extrude(
         )));
     }
     let targets = targets(prologue.operation(), source);
+    let direction = reversed.map(|reversed| travel(&profile, reversed, source.read));
     Some(FeatureOperation::Extrude(Box::new(Extrude {
         profile,
         loops: None,
-        direction: reversed.map(|reversed| ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(reversed)),
-        }),
+        direction,
         origin,
         span,
         draft,
@@ -241,6 +243,29 @@ pub(super) fn extrude(
         native_options,
         source_settings: NativeOptions::new(),
     })))
+}
+
+/// The direction of an extrusion of `profile`, against the normal of the
+/// profile sketch where `reversed`. The curves of a spatial sketch have no
+/// profile normal of their own, so the vector along the normal of the stored
+/// sketch plane states the travel.
+fn travel(profile: &OrderedSelection, reversed: bool, read: &Read<'_>) -> ExtrudeDirection {
+    let normal = match &profile.picks {
+        Picks::Named(picks) => read.spatial_curves_normal(picks.as_slice()),
+        _ => None,
+    };
+    match normal {
+        Some(normal) => ExtrudeDirection::Along {
+            direction: Box::new(Construction::<kinds::Direction>::new(
+                Vec::new(),
+                Some(if reversed { normal.negated() } else { normal }),
+            )),
+            lengths_along_normal: None,
+        },
+        None => ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(reversed)),
+        },
+    }
 }
 
 /// Whether the result is a thin wall: the extrusion owns a wall-thickness
@@ -258,7 +283,9 @@ fn walls_behind_opaque_word(
     losses: &mut Vec<LossNote>,
 ) {
     let typed = source.scope.has_typed_references();
-    if prologue.opaque_distance_word().is_none() || !stores_wall_block(&prologue, typed) {
+    if prologue.opaque_distance_word().is_none()
+        || !stores_wall_block(&prologue, typed, type_version(source))
+    {
         return;
     }
     let feature = &source.feature;
@@ -273,6 +300,22 @@ fn walls_behind_opaque_word(
             "Extrude {feature} stores an opaque distance word, and its thin-wall block does not read (DR-819)."
         ))),
     }
+}
+
+/// The version of the Extrude type that the type table registers the scope
+/// under.
+fn type_version(source: &Source<'_>) -> Option<u32> {
+    let scope = source.scope;
+    let stream = crate::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
+    let entry = crate::ids::decode_identity_key_component(stream)?;
+    let record = u64::from(scope.record_index);
+    let row = bulk_stream_types(source.read.index.design_types, &entry).find(|row| {
+        row.type_guid
+            .as_str()
+            .eq_ignore_ascii_case(EXTRUDE_TYPE_GUID)
+            && row.entities.values().any(|entity| *entity == record)
+    })?;
+    Some(row.version)
 }
 
 /// The form of an extrusion's result.
@@ -848,14 +891,6 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
 }
 
-/// Whether an extrusion with a selected-face start holds no start group, and
-/// so starts at the offset profile plane (DR-322).
-fn absent_start_group(prologue: DesignExtrudePrologue, faces: &LimitGroups<'_>) -> bool {
-    faces.start.is_empty()
-        && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some())
-        && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
-}
-
 /// The start of an extrusion whose direction is `reversed`, where it is known.
 fn origin(
     prologue: DesignExtrudePrologue,
@@ -871,7 +906,7 @@ fn origin(
     let offset = match prologue.start() {
         DesignExtrudeStart::ProfilePlane => return Some(ExtrudeOrigin::ProfilePlane),
         DesignExtrudeStart::OffsetProfilePlane => true,
-        DesignExtrudeStart::FromFace => absent_start_group(prologue, faces),
+        DesignExtrudeStart::FromFace => faces.start_absent,
     };
     if offset {
         let offset = stored.and_then(|offset| offset.length(sign));
@@ -1170,6 +1205,11 @@ fn unused(
             | Form::TwoSidedDistanceToFaceControlOne
             | Form::TwoSidedToFaces
     ) && groups.iter().any(|group| LimitGroups::shape(group));
+    // Without a start group, the seventh slot names the bodies of the side.
+    let (ended, body) = (
+        ended && !faces.start_absent,
+        body || ended && faces.start_absent,
+    );
     let unknown = source.own_parameters().any(|parameter| {
         !ROLES
             .iter()

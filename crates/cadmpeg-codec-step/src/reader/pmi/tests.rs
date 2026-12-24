@@ -29,6 +29,7 @@ fn entities(
 
 mod aspect_scope;
 mod associations;
+mod datum_references;
 mod datum_targets;
 mod depth_limits;
 mod dimension_entities;

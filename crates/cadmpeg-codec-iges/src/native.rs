@@ -8,8 +8,8 @@ use cadmpeg_ir::native::NativeToken;
 use crate::card::{CardScan, ScannedLine, Section};
 
 use crate::directory::{DirectoryEntry, SourceStatus, UseFlag};
-use crate::entities::drawing::drawing_property_value;
 use crate::entities::geometry::{entry_transform, BoundaryEndpoint, BoundaryVertexDerivation};
+use crate::entities::properties::{attached_properties, attached_property, PropertyRead};
 use crate::entities::structure::{
     array_base_type, flow_join_target_valid, placement_affine, signal_string_geometry_target,
     PlacementRejection,
@@ -23,6 +23,7 @@ use crate::parameter::{
     TrailingPointerAnalysis, TrailingPointers,
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -1769,41 +1770,6 @@ struct NativeDrawing {
     ambiguous_property_forms: Vec<i64>,
 }
 
-fn choose_drawing_property(
-    trailing: Option<&crate::parameter::ResolvedGroups>,
-    form: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
-) -> (Option<u32>, bool) {
-    let mut selected = None;
-    let mut first_value = None;
-    let mut conflicting = false;
-    for sequence in trailing
-        .into_iter()
-        .flat_map(crate::parameter::ResolvedGroups::properties)
-    {
-        if !entries
-            .get(sequence)
-            .is_some_and(|entry| entry.entity_type == 406 && entry.form == form)
-        {
-            continue;
-        }
-        let Some(value) = records
-            .get(sequence)
-            .and_then(|record| drawing_property_value(form, record))
-        else {
-            continue;
-        };
-        if first_value.as_ref().is_some_and(|first| *first != value) {
-            conflicting = true;
-        } else if first_value.is_none() {
-            first_value = Some(value);
-        }
-        selected = Some(selected.map_or(*sequence, |current: u32| current.min(*sequence)));
-    }
-    ((!conflicting).then_some(selected).flatten(), conflicting)
-}
-
 #[derive(Clone)]
 struct OccurrenceDefinition {
     members: Vec<u32>,
@@ -2524,34 +2490,12 @@ pub(crate) fn store(
         };
         (entity, entry_edges)
     };
-    let mut entities = if directory.len() < NATIVE_ITEM_CHUNK {
-        let mut entities = Vec::with_capacity(directory.len());
-        for entry in directory {
-            let (entity, entry_edges) = build_entity(entry);
-            parameter_resolver.push_edges(entry.sequence, entry_edges);
-            entities.push(entity);
-        }
-        entities
-    } else {
-        let chunks: Vec<_> = directory.chunks(NATIVE_ITEM_CHUNK).collect();
-        let chunk_fn = |at: usize| -> Vec<(NativeEntity<'_>, Vec<ReferenceEdge>)> {
-            chunks[at].iter().map(&build_entity).collect()
-        };
-        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-            chunks.len(),
-            &chunk_fn,
-            || Some(()),
-            |(): &(), at| chunk_fn(at),
-        );
-        let mut entities = Vec::with_capacity(directory.len());
-        for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
-            for (entity, entry_edges) in chunk {
-                parameter_resolver.push_edges(entity.directory_sequence, entry_edges);
-                entities.push(entity);
-            }
-        }
-        entities
-    };
+    let built = Schedule::default().map_chunks(directory, NATIVE_ITEM_CHUNK, build_entity);
+    let mut entities = Vec::with_capacity(directory.len());
+    for (entity, entry_edges) in built {
+        parameter_resolver.push_edges(entity.directory_sequence, entry_edges);
+        entities.push(entity);
+    }
     let directions = collect_native_items(
         directory
             .iter()
@@ -2712,25 +2656,12 @@ pub(crate) fn store(
             "color",
         ),
     };
-    let display_attributes = if directory.len() < NATIVE_ITEM_CHUNK {
-        directory.iter().map(build_display_attributes).collect()
-    } else {
-        let chunks: Vec<_> = directory.chunks(NATIVE_ITEM_CHUNK).collect();
-        let chunk_fn = |at: usize| -> Vec<NativeDisplayAttributes> {
-            chunks[at].iter().map(build_display_attributes).collect()
-        };
-        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-            chunks.len(),
-            &chunk_fn,
-            || Some(()),
-            |(): &(), at| chunk_fn(at),
-        );
-        let mut out = Vec::with_capacity(directory.len());
-        for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
-            out.extend(chunk);
-        }
-        out
-    };
+    let mut display_attributes = Vec::with_capacity(directory.len());
+    display_attributes.extend(Schedule::default().map_chunks(
+        directory,
+        NATIVE_ITEM_CHUNK,
+        build_display_attributes,
+    ));
     let line_fonts = collect_native_items(
         directory
             .iter()
@@ -5333,18 +5264,16 @@ pub(crate) fn store(
                 .and_then(|span| span.checked_add(2))
                 .zip(record)
                 .and_then(|(index, record)| record.integer(index));
-            let trailing = trailing_pointer_analysis
-                .get(&entry.sequence)
-                .and_then(|analysis| match analysis {
-                    TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                    _ => None,
-                });
-            let (name_property, name_ambiguous) =
-                choose_drawing_property(trailing, 15, &entries, &by_directory);
-            let (size_property, size_ambiguous) =
-                choose_drawing_property(trailing, 16, &entries, &by_directory);
-            let (units_property, units_ambiguous) =
-                choose_drawing_property(trailing, 17, &entries, &by_directory);
+            let properties = attached_properties(trailing_pointer_analysis, entry.sequence);
+            let property = |form| match attached_property(properties, form, &entries, &by_directory)
+            {
+                PropertyRead::Value { sequence, .. } => (Some(sequence), false),
+                PropertyRead::Conflicting => (None, true),
+                PropertyRead::Absent | PropertyRead::Unreadable => (None, false),
+            };
+            let (name_property, name_ambiguous) = property(15);
+            let (size_property, size_ambiguous) = property(16);
+            let (units_property, units_ambiguous) = property(17);
             let ambiguous_property_forms = collect_native_items(
                 [
                     (15, name_ambiguous),
@@ -5693,51 +5622,17 @@ pub(crate) fn store(
             })
         })?;
     parameter_resolver.append_to(references);
-    if entities.len() < NATIVE_ITEM_CHUNK {
-        for entity in &mut entities {
-            entity.links = native_directory_ids(
-                references
-                    .get(&entity.directory_sequence)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(ReferenceEdge::target_sequence),
-            );
-            entity.references = references
-                .get(&entity.directory_sequence)
-                .cloned()
-                .unwrap_or_default();
-        }
-    } else {
-        let sequences: Vec<u32> = entities
-            .iter()
-            .map(|entity| entity.directory_sequence)
-            .collect();
-        let chunks: Vec<&[u32]> = sequences.chunks(NATIVE_ITEM_CHUNK).collect();
-        let chunk_fn = |at: usize| -> Vec<(Vec<DirectoryId>, Vec<ReferenceEdge>)> {
-            chunks[at]
-                .iter()
-                .map(|seq| {
-                    let edges = references.get(seq).cloned().unwrap_or_default();
-                    let links = native_directory_ids(
-                        edges.iter().filter_map(ReferenceEdge::target_sequence),
-                    );
-                    (links, edges)
-                })
-                .collect()
-        };
-        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-            chunks.len(),
-            &chunk_fn,
-            || Some(()),
-            |(): &(), at| chunk_fn(at),
-        );
-        for (entity, (links, edges)) in entities
-            .iter_mut()
-            .zip(ordered.serial.into_iter().chain(ordered.parallel).flatten())
-        {
-            entity.links = links;
-            entity.references = edges;
-        }
+    let linked = Schedule::default().map_chunks(&entities, NATIVE_ITEM_CHUNK, |entity| {
+        let edges = references
+            .get(&entity.directory_sequence)
+            .cloned()
+            .unwrap_or_default();
+        let links = native_directory_ids(edges.iter().filter_map(ReferenceEdge::target_sequence));
+        (links, edges)
+    });
+    for (entity, (links, edges)) in entities.iter_mut().zip(linked) {
+        entity.links = links;
+        entity.references = edges;
     }
     let Some(native_entity_count) = [
         directions.len(),
@@ -5812,7 +5707,8 @@ pub(crate) fn store(
     }
     let namespace = ir.native.own_mut(token);
     namespace.set_arena_from(ctx, "cards", cards)?;
-    namespace.set_arena_forked(ctx, "entities", &entities, SERIALIZE_CHUNK)?;
+    let schedule = Schedule::default();
+    namespace.set_arena_forked(ctx, schedule, "entities", &entities, SERIALIZE_CHUNK)?;
     drop(entities);
     namespace.set_arena_from(ctx, "directions", directions)?;
     namespace.set_arena_from(ctx, "flashes", flashes)?;
@@ -5821,6 +5717,7 @@ pub(crate) fn store(
     namespace.set_arena_from(ctx, "colors", colors)?;
     namespace.set_arena_forked(
         ctx,
+        schedule,
         "display_attributes",
         &display_attributes,
         SERIALIZE_CHUNK,

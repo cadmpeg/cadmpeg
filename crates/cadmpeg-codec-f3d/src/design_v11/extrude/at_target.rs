@@ -11,6 +11,7 @@ use cadmpeg_ir::scalar::Length;
 
 use super::super::body::Source;
 use crate::design::decode::scopes::extrude::place_words::settles_target_words;
+use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignExtrudeScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
@@ -25,6 +26,7 @@ pub(super) fn state(
     last: usize,
     at_body: [bool; 2],
     span: &mut Option<Span<Length>>,
+    faces: &LimitGroups<'_>,
     source: &Source<'_>,
     losses: &mut Vec<LossNote>,
 ) {
@@ -42,6 +44,10 @@ pub(super) fn state(
     };
     let settled = settles_target_words(prologue, source.scope.has_typed_references());
     let mut assumed = Vec::new();
+    let lacks = |side: usize| {
+        let group = faces.two_ends()[side].or_else(|| faces.end());
+        group.is_some_and(|group| source.lacks_limit(group))
+    };
     for (side, limit, word, known) in [
         ("first", first, words.first, !at_body[0]),
         ("second", second, words.second, false),
@@ -52,7 +58,8 @@ pub(super) fn state(
         let farthest = word == FARTHEST;
         *far = Some(Dimension::Literal(farthest));
         let stated = settled && known && matches!(word, NEAREST | FARTHEST);
-        if !stated && !is_one_plane(target) {
+        let absent = lacks(usize::from(side == "second"));
+        if !stated && (absent || !is_one_plane(target)) {
             let place = if farthest { "farthest" } else { "nearest" };
             assumed.push(format!(
                 "target word {word} of the {side} side selects the {place} place"

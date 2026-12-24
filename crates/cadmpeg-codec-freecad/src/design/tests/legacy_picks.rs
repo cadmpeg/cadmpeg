@@ -402,6 +402,46 @@ fn the_witness_of_a_placed_edge_is_where_its_location_puts_it() {
 }
 
 #[test]
+fn the_witness_of_a_picked_arc_is_the_middle_of_the_arc() {
+    // The picked edge is the quarter of the unit circle from 90 to 180 degrees.
+    let brep = std::str::from_utf8(MINIMAL_SOLID_BREP)
+        .unwrap()
+        .replace(
+            "1 0 0 1 0\n1 1 0 -1 0\n",
+            "1 -1 0 0.7071067811865476 0.7071067811865476\n2 0 0 1 0 0 1 1\n",
+        )
+        .replace(
+            "1 0 0 0 1 0 0\n1 1 0 0 -1 0 0\n",
+            "1 -1 0 0 0.7071067811865476 0.7071067811865476 0\n2 0 0 0 0 0 1 1 0 0 0 1 0 1\n",
+        )
+        .replace("Ve 0.001 0 0 0", "Ve 0.001 -1 0 0")
+        .replace("Ve 0.001 1 0 0", "Ve 0.001 0 1 0")
+        .replace(
+            "1 1 0 0 1 2 1 1 0 0 1 0",
+            "1 1 0 0 1.4142135623730951 2 1 1 0 0 1.4142135623730951 0",
+        )
+        .replace(
+            "1 2 0 0 1 2 2 1 0 0 1 0",
+            "1 2 0 1.5707963267948966 3.141592653589793 2 2 1 0 1.5707963267948966 3.141592653589793 0",
+        );
+    let witness = witnessed_edge(brep.as_bytes());
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let near = |actual: [f64; 3], expected: [f64; 3]| {
+        actual
+            .into_iter()
+            .zip(expected)
+            .all(|(actual, expected)| (actual - expected).abs() < 1e-12)
+    };
+    let point = witness.point.expect("point").get();
+    assert!(near([point.x, point.y, point.z], [-half, half, 0.0]));
+    let direction = Vector3::from(witness.direction.expect("direction"));
+    assert!(near(
+        [direction.x, direction.y, direction.z],
+        [-half, -half, 0.0]
+    ));
+}
+
+#[test]
 fn body_pipe_spine_and_to_face_limit_resolve_in_entering_state() {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::selection::PickTarget;
@@ -559,11 +599,8 @@ fn same_body_draft_neutral_datum_is_stated_and_resolved() {
     ));
 }
 
-#[test]
-fn sketch_attached_to_body_member_face_resolves_in_entering_state() {
-    use cadmpeg_ir::design::construction::InputReference;
-    use cadmpeg_ir::design::ops::sketch::SketchPlane;
-    let document = r#"<Document SchemaVersion="4" ProgramVersion="1.1" FileVersion="1">
+/// A Body whose `AttachedSketch` lies on a face of its Pad.
+const ATTACHED_SKETCH_DOCUMENT: &str = r#"<Document SchemaVersion="4" ProgramVersion="1.1" FileVersion="1">
 <Objects Count="4">
  <Object type="PartDesign::Body" name="Body" id="1"/>
  <Object type="PartDesign::Pad" name="Pad" id="2"/>
@@ -591,15 +628,11 @@ fn sketch_attached_to_body_member_face_resolves_in_entering_state() {
   <Property name="Shape" type="Part::PropertyPartShape"><Part file="Fillet.Shape.brp"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let result = decode_entries(&[
-        ("Document.xml", document.as_bytes()),
-        ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
-        ("Fillet.Shape.brp", MINIMAL_SOLID_BREP),
-        ("Body.Shape.brp", MINIMAL_SOLID_BREP),
-    ])
-    .unwrap();
-    let ir = result.ir();
-    assert_valid_document(ir);
+
+/// The face that the attachment of `AttachedSketch` resolves to.
+fn attachment_face(ir: &cadmpeg_ir::CadIr) -> &cadmpeg_ir::ids::FaceId {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::ops::sketch::SketchPlane;
     let sketch = ir
         .design
         .sketches
@@ -615,10 +648,61 @@ fn sketch_attached_to_body_member_face_resolves_in_entering_state() {
     let Picks::Named(picks) = &selection.picks else {
         panic!("expected named attachment picks");
     };
-    assert!(matches!(
-        picks.as_slice()[0].resolved.as_deref(),
-        Some([EntityRef::Face(_)])
-    ));
+    let Some([EntityRef::Face(face)]) = picks.as_slice()[0].resolved.as_deref() else {
+        panic!("{:?}", picks.as_slice()[0].resolved);
+    };
+    face
+}
+
+#[test]
+fn sketch_attached_to_body_member_face_resolves_in_entering_state() {
+    let result = decode_entries(&[
+        ("Document.xml", ATTACHED_SKETCH_DOCUMENT.as_bytes()),
+        ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
+        ("Fillet.Shape.brp", MINIMAL_SOLID_BREP),
+        ("Body.Shape.brp", MINIMAL_SOLID_BREP),
+    ])
+    .unwrap();
+    assert_valid_document(result.ir());
+    attachment_face(result.ir());
+}
+
+/// The extrusion of a line has no solved cache. Its face in the shape of the
+/// Tip is still the face of the current state.
+#[test]
+fn a_tip_pick_on_an_extruded_face_resolves_in_the_current_state() {
+    let document = ATTACHED_SKETCH_DOCUMENT.replace(
+        r#"type="App::PropertyLink"><Link value="Fillet"/>"#,
+        r#"type="App::PropertyLink"><Link value="Pad"/>"#,
+    );
+    let plane = "\n1 0 0 0 0 0 1 1 0 0 0 1 0\n";
+    let extruded = "\n6 0 1 0\n1 0 0 0 1 0 0\n";
+    let brep = std::str::from_utf8(MINIMAL_SOLID_BREP)
+        .unwrap()
+        .replace(plane, extruded);
+    let result = decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Pad.Shape.brp", brep.as_bytes()),
+        ("Fillet.Shape.brp", brep.as_bytes()),
+        ("Body.Shape.brp", brep.as_bytes()),
+    ])
+    .unwrap();
+    let ir = result.ir();
+    let picked = attachment_face(ir);
+    let face = ir
+        .geometry
+        .faces
+        .iter()
+        .find(|face| &face.id == picked)
+        .expect("a face of the current state");
+    let surface = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == face.surface)
+        .unwrap();
+    assert!(surface.geometry.procedural_construction().is_some());
+    assert_eq!(surface.geometry.solved(), None);
 }
 
 #[test]

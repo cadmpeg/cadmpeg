@@ -906,6 +906,64 @@ fn derived_feature_retains_referenced_part_studio_for_both_spellings() {
     }
 }
 
+/// The loss that [`charging_codec`] states for each STEP export.
+const STEP_LOSS: &str = "the test decoder left a face out";
+
+/// The codec with a STEP decoder that reports one loss for each export.
+fn charging_codec() -> crate::OnshapeCodec {
+    use cadmpeg_ir::codec::{Codec, CodecBackend};
+    crate::OnshapeCodec::new(|ctx, view| {
+        let step = cadmpeg_codec_step::StepCodec::default();
+        let token = step.native_token();
+        let mut decoded = step.decode_impl(ctx, token, view)?;
+        let code = crate::loss::OnshapeLossCode::StepUnreadable;
+        decoded.body.losses.push(code.note(STEP_LOSS));
+        Ok(decoded)
+    })
+}
+
+#[test]
+fn the_document_states_the_losses_and_the_digest_of_a_captured_step_export() {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let step_path = format!("{SOURCE_STUDIO}partstudios/444444444444444444444444/export.step");
+    let bytes = fixture("derived");
+    let result = charging_codec()
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .unwrap();
+    let mut messages: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.message.as_str())
+        .filter(|message| message.ends_with(STEP_LOSS))
+        .collect();
+    messages.sort_unstable();
+    let captured = format!("{step_path}: {STEP_LOSS}");
+    assert_eq!(messages, [captured.as_str(), STEP_LOSS]);
+
+    let mut archive = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    let mut step = Vec::new();
+    archive
+        .by_name(&step_path)
+        .unwrap()
+        .read_to_end(&mut step)
+        .unwrap();
+    let digests = &result.source_fidelity().file_digests;
+    let stated: Vec<_> = digests
+        .iter()
+        .map(|(file, digest)| (file.as_str(), digest.clone()))
+        .collect();
+    let definition = "onshape:model:definition#111111111111111111111111/222222222222222222222222/444444444444444444444444";
+    assert_eq!(
+        stated,
+        [(
+            definition,
+            cadmpeg_ir::hash::digest::Sha256Digest::digest(&step)
+        )]
+    );
+}
+
 #[test]
 fn retained_derived_studios_deduplicate_diamond_and_nested_references() {
     use crate::test_support::review::{decode, validate};

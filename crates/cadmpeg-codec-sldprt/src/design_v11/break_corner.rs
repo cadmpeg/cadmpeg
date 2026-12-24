@@ -50,6 +50,7 @@ pub(super) fn operation(
             size: Some(size),
             shape: CornerBreak::Native(cadmpeg_core::nonblank_literal!("sldprt:break_corner")),
         },
+        allowance: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))

@@ -25,6 +25,7 @@ use super::super::read::selections::Hops;
 use super::{assert_no_design_findings, no_ids, part_with_history, timeline_feature};
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
+use crate::resolved_features::curves::node_plane_frames;
 use crate::resolved_features::datums::{Axis, Datums, Plane, PlaneFace, PlaneFaceIdentity};
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::test_support::datums::frame;
@@ -421,7 +422,10 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records;
-    cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "sldprt");
+    cadmpeg_ir::design::projection::name_sketch_owners(
+        &mut ir.design,
+        &cadmpeg_ir::codec_id!("sldprt"),
+    );
     ir.design.sketch_entities = typed.sketches.entities;
     ir.design.sketch_constraints = typed.sketches.constraints;
     assert_no_design_findings(&ir);
@@ -447,6 +451,46 @@ fn an_offset_plane_is_offset_from_the_datum_it_names_by_its_distance() {
             part: None,
         }
     );
+}
+
+/// The datum and the sketch plane of an offset plane are one frame.
+#[test]
+fn an_offset_plane_has_the_u_axis_of_the_frame_its_object_stores() {
+    for (normal, u_axis, expected) in [
+        (
+            [0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+            Vector3::new(0.0, 1.0, 0.0),
+        ),
+        (
+            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0],
+            Vector3::new(1.0, 0.0, 0.0),
+        ),
+    ] {
+        let mut part = part();
+        let plane1 = part.record("Plane1");
+        part.store(
+            "Plane3",
+            Plane {
+                d1: Length::new(10.0),
+                source: Some(plane1),
+                frame: Some(frame([0.0, 0.0, 15.0], normal, u_axis)),
+                ..Plane::default()
+            },
+        );
+        let (timeline, _, _) = part.typed();
+        let DatumElement::Plane(plane) = element(&timeline, "Plane3") else {
+            panic!("a plane datum");
+        };
+        let value = plane.resolved.as_ref().expect("a resolved plane");
+        assert_eq!(value.origin.get(), Point3::new(0.0, 0.0, 15.0));
+        assert_eq!(*value.x_axis.as_raw(), expected);
+        let nodes = part.stated().nodes;
+        let (origin, _, u_axis) =
+            node_plane_frames(&nodes)[&timeline_feature(&timeline, "Plane3").id].as_tuple();
+        assert_eq!((origin, u_axis), (value.origin.get(), expected));
+    }
 }
 
 #[test]

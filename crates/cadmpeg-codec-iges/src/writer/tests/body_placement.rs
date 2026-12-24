@@ -4,6 +4,7 @@
 //! record that has no placed image.
 
 use super::written_and_read;
+use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::document::Topology;
@@ -429,7 +430,7 @@ fn a_parameter_curve_that_bodies_under_different_transforms_share_is_placed_once
 #[test]
 fn the_ring_of_a_copied_edge_holds_only_the_coedges_of_its_body() {
     let ir = stretched_copies(unit_cube().expect("the example cube builds"), &FACE_KINDS);
-    let Ok(separated) = separated_bodies(&ir) else {
+    let Ok(separated) = separated_bodies(&service_decode_context(), &ir) else {
         panic!("the bodies separate");
     };
     let coedges = &separated.geometry.coedges;
@@ -528,7 +529,7 @@ fn assert_pcurves_name_their_face_supports(geometry: &Topology) {
 #[test]
 fn a_copied_parameter_curve_names_the_copy_of_its_support() {
     let ir = stretched_copies(cube_with_supported_pcurves(), &TOPOLOGY_KINDS);
-    let Ok(separated) = separated_bodies(&ir) else {
+    let Ok(separated) = separated_bodies(&service_decode_context(), &ir) else {
         panic!("the bodies separate");
     };
     let geometry = &separated.geometry;
@@ -597,7 +598,7 @@ fn a_parameter_curve_on_a_support_that_a_body_under_another_transform_owns_first
         .map(|body| body.transform.is_some())
         .collect::<Vec<_>>();
     assert_eq!(order, [false, true, true], "{:#?}", ir.geometry.bodies);
-    let Ok(separated) = separated_bodies(&ir) else {
+    let Ok(separated) = separated_bodies(&service_decode_context(), &ir) else {
         panic!("the bodies separate");
     };
     let geometry = &separated.geometry;
@@ -699,7 +700,7 @@ fn the_ring_of_a_copied_edge_keeps_the_source_order_of_the_coedges_of_its_body()
     for coedge in &mut ir.geometry.coedges {
         coedge.radial_next = next[&coedge.id].clone();
     }
-    let Ok(separated) = separated_bodies(&ir) else {
+    let Ok(separated) = separated_bodies(&service_decode_context(), &ir) else {
         panic!("the bodies separate");
     };
     let instance = |coedge: &CoedgeId| coedge.as_str().ends_with("-instance");

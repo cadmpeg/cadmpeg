@@ -551,9 +551,9 @@ fn standard_decode_transfers_resolved_consolidated_cone_surface_curve() {
     for (u, v) in u.into_iter().zip(v) {
         let phi = u / 3.0;
         let point = [
-            1.0 + v * 0.25f64.sin() * phi.cos(),
-            2.0 + v * 0.25f64.sin() * phi.sin(),
-            3.0 + v * 0.25f64.cos(),
+            1.0 + (4.0 + v * 0.25f64.cos()) * phi.cos(),
+            2.0 + (4.0 + v * 0.25f64.cos()) * phi.sin(),
+            3.0 + v * 0.25f64.sin(),
         ];
         records.extend_from_slice(&[0x05, 0x08, 0x01]);
         for value in point {
@@ -571,7 +571,7 @@ fn standard_decode_transfers_resolved_consolidated_cone_surface_curve() {
     let context = consolidated_intersection(&decoded);
     assert!(context.sides().iter().all(|side| side.surface.is_some()));
     let pcurve = context.sides()[0].pcurve.as_ref().expect("cone pcurve");
-    assert_pcurve_ends(&pcurve.geometry, [0.0, 0.0], [1.0 / 3.0, 0.25f64.cos()]);
+    assert_pcurve_ends(&pcurve.geometry, [0.0, 0.0], [1.0 / 3.0, 0.25f64.sin()]);
 }
 
 #[test]
