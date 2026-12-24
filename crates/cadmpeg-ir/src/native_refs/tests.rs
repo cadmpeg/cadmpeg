@@ -19,7 +19,7 @@ use crate::products::{Occurrence, ProductDefinition, Storage};
 
 /// The places of the schema that hold a `native_ref`: a type, and its
 /// property whose value states the key. A place that the schema gains joins
-/// its walk, [`document`], and this list.
+/// its walk, the fixture [`model`], [`design`], or [`process`], and this list.
 const PLACES: [(&str, &str); 31] = [
     ("Datum", "link"),
     ("Design", "arrangements"),
@@ -54,7 +54,7 @@ const PLACES: [(&str, &str); 31] = [
     ("Step", "value"),
 ];
 
-/// The native record that the document of [`document`] names at a place.
+/// The native record that the fixtures name at a place.
 fn target(owner: &str, property: &str) -> Identity {
     Identity::new(format!("test:native:record#{owner}.{property}")).unwrap()
 }
@@ -179,7 +179,7 @@ fn model() -> Model {
     model.appearance_bindings.push(
         json::from_value(json!({
             "id": "test:model:appearance-binding#1",
-            "target": {"entity": {"kind": "body", "body": "test:brep:body#1"}},
+            "target": {"entity": {"kind": "body", "value": "test:brep:body#1"}},
             "appearance": "test:model:appearance#1",
             "channels": {},
         }))
@@ -249,12 +249,12 @@ fn design() -> Design {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };
-    let datum = FeatureOperation::Datum(Datum {
+    let datum = FeatureOperation::Datum(Box::new(Datum {
         element: DatumElement::Points(Vec::new()),
         link: Some(link(target("Datum", "link"))),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
-    });
+    }));
     let definition = |operation| FeatureDefinition {
         operation,
         assembly: None,

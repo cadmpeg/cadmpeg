@@ -34,7 +34,7 @@ impl<'a> From<&'a Feature> for SourcedFeature<'a> {
     fn from(feature: &'a Feature) -> Self {
         Self {
             feature,
-            source: feature.object_identity(),
+            source: feature.source_id.filter(|_| feature.names_object()),
         }
     }
 }

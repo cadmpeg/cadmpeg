@@ -1346,7 +1346,7 @@ fn a_layer_index_does_not_hide_the_profile_that_an_extrude_names() {
     let profile = |beside: &str| {
         let (ir, native, _) = fixture(
             format!(
-                r#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"/><{beside} Name="Beside" id="8"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Profile="8"/></Keywords>"#
+                r#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><{beside} Name="Beside" id="8"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Profile="8"><Dimension Name="D1">10</Dimension></Extrusion></Keywords>"#
             )
             .as_bytes(),
         );

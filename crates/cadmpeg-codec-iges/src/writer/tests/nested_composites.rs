@@ -53,11 +53,11 @@ fn chain(depth: usize) -> CadIr {
 fn a_chain_of_composites_past_the_depth_limit_is_refused_as_a_resource() {
     let depth = 4000;
     let ir = chain(depth);
-    let error = super::synthesize(&ir, IgesVersion::V5_3)
-        .expect_err("a chain past the depth limit")
-        .error;
-    let CodecError::ResourceLimit(limit) = error else {
-        panic!("{error}")
+    let Err(unwritten) = super::synthesize(&ir, IgesVersion::V5_3) else {
+        panic!("a chain past the depth limit was written")
+    };
+    let CodecError::ResourceLimit(limit) = unwritten.error else {
+        panic!("{}", unwritten.error)
     };
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
 
