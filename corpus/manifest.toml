@@ -1610,6 +1610,18 @@ sha256 = "85048575deb24785afc4a7cdf15bd6e50fe9a55bc8ca94a99000538fc4260c0a"
 notes = "CC0 Fusion save, built through the API and edited in the Fusion UI. Rectangular pattern of a cut feature, quantity 5 at 6 mm, elements 1 and 3 suppressed in the Fusion UI; Fusion keeps the copies at 0, 12 and 24 mm."
 
 [[file]]
+filename = "f3d/sweep_sheet_edge.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "0886fd909573ffad52120574085abd1abd872e1736c748ec02064228c5c4a608"
+notes = "CC0 Fusion API save. A 40 x 20 mm surface on XZ; a New Body Sweep of a Sketch circle of r2 mm along the free edge of the surface at z = 20 mm."
+
+[[file]]
 filename = "f3d/suppressed_grid_middle.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! CC0 Fusion API saves of a Loft from a body edge and of a Ruled Surface
-//! along the free edge of a sheet.
+//! CC0 Fusion API saves of a Loft from a body edge, and of a Ruled Surface and
+//! a Sweep along the free edge of a sheet.
 
 use serde_json::Value;
 
@@ -53,6 +53,14 @@ fn assert_near(point: [f64; 3], expected: [f64; 3]) {
     assert!(near, "{point:?} is not {expected:?}");
 }
 
+/// The edge `id` is the edge of the sheet at `z = 20` mm.
+fn assert_top_edge(ir: &cadmpeg_ir::CadIr, id: &str) {
+    let mut ends = ends(ir, id);
+    ends.sort_by(|left, right| left[0].total_cmp(&right[0]));
+    assert_near(ends[0], [0.0, 0.0, 20.0]);
+    assert_near(ends[1], [40.0, 0.0, 20.0]);
+}
+
 #[test]
 fn a_loft_section_names_the_edge_between_two_faces_of_a_body() {
     let result = super::corpus_decode(include_bytes!("../../../../corpus/f3d/loft_body_edge.f3d"));
@@ -77,8 +85,15 @@ fn a_ruled_surface_names_the_free_edge_of_a_sheet() {
     let ir = wire(result.ir());
     let ruled = sole_operation(&ir, "implicit_sweep", &result.report().losses);
     let guide = &ruled["section"]["value"]["mode"]["value"]["guide"];
-    let mut ends = ends(result.ir(), picked_edge(guide));
-    ends.sort_by(|left, right| left[0].total_cmp(&right[0]));
-    assert_near(ends[0], [0.0, 0.0, 20.0]);
-    assert_near(ends[1], [40.0, 0.0, 20.0]);
+    assert_top_edge(result.ir(), picked_edge(guide));
+}
+
+#[test]
+fn a_sweep_path_names_the_free_edge_of_a_sheet() {
+    let result = super::corpus_decode(include_bytes!(
+        "../../../../corpus/f3d/sweep_sheet_edge.f3d"
+    ));
+    let ir = wire(result.ir());
+    let sweep = sole_operation(&ir, "sweep", &result.report().losses);
+    assert_top_edge(result.ir(), picked_edge(&sweep["path"]));
 }

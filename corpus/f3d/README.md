@@ -345,7 +345,7 @@ Built through the Fusion API in Fusion `2706.1.17`. `Sketch1` has a circle of ra
 | `reverse_normal_loft_control.f3d` | `Loft1` only | 1 surface body | `0` | `1025.2187` | 1 cone face |
 | `reverse_normal_loft.f3d` | `Loft1`, then `Reverse Normal` of the Loft body | 1 surface body | `0` | `1025.2187` | 1 cone face |
 
-### Edges of lofts and ruled surfaces
+### Edges of lofts, ruled surfaces, and sweeps
 
 Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save.
 
@@ -353,6 +353,7 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | --- | --- |
 | `loft_body_edge.f3d` | Cylinder of radius `10 mm` and height `20 mm`; a joining Loft from its top edge to a circle of radius `5 mm` on a plane `35 mm` above `XY`, both end conditions Free |
 | `ruled_sheet_edge.f3d` | Surface over `x = 0..40 mm`, `z = 0..20 mm` at `y = 0`; a Ruled Surface of `5 mm`, normal to it, along its edge at `z = 20 mm` |
+| `sweep_sheet_edge.f3d` | The same surface; a New Body Sweep of a circle of radius `2 mm` along its edge at `z = 20 mm`, `502.6548 mm³` |
 
 ### Reverse Normal
 

@@ -4351,18 +4351,6 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** All fields remain native. The second matrix is not composed into the neutral source occurrence pose; an explicit matrix reports `feature.derived-instance-context-transform-assumed`.
 
-### DR-4641. Sweep path recipes with a counted prelude
-
-**Question.** Does a `Sweep` path edge recipe with a counted prelude name its edge by the reference to the edge itself, as the recipes of `Loft` and `SurfaceRuled` scopes do?
-
-**Known.** `f3d.md` §3.1 "The third word of a counted prelude is the number of faces at the edge" gives the rule for the common recipe form. A `Sweep` path along edges of a solid body can store a sentinel prelude, which has no reference to the edge itself.
-
-**Need.** A Sweep along the free edge of a sheet body, with the recipe of the path and the edge that the path selects.
-
-**Conflict.** None.
-
-**Note.** The decoder applies the rule of the common recipe form and reports `history.sweep-own-edge-assumed` where the other rules do not select the same edge.
-
 ### DR-620. Partial Sweep sections and controls
 
 **Question.** What assigns section semantics to the role-`0x43` group, and what distinguishes a profile carrier from its separate selection group? Which source control encodes linearization?

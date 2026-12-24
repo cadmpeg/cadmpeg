@@ -180,23 +180,12 @@ fn an_edge_away_from_the_counted_face_is_not_selected() {
 }
 
 #[test]
-fn a_sweep_path_that_its_own_reference_alone_selects_is_assumed() {
-    let select = |kind, named: &[i64]| selected_in(kind, &FREE_EDGE, &REFERENCES, sheet(named));
+fn a_sweep_path_and_a_loft_section_take_the_edge_of_their_own_reference() {
     // The faces of the recipe admit both free edges, and the counted face one.
-    let assumed = vec!["history.sweep-own-edge-assumed".to_owned()];
-    assert_eq!(
-        select(DesignFeatureKind::Sweep, &FREE),
-        (Some(FREE[0]), assumed)
-    );
-    assert_eq!(
-        select(DesignFeatureKind::Loft, &FREE),
-        (Some(FREE[0]), Vec::new())
-    );
-    // The faces of the recipe select the same edge.
-    assert_eq!(
-        select(DesignFeatureKind::Sweep, &[FREE[0]]),
-        (Some(FREE[0]), Vec::new())
-    );
+    for kind in [DesignFeatureKind::Sweep, DesignFeatureKind::Loft] {
+        let selected = selected_in(kind, &FREE_EDGE, &REFERENCES, sheet(&FREE));
+        assert_eq!(selected, (Some(FREE[0]), Vec::new()));
+    }
 }
 
 #[test]
