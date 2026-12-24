@@ -818,7 +818,7 @@ pub(crate) enum F3dLossCode {
     HistoryTimelineGroupNestingAssumed,
     /// A new-component creation step stores the scope-member byte where the type table does not state it, or sets its no-result or rolled-back flag; the occurrence its carrier reference names is the component's occurrence.
     HistoryNewComponentStepFlagAssumed,
-    /// A new-component group stores rows or inline type GUIDs, whose layout and meaning are assumed.
+    /// A new-component group stores rows, or a reference of the group or its creation step stores an inline type GUID; their layout and meaning are assumed.
     HistoryNewComponentFormAssumed,
     /// The stored state after a timeline item has no evaluation.
     HistoryStateUnread,

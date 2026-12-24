@@ -3,7 +3,8 @@ use super::super::scope_tables::{RESULT_COMPANION_TYPE, SCOPE_MEMBER_TYPE};
 use super::*;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-use crate::test_support::{indexed_header, with_decode_context};
+use crate::test_support::{indexed_header, with_decode_policy};
+use cadmpeg_core::decode::DecodePolicy;
 
 const GROUP: u64 = 40;
 const STEP: u64 = 41;
@@ -64,6 +65,10 @@ fn reference(out: &mut Vec<u8>, record: u64, guid: &str, inline: bool) {
 
 impl Stored {
     fn read(&self) -> (Vec<DesignNewComponent>, Vec<LossNote>) {
+        self.read_within(&DecodePolicy::service())
+    }
+
+    fn read_within(&self, policy: &DecodePolicy) -> (Vec<DesignNewComponent>, Vec<LossNote>) {
         let mut bulk = Vec::new();
         let [group, step] = self.inline;
         let mut records = vec![(GROUP, 0)];
@@ -119,7 +124,7 @@ impl Stored {
         );
         crate::test_support::zip_fixture::with_scan(&archive, |scan| {
             let mut losses = Vec::new();
-            let groups = with_decode_context(|ctx| decode(ctx, scan, &mut losses)).unwrap();
+            let groups = with_decode_policy(policy, |ctx| decode(ctx, scan, &mut losses)).unwrap();
             (groups, losses)
         })
     }
@@ -226,6 +231,21 @@ fn a_group_keeps_its_rows_before_the_step_reference() {
         assert_eq!(code, "history.new-component-form-assumed");
         assert!(text.contains("store rows"));
     }
+}
+
+#[test]
+fn a_budget_that_refuses_the_rows_leaves_the_group_unread() {
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_retained_bytes = 0;
+    let plain = Stored::default();
+    assert_eq!(plain.read_within(&policy).0.len(), 1);
+    let rows = Stored {
+        rows: vec![(LOCATOR, None)],
+        ..plain
+    };
+    assert_eq!(rows.read().0.len(), 1);
+    let (groups, losses) = rows.read_within(&policy);
+    assert!(groups.is_empty() && losses.is_empty());
 }
 
 #[test]

@@ -84,8 +84,8 @@ fn read_group(ctx: &DecodeContext<'_>, mut fields: Fields<'_>) -> Option<Group> 
 struct Step {
     occurrence: u64,
     member_byte: bool,
-    no_result: bool,
-    rolled_back: bool,
+    /// The no-result flag and the rolled-back flag.
+    flags: [bool; 2],
     inline_type: bool,
 }
 
@@ -97,8 +97,7 @@ fn read_step(mut fields: Fields<'_>, group: u64, member_byte: bool) -> Option<St
     if member_byte && fields.byte()? != SCOPE_MEMBER_BYTE {
         return None;
     }
-    let no_result = fields.flag()?;
-    let rolled_back = fields.flag()?;
+    let flags = [fields.flag()?, fields.flag()?];
     fields.reference()?;
     fields.zeros(1)?;
     if fields.reference()? != group {
@@ -108,8 +107,7 @@ fn read_step(mut fields: Fields<'_>, group: u64, member_byte: bool) -> Option<St
     Some(Step {
         occurrence,
         member_byte,
-        no_result,
-        rolled_back,
+        flags,
         inline_type: fields.inline_type,
     })
 }
@@ -131,12 +129,12 @@ impl Assumed {
             (
                 form,
                 self.rows,
-                "new-component group(s) store rows of a path locator and a matrix before the step reference; the rows are kept and do not change the occurrence",
+                "new-component group(s) store rows of a path locator and an optional matrix before the step reference; the rows are kept and do not change the occurrence",
             ),
             (
                 form,
                 self.inline_types,
-                "new-component group(s) have an inline type GUID in a reference of the group or the step; it is read as a plain reference with that GUID added, and the suppression and rollback flags in the item tail of such a group are not read",
+                "new-component group(s) have an inline type GUID in a reference of the group or the step; it is read as a plain reference with that GUID added, and the suppression and rollback flags of the group are read only when the references of its item tail are plain",
             ),
             (
                 step,
@@ -293,6 +291,7 @@ pub(crate) fn decode(
             ) else {
                 continue;
             };
+            let [no_result, rolled_back] = step_read.flags;
             let id = super::text::design_record_id(
                 &bulk_entry.name,
                 ":design-new-component#",
@@ -307,8 +306,8 @@ pub(crate) fn decode(
                 step_record_index: step_index,
                 step_byte_offset: step_offset,
                 occurrence_record_index: occurrence_index,
-                no_result: step_read.no_result,
-                rolled_back: step_read.rolled_back,
+                no_result,
+                rolled_back,
             };
             let Ok(record) = record.admit() else {
                 continue;
@@ -317,7 +316,7 @@ pub(crate) fn decode(
             assumed.rows += usize::from(has_rows);
             assumed.inline_types += usize::from(read.inline_type || step_read.inline_type);
             assumed.member_bytes += usize::from(step_read.member_byte && !states_member_byte);
-            assumed.step_flags += usize::from(step_read.no_result || step_read.rolled_back);
+            assumed.step_flags += usize::from(no_result || rolled_back);
             out.push(record);
         }
     }
