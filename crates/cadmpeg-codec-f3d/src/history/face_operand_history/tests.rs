@@ -74,6 +74,53 @@ mod deleted_group;
 mod own_name;
 mod prior_feature;
 
+/// The first lane names the faces 100 and 104 of two bodies, and the other
+/// lanes name the feature 7 that made all faces of both.
+#[test]
+fn faces_with_a_discriminator_do_not_dispute_a_feature_side_profile() {
+    use crate::history_records::AsmHistoricalPersistentSubentityTag;
+    use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
+
+    let mut operand = crate::test_support::history::four_face_bounded_operand();
+    operand.recipe_references[0].candidate_faces =
+        [100_i64, 104].map(crate::ids::brep_face_id).to_vec();
+    for reference in &mut operand.recipe_references[1..] {
+        reference.design_reference = 7;
+        reference.candidate_faces.clear();
+    }
+    let select = |discriminator, named: bool| {
+        let mut topology = crate::test_support::history::two_tetrahedra_topology();
+        topology.persistent_subentity_tags = (100..108)
+            .map(|face| AsmHistoricalPersistentSubentityTag {
+                entity_kind: AsmHistoricalEntityKind::Face,
+                entity_ref: face,
+                selector: 1,
+                token: "side".into(),
+                token_integer: 0,
+                discriminator: if face < 104 { 0 } else { discriminator },
+                design_references: vec![7],
+                ordinal: 0,
+            })
+            .collect::<Vec<_>>()
+            .into();
+        let mut operand = operand.clone();
+        if named {
+            operand.recipe_references[1].discriminator = discriminator;
+        }
+        let index = crate::history::face_recipe::FaceRecipeIndex::new(&topology);
+        super::feature_side_face(
+            &operand,
+            &topology,
+            &mut super::RecipeTopologyCache::default(),
+            &index,
+        )
+        .unwrap()
+    };
+    assert_eq!(select(0, false), Ok(None));
+    assert_eq!(select(0x0400_0200, false), Ok(Some(100)));
+    assert_eq!(select(0x0400_0200, true), Ok(None));
+}
+
 #[test]
 fn a_feature_side_profile_selection_charges_its_assumption() {
     let mut operand = crate::test_support::history::four_face_bounded_operand();

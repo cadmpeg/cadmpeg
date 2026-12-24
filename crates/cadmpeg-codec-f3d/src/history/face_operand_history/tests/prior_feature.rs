@@ -52,6 +52,7 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
                     selector: 1,
                     token: format!("face{face}"),
                     token_integer: 0,
+                    discriminator: 0,
                     design_references: vec![-5],
                     ordinal: 0,
                 });
@@ -166,6 +167,7 @@ pub(super) fn deletion_topologies(deleted: i64) -> (AsmHistoricalTopology, AsmHi
                 selector: 1,
                 token: format!("face{face}"),
                 token_integer: 0,
+                discriminator: 0,
                 design_references: vec![face],
                 ordinal: 0,
             });
@@ -402,6 +404,7 @@ fn stale_positive_references_require_one_complete_token_boundary() {
                 selector: 1,
                 token: reference.token.clone(),
                 token_integer: reference.token_integer,
+                discriminator: 0,
                 design_references: vec![1000],
                 ordinal: 0,
             });
