@@ -357,10 +357,11 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     });
     // The path that the walk read: a curve feature, or the one chain that the curves of a sketch
     // make. Another sketch can hold more than the path.
-    let curve = walked_path
+    let unsettled = walked_path.filter(|_| !matches!(path, Some(Some(_))));
+    let curve = unsettled
         .filter(|record| makes_curve(record))
         .and_then(|record| reader.chain(&record.id))
-        .or_else(|| reader.sketch_path(&walked_path?.id));
+        .or_else(|| reader.sketch_path(&unsettled?.id));
     let path = match (path, curve) {
         (Some(Some(path)), _) | (_, Some(path)) => Some(path),
         (Some(None), None) => None,

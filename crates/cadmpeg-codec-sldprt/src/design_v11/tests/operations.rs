@@ -1451,6 +1451,22 @@ fn a_walked_sketch_path_is_the_one_chain_of_the_sketch() {
             &pick.target,
             PickTarget::SketchEntity(entity) if sides.contains(entity)
         )));
+
+        // A path that the scans of the lane settle leaves the closed sketch without a loss.
+        let settled = crate::design_read::SweepPath::Planar(vec![sides[0].clone()]);
+        read.sweep_paths
+            .insert(record_id(&native, "Sweep1"), settled);
+        let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        objects.sweeps.insert(
+            record_id(&native, "Sweep1"),
+            SweepOperands {
+                path: Some(record_id(&native, "Sketch1")),
+                radius: None,
+            },
+        );
+        let (_, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+        assert!(noted(&typed.operations, assumed).is_none());
     }
 }
 
