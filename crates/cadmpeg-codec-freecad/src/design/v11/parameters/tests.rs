@@ -557,10 +557,10 @@ fn a_path_whose_object_has_no_such_property_names_the_own_property() {
         ("Length.Size * 2", "Length:Size"),
     ] {
         let (ir, _) = decode_with_losses(&format!(
-            r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="PartDesign::Feature" name="Consumer"/><Object type="PartDesign::Feature" name="Length"/></Objects><ObjectData Count="2"><Object name="Consumer"><Properties Count="3"><Property name="Width" type="App::PropertyLength"><Float value="14"/></Property><Property name="Length" type="App::PropertyLength"><Float value="7"/></Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Width" expression="{expression}"/></ExpressionEngine></Property></Properties></Object><Object name="Length"><Properties Count="1"><Property name="Size" type="App::PropertyLength"><Float value="7"/></Property></Properties></Object></ObjectData></Document>"#
+            r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="PartDesign::Feature" name="Consumer"/><Object type="PartDesign::Feature" name="Length"/></Objects><ObjectData Count="2"><Object name="Consumer"><Properties Count="3"><Property name="Radius" type="App::PropertyLength"><Float value="14"/></Property><Property name="Length" type="App::PropertyLength"><Float value="7"/></Property><Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="Radius" expression="{expression}"/></ExpressionEngine></Property></Properties></Object><Object name="Length"><Properties Count="1"><Property name="Size" type="App::PropertyLength"><Float value="7"/></Property></Properties></Object></ObjectData></Document>"#
         ));
-        let width = parameter(&ir, "fcstd:design:parameter#Consumer:Width");
-        let (_, references) = neutral(width);
+        let radius = parameter(&ir, "fcstd:design:parameter#Consumer:Radius");
+        let (_, references) = neutral(radius);
         assert_eq!(
             references,
             [format!("fcstd:design:parameter#{named}")],

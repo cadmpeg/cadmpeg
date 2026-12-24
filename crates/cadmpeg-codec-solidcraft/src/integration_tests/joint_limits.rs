@@ -4,7 +4,7 @@
 
 use cadmpeg_core::json;
 use cadmpeg_ir::attributes::AttributeValue;
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeError, EncodeInput, Encoder};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{AxisLimits, Joint, JointKind};
@@ -38,7 +38,7 @@ fn joint(ir: &CadIr) -> &Joint {
 }
 
 /// The first joint record of the document that `ir` gives.
-fn written(ir: &CadIr) -> Result<Value, cadmpeg_core::CodecError> {
+fn written(ir: &CadIr) -> Result<Value, EncodeError> {
     let plan = crate::test_support::encoder().plan(
         EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
     )?;

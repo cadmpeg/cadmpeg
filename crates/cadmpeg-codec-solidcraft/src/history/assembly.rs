@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, FrameAxis, FrameValue, PostStep,
 };
