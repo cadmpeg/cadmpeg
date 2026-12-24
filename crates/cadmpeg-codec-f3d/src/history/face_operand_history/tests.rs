@@ -70,6 +70,7 @@ fn a_direct_scope_operand_is_not_a_profile_member() {
     ));
 }
 
+mod own_name;
 mod prior_feature;
 
 /// The first lane names the faces 100 and 104 of two bodies, and the other

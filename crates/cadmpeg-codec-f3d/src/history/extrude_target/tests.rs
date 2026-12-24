@@ -2,7 +2,14 @@
 use super::*;
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding};
+use crate::history::face_operand_history::{
+    bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition,
+};
+use crate::history::fallback_face::Withdrawals;
+use crate::history_records::fast_map::FastMap;
+use crate::history_records::{
+    AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, HeldTopologies,
+};
 use crate::records::dimensions::DesignRecipeReference;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::DesignParameterScope;
@@ -161,6 +168,18 @@ fn run_configured(
     terminal_cap: Option<f64>,
     configure: impl FnOnce(&mut Extrusion<'_>, &mut DesignFaceOperand, &mut AsmHistoricalTopology),
 ) -> (Target, Vec<i64>, Vec<LossNote>) {
+    let (target, slots, losses) = run_steps(ambiguous, (cap, terminal_cap), false, configure);
+    (target.unwrap(), slots, losses)
+}
+
+/// Run the target step, after the history binding of the operand where
+/// `history_binding`. The losses are those of both steps.
+fn run_steps(
+    ambiguous: bool,
+    (cap, terminal_cap): (f64, Option<f64>),
+    history_binding: bool,
+    configure: impl FnOnce(&mut Extrusion<'_>, &mut DesignFaceOperand, &mut AsmHistoricalTopology),
+) -> (Option<Target>, Vec<i64>, Vec<LossNote>) {
     let (travel, sketch, scope, group, mut operand) = fixture();
     operand.resolved_active_face = Some(crate::ids::brep_face_id(3465));
     let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
@@ -187,20 +206,55 @@ fn run_configured(
         false,
         vec![state(22, after), state(6, before)],
     );
-    let (mut targets, losses) = bind(
+    let histories = [history];
+    let groups = [group];
+    let mut withdrawals = Withdrawals::default();
+    if history_binding {
+        let [current, previous] = histories[0].states() else {
+            panic!("expected two states")
+        };
+        bind_historical_face_operand_candidates(
+            &mut operand,
+            &FaceOperandTransition {
+                scope: &scope,
+                history: &histories[0],
+                state: current,
+                previous,
+                topology: &histories[0].topology(previous).unwrap(),
+                held: &HeldTopologies::new(&histories),
+            },
+            &groups,
+            &FastMap::default(),
+            &mut FaceOperandCaches::default(),
+            &mut withdrawals,
+        )
+        .unwrap();
+    }
+    let Withdrawals {
+        mut losses,
+        mut own_names,
+        ..
+    } = withdrawals;
+    let (mut targets, target_losses) = bind(
         std::slice::from_ref(&extrusion),
         &[sketch],
         &mut Inputs {
-            groups: &[group],
+            groups: &groups,
             operands: std::slice::from_mut(&mut operand),
-            histories: &[history],
+            own_names: &mut own_names,
+            histories: &histories,
             scope_histories: &HashMap::new(),
             linear_tolerance: LINEAR_TOLERANCE,
             angular_tolerance: ANGULAR_TOLERANCE,
         },
     )
     .unwrap();
-    let face = targets.remove(&scope.id).unwrap();
+    losses.extend(OwnNameFace::charge(
+        &own_names,
+        std::slice::from_ref(&operand),
+    ));
+    losses.extend(target_losses);
+    let face = targets.remove(&scope.id);
     (face, operand.resolved_face_slots, losses)
 }
 
@@ -414,6 +468,302 @@ fn a_rejected_preceding_target_charges_a_dispute_without_a_sketch() {
     }
 }
 
+/// Run a reversed extrusion from the sketch plane to the recipe whose nodes
+/// all hold the first operand, which names `named`. The other operands name
+/// lateral planes. Face 3465, the sole preceding candidate, lies in a plane
+/// at 20 that the step changes; a further cap lies at `cap`.
+fn run_named(named: &[(i64, f64)], cap: f64) -> (Target, Vec<i64>, Vec<LossNote>) {
+    run_named_configured(named, cap, |_, _| {})
+}
+
+fn run_named_configured(
+    named: &[(i64, f64)],
+    cap: f64,
+    configure: impl FnOnce(&mut DesignFaceOperand, &mut AsmHistoricalTopology),
+) -> (Target, Vec<i64>, Vec<LossNote>) {
+    run_configured(false, 20.0, Some(cap), |extrusion, operand, before| {
+        name_faces(named, extrusion, operand, before);
+        configure(operand, before);
+    })
+}
+
+/// State the reversed extrusion of [`run_named`] and its recipe.
+fn name_faces(
+    named: &[(i64, f64)],
+    extrusion: &mut Extrusion<'_>,
+    operand: &mut DesignFaceOperand,
+    before: &mut AsmHistoricalTopology,
+) {
+    extrusion.travel.start = TravelStart::ProfilePlane;
+    extrusion.travel.reversed = Some(true);
+    extrusion.travel.sides = to_face(0.0);
+    let recipe = crate::test_support::history::standard_prefix_operand();
+    operand.recipe_prefix_bytes = recipe.recipe_prefix_bytes;
+    operand.recipe_references = recipe.recipe_references;
+    operand.recipe_program = recipe.recipe_program;
+    operand.recipe_nodes = recipe.recipe_nodes;
+    operand.recipe_references[0].candidate_faces = named
+        .iter()
+        .map(|(face, _)| crate::ids::brep_face_id(*face))
+        .collect();
+    *before = AsmHistoricalTopology::default();
+    add_plane(before, 3465, 20.0);
+    for &(face, z) in named {
+        add_plane(before, face, z);
+    }
+    for face in 101..=103 {
+        add_plane(before, face, 0.0);
+        plane_of(before, face).normal = Vector3::new(1.0, 0.0, 0.0);
+    }
+}
+
+fn plane_of(topology: &mut AsmHistoricalTopology, face: i64) -> &mut AsmHistoricalPlane {
+    topology
+        .surface_planes
+        .iter_mut()
+        .find(|plane| plane.surface == face + 10000)
+        .unwrap()
+}
+
+/// The losses of the history binding and the target step, for a recipe of a
+/// changed boundary that names face 100 at -8. Face 101 lies at `beside`.
+fn losses_of_a_changed_boundary(cap: f64, beside: f64) -> Vec<LossNote> {
+    let (target, slots, losses) = run_steps(
+        false,
+        (20.0, Some(cap)),
+        true,
+        |extrusion, operand, before| {
+            extrusion.travel.start = TravelStart::ProfilePlane;
+            extrusion.travel.reversed = Some(true);
+            extrusion.travel.sides = to_face(0.0);
+            let recipe = crate::test_support::history::changed_boundary_operand();
+            operand.recipe_prefix_bytes = recipe.recipe_prefix_bytes;
+            operand.recipe_references = recipe.recipe_references;
+            operand.recipe_program = recipe.recipe_program;
+            operand.recipe_nodes = recipe.recipe_nodes;
+            *before = crate::test_support::history::tetrahedron_topology();
+            before.faces.clear();
+            before.surfaces.clear();
+            add_plane(before, 3465, 20.0);
+            for (face, z) in [(100, -8.0), (101, beside), (102, 5.0), (103, 6.0)] {
+                add_plane(before, face, z);
+                before
+                    .persistent_subentity_tags
+                    .push(crate::test_support::history::face_name_tag(
+                        face,
+                        &format!("face{}", face - 100),
+                        &[face - 100],
+                    ));
+            }
+        },
+    );
+    assert_eq!(slots, [100]);
+    assert!(target.is_none());
+    losses
+}
+
+#[test]
+fn a_stored_cap_settles_the_face_that_the_history_binding_takes_by_its_name() {
+    let losses = losses_of_a_changed_boundary(-8.0, 4.0);
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn a_named_face_without_an_agreeing_cap_is_charged_once() {
+    for (cap, text) in [
+        (30.0, "binds no complete counted boundary"),
+        (-12.0, "a stored cap agrees with face 101"),
+    ] {
+        let losses = losses_of_a_changed_boundary(cap, -12.0);
+        assert_eq!(losses.len(), 1, "{losses:?}");
+        assert_eq!(
+            losses[0].code.local_code(),
+            "feature.face-recipe-own-name-assumed"
+        );
+        assert!(losses[0].message.contains(text), "{losses:?}");
+    }
+}
+
+#[test]
+fn a_kept_face_of_several_named_faces_is_an_assumption() {
+    for (other, cap) in [(-8.0, 30.0), (-8.0, -8.0), (-5.0, 30.0)] {
+        let named = [(99, other), (100, -8.0)];
+        let (face, slots, losses) = run_named_configured(&named, cap, |operand, _| {
+            operand.resolved_active_face = Some(crate::ids::brep_face_id(100));
+        });
+        assert_eq!(face.face, Some((6, 100)));
+        assert_eq!(slots, [100]);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code.local_code(),
+            "feature.face-recipe-own-name-assumed"
+        );
+    }
+}
+
+#[test]
+fn the_loss_names_the_face_that_a_stored_cap_prefers() {
+    let (face, slots, losses) = run_named_configured(&[(100, -8.0)], -12.0, |_, before| {
+        let plane = before
+            .surface_planes
+            .iter_mut()
+            .find(|plane| plane.surface == 10101)
+            .unwrap();
+        plane.origin = Point3::new(0.0, 0.0, -12.0);
+        plane.normal = Vector3::new(0.0, 0.0, 1.0);
+    });
+    assert_eq!(face.face, Some((6, 100)));
+    assert_eq!(slots, [100]);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0]
+        .message
+        .contains("a stored cap agrees with face 101"));
+}
+
+#[test]
+fn the_named_face_wins_over_a_cap_of_another_face() {
+    let (face, slots, losses) = run_named(&[(100, -8.0)], 30.0);
+    assert_eq!(face.face, Some((6, 100)));
+    assert_eq!(slots, [100]);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.face-recipe-own-name-assumed"
+    );
+}
+
+#[test]
+fn a_stored_cap_selects_one_of_several_named_faces() {
+    let (face, slots, losses) = run_named(&[(99, -5.0), (100, -8.0)], -8.0);
+    assert_eq!(face.face, Some((6, 100)));
+    assert_eq!(slots, [100]);
+    assert!(losses.is_empty());
+}
+
+/// The first operand names face 100 at -8, which two nodes bind, and face 101
+/// at -5, which one of these nodes binds.
+fn name_two_faces(operand: &mut DesignFaceOperand, before: &mut AsmHistoricalTopology) {
+    let bounded = crate::test_support::history::tetrahedron_topology();
+    before.face_loops = bounded.face_loops;
+    before.loop_coedges = bounded.loop_coedges;
+    before.coedge_topology = bounded.coedge_topology;
+    before.edge_vertices = bounded.edge_vertices;
+    operand.recipe_references[0]
+        .candidate_faces
+        .push(crate::ids::brep_face_id(101));
+    operand.recipe_references[2].candidate_faces.clear();
+    let plane = before
+        .surface_planes
+        .iter_mut()
+        .find(|plane| plane.surface == 10101)
+        .unwrap();
+    plane.origin = Point3::new(0.0, 0.0, -5.0);
+    plane.normal = Vector3::new(0.0, 0.0, 1.0);
+}
+
+#[test]
+fn the_named_face_that_agrees_with_more_nodes_is_the_assumed_target() {
+    let (face, slots, losses) = run_named_configured(&[(100, -8.0)], 30.0, name_two_faces);
+    assert_eq!(face.face, Some((6, 100)));
+    assert_eq!(slots, [100]);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.face-recipe-own-name-assumed"
+    );
+}
+
+#[test]
+fn a_stored_cap_of_a_named_face_wins_over_the_face_that_agrees_with_more_nodes() {
+    let (face, slots, losses) = run_named_configured(&[(100, -8.0)], -5.0, |operand, before| {
+        name_two_faces(operand, before);
+        operand.resolved_active_face = Some(crate::ids::brep_face_id(100));
+    });
+    assert_eq!(face.face, Some((6, 101)));
+    assert_eq!(slots, [101]);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.contains("in place of face 100"));
+}
+
+#[test]
+fn equally_named_faces_select_a_target_in_one_plane() {
+    let (face, slots, losses) = run_named(&[(99, -8.0), (100, -8.0)], 30.0);
+    assert_eq!(face.face, Some((6, 99)));
+    assert_eq!(slots, [99]);
+    assert_eq!(losses.len(), 1);
+}
+
+/// Two faces of one name in different planes, neither of which a cap or a
+/// recipe node selects.
+const APART: [(i64, f64); 2] = [(99, -5.0), (100, -8.0)];
+
+#[track_caller]
+fn assert_candidate_assumed(losses: &[LossNote], selection: &str) {
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.extrude-target-candidate-assumed"
+    );
+    for text in [selection, "names faces {99, 100}"] {
+        assert!(losses[0].message.contains(text), "{losses:?}");
+    }
+}
+
+#[test]
+fn equally_named_faces_in_different_planes_keep_the_capped_candidate() {
+    let (face, slots, losses) = run_named(&APART, 30.0);
+    assert_eq!(face.face, Some((6, 3465)));
+    assert_eq!(slots, [3465]);
+    assert_candidate_assumed(&losses, "preceding face 3465");
+
+    let (face, slots, losses) = run_named_configured(&APART, 30.0, |operand, _| {
+        operand.resolved_active_face = None;
+    });
+    assert_eq!(face.face, Some((6, 3465)));
+    assert_eq!(slots, [3465]);
+    assert_candidate_assumed(&losses, "preceding face 3465");
+}
+
+#[test]
+fn equally_named_faces_in_different_planes_keep_a_capped_face_of_the_recipe() {
+    let (face, slots, losses) = run_named_configured(&APART, -12.0, |_, before| {
+        let plane = plane_of(before, 101);
+        plane.origin = Point3::new(0.0, 0.0, -12.0);
+        plane.normal = Vector3::new(0.0, 0.0, 1.0);
+    });
+    assert_eq!(face.face, Some((6, 101)));
+    assert_eq!(slots, [101]);
+    assert_candidate_assumed(&losses, "preceding face 101");
+}
+
+#[test]
+fn equally_named_faces_in_different_planes_keep_a_derived_face_of_the_recipe() {
+    let (target, slots, losses) = run_steps(
+        false,
+        (20.0, Some(30.0)),
+        false,
+        |extrusion, operand, before| {
+            name_faces(&APART, extrusion, operand, before);
+            operand.resolved_active_face = Some(crate::ids::brep_face_id(101));
+        },
+    );
+    assert!(target.is_none());
+    assert!(slots.is_empty());
+    assert_candidate_assumed(&losses, "preceding faces {101}");
+}
+
+#[test]
+fn equally_named_faces_in_different_planes_without_a_capped_candidate_are_disputed() {
+    let (face, slots, losses) = run_named_configured(&APART, 30.0, |_, before| {
+        plane_of(before, 3465).origin = Point3::new(0.0, 0.0, 17.0);
+    });
+    assert_unresolved_target(&face, &slots, &losses);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.extrude-target-disputed"
+    );
+}
+
 #[test]
 fn an_unselected_target_without_a_preceding_candidate_has_no_withdrawal_loss() {
     let (face, slots, losses) = run_configured(false, 17.0, None, |_, operand, _| {
@@ -466,6 +816,7 @@ fn a_target_cap_from_an_earlier_link_of_the_state_chain_selects_the_recipe_face(
         &mut Inputs {
             groups: &[group],
             operands: std::slice::from_mut(&mut operand),
+            own_names: &mut Vec::new(),
             histories: &[history],
             scope_histories: &HashMap::new(),
             linear_tolerance: LINEAR_TOLERANCE,
