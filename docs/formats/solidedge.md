@@ -1811,8 +1811,40 @@ reader states the Unicode path when the extension is present and the ANSI path
 otherwise.
 
 A second file moniker of the same layout follows in the stream. Its up-level
-count is `1` and its path is relative to the folder of the assembly
-document. It carries the Unicode extension by the same rule.
+count is at least `1` and its path is relative to the folder of the assembly
+document. It carries the Unicode extension by the same rule. For a UNC path, the `u16` word after the ANSI path holds a byte offset smaller
+than the ANSI path byte count instead of `0xFFFF`. The ANSI path can carry
+non-ASCII code-page bytes; when a valid UTF-16LE Unicode extension follows
+`0xDEAD`, a reader uses the Unicode path. When the Unicode extension size word
+is nonzero, the extension must parse as a valid UTF-16LE path.
+
+An assembly document also stores a root stream `Attachments`. Its header
+starts with the 16-byte identifier `b09dd8deb645ce11b3070800363a1e02`, a `u32`
+version (`5` up to release 220, `7` from release 221), and four `u32` counts:
+the site record count, the direct occurrence count, the total referenced
+document count, and the total occurrence count. When the site record count is
+`0`, the stream is 72 bytes long for version `5` and 76 bytes long for version
+`7`. When the site record count is nonzero, the header is 48 bytes long and
+precedes one record per site. Each site record stores:
+
+- an absolute file moniker and a `u32` `1`
+- a relative file moniker
+- three `u32` words: the occurrence count for the site, `8`, and the site
+  object identifier
+- a `u32` flags word
+- sixteen `f64` values: a 4×4 row-major homogeneous placement matrix matching
+  the site's occurrence convention (`p` `R` + `t`, translation in metres in
+  row 3, `1` in the last entry)
+- six `f64` values: the axis-aligned bounding box (`min`, then `max`) in
+  metres
+- a `u32` outer length, a `u32` byte length, and the UTF-16LE occurrence name
+- a `u32` `2`, a `u32` byte length, and the UTF-16LE text `References`,
+  followed by per-occurrence reference data
+
+When the Unicode extension size word is `0`, the extension ends immediately
+after that size word. A reader can take a site's document path from
+`Attachments` when the site's `JSite<N>/\x01Ole` stream is absent or
+unreadable.
 
 ### 9.4 Occurrence structure list
 
@@ -1830,7 +1862,10 @@ entry is 20 bytes:
 | 16 | `u32` |
 
 A property list is a `u32` count `p` and `p` pairs of two `u32`.
-The second value of a pair is `0`.
+The second value of a pair is `0`. A leaf entry stores the two words at offsets
+12 and 16 where bit `0x400000` of its detail word is set. When bit `0x400000`
+is clear, the leaf entry ends after its 12-byte head and its optional property
+list follows directly.
 
 An occurrence of a subassembly is a node. A node has a 12-byte head:
 
@@ -1916,13 +1951,13 @@ this shared prefix and keeps the remaining control bytes in `unread_controls`.
 A pick object selects the entity of the referenced document that the
 relation constrains on its operand.
 
-A plane pick uses the `CLSID_JMembassy` form with `u32` marker
-`0x4B02280C` at offset 8 and byte `14` at offset 22. Its plane prefix
+A plane pick uses the `CLSID_JMembassy` form with `u16` marker
+`0x280C` at offset 8 and byte `14` at offset 22. Its plane prefix
 is 71 bytes long. All multi-byte fields are little-endian.
 
 | Offset | Field |
 | ---: | --- |
-| 8 | `u32` plane pick marker `0x4B02280C` |
+| 8 | `u16` pick marker `0x280C` |
 | 22 | byte `14` |
 | 23 | three `f64` coordinates of a point on the plane, in metres |
 | 47 | three `f64` components of the outward unit normal |
@@ -1933,12 +1968,21 @@ operand has its own plane pick. A change of the selected face changes that
 operand's point and normal. A change of occurrence placement preserves
 these local fields.
 
-An axis pick is a `CLSID_JMembassy` object with byte `3` or `23` at offset
-22. It holds three `f64` components of the unit axis direction at offset 47.
-With byte `23`, it also holds three `f64` coordinates of a point on the axis
-at offset 23, in metres. The point and direction use the local coordinates
-of the referenced document. The sign of the stored direction does not state
-whether the two placed axes of a relation are aligned or opposed.
+An axis pick is a `CLSID_JMembassy` object with `u16` marker `0x280C` at
+offset 8 and byte `3` or `23` at offset 22. It is at least 71 bytes long and
+stores three `f64` coordinates of a point on the axis at offset 23, in metres,
+and three `f64` components of the unit axis direction at offset 47. The point
+and direction use the local coordinates of the referenced document. The sign
+of the stored direction does not state whether the two placed axes of a
+relation are aligned or opposed.
+
+For an active zero-offset planar relation between two placed occurrences, the
+transformed planes are coplanar and their normals agree with flag bit `0x2`;
+the decoder emits a `Coincident` joint with `Alignment::Opposed` or
+`Alignment::Aligned`. For an active zero-offset 56-byte or 64-byte axial
+relation between two placed occurrences, the transformed axes are collinear;
+the decoder emits a `Concentric` joint without an alignment sense. Each typed
+joint retains its native `assembly_relations` record.
 
 An object of class `CLSID_JAsmPlanarConstraint` or `JAsmPlanarConstraint` is 52 bytes long and continues:
 
@@ -1957,6 +2001,10 @@ An object of class `CLSID_JAsmAxialConstraint` or `JAsmAxialConstraint` is 64 by
 | 36 | `u32` flags |
 | 40 | `f64` parallel-axis offset, in metres |
 | 52 | `u32` `1` |
+
+A compact form of `CLSID_JAsmAxialConstraint` or `JAsmAxialConstraint` is 56 bytes long.
+It has the same fields through offset 52 and ends after the `u32` at offset 52.
+The word at offset 52 takes the values `0`, `1` and `3`.
 
 An object of class `CLSID_JAsmTangentConstraint` or `JAsmTangentConstraint` is 60 bytes long and continues:
 

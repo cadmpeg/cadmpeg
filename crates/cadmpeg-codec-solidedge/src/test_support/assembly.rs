@@ -189,7 +189,7 @@ pub(crate) fn structure_stream(entries: &[(u32, u32)]) -> Vec<u8> {
     bytes.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
     for (flags, object) in entries {
         bytes.extend_from_slice(&flags.to_le_bytes());
-        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&0x0040_0000_u32.to_le_bytes());
         bytes.extend_from_slice(&object.to_le_bytes());
         bytes.extend_from_slice(&[0; 8]);
     }
@@ -1242,7 +1242,7 @@ pub(crate) fn assembly_document_with_visibility(
 pub(crate) fn plane_pick_bytes(point: [f64; 3], normal: [f64; 3]) -> Vec<u8> {
     use crate::layout::assembly_plane_pick as plane;
     let mut bytes = vec![0; plane::LEN];
-    bytes[plane::MARKER..plane::MARKER + 4].copy_from_slice(&plane::MARKER_VALUE.to_le_bytes());
+    bytes[plane::MARKER..plane::MARKER + 2].copy_from_slice(&plane::MARKER_VALUE.to_le_bytes());
     bytes[plane::TAG] = plane::TAG_VALUE;
     for (at, values) in [(plane::POINT, point), (plane::NORMAL, normal)] {
         for (index, value) in values.into_iter().enumerate() {

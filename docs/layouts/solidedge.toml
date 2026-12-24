@@ -1962,6 +1962,85 @@ size = 8
 note = "§9.7 states these bytes as zero."
 
 [[record]]
+name = "assembly_axial_compact"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+section = "9.7"
+anchor = "A compact form of `CLSID_JAsmAxialConstraint` or `JAsmAxialConstraint` is 56 bytes long."
+size = 56
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "§9.7 states no field before the first operand."
+
+[[record.field]]
+name = "operand_first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | identifier of the first operand `CLSID_JAsmReference` object (§9.2) |"
+
+[[record.field]]
+name = "operand_second"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | identifier of the second operand `CLSID_JAsmReference` object |"
+
+[[record.field]]
+name = "pick_first"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | identifier of the `CLSID_JMembassy` pick object of the first operand |"
+
+[[record.field]]
+name = "pick_second"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "| 20 | identifier of the `CLSID_JMembassy` pick object of the second operand |"
+
+[[record.gap]]
+offset = 24
+size = 8
+note = "§9.7 states no field between the pick identifiers and offset 32."
+
+[[record.field]]
+name = "one"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "| 32 | `u32` relation state |"
+
+[[record.field]]
+name = "flags"
+offset = 36
+type = "u32"
+source = "spec"
+anchor = "| 36 | `u32` flags |"
+
+[[record.field]]
+name = "offset"
+offset = 40
+type = "f64"
+source = "spec"
+anchor = "| 40 | `f64` parallel-axis offset, in metres |"
+
+[[record.gap]]
+offset = 48
+size = 4
+note = "§9.7 states these bytes as zero."
+
+[[record.field]]
+name = "tail"
+offset = 52
+type = "u32"
+source = "spec"
+anchor = "The word at offset 52 takes the values `0`, `1` and `3`."
+
+[[record]]
 name = "assembly_tangent"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
@@ -2327,15 +2406,15 @@ note = "Object frame."
 [[record.field]]
 name = "marker"
 offset = 8
-type = "u32"
-value = 0x4B02280C
+type = "u16"
+value = 0x280C
 source = "spec"
-anchor = "| 8 | `u32` plane pick marker `0x4B02280C` |"
+anchor = "| 8 | `u16` pick marker `0x280C` |"
 
 [[record.gap]]
-offset = 12
-size = 10
-note = "Unspecified pick header fields."
+offset = 10
+size = 12
+note = "Bytes 10 and 11 vary per pick; bytes 12 through 21 are unspecified pick header fields."
 
 [[record.field]]
 name = "tag"
@@ -2358,6 +2437,53 @@ offset = 47
 type = "f64[3]"
 source = "spec"
 anchor = "| 47 | three `f64` components of the outward unit normal |"
+
+[[record]]
+name = "assembly_axis_pick"
+kind = "byte"
+section = "9.7"
+anchor = "An axis pick is a `CLSID_JMembassy` object with `u16` marker `0x280C` at"
+size = 71
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "Object frame."
+
+[[record.field]]
+name = "marker"
+offset = 8
+type = "u16"
+value = 0x280C
+source = "spec"
+anchor = "| 8 | `u16` pick marker `0x280C` |"
+
+[[record.gap]]
+offset = 10
+size = 12
+note = "Bytes 10 and 11 vary per pick; bytes 12 through 21 are unspecified pick header fields."
+
+[[record.field]]
+name = "tag"
+offset = 22
+type = "u8"
+source = "spec"
+anchor = "byte `3` or `23` at offset 22."
+
+[[record.field]]
+name = "point"
+offset = 23
+type = "f64[3]"
+source = "spec"
+anchor = "three `f64` coordinates of a point on the axis at offset 23, in metres"
+
+[[record.field]]
+name = "direction"
+offset = 47
+type = "f64[3]"
+source = "spec"
+anchor = "three `f64` components of the unit axis direction at offset 47."
 
 [[record]]
 name = "assembly_point"
