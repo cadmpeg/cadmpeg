@@ -250,9 +250,9 @@ pub(crate) enum RhinoLossCode {
     /// singular trim at the apex vertex that closes the loop in the
     /// parameters of its surface.
     WriterApexTrimAdded,
-    /// An open edge that states no parameter range, on a curve that passes a
-    /// vertex of the edge on two arcs, is written over the shortest arc that
-    /// the writer can state, one that passes neither vertex between its ends.
+    /// An open edge that states no parameter range, on a curve that joins its
+    /// vertices on two arcs, is written over the shortest arc that the writer
+    /// can state, one that passes neither vertex between its ends.
     WriterEdgeRangeAssumed,
     /// A torus face of two rings whose side of a ring is not decided is
     /// written on the band between the stated `v` values of its rings.

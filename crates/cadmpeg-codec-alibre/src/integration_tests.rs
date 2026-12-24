@@ -1050,24 +1050,15 @@ fn position(haystack: &[u8], needle: &[u8]) -> usize {
 /// of class `head` in the ACIS binary `stream`.
 fn first_token_of(stream: &[u8], head: &str, token: usize) -> usize {
     use cadmpeg_asm::kernel_header::RefWidth;
-    use cadmpeg_asm::{acis_header, sab};
+    use cadmpeg_asm::sab;
 
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(stream, &arena, &policy).unwrap();
     let kernel = crate::dialect::kernel_stream(stream).unwrap();
-    let header = &kernel.header;
-    let limit = acis_header::solved_record_limit_with_header(stream, header);
-    let records = sab::frame_for_header(
-        &ctx,
-        stream,
-        kernel.records_at,
-        limit.unwrap_or(stream.len()),
-        RefWidth::Four,
-        &header.metadata,
-        limit.is_none(),
-    )
-    .unwrap();
+    let records = sab::frame_solved(&ctx, stream, kernel.records_at, &kernel.header)
+        .unwrap()
+        .records;
     let record = records
         .iter()
         .find(|record| record.head() == head)
@@ -1180,35 +1171,22 @@ struct ShellFace {
 /// the first face record that names a shell, and the record's offset.
 fn face_surface_reference(stream: &[u8]) -> ShellFace {
     use cadmpeg_asm::kernel_header::RefWidth;
-    use cadmpeg_asm::{acis_header, sab};
+    use cadmpeg_asm::sab;
 
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(stream, &arena, &policy).unwrap();
     let kernel = crate::dialect::kernel_stream(stream).unwrap();
-    let header = &kernel.header;
-    let limit = acis_header::solved_record_limit_with_header(stream, header);
-    let records = sab::frame_for_header(
-        &ctx,
-        stream,
-        kernel.records_at,
-        limit.unwrap_or(stream.len()),
-        RefWidth::Four,
-        &header.metadata,
-        limit.is_none(),
-    )
-    .unwrap();
+    let records = sab::frame_solved(&ctx, stream, kernel.records_at, &kernel.header)
+        .unwrap()
+        .records;
     // The shared entity fields hold the face's shell at 5 and its surface
     // at 7 once the extended entity base is removed.
-    let mut normalized = records.clone();
-    sab::normalize_extended_base(&mut normalized, header.metadata.save_format_version);
-    let (index, surface) = normalized
+    let (face, surface) = records
         .iter()
-        .enumerate()
-        .filter(|(_, record)| record.head() == "face" && record.ref_at(5).is_some())
-        .find_map(|(index, record)| record.ref_at(7).map(|surface| (index, surface)))
+        .filter(|record| record.head() == "face" && record.ref_at(5).is_some())
+        .find_map(|record| record.ref_at(7).map(|surface| (record, surface)))
         .expect("a face record on a shell");
-    let face = &records[index];
     let at: Vec<usize> = (0..)
         .map_while(|token| sab::payload_token(stream, face, RefWidth::Four, token))
         .filter(|(_, token)| *token == sab::Token::Ref(surface))
@@ -1218,7 +1196,7 @@ fn face_surface_reference(stream: &[u8]) -> ShellFace {
     assert_eq!(stream[at[0]], 0x0c, "a reference token");
     let id = |index: i64| format!("alibre:brep:entity#{index}");
     let record = |index: i64| {
-        normalized
+        records
             .iter()
             .find(|record| i64::try_from(record.index) == Ok(index))
             .expect("a reference names a record")
@@ -1226,7 +1204,7 @@ fn face_surface_reference(stream: &[u8]) -> ShellFace {
     // A loop names its next loop at 3 and its first coedge at 4; a coedge
     // names the next coedge of its ring at 3.
     let mut loops_and_coedges = Vec::new();
-    let mut next_loop = normalized[index].ref_at(4);
+    let mut next_loop = face.ref_at(4);
     while let Some(lp) = next_loop {
         loops_and_coedges.push(id(lp));
         let first = record(lp).ref_at(4).expect("a loop names a coedge");
@@ -1245,7 +1223,7 @@ fn face_surface_reference(stream: &[u8]) -> ShellFace {
         surface_reference: at[0],
         offset: face.offset,
         loops_and_coedges,
-        shell: id(normalized[index].ref_at(5).expect("a face on a shell")),
+        shell: id(face.ref_at(5).expect("a face on a shell")),
     }
 }
 

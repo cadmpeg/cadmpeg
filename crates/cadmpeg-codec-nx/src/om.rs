@@ -554,7 +554,7 @@ pub(crate) struct NumericExpression<'a> {
 impl NumericExpression<'_> {
     /// Finite value when the expression is context-free arithmetic.
     pub(crate) fn constant_value(&self) -> Option<FiniteReal> {
-        evaluate_constant_expression(self.expression)
+        crate::formula::constant(self.expression)
     }
 }
 
@@ -2751,7 +2751,7 @@ pub(crate) fn expression_declaration_name(bytes: &[u8]) -> Option<ExpressionDecl
             continue;
         };
         let Some(name) = ParameterName::<_, u32>::parse(value) else {
-            if evaluate_constant_expression(value).is_some() && literal.replace(value).is_some() {
+            if crate::formula::constant(value).is_some() && literal.replace(value).is_some() {
                 multiple_literals = true;
             }
             continue;
@@ -4545,206 +4545,6 @@ fn numeric_expression_comment_is_valid(comment: &str) -> bool {
         && comment
             .bytes()
             .all(|byte| byte.is_ascii_graphic() || matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-}
-
-/// Evaluate the context-free arithmetic subset of NX numeric formulas.
-/// Names and function calls fail; they need the parameter graph.
-pub(crate) fn evaluate_constant_expression(text: &str) -> Option<cadmpeg_ir::scalar::FiniteReal> {
-    // This is the expression grammar's explicit operator stack. Do not turn
-    // nested parentheses or unary signs back into recursive descent: formula
-    // text is untrusted input, and a valid bounded record must not consume the
-    // decoder stack merely because its nesting is deep.
-    #[derive(Debug, Clone, Copy)]
-    enum Operator {
-        OpenParen,
-        Unary(u8),
-        Binary(u8),
-    }
-
-    impl Operator {
-        fn precedence(self) -> u8 {
-            match self {
-                Self::OpenParen => 0,
-                Self::Binary(b'+' | b'-') => 1,
-                Self::Binary(b'*' | b'/') => 2,
-                Self::Unary(_) => 3,
-                Self::Binary(b'^') => 4,
-                Self::Binary(_) => 0,
-            }
-        }
-
-        fn is_right_associative(self) -> bool {
-            matches!(self, Self::Unary(_) | Self::Binary(b'^'))
-        }
-    }
-
-    struct Parser<'a> {
-        bytes: &'a [u8],
-        at: usize,
-        values: Vec<FiniteReal>,
-        operators: Vec<Operator>,
-        expect_operand: bool,
-    }
-
-    impl Parser<'_> {
-        fn spaces(&mut self) {
-            while self.bytes.get(self.at).is_some_and(u8::is_ascii_whitespace) {
-                self.at += 1;
-            }
-        }
-
-        fn number(&mut self) -> Option<FiniteReal> {
-            self.spaces();
-            let start = self.at;
-            while self
-                .bytes
-                .get(self.at)
-                .is_some_and(|byte| byte.is_ascii_digit() || *byte == b'.')
-            {
-                self.at += 1;
-            }
-            if self
-                .bytes
-                .get(self.at)
-                .is_some_and(|byte| matches!(byte, b'e' | b'E'))
-            {
-                self.at += 1;
-                if self
-                    .bytes
-                    .get(self.at)
-                    .is_some_and(|byte| matches!(byte, b'+' | b'-'))
-                {
-                    self.at += 1;
-                }
-                let exponent = self.at;
-                while self.bytes.get(self.at).is_some_and(u8::is_ascii_digit) {
-                    self.at += 1;
-                }
-                (self.at > exponent).then_some(())?;
-            }
-            (self.at > start).then_some(())?;
-            let value: f64 = std::str::from_utf8(&self.bytes[start..self.at])
-                .ok()?
-                .parse()
-                .ok()?;
-            FiniteReal::new(value)
-        }
-
-        fn apply_top(&mut self) -> Option<()> {
-            let operator = self.operators.pop()?;
-            let value = match operator {
-                Operator::OpenParen => return None,
-                Operator::Unary(operator) => {
-                    let value = self.values.pop()?;
-                    match operator {
-                        b'+' => value,
-                        b'-' => value.negated(),
-                        _ => return None,
-                    }
-                }
-                Operator::Binary(operator) => {
-                    let right = self.values.pop()?;
-                    let left = self.values.pop()?;
-                    let (left, right) = (left.get(), right.get());
-                    let raw = match operator {
-                        b'+' => left + right,
-                        b'-' => left - right,
-                        b'*' => left * right,
-                        b'/' => left / right,
-                        b'^' => left.powf(right),
-                        _ => return None,
-                    };
-                    FiniteReal::new(raw)?
-                }
-            };
-            self.values.push(value);
-            Some(())
-        }
-
-        fn push_binary(&mut self, operator: u8) -> Option<()> {
-            let incoming = Operator::Binary(operator);
-            while self.operators.last().is_some_and(|top| {
-                !matches!(top, Operator::OpenParen)
-                    && (top.precedence() > incoming.precedence()
-                        || (top.precedence() == incoming.precedence()
-                            && !incoming.is_right_associative()))
-            }) {
-                self.apply_top()?;
-            }
-            self.operators.push(incoming);
-            self.expect_operand = true;
-            Some(())
-        }
-
-        fn close_group(&mut self) -> Option<()> {
-            while self
-                .operators
-                .last()
-                .is_some_and(|operator| !matches!(operator, Operator::OpenParen))
-            {
-                self.apply_top()?;
-            }
-            matches!(self.operators.pop(), Some(Operator::OpenParen)).then_some(())
-        }
-
-        fn parse(&mut self) -> Option<FiniteReal> {
-            while self.at < self.bytes.len() {
-                self.spaces();
-                if self.at == self.bytes.len() {
-                    break;
-                }
-                let byte = *self.bytes.get(self.at)?;
-                if self.expect_operand {
-                    match byte {
-                        b'+' | b'-' => {
-                            self.operators.push(Operator::Unary(byte));
-                            self.at += 1;
-                        }
-                        b'(' => {
-                            self.operators.push(Operator::OpenParen);
-                            self.at += 1;
-                        }
-                        _ => {
-                            let value = self.number()?;
-                            self.values.push(value);
-                            self.expect_operand = false;
-                        }
-                    }
-                } else {
-                    match byte {
-                        b'+' | b'-' | b'*' | b'/' | b'^' => {
-                            self.push_binary(byte)?;
-                            self.at += 1;
-                        }
-                        b')' => {
-                            self.close_group()?;
-                            self.at += 1;
-                        }
-                        _ => return None,
-                    }
-                }
-            }
-            if self.expect_operand {
-                return None;
-            }
-            while let Some(operator) = self.operators.last() {
-                if matches!(operator, Operator::OpenParen) {
-                    return None;
-                }
-                self.apply_top()?;
-            }
-            (self.values.len() == 1).then(|| self.values[0])
-        }
-    }
-
-    Parser {
-        bytes: text.as_bytes(),
-        at: 0,
-        values: Vec::new(),
-        operators: Vec::new(),
-        expect_operand: true,
-    }
-    .parse()
 }
 
 #[cfg(test)]

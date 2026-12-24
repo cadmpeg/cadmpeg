@@ -892,6 +892,81 @@ fn an_unstored_axis_on_no_line_is_the_one_surface_axis_on_a_profile_line() {
 }
 
 #[test]
+fn the_drawn_part_of_each_profile_curve_decides_the_side_of_a_surface_axis() {
+    use crate::design_read::sketches::{
+        EllipseRadii, SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
+    };
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::{Angle, Length};
+    let angle = |degrees: f64| Angle::new(degrees.to_radians()).unwrap();
+    let length = |value: f64| Length::new(value).unwrap();
+    // The whole circle passes 3 left of the axis `u = 0`.
+    let arc = |start: f64, end: f64| {
+        SketchGeometry::try_from(Geometry::Arc {
+            center: Point2::new(2.0, 10.0),
+            radius: length(5.0),
+            start_angle: angle(start),
+            end_angle: angle(end),
+        })
+        .unwrap()
+    };
+    let ellipse = |u: f64| {
+        SketchGeometry::try_from(Geometry::Ellipse {
+            center: Point2::new(u, 10.0),
+            major_angle: angle(0.0),
+            radii: EllipseRadii {
+                major_radius: length(4.0),
+                minor_radius: length(2.0),
+            },
+            bounds: None,
+        })
+        .unwrap()
+    };
+    let spline = |middle: f64| {
+        SketchGeometry::nurbs(
+            PcurveNurbs::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                vec![
+                    Point2::new(0.0, 0.0),
+                    Point2::new(middle, 10.0),
+                    Point2::new(0.0, 20.0),
+                ],
+                None,
+                false,
+            )
+            .unwrap(),
+        )
+    };
+    for (curve, one_sided) in [
+        (arc(-60.0, 60.0), true),
+        (arc(120.0, 240.0), false),
+        (ellipse(5.0), true),
+        (ellipse(3.0), false),
+        (spline(8.0), true),
+        (spline(-8.0), false),
+    ] {
+        let turn = derived(about([-5.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
+        let mut part = part(FULL, &rectangle(0.0), vec![turn]);
+        part.ir.geometry.surfaces = vec![cylinder("about-left", [0.0; 3], [0.0, 1.0, 0.0])];
+        part.read.sketch_entities.push(SketchEntity::new(
+            SketchEntityId::mint(entity("curve")).unwrap(),
+            SketchId::mint(SKETCH).unwrap(),
+            curve,
+        ));
+        if one_sided {
+            let revolve = read(&part, "Revolve1");
+            assert_eq!(axis_pick(&revolve).0, Some(entity("left")));
+        } else {
+            let revolve = partly_read(&part, "Revolve1", "the axis of a revolve");
+            assert!(axis_unread(&revolve));
+        }
+    }
+}
+
+#[test]
 fn a_partial_turn_without_a_stored_sense_states_no_span() {
     let derived = derived(sensed(about_y(), TurnSense::Stored));
     for turn in [about_y(), derived] {

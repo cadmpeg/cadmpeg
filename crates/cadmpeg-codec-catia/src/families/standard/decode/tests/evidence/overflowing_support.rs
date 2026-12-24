@@ -34,6 +34,7 @@ fn overflowing_cone_support(parameter_range: [f64; 2]) -> StandardEdgeSupport {
             crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(cone.clone()),
             crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(cone),
         ],
+        charts: <[_; 2]>::default(),
         pcurves: [line(0.0), line(1.0e308)],
         parameter_range,
     }

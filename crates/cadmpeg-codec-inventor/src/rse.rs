@@ -4,6 +4,7 @@
 use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{btree_map, BTreeMap, HashMap};
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
     CompoundEntry, CompoundSnapshot, CompoundStreamEntry, CompoundStreamId,
 };
@@ -14,7 +15,7 @@ use cadmpeg_ir::ids::{Identity, IdentityKey};
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
 use cadmpeg_ir::unknown::part::{Cause, Part};
 
-use crate::container::streams::Streams;
+use crate::container::streams::stream_part;
 use crate::database::{
     parse_database, parse_registry, parse_revisions, DatabaseHeader, ExtensionFailure,
     RevisionTable, RseDatabase, RseSchema, SegmentRegistry,
@@ -402,7 +403,7 @@ impl<'a> RseInventory<'a> {
     pub(crate) fn build(
         ctx: &DecodeContext<'a>,
         snapshot: &CompoundSnapshot<'a>,
-        streams: &mut Streams<'a>,
+        streams: &mut StreamLedger<'a>,
     ) -> Result<Self, CodecError> {
         let mut databases = Vec::new();
         let mut candidates = Vec::new();
@@ -430,24 +431,30 @@ impl<'a> RseInventory<'a> {
                 Some(stream) => {
                     let mut unread_schema = None;
                     let mut window: &[u8] = &[];
-                    let parsed = streams.read(ctx, snapshot, stream, "rse-database", |view| {
-                        window = view.window();
-                        match parse_database(ctx, view.window())? {
-                            DatabaseHeader::Supported(database) => Ok(database),
-                            DatabaseHeader::Unframed {
-                                schema,
-                                cause,
-                                detail,
-                            } => {
-                                let reason = DatabaseHeader::unframed_detail(schema, &detail);
-                                unread_schema = Some((schema, detail));
-                                Err(match cause {
-                                    Cause::Unreadable => CodecError::Malformed(reason),
-                                    Cause::Undecoded => CodecError::NotImplemented(reason),
-                                })
+                    let parsed = streams.read(
+                        ctx,
+                        snapshot,
+                        stream,
+                        stream_part(stream, "rse-database"),
+                        |view| {
+                            window = view.window();
+                            match parse_database(ctx, view.window())? {
+                                DatabaseHeader::Supported(database) => Ok(database),
+                                DatabaseHeader::Unframed {
+                                    schema,
+                                    cause,
+                                    detail,
+                                } => {
+                                    let reason = DatabaseHeader::unframed_detail(schema, &detail);
+                                    unread_schema = Some((schema, detail));
+                                    Err(match cause {
+                                        Cause::Unreadable => CodecError::Malformed(reason),
+                                        Cause::Undecoded => CodecError::NotImplemented(reason),
+                                    })
+                                }
                             }
-                        }
-                    });
+                        },
+                    )?;
                     match parsed {
                         Ok(database) => {
                             if let Some(failure) = &database.extension_failure {
@@ -483,7 +490,7 @@ impl<'a> RseInventory<'a> {
                         token.as_str()
                     ))
                 });
-                streams.inventory(snapshot, entry, kind, unread)?;
+                streams.inventory(snapshot, entry, stream_part(entry, kind), unread.as_ref())?;
             }
         }
         // The registry takes the grammar of the schema the `RSeDb` streams
@@ -504,9 +511,13 @@ impl<'a> RseInventory<'a> {
                     DatabaseState::Unframed { .. } | DatabaseState::Unreadable(_) => None,
                 })
                 .map_or(ParsedState::Absent, ParsedState::Parsed),
-            Some(stream) => match streams.read(ctx, snapshot, stream, "rse-table", |view| {
-                parse_registry(ctx, view.window(), schema)
-            }) {
+            Some(stream) => match streams.read(
+                ctx,
+                snapshot,
+                stream,
+                stream_part(stream, "rse-table"),
+                |view| parse_registry(ctx, view.window(), schema),
+            )? {
                 Ok(value) => ParsedState::Parsed(value),
                 Err(error) => ParsedState::Unavailable(crate::issue_detail(error)?),
             },
@@ -518,9 +529,13 @@ impl<'a> RseInventory<'a> {
         });
         let revisions = match revision_stream {
             None => ParsedState::Absent,
-            Some(stream) => match streams.read(ctx, snapshot, stream, "rse-table", |view| {
-                parse_revisions(view.window())
-            }) {
+            Some(stream) => match streams.read(
+                ctx,
+                snapshot,
+                stream,
+                stream_part(stream, "rse-table"),
+                |view| parse_revisions(view.window()),
+            )? {
                 Ok(value) => ParsedState::Parsed(value),
                 Err(error) => ParsedState::Unavailable(crate::issue_detail(error)?),
             },
@@ -550,7 +565,7 @@ impl<'a> RseInventory<'a> {
                             CodecError::Malformed("RSe metadata stream handle is absent".into())
                         })
                         .and_then(|entry| {
-                            streams.read(ctx, snapshot, entry, "rse-metadata", |view| {
+                            streams.read(ctx, snapshot, entry, stream_part(entry, "rse-metadata"), |view| {
                                 read_meta_stream(ctx, view, &mut declared, Some(pair.token.as_str())).map_err(|error| {
                                     if declared.as_ref().is_some_and(|header| !header.is_verified())
                                         && matches!(error, CodecError::Malformed(_) | CodecError::Truncated { .. })
@@ -563,6 +578,7 @@ impl<'a> RseInventory<'a> {
                                     }
                                 })
                             })
+                            .flatten()
                         });
                     let meta = match meta {
                         Ok(meta) => SegmentMetaState::Parsed(Box::new(meta)),
@@ -577,9 +593,10 @@ impl<'a> RseInventory<'a> {
                             CodecError::Malformed("RSe bulk stream handle is absent".into())
                         })
                         .and_then(|entry| {
-                            streams.read(ctx, snapshot, entry, "rse-bulk", |view| {
+                            streams.read(ctx, snapshot, entry, stream_part(entry, "rse-bulk"), |view| {
                                 parse_bulk_stream(ctx, view)
                             })
+                            .flatten()
                         });
                     let bulk = match bulk {
                         Ok(bulk) => SegmentBulkState::Framed(bulk),
@@ -633,7 +650,12 @@ impl<'a> RseInventory<'a> {
                             token.as_str()
                         ))
                     });
-                    streams.inventory(snapshot, entry, kind, unread)?;
+                    streams.inventory(
+                        snapshot,
+                        entry,
+                        stream_part(entry, kind),
+                        unread.as_ref(),
+                    )?;
                 }
             }
         }
@@ -814,7 +836,7 @@ fn remove_class_offsets<'a>(
 fn frame_segment_records<'a>(
     ctx: &DecodeContext<'a>,
     segments: Vec<SegmentDescriptor<'a, BulkEnvelope<'a>>>,
-    streams: &mut Streams<'a>,
+    streams: &mut StreamLedger<'a>,
 ) -> Result<Vec<SegmentDescriptor<'a>>, CodecError> {
     segments
         .into_iter()
@@ -1384,6 +1406,7 @@ mod tests {
 
     use cadmpeg_test_support::bytes::push_lp_utf16;
 
+    use cadmpeg_container::compound::ledger::StreamLedger;
     use cadmpeg_container::compound::CompoundSnapshot;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use flate2::write::ZlibEncoder;
@@ -1416,12 +1439,8 @@ mod tests {
                 DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
                     .expect("fixture context");
             let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound fixture");
-            let inventory = RseInventory::build(
-                &ctx,
-                &snapshot,
-                &mut crate::container::streams::Streams::default(),
-            )
-            .expect("RSe fixture");
+            let inventory = RseInventory::build(&ctx, &snapshot, &mut StreamLedger::default())
+                .expect("RSe fixture");
             let segment = inventory
                 .segments
                 .iter()
@@ -1474,12 +1493,8 @@ mod tests {
                 DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
                     .expect("fixture context");
             let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound fixture");
-            let inventory = RseInventory::build(
-                &ctx,
-                &snapshot,
-                &mut crate::container::streams::Streams::default(),
-            )
-            .expect("RSe fixture");
+            let inventory = RseInventory::build(&ctx, &snapshot, &mut StreamLedger::default())
+                .expect("RSe fixture");
             let segment = inventory
                 .segments
                 .iter()
@@ -1514,12 +1529,9 @@ mod tests {
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
                 .expect("database fixture context");
         let snapshot = CompoundSnapshot::new(&setup_ctx, root).expect("compound fixture");
-        let mut inventory = RseInventory::build(
-            &setup_ctx,
-            &snapshot,
-            &mut crate::container::streams::Streams::default(),
-        )
-        .expect("RSe fixture");
+        let mut inventory =
+            RseInventory::build(&setup_ctx, &snapshot, &mut StreamLedger::default())
+                .expect("RSe fixture");
         let descriptor = &mut inventory.databases[0];
         assert!(descriptor.issue_detail().is_some(), "unframed issue");
         descriptor.state = super::DatabaseState::Unreadable("bad".into());

@@ -2,7 +2,10 @@
 //! The motion of an assembly joint: its freedoms and its limits.
 
 use crate::records::identity::Located;
+use cadmpeg_core::nonblank_literal;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::construction::FrameAxis;
+use cadmpeg_ir::design::ops::shared::JointMotion;
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_limits, DesignJointLimitLanes, "limits");
@@ -50,8 +53,9 @@ pub(crate) struct DesignJointMotion {
     /// lanes that read are kept in `freedoms`; the motion is not decoded.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) lanes_malformed: bool,
-    /// The limit lanes after the joint record's first self-reference: those
-    /// of the first freedom.
+    /// The limit lanes after the first self-reference of the joint record that
+    /// opens a lane, or after the first one where none does: those of the first
+    /// freedom.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -66,6 +70,78 @@ pub(crate) struct DesignJointMotion {
         deserialize_with = "deserialize_activation"
     )]
     pub(crate) activation: Option<DesignJointActivation>,
+}
+
+/// What one freedom code of a joint leaves free, in the stored connector
+/// frames.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum FreeAxis {
+    Rotation(FrameAxis),
+    Translation(FrameAxis),
+    /// The pitch, yaw, or roll of a ball joint. The motion record does not
+    /// state its direction.
+    Ball,
+}
+
+impl FreeAxis {
+    pub(crate) fn of(code: u32) -> Option<Self> {
+        Some(match code {
+            0 => Self::Rotation(FrameAxis::X),
+            1 => Self::Rotation(FrameAxis::Y),
+            2 => Self::Rotation(FrameAxis::Z),
+            3..=5 => Self::Ball,
+            6 => Self::Translation(FrameAxis::X),
+            7 => Self::Translation(FrameAxis::Y),
+            8 => Self::Translation(FrameAxis::Z),
+            _ => return None,
+        })
+    }
+}
+
+impl DesignJointMotion {
+    /// The kind of motion that the freedom codes state together.
+    pub(crate) fn kind(&self) -> JointMotion {
+        use FreeAxis::{Rotation, Translation};
+        let codes = self
+            .freedoms
+            .iter()
+            .map(|code| code.value)
+            .collect::<Vec<_>>();
+        let listed = || {
+            codes
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        if self.lanes_malformed {
+            return JointMotion::Native(nonblank_literal!("f3d:freedom:malformed:{}", listed()));
+        }
+        let axes = codes
+            .iter()
+            .map(|code| FreeAxis::of(*code))
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default();
+        match (axes.as_slice(), codes.as_slice()) {
+            (_, []) => JointMotion::Rigid,
+            ([Rotation(axis)], _) => JointMotion::Revolute { axis: *axis },
+            ([Translation(axis)], _) => JointMotion::Slider { axis: *axis },
+            ([Rotation(axis), Translation(slide)], _) if axis == slide => {
+                JointMotion::Cylindrical { axis: *axis }
+            }
+            ([Rotation(axis), Translation(slide)], _) => JointMotion::PinSlot {
+                axis: *axis,
+                slide: *slide,
+            },
+            ([Rotation(axis), Translation(first), Translation(second)], _)
+                if axis != first && axis != second && first != second =>
+            {
+                JointMotion::Planar { axis: *axis }
+            }
+            (_, [3, 4, 5]) => JointMotion::Ball,
+            _ => JointMotion::Native(nonblank_literal!("f3d:freedom:{}", listed())),
+        }
+    }
 }
 
 /// The entry words of the motion record of a further occurrence of a joint.
