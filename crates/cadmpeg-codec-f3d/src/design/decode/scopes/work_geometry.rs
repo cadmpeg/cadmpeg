@@ -4,7 +4,6 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::{marked_record_reference, rigid_transform_at};
-use crate::bytes::f64s_at;
 use crate::layout::joint_origin_legacy_class_337_266_frame as joint_origin_class_337_266;
 use crate::layout::work_plane_direct_352_matrix_frame as work_plane_direct_352;
 use crate::layout::work_plane_direct_363_matrix_frame as work_plane_direct_363;
@@ -236,14 +235,7 @@ pub(super) fn exact_work_plane_frame(
                 }
                 _ => continue,
             };
-            let values = f64s_at::<16>(bytes, matrix_at)?;
-            let mut transform = [[0.0; 4]; 4];
-            for (ordinal, value) in values.into_iter().enumerate() {
-                transform[ordinal / 4][ordinal % 4] = value;
-            }
-            let Ok(transform) =
-                crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform)
-            else {
+            let Some(transform) = rigid_transform_at(bytes, matrix_at) else {
                 continue;
             };
             if candidate
@@ -336,13 +328,8 @@ pub(super) fn exact_joint_origin_frame(
                         ..start + joint_origin_class_337_266::MATRIX,
                 ) == Some(&joint_origin_class_337_266::MATRIX_PREFIX_VALUE)
             {
-                let values = f64s_at::<16>(bytes, start + joint_origin_class_337_266::MATRIX)?;
-                let mut transform = [[0.0; 4]; 4];
-                for (ordinal, value) in values.into_iter().enumerate() {
-                    transform[ordinal / 4][ordinal % 4] = value;
-                }
-                if let Ok(transform) =
-                    crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform)
+                if let Some(transform) =
+                    rigid_transform_at(bytes, start + joint_origin_class_337_266::MATRIX)
                 {
                     if candidate
                         .replace(ScopePlacementFrame {
@@ -365,14 +352,7 @@ pub(super) fn exact_joint_origin_frame(
                 && bytes.get(start + 11..start + 45) == Some(&[0; 34])
                 && bytes.get(start + 45..start + 49) == Some(&[1, 1, 0, 0])
             {
-                let values = f64s_at::<16>(bytes, start + 49)?;
-                let mut transform = [[0.0; 4]; 4];
-                for (ordinal, value) in values.into_iter().enumerate() {
-                    transform[ordinal / 4][ordinal % 4] = value;
-                }
-                if let Ok(transform) =
-                    crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform)
-                {
+                if let Some(transform) = rigid_transform_at(bytes, start + 49) {
                     if candidate
                         .replace(ScopePlacementFrame {
                             transform,
@@ -393,14 +373,7 @@ pub(super) fn exact_joint_origin_frame(
                 continue;
             }
             let reference = marked_record_reference(bytes, start + 45)?;
-            let values = f64s_at::<16>(bytes, start + 60)?;
-            let mut transform = [[0.0; 4]; 4];
-            for (ordinal, value) in values.into_iter().enumerate() {
-                transform[ordinal / 4][ordinal % 4] = value;
-            }
-            let Ok(transform) =
-                crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform)
-            else {
+            let Some(transform) = rigid_transform_at(bytes, start + 60) else {
                 continue;
             };
             if candidate

@@ -380,14 +380,16 @@ fn design_projection_gaps(
         .iter()
         .filter_map(|scope| Some((crate::ids::native_stream(&scope.id)?, scope.record_index)))
         .collect::<std::collections::HashSet<_>>();
+    let item_owners = crate::design::parameters::item_owners(&native.design_feature_timelines);
     let resolved_owners = native
         .design_parameter_owners
         .iter()
         .filter_map(|owner| {
             let stream = crate::ids::native_stream(owner.id())?;
-            scope_keys
-                .contains(&(stream, owner.scope_record_index()))
-                .then_some((stream, owner.record_index()))
+            let item = u64::from(owner.scope_record_index());
+            (scope_keys.contains(&(stream, owner.scope_record_index()))
+                || item_owners.contains(&(stream, item, u64::from(owner.record_index()))))
+            .then_some((stream, owner.record_index()))
         })
         .collect::<std::collections::HashSet<_>>();
     let projected_constraint_refs = sketches
@@ -1088,7 +1090,7 @@ fn report_design_projection_gaps(
             &mut report.losses,
             F3dLossCode::HistoryOnlyBodyOmitted,
             format_args!(
-                "{} Design body-map pair(s) name a body outside the current model: every Body container omits its entity and its browser node is hidden. The body stays in the named BREP blob and in the native body map, and does not reach `geometry.bodies`.",
+                "{} Design body-map pair(s) name a body outside the current model: every Body container omits its entity and its browser node is hidden. The body stays in the named BREP blob and in the native body map, and does not reach `geometry.bodies`; the appearance, physical material and display name of its body-presentation record stay native with it.",
                 gaps.history_only_body_bindings
             ),
         );
@@ -1616,6 +1618,29 @@ pub(crate) fn saved_free_edge_bodies_loss(
     (count != 0).then(|| F3dLossCode::SavedFreeEdgeBodyUnowned.note(format!(
         "{count} saved free-edge bodies have no product-definition owner; their component placement is not assigned."
     )))
+}
+
+/// Whether the Design streams name a body that can be in the current model: a
+/// body-map pair that is not history-only, or a `BodiesRoot` member that no
+/// history-only pair of its stream names.
+fn declares_current_body(
+    bindings: &[crate::records::bodies::DesignBodyBinding],
+    members: &[crate::records::bodies::DesignBodyMember],
+) -> bool {
+    let past = bindings
+        .iter()
+        .filter(|binding| binding.history_only)
+        .map(|binding| {
+            (
+                crate::ids::native_stream(binding.id()),
+                binding.entity_suffix,
+            )
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    bindings.iter().any(|binding| !binding.history_only)
+        || members.iter().any(|member| {
+            !past.contains(&(crate::ids::native_stream(member.id()), member.entity_suffix))
+        })
 }
 
 impl FinalizePath {
@@ -2440,8 +2465,7 @@ impl<'a> F3dDecodeSession<'a> {
         );
         let bodies = finalize_path.component_bodies(
             &self.ir.geometry.bodies,
-            !prereqs.design_body_members.is_empty()
-                || !prereqs.design_body_bindings.is_empty()
+            declares_current_body(&prereqs.design_body_bindings, &prereqs.design_body_members)
                 || container::text_brep_names(scan).next().is_some(),
         );
         let hidden_bodies = self
@@ -3115,7 +3139,7 @@ fn standalone(
         ctx,
         token,
         &mut decoded.ir,
-        &decoded.joints,
+        &mut decoded.joints,
         operations,
         &mut decoded.body.losses,
     )?;

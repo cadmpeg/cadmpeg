@@ -73,7 +73,7 @@ fn losses(members: &[u32], read: &[u32]) -> Vec<(String, String)> {
             sketches: &[first, second],
             spatial_sketches: &[],
             entities: &[],
-            arrangements: &Arrangements::default(),
+            trimmed: &TrimmedRegions::within(1.0e-6),
             linear_tolerance: 1.0e-6,
         },
     );

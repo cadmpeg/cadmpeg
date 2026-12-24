@@ -8,13 +8,10 @@ use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
 use super::node::{Node, NodeKind};
 use super::{PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind};
-
-/// Unit-length and orthogonality bound of a stored work-geometry frame.
-const EPS_WORK_GEOMETRY_FRAME: f64 = 1.0e-10;
 
 /// Internal centimetres to model millimetres.
 const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
@@ -88,20 +85,15 @@ pub(crate) fn frame<'a>(
         return None;
     }
     let [x, y, z] = [axes[0].direction, axes[1].direction, axes[2].direction];
-    let (xv, yv, zv) = (Vector3::from(x), Vector3::from(y), Vector3::from(z));
-    if xv.dot(yv).abs() > EPS_WORK_GEOMETRY_FRAME
-        || yv.dot(zv).abs() > EPS_WORK_GEOMETRY_FRAME
-        || zv.dot(xv).abs() > EPS_WORK_GEOMETRY_FRAME
-        || xv.cross(yv).dot(zv) < 1.0 - EPS_WORK_GEOMETRY_FRAME
-    {
-        return None;
-    }
-    Some(FrameValue {
+    let frame = FrameValue {
         origin: points[0],
         x_axis: x,
         y_axis: y,
         z_axis: z,
-    })
+    };
+    frame
+        .is_orthonormal(&Tolerances::default())
+        .then_some(frame)
 }
 
 /// One loss per history work axis, work point, or user coordinate system

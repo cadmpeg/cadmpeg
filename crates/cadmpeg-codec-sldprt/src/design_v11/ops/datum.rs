@@ -18,11 +18,10 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
 
 use super::super::read::Read;
 use super::super::typed::{listed, named};
@@ -300,7 +299,7 @@ fn element(record: &records::Feature, read: &Read<'_>) -> Option<DatumElement> {
                 None => {
                     let value = plane
                         .frame
-                        .and_then(|frame| plane_value(frame, read.angular));
+                        .and_then(|frame| plane_value(frame, &read.tolerances));
                     match value {
                         Some(value) if plane.fixed => resolved(value),
                         value => following(value),
@@ -319,7 +318,7 @@ fn element(record: &records::Feature, read: &Read<'_>) -> Option<DatumElement> {
             datums
                 .frames
                 .get(&record.id)
-                .and_then(|frame| frame_value(*frame, read.angular)),
+                .and_then(|frame| frame_value(*frame, &read.tolerances)),
         )),
         _ => return None,
     })
@@ -425,7 +424,7 @@ fn offset_plane(
         Some(OffsetReference::Plane(plane)) => datum_pick(plane).unwrap_or_else(unread),
         Some(OffsetReference::Face(face)) => face_pick(Some(face)),
         Some(OffsetReference::Support(_)) if plane.face.is_some() => face_pick(plane.face.as_ref()),
-        Some(OffsetReference::Support(support)) => plane_value(*support, read.angular)
+        Some(OffsetReference::Support(support)) => plane_value(*support, &read.tolerances)
             .map_or_else(unread, |plane| {
                 InputReference::Built(Box::new(AnyConstruction::Plane(resolved(plane))))
             }),
@@ -434,7 +433,7 @@ fn offset_plane(
     let value = placed
         .or_else(|| read.datums.placed.get(&record.id).copied())
         .or(plane.frame)
-        .and_then(|frame| plane_value(frame, read.angular));
+        .and_then(|frame| plane_value(frame, &read.tolerances));
     Construction {
         inputs: vec![ConstructionInput {
             role: Some(InputRole {
@@ -545,43 +544,33 @@ fn unread() -> InputReference {
     })
 }
 
-/// The plane of `frame`, where its u axis is perpendicular to its normal
-/// within the angular tolerance `angular`.
+/// The plane of `frame`, where a design with these tolerances admits it.
 pub(super) fn plane_value(
     (origin, normal, u_axis): PlaneFrame,
-    angular: f64,
+    tolerances: &Tolerances,
 ) -> Option<PlaneValue> {
     let value = PlaneValue {
         origin: FinitePoint3::new(origin)?,
         normal: unit(normal)?,
         x_axis: unit(u_axis)?,
     };
-    (Vector3::from(value.x_axis)
-        .dot(Vector3::from(value.normal))
-        .abs()
-        <= angular.portable_sin())
-    .then_some(value)
+    value.is_orthonormal(tolerances).then_some(value)
 }
 
 fn unit(direction: Vector3) -> Option<UnitVector3> {
     UnitVector3::normalized_nonzero(FiniteVector3::new(direction)?)
 }
 
-/// The coordinate system of `frame`, where its axes are orthonormal and
-/// right-handed within the angular tolerance `angular`.
-fn frame_value((origin, x, y, z): AxesFrame, angular: f64) -> Option<FrameValue> {
-    let tolerance = angular.portable_sin();
+/// The coordinate system of `frame`, where a design with these tolerances
+/// admits it.
+fn frame_value((origin, x, y, z): AxesFrame, tolerances: &Tolerances) -> Option<FrameValue> {
     let frame = FrameValue {
         origin: FinitePoint3::new(origin)?,
         x_axis: UnitVector3::new(x)?,
         y_axis: UnitVector3::new(y)?,
         z_axis: UnitVector3::new(z)?,
     };
-    (x.dot(y).abs() <= tolerance
-        && y.dot(z).abs() <= tolerance
-        && z.dot(x).abs() <= tolerance
-        && x.cross(y).dot(z) >= 1.0 - tolerance)
-        .then_some(frame)
+    frame.is_orthonormal(tolerances).then_some(frame)
 }
 
 /// A construction that follows references the decoder does not read, and

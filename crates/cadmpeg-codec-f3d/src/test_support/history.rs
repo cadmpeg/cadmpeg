@@ -514,6 +514,44 @@ pub(crate) fn four_face_bounded_operand() -> crate::records::topology::face::Des
     operand
 }
 
+/// [`four_face_bounded_operand`] with a standard recipe prefix.
+pub(crate) fn standard_prefix_operand() -> crate::records::topology::face::DesignFaceOperand {
+    let mut operand = four_face_bounded_operand();
+    let mut prefix = vec![0; 10];
+    for value in [1u32, 3, 4] {
+        prefix.extend_from_slice(&value.to_le_bytes());
+    }
+    operand.recipe_prefix_bytes = prefix.into();
+    operand
+}
+
+/// [`standard_prefix_operand`] where the third prefix operand names a face
+/// that the topology does not hold: the nodes bind two of the three edges of
+/// face 100.
+pub(crate) fn changed_boundary_operand() -> crate::records::topology::face::DesignFaceOperand {
+    let mut operand = standard_prefix_operand();
+    operand.recipe_references[2].token = "gone".into();
+    operand.recipe_references[2].candidate_faces.clear();
+    operand
+}
+
+/// The tag group with which `face` carries the name `token` of `references`.
+pub(crate) fn face_name_tag(
+    face: i64,
+    token: &str,
+    references: &[i64],
+) -> crate::history_records::AsmHistoricalPersistentSubentityTag {
+    crate::history_records::AsmHistoricalPersistentSubentityTag {
+        entity_kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind::Face,
+        entity_ref: face,
+        selector: 1,
+        token: token.into(),
+        token_integer: 0,
+        design_references: references.to_vec(),
+        ordinal: 0,
+    }
+}
+
 /// A cylinder of the faces `cap`, `wall` and `opposite`, where edge 10 bounds
 /// `cap` and edge 20 bounds `opposite`.
 pub(crate) fn cylinder_topology(cap: i64, wall: i64, opposite: i64) -> AsmHistoricalTopology {

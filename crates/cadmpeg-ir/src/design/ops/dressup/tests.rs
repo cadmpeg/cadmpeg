@@ -499,6 +499,7 @@ fn thickens() -> Vec<Thicken> {
                 outside: Some(literal(length(1.0))),
                 inside: Some(literal(length(-0.5))),
             }),
+            join: Some(OffsetJoin::Round),
             boolean: Some(Boolean::NewBody {}),
             native_options: options(),
             source_settings: settings(),
@@ -506,6 +507,7 @@ fn thickens() -> Vec<Thicken> {
         Thicken {
             faces: unread(),
             thickness: None,
+            join: None,
             boolean: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),

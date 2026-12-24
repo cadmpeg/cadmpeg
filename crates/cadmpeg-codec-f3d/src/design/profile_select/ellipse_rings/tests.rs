@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design::geometry::{closed_sketch_profiles, trimmed_sketch_region, ProfileGeometryWork};
+use crate::design::geometry::{closed_sketch_profiles, ProfileGeometryWork};
 use crate::design::profile_select::{region_members, ExtrudeProfileResolution};
+use crate::design::trimmed_regions::TrimmedRegions;
 use crate::records::topology::sketch_profile::{
     DesignRegionIncidence, DesignSketchProfileRegionMember,
 };
@@ -172,18 +173,14 @@ fn rings(fixture: &Fixture, regions: &[SketchProfileRegion]) -> Vec<BTreeSet<Ske
     else {
         panic!("one region of whole curves: {regions:?}");
     };
-    let holes = hole_boundaries
-        .iter()
-        .map(|hole| hole.to_vec())
-        .collect::<Vec<_>>();
-    let region = trimmed_sketch_region(
-        &fixture.sketch,
-        &fixture.entities,
-        outer_boundary,
-        &holes,
-        TOLERANCE,
-    )
-    .expect("a neutral region");
+    let region = TrimmedRegions::within(TOLERANCE)
+        .region(
+            &fixture.entities,
+            &fixture.sketch.id,
+            outer_boundary,
+            hole_boundaries,
+        )
+        .expect("a neutral region");
     std::iter::once(&region.outer)
         .chain(&region.holes)
         .map(|ring| {

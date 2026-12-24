@@ -139,6 +139,7 @@ fn the_history_of_the_identities_of_a_scope_is_its_bound_history() {
         &[],
         Default::default(),
         &histories,
+        &[],
         &mut Vec::new(),
     );
     assert_eq!(bindings[&scopes[0].id], histories[1].id);

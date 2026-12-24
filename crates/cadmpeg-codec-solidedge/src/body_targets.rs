@@ -55,16 +55,10 @@ pub(crate) fn project(
 
 /// The target slot of a hole or of an operation that combines with bodies.
 fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> {
-    let output = match operation {
-        FeatureOperation::Extrude(op) => &mut op.output,
-        FeatureOperation::Revolve(op) => &mut op.output,
-        FeatureOperation::Sweep(op) => &mut op.output,
-        FeatureOperation::HelicalSweep(op) => &mut op.output,
-        FeatureOperation::Loft(op) => &mut op.output,
-        FeatureOperation::Hole(op) => return Some(&mut op.targets),
-        _ => return None,
-    };
-    match &mut output.boolean {
+    if let FeatureOperation::Hole(op) = operation {
+        return Some(&mut op.targets);
+    }
+    match &mut operation.solid_output_mut()?.boolean {
         Some(Boolean::Apply { targets, .. }) => Some(targets),
         _ => None,
     }

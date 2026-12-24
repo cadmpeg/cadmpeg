@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::{
-    bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition,
+    bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition, OwnNameFace,
 };
 use crate::history::fallback_face::Withdrawals;
-use crate::history_records::{AsmDeltaState, AsmHistoricalPersistentSubentityTag, AsmHistory};
+use crate::history_records::{
+    AsmDeltaState, AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology, AsmHistory,
+};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -140,13 +142,20 @@ fn removed_faces(
 
 /// `removed_faces` for a scope of `kind`, with `edit` applied to the operand.
 /// The operation also changes face 101 where it keeps it.
-fn deletion_case(
+pub(super) fn deletion_case(
     kind: DesignFeatureKind,
     deleted: i64,
     complete: bool,
     linked: bool,
     edit: impl FnOnce(&mut DesignFaceOperand),
 ) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    let group = super::group(0x10_0000_0000, 21, 10);
+    transition_case(kind, &group, deleted, (complete, linked), edit)
+}
+
+/// The tetrahedron with one named tag for each face, and the same topology
+/// without face `deleted`.
+pub(super) fn deletion_topologies(deleted: i64) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let mut previous = tetrahedron_topology();
     for face in 0..4 {
         previous
@@ -173,6 +182,18 @@ fn deletion_case(
     result
         .persistent_subentity_tags
         .retain(|tag| tag.entity_ref != deleted);
+    (previous, result)
+}
+
+/// [`deletion_case`] for an operand of `group`.
+pub(super) fn transition_case(
+    kind: DesignFeatureKind,
+    group: &crate::records::topology::construction::DesignConstructionOperandGroup,
+    deleted: i64,
+    (complete, linked): (bool, bool),
+    edit: impl FnOnce(&mut DesignFaceOperand),
+) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossKind>) {
+    let (previous, result) = deletion_topologies(deleted);
     let mut operand = four_face_bounded_operand();
     if !complete {
         operand.recipe_nodes.pop();
@@ -221,15 +242,17 @@ fn deletion_case(
             topology: &previous,
             held: &held,
         },
-        &[super::group(0x10_0000_0000, 21, 10)],
+        std::slice::from_ref(group),
         &crate::history_records::fast_map::FastMap::default(),
         &mut FaceOperandCaches::default(),
         &mut withdrawals,
     )
     .unwrap();
+    let named = OwnNameFace::charge(&withdrawals.own_names, std::slice::from_ref(&operand));
     let codes = withdrawals
         .losses
         .into_iter()
+        .chain(named)
         .map(|loss| loss.code)
         .collect();
     (operand, codes)
@@ -298,7 +321,7 @@ fn a_delete_face_drops_the_face_of_its_complete_boundary_that_the_operation_keep
 
 /// The prefix bytes of a grouped reference frame of four groups, each with one
 /// operand that names `reference`.
-fn grouped_prefix(reference: u32) -> Vec<u8> {
+pub(super) fn grouped_prefix(reference: u32) -> Vec<u8> {
     let mut prefix = vec![0; 10];
     for value in [1u32, 4] {
         prefix.extend_from_slice(&value.to_le_bytes());

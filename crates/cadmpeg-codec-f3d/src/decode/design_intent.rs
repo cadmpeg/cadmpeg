@@ -978,6 +978,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let RelatedDesignOutcome {
         untyped_tracking_paths,
         losses: profile_losses,
+        mut own_names,
         given_up: related_given_up,
         mut scope_histories,
         scope_history_losses,
@@ -1130,7 +1131,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.design_dimension_locus_pairs = pairs?
         .try_into()
         .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
-    design.design_dimension_annotation_frames = annotations?;
+    let (annotations, past_a_position) = annotations?;
+    design.design_dimension_annotation_frames = annotations;
+    for (stream, count) in past_a_position {
+        losses.push(F3dLossCode::DimensionFrameIntervalAssumed.note(format!(
+            "{count} annotated dimension frame(s) in {stream} are read after a parameter and a Position scope without ordered references (f3d-open-items.md DR-4471)."
+        )));
+    }
     let typed_frames =
         frames::typed::decode_typed_dimension_frames(&dimension_inputs, headers, &mut losses)?;
     design
@@ -1209,6 +1216,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         history.compact_record_archive();
     }
     // These reads report source assumptions independently of the legacy feature projection.
+    for (stream, count) in crate::design::feature_project::scope_order::unplaced_positions(
+        &design.design_parameter_scopes,
+        timelines,
+    ) {
+        losses.push(F3dLossCode::FeaturePositionOrderAssumed.note(format!(
+            "{count} Position scope(s) without ordered references in {stream} take no place in the feature order, because the stream has no timeline (f3d-open-items.md DR-4471)."
+        )));
+    }
     let ordinals = crate::design::features::ordinals(&design.design_parameter_scopes, timelines);
     crate::design::features::read(
         &design.design_parameter_scopes,
@@ -1732,12 +1747,17 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut crate::history::extrude_target::Inputs {
             groups: &design.design_construction_operand_groups,
             operands: &mut design.design_face_operands,
+            own_names: &mut own_names,
             histories: &design.asm_histories,
             scope_histories: &scope_histories,
             linear_tolerance: geometry.tolerances.linear.get(),
             angular_tolerance: geometry.tolerances.angular.get(),
         },
     )?;
+    losses.extend(crate::history::face_operand_history::OwnNameFace::charge(
+        &own_names,
+        &design.design_face_operands,
+    ));
     losses.extend(target_losses);
     crate::history::extrude_faces::bind(
         &extrusions,
@@ -1756,7 +1776,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             scope_histories: &scope_histories,
         },
     )?;
-    let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
+    crate::history::trim_pieces::bind(
+        &mut design.design_surface_trim_operations,
+        &design.design_parameter_scopes,
+        &design.asm_histories,
+        &scope_histories,
+    );
+    let trimmed =
+        crate::design::trimmed_regions::TrimmedRegions::within(geometry.tolerances.linear.get());
     let selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
         &revolutions,
@@ -1767,7 +1794,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             bodies: &design.design_body_recipe_operands,
             sketches: &sketches.planar,
             entities: &sketches.entities,
-            arrangements: &arrangements,
+            trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
         },
     );
@@ -1823,7 +1850,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             sketches: &sketches.planar,
             spatial_sketches: &sketches.spatial,
             entities: &sketches.entities,
-            arrangements: &arrangements,
+            trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
         },
     ));
@@ -1979,6 +2006,8 @@ struct RelatedDesignOutcome {
     untyped_tracking_paths: usize,
     /// Profile and edge-selection loss notes.
     losses: Vec<LossNote>,
+    /// The faces that face recipes name, which the Extrude targets can settle.
+    own_names: Vec<crate::history::face_operand_history::OwnNameFace>,
     /// Sketch-container records given up as parts.
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     /// Bound scope-to-history map reused after `extend_related_design_records`.
@@ -2293,6 +2322,11 @@ fn extend_related_design_records(
         &design.design_record_headers,
         &prereqs.design_parameter_owners,
         &prereqs.construction_recipes,
+    )?;
+    crate::design::decode::scopes::mirror::bind_mirror_combine(
+        scan,
+        &mut design.design_parameter_scopes,
+        &prereqs.design_types,
     )?;
     design.design_extrude_selection_groups =
         crate::design::decode::operands::extrude_selections::decode_extrude_selection_groups(
@@ -2738,6 +2772,7 @@ fn extend_related_design_records(
             tags: geometry.persistent_subentity_tags,
         },
         &design.asm_histories,
+        timelines,
         &mut scope_history_losses,
     );
     let owner_sources = owner_sources_res?;
@@ -2823,24 +2858,9 @@ fn extend_related_design_records(
     swept.vertex_operands?;
     design.design_edge_treatment_vertex_operands = vertex_operands;
     let face_history_losses = swept.face_losses?;
-    crate::history::sketch_derivations::resolve_sketch_derivation_sources(
-        ctx,
-        scan,
-        &mut design.sketch_derivations,
-        &crate::history::sketch_derivations::SourceResolutionInputs {
-            scopes: &design.design_parameter_scopes,
-            timelines,
-            headers: &design.design_record_headers,
-            recipes: &prereqs.construction_recipes,
-            histories: &design.asm_histories,
-            scope_histories: &scope_histories,
-            sketch_points,
-            sketch_curves: sketch_curve_identities,
-        },
-    )?;
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
-    profile_losses.extend(face_history_losses);
+    profile_losses.extend(face_history_losses.losses);
     let shell_wall_selections = crate::history::shell_walls::bind_shell_wall_selections(
         &design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
@@ -2873,6 +2893,23 @@ fn extend_related_design_records(
             histories: &design.asm_histories,
         },
     )?);
+    let datum_inputs = crate::design::decode::operands::datum_inputs::read(
+        ctx,
+        scan,
+        &design.design_parameter_scopes,
+        crate::design::decode::operands::datum_inputs::DatumInputRecords {
+            headers: &design.design_record_headers,
+            recipes: &prereqs.construction_recipes,
+            sketch_points,
+            types: &prereqs.design_types,
+        },
+    )?;
+    crate::history::datum_inputs::bind(
+        &mut design.design_parameter_scopes,
+        datum_inputs,
+        timelines,
+        &design.asm_histories,
+    )?;
     crate::history::selection::bind_mirror_selection_planes(
         &mut design.design_parameter_scopes,
         &design.design_construction_operand_groups,
@@ -2896,6 +2933,28 @@ fn extend_related_design_records(
         &mut profile_losses,
         &mut placement_given_up,
     )?;
+    crate::history::sketch_derivations::resolve_sketch_derivation_sources(
+        ctx,
+        scan,
+        &mut design.sketch_derivations,
+        &crate::history::sketch_derivations::SourceResolutionInputs {
+            scopes: &design.design_parameter_scopes,
+            timelines,
+            headers: &design.design_record_headers,
+            recipes: &prereqs.construction_recipes,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            sketch_points,
+            sketch_curves: sketch_curve_identities,
+            sketch_placements: &design.design_sketch_placements,
+            foot_origins:
+                &crate::design::decode::placement_construction::work_planes::foot_origin_placements(
+                    &design.design_sketch_placements,
+                    &design.design_parameter_scopes,
+                    &design.design_placement_constructions,
+                ),
+        },
+    )?;
     let given_up = crate::design::decode::record::give_up_frames(ctx, scan, placement_given_up)?;
     let mut stream_lengths = std::collections::HashMap::new();
     for entry in scan
@@ -2916,6 +2975,11 @@ fn extend_related_design_records(
         recipes: &prereqs.construction_recipes,
         stream_lengths: &stream_lengths,
     };
+    design.design_parameter_companions =
+        crate::design::decode::parameters::bind_parameter_companion_payloads(
+            std::mem::take(&mut design.design_parameter_companions),
+            &companion_inputs,
+        );
     for (stream, count) in crate::design::decode::parameters::companions_past_a_parameter(
         &design.design_parameter_companions,
         &companion_inputs,
@@ -2924,11 +2988,14 @@ fn extend_related_design_records(
             "{count} parameter companion(s) in {stream} keep the records after a parameter with the null owner in their payload (f3d-open-items.md DR-4322)."
         )));
     }
-    design.design_parameter_companions =
-        crate::design::decode::parameters::bind_parameter_companion_payloads(
-            std::mem::take(&mut design.design_parameter_companions),
-            &companion_inputs,
-        );
+    for (stream, count) in crate::design::decode::parameters::companions_past_a_position(
+        &design.design_parameter_companions,
+        &companion_inputs,
+    ) {
+        profile_losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note(format!(
+            "{count} parameter companion(s) in {stream} keep a Position scope without ordered references and the records after it in their payload (f3d-open-items.md DR-4471)."
+        )));
+    }
     design.design_dimension_recipe_records =
         crate::design::decode::dimension_frames::decode_dimension_recipe_records(
             scan,
@@ -2949,6 +3016,7 @@ fn extend_related_design_records(
     Ok(RelatedDesignOutcome {
         untyped_tracking_paths,
         losses: profile_losses,
+        own_names: face_history_losses.own_names,
         given_up,
         scope_histories,
         scope_history_losses,

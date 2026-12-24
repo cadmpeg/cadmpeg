@@ -8,6 +8,8 @@ use crate::history_records::{
 };
 use std::collections::HashMap;
 
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+
 #[derive(Clone, Copy)]
 pub(crate) enum Carrier<'a> {
     Plane(&'a AsmHistoricalPlane),
@@ -17,10 +19,10 @@ pub(crate) enum Carrier<'a> {
 
 /// The face bindings and the plane, cylinder and cone rows of one state.
 pub(crate) struct StateRows<'a> {
-    bindings: HashMap<i64, Option<&'a AsmHistoricalCarrierBinding>>,
-    planes: HashMap<i64, Option<&'a AsmHistoricalPlane>>,
-    cylinders: HashMap<i64, Option<&'a AsmHistoricalCylinder>>,
-    cones: HashMap<i64, Option<&'a AsmHistoricalCone>>,
+    bindings: FastMap<i64, Option<&'a AsmHistoricalCarrierBinding>>,
+    planes: FastMap<i64, Option<&'a AsmHistoricalPlane>>,
+    cylinders: FastMap<i64, Option<&'a AsmHistoricalCylinder>>,
+    cones: FastMap<i64, Option<&'a AsmHistoricalCone>>,
 }
 
 impl<'a> StateRows<'a> {

@@ -1434,12 +1434,15 @@ fn close_rings(ir: &mut CadIr, arena: &Arena, ids: &BTreeSet<String>) {
     else {
         return;
     };
-    let removed = ids
+    let removed: Vec<_> = ids
         .iter()
         .flat_map(|id| records(&ir.geometry.coedges, id))
-        .map(|coedge| (coedge.id.as_str().to_owned(), coedge.radial_next.clone()))
+        .map(|coedge| (coedge.id.clone(), coedge.radial_next.clone()))
         .collect();
-    crate::topology::close_radial_rings(&mut ir.geometry.coedges, &removed);
+    crate::topology::radial_rings::close(
+        &mut ir.geometry.coedges,
+        removed.iter().map(|(id, next)| (id.as_str(), next)),
+    );
 }
 
 /// Closes the radial ring of each edge past its coedges of `lost`, which `ir`
