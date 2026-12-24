@@ -318,6 +318,8 @@ struct SurfacePatchQueueEntry {
     diameter: f64,
     sequence: usize,
     patch: RationalBezierSurfacePatch,
+    /// How often the first patch was split to give this one.
+    splits: u32,
     /// The refined parameters from the patch center and their distance,
     /// where they are already known.
     upper: Option<(FinitePoint2, f64)>,
@@ -807,6 +809,9 @@ fn complete_nurbs_surface_starts(
     // resource-cap: MAX_PATCHES = 4
     const MAX_PATCHES: usize = 1_000_000;
     const STACK_PATCH_CONTROLS: usize = 16;
+    /// The splits between two solves in a search for a fit. The control hull
+    /// alone excludes most patches, and a split costs much less than a solve.
+    const SPLITS_FOR_EACH_SOLVE: u32 = 4;
 
     let Some(patches) = rational_surface_residual_patches(surface, point, budget) else {
         return Ok(None);
@@ -970,6 +975,7 @@ fn complete_nurbs_surface_starts(
             diameter,
             sequence,
             patch,
+            splits: 0,
             upper: Some(upper),
         });
         sequence += 1;
@@ -985,6 +991,7 @@ fn complete_nurbs_surface_starts(
             lower_bound,
             diameter,
             patch,
+            splits,
             upper,
             ..
         } = entry;
@@ -1000,46 +1007,57 @@ fn complete_nurbs_surface_starts(
             break;
         }
         let parameters = center(&patch);
-        let upper = match upper {
-            Some(upper) => Some(upper),
-            None => refined_upper(parameters, patch.u_domain.into(), patch.v_domain.into())?,
-        };
-        let Some((upper_parameters, center_distance)) = upper else {
-            return Ok(None);
-        };
-        if fit_tolerance.is_some_and(|tolerance| center_distance <= tolerance) {
-            return Ok(Some(vec![upper_parameters]));
-        }
-        let upper_tolerance = 128.0
-            * f64::EPSILON
-            * center_distance
-                .abs()
-                .max(best_distance.abs())
-                .max(distance_tolerance);
-        if center_distance < best_distance && best_distance - center_distance > upper_tolerance {
-            best_distance = center_distance;
-            best_upper_parameters.clear();
-        }
-        if (center_distance - best_distance).abs() <= upper_tolerance {
-            best_upper_parameters.push(upper_parameters);
-        }
         let u_divisible =
             parameters.u != patch.u_domain.lower() && parameters.u != patch.u_domain.upper();
         let v_divisible =
             parameters.v != patch.v_domain.lower() && parameters.v != patch.v_domain.upper();
-        if !u_divisible && !v_divisible {
+        let divisible = u_divisible || v_divisible;
+        let upper = if upper.is_none()
+            && (fit_tolerance.is_none()
+                || !divisible
+                || splits.is_multiple_of(SPLITS_FOR_EACH_SOLVE))
+        {
+            let solved = refined_upper(parameters, patch.u_domain.into(), patch.v_domain.into())?;
+            if solved.is_none() {
+                return Ok(None);
+            }
+            solved
+        } else {
+            upper
+        };
+        if let Some((upper_parameters, center_distance)) = upper {
+            if fit_tolerance.is_some_and(|tolerance| center_distance <= tolerance) {
+                return Ok(Some(vec![upper_parameters]));
+            }
+            let upper_tolerance = 128.0
+                * f64::EPSILON
+                * center_distance
+                    .abs()
+                    .max(best_distance.abs())
+                    .max(distance_tolerance);
+            if center_distance < best_distance && best_distance - center_distance > upper_tolerance
+            {
+                best_distance = center_distance;
+                best_upper_parameters.clear();
+            }
+            if (center_distance - best_distance).abs() <= upper_tolerance {
+                best_upper_parameters.push(upper_parameters);
+            }
+            if divisible
+                && fit_tolerance.is_none()
+                && (diameter <= distance_tolerance
+                    || center_distance - lower_bound <= distance_tolerance)
+            {
+                terminal.push((upper_parameters, lower_bound));
+                continue;
+            }
+        }
+        if !divisible {
             for u in patch.u_domain.finite_endpoints() {
                 for v in patch.v_domain.finite_endpoints() {
                     terminal.push((FinitePoint2::from_coordinates(u, v), lower_bound));
                 }
             }
-            continue;
-        }
-        if fit_tolerance.is_none()
-            && (diameter <= distance_tolerance
-                || center_distance - lower_bound <= distance_tolerance)
-        {
-            terminal.push((upper_parameters, lower_bound));
             continue;
         }
         let project = |homogeneous: [f64; 4]| {
@@ -1100,6 +1118,7 @@ fn complete_nurbs_surface_starts(
                 diameter,
                 sequence,
                 patch,
+                splits: splits + 1,
                 upper: None,
             });
             sequence += 1;

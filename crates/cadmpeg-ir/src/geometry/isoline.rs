@@ -62,7 +62,8 @@ impl IsolineCurve {
     /// The parameter of the curve at the surface parameter `t`.
     #[must_use]
     pub fn parameter(&self, t: f64) -> f64 {
-        self.speed.mul_add(t, self.shift)
+        // Without fusion, so that a line starts at exactly zero.
+        self.speed * t + self.shift
     }
 }
 

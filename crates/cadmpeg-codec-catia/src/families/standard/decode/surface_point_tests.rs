@@ -97,8 +97,7 @@ fn a_chart_with_unequal_scales_holds_its_points() {
 /// Two long flanks turn back beside a wall whose knot span is narrow. The
 /// poles nearest to the middle of the wall belong to the flanks, and no local
 /// search from a flank reaches the wall.
-#[test]
-fn a_point_on_a_wall_in_a_narrow_span_is_found() {
+pub(super) fn narrow_wall() -> NurbsSurface {
     let flank = |z: f64| (0..15_u8).map(move |step| [13.0 + f64::from(step), z]);
     let mut profile: Vec<[f64; 2]> = flank(45.0).rev().collect();
     profile.extend([[10.0, 0.0], [10.0, 100.0]]);
@@ -110,7 +109,12 @@ fn a_point_on_a_wall_in_a_narrow_span_is_found() {
         at += if pair[0][0] == pair[1][0] { 1e-3 } else { 1.0 };
     }
     knots.extend([at, at]);
-    let sheet = extruded(1, knots, &profile, None);
+    extruded(1, knots, &profile, None)
+}
+
+#[test]
+fn a_point_on_a_wall_in_a_narrow_span_is_found() {
+    let sheet = narrow_wall();
     assert!(holds(&sheet, Point3::new(10.0, 0.5, 50.0)));
     assert!(!holds(&sheet, Point3::new(10.0 - 0.01, 0.5, 50.0)));
     assert!(!holds(&sheet, Point3::new(10.0 + 0.01, 0.5, 50.0)));

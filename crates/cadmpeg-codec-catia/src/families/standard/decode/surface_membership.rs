@@ -783,6 +783,10 @@ mod tests {
                 .unwrap()
                 .is_some_and(|d| d <= super::NURBS_SURFACE_MEMBERSHIP_TOLERANCE)
         };
+        let wall = super::super::surface_point_tests::narrow_wall();
+        crate::test_support::with_service_context(|ctx| {
+            println!("wall old {}", old(ctx, &wall, Point3::new(10.0, 0.5, 50.0)));
+        });
         let mut times = [[std::time::Duration::ZERO; 2]; 6];
         let mut worst = [std::time::Duration::ZERO; 2];
         let mut counts = [[0usize; 4]; 6];
