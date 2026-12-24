@@ -223,9 +223,30 @@ pub fn description_kind(description: &[u8]) -> DescriptionKind {
     }
 }
 
+/// The position, among the streams that follow a transmit stream in file order, of the mesh node
+/// sequence whose meshes the MESH records of that stream receive.
+///
+/// The mesh node sequence follows its transmit stream, so another transmit stream between the two
+/// receives the meshes in its place. A stream with no recognized body form does not part them.
+#[must_use]
+pub fn mesh_file_after(following: impl IntoIterator<Item = DescriptionKind>) -> Option<usize> {
+    for (position, kind) in following.into_iter().enumerate() {
+        match kind {
+            DescriptionKind::Mesh => return Some(position),
+            DescriptionKind::Partition | DescriptionKind::Deltas | DescriptionKind::Plain => {
+                return None
+            }
+            DescriptionKind::Unresolved => {}
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{description_kind, holds_no_node, read, DescriptionKind, TransmitForm};
+    use super::{
+        description_kind, holds_no_node, mesh_file_after, read, DescriptionKind, TransmitForm,
+    };
     use crate::test_support::transmit::transmit_header_of;
 
     /// A transmit header with schema `SCH_999_13006` and zero user fields,
@@ -288,6 +309,17 @@ mod tests {
         ] {
             assert_eq!(description_kind(description), expected, "{description:?}");
         }
+    }
+
+    #[test]
+    fn a_mesh_node_sequence_belongs_to_the_transmit_stream_before_it() {
+        use DescriptionKind::{Deltas, Mesh, Partition, Plain, Unresolved};
+        assert_eq!(mesh_file_after([Mesh, Mesh]), Some(0));
+        assert_eq!(mesh_file_after([Unresolved, Mesh]), Some(1));
+        for other in [Partition, Deltas, Plain] {
+            assert_eq!(mesh_file_after([other, Mesh]), None, "{other:?}");
+        }
+        assert_eq!(mesh_file_after([Unresolved]), None);
     }
 
     #[test]
