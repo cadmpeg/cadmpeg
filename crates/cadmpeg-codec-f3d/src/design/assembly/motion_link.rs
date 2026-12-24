@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use cadmpeg_ir::design::construction::FrameAxis;
+use cadmpeg_ir::design::ops::shared::JointMotion;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design::components::paths::LocalOccurrencePaths;
@@ -10,7 +12,7 @@ use crate::record_ids::neutral_assembly_joint_id;
 use crate::records::feature::joint_motion::DesignJointMotion;
 use crate::records::feature::motion_link::ROTATE_Z;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::feature::scope_joint::{JointForm, ScopeJoint};
+use crate::records::feature::scope_joint::{JointForm, ScopeJoint, ScopeMotion};
 
 pub(super) fn project(
     scopes: &[DesignParameterScope],
@@ -60,7 +62,13 @@ pub(super) fn project(
             let hinge = |index| {
                 let source = (*joint_scopes.get(&(stream, index))?)?;
                 let joint = joints.get(neutral_assembly_joint_id(source).as_str())?;
-                if !matches!(joint.form, JointForm::Revolute { .. }) {
+                if !matches!(
+                    &joint.form,
+                    JointForm::Motion(ScopeMotion {
+                        kind: JointMotion::Revolute { axis: FrameAxis::Z },
+                        ..
+                    })
+                ) {
                     return None;
                 }
                 if joint.connectors.iter().any(|connector| {

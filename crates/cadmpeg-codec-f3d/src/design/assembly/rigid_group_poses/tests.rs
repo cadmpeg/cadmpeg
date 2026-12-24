@@ -7,7 +7,6 @@ use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -20,7 +19,9 @@ use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
 };
-use crate::records::feature::scope_joint::{Connector, JointForm, Operand, ScopeJoint};
+use crate::records::feature::scope_joint::{
+    Connector, JointForm, Operand, ScopeJoint, ScopeMotion,
+};
 use crate::records::xref::{XrefCurrentPose, XrefReference};
 use crate::test_support::own_path_fixture::{listed_pose, own_pose};
 use crate::test_support::rigid_group_fixture::rigid_scope;
@@ -58,11 +59,7 @@ fn joint_pair(id: &str, scope: &str, first: Connector, second: Connector) -> Sco
     ScopeJoint {
         id: format!("f3d:model:joint#{id}").try_into().unwrap(),
         scope: scope.to_owned(),
-        form: JointForm::Fixed {
-            angle: FiniteReal::new(0.0).unwrap(),
-            offset: [FiniteReal::new(0.0).unwrap(); 3],
-            limits: None,
-        },
+        form: JointForm::Motion(ScopeMotion::RIGID),
         connectors: [first, second],
         sense: None,
         refused: false,

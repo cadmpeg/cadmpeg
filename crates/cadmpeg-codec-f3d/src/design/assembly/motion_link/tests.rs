@@ -37,9 +37,10 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
     let [first_id, second_id, coupling_id] =
         [&first, &second, &scope].map(neutral_assembly_joint_id);
     let hinge = |id: cadmpeg_ir::products::JointId, name| ScopeJoint {
-        form: JointForm::Revolute {
-            angle: FiniteReal::ZERO,
-        },
+        form: JointForm::Motion(ScopeMotion {
+            kind: JointMotion::Revolute { axis: FrameAxis::Z },
+            ..ScopeMotion::RIGID
+        }),
         ..ScopeJoint::fixed(
             id.as_str(),
             "",
