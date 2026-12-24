@@ -206,6 +206,17 @@ pub enum ParameterDefinition {
     Unset,
 }
 
+impl ParameterDefinition {
+    /// The expression that defines the parameter.
+    #[must_use]
+    pub const fn expression(&self) -> Option<&Expression> {
+        match self {
+            Self::Expression(expression) => Some(expression),
+            Self::Driven | Self::Assigned(_) | Self::Unset => None,
+        }
+    }
+}
+
 /// A parameter's cached value; the variant follows the parameter's kind.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
