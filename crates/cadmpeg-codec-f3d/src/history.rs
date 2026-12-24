@@ -85,6 +85,7 @@ mod face_support;
 mod fallback_face;
 pub(crate) mod fillet_blends;
 pub(crate) mod fragment_edge;
+mod full_round_center;
 pub(crate) mod history_bodies;
 pub(crate) mod linked_states;
 mod loop_index;

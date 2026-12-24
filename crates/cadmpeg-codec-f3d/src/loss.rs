@@ -738,6 +738,12 @@ pub(crate) enum F3dLossCode {
     FeatureFilletPaddingAssumed,
     /// The flag of a current Fillet flag run is zero. Its meaning is open.
     FeatureFilletRunFlagUnread,
+    /// A full-round Fillet retains identity references, a tail reference, a word, and a scalar whose meaning is open.
+    FeatureFilletFullRoundFieldsOpen,
+    /// A construction group that the prefix of a full-round Fillet does not list is read as a superseded pick.
+    FeatureFilletFullRoundGroupUnlistedAssumed,
+    /// The center face of a full-round Fillet is the deleted face that holds the stored center point.
+    FeatureFilletFullRoundCenterPointAssumed,
     /// Stored variable Fillet midpoint pairs are read in increasing edge position.
     FeatureFilletMidpointOrderAssumed,
     /// The support face of each offset of a two-offset Fillet set without a reversal byte is read under an assumption.
@@ -2239,6 +2245,13 @@ impl F3dLossCode {
             Self::FeatureBaseFeatureStateBodyAssumed => "feature.base-feature-state-body-assumed",
             Self::FeatureFilletPaddingAssumed => "feature.fillet-padding-assumed",
             Self::FeatureFilletRunFlagUnread => "feature.fillet-run-flag-unread",
+            Self::FeatureFilletFullRoundFieldsOpen => "feature.fillet-full-round-fields-open",
+            Self::FeatureFilletFullRoundGroupUnlistedAssumed => {
+                "feature.fillet-full-round-group-unlisted-assumed"
+            }
+            Self::FeatureFilletFullRoundCenterPointAssumed => {
+                "feature.fillet-full-round-center-point-assumed"
+            }
             Self::FeatureFilletMidpointOrderAssumed => "feature.fillet-midpoint-order-assumed",
             Self::FeatureFilletOffsetSideAssumed => "feature.fillet-offset-side-assumed",
             Self::FeatureFilletSetFlagAssumed => "feature.fillet-set-flag-assumed",
@@ -3270,6 +3283,9 @@ impl F3dLossCode {
             | Self::FeatureBaseFeatureStateBodyAssumed
             | Self::FeatureFilletPaddingAssumed
             | Self::FeatureFilletRunFlagUnread
+            | Self::FeatureFilletFullRoundFieldsOpen
+            | Self::FeatureFilletFullRoundGroupUnlistedAssumed
+            | Self::FeatureFilletFullRoundCenterPointAssumed
             | Self::FeatureFilletMemberEdgeOrderAssumed
             | Self::FeatureFilletMidpointOrderAssumed
             | Self::FeatureFilletOffsetSideAssumed
@@ -4007,6 +4023,9 @@ impl F3dLossCode {
             | Self::FeatureBaseFeatureStateBodyAssumed
             | Self::FeatureFilletPaddingAssumed
             | Self::FeatureFilletRunFlagUnread
+            | Self::FeatureFilletFullRoundFieldsOpen
+            | Self::FeatureFilletFullRoundGroupUnlistedAssumed
+            | Self::FeatureFilletFullRoundCenterPointAssumed
             | Self::FeatureFilletMemberEdgeOrderAssumed
             | Self::FeatureFilletMidpointOrderAssumed
             | Self::FeatureFilletOffsetSideAssumed
@@ -4931,6 +4950,9 @@ mod tests {
                 "feature.base-feature-state-body-assumed",
                 "feature.fillet-padding-assumed",
                 "feature.fillet-run-flag-unread",
+                "feature.fillet-full-round-fields-open",
+                "feature.fillet-full-round-group-unlisted-assumed",
+                "feature.fillet-full-round-center-point-assumed",
                 "feature.fillet-midpoint-order-assumed",
                 "feature.fillet-offset-side-assumed",
                 "feature.fillet-set-flag-assumed",

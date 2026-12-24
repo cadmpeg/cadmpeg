@@ -47,15 +47,23 @@ pub(super) struct FilletSetNotes {
     pub(super) run_flag_clear: bool,
 }
 
-/// The fillet set list of `scope`, admitted when the prefix, every set frame,
-/// and every owner reference match their forms.
-pub(super) fn fillet_set_list(
+/// The prefix of a `Fillet` scope, up to the entity GUID.
+pub(super) struct FilletScopePrefix {
+    pub(super) set_references: Vec<u32>,
+    pub(super) compatibility: u32,
+    rolling_ball: u8,
+    pub(super) form: DesignFilletSetListForm,
+    /// What the flag run holds beside the settings.
+    pub(super) notes: FilletSetNotes,
+    /// Groups of the reference table of the scope, one for each set.
+    pub(super) group_references: Vec<u32>,
+}
+
+/// The prefix of `scope` when each of its sets names one group.
+pub(super) fn fillet_scope_prefix(
     bytes: &[u8],
-    records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    parameters: &[DesignParameter],
-    parameter_owners: &[DesignParameterOwner],
-) -> Option<(DesignFilletSetList, FilletSetNotes)> {
+) -> Option<FilletScopePrefix> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet) {
         return None;
     }
@@ -74,14 +82,11 @@ pub(super) fn fillet_set_list(
     cursor += 4;
     let set_references = distinct_marked_references(frame, &mut cursor, count)?;
     let compatibility = View::u32_le_at(frame, cursor)?;
-    if compatibility > 1 || (compatibility == 1 && count != 1) {
-        return None;
-    }
     cursor += 4;
     let rolling_ball = *frame.get(cursor)?;
     let current_run = frame.get(cursor..cursor + CURRENT_FLAG_RUN_LEN)?;
     let mut run_flag_clear = false;
-    let (form, mut padding_assumed) = if matches!(rolling_ball, 0 | 1)
+    let (form, padding_assumed) = if matches!(rolling_ball, 0 | 1)
         && current_run[CURRENT_FLAG_RUN_ZERO] == 0
         && matches!(current_run[CURRENT_FLAG_RUN_ZERO + 1], 0 | 1)
     {
@@ -110,18 +115,53 @@ pub(super) fn fillet_set_list(
     if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS {
         return None;
     }
+    group_references
+        .iter()
+        .all(|group| {
+            scope
+                .reference_members()
+                .values()
+                .any(|member| member == group)
+        })
+        .then_some(FilletScopePrefix {
+            set_references,
+            compatibility,
+            rolling_ball,
+            form,
+            notes: FilletSetNotes {
+                padding_assumed,
+                run_flag_clear,
+            },
+            group_references,
+        })
+}
+
+/// The fillet set list of `scope`, admitted when the prefix, every set frame,
+/// and every owner reference match their forms.
+pub(super) fn fillet_set_list(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    parameters: &[DesignParameter],
+    parameter_owners: &[DesignParameterOwner],
+) -> Option<(DesignFilletSetList, FilletSetNotes)> {
+    let FilletScopePrefix {
+        set_references,
+        compatibility,
+        rolling_ball,
+        form,
+        mut notes,
+        group_references,
+    } = fillet_scope_prefix(bytes, scope)?;
+    let count = u32::try_from(set_references.len()).ok()?;
+    if compatibility > 1 || (compatibility == 1 && count != 1) {
+        return None;
+    }
     let mut sets = Vec::new();
     let mut ordinals = Vec::new();
     for (list_ordinal, (set_record_index, group_record_index)) in
         (0..count).zip(set_references.into_iter().zip(group_references))
     {
-        if !scope
-            .reference_members()
-            .values()
-            .any(|member| *member == group_record_index)
-        {
-            return None;
-        }
         let (set, ordinal, set_padding) = fillet_set(
             bytes,
             records,
@@ -136,7 +176,7 @@ pub(super) fn fillet_set_list(
         {
             return None;
         }
-        padding_assumed |= set_padding;
+        notes.padding_assumed |= set_padding;
         sets.push(set);
         ordinals.push(ordinal);
     }
@@ -149,10 +189,7 @@ pub(super) fn fillet_set_list(
             rolling_ball_corner: rolling_ball == 1,
             sets,
         },
-        FilletSetNotes {
-            padding_assumed,
-            run_flag_clear,
-        },
+        notes,
     ))
 }
 

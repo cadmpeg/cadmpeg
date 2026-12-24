@@ -528,3 +528,73 @@ fn validated_explicit_chordal_sets_cover_their_operand_groups() {
         assert!(findings.is_empty());
     });
 }
+
+/// The Fillet fixture whose prefix lists one full round of `group` with `member`.
+pub(super) fn full_round_native(group: u32, member: u32) -> crate::native::F3dNative {
+    use crate::records::{
+        feature::{full_round::DesignFullRoundList, scope::DesignScopePayloadMut},
+        topology::{
+            construction::DesignConstructionOperandRole, extrude_selection::DesignOperandRole,
+        },
+    };
+    let face = |record_index: u32| {
+        cadmpeg_core::json!({
+            "record_index": record_index,
+            "byte_offset": 0,
+            "recipe_record_index": record_index - 1,
+            "parameters": [0.0, 0.0],
+            "point": [0.0, 0.0, 0.0]
+        })
+    };
+    let list: DesignFullRoundList = json::from_value(cadmpeg_core::json!({"rounds": [{
+        "record_index": 99,
+        "byte_offset": 0,
+        "group_record_index": group,
+        "selection": {
+            "record_index": member,
+            "byte_offset": 0,
+            "asset_id": "00000000-0000-0000-0000-00000000000a",
+            "context_id": "00000000-0000-0000-0000-00000000000b",
+            "identity_record_indices": [],
+            "tail_record_index": 1,
+            "tail_word": 0,
+            "tail_scalar": 0.0,
+            "center": face(member + 4),
+            "sides": [face(member + 6), face(member + 8)]
+        }
+    }]}))
+    .unwrap();
+    let mut native = native();
+    native.design_construction_operand_groups[0].operand_role =
+        DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_A);
+    let DesignScopePayloadMut::Fillet(slot) = native.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("fillet scope")
+    };
+    slot.full_rounds = Some(list);
+    native
+}
+
+#[test]
+fn a_full_round_names_the_one_member_of_its_face_group() {
+    use crate::records::topology::{
+        construction::DesignConstructionOperandRole, extrude_selection::DesignOperandRole,
+    };
+    let findings = |native: &crate::native::F3dNative| {
+        super::findings_of(native, |ctx, findings| {
+            super::super::fillets::validate_fillet_operand_groups(
+                ctx,
+                findings,
+                &std::collections::HashSet::new(),
+            );
+        })
+        .len()
+    };
+    assert_eq!(findings(&full_round_native(100, 101)), 0);
+    assert_eq!(findings(&full_round_native(100, 102)), 1);
+    assert_eq!(findings(&full_round_native(110, 111)), 0);
+    let mut other_role = full_round_native(100, 101);
+    other_role.design_construction_operand_groups[0].operand_role =
+        DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_B);
+    assert_eq!(findings(&other_role), 1);
+}

@@ -72,7 +72,7 @@ pub(crate) fn fixed_fillet_assignment_is_unresolved(
 }
 
 /// Whether a parameter-owned Fillet scope has operand groups, owned
-/// parameters, neither fixed lanes nor an admitted set list, and no radius
+/// parameters, neither fixed lanes nor an admitted list of sets, and no radius
 /// assignment for any of its groups.
 pub(crate) fn fillet_set_list_is_unadmitted(
     scope: &DesignParameterScope,
@@ -83,6 +83,7 @@ pub(crate) fn fillet_set_list_is_unadmitted(
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet)
         || scope.fixed_fillet_parameters().is_some()
         || scope.fillet_sets().is_some()
+        || scope.full_rounds().is_some()
     {
         return false;
     }

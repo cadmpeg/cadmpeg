@@ -831,6 +831,65 @@ fn fillet_sets_round_trip_and_belong_to_fillet_scopes() {
 }
 
 #[test]
+fn fillet_full_rounds_round_trip_and_belong_to_fillet_scopes() {
+    use super::{DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut};
+    use crate::records::feature::full_round::{
+        DesignFullRound, DesignFullRoundFace, DesignFullRoundList, DesignFullRoundSelection,
+    };
+    use cadmpeg_ir::scalar::FiniteReal;
+    let real = |value| FiniteReal::new(value).unwrap();
+    let face = |record_index: u32| DesignFullRoundFace {
+        record_index,
+        byte_offset: 0,
+        recipe_record_index: record_index - 1,
+        parameters: [real(0.25), real(0.5)],
+        point: [real(1.0), real(2.0), real(3.0)],
+    };
+    let list = DesignFullRoundList::try_new(vec![DesignFullRound {
+        record_index: 2,
+        byte_offset: 300,
+        group_record_index: 3,
+        selection: DesignFullRoundSelection {
+            record_index: 6,
+            byte_offset: 500,
+            asset_id: "00000000-0000-0000-0000-00000000000a"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            context_id: "00000000-0000-0000-0000-00000000000b"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            identity_record_indices: vec![40, 41],
+            tail_record_index: 42,
+            tail_word: 7,
+            tail_scalar: real(0.125),
+            center: face(10),
+            sides: [face(12), face(14)],
+        },
+    }])
+    .unwrap();
+    let mut scope = DesignParameterScope::empty("f3d:scope#1", DesignFeatureKind::Fillet, 1);
+    if let DesignScopePayloadMut::Fillet(slot) = scope.payload_mut() {
+        slot.full_rounds = Some(list);
+    }
+    let wire = json::to_value(&scope).unwrap();
+    assert_eq!(
+        wire["fillet_full_rounds"]["rounds"][0]["group_record_index"],
+        3
+    );
+    let decoded: DesignParameterScope = json::from_value(wire.clone()).unwrap();
+    assert_eq!(decoded.full_rounds(), scope.full_rounds());
+    assert!(!decoded.payload().is_uninterpreted());
+    let mut invalid = wire.clone();
+    invalid["kind"] = cadmpeg_core::json!("Chamfer");
+    assert!(json::from_value::<DesignParameterScope>(invalid).is_err());
+    let mut invalid = wire;
+    invalid["fillet_full_rounds"] = serde_json::Value::Null;
+    assert!(json::from_value::<DesignParameterScope>(invalid).is_err());
+}
+
+#[test]
 fn chamfer_sets_round_trip_and_belong_to_chamfer_scopes() {
     use super::{DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut};
     use crate::records::feature::chamfer_set::{
