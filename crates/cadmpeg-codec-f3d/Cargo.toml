@@ -35,6 +35,7 @@ serde_json.workspace = true
 memchr.workspace = true
 
 [dev-dependencies]
+cadmpeg-test-features.workspace = true
 toml.workspace = true
 cadmpeg-asm = { workspace = true, features = ["test-support"] }
 

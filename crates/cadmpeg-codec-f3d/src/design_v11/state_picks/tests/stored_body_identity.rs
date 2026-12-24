@@ -18,6 +18,17 @@ enum TargetPair {
 }
 
 fn fixture(ambiguous: bool, bound: bool, pair: TargetPair) -> (CadIr, Vec<LossNote>, FeatureId) {
+    fixture_with_body(ambiguous, bound, pair, 600)
+}
+
+/// The creator inserts the body in slot 6 beside the one in slot 9, and the pair
+/// names the body `slot`.
+fn fixture_with_body(
+    ambiguous: bool,
+    bound: bool,
+    pair: TargetPair,
+    slot: u32,
+) -> (CadIr, Vec<LossNote>, FeatureId) {
     let creator = tail_bodies::with_states(
         scope_at(DesignFeatureKind::Extrude, tail_bodies::CREATOR),
         1,
@@ -44,9 +55,10 @@ fn fixture(ambiguous: bool, bound: bool, pair: TargetPair) -> (CadIr, Vec<LossNo
         }
     }))
     .unwrap();
-    let target = "f3d:brep/a.smbh/brep:entity#600";
+    let target = format!("f3d:brep/a.smbh/brep:entity#{slot}");
+    let target = target.as_str();
     let mut topology = Topology::default();
-    for slot in [600, 9] {
+    for slot in BTreeSet::from([slot, 9]) {
         let mut body = cadmpeg_ir::examples::unit_cube()
             .unwrap()
             .geometry
@@ -164,6 +176,29 @@ fn an_uncached_body_target_names_its_single_body_creator() {
         assert!(losses
             .iter()
             .any(|loss| loss.code == F3dLossCode::FeatureBodyDesignLinkAssumed.kind()));
+        assert!(unstored::pick_errors(&ir).is_empty());
+    }
+}
+
+#[test]
+fn a_creator_that_inserts_the_body_of_the_pair_charges_no_assumption() {
+    for (slot, pair, assumed) in [
+        (6, TargetPair::Current, false),
+        // The body that the creator keeps.
+        (9, TargetPair::Current, true),
+        (600, TargetPair::Current, true),
+        (6, TargetPair::Unread, true),
+    ] {
+        let (ir, losses, creator) = fixture_with_body(false, false, pair, slot);
+        assert!(matches!(&target(&ir).target,
+            cadmpeg_ir::design::selection::PickTarget::Entity(cadmpeg_ir::design::names::TopoName::Generated { feature, .. }) if *feature == creator));
+        assert_eq!(
+            losses
+                .iter()
+                .any(|loss| loss.code == F3dLossCode::FeatureBodyDesignLinkAssumed.kind()),
+            assumed,
+            "slot {slot}"
+        );
         assert!(unstored::pick_errors(&ir).is_empty());
     }
 }

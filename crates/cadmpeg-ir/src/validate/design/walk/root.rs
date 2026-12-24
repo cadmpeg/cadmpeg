@@ -125,6 +125,7 @@ impl Walk for FeatureOperation {
             Self::Combine(f0) => f0.walk(into),
             Self::Split(f0) => f0.walk(into),
             Self::DeleteBodies(f0) => f0.walk(into),
+            Self::ReverseBodies(f0) => f0.walk(into),
             Self::Extract(f0) => f0.walk(into),
             Self::TransformBodies(f0) => f0.walk(into),
             Self::Flex(f0) => f0.walk(into),
