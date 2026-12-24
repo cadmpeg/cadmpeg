@@ -89,6 +89,7 @@ use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
+use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -1394,24 +1395,54 @@ fn plan_histories(
     )
 }
 
+/// The number of bodies that the body removal `feature` selects, where it
+/// lists them.
+fn selected_bodies(
+    ir: &CadIr,
+    feature: &FeatureId,
+    configuration: Option<&ConfigurationId>,
+) -> Option<usize> {
+    let definition = ir.feature_definition_in(feature, configuration).ok()?;
+    let FeatureOperation::DeleteBodies(delete) = &definition.operation else {
+        return None;
+    };
+    let Picks::Named(picks) = &delete.bodies.picks else {
+        return None;
+    };
+    Some(picks.as_slice().len())
+}
+
 /// Marks each item of `entries` that stores no state id and removes a body
 /// of `consumed`, where the stored states show that it changes none of the
-/// histories of its bodies, whose heads are `heads`.
-fn mark_removals(entries: &mut [Entry<'_>], heads: &[Option<i64>], consumed: &[Consumed]) {
+/// histories of its bodies, whose heads are `heads`, and where each body that
+/// it selects leaves the states at it. `selected` gives the number of bodies
+/// that an item selects, where it is known.
+fn mark_removals(
+    entries: &mut [Entry<'_>],
+    heads: &[Option<i64>],
+    consumed: &[Consumed],
+    selected: impl Fn(&FeatureId) -> Option<usize>,
+) {
     let removals = entries
         .iter()
         .enumerate()
         .filter(|(index, entry)| {
-            let mut histories = consumed
+            if !entry.deletes() || entry.stateless {
+                return false;
+            }
+            let leaving = consumed
                 .iter()
-                .zip(heads)
-                .enumerate()
-                .filter(|(_, (consumed, _))| consumed.leaves_at(entry.position))
-                .peekable();
-            entry.deletes()
-                && !entry.stateless
-                && histories.peek().is_some()
-                && histories.all(|(history, (_, head))| meet_at(entries, *index, history, *head))
+                .map(|consumed| consumed.leaving(entry.position))
+                .collect::<Vec<_>>();
+            selected(entry.feature)
+                .is_some_and(|selected| selected > 0 && selected <= leaving.iter().sum::<usize>())
+                && leaving
+                    .iter()
+                    .zip(heads)
+                    .enumerate()
+                    .all(|(history, (bodies, head))| {
+                        *bodies == 0 || meet_at(entries, *index, history, *head)
+                    })
         })
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
@@ -1674,12 +1705,13 @@ impl Consumed {
         self.placed.retain(|key, _| !unowned.contains(key));
     }
 
-    /// Whether a body leaves the states at the item at the timeline index
-    /// `position`.
-    fn leaves_at(&self, position: usize) -> bool {
+    /// The number of bodies that leave the states at the item at the timeline
+    /// index `position`.
+    fn leaving(&self, position: usize) -> usize {
         self.placed
             .values()
-            .any(|consumer| *consumer == Some(position))
+            .filter(|consumer| **consumer == Some(position))
+            .count()
     }
 
     /// The keys of every consumed body of the head.
@@ -2519,7 +2551,9 @@ impl<'r> Reader<'r, '_> {
         mark_current(&mut entries, &heads, &others, end);
         let owners = history_owners(&held, &current);
         let consumed = self.consumed(&histories, &owners, &current);
-        mark_removals(&mut entries, &heads, &consumed);
+        mark_removals(&mut entries, &heads, &consumed, |feature| {
+            selected_bodies(ir, feature, configuration)
+        });
         let blobs = histories
             .iter()
             .map(|history| history.name)

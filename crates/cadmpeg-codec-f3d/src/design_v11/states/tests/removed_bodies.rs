@@ -148,3 +148,27 @@ fn a_body_removal_whose_body_no_history_gives_up_stays_unread() {
     );
     assert_unread(&outcome, "remove1");
 }
+
+#[test]
+fn a_body_removal_is_marked_only_where_each_body_that_it_selects_leaves_the_states() {
+    let design = design(&["a", "remove", "c"], "c", Vec::new());
+    let stored = [Stored {
+        name: "BREP.x",
+        states: &[1, 2],
+    }];
+    let consumed = [Consumed {
+        placed: BTreeMap::from([(10, Some(1)), (11, Some(2)), (12, None)]),
+        ..Consumed::default()
+    }];
+    for (selected, marked) in [
+        (Some(1), true),
+        (Some(2), false),
+        (Some(0), false),
+        (None, false),
+    ] {
+        let kinds = vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))];
+        let (mut entries, _) = walk(&design, kinds, &stored);
+        mark_removals(&mut entries, &[Some(2)], &consumed, |_| selected);
+        assert_eq!(entries[1].moves == Moves::Removes, marked, "{selected:?}");
+    }
+}
