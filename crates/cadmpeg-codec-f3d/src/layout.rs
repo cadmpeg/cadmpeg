@@ -966,6 +966,8 @@ pub(crate) mod chamfer_scope_prologue {
 /// Offsets are relative to the primary indexed header. The parts after the tangent-chain byte have no fixed offset.
 /// ```
 pub(crate) mod chamfer_set_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 22;
     /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
     pub(crate) const ZERO_RUN_10: usize = 11;
     /// Offset of `tangent_chain` (`u8`). Spec §3.1.
