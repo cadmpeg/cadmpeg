@@ -23,6 +23,27 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_extended, DesignThreadExtended, "extended");
 cadmpeg_core::named_optional_field!(deserialize_full_length, bool, "full_length");
 cadmpeg_core::named_optional_field!(deserialize_right_handed, bool, "right_handed");
+cadmpeg_core::named_optional_field!(deserialize_end, DesignThreadEnd, "end");
+
+/// The end of its cylindrical face that a Thread measures its offset and
+/// length from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignThreadEnd {
+    High,
+    Low,
+}
+
+impl DesignThreadEnd {
+    /// The end that the second byte of the construction marker states.
+    pub(crate) const fn of_marker(byte: u8) -> Option<Self> {
+        match byte {
+            1 => Some(Self::High),
+            2 => Some(Self::Low),
+            _ => None,
+        }
+    }
+}
 
 /// Fields that the extended Thread prefix and its construction state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +58,13 @@ pub(crate) struct DesignThreadExtended {
         deserialize_with = "deserialize_right_handed"
     )]
     pub(crate) right_handed: Option<bool>,
+    /// The end that the thread is measured from.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_end"
+    )]
+    pub(crate) end: Option<DesignThreadEnd>,
 }
 /// Bytes of a one-unit LP-UTF16 thread class and an empty LP-UTF16 designation
 /// copy between the extended prefix and the designation.
@@ -353,6 +381,26 @@ pub(crate) struct DesignThreadConstruction {
 impl DesignThreadConstruction {
     pub(crate) fn external(&self) -> Option<bool> {
         self.extended.as_ref().map(|value| value.external)
+    }
+
+    /// The end that the thread is measured from. A form without the extended
+    /// prefix fixes the second byte of its construction marker.
+    pub(crate) fn end(&self) -> Option<DesignThreadEnd> {
+        if let Some(extended) = &self.extended {
+            return extended.end;
+        }
+        DesignThreadEnd::of_marker(match self.form {
+            DesignThreadForm::Standard
+            | DesignThreadForm::StandardLegacy
+            | DesignThreadForm::CompactLegacy
+            | DesignThreadForm::CompactOwnersLeading => 1,
+            DesignThreadForm::Compact(_)
+            | DesignThreadForm::StandardCompact
+            | DesignThreadForm::StandardExtended
+            | DesignThreadForm::StandardOwnersLeading
+            | DesignThreadForm::CompactOwnersTrailing
+            | DesignThreadForm::CompactExtended(_) => 2,
+        })
     }
 }
 

@@ -3,7 +3,7 @@
 
 use crate::vecmath::points_agree_within;
 use crate::vecmath::unit_length;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -45,22 +45,24 @@ const CARRIER_VERTEX_SAMPLE_LIMIT: usize = 8;
 /// Lookups take the curve slice the index was built from.
 pub(super) struct VisibleModelCurves {
     /// `None` marks an identity that two or more curves carry.
-    indices: BTreeMap<u32, Option<usize>>,
+    indices: HashMap<u32, Option<usize>>,
 }
 
 impl VisibleModelCurves {
     pub(super) fn new(curves: &[Curve]) -> Self {
-        let mut indices = BTreeMap::new();
-        for (index, curve) in curves.iter().enumerate() {
-            let Some(curve_id) = ["creo:visibgeom:curve#", "creo:novisgeom:curve#"]
-                .into_iter()
-                .find_map(|prefix| crate::identity::numbered_identity(curve.id.as_str(), prefix))
-            else {
-                continue;
-            };
-            crate::insert_unique(&mut indices, curve_id, index);
+        let prefixes = ["creo:visibgeom:curve#", "creo:novisgeom:curve#"];
+        Self {
+            indices: cadmpeg_core::decode::unique_index(curves.iter().enumerate().filter_map(
+                |(index, curve)| {
+                    prefixes
+                        .into_iter()
+                        .find_map(|prefix| {
+                            crate::identity::numbered_identity(curve.id.as_str(), prefix)
+                        })
+                        .map(|curve_id| (curve_id, index))
+                },
+            )),
         }
-        Self { indices }
     }
 
     pub(super) fn unique<'a>(&self, curves: &'a [Curve], curve_id: u32) -> Option<&'a Curve> {

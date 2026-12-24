@@ -35,6 +35,7 @@
 mod bodies;
 mod body;
 mod boundary_fill;
+mod captured_positions;
 mod coil;
 mod combine_tools;
 pub(crate) mod configurations;
@@ -83,11 +84,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::OperationFamily;
-use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::refs::{Member, Position};
@@ -510,6 +510,13 @@ pub(crate) fn project_with_states(
     );
     let places =
         parameters::owner_places(&records.design_parameter_owners, &records.design_parameters);
+    let stated = parameters::with_item_owners(
+        stated,
+        &places,
+        timelines,
+        scopes.values().flat_map(|(_, projected)| &projected.items),
+    );
+    let stated = stated.as_ref();
     let joints = joint_inputs(
         records,
         &ir.model,
@@ -595,12 +602,7 @@ pub(crate) fn project_with_states(
             ir.design.containers.extend(projected.containers);
             ir.design.features.extend(projected.features);
         }
-        grounded::state(
-            ir,
-            &records.design_component_occurrences,
-            &records.design_types,
-            losses,
-        );
+        grounded::state(ir, records, losses);
         let active = scoped_configurations
             .records
             .into_iter()
@@ -697,13 +699,10 @@ pub(crate) fn project_with_states(
         );
         let bodiless = bodies.is_empty();
         let (current, unproduced) = match projected.containers.first() {
-            Some(Container::Ordered {
-                id,
-                members,
-                rollback,
-                ..
-            }) => {
-                let at = rollback_position(id, members, rollback.as_ref());
+            Some(timeline @ Container::Ordered { id, members, .. }) => {
+                let at = timeline
+                    .rollback_position()
+                    .unwrap_or_else(|| Position::After(Member::Container(id.clone())));
                 if !bodiless || (retain_member_scopes && !prefix.is_empty()) {
                     let scope = states::Scope {
                         definition: definition.clone(),
@@ -848,12 +847,7 @@ pub(crate) fn project_with_states(
     );
     ir.design.features.extend(projected_features);
     losses.extend(joint::unbound(scope_joints, &ir.design.features));
-    grounded::state(
-        ir,
-        &records.design_component_occurrences,
-        &records.design_types,
-        losses,
-    );
+    grounded::state(ir, records, losses);
     ctx.charge_entities(
         u64::try_from(scoped_parameters.len() + scoped_configurations.records.len())
             .map_err(|_| CodecError::malformed("F3D v11 design record count exceeds u64"))?,
@@ -1061,7 +1055,6 @@ fn drop_pre_state_records(records: &mut Records) {
     records.design_face_source_groups = Vec::new();
     records.design_profile_curve_selections = Vec::new();
     records.design_fillet_radius_groups = Vec::new();
-    records.design_surface_trim_operations = Vec::new();
     records.design_placement_constructions = Vec::new();
     records.design_sketch_placements = Vec::new();
     records.sketch_curve_identities = Vec::new();
@@ -1311,7 +1304,10 @@ fn unread_scope(
         else {
             continue;
         };
-        let built = built_prefix(members, rollback.as_ref()).unwrap_or(members);
+        let built = rollback
+            .as_ref()
+            .and_then(|rollback| rollback.built(members))
+            .unwrap_or(members);
         let mut features = built.iter().filter_map(|member| {
             let Member::Feature(feature) = member else {
                 return None;
@@ -1337,19 +1333,6 @@ fn unread_scope(
             "scope {definition}: the states after features {} are not stated: they lie in a timeline after the first of the scope.",
             later.into_iter().collect::<Vec<_>>().join(", ")
         )));
-    }
-}
-
-fn built_prefix<'a>(members: &'a [Member], rollback: Option<&Rollback>) -> Option<&'a [Member]> {
-    match rollback? {
-        Rollback::End => Some(members),
-        Rollback::Before(marker) => {
-            let built = members
-                .iter()
-                .position(|member| member == marker)
-                .unwrap_or(members.len());
-            Some(&members[..built])
-        }
     }
 }
 
@@ -1648,23 +1631,6 @@ fn settle_components(
             )));
         }
     }
-}
-
-/// The position of the rollback marker of the timeline `id`: after its last
-/// built member, or at its start when it builds none; `After(Container(id))`
-/// where the rollback is unstated.
-fn rollback_position(
-    id: &ContainerId,
-    members: &[Member],
-    rollback: Option<&Rollback>,
-) -> Position {
-    let Some(built) = built_prefix(members, rollback) else {
-        return Position::After(Member::Container(id.clone()));
-    };
-    built
-        .last()
-        .cloned()
-        .map_or_else(|| Position::Start(id.clone()), Position::After)
 }
 
 /// The document prefix of the archive member that places each archive

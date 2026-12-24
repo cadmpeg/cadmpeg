@@ -251,9 +251,12 @@ fn a_rolling_ball_pcurve_runs_to_the_construction_radius_across_the_section() {
     for height in [2, 5, 8] {
         second[8 * height..8 * height + 8].copy_from_slice(&1.0f64.to_le_bytes());
     }
-    let jet = crate::families::a5a8::records::a8_freeform_curves(&stream)
-        .pop()
-        .expect("rolling-ball jet");
+    let jet = crate::families::a5a8::records::a8_freeform_curves(
+        &stream,
+        crate::families::object_frames::object_stream_frames(&stream),
+    )
+    .pop()
+    .expect("rolling-ball jet");
     let definition = crate::families::a5a8::records::rolling_ball_jet_definition(&jet)
         .expect("rolling-ball definition");
     let surfaces = BTreeMap::from([(

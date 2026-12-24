@@ -377,8 +377,8 @@ pub(super) fn treatment_faces(
     if blend_faces.is_empty() {
         return None;
     }
-    let output_boundaries = super::treatment_candidates::face_boundary_edge_index(output);
-    let input_boundaries = super::treatment_candidates::face_boundary_edge_index(input);
+    let output_boundaries = super::topology_cache::complete_face_boundaries(output);
+    let input_boundaries = super::topology_cache::complete_face_boundaries(input);
     // A face whose boundary does not rebuild, or that has no single carrier,
     // could hide a support or a shared edge, in either state.
     let input_carriers = super::treatment_candidates::unique_face_carriers(input);
