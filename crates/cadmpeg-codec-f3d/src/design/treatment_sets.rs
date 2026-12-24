@@ -424,7 +424,9 @@ pub(crate) fn bevels<'a>(
 /// prefix of the scope stores the specification.
 fn unreversed<'a>(stored: &DesignChamferScope, mut sets: Vec<BevelSet<'a>>) -> Vec<BevelSet<'a>> {
     if stored.specification.is_some() {
-        sets.iter_mut().for_each(|set| set.reversed = Some(false));
+        for set in &mut sets {
+            set.reversed = Some(false);
+        }
     }
     sets
 }
