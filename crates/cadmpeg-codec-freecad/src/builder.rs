@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Write};
 
+use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
@@ -313,7 +314,7 @@ impl FcstdDocumentBuilder {
         xml.push_str(
             "    <Property name=\"Label\" type=\"App::PropertyString\" status=\"16777217\"><String value=\"",
         );
-        crate::writer::escape_xml(&self.label, &mut xml, true);
+        push_xml(&mut xml, &self.label, XmlPlace::Attribute);
         xml.push_str("\"/></Property>\n  </Properties>\n");
         let objects_open = format!(
             "  <Objects Count=\"{}\" Dependencies=\"1\">\n",
@@ -322,7 +323,7 @@ impl FcstdDocumentBuilder {
         xml.push_str(&objects_open);
         for object in &self.objects {
             xml.push_str("    <ObjectDeps Name=\"");
-            crate::writer::escape_xml(&object.name, &mut xml, true);
+            push_xml(&mut xml, &object.name, XmlPlace::Attribute);
             if object.dependencies.is_empty() {
                 xml.push_str("\" Count=\"0\"/>\n");
             } else {
@@ -330,7 +331,7 @@ impl FcstdDocumentBuilder {
                 xml.push_str(&dependency_count);
                 for dependency in &object.dependencies {
                     xml.push_str("      <Dep Name=\"");
-                    crate::writer::escape_xml(dependency, &mut xml, true);
+                    push_xml(&mut xml, dependency, XmlPlace::Attribute);
                     xml.push_str("\"/>\n");
                 }
                 xml.push_str("    </ObjectDeps>\n");
@@ -338,9 +339,9 @@ impl FcstdDocumentBuilder {
         }
         for (index, object) in self.objects.iter().enumerate() {
             xml.push_str("    <Object type=\"");
-            crate::writer::escape_xml(&object.type_name, &mut xml, true);
+            push_xml(&mut xml, &object.type_name, XmlPlace::Attribute);
             xml.push_str("\" name=\"");
-            crate::writer::escape_xml(&object.name, &mut xml, true);
+            push_xml(&mut xml, &object.name, XmlPlace::Attribute);
             let object_id = format!("\" id=\"{}\" Touched=\"1\"/>\n", index + 1);
             xml.push_str(&object_id);
         }
@@ -349,7 +350,7 @@ impl FcstdDocumentBuilder {
         xml.push_str(&object_data_open);
         for object in &self.objects {
             xml.push_str("    <Object name=\"");
-            crate::writer::escape_xml(&object.name, &mut xml, true);
+            push_xml(&mut xml, &object.name, XmlPlace::Attribute);
             xml.push_str("\">\n");
             let properties_open = format!(
                 "      <Properties Count=\"{}\" TransientCount=\"0\">\n",
@@ -358,9 +359,9 @@ impl FcstdDocumentBuilder {
             xml.push_str(&properties_open);
             for property in &object.properties {
                 xml.push_str("        <Property name=\"");
-                crate::writer::escape_xml(&property.name, &mut xml, true);
+                push_xml(&mut xml, &property.name, XmlPlace::Attribute);
                 xml.push_str("\" type=\"");
-                crate::writer::escape_xml(&property.type_name, &mut xml, true);
+                push_xml(&mut xml, &property.type_name, XmlPlace::Attribute);
                 xml.push_str("\">");
                 for value in &property.values {
                     write_value(value, &mut xml);
@@ -381,12 +382,12 @@ fn write_value(value: &FcstdPropertyValue, xml: &mut String) {
         xml.push(' ');
         xml.push_str(name);
         xml.push_str("=\"");
-        crate::writer::escape_xml(content, xml, true);
+        push_xml(xml, content, XmlPlace::Attribute);
         xml.push('"');
     }
     if let Some(text) = &value.text {
         xml.push('>');
-        crate::writer::escape_xml(text, xml, false);
+        push_xml(xml, text, XmlPlace::Content);
         xml.push_str("</");
         xml.push_str(&value.tag);
         xml.push('>');
