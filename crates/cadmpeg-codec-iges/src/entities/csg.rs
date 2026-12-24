@@ -500,14 +500,14 @@ pub(super) fn project(
         }
         boolean_definitions.insert(entry.sequence, terms);
     }
-    let operands = boolean_definitions.iter().map(|(&sequence, terms)| {
+    let named_by_boolean = boolean_definitions.iter().map(|(&sequence, terms)| {
         let named = terms.iter().filter_map(|term| match term {
             BooleanTerm::Operand(target) => Some(*target),
             BooleanTerm::Operation => None,
         });
         (sequence, named)
     });
-    let cyclic: BTreeSet<u32> = keyed_cycles(operands).unordered().collect();
+    let cyclic: BTreeSet<u32> = keyed_cycles(named_by_boolean).unordered().collect();
     let mut boolean_validity = BTreeMap::new();
     for sequence in boolean_definitions.keys() {
         let entry = entries[sequence];

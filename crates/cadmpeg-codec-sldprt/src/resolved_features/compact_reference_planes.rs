@@ -925,8 +925,9 @@ fn identity_or_half_turn(rotation: [f64; 9]) -> bool {
 fn axes_frame(matrix: [f64; 9], translation: [f64; 3]) -> Option<PlaneFrame> {
     let [x, y, z] = translation;
     let row = |axis: usize| {
-        let [u, v, n] = [matrix[axis * 3], matrix[axis * 3 + 1], matrix[axis * 3 + 2]];
-        [u, v, n, -(u * x + v * y + n * z) * NATIVE_TO_IR]
+        let at = |column: usize| matrix[axis * 3 + column];
+        let origin = -(at(0) * x + at(1) * y + at(2) * z) * NATIVE_TO_IR;
+        [at(0), at(1), at(2), origin]
     };
     let placement = Transform::affine([row(0), row(1), row(2)])?;
     if !placement.is_proper_rigid() {
