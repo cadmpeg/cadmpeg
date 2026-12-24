@@ -262,7 +262,7 @@ fn datum_edge_recipe_slot_is_a_single_entity_kind() {
     let Some((super::super::EntityKind::Edge, found, false)) = slots.resolve_datum(key) else {
         panic!("expected one edge slot");
     };
-    assert_eq!(found, vec![8]);
+    assert_eq!(found, vec![(8, None)]);
 }
 
 #[test]
