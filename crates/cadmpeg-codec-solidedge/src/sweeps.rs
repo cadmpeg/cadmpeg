@@ -27,9 +27,10 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::features::{feature_id, part_functions, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
-use crate::proxy::{counted_name_end, curve_path, PROXY_CLASS};
+use crate::proxy::{counted_name_end, curve_path, edge_selection, has_counted_name, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::{stated_sketch, sweep_profiles, SWEEP_FUNCTION};
+use crate::sketches::{stated_sketch, sweep_profiles, SWEEP_CUTOUT_FUNCTION, SWEEP_FUNCTION};
+use cadmpeg_ir::design::selection::Picks;
 
 fn scale(
     cluster: &Cluster<'_>,
@@ -66,6 +67,9 @@ fn scale(
 
 /// The counted name of a proxy that selects a run of smoothly joined edges.
 const SMOOTH_EDGES_NAME: &[u8] = b"JMGetSmoothEdgeSeq\0";
+/// Alternate counted names of edge-sequence proxies carrying stored edge geometry.
+const SE_SMOOTH_EDGES_NAME: &[u8] = b"SEGetSmoothEdgeSeq\0";
+const CONNECTED_EDGES_NAME: &[u8] = b"JMConnectedEdgeSeqBindFunc\0";
 
 /// A read sweep.
 struct Swept {
@@ -105,10 +109,38 @@ fn trace(
             stated: true,
         });
     };
-    let curve = counted_name_end(proxy.bytes, SMOOTH_EDGES_NAME)
+    let Some(curve) = counted_name_end(proxy.bytes, SMOOTH_EDGES_NAME)
         .and_then(|end| end.checked_add(smooth_edge_proxy::FEATURE))
         .and_then(|at| View::u32_le_at(proxy.bytes, at))
-        .ok_or_else(|| format!("the {what} proxy does not name the feature of its edges"))?;
+    else {
+        if has_counted_name(proxy.bytes, SE_SMOOTH_EDGES_NAME)
+            || has_counted_name(proxy.bytes, CONNECTED_EDGES_NAME)
+        {
+            let (selection, stated) = edge_selection(&proxy);
+            if matches!(selection.picks, Picks::Unread) {
+                return Err(format!("the {what} proxy stores no readable edge"));
+            }
+            let mut losses = vec![
+                SolidEdgeLossCode::FeatureSweepCurvePathAssumed.note(format!(
+                    "the {what} of {owner} is read as the stored edges of topology proxy {id:#x} \
+                 without a link to its creating feature"
+                )),
+            ];
+            if !stated {
+                losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+                    "the {what} of {owner}: a record of the edge object does not read"
+                )));
+            }
+            return Ok(Trace {
+                selection,
+                losses,
+                stated,
+            });
+        }
+        return Err(format!(
+            "the {what} proxy does not name the feature of its edges"
+        ));
+    };
     let made = listed
         .iter()
         .take_while(|entry| feature_id(entry.object) != *owner)
@@ -150,10 +182,11 @@ fn sweep(
     types: &TypeTable,
     listed: &[Listed],
     ir: &CadIr,
-    owner: &FeatureId,
     object: &Object<'_>,
     end: usize,
+    cut: bool,
 ) -> Result<Swept, String> {
+    let owner = &feature_id(object.id);
     let lists = sweep_profiles(object, end)
         .ok_or_else(|| "the feature block has no profile lists".to_owned())?;
     let (path, guides) = lists
@@ -209,7 +242,7 @@ fn sweep(
             end: None,
         },
         transition: None,
-        output: output(false),
+        output: output(cut),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
@@ -232,10 +265,11 @@ pub(crate) fn project(
     losses: &mut Vec<LossNote>,
 ) {
     for (object_id, function, object, end) in part_functions(cluster, types, listed, |function| {
-        function == SWEEP_FUNCTION
+        matches!(function, SWEEP_FUNCTION | SWEEP_CUTOUT_FUNCTION)
     }) {
         let id = feature_id(object_id);
-        match sweep(cluster, types, listed, ir, &id, &object, end) {
+        let cut = function == SWEEP_CUTOUT_FUNCTION;
+        match sweep(cluster, types, listed, ir, &object, end, cut) {
             Ok(swept) => {
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = swept.operation;

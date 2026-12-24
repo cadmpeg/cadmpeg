@@ -97,6 +97,11 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureRevolveSenseAssumed,
     FeatureRevolveAngleAssumed,
     FeatureLoftGuidesAssumed,
+    FeatureLoftCutoutAssumed,
+    FeatureLoftProxySectionAssumed,
+    FeatureHelixCutoutAssumed,
+    FeatureSpatialSketchAssumed,
+    FeatureCurveByTableAssumed,
     FeatureProfileSideAssumed,
     FeatureOpenProfileSideUnread,
     FeatureOpenProfileSideAssumed,
@@ -157,6 +162,8 @@ pub(crate) enum SolidEdgeLossCode {
     SheetMetalBendValueUnstated,
     SheetMetalReliefUnstated,
     SheetMetalBaseTabUnread,
+    SheetMetalTabAssumed,
+    SheetMetalInsertBendAssumed,
     SheetMetalFlangeFieldUnread,
     SheetMetalHemFieldUnread,
     SheetMetalContourFlangeUnread,
@@ -498,6 +505,26 @@ impl SolidEdgeLossCode {
                 "feature.loft-guides-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::FeatureLoftCutoutAssumed => (
+                "feature.loft-cutout-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureLoftProxySectionAssumed => (
+                "feature.loft-proxy-section-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureHelixCutoutAssumed => (
+                "feature.helix-cutout-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureSpatialSketchAssumed => (
+                "feature.spatial-sketch-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureCurveByTableAssumed => (
+                "feature.curve-by-table-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeatureKeyPointSidesAssumed => (
                 "feature.key-point-sides-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -696,6 +723,13 @@ impl SolidEdgeLossCode {
             Self::SheetMetalBaseTabUnread => {
                 ("sheet-metal.base-tab-unread", LossTaxonomy::RecordNotTyped)
             }
+            Self::SheetMetalTabAssumed => {
+                ("sheet-metal.tab-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::SheetMetalInsertBendAssumed => (
+                "sheet-metal.insert-bend-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SheetMetalFlangeFieldUnread => (
                 "sheet-metal.flange-field-unread",
                 LossTaxonomy::RecordNotTyped,
@@ -999,8 +1033,47 @@ mod tests {
             SolidEdgeLossCode::ParameterExpressionUnread,
             SolidEdgeLossCode::ParameterLinkMismatch,
             SolidEdgeLossCode::SketchRelationDisagrees,
+            SolidEdgeLossCode::FeatureLoftCutoutAssumed,
+            SolidEdgeLossCode::FeatureLoftProxySectionAssumed,
+            SolidEdgeLossCode::FeatureHelixCutoutAssumed,
+            SolidEdgeLossCode::FeatureSpatialSketchAssumed,
+            SolidEdgeLossCode::FeatureCurveByTableAssumed,
+            SolidEdgeLossCode::SheetMetalTabAssumed,
+            SolidEdgeLossCode::SheetMetalInsertBendAssumed,
         ] {
             assert_eq!(code.note("").code.strict_floor(), None, "{code:?}");
+        }
+        for (code, expected) in [
+            (
+                SolidEdgeLossCode::FeatureLoftCutoutAssumed,
+                "feature.loft-cutout-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeatureLoftProxySectionAssumed,
+                "feature.loft-proxy-section-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeatureHelixCutoutAssumed,
+                "feature.helix-cutout-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeatureSpatialSketchAssumed,
+                "feature.spatial-sketch-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeatureCurveByTableAssumed,
+                "feature.curve-by-table-assumed",
+            ),
+            (
+                SolidEdgeLossCode::SheetMetalTabAssumed,
+                "sheet-metal.tab-assumed",
+            ),
+            (
+                SolidEdgeLossCode::SheetMetalInsertBendAssumed,
+                "sheet-metal.insert-bend-assumed",
+            ),
+        ] {
+            assert_eq!(code.note("").code.local_code(), expected);
         }
         assert_eq!(
             SolidEdgeLossCode::FeaturePickFaceMissing
