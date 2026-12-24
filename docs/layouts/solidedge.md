@@ -326,9 +326,23 @@ Parsed by:
 | 17 | 4 | `count` | `u32` | little | spec | \| 17 \| `u32` entry count `c` \| |
 | 21 | 4 | `first_member` | `u32` | little | spec | \| 21 \| `c` `u32` member identifiers \| |
 
+## `profile_2d_trailing_relations`
+
+Spec §5.1 · layout: byte offsets · size: 8 B
+
+Offsets are relative to the end of the second member table.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/current_members.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `count` | `u32` | little | spec | \| 0 \| `u32` entry count `d` \| |
+| 4 | 4 | `first_member` | `u32` | little | spec | \| 4 \| `d` `u32` detached dimension identifiers \| |
+
 ## `line_2d`
 
-Spec §5.2 · layout: byte offsets · size: 42 B
+Spec §5.2 · layout: byte offsets · size: 46 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sketches.rs`
@@ -339,6 +353,7 @@ Parsed by:
 | 18 | 8 | `y0` | `f64` | little | spec | object offsets 10, 18, 26 and 34 are x0, y0, x1 and y1 in the profile |
 | 26 | 8 | `x1` | `f64` | little | spec | object offsets 10, 18, 26 and 34 are x0, y0, x1 and y1 in the profile |
 | 34 | 8 | `y1` | `f64` | little | spec | object offsets 10, 18, 26 and 34 are x0, y0, x1 and y1 in the profile |
+| 42 | 4 | `flags` | `u32` | little | spec | at offset 42 stores its curve role flags |
 
 Unstated regions:
 
@@ -346,7 +361,7 @@ Unstated regions:
 
 ## `circle_2d`
 
-Spec §5.2 · layout: byte offsets · size: 34 B
+Spec §5.2 · layout: byte offsets · size: 55 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sketches.rs`
@@ -356,14 +371,16 @@ Parsed by:
 | 10 | 8 | `center_x` | `f64` | little | spec | object offsets 10 and 18 are the centre x and y in the profile frame |
 | 18 | 8 | `center_y` | `f64` | little | spec | object offsets 10 and 18 are the centre x and y in the profile frame |
 | 26 | 8 | `radius` | `f64` | little | spec | `f64` at offset 26 is the radius. |
+| 51 | 4 | `flags` | `u32` | little | spec | at offset 51 stores its curve role flags |
 
 Unstated regions:
 
 - `0..10` (10 B): §5.2 states no field before the centre x.
+- `34..51` (17 B): §5.2 states no field between the radius and the role flags.
 
 ## `arc_2d`
 
-Spec §5.2 · layout: byte offsets · size: 51 B
+Spec §5.2 · layout: byte offsets · size: 55 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sketches.rs`
@@ -376,10 +393,28 @@ Parsed by:
 | 34 | 1 | `direction` | `u8` | little | spec | The byte at offset 34 is the direction in |
 | 35 | 8 | `start_angle` | `f64` | little | spec | offsets 35 and 43 are the start and end angles, measured from the local x |
 | 43 | 8 | `end_angle` | `f64` | little | spec | offsets 35 and 43 are the start and end angles, measured from the local x |
+| 51 | 4 | `flags` | `u32` | little | spec | at offset 51 stores its curve role flags |
 
 Unstated regions:
 
 - `0..10` (10 B): §5.2 states no field before the centre x.
+
+## `point_2d`
+
+Spec §5.2 · layout: byte offsets · size: 30 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 10 | 8 | `x` | `f64` | little | spec | \| 10 \| `f64` x \| |
+| 18 | 8 | `y` | `f64` | little | spec | \| 18 \| `f64` y \| |
+| 26 | 4 | `flags` | `u32` | little | spec | \| 26 \| `u32` flags \| |
+
+Unstated regions:
+
+- `0..10` (10 B): The object frame and header bytes before x.
 
 ## `elliptical_arc_2d`
 
@@ -534,6 +569,25 @@ Parsed by:
 Unstated regions:
 
 - `0..8` (8 B): The object frame (§3.1).
+
+## `symmetric_2d`
+
+Spec §5.5 · layout: byte offsets · size: 26 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `axis` | `u32` | little | spec | \| 8 \| `u32` identifier of the symmetry axis \| |
+| 12 | 4 | `first` | `u32` | little | spec | \| 12 \| `u32` identifier of the first operand \| |
+| 16 | 4 | `second` | `u32` | little | spec | \| 16 \| `u32` identifier of the second operand \| |
+| 22 | 4 | `selector` | `u32` | little | spec | \| 22 \| `u32` operand selector |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+- `20..22` (2 B): Zero bytes before the operand selector.
 
 ## `fillet_cns_2d`
 

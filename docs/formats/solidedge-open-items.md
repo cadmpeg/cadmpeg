@@ -377,7 +377,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which absent profile member identifiers state an empty entry, what do the spline fields outside the poles and knots state, and does the start angle of an elliptical arc follow the rule of its end angle?
 
-**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. Section 5.2 states the fields of an `Elliptical Arc Object`; its start angle is read with the rule of its end angle, and the four bytes after the end angle are not read. The identifier `0xFFFFFFFD` is read as an empty entry with `sketch.empty-member-assumed`. An identifier that the cluster does not hold and whose serial is in the free list of the space map is read as a deleted member with `sketch.deleted-member-assumed`. Another identifier that the cluster does not hold is an unread curve with `sketch.unread`. The second member table (§5.1) names a curve at some of these entries. The curve replaces an entry that names no profile item, with `sketch.current-member-assumed`; at an entry `0xFFFFFFFF` it does so only when it closes the profile. At an entry `0xFFFFFFFD` it is not a boundary curve and is not stated. The state that the two identifiers record, and the role that they give to the curve of the second table, are not proven.
+**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. Section 5.2 states the fields of an `Elliptical Arc Object` and `CLSID_JEllipArc2d`; its start angle is read with the rule of its end angle, and the four bytes after the end angle are not read. Section 5.1 states the second member table (the current member list) and the trailing third list of detached dimensions. Bytes 34 through 50 of 55-byte `CLSID_JCircle2d` records are not read. Role word `0x80000016` marks construction geometry and `0x80000018` marks a construction centerline. Role words `0x00000000` to `0x00000004` and `0x8000003C`, and `CLSID_JPoint2d` flag `0x80000019` versus `0x80000001`, remain unverified. When a line paired with first-table sentinel `0xFFFFFFFE` or `0xFFFFFFFF` lacks role word `0x80000016` or `0x80000018`, its construction or boundary role is inferred from endpoint connectivity with `sketch.current-member-assumed`. An absent serial of the second or third table in the free list is read as a deleted member with `sketch.deleted-member-assumed`.
 
 **Need.** Save a sketch with one spline and a closing line. Save one variant per change: the pole count, the closure, one fit point, and a curve projected from a model edge. Save a sketch with a line that joins both ends of an elliptical arc, and a copy with the arc in the opposite direction. Save the same sketch with one curve deleted, with that curve restored, and with that curve changed to construction geometry. Reopen each save and compare the member list, the spline bytes and the STEP region.
 
@@ -672,44 +672,73 @@ two-sided asymmetric finite cutout bound to named variables, and compare the
 
 **Question.** Which points do keypoint selector bits `0x8`, `0x40`, `0x80` and
 `0x200` select, what do non-zero reference entities and rotated reference
-directions in `CLSID_JHoriz2d` and `CLSID_JVert2d` mean, and how are
-`CLSID_JSymmetric2d`, `CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`,
-`CLSID_JPattern2d` and `CLSID_JPatternCns2d` structured?
+directions in `CLSID_JHoriz2d` and `CLSID_JVert2d` mean, how are proxy operands
+in sketch relations represented, and how are `CLSID_JEllipse2d`,
+`CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`, `CLSID_JPattern2d`,
+`CLSID_JPatternCns2d`, and the shorter forms of older named constraints
+structured?
 
 **Known.** Section 5.5 defines selector bits `0x1`, `0x2`, `0x4` and `0x20` for
 `CLSID_JKeyPoint2d` (46 bytes), `CLSID_JPointOn2d` (34 bytes),
 `CLSID_JAlignHz2d` (74 bytes), `CLSID_JAlignVt2d` (74 bytes) and
-`CLSID_JIntersect2d` (38 bytes), plus `CLSID_JColinear2d` (22 bytes). Selector
-bit `0x200` occurs on `CLSID_JBspCurve2d` paired with an index word at offset
-30. Selector bit `0x40` occurs with `CLSID_JMTopologyProxy`, and `0x80` occurs
-with circular arcs and circles. Selector bit `0x8` occurs on circular entities
-and holes in alignment records. `CLSID_JSymmetric2d` (26 bytes) stores an axis
-identifier at offset 8 and two operand identifiers at offsets 12 and 16.
-`CLSID_JChamferCns2d` (54 bytes) stores three curve identifiers at offsets 8,
-12 and 16 and two `f64` distances at offsets 32 and 40.
+`CLSID_JIntersect2d` (38 bytes), plus `CLSID_JColinear2d` (22 bytes) and
+`CLSID_JSymmetric2d` (26 bytes, selector `0x0` for lines and `0x4` for
+centered curves; selector `0x6` and proxy axes stay unread). Section 5.5 also
+states the older named constraint classes at the current record lengths; their
+shorter forms (`KeyPoint Constraint` 30 bytes, `OnElement Constraint` 26 bytes,
+`Horizontal Constraint` and `Vertical Constraint` 18 bytes) lack the extended
+selector or direction fields and stay unread. Selector bit `0x200` occurs on
+`CLSID_JBspCurve2d` paired with an index word at offset 30. Selector bit `0x40`
+occurs with `CLSID_JMTopologyProxy` and `CLSID_JPoint2d`, and `0x80` occurs
+with circular arcs and circles. Selector bit `0x8` occurs on circular entities,
+ellipses and holes in alignment records. `CLSID_JEllipse2d` stores 55 bytes
+with centre, axis vector and ratio at offsets 10 through 42 and direction at
+offset 50, matching `CLSID_JEllipArc2d` without angles, but has not met the
+evidence threshold across designs. `CLSID_JMTopologyProxy` operands in sketch
+relations carry `0x02 93 42 02`, `0x02 93 43 02`, `0x04 93 41 06`,
+`0x04 93 48 00` (reference planes in symmetry axes) and `0x0e 93 20 00`
+headers; `CLSID_JOffsetCns2d` pairs proxy sources with projected or offset
+sketch curves. The neutral IR `Operand::Model` carries no endpoint or keypoint
+selector, and edge monikers carry no structured `TopoName`, so proxy operands
+in sketch relations stay unread. In multi-profile extrusion and cutout
+features whose sibling profiles share one plane frame, `CLSID_JKeyPoint2d` and
+related constraints stored in one profile's `CLSID_JProfile2d` can name curves
+owned by sibling profiles; because each profile is projected independently
+before profiles are combined, those constraints stay unread. `CLSID_JChamferCns2d` (54 bytes) stores three
+curve identifiers at offsets 8, 12 and 16 and two `f64` distances at offsets 32
+and 40.
 
-**Need.** Save a base sketch with one spline, one circle, one arc, two lines
-and a mirror axis. Save one variant per change: attach a line end to a spline
-interior point; attach a line end to a circle quadrant point; rotate the
-sketch coordinate system and place a horizontal constraint; place a symmetric
-constraint about a sketch line; place a chamfer constraint between two lines.
-Compare the changed selector words, reference direction vectors and operand
-identifiers.
+**Need.** Save a base sketch with one spline, one circle, one arc, one full
+ellipse, two lines and a mirror axis. Save one variant per change: attach a
+line end to a spline interior point; attach a line end to a circle quadrant
+point; rotate the sketch coordinate system and place a horizontal constraint;
+place a symmetric constraint about a model edge and about a reference plane;
+place a chamfer constraint between two lines. Compare the changed selector
+words, reference direction vectors, proxy headers and operand identifiers.
+Extend the neutral IR if projected model-edge keypoints must be stated.
 
 ### DR-4524. Sketch dimension angle sectors and remaining dimension kinds
 
 **Question.** Which field encodes the angular sector of a sketch `CLSID_JDim`
-dimension of kind `3`, what does dimension kind `9` measure, and what do linear
-orientation bits `0x05` equal to `0x05` in byte 11 mean?
+dimension of kind `3`, what does dimension kind `9` measure, what do linear
+orientation bits `0x05` equal to `0x05` in byte 11 mean, and how should hole
+diameters and concentric radial differences be represented in the neutral IR?
 
 **Known.** Section 5.5 defines the operand list, axis flags and value offsets
 for kinds `1`, `2`, `3`, `4` and `5`. Kind `3` stores the displayed angle in
 radians, which can equal the minor, supplementary or reflex angle between the
 two lines; byte 11 varies across those cases without a settled bit assignment.
-Kind `4` on `CLSID_JHole2d` and kind `9` stay unread. Driving and driven state
-stay open in DR-1099. A named `Name Manager object` entry links to a profile
-`CLSID_JDim` by its object identifier, and the decoder binds matching sketch
-dimension constraints to those parameters.
+Kind `4` on `CLSID_JHole2d` (99 bytes) stores the hole radius at offset 66 of
+the hole object and twice that radius in the trailing value block, but the
+neutral IR `SketchRelation::Radial` refuses a `Point` entity, so it stays
+unread. Concentric radial-difference dimensions (offset 12 equal to `1` or bit
+`0x80` of offset 11 set) measure `|r1 - r2|`, which has no unambiguous neutral
+IR representation and stays unread. Kind `9` stores half the trailing value
+(consistent with a doubled distance across a revolution axis) but lacks
+sufficient designs to settle. Driving and driven state stay open in DR-1099. A
+named `Name Manager object` entry links to a profile `CLSID_JDim` by its object
+identifier, and the decoder binds matching sketch dimension constraints to
+those parameters.
 
 **Need.** Save a base sketch with two intersecting lines and one circle. Save
 one variant for each angular sector placement (minor, supplementary and reflex)

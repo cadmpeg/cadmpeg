@@ -35,8 +35,8 @@ use crate::extents::profile_selection;
 use crate::features::{construction_function, feature_id, function_span, Kind, Listed};
 use crate::layout::{
     arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
-    helix_options, hole_2d, hole_slots, line_2d, loft_slots, profile, profile_2d, profile_extended,
-    sweep_list_entry, sweep_list_header, sweep_profile_lists,
+    helix_options, hole_2d, hole_slots, line_2d, loft_slots, point_2d, profile, profile_2d,
+    profile_extended, sweep_list_entry, sweep_list_header, sweep_profile_lists,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;
@@ -61,6 +61,11 @@ const LINE_CLASS: &str = "CLSID_JLine2d";
 const CIRCLE_CLASS: &str = "CLSID_JCircle2d";
 const ARC_CLASS: &str = "CLSID_JArc2d";
 const ELLIPTICAL_ARC_CLASS: &str = "Elliptical Arc Object";
+const ELLIP_ARC_CLASS: &str = "CLSID_JEllipArc2d";
+const POINT_2D_CLASS: &str = "CLSID_JPoint2d";
+/// Curve role words stored at the trailing `u32` of lines, circles and arcs (§5.2).
+const CURVE_FLAG_CONSTRUCTION: u32 = 0x8000_0016;
+const CURVE_FLAG_CENTERLINE: u32 = 0x8000_0018;
 /// Direction of an arc that runs clockwise from its start angle.
 const CLOCKWISE: u8 = 0;
 /// Direction of an arc that runs counterclockwise from its start angle.
@@ -149,8 +154,9 @@ const EPS_AXIS_ORTHO: f64 = 1e-6;
 const REAL: usize = 8;
 /// A member identifier that names no object (§5.1).
 const NO_MEMBER: u32 = 0xFFFF_FFFF;
-/// A member identifier that is read as an empty entry (§5.1).
-const ASSUMED_EMPTY_MEMBER: u32 = 0xFFFF_FFFD;
+/// A member identifier that marks construction geometry in the first member
+/// table (§5.1).
+const CONSTRUCTION_SENTINEL: u32 = 0xFFFF_FFFD;
 /// Bytes of one member identifier.
 const WORD: usize = 4;
 /// Bytes from the last pole of a spline to its knot count (§5.2).
@@ -256,6 +262,8 @@ struct ListedCurve {
     /// Whether the profile is a pattern profile (§5.4).
     pattern: bool,
     curve: PlanarCurve,
+    construction: Option<bool>,
+    centerline: Option<bool>,
 }
 
 /// The identity of the curve `member` in the sketch of `profile`. A curve of a
@@ -290,8 +298,8 @@ fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, BTre
             sketch: sketch_id(listed.profile),
             definition: EntityDefinition::Free(listed.curve),
             roles: Vec::new(),
-            construction: None,
-            centerline: None,
+            construction: listed.construction,
+            centerline: listed.centerline,
             native: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
@@ -387,6 +395,13 @@ fn hole_position(bytes: &[u8]) -> Option<PlanarCurve> {
     Some(PlanarCurve::Point(point(bytes, hole_2d::X)?))
 }
 
+fn point_2d(bytes: &[u8]) -> Option<PlanarCurve> {
+    if bytes.len() != point_2d::LEN {
+        return None;
+    }
+    Some(PlanarCurve::Point(point(bytes, point_2d::X)?))
+}
+
 /// The two angles of a counterclockwise range, with the start below the end. A
 /// range through angle zero keeps its sweep also for a reader that subtracts the
 /// start from the end.
@@ -455,9 +470,25 @@ fn curve_direction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<
     let object = cluster.object(id)?;
     match types.class_name(object.form, object.flags)? {
         ARC_CLASS => arc_direction(object.bytes),
-        ELLIPTICAL_ARC_CLASS => object.bytes.get(elliptical_arc_2d::DIRECTION).copied(),
+        ELLIPTICAL_ARC_CLASS | ELLIP_ARC_CLASS => {
+            object.bytes.get(elliptical_arc_2d::DIRECTION).copied()
+        }
         _ => None,
     }
+}
+
+/// The trailing role word of a line, circle or arc when stored (§5.2).
+fn curve_flags(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u32> {
+    let object = cluster.object(id)?;
+    let (expected_len, offset) = match types.class_name(object.form, object.flags)? {
+        LINE_CLASS => (line_2d::LEN, line_2d::FLAGS),
+        CIRCLE_CLASS => (circle_2d::LEN, circle_2d::FLAGS),
+        ARC_CLASS => (arc_2d::LEN, arc_2d::FLAGS),
+        _ => return None,
+    };
+    (object.bytes.len() == expected_len)
+        .then(|| View::u32_le_at(object.bytes, offset))
+        .flatten()
 }
 
 /// Whether an arc stores a direction that is neither clockwise nor
@@ -539,7 +570,8 @@ fn member(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Member {
         LINE_CLASS => line(object.bytes),
         CIRCLE_CLASS => circle(object.bytes),
         ARC_CLASS => arc(object.bytes),
-        ELLIPTICAL_ARC_CLASS => elliptical_arc(object.bytes),
+        ELLIPTICAL_ARC_CLASS | ELLIP_ARC_CLASS => elliptical_arc(object.bytes),
+        POINT_2D_CLASS => point_2d(object.bytes),
         HOLE_2D_CLASS => hole_position(object.bytes),
         SPLINE_CLASS => spline(object.bytes),
         KEYPOINT_CLASS => return Member::Keypoint,
@@ -555,15 +587,20 @@ struct Profile {
     curves: Vec<(u32, PlanarCurve)>,
     /// Members that are keypoints, constraints, dimensions or other items.
     relations: Vec<u32>,
-    /// Unmatched entries from the second member table kept as unread.
+    /// Unmatched entries from the trailing third member list kept as unread.
     extra_unread: Vec<u32>,
     /// Members that name a curve whose values do not read.
     unread: usize,
-    /// Entries that hold [`ASSUMED_EMPTY_MEMBER`].
-    assumed_empty: usize,
     /// Entries that name a deleted object.
     deleted: usize,
-    /// The stated curves that only the second member table names.
+    /// First-table source curve identifiers paired with different current
+    /// curve members.
+    source_curves: BTreeSet<u32>,
+    /// Members that are curves marked as construction geometry (§5.1, §5.2).
+    construction: BTreeSet<u32>,
+    /// Members that are curves marked as centerlines (§5.1, §5.2).
+    centerline: BTreeSet<u32>,
+    /// Lines paired with a sentinel first-table entry without a role word.
     current: BTreeSet<u32>,
     polynomial_assumed: usize,
     elliptical_assumed: usize,
@@ -613,10 +650,15 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         .object(id)
         .ok_or_else(|| "the cluster holds no such object".to_owned())?;
     let inline = pattern_profile::members(types, &object);
-    let (frame, ids, extended_members, pattern_sources, replacements) = if let Some(ids) = inline {
+    let (frame, tables, extended_members, pattern_sources) = if let Some(ids) = inline {
         let frame = pattern_profile::frame(&object, ids.len())?;
         let sources = pattern_profile::source_profiles(cluster, types, &ids);
-        (frame, ids, false, Some(sources), BTreeMap::new())
+        let tables = current_members::MemberTables {
+            members: ids,
+            first: Vec::new(),
+            extra_relations: Vec::new(),
+        };
+        (frame, tables, false, Some(sources))
     } else {
         match types.class_name(object.form, object.flags) {
             Some(PROFILE_CLASS) => {}
@@ -625,9 +667,10 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         }
         let frame = frame(object.bytes).ok_or_else(|| "its frame does not read".to_owned())?;
         let (list, extended) = profile_list(cluster, types, &object)?;
-        let ids = member_ids(&list).ok_or_else(|| "its member list does not read".to_owned())?;
-        let replacements = current_members::replacements(cluster, types, &list, &ids);
-        (frame, ids, extended, None, replacements)
+        let first = member_ids(&list).ok_or_else(|| "its member list does not read".to_owned())?;
+        let tables = current_members::read_tables(&list, first)
+            .ok_or_else(|| "its second member table does not read".to_owned())?;
+        (frame, tables, extended, None)
     };
     let standalone_stated = pattern_sources.is_none()
         && object.bytes.get(profile::KIND).copied() == Some(profile::KIND_VALUE)
@@ -639,8 +682,10 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         relations: Vec::new(),
         extra_unread: Vec::new(),
         unread: 0,
-        assumed_empty: 0,
         deleted: 0,
+        source_curves: BTreeSet::new(),
+        construction: BTreeSet::new(),
+        centerline: BTreeSet::new(),
         current: BTreeSet::new(),
         polynomial_assumed: 0,
         elliptical_assumed: 0,
@@ -653,20 +698,13 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         standalone_stated,
     };
     let mut seen = BTreeSet::new();
-    let mut null_entries = Vec::new();
-    for (index, stored) in ids.into_iter().enumerate() {
-        let replacement = replacements.get(&index).copied();
-        if stored == NO_MEMBER {
-            null_entries.extend(replacement);
-            continue;
-        }
-        let member_id = replacement.unwrap_or(stored);
-        if member_id == ASSUMED_EMPTY_MEMBER {
-            profile.assumed_empty += 1;
+    let mut sentinel_lines = Vec::new();
+    for (index, member_id) in tables.members.into_iter().enumerate() {
+        let first_entry = tables.first.get(index).copied();
+        if member_id == NO_MEMBER {
             continue;
         }
         if !seen.insert(member_id) {
-            // A member listed twice states its curve once.
             profile.unread += 1;
             continue;
         }
@@ -685,8 +723,45 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
                 if direction_assumed(cluster, types, member_id) {
                     profile.direction_assumed += 1;
                 }
-                if replacement.is_some() {
-                    profile.current.insert(member_id);
+                if let Some(source) = first_entry.filter(|&source| {
+                    source != member_id
+                        && !matches!(
+                            source,
+                            NO_MEMBER
+                                | CONSTRUCTION_SENTINEL
+                                | current_members::REFERENCE_LINE_MEMBER
+                        )
+                }) {
+                    profile.source_curves.insert(source);
+                }
+                match curve_flags(cluster, types, member_id) {
+                    Some(CURVE_FLAG_CONSTRUCTION) => {
+                        profile.construction.insert(member_id);
+                        if matches!(curve, PlanarCurve::Line { .. })
+                            && first_entry == Some(NO_MEMBER)
+                        {
+                            profile.centerline.insert(member_id);
+                        }
+                    }
+                    Some(CURVE_FLAG_CENTERLINE) => {
+                        profile.construction.insert(member_id);
+                        profile.centerline.insert(member_id);
+                    }
+                    _ if first_entry == Some(CONSTRUCTION_SENTINEL) => {
+                        profile.construction.insert(member_id);
+                    }
+                    _ if matches!(curve, PlanarCurve::Line { .. })
+                        && matches!(
+                            first_entry,
+                            Some(current_members::REFERENCE_LINE_MEMBER | NO_MEMBER)
+                        ) =>
+                    {
+                        if first_entry == Some(NO_MEMBER) {
+                            profile.centerline.insert(member_id);
+                        }
+                        sentinel_lines.push((member_id, curve.clone()));
+                    }
+                    _ => {}
                 }
                 profile.curves.push((member_id, curve));
             }
@@ -694,20 +769,32 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
             Member::Unread => profile.unread += 1,
         }
     }
-    for member_id in null_entries {
-        if !seen.insert(member_id) {
+    if !sentinel_lines.is_empty() {
+        let pending: BTreeSet<u32> = sentinel_lines.iter().map(|(id, _)| *id).collect();
+        let boundary: Vec<(u32, PlanarCurve)> = profile
+            .curves
+            .iter()
+            .filter(|(id, _)| !profile.construction.contains(id) && !pending.contains(id))
+            .cloned()
+            .collect();
+        for (member_id, curve) in sentinel_lines {
+            profile.current.insert(member_id);
+            if !current_members::joins_free_ends(&boundary, &curve) {
+                profile.construction.insert(member_id);
+            }
+        }
+    }
+    for member_id in tables.extra_relations {
+        if member_id == NO_MEMBER || member_id == CONSTRUCTION_SENTINEL || !seen.insert(member_id) {
             continue;
         }
-        // A null entry can name the axis line, which bounds the region only
-        // where it closes the profile.
+        if cluster.is_freed(member_id) {
+            profile.deleted += 1;
+            continue;
+        }
         match member(cluster, types, member_id) {
-            Member::Curve(curve @ PlanarCurve::Line { .. })
-                if current_members::joins_free_ends(&profile.curves, &curve) =>
-            {
-                profile.current.insert(member_id);
-                profile.curves.push((member_id, curve));
-            }
-            _ => profile.extra_unread.push(member_id),
+            Member::Keypoint | Member::Other => profile.relations.push(member_id),
+            Member::Curve(_) | Member::Unread => profile.extra_unread.push(member_id),
         }
     }
     Ok(profile)
@@ -723,6 +810,9 @@ pub(crate) fn profile_side_curves(
     id: u32,
 ) -> Result<(Vec<(u32, PlanarCurve)>, bool), String> {
     let mut profile = read_profile(cluster, types, id)?;
+    profile
+        .curves
+        .retain(|(key, _)| !profile.construction.contains(key));
     for (key, curve) in &mut profile.curves {
         if !clockwise_member(cluster, types, *key) {
             continue;
@@ -800,7 +890,10 @@ pub(crate) fn profile_members(
         return Some(ids);
     }
     let (list, _) = profile_list(cluster, types, &object).ok()?;
-    member_ids(&list)
+    let first = member_ids(&list)?;
+    let mut tables = current_members::read_tables(&list, first)?;
+    tables.members.extend(tables.extra_relations);
+    Some(tables.members)
 }
 
 /// The frame of profile `id`, which is a profile or a pattern profile.
@@ -942,6 +1035,7 @@ pub(crate) fn project(
     let mut claimed = BTreeSet::new();
     let mut sketches = Vec::new();
     let mut curves = Vec::new();
+    let mut source_curves = BTreeSet::new();
     let mut contexts: Vec<PendingSketch> = Vec::new();
     let standalone =
         |entry: &&Listed| matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
@@ -1098,9 +1192,9 @@ pub(crate) fn project(
             }
             if !profile.current.is_empty() {
                 losses.push(SolidEdgeLossCode::SketchCurrentMemberAssumed.note(format!(
-                    "profile object {profile_id:#x} has {} member entries that name no profile \
-                     item; the curves at the same entries of the second member table are read as \
-                     the members",
+                    "profile object {profile_id:#x} has {} line member(s) paired with a sentinel \
+                     first-table entry and no construction flag; construction or boundary role \
+                     is inferred from endpoint connectivity",
                     profile.current.len()
                 )));
             }
@@ -1109,13 +1203,6 @@ pub(crate) fn project(
                     "profile object {profile_id:#x} has {} arcs with an unknown direction value; \
                      they are read counterclockwise",
                     profile.direction_assumed
-                )));
-            }
-            if profile.assumed_empty > 0 {
-                losses.push(SolidEdgeLossCode::SketchEmptyMemberAssumed.note(format!(
-                    "profile object {profile_id:#x} has {} member entries with identifier \
-                     {ASSUMED_EMPTY_MEMBER:#x}; they are read as empty",
-                    profile.assumed_empty
                 )));
             }
             ctx.charge_entities(1, "project Solid Edge sketch")?;
@@ -1172,7 +1259,12 @@ pub(crate) fn project(
                     member: member_id,
                     pattern: profile.pattern_sources.is_some(),
                     curve,
+                    construction: profile.construction.contains(&member_id).then_some(true),
+                    centerline: profile.centerline.contains(&member_id).then_some(true),
                 });
+            }
+            if profile.pattern_sources.is_none() {
+                source_curves.extend(profile.source_curves);
             }
             contexts.push(PendingSketch {
                 profile: profile_id,
@@ -1185,13 +1277,26 @@ pub(crate) fn project(
         }
     }
     sketches.sort_by(|a, b| a.id.cmp(&b.id));
+    let stated_members: BTreeSet<u32> = contexts
+        .iter()
+        .filter(|pending| !pending.pattern)
+        .flat_map(|pending| pending.curve_members.iter().copied())
+        .collect();
     let (mut entities, shared_members) = sketch_entities(curves);
-    if !shared_members.is_empty() {
+    let mut linked_sources = shared_members.clone();
+    linked_sources.extend(
+        source_curves
+            .into_iter()
+            .filter(|id| stated_members.contains(id)),
+    );
+    if !linked_sources.is_empty() {
         losses.push(
             SolidEdgeLossCode::SketchSharedCurveLinkNotTransferred.note(format!(
-                "{} curve object(s) are members of several stated sketches; each sketch \
-                 states a copy, and an edit of one sketch does not change the others",
-                shared_members.len()
+                "{} source curve object(s) are referenced by another profile member list \
+                 (shared directly or paired in the first member table with a copied, split or \
+                 patterned curve in the second table); each sketch states its own curve, and the \
+                 link is not transferred",
+                linked_sources.len()
             )),
         );
     }

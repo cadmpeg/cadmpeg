@@ -748,7 +748,7 @@ note = "Offsets are relative to the end of the first member table."
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/current_members.rs"
 section = "5.1"
-anchor = "The second member table starts at the end of the first one:"
+anchor = "A second member table follows the first member table"
 size = 25
 
 [[record.field]]
@@ -782,12 +782,35 @@ source = "spec"
 anchor = "| 21 | `c` `u32` member identifiers |"
 
 [[record]]
+name = "profile_2d_trailing_relations"
+note = "Offsets are relative to the end of the second member table."
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/current_members.rs"
+section = "5.1"
+anchor = "a third counted list immediately after the second table:"
+size = 8
+
+[[record.field]]
+name = "count"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "| 0 | `u32` entry count `d` |"
+
+[[record.field]]
+name = "first_member"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| 4 | `d` `u32` detached dimension identifiers |"
+
+[[record]]
 name = "line_2d"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
 section = "5.2"
 anchor = "A member of class `CLSID_JLine2d` is a line segment."
-size = 42
+size = 46
 
 [[record.gap]]
 offset = 0
@@ -822,13 +845,20 @@ type = "f64"
 source = "spec"
 anchor = "object offsets 10, 18, 26 and 34 are x0, y0, x1 and y1 in the profile"
 
+[[record.field]]
+name = "flags"
+offset = 42
+type = "u32"
+source = "spec"
+anchor = "at offset 42 stores its curve role flags"
+
 [[record]]
 name = "circle_2d"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
 section = "5.2"
 anchor = "A member of class `CLSID_JCircle2d` is a full circle."
-size = 34
+size = 55
 
 [[record.gap]]
 offset = 0
@@ -856,13 +886,25 @@ type = "f64"
 source = "spec"
 anchor = "`f64` at offset 26 is the radius."
 
+[[record.gap]]
+offset = 34
+size = 17
+note = "§5.2 states no field between the radius and the role flags."
+
+[[record.field]]
+name = "flags"
+offset = 51
+type = "u32"
+source = "spec"
+anchor = "at offset 51 stores its curve role flags"
+
 [[record]]
 name = "arc_2d"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
 section = "5.2"
 anchor = "A member of class `CLSID_JArc2d` is a circular arc."
-size = 51
+size = 55
 
 [[record.gap]]
 offset = 0
@@ -911,12 +953,53 @@ type = "f64"
 source = "spec"
 anchor = "offsets 35 and 43 are the start and end angles, measured from the local x"
 
+[[record.field]]
+name = "flags"
+offset = 51
+type = "u32"
+source = "spec"
+anchor = "at offset 51 stores its curve role flags"
+
+[[record]]
+name = "point_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
+section = "5.2"
+anchor = "A member of class `CLSID_JPoint2d` is a sketch point"
+size = 30
+
+[[record.gap]]
+offset = 0
+size = 10
+note = "The object frame and header bytes before x."
+
+[[record.field]]
+name = "x"
+offset = 10
+type = "f64"
+source = "spec"
+anchor = "| 10 | `f64` x |"
+
+[[record.field]]
+name = "y"
+offset = 18
+type = "f64"
+source = "spec"
+anchor = "| 18 | `f64` y |"
+
+[[record.field]]
+name = "flags"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "| 26 | `u32` flags |"
+
 [[record]]
 name = "elliptical_arc_2d"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
 section = "5.2"
-anchor = "A member of class `Elliptical Arc Object` is an arc of an ellipse"
+anchor = "A member of class `Elliptical Arc Object` or `CLSID_JEllipArc2d` is an arc of an ellipse"
 size = 67
 
 [[record.gap]]
@@ -1293,6 +1376,52 @@ offset = 12
 type = "bytes[18]"
 source = "spec"
 anchor = "| 12 | 18-byte whole-entity selector |"
+
+[[record]]
+name = "symmetric_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
+section = "5.5"
+anchor = "A `CLSID_JSymmetric2d` object has 26 bytes"
+size = 26
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "axis"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the symmetry axis |"
+
+[[record.field]]
+name = "first"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` identifier of the first operand |"
+
+[[record.field]]
+name = "second"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `u32` identifier of the second operand |"
+
+[[record.gap]]
+offset = 20
+size = 2
+note = "Zero bytes before the operand selector."
+
+[[record.field]]
+name = "selector"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "| 22 | `u32` operand selector"
 
 [[record]]
 name = "fillet_cns_2d"
