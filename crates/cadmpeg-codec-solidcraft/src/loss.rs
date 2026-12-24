@@ -115,6 +115,8 @@ pub(crate) enum SolidcraftLossCode {
     /// The component of an external document that no occurrence places has no link
     /// to the document.
     WriterExternalDocumentUnlinked,
+    /// The features that the writer keeps can make fewer bodies than the part has.
+    WriterBodyOmitted,
 }
 
 impl SolidcraftLossCode {
@@ -166,6 +168,7 @@ impl SolidcraftLossCode {
         Self::WriterSuppressedComponentOmitted,
         Self::WriterSuppressedOccurrenceFeatureOmitted,
         Self::WriterExternalDocumentUnlinked,
+        Self::WriterBodyOmitted,
     ];
 
     #[must_use]
@@ -219,6 +222,7 @@ impl SolidcraftLossCode {
                 "writer.suppressed-occurrence-feature-omitted"
             }
             Self::WriterExternalDocumentUnlinked => "writer.external-document-unlinked",
+            Self::WriterBodyOmitted => "writer.body-omitted",
         }
     }
 
@@ -269,6 +273,7 @@ impl SolidcraftLossCode {
             | Self::WriterSuppressedComponentOmitted
             | Self::WriterSuppressedOccurrenceFeatureOmitted
             | Self::WriterExternalDocumentUnlinked
+            | Self::WriterBodyOmitted
             | Self::WriterTextParameterOmitted => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
@@ -314,7 +319,8 @@ impl SolidcraftLossCode {
             | Self::ModelCacheMalformed
             | Self::BodyUndecoded
             | Self::CurveUntyped
-            | Self::SurfaceUntyped => LossTaxonomy::GeometryNotTransferred,
+            | Self::SurfaceUntyped
+            | Self::WriterBodyOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::CurveApproximated | Self::BlendReduced | Self::SweepReduced => {
                 LossTaxonomy::ProceduralReduced
             }
@@ -420,6 +426,7 @@ mod tests {
                 "writer.suppressed-component-omitted",
                 "writer.suppressed-occurrence-feature-omitted",
                 "writer.external-document-unlinked",
+                "writer.body-omitted",
             ]
         );
     }

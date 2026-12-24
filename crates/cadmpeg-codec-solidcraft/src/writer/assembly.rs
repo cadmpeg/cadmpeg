@@ -376,8 +376,8 @@ impl AssemblyPlan {
         }
     }
 
-    /// Whether the document holds an occurrence or a component beside the root
-    /// and the components of `unplaced_documents`.
+    /// Whether the design has an occurrence or a component beside the root and
+    /// the components of `unplaced_documents`. The document can leave it out.
     pub(super) fn is_assembly(&self) -> bool {
         self.component_records.len() > self.unplaced_documents.len()
             || !self.occurrence_records.is_empty()
@@ -687,6 +687,43 @@ mod tests {
         ir.model.occurrences.push(placed);
         let plan = AssemblyPlan::build(&ir).unwrap();
         assert_eq!(plan.unplaced_documents.len(), 1);
+    }
+
+    /// A single part beside an external document is no assembly.
+    #[test]
+    fn a_component_or_an_omission_beside_an_external_document_is_an_assembly() {
+        let source = |ir: &CadIr| {
+            let mut ir = ir.clone();
+            ir.model.product_definitions.push(ProductDefinition::new(
+                "test:model:definition#source".try_into().unwrap(),
+                Storage::External(ExternalDocument::default()),
+            ));
+            let plan = AssemblyPlan::build(&ir).unwrap();
+            assert_eq!(plan.unplaced_documents.len(), 1);
+            assert!(plan.occurrence_records.is_empty());
+            plan.is_assembly()
+        };
+        let mut part = assembly_ir();
+        part.model.occurrences.clear();
+        part.model
+            .product_definitions
+            .retain(ProductDefinition::is_root);
+        part.model.product_definitions[0].occurrences.clear();
+        assert!(!source(&part));
+        let mut component = part.clone();
+        component
+            .model
+            .product_definitions
+            .push(ProductDefinition::new(
+                "test:model:definition#embedded".try_into().unwrap(),
+                Storage::Embedded,
+            ));
+        assert!(source(&component));
+        let mut omitted = assembly_ir();
+        for occurrence in &mut omitted.model.occurrences {
+            occurrence.suppressed = Some(true);
+        }
+        assert!(source(&omitted));
     }
 
     #[test]

@@ -691,6 +691,7 @@ struct Omissions {
     occurrences: bool,
     components: bool,
     links: bool,
+    bodies: bool,
     sketches: BTreeSet<cadmpeg_ir::design::ids::SketchId>,
 }
 
@@ -1764,26 +1765,28 @@ fn independent_histories<'a>(
     ))
 }
 
-/// The document and cut boundary of `ir`. Beside a single part, the empty
-/// components of external documents change no feature. Where the features of
-/// that part have no form, the document imports its bodies as an assembly does,
-/// and an error names the first of the two refusals.
+/// The document and cut boundary of `ir`. The empty components of external
+/// documents beside a single part change no feature of it. Where the history of
+/// the part is refused or can lack a body, the document imports the bodies as
+/// that of an assembly does. Where that is refused too, the history stands.
 fn build_document(
     ir: &CadIr,
     encoding: Encoding,
     step_exporter: Option<crate::StepExporter>,
 ) -> Result<BuiltDocument, CodecError> {
     let assembly = AssemblyPlan::build(ir)?;
-    let part = !assembly.is_assembly() && !assembly.unplaced_documents.is_empty();
-    match build_planned(ir, encoding, step_exporter, &assembly, part) {
-        Err(refusal @ CodecError::NotImplemented(_)) if part => {
-            build_planned(ir, encoding, step_exporter, &assembly, false).map_err(
-                |error| match error {
-                    CodecError::NotImplemented(_) => refusal,
-                    other => other,
-                },
-            )
-        }
+    let build = |part| build_planned(ir, encoding, step_exporter, &assembly, part);
+    if assembly.is_assembly() || assembly.unplaced_documents.is_empty() {
+        return build(false);
+    }
+    let part = build(true);
+    match &part {
+        Ok(built) if built.omissions.bodies => {}
+        Err(CodecError::NotImplemented(_)) => {}
+        _ => return part,
+    }
+    match build(false) {
+        Err(CodecError::NotImplemented(_)) => part,
         built => built,
     }
 }
@@ -2298,7 +2301,17 @@ fn build_planned(
             let subsumed = freeze.iter().map(|boundary| boundary.frozen.len()).sum();
             outcome_note(live, frozen_imports, subsumed, stored_imports)
         });
-    let losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
+    let mut losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
+    let (made, held) = (
+        lowered.lineage.active_bodies.len(),
+        ir.geometry.bodies.len(),
+    );
+    let lacks_bodies = part && made < held;
+    if lacks_bodies {
+        losses.push(SolidcraftLossCode::WriterBodyOmitted.note(format!(
+            "The number of bodies in the part is {held}, and the number that the writer counts for the written features is {made}. The document can lack a body."
+        )));
+    }
     let lowering = lowering_report(
         ir,
         &lowered,
@@ -2323,6 +2336,7 @@ fn build_planned(
             occurrences: assembly.has_omissions(),
             components: !assembly.omitted_components.is_empty(),
             links: !assembly.unplaced_documents.is_empty(),
+            bodies: lacks_bodies,
             sketches: ir
                 .design
                 .sketches
@@ -2367,7 +2381,7 @@ fn coverage(
     } else {
         Reported
     };
-    let geometry = if geometry_written && omissions.components {
+    let geometry = if geometry_written && (omissions.components || omissions.bodies) {
         ArenaDisposition::Reported
     } else if geometry_written {
         ArenaDisposition::Written
