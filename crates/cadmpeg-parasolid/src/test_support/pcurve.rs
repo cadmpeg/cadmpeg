@@ -7,10 +7,9 @@ use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PolarNurbsPole, PolarNurbsPoles,
     PolarPcurveNurbs,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::topology::PcurveUse;
+use cadmpeg_ir::topology::{PcurveUse, Sense};
 
 /// The example cube with a line pcurve use on its first coedge, with no
 /// range. The line runs parallel to the coedge edge in the face plane,
@@ -39,19 +38,16 @@ pub fn offset_line_pcurve_cube(offset: f64) -> Result<CadIr, FixtureError> {
     Ok(ir)
 }
 
-/// The example cube with a line pcurve use on each coedge that states `range`.
-/// Parameters 0 and 1 of each line lie at the start and end of its edge, so the
-/// line of a reversed coedge runs against it.
+/// The example cube with a line pcurve use on each coedge. Parameters 0 and 1 of
+/// each line lie at the start and end of its edge, so the line of a reversed
+/// coedge runs against it. Where `stated`, each use states its interval in the
+/// direction of its coedge.
 ///
 /// # Errors
 ///
 /// Returns a [`FixtureError`] when a coedge states no such line.
-pub fn edge_line_pcurves_cube(range: Option<[f64; 2]>) -> Result<CadIr, FixtureError> {
+pub fn edge_line_pcurves_cube(stated: bool) -> Result<CadIr, FixtureError> {
     let mut ir = cadmpeg_ir::examples::unit_cube().stated("the example cube")?;
-    let parameter_range = range
-        .map(DirectedParameterRange::new)
-        .transpose()
-        .stated("a directed range")?;
     for index in 0..ir.geometry.coedges.len() {
         let [start, end] = coedge_ends(&ir, index)?;
         let id = PcurveId::mint(format!("test:cube:pcurve#edge-line-{index}"))
@@ -64,10 +60,16 @@ pub fn edge_line_pcurves_cube(range: Option<[f64; 2]>) -> Result<CadIr, FixtureE
             ),
             metadata: PcurveMetadata::default(),
         });
-        ir.geometry.coedges[index].pcurves = vec![PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range,
+        let coedge = &mut ir.geometry.coedges[index];
+        coedge.pcurves = vec![if stated {
+            PcurveUse::over(id, [0.0, 1.0], coedge.sense == Sense::Reversed)
+                .stated("a directed range")?
+        } else {
+            PcurveUse {
+                pcurve: id,
+                isoparametric: None,
+                parameter_range: None,
+            }
         }];
     }
     Ok(ir)

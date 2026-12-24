@@ -901,16 +901,16 @@ fn a_pcurve_beyond_the_reader_resolution_of_its_vertices_is_omitted_and_charged(
     assert_eq!(pcurve_uses_and_rejections(&read(&bytes)), (0, 0));
 }
 
-/// A FIN runs along its pcurve from the start of the FIN to its end, whether
-/// the use states the interval in either direction or states none.
+/// A FIN runs along its pcurve from the start of the FIN to its end, whether or
+/// not the use states its interval.
 #[test]
 fn a_pcurve_use_reads_back_in_the_direction_of_its_coedge() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::topology::Sense;
     use cadmpeg_parasolid::test_support::pcurve::{coedge_ends, edge_line_pcurves_cube};
 
-    for range in [None, Some([0.0, 1.0]), Some([1.0, 0.0])] {
-        let ir = edge_line_pcurves_cube(range).expect("the pcurve fixture");
+    for stated in [false, true] {
+        let ir = edge_line_pcurves_cube(stated).expect("the pcurve fixture");
         let (bytes, _) = write(&ir).unwrap();
         let decoded = read(&bytes);
         let model = &decoded.ir().geometry;
@@ -943,7 +943,7 @@ fn a_pcurve_use_reads_back_in_the_direction_of_its_coedge() {
                 .get();
                 assert!(
                     (expected.u - actual.u).hypot(expected.v - actual.v) <= POSITION_TOLERANCE,
-                    "{range:?} {:?}: {expected:?} {actual:?}",
+                    "stated {stated}, {:?}: {expected:?} {actual:?}",
                     coedge.id
                 );
             }

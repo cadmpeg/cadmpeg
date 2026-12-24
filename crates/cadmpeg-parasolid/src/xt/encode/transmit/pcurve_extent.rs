@@ -216,8 +216,7 @@ impl<'a> ExtentModel<'a> {
         let image =
             |fraction: f64| surface_point(surface, &pcurve.geometry, low + fraction * (high - low));
         let open = edge.ends.as_ref().filter(|ends| ends.start != ends.end);
-        // Positive where the interval runs along the edge.
-        let alignment = if let Some(ends) = open {
+        let along_edge = if let Some(ends) = open {
             let (Some((start, _)), Some((end, _)), Some(first), Some(second)) = (
                 self.vertex(&ends.start),
                 self.vertex(&ends.end),
@@ -226,9 +225,7 @@ impl<'a> ExtentModel<'a> {
             ) else {
                 return Ok(None);
             };
-            first.distance(end) + second.distance(start)
-                - first.distance(start)
-                - second.distance(end)
+            EndMisses::new([first, second], [start, end]).nearer()
         } else {
             let (Some(around_edge), Some(around_pcurve)) = (
                 doubled_area(|fraction| self.edge_point(edge, fraction))?,
@@ -236,15 +233,19 @@ impl<'a> ExtentModel<'a> {
             ) else {
                 return Ok(None);
             };
-            around_edge.dot(around_pcurve)
+            let alignment = around_edge.dot(around_pcurve);
+            if alignment > 0.0 {
+                Some(Sense::Forward)
+            } else if alignment < 0.0 {
+                Some(Sense::Reversed)
+            } else {
+                None
+            }
         };
-        Ok(if alignment > 0.0 {
-            Some(coedge.sense)
-        } else if alignment < 0.0 {
-            Some(coedge.sense.reversed())
-        } else {
-            None
-        })
+        Ok(along_edge.map(|sense| match sense {
+            Sense::Forward => coedge.sense,
+            Sense::Reversed => coedge.sense.reversed(),
+        }))
     }
 
     /// The edge curve point at the middle of the stated edge interval.

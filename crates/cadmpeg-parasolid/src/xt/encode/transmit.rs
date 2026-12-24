@@ -1102,8 +1102,9 @@ impl<'a> FinIntervals<'a> {
             .map_or(FinInterval::Unreached, FinInterval::Derived))
     }
 
-    /// `interval` from the start of the FIN of `coedge` to its end. An interval
-    /// whose points on the face decide no direction runs as stated.
+    /// `interval` of `use_` from the start of the FIN of `coedge` to its end.
+    /// The range of the use runs that way. Another interval takes the direction
+    /// that its points on the face decide, and its own where they decide none.
     ///
     /// # Errors
     ///
@@ -1111,9 +1112,13 @@ impl<'a> FinIntervals<'a> {
     fn along_fin(
         &self,
         coedge: &cadmpeg_ir::topology::Coedge,
+        use_: &PcurveUse,
         pcurve: &Pcurve,
         interval: [f64; 2],
     ) -> Result<[f64; 2], cadmpeg_core::decode::ResourceLimit> {
+        if use_.parameter_range.is_some() {
+            return Ok(interval);
+        }
         let [first, second] = interval;
         let [low, high] = [first.min(second), first.max(second)];
         Ok(
@@ -1260,7 +1265,7 @@ fn allocate_pcurves(sources: &mut Sources<'_>) -> Result<(), CodecError> {
         let interval = stated
             .or(derived)
             .or_else(|| crate::xt::carrier::pcurves::pcurve_parameter_range(&pcurve.geometry))
-            .map(|interval| fin_intervals.along_fin(coedge, pcurve, interval))
+            .map(|interval| fin_intervals.along_fin(coedge, use_, pcurve, interval))
             .transpose()?;
         let sense = match interval {
             Some([start, end]) if start > end => Sense::Reversed,
