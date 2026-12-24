@@ -255,10 +255,11 @@ fn a_component_that_the_design_does_not_confirm_is_charged_where_one_moved() {
         document.definitions[0].occurrences.push(other.id.clone());
         document.occurrences.push(other);
     };
-    let cases: [(fn(&mut Document), f64, bool); 5] = [
+    let cases: [(fn(&mut Document), f64, bool); 6] = [
         (unknown, 10.0, false),
         (unknown, 30.0, true),
-        (elsewhere, 10.0, true),
+        (elsewhere, 10.0, false),
+        (elsewhere, 30.0, true),
         (feature, 10.0, false),
         (feature, 30.0, true),
     ];
