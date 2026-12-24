@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The material that a link's view provider sets over the linked object.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
@@ -19,6 +19,8 @@ use crate::native::{parse_bool, GuiPropertyRecord, ObjectRecord};
 
 /// Binds the `ShapeMaterial` of each `App::Link` whose `OverrideMaterial` is
 /// true to the occurrences of the link, over what the linked object states.
+/// An override of another object, such as an element of a link array or a link
+/// group, is a loss.
 pub(crate) fn project(
     ir: &mut CadIr,
     gui: &mut Graph,
@@ -26,14 +28,10 @@ pub(crate) fn project(
     parents: &HashMap<OccurrenceId, OccurrenceId>,
     requires_alpha_conversion: bool,
 ) -> Result<(), CodecError> {
-    let links = objects
+    let types = objects
         .iter()
-        .filter(|object| object.type_name == "App::Link")
-        .map(|object| object.id().as_str())
-        .collect::<HashSet<_>>();
-    if links.is_empty() {
-        return Ok(());
-    }
+        .map(|object| (object.id().as_str(), object.type_name.as_str()))
+        .collect::<HashMap<_, _>>();
     let mut properties = HashMap::<&str, HashMap<&str, &GuiPropertyRecord>>::new();
     for property in &gui.properties {
         properties
@@ -48,7 +46,6 @@ pub(crate) fn project(
             .object
             .as_ref()
             .map(cadmpeg_core::text::NonBlankString::as_str)
-            .filter(|object| links.contains(object))
         else {
             continue;
         };
@@ -67,12 +64,17 @@ pub(crate) fn project(
                 &mut losses,
                 FreecadLossCode::AppearanceLinkOverrideNotTransferred,
                 format_args!(
-                    "FCStd link {} overrides the material of its linked object, but {reason}",
+                    "FCStd object {} overrides the material of its linked object, but {reason}",
                     provider.name
                 ),
                 property_record_provenance(switch),
             );
         };
+        let type_name = types.get(link).copied().unwrap_or_default();
+        if type_name != "App::Link" {
+            withhold(&format!("its type is {type_name} and not App::Link"));
+            continue;
+        }
         let Some((property, material)) = typed(stored, "ShapeMaterial", "App::PropertyMaterial")
             .and_then(|property| {
                 let element = property
@@ -166,7 +168,7 @@ fn charge_element_overrides(
             losses,
             FreecadLossCode::AppearanceLinkOverrideNotTransferred,
             format_args!(
-                "FCStd link {provider_name} {} overrides single elements of its linked object; the list stays native",
+                "FCStd object {provider_name} {} overrides single elements of its linked object; the list stays native",
                 property.name
             ),
             property_record_provenance(property),

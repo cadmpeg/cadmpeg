@@ -550,6 +550,18 @@ fn transfer_schema_one(
                 &mut losses,
             )?;
         }
+        for property in ["LineMaterial", "PointMaterial"] {
+            let image = values.get(property).is_some_and(|node| {
+                MaterialElement::new(*node, requires_alpha_conversion).has_image()
+            });
+            material::charge_images(
+                &mut losses,
+                name,
+                property,
+                usize::from(image),
+                property_provenance(property, "App::PropertyMaterial"),
+            );
+        }
         let Some(packed_color) = packed_color else {
             continue;
         };

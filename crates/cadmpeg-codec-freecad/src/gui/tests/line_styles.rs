@@ -81,6 +81,8 @@ fn the_transparency_of_a_line_material_gives_its_opacity() {
     for (packed, transparency, alpha) in [
         ("437918208", "0.0000000000000000", 1.0),
         ("437918463", "0.2500000000000000", 0.75),
+        // A transparency outside its domain leaves the opacity of the color.
+        ("437918463", "2.0000000000000000", 1.0),
     ] {
         let changed = stored
             .replace("437918463", packed)

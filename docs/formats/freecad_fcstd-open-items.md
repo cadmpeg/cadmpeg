@@ -128,7 +128,7 @@ reference list in both orders and a print of the page.
 
 **Need.** A saved link array with a material on one element, a saved link with a color on one face, and the rendered elements.
 
-**Note.** A true entry of `OverrideMaterialList` and a stored `OverrideColorList` remain native and emit `fcstd/appearance.link-override-not-transferred`.
+**Note.** A true entry of `OverrideMaterialList` and a stored `OverrideColorList` remain native and emit `fcstd/appearance.link-override-not-transferred`. So does a true `OverrideMaterial` of an object other than an `App::Link`, such as a link group or an element of a link array.
 
 ## AP-4798C. `DisplayModeBody` values
 
@@ -138,7 +138,7 @@ reference list in both orders and a print of the page.
 
 **Need.** One Body with colored `Tip` faces saved with each `DisplayModeBody` value, also with a `Tip` that divides the solid differently, and the rendered faces.
 
-**Note.** The decoder applies the `Tip`'s list only for the value 0 and equal faces, and charges `fcstd/appearance.tip-face-colors-assumed`.
+**Note.** The decoder applies the `Tip`'s list only for the value 0 and equal faces, and charges `fcstd/appearance.tip-face-colors-assumed`. For another value the Body keeps its one material, and the decoder emits `fcstd/appearance.state-not-transferred`.
 
 ## AP-4798D. Values of a physical material
 

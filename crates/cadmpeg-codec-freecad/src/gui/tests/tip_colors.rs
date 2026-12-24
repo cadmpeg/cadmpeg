@@ -27,7 +27,11 @@ fn face_colors(decoded: &DecodeResult) -> Vec<Option<Color>> {
             let binding = model
                 .appearance_bindings
                 .iter()
-                .find(|binding| binding.target == AppearanceTarget::Face(face.id.clone()).into())?;
+                .find(|binding| {
+                    binding.target.path.is_none()
+                        && binding.target.state.is_none()
+                        && matches!(&binding.target.entity, AppearanceTarget::Face(id) if *id == face.id)
+                })?;
             model
                 .appearances
                 .iter()
@@ -102,13 +106,15 @@ fn a_tip_of_another_shape_colors_no_body_face() {
 
 #[test]
 fn a_hidden_tip_or_another_display_mode_colors_no_body_face() {
-    for (property, stored, changed) in [
+    for (reported, property, stored, changed) in [
         (
+            true,
             r#"<Property name="DisplayModeBody" type="App::PropertyEnumeration" status="1">"#,
             r#"<Integer value="0"/>"#,
             r#"<Integer value="1"/>"#,
         ),
         (
+            false,
             r#"<ViewProvider name="Pad""#,
             r#"<Property name="Visibility" type="App::PropertyBool" status="1">
                     <Bool value="true"/>"#,
@@ -125,5 +131,12 @@ fn a_hidden_tip_or_another_display_mode_colors_no_body_face() {
         let decoded = decode(source);
         assert!(face_colors(&decoded).iter().all(Option::is_none));
         assert!(assumed(&decoded).is_empty());
+        assert_eq!(
+            decoded.report().losses.iter().any(|loss| {
+                loss.code.local_code() == "appearance.state-not-transferred"
+                    && loss.message.contains("stores 1 as its DisplayModeBody")
+            }),
+            reported
+        );
     }
 }

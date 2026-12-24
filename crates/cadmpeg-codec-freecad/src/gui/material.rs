@@ -121,8 +121,8 @@ impl<'a> MaterialElement<'a> {
 }
 
 /// The color of a provider's lines or points: `color`, or, where the provider
-/// stores no such property, the diffuse color of `material` with the opacity
-/// that its `transparency` states.
+/// stores no such property, the diffuse color of `material`. The transparency
+/// of the material gives the opacity where it is in its domain.
 pub(super) fn primitive_color(
     values: &HashMap<&str, roxmltree::Node<'_, '_>>,
     color: &str,
@@ -137,8 +137,15 @@ pub(super) fn primitive_color(
             .map(|packed| decode_color(packed, None))
             .transpose();
     }
-    values.get(material).map_or(Ok(None), |material| {
-        MaterialElement::new(*material, requires_alpha_conversion).base_color()
+    let Some(node) = values.get(material) else {
+        return Ok(None);
+    };
+    let material = MaterialElement::new(*node, requires_alpha_conversion);
+    material.base_color().or_else(|_| {
+        material
+            .diffuse()
+            .map(|packed| decode_color(packed, None))
+            .transpose()
     })
 }
 

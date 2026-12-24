@@ -123,10 +123,9 @@ pub(super) fn bind(
     for body in bodies {
         let body = body.id().as_str();
         let Some(provider) = providers.get(body).filter(|provider| {
-            provider.value("DisplayModeBody", "App::PropertyEnumeration") == Some("0")
-                && provider
-                    .materials(request.material_lists)
-                    .is_some_and(|(_, materials)| materials.len() == 1)
+            provider
+                .materials(request.material_lists)
+                .is_some_and(|(_, materials)| materials.len() == 1)
         }) else {
             continue;
         };
@@ -147,6 +146,22 @@ pub(super) fn bind(
         };
         let faces = displayed_shape_topology(body, &request.lookups.shapes, "Face")?;
         if faces.is_empty() {
+            continue;
+        }
+        let mode = provider.value("DisplayModeBody", "App::PropertyEnumeration");
+        if mode != Some("0") {
+            push_gui_appearance_loss(
+                losses,
+                FreecadLossCode::AppearanceStateNotTransferred,
+                format_args!(
+                    "FCStd Body {} stores {} as its DisplayModeBody; the {} face materials of its visible Tip {} are not read as those of the Body",
+                    provider.name,
+                    mode.unwrap_or("no value"),
+                    materials.len(),
+                    tip_provider.name
+                ),
+                property_record_provenance(property),
+            );
             continue;
         }
         let shapes = (

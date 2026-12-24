@@ -2024,7 +2024,7 @@ value tag, or numeric type alone.
 `LineColor` with `LineWidth` and `PointColor` with `PointSize` are the default style of the edges
 and of the vertices. A provider can store `LineColor` or `PointColor` without a value and still
 store `LineMaterial` or `PointMaterial`. The `diffuseColor` of that material is then the default
-color. Where a file stores both, they are equal. A width or a size without a color is an appearance
+color, and its `transparency` gives the opacity. Where a file stores both, they are equal. A width or a size without a color is an appearance
 without a base color, so that a one-record color array keeps the width or the size. Width and size
 are the stored numbers; the file states no unit. A negative or non-finite one stays native, with
 `appearance.primitive-size-not-transferred` and the stored value. A `DrawStyle` other than 0 stays
@@ -2071,7 +2071,8 @@ two shapes have the same faces: a Body and its `Tip` can divide the same solid d
 decoder therefore compares the shapes. Each pair of faces must have the same corners in the same
 order, within the stored vertex tolerances. The root location of the Body's shape, which is the
 Body's placement, does not take part. When one pair differs, the list stays native, with
-`appearance.state-not-transferred`.
+`appearance.state-not-transferred`. A Body with another `DisplayModeBody` keeps its one material, with
+the same loss.
 
 An object with a shape can store `ShapeMaterial`, a `Materials::PropertyMaterial`, among its
 application properties. It is not the `ShapeMaterial` of the view provider. Its value is only the
@@ -2086,7 +2087,8 @@ The view provider of an `App::Link` stores `OverrideMaterial` and `ShapeMaterial
 that link only. It is an outer appearance of each occurrence of the link. When it is false, the
 stored material states nothing. A true entry of `OverrideMaterialList` and a stored
 `OverrideColorList` address single elements. They stay native, with
-`appearance.link-override-not-transferred`.
+`appearance.link-override-not-transferred`. So does a true `OverrideMaterial` of an object that is
+not an `App::Link`.
 
 The display of a face is the first of these statements that exists:
 

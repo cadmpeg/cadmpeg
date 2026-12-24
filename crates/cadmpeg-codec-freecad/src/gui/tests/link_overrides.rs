@@ -109,6 +109,54 @@ fn the_transparency_of_a_link_material_gives_its_opacity() {
     assert_eq!(appearance.base_color.map(Color::a), Some(0.75));
 }
 
+/// Decodes `objects` with one overriding view provider for `name`.
+fn decode_override(objects: &str, data: &str, name: &str) -> DecodeResult {
+    let document = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="Part::Feature" name="Original"/>{objects}</Objects><ObjectData Count="2"><Object name="Original"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="shape"/></Property></Properties></Object>{data}</ObjectData></Document>"#
+    );
+    let gui = format!(
+        r#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="{name}"><Properties Count="2"><Property name="OverrideMaterial" type="App::PropertyBool"><Bool value="true"/></Property><Property name="ShapeMaterial" type="App::PropertyMaterial"><PropertyMaterial ambientColor="255" diffuseColor="65535" specularColor="255" emissiveColor="255" shininess="0.5" transparency="0"/></Property></Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#
+    );
+    let shape = b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 1\nVe 0.001 0 0 0 0 0 1001000 *\n+1 0 *";
+    let decoded = decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("GuiDocument.xml", gui.as_bytes()),
+        ("shape", shape),
+    ])
+    .unwrap();
+    assert_valid_document(decoded.ir());
+    decoded
+}
+
+#[test]
+fn a_link_array_material_binds_to_each_copy() {
+    let decoded = decode_override(
+        r#"<Object type="App::Link" name="Link"/>"#,
+        r#"<Object name="Link"><Properties Count="3"><Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Original"/></Property><Property name="ElementCount" type="App::PropertyIntegerConstraint"><Integer value="2"/></Property><Property name="ShowElement" type="App::PropertyBool"><Bool value="false"/></Property></Properties></Object>"#,
+        "Link",
+    );
+    let bindings = occurrence_bindings(&decoded);
+    let [first, second] = bindings.as_slice() else {
+        panic!("two copies: {bindings:?}");
+    };
+    assert_ne!(first.target, second.target);
+    assert_eq!(first.appearance, second.appearance);
+    assert!(override_losses(&decoded).is_empty());
+}
+
+#[test]
+fn an_override_of_an_object_that_is_no_link_is_a_loss() {
+    let decoded = decode_override(
+        r#"<Object type="App::LinkGroup" name="Group"/>"#,
+        r#"<Object name="Group"><Properties Count="0"/></Object>"#,
+        "Group",
+    );
+    assert!(occurrence_bindings(&decoded).is_empty());
+    let losses = override_losses(&decoded);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].contains("App::LinkGroup"), "{}", losses[0]);
+}
+
 #[test]
 fn an_override_outside_the_color_domain_or_of_elements_is_a_loss() {
     let transparency = r#"transparency="0.0000000000000000""#;

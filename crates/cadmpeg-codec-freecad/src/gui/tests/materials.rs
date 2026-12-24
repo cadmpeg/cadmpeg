@@ -71,3 +71,16 @@ fn a_material_image_stays_native_with_a_loss() {
     };
     assert_eq!(appearance.asset_guid.as_deref(), Some("1234"));
 }
+
+#[test]
+fn an_image_of_a_line_or_point_material_is_a_loss() {
+    for name in ["LineMaterial", "PointMaterial"] {
+        for (image, expected) in [("", 0), ("wood.png", 1)] {
+            let gui = model_gui(format!(
+                r#"<Property name="{name}" type="App::PropertyMaterial"><PropertyMaterial ambientColor="1" diffuseColor="255" specularColor="2" emissiveColor="3" shininess="0.5" transparency="0" image="" imagePath="{image}" uuid=""/></Property>"#
+            ));
+            let decoded = decode_gui(MODEL_DOCUMENT, gui.as_bytes()).unwrap();
+            assert_eq!(image_losses(&decoded), expected, "{name}");
+        }
+    }
+}
