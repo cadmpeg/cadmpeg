@@ -66,6 +66,9 @@ pub mod helix_nurbs;
 /// Circular sections of a rolling-ball jet.
 pub mod jet_section;
 
+/// The step from a point to two surface conditions and a plane.
+pub mod normal_pair;
+
 mod analytic_partials;
 mod basis;
 mod bezier;
