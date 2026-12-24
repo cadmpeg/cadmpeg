@@ -20,6 +20,7 @@ struct OwnName<'a> {
     token_offset: u64,
     token: &'a str,
     token_integer: u32,
+    discriminator: u32,
     design_references: Vec<i64>,
 }
 
@@ -110,6 +111,7 @@ fn own_names<'a>(references: &[&'a DesignRecipeReference]) -> Vec<OwnName<'a>> {
                 token_offset: reference.token_offset,
                 token: &reference.token,
                 token_integer: reference.token_integer,
+                discriminator: reference.discriminator,
                 design_references: vec![reference.design_reference],
             }),
         }
@@ -140,6 +142,7 @@ fn carried_names(
         for (ordinal, name) in names.iter().enumerate() {
             if tag.token == name.token
                 && tag.token_integer == name.token_integer
+                && tag.discriminator == name.discriminator
                 && tag.design_references == name.design_references
             {
                 carried.entry(tag.entity_ref).or_default().insert(ordinal);
