@@ -57,7 +57,8 @@ fn persistent_subentity_tag_shares_arc_payload_and_round_trips() {
         ordinal: 1,
     };
     let cloned = tag.clone();
-    assert!(std::sync::Arc::ptr_eq(&tag.token, &cloned.token));
+    assert!(tag.token.ptr_eq(&cloned.token));
+    assert_eq!(tag.token.as_str(), "tok");
     assert!(std::sync::Arc::ptr_eq(
         &tag.design_references,
         &cloned.design_references

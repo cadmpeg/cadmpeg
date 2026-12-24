@@ -673,7 +673,7 @@ pub(crate) fn historical_topology_with_tags(
             continue;
         };
         let design_references = std::sync::Arc::from(tag.design_references.as_slice());
-        let token = std::sync::Arc::from(tag.token.as_str());
+        let token = crate::history_records::SharedStr::from(tag.token.as_str());
 
         topology.persistent_subentity_tags.push(
             crate::history_records::AsmHistoricalPersistentSubentityTag {
