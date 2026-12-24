@@ -2,8 +2,9 @@
 //! Configuration-local parameter expressions and stored samples.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_core::graph::dependency_order;
 use cadmpeg_ir::design::configuration::ParameterOverride;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value};
@@ -261,40 +262,19 @@ impl<'a> Graph<'a> {
             })
             .collect::<Vec<_>>();
 
-        let mut incoming = vec![0; parameters.len()];
-        let mut dependents = vec![Vec::new(); parameters.len()];
-        for (position, tree) in trees.iter().enumerate() {
-            let Some(tree) = tree else { continue };
-            let mut pending = vec![tree.as_ref()];
-            while let Some(node) = pending.pop() {
-                if let Node::Reference(reference) = node {
-                    if let Some(dependency) = local(reference).and_then(|id| by_id.get(id)) {
-                        incoming[position] += 1;
-                        dependents[*dependency].push(position);
-                    }
-                }
-                pending.extend(node.operands());
-            }
+        let reads = |position: usize| {
+            let node = trees[position].as_deref();
+            node.into_iter()
+                .flat_map(Node::references)
+                .filter_map(|reference| by_id.get(local(reference)?).copied())
+        };
+        let ordered = dependency_order(parameters.len(), reads, |position| position);
+        let mut placed = vec![false; parameters.len()];
+        for &position in &ordered {
+            placed[position] = true;
         }
-        let mut ready = incoming
-            .iter()
-            .enumerate()
-            .filter_map(|(position, &count)| (count == 0).then_some(position))
-            .collect::<VecDeque<_>>();
-        let mut ordered = Vec::with_capacity(parameters.len());
-        while let Some(position) = ready.pop_front() {
-            ordered.push(position);
-            for &dependent in &dependents[position] {
-                incoming[dependent] -= 1;
-                if incoming[dependent] == 0 {
-                    ready.push_back(dependent);
-                }
-            }
-        }
-        let cyclic = incoming
-            .into_iter()
-            .enumerate()
-            .filter_map(|(position, count)| (count > 0).then_some(position))
+        let cyclic = (0..parameters.len())
+            .filter(|&position| !placed[position])
             .collect();
         Self {
             parameters,

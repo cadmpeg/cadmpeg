@@ -570,7 +570,7 @@ fn a_function_step_binds_the_cell_that_drives_it() {
             assert_eq!(
                 read.parameter(&path),
                 (
-                    json!("$0 != 0"),
+                    json!("round($0) != 0"),
                     vec![format!("fcstd:design:parameter#Sheet:cell:{address}")],
                     json!(active)
                 )
@@ -696,7 +696,7 @@ fn a_pocket_states_its_cut_and_its_links() {
         assert_eq!(
             read.parameter("PocketBound/Active"),
             (
-                json!("$0 != 0"),
+                json!("round($0) != 0"),
                 vec!["fcstd:design:parameter#Sheet:cell:A5".to_owned()],
                 json!(true)
             )

@@ -177,8 +177,7 @@ impl Document {
                 presentation_frames: &native.design_dimension_presentation_frames,
             },
             &mut Vec::new(),
-        )
-        .unwrap();
+        );
         let scope_histories = crate::history::scope_histories::bind_scope_histories(
             &native.design_parameter_scopes,
             &native.design_body_bindings,

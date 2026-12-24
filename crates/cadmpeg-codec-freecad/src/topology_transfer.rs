@@ -13,6 +13,7 @@ use locations::{Located, Locations};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::edge_range::{canonical_conic_range, snap_to_domain};
 use cadmpeg_ir::geometry::nurbs::NurbsError;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::pcurve::{PcurveMetadata, PcurveNurbsPoles, WeightedPole2};
@@ -2858,7 +2859,10 @@ fn occt_subset_local_range(
     let source = positions
         .curve(ir, subset.source())
         .and_then(|source| source.geometry.solved());
-    let period = source.and_then(occt_curve_period);
+    let period = source
+        .and_then(SolvedCurveGeometry::period)
+        .map(|period| period.upper() - period.lower())
+        .filter(|period| period.is_finite());
     // The subset's range is on the source's own parameter, which is not the
     // file's for a parabola.
     let range = match source {
@@ -2914,43 +2918,18 @@ fn is_parabola(geometry: &SolvedCurveGeometry) -> bool {
     }
 }
 
-fn occt_curve_period(geometry: &SolvedCurveGeometry) -> Option<f64> {
-    match geometry {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Some(std::f64::consts::TAU)
-        }
-        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.periodic() => {
-            let [lower, upper] = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
-            Some(upper - lower).filter(|period| period.is_finite() && *period > 0.0)
-        }
-        SolvedCurveGeometry::Transformed(placed) => occt_curve_period(placed.basis()),
-        _ => None,
-    }
-}
-
 pub(crate) fn normalize_occt_curve_range(
     geometry: &SolvedCurveGeometry,
     range: Option<[FiniteReal; 2]>,
 ) -> Option<[FiniteReal; 2]> {
     match geometry {
         SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            let [start, end] = range?;
-            let sweep = end.get() - start.get();
-            let tau = std::f64::consts::TAU;
-            if !sweep.is_finite() || (sweep - tau).abs() <= EPS_TOPOLOGY_TRANSFER_GEOMETRY {
-                return Some([start, end]);
-            }
-            let canonical_start = start.get().rem_euclid(tau);
-            let canonical_start =
-                if (tau - canonical_start).abs() <= EPS_TOPOLOGY_TRANSFER_EXACT_GEOMETRY {
-                    0.0
-                } else {
-                    canonical_start
-                };
-            Some([
-                FiniteReal::new(canonical_start)?,
-                FiniteReal::new(canonical_start + sweep)?,
-            ])
+            let range = range?;
+            let seam = EPS_TOPOLOGY_TRANSFER_EXACT_GEOMETRY;
+            let Some([start, end]) = canonical_conic_range(range.map(FiniteReal::get), seam) else {
+                return Some(range);
+            };
+            Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
         }
         SolvedCurveGeometry::Parabola(parabola_curve) => {
             let focal_distance = parabola_curve.focal_distance().magnitude();
@@ -2967,26 +2946,14 @@ pub(crate) fn normalize_occt_curve_range(
             let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) else {
                 return range;
             };
-            let domain = domain.endpoints();
-            let mut range = range?;
-            let neighborhood = (0.25 * domain[1] - 0.25 * domain[0]).abs();
-            for parameter in &mut range {
-                let value = parameter.get();
-                if (domain[0]..=domain[1]).contains(&value) {
-                    continue;
-                }
-                let boundary = if value < domain[0] {
-                    domain[0]
-                } else {
-                    domain[1]
-                };
-                let tolerance = (EPS_TOPOLOGY_TRANSFER_KNOT_ENDPOINT * boundary.abs().max(1.0))
-                    .min(neighborhood);
-                if (value - boundary).abs() <= tolerance {
-                    *parameter = FiniteReal::new(boundary)?;
-                }
-            }
-            Some(range)
+            let [lower, upper] = domain.endpoints();
+            let neighborhood = 0.25 * upper - 0.25 * lower;
+            let allowances = [lower, upper].map(|boundary| {
+                (EPS_TOPOLOGY_TRANSFER_KNOT_ENDPOINT * boundary.abs().max(1.0)).min(neighborhood)
+            });
+            let [start, end] =
+                range?.map(|parameter| snap_to_domain(parameter.get(), domain, allowances));
+            Some([FiniteReal::new(start)?, FiniteReal::new(end)?])
         }
         _ => range,
     }

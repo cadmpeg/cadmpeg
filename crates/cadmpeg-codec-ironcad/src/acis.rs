@@ -3,10 +3,9 @@
 
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::ids::IdFormat;
-use cadmpeg_asm::kernel_header::{BinaryHeader, RefWidth};
-use cadmpeg_asm::sab;
-use cadmpeg_asm::stream_error::StreamFailure;
-use cadmpeg_asm::{acis_header, acis_interned};
+use cadmpeg_asm::kernel_header::BinaryHeader;
+use cadmpeg_asm::sab::{frame_solved, PartitionEnd};
+use cadmpeg_asm::stream_error::{StreamError, StreamFailure, StreamFormat};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
@@ -49,34 +48,33 @@ pub(crate) fn decode(
     stream: &str,
 ) -> Result<DecodedAcis, AcisFailure> {
     let bytes = bytes.window();
-    let start = acis_header::record_stream_start_with_header(bytes, header).ok_or_else(|| {
+    let start = header.record_stream_start(bytes).ok_or_else(|| {
         AcisFailure::unreadable(CodecError::malformed("ACIS record has no record stream"))
     })?;
-    let entity_count = header.metadata.entity_count;
-    let framing_error = |failure: StreamFailure| {
-        failure.into_codec_error(ctx, |error| {
-            CodecError::malformed(format_args!("ACIS SAB framing failed: {error}"))
-        })
-    };
-    let (records, reduced_records, unread) = if acis_interned::applies(bytes, start) {
-        let framed = acis_interned::frame(ctx, bytes, start, bytes.len(), entity_count)
-            .map_err(framing_error)
-            .map_err(AcisFailure::unreadable)?;
-        (framed.records, framed.reduced_records, framed.unread)
-    } else {
-        let records = match acis_header::solved_record_limit_with_header(bytes, header) {
-            Some(limit) => sab::frame(ctx, bytes, start, limit, RefWidth::Four, entity_count),
-            None => {
-                sab::frame_history(ctx, bytes, start, bytes.len(), RefWidth::Four, entity_count)
+    let solved = frame_solved(ctx, bytes, start, header)
+        .and_then(|solved| {
+            // A stream that interns its identifiers always stores the end
+            // record, so one without it is truncated.
+            if solved.end == PartitionEnd::Unmarked && header.metadata.has_extended_records() {
+                return Err(StreamFailure::from(StreamError {
+                    format: StreamFormat::Binary,
+                    offset: solved.limit,
+                    reason: format!(
+                        "record stream ends without `{}`",
+                        header.family.end_record()
+                    ),
+                }));
             }
-        }
-        .map_err(framing_error)
-        .map_err(AcisFailure::unreadable)?;
-        (records, 0, None)
-    };
+            Ok(solved)
+        })
+        .map_err(|failure| {
+            AcisFailure::unreadable(failure.into_codec_error(ctx, |error| {
+                CodecError::malformed(format_args!("ACIS SAB framing failed: {error}"))
+            }))
+        })?;
     let brep = decode_with_header(
         ctx,
-        &records,
+        &solved.records,
         bytes,
         Some(&header.metadata),
         stream,
@@ -89,8 +87,8 @@ pub(crate) fn decode(
     })?;
     Ok(DecodedAcis {
         brep,
-        reduced_records,
-        unread,
+        reduced_records: solved.removed.base_integers,
+        unread: solved.unread(),
     })
 }
 

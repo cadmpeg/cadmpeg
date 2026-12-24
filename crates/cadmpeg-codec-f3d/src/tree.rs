@@ -21,11 +21,14 @@ use cadmpeg_ir::products::{
     ExternalDocument, NestedOverride, Occurrence, ProductDefinition, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::transform::{Transform, TransformError};
 
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::scene::{DisplayPose, SceneBinding};
+
+pub(crate) mod operand_keys;
+use operand_keys::{carrier_key, insert_key, reference_key, KeyedChildren, Named};
 
 /// The root definition of a decoded file where no one root component record
 /// stands for it: the root component whose record is not read, or the
@@ -226,39 +229,176 @@ fn owners(definitions: &[ProductDefinition]) -> HashMap<&OccurrenceId, &ProductD
     owners
 }
 
-/// The occurrence `occurrence` sits in, or `None` at the top level. Where
-/// the owning definition has several placements, the placement is the one
-/// whose identity `occurrence` extends, or whose archive member instance
-/// scope (`instance_scopes`) `occurrence` is in.
-fn parent<'m>(
-    owner: &ProductDefinition,
-    candidates: &[&'m Occurrence],
-    occurrence: &OccurrenceId,
+/// The placement among `candidates` that `child` sits in. Where the definition
+/// that owns `child` has several placements, it is the one with the longest
+/// identity that the identity of `child` extends, or else the only one in the
+/// archive member instance (`instance_scopes`) of `child`.
+fn placement_of(
+    child: &OccurrenceId,
+    candidates: &[usize],
+    occurrences: &[Occurrence],
     instance_scopes: &BTreeMap<OccurrenceId, String>,
-) -> Option<&'m Occurrence> {
-    if owner.is_root() {
-        return None;
-    }
+) -> Option<usize> {
     if let [only] = candidates {
         return Some(*only);
     }
-    candidates
+    let id = |candidate: usize| &occurrences[candidate].id;
+    let extended = candidates
         .iter()
         .copied()
-        .find(|candidate| extends(occurrence, &candidate.id))
-        .or_else(|| {
-            let scope = instance_scope(occurrence.as_str())?;
-            let mut matching = candidates
-                .iter()
-                .copied()
-                .filter(|candidate| match instance_scopes.get(&candidate.id) {
-                    Some(instance) => instance == scope,
-                    None => instance_scope(candidate.id.as_str()) == Some(scope),
-                });
-            match (matching.next(), matching.next()) {
-                (Some(placement), None) => Some(placement),
-                _ => None,
+        .filter(|&candidate| extends(child, id(candidate)))
+        .max_by_key(|&candidate| id(candidate).as_str().len());
+    if extended.is_some() {
+        return extended;
+    }
+    let scope = instance_scope(child.as_str())?;
+    let mut matching =
+        candidates
+            .iter()
+            .copied()
+            .filter(|&candidate| match instance_scopes.get(id(candidate)) {
+                Some(instance) => instance == scope,
+                None => instance_scope(id(candidate).as_str()) == Some(scope),
+            });
+    match (matching.next(), matching.next()) {
+        (Some(placement), None) => Some(placement),
+        _ => None,
+    }
+}
+
+/// The occurrence that holds each occurrence of a model, by position.
+///
+/// A tree stays valid while the occurrences keep their order, so a pass that
+/// only moves occurrences reads one tree from start to end.
+pub(crate) struct InstanceTree {
+    parents: Vec<Option<usize>>,
+}
+
+impl InstanceTree {
+    /// `instance_scopes` maps each occurrence that places an archive member
+    /// instance to the identity scope of that instance, which names the
+    /// placement of a member's own occurrences below a definition several
+    /// occurrences place.
+    pub(crate) fn new(
+        definitions: &[ProductDefinition],
+        occurrences: &[Occurrence],
+        instance_scopes: &BTreeMap<OccurrenceId, String>,
+    ) -> Self {
+        let owners = owners(definitions);
+        let mut placements = HashMap::<_, Vec<_>>::new();
+        for (position, occurrence) in occurrences.iter().enumerate() {
+            placements
+                .entry(&occurrence.prototype)
+                .or_default()
+                .push(position);
+        }
+        let parents = occurrences
+            .iter()
+            .map(|occurrence| {
+                let owner = owners
+                    .get(&occurrence.id)
+                    .filter(|owner| !owner.is_root())?;
+                placement_of(
+                    &occurrence.id,
+                    placements.get(&owner.id)?,
+                    occurrences,
+                    instance_scopes,
+                )
+            })
+            .collect();
+        Self { parents }
+    }
+
+    /// The occurrence each nested occurrence of `occurrences` sits in.
+    pub(crate) fn parent_ids(
+        &self,
+        occurrences: &[Occurrence],
+    ) -> BTreeMap<OccurrenceId, OccurrenceId> {
+        occurrences
+            .iter()
+            .zip(&self.parents)
+            .filter_map(|(occurrence, parent)| {
+                Some((
+                    occurrence.id.clone(),
+                    occurrences.get((*parent)?)?.id.clone(),
+                ))
+            })
+            .collect()
+    }
+
+    pub(crate) fn parent(&self, position: usize) -> Option<usize> {
+        self.parents.get(position).copied().flatten()
+    }
+
+    /// The occurrences that hold `position`, innermost first. Owners that form
+    /// a cycle repeat up to the number of occurrences.
+    pub(crate) fn owners(&self, position: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(self.parent(position), |&owner| self.parent(owner))
+            .take(self.parents.len())
+    }
+
+    /// The pose of the frame that `position` is placed in, relative to the frame
+    /// of its owner `outer`, or to the root of the document.
+    pub(crate) fn owner_world(
+        &self,
+        occurrences: &[Occurrence],
+        position: usize,
+        outer: Option<usize>,
+    ) -> Result<Transform, OwnerPoseError> {
+        let mut chain = Vec::new();
+        for owner in self.owners(position) {
+            if Some(owner) == outer {
+                return world_pose(&chain);
             }
+            chain.push(
+                occurrences
+                    .get(owner)
+                    .and_then(|occurrence| occurrence.transform)
+                    .unwrap_or_default(),
+            );
+        }
+        if !chain.is_empty() && chain.len() == self.parents.len() {
+            return Err(OwnerPoseError::Cycle);
+        }
+        world_pose(&chain)
+    }
+}
+
+/// Why an occurrence has no pose in the frame of its owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnerPoseError {
+    Cycle,
+    NotFinite,
+    NotInvertible,
+}
+
+impl From<OwnerPoseError> for CodecError {
+    fn from(error: OwnerPoseError) -> Self {
+        Self::malformed(match error {
+            OwnerPoseError::Cycle => "F3D occurrence owner cycle",
+            OwnerPoseError::NotFinite => "F3D occurrence owner pose is not finite",
+            OwnerPoseError::NotInvertible => "F3D occurrence owner pose is not invertible",
+        })
+    }
+}
+
+/// The product of the placements of nested frames, given innermost first.
+pub(crate) fn world_pose(chain: &[Transform]) -> Result<Transform, OwnerPoseError> {
+    chain
+        .iter()
+        .rev()
+        .try_fold(Transform::identity(), |world, &local| world.compose(local))
+        .map_err(|_| OwnerPoseError::NotFinite)
+}
+
+/// The placement below `owner` that gives `pose`, where both stand in one frame.
+pub(crate) fn pose_below(owner: Transform, pose: Transform) -> Result<Transform, OwnerPoseError> {
+    owner
+        .try_inverse_affine()
+        .and_then(|inverse| inverse.compose(pose))
+        .map_err(|error| match error {
+            TransformError::NonFinite => OwnerPoseError::NotFinite,
+            _ => OwnerPoseError::NotInvertible,
         })
 }
 
@@ -266,40 +406,8 @@ fn parent<'m>(
 pub(crate) fn parent_ids(
     definitions: &[ProductDefinition],
     occurrences: &[Occurrence],
-) -> std::collections::BTreeMap<OccurrenceId, OccurrenceId> {
-    parent_ids_in_members(definitions, occurrences, &BTreeMap::new())
-}
-
-/// [`parent_ids`] for a model that places archive member instances:
-/// `instance_scopes` maps each occurrence that places one to the identity
-/// scope of that instance, which names the placement of a member's own
-/// occurrences below a definition several occurrences place.
-pub(crate) fn parent_ids_in_members(
-    definitions: &[ProductDefinition],
-    occurrences: &[Occurrence],
-    instance_scopes: &BTreeMap<OccurrenceId, String>,
-) -> std::collections::BTreeMap<OccurrenceId, OccurrenceId> {
-    let owners = owners(definitions);
-    let mut placements = HashMap::<_, Vec<_>>::new();
-    for occurrence in occurrences {
-        placements
-            .entry(&occurrence.prototype)
-            .or_default()
-            .push(occurrence);
-    }
-    occurrences
-        .iter()
-        .filter_map(|occurrence| {
-            let owner = owners.get(&occurrence.id)?;
-            parent(
-                owner,
-                placements.get(&owner.id)?,
-                &occurrence.id,
-                instance_scopes,
-            )
-            .map(|parent| (occurrence.id.clone(), parent.id.clone()))
-        })
-        .collect()
+) -> BTreeMap<OccurrenceId, OccurrenceId> {
+    InstanceTree::new(definitions, occurrences, &BTreeMap::new()).parent_ids(occurrences)
 }
 
 /// The final segment of an occurrence identity: the element that names the
@@ -469,8 +577,8 @@ pub(crate) fn own_once(
             let Some(&child) = occurrence_at.get(child.as_str()) else {
                 continue;
             };
-            if let Some(placement) = assignment(
-                &occurrences[child],
+            if let Some(placement) = placement_of(
+                &occurrences[child].id,
                 &placements[definition],
                 occurrences,
                 instance_scopes,
@@ -839,7 +947,8 @@ pub(crate) fn own_once(
                 "design_component_occurrences",
             ) {
                 let carrier = carrier?;
-                native_keys.insert(carrier.id, carrier.occurrence_guid.as_str().to_owned());
+                let (id, key) = carrier_key(&carrier);
+                native_keys.insert(id.to_owned(), key.to_owned());
             }
             for reference in namespace
                 .arena_iter_as_for_decode::<crate::records::xref::XrefReference>(
@@ -848,11 +957,8 @@ pub(crate) fn own_once(
                 )
             {
                 let reference = reference?;
-                if let Some(key) = reference
-                    .placement_source
-                    .and_then(|source| source.occurrence_guid)
-                {
-                    native_keys.insert(reference.id, key.as_str().to_owned());
+                if let Some((id, key)) = reference_key(&reference) {
+                    native_keys.insert(id.to_owned(), key.to_owned());
                 }
             }
             for scope in namespace
@@ -862,11 +968,8 @@ pub(crate) fn own_once(
                 )
             {
                 let scope = scope?;
-                if let Some(key) = scope
-                    .component_insert_construction()
-                    .and_then(|construction| construction.occurrence_key.as_ref())
-                {
-                    native_keys.insert(scope.id.clone(), key.value.as_str().to_owned());
+                if let Some((id, key)) = insert_key(&scope) {
+                    native_keys.insert(id.to_owned(), key.to_owned());
                 }
             }
         }
@@ -885,13 +988,10 @@ pub(crate) fn own_once(
                         .then(|| key.to_owned())
                 })
         };
-        let mut keyed = BTreeMap::new();
+        let mut keyed = KeyedChildren::new();
         for &at in instances.keys().filter(|&&at| !nodes[at].transparent) {
             if let Some(key) = native_key(at) {
-                keyed
-                    .entry((definition_id(nodes[at].owner), key.to_ascii_lowercase()))
-                    .and_modify(|target| *target = None)
-                    .or_insert_with(|| Some(identities[&at].clone()));
+                keyed.insert(definition_id(nodes[at].owner), &key, &identities[&at]);
             }
         }
         let mut selections = HashMap::new();
@@ -918,10 +1018,9 @@ pub(crate) fn own_once(
                 .map(|at| {
                     let key = native_key(nodes[at].canonical)?;
                     let identity = &identities[&nodes[at].canonical];
-                    let target = keyed
-                        .get(&(definition_id(nodes[at].owner), key.to_ascii_lowercase()))
-                        .and_then(Option::as_ref);
-                    (target == Some(identity)).then(|| identity_segment(identity).to_owned())
+                    let named = keyed.step(&definition_id(nodes[at].owner), &key);
+                    (named == Some(Named::Child(identity)))
+                        .then(|| identity_segment(identity).to_owned())
                 })
                 .collect::<Option<Vec<_>>>();
             if let Some(keys) = keys {
@@ -1114,36 +1213,6 @@ fn folds(
     out
 }
 
-/// The placement among `candidates` that `child` belongs to: the one its
-/// identity extends, or the one whose archive member instance it is in.
-fn assignment(
-    child: &Occurrence,
-    candidates: &[usize],
-    occurrences: &[Occurrence],
-    instance_scopes: &BTreeMap<OccurrenceId, String>,
-) -> Option<usize> {
-    if let Some(placement) = candidates
-        .iter()
-        .copied()
-        .filter(|&candidate| extends(&child.id, &occurrences[candidate].id))
-        .max_by_key(|&candidate| occurrences[candidate].id.as_str().len())
-    {
-        return Some(placement);
-    }
-    let scope = instance_scope(child.id.as_str())?;
-    let mut matching = candidates.iter().copied().filter(|&candidate| {
-        let placing = &occurrences[candidate].id;
-        match instance_scopes.get(placing) {
-            Some(instance) => instance == scope,
-            None => instance_scope(placing.as_str()) == Some(scope),
-        }
-    });
-    match (matching.next(), matching.next()) {
-        (Some(placement), None) => Some(placement),
-        _ => None,
-    }
-}
-
 /// The identity of `occurrence` relative to the placement it sits in, the
 /// same for its instance under every placement of its definition.
 fn relative_key(occurrence: &Occurrence, placement: Option<&Occurrence>) -> String {
@@ -1259,9 +1328,12 @@ pub(crate) fn expand(
             let Some(&child) = occurrence_at.get(child.as_str()) else {
                 continue;
             };
-            if let Some(placement) =
-                assignment(child, &placements[definition], occurrences, instance_scopes)
-            {
+            if let Some(placement) = placement_of(
+                &child.id,
+                &placements[definition],
+                occurrences,
+                instance_scopes,
+            ) {
                 assigned.insert(&child.id, &occurrences[placement].id);
             }
         }

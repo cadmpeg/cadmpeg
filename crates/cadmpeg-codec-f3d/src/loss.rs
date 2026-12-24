@@ -329,9 +329,9 @@ pub(crate) enum F3dLossCode {
     /// A `JointOrigin` keeps another frame, or none, although its placement
     /// carrier stores the identity marker.
     AssemblyJointOriginIdentityMarkerDiscarded,
-    /// Design assembly joints projected as fixed: their joint record's motion
-    /// is not decoded, or, in a decode below the design depth, their freedom
-    /// codes or limit lanes do not map to a joint kind.
+    /// Design assembly joints projected as fixed, because their joint record's
+    /// motion is not decoded, or joints with a native motion, because their
+    /// freedom codes do not map to a joint kind.
     AssemblyJointMotionUndecoded,
     /// Projected Design assembly joints whose stored rest is malformed, or
     /// enabled in a decode below the design depth. The neutral joint carries
@@ -350,6 +350,10 @@ pub(crate) enum F3dLossCode {
     /// Rigid-group members whose stored pose disagrees with the frame that the
     /// other members share, placed in the shared frame.
     AssemblyRigidGroupMajorityAssumed,
+    /// Rigid-group members whose pose cannot be computed, because their owners
+    /// hold each other or a pose is not finite or has no inverse: the group
+    /// does not place them.
+    AssemblyRigidGroupMemberUnplaced,
     /// An `As-built` scope of two members stated as a rigid joint, whose joint
     /// record has version 3.
     AssemblyRigidJointAssumed,
@@ -504,8 +508,6 @@ pub(crate) enum F3dLossCode {
     FeatureDatumRecipeAssumed,
     /// A simple datum face recipe selects its sole referenced candidate.
     FeatureDatumReferencedFaceAssumed,
-    /// Ordering one owner scope's Design parameters exceeded its local work cap.
-    ParameterOrderBudgetExceeded,
     /// An ASM history span stays opaque because record framing failed.
     HistoryRecordFramingFailed,
     /// Design body-map pairs do not resolve to a body in the named BREP blob.
@@ -1729,8 +1731,8 @@ pub(crate) enum F3dLossCode {
     WriterFaceOmitted,
     /// Geometry was not written as the source states it.
     WriterGeometryOmitted,
-    /// An open edge whose source states no range was written over one arc of
-    /// a curve that passes one of its vertices twice.
+    /// An open edge whose source states no range was written over one of two
+    /// arcs of its curve that join its vertices.
     WriterEdgeRangeAssumed,
     /// A timeline whose rollback the document does not state was written
     /// built through its end, with the current geometry as the state after
@@ -1988,6 +1990,7 @@ impl F3dLossCode {
             Self::AssemblyJointRestUnprojected => "assembly.joint-rest-unprojected",
             Self::AssemblyDesignJointUnprojected => "assembly.design-joint-unprojected",
             Self::AssemblyRigidGroupMajorityAssumed => "assembly.rigid-group-majority-assumed",
+            Self::AssemblyRigidGroupMemberUnplaced => "assembly.rigid-group-member-unplaced",
             Self::AssemblyRigidJointAssumed => "assembly.rigid-joint-assumed",
             Self::AssemblyRigidGroupAssumed => "assembly.rigid-group-assumed",
             Self::AssemblyJointOwnerUnread => "assembly.joint-owner-unread",
@@ -2067,7 +2070,6 @@ impl F3dLossCode {
             Self::FeatureDatumRecipeAssumed => "feature.datum-recipe-assumed",
             Self::FeatureDatumReferencedFaceAssumed => "feature.datum-referenced-face-assumed",
             Self::FaceRecipeMatchWorkExceeded => "feature.face-recipe-work-exceeded",
-            Self::ParameterOrderBudgetExceeded => "parameter.order-budget-exceeded",
             Self::HistoryRecordFramingFailed => "history.record-framing-failed",
             Self::DesignBodyBindingUnresolved => "design.body-binding-unresolved",
             Self::HistoryOnlyBodyOmitted => "design.history-only-body-omitted",
@@ -3068,7 +3070,6 @@ impl F3dLossCode {
             | Self::HistoryBindingWorkExceeded
             | Self::RecipeSideSearchBudgetExceeded
             | Self::FaceRecipeMatchWorkExceeded
-            | Self::ParameterOrderBudgetExceeded
             | Self::HistoryRecordFramingFailed
             | Self::MeshContainerUndecoded
             | Self::MeshInlineUndecoded
@@ -3178,6 +3179,7 @@ impl F3dLossCode {
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
+            | Self::AssemblyRigidGroupMemberUnplaced
             | Self::AssemblyRigidJointAssumed
             | Self::AssemblyRigidGroupAssumed
             | Self::AssemblyJointOwnerUnread
@@ -3948,7 +3950,6 @@ impl F3dLossCode {
             | Self::FeatureShellRemovedFaceUnresolved
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::FeatureFaceRecipeFeatureSideAssumed
-            | Self::ParameterOrderBudgetExceeded
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
             | Self::FeatureOwnedBodyPairingAssumed
@@ -4376,6 +4377,7 @@ impl F3dLossCode {
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
+            | Self::AssemblyRigidGroupMemberUnplaced
             | Self::AssemblyRigidJointAssumed
             | Self::AssemblyRigidGroupAssumed
             | Self::AssemblyJointOwnerUnread
@@ -4796,6 +4798,7 @@ mod tests {
                 "assembly.joint-activation-assumed",
                 "assembly.motion-link-direction-assumed",
                 "assembly.rigid-group-majority-assumed",
+                "assembly.rigid-group-member-unplaced",
                 "assembly.rigid-joint-assumed",
                 "assembly.rigid-group-assumed",
                 "assembly.joint-owner-unread",
@@ -4855,7 +4858,6 @@ mod tests {
                 "feature.datum-element-unresolved",
                 "feature.datum-recipe-assumed",
                 "feature.datum-referenced-face-assumed",
-                "parameter.order-budget-exceeded",
                 "history.record-framing-failed",
                 "design.body-binding-unresolved",
                 "design.history-only-body-omitted",

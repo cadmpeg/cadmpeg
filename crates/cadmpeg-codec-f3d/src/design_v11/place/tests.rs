@@ -124,7 +124,6 @@ fn a_cut_paste_retains_its_target_when_earlier_placement_is_unread() {
 
 #[test]
 fn a_transfer_joins_its_carrier_independently_of_creation_order() {
-    use crate::design::assembly::operand_keys::OperandKeys;
     use crate::records::feature::assembly_features::{
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
         DesignComponentOccurrencePlacement,
@@ -133,6 +132,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
     use crate::records::feature::occurrence_transfer::{
         DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
     };
+    use crate::tree::operand_keys::OperandKeys;
     use cadmpeg_ir::design::container::OrderedKind;
     use cadmpeg_ir::design::feature::FeatureDefinition;
     use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
@@ -236,7 +236,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
     let places = super::super::joint::Places::new(
         &definitions,
         &occurrences,
-        OperandKeys::new(&[], &[], &[]),
+        &OperandKeys::new(&[], &[], &[]),
     );
     let spanned = BTreeSet::from([root]);
     let items = BTreeMap::from([
@@ -353,7 +353,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
     let ambiguous = super::super::joint::Places::new(
         &duplicate_definitions,
         &duplicate_occurrences,
-        OperandKeys::new(&[], &[], &[]),
+        &OperandKeys::new(&[], &[], &[]),
     );
     let mut features = initial;
     let containers = [container(vec![
