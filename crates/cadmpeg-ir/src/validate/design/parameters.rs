@@ -19,9 +19,9 @@ use crate::design::parameter::{ParameterDefinition, ParameterValue};
 /// The parameter's cache there decides. Where none is stated, the expression
 /// that applies there decides: that of the nearest override that states the
 /// parameter, else the parameter's own.
-pub(super) fn boolean_in(
-    index: &DesignRecords<'_>,
-    chain: &[&DesignConfiguration],
+pub(super) fn boolean_in<'a>(
+    index: &DesignRecords<'a>,
+    chain: &[&'a DesignConfiguration],
     parameter: &ParameterId,
 ) -> Option<bool> {
     if let Some(value) = cache_in(index, chain, parameter) {

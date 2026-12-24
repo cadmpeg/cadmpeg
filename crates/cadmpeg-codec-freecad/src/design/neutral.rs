@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use cadmpeg_ir::design::edit::parameter_expression_matches;
 use cadmpeg_ir::design::expr::{
-    self, format_unit, shortest_decimal, Expression, ExpressionDialect, Node,
+    self, format_number, format_unit, shortest_decimal, Expression, ExpressionDialect, Node,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 
@@ -230,12 +230,7 @@ fn neutral_text(
     use formula::{Node as Formula, Operator};
     Some(match node {
         Formula::Number { text, unit } => {
-            let number = text.replace(',', ".");
-            let number = if number.starts_with('.') {
-                format!("0{number}")
-            } else {
-                number
-            };
+            let number = format_number(text.replace(',', ".").parse().ok()?).ok()?;
             match unit {
                 None => number,
                 Some(unit) => format!("{number}[{}]", unit.spelling()?),
