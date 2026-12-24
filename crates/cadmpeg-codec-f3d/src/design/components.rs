@@ -2367,6 +2367,23 @@ pub(crate) struct HistoryPairOwner {
     /// The definition proven by the body's `BodyPresentation` terminal
     /// Body-container back-reference chain, when admitted.
     pub(crate) container_owner: Option<ProductDefinitionId>,
+    /// The definition of the root component of the pair's document. The model
+    /// states a root component that holds no current body as the root
+    /// definition of its scope.
+    pub(crate) root_component: Option<ProductDefinitionId>,
+}
+
+/// The definition of the root component of the document of `components`, when
+/// one Design stream holds its components.
+fn document_root_component(
+    components: &BTreeMap<String, StreamComponents>,
+) -> Option<ProductDefinitionId> {
+    let mut streams = components
+        .values()
+        .filter(|components| !components.roots.is_empty());
+    let stream = streams.next().filter(|_| streams.next().is_none())?;
+    let root = stream.root()?;
+    Some(crate::record_ids::neutral_component_id(&root.context_uuid))
 }
 
 /// The owner of each history-only pair of `bindings`, by pair id. A
@@ -2406,6 +2423,7 @@ pub(crate) fn history_pair_owners(
         };
         Some((stream.to_owned(), placement))
     };
+    let root_component = document_root_component(components);
     let mut live = std::collections::HashMap::<_, BTreeSet<BodyId>>::new();
     for binding in bindings.iter().filter(|binding| !binding.history_only) {
         let Some(body) = binding
@@ -2433,6 +2451,7 @@ pub(crate) fn history_pair_owners(
                     peers,
                     definition,
                     container_owner: None,
+                    root_component: root_component.clone(),
                 },
             ))
         })
@@ -2457,6 +2476,7 @@ pub(crate) fn attach_history_container_owners(
         .collect();
     let document_root =
         cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:product-definition#root").ok();
+    let root_component = document_root_component(components);
     let single_document_root = document_root
         .as_ref()
         .is_some_and(|root| defined.is_empty() || (defined.len() == 1 && defined.contains(root)));
@@ -2481,9 +2501,11 @@ pub(crate) fn attach_history_container_owners(
                 match root_match {
                     Some(root) => {
                         let id = crate::record_ids::neutral_component_id(&root.context_uuid);
-                        if defined.contains(&id) {
+                        let named_root = stream_components.root_component.is_some()
+                            && root_component.as_ref() == Some(&id);
+                        if defined.contains(&id) || named_root {
                             Some(id)
-                        } else if stream_components.roots.len() == 1 && single_document_root {
+                        } else if single_document_root && stream_components.root() == Some(root) {
                             document_root.clone()
                         } else {
                             None
