@@ -822,13 +822,17 @@ fn bind_edge_operand_transition<'a>(
                 | crate::design::DesignFeatureFamily::Chamfer
         )
     );
-    // A treatment deletes the edges that it takes, and an edge flange can keep
-    // its edge as an updated one.
+    // A treatment deletes the edges that it takes, and an edge flange or a hem
+    // can keep its edge as an updated one.
     let clause_candidates = if is_treatment {
         operand.transition_deleted_edge_slots.clone()
-    } else if crate::design::design_feature_family(&scope.kind())
-        == Some(crate::design::DesignFeatureFamily::SheetMetalEdgeFlange)
-    {
+    } else if matches!(
+        crate::design::design_feature_family(&scope.kind()),
+        Some(
+            crate::design::DesignFeatureFamily::SheetMetalEdgeFlange
+                | crate::design::DesignFeatureFamily::SheetMetalHem
+        )
+    ) {
         topology
             .edges
             .iter()
@@ -872,8 +876,8 @@ fn bind_edge_operand_transition<'a>(
             );
             (!edges.is_empty()).then_some((reading, edges))
         });
-        // Several edges are the candidates of a treatment member. An edge
-        // flange member then takes the readings below.
+        // Several edges are the candidates of a treatment member. A member of
+        // an edge flange or a hem then takes the readings below.
         if let Some((reading, edges)) = bound.filter(|(_, edges)| is_treatment || edges.len() == 1)
         {
             if let [edge] = edges[..] {

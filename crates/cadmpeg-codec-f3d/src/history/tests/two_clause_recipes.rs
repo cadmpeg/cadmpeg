@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Edges that the two endpoint clauses of a `Fillet`, `Chamfer` or `EdgeFlange`
-//! recipe bind.
+//! Edges that the two endpoint clauses of a `Fillet`, `Chamfer`, `EdgeFlange` or
+//! `Hem` recipe bind.
 
 use super::one_side_recipes::{bind_recipe, bind_recipe_updating, Names};
 use crate::history_records::{
@@ -377,16 +377,17 @@ const TOP_SIDE: i64 = edge(5, 6);
 /// The edge between the top face of the plate and the bend.
 const TOP_BEND: i64 = edge(5, 15);
 
-/// The clause edges, the selected edge and the notes of an `EdgeFlange` recipe
-/// across a transition that keeps every edge and updates `updated`.
-fn read_flange(
+/// The clause edges, the selected edge and the notes of an `EdgeFlange` or `Hem`
+/// recipe across a transition that keeps every edge and updates `updated`.
+fn read_sheet_metal(
+    kind: DesignFeatureKind,
     program: &[i32],
     references: &[Names<'_>],
     topology: &AsmHistoricalTopology,
     updated: &[i64],
 ) -> (Vec<i64>, Option<i64>, Vec<String>) {
     let (operand, notes) = bind_recipe_updating(
-        DesignFeatureKind::EdgeFlange,
+        kind,
         program,
         references,
         topology.clone(),
@@ -399,7 +400,7 @@ fn read_flange(
 }
 
 #[test]
-fn an_edge_flange_beside_a_bend_takes_the_updated_edge_that_its_clauses_bind() {
+fn a_flange_or_hem_beside_a_flange_takes_the_updated_edge_that_its_clauses_bind() {
     // The first clause names four faces around one end, and one topology entry
     // follows it.
     let program = [
@@ -414,30 +415,37 @@ fn an_edge_flange_beside_a_bend_takes_the_updated_edge_that_its_clauses_bind() {
         &[("3", &[301])],
     ];
     let plate = solid(&BENT_PLATE, &BENT_PLATE_NAMES, &[]);
-    assert_eq!(
-        read_flange(&program, &references, &plate, &plate.edges),
-        selects(TOP_SIDE)
-    );
-    assert_eq!(
-        read_flange(&program, &references, &plate, &[TOP_BEND]),
-        (Vec::new(), None, Vec::new())
-    );
+    for kind in [DesignFeatureKind::EdgeFlange, DesignFeatureKind::Hem] {
+        let read = |updated: &[i64]| {
+            read_sheet_metal(kind.clone(), &program, &references, &plate, updated)
+        };
+        assert_eq!(read(&plate.edges), selects(TOP_SIDE), "{kind:?}");
+        assert_eq!(
+            read(&[TOP_BEND]),
+            (Vec::new(), None, Vec::new()),
+            "{kind:?}"
+        );
+    }
 }
 
 #[test]
-fn an_edge_flange_whose_clauses_bind_two_edges_takes_none_of_them() {
+fn a_flange_or_hem_whose_clauses_bind_two_edges_takes_none_of_them() {
     let names = NAMES.map(|(face, token, references)| match token {
         "end" | "wall" => (face, "side", references),
         _ => (face, token, references),
     });
     let references: [Names<'_>; 3] = [&[("top", &[50])], &[("front", &[50])], &[("side", &[50])]];
-    assert_eq!(
-        read_flange(
-            &program(&PLAIN, [&[0, 2, 1], &[1, 2, 0]]),
-            &references,
-            &block(&names, &[]),
-            &[LEFT, RIGHT],
-        ),
-        (Vec::new(), None, Vec::new())
-    );
+    for kind in [DesignFeatureKind::EdgeFlange, DesignFeatureKind::Hem] {
+        assert_eq!(
+            read_sheet_metal(
+                kind.clone(),
+                &program(&PLAIN, [&[0, 2, 1], &[1, 2, 0]]),
+                &references,
+                &block(&names, &[]),
+                &[LEFT, RIGHT],
+            ),
+            (Vec::new(), None, Vec::new()),
+            "{kind:?}"
+        );
+    }
 }
