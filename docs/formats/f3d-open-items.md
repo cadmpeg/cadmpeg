@@ -2728,7 +2728,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-**Note.** The decoder selects each changed face of the set and reports `feature.offset-faces-candidates-assumed`.
+**Note.** The motion of a group with one member gives its selection. In a larger group, the decoder keeps the changed faces that the motion of the group selects, or each changed face of the set where the motion selects none of them. It reports `feature.offset-faces-candidates-assumed` where this leaves several faces or a face that no motion of the group selects.
 
 ### DR-4704A. Extrude limit face outside the input state
 
@@ -2740,7 +2740,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-**Note.** The pick stays native without a witness and reports `feature.extrude-limit-face-unresolved`. The direction-reversal byte gives the direction of the `Extrude` under `feature.extrude-target-direction-assumed`. DR-326 holds the same question for a start face.
+**Note.** The pick stays native without a witness and reports `feature.extrude-limit-face-unresolved`. The direction-reversal byte gives the direction of the `Extrude` under `feature.extrude-target-direction-assumed`. The outward normal of the copied face gives the side of a nonzero target offset under `feature.extrude-target-offset-assumed`. DR-326 holds the same question for a start face.
 
 ### DR-170. Unresolved DeleteFace operand bindings
 

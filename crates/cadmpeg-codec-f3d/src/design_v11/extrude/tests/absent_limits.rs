@@ -10,6 +10,7 @@ use crate::design_v11::take_absent_limits;
 use crate::test_support::history::recipe_operand_reference;
 
 const ASSUMED: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
+const OFFSET: F3dLossCode = F3dLossCode::FeatureExtrudeTargetOffsetAssumed;
 const UNRESOLVED: F3dLossCode = F3dLossCode::FeatureExtrudeLimitFaceUnresolved;
 
 /// `document`, where the recipe of the face operand 121 has two references and
@@ -84,7 +85,8 @@ fn distance(limit: &Limit<Length>) -> Option<&Dimension<Length>> {
 }
 
 /// A limit face that the input state lacks gives no direction: the stored
-/// reversal gives it under a loss, and the offset keeps its side of the face.
+/// reversal gives it under a loss, and the offset keeps its side of the face
+/// under another one.
 #[test]
 fn an_absent_limit_face_gives_no_direction() {
     for (z, stored) in [(-8.0, false), (8.0, true), (8.0, false)] {
@@ -99,11 +101,13 @@ fn an_absent_limit_face_gives_no_direction() {
             let case = format!("{z} {stored} {absent}");
             assert_eq!(reversed(&stated), Some(z < 0.0), "{case}");
             assert!(!stated.noted(ASSUMED), "{case}");
+            assert!(!stated.noted(OFFSET), "{case}");
 
             let stated = resolved(document.id(), stated, absent);
             let back = if absent { stored } else { z < 0.0 };
             assert_eq!(reversed(&stated), Some(back), "{case}");
             assert_eq!(stated.noted(ASSUMED), absent, "{case}");
+            assert_eq!(stated.noted(OFFSET), absent, "{case}");
             assert_eq!(stated.absent_limits.is_empty(), absent, "{case}");
             let offset = if back { negated(0) } else { parameter(0) };
             assert_eq!(distance(limits(&stated).1), Some(&offset), "{case}");

@@ -439,8 +439,9 @@ fn keep_deleted_candidates(
 /// Keep the faces of the simple recipe of an `OffsetFaces` member that carry
 /// every name of the recipe, where one of them does, and of these the faces
 /// that the operation changes. A selection other than one fully named face
-/// gives way to the motion of the group, and stands under a loss where the
-/// transitions state no such motion.
+/// gives way to the motion of a one-member group. In a larger group it keeps
+/// the faces that the motion of the group selects. It stands under a loss
+/// where this leaves no motion or no single face.
 fn keep_changed_candidates(
     operand: &mut crate::records::topology::face::DesignFaceOperand,
     transition: &FaceOperandTransition<'_>,
@@ -463,8 +464,16 @@ fn keep_changed_candidates(
     if let Some(faces) = offset_group_motion(operand, transition, operand_groups) {
         if is_sole_member(operand, transition.scope, operand_groups) {
             operand.resolved_face_slots = faces;
+            return;
         }
-        return;
+        let mut moved = operand.resolved_face_slots.clone();
+        moved.retain(|slot| faces.contains(slot));
+        if !moved.is_empty() {
+            operand.resolved_face_slots = moved;
+        }
+        if matches!(operand.resolved_face_slots[..], [face] if faces.contains(&face)) {
+            return;
+        }
     }
     let names = if fully_named {
         "each of them carries"
