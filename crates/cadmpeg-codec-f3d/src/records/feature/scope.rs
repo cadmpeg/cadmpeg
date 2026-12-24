@@ -715,10 +715,13 @@ impl DesignScopeTailFlags {
     }
 
     /// The loss notes of the assumptions under which the feature that
-    /// `subject` names is read from these flags.
+    /// `subject` names is read from these flags. `stateless` tells whether the
+    /// feature commits no history state (f3d.md §3.1, "In every form, the state
+    /// bytes").
     pub(crate) fn assumption_notes(
         &self,
         subject: &str,
+        stateless: bool,
     ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         use crate::loss::F3dLossCode;
         let wide = self.wide_state.map(|state| {
@@ -732,7 +735,7 @@ impl DesignScopeTailFlags {
                 "{subject} stores {bytes}; a state byte that is not zero is read as set (open item DR-1032)"
             ))
         });
-        let assumed = self.unevaluated || !self.rolled_back;
+        let assumed = self.unevaluated || !(self.rolled_back || stateless);
         let active = (self.no_result && assumed && !self.suppressed()).then(|| {
             let code = if self.unevaluated {
                 F3dLossCode::FeatureUnevaluatedStateAssumed
@@ -4373,6 +4376,15 @@ impl DesignParameterScope {
         } else {
             offsets.to_vec()
         })
+    }
+
+    /// Whether the scope is a `Sketch` or a `Form` that names no history state.
+    pub(crate) fn commits_no_history_state(&self) -> bool {
+        matches!(
+            self.kind(),
+            DesignFeatureKind::Sketch | DesignFeatureKind::Form
+        ) && self.history_state_id.is_none()
+            && self.previous_history_state_id.is_none()
     }
 
     /// The suppression that the scope tail stores. A Hole flag at the Thread
