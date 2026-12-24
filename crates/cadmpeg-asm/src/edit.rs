@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Apply fixed-width edits to a framed ASM SAB stream.
 
+use std::mem::discriminant;
+
 use crate::kernel_header::RefWidth;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
@@ -14,7 +16,7 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::asm_header;
 use crate::nurbs::reader::KnotLayout;
-use crate::nurbs::reader::LEN_TO_MM;
+use crate::nurbs::reader::{LEN_TO_MM, MAX_NURBS_DEGREE};
 
 /// Native lengths per canonical millimeter.
 const LENGTH_PER_MILLIMETRE: FiniteReal = match FiniteReal::new(1.0 / LEN_TO_MM) {
@@ -53,10 +55,10 @@ pub struct NurbsSurfaceEdit<'a> {
 /// The solved NURBS curve cache selected for patching.
 #[derive(Clone, Copy)]
 pub enum CacheTarget {
-    /// The final curve cache.
+    /// The curve cache that the decoder reads as the record's own curve.
+    Solved,
+    /// The final curve cache, such as the spine of a rolling-ball blend.
     Final,
-    /// The first curve cache.
-    First,
 }
 
 /// Writable values for one solved NURBS curve cache.
@@ -158,10 +160,10 @@ impl AsmEditSet {
         )?;
         let header = asm_header::parse(bytes)
             .ok_or_else(|| CodecError::Malformed("active BREP has no SAB record stream".into()))?;
-        let start = asm_header::record_stream_start_with_header(bytes, &header)
+        let start = header
+            .record_stream_start(bytes)
             .ok_or_else(|| CodecError::Malformed("active BREP has no SAB record stream".into()))?;
-        let limit =
-            asm_header::solved_record_limit_with_header(bytes, &header).unwrap_or(bytes.len());
+        let limit = header.solved_record_limit(bytes).unwrap_or(bytes.len());
         let ref_width = header.width;
         let records =
             sab::frame(&ctx, bytes, start, limit, ref_width, None).map_err(|failure| {
@@ -637,7 +639,7 @@ impl AsmEditSet {
         }
         if runs.len() != layout.value_offsets.len() {
             return Err(CodecError::NotImplemented(
-                "F3D NURBS curve edit changes the unique-knot count".into(),
+                "NURBS edit changes the distinct-knot count".into(),
             ));
         }
         for (ordinal, ((value, expanded_count), value_offset)) in
@@ -649,13 +651,10 @@ impl AsmEditSet {
                 .checked_sub(endpoint_extra)
                 .filter(|count| *count > 0)
                 .ok_or_else(|| {
-                    CodecError::NotImplemented(
-                        "F3D NURBS curve knot multiplicity is not writable".into(),
-                    )
+                    CodecError::NotImplemented("NURBS knot multiplicity is not writable".into())
                 })?;
-            let stored = i64::try_from(stored).map_err(|_| {
-                CodecError::Malformed("F3D NURBS curve knot multiplicity exceeds i64".into())
-            })?;
+            let stored = i64::try_from(stored)
+                .map_err(|_| CodecError::Malformed("NURBS knot multiplicity exceeds i64".into()))?;
             let value_at = record_offset.checked_add(*value_offset).ok_or_else(|| {
                 CodecError::Malformed("ASM knot value offset exceeds address space".into())
             })?;
@@ -666,6 +665,22 @@ impl AsmEditSet {
             Self::patch_layout_integer(bytes, multiplicity_at, int_width, stored)?;
         }
         Ok(())
+    }
+
+    /// Replace the degree of a spline block. A reader refuses a block whose
+    /// degree is outside the range that this function takes.
+    fn patch_degree(
+        bytes: &mut [u8],
+        offset: usize,
+        int_width: RefWidth,
+        degree: u32,
+    ) -> Result<(), CodecError> {
+        if !(1..=MAX_NURBS_DEGREE).contains(&index_from_u32(degree)) {
+            return Err(CodecError::malformed(format_args!(
+                "NURBS degree {degree} is outside [1, {MAX_NURBS_DEGREE}]"
+            )));
+        }
+        Self::patch_layout_integer(bytes, offset, int_width, i64::from(degree))
     }
 
     /// Apply one writable procedural-curve definition to its SAB carrier.
@@ -910,8 +925,10 @@ impl AsmEditSet {
         record: &Record,
         tolerance: f64,
     ) -> Result<(), CodecError> {
-        let layout =
-            crate::nurbs::core::final_surface_patch_layout(record.bytes_in(bytes)?, self.ref_width);
+        let layout = crate::nurbs::core::solved_surface_patch_layout(
+            record.bytes_in(bytes)?,
+            self.ref_width,
+        );
         Self::patch_cache_fit(
             bytes,
             record,
@@ -929,7 +946,7 @@ impl AsmEditSet {
         tolerance: f64,
     ) -> Result<(), CodecError> {
         let layout =
-            crate::nurbs::core::final_curve_patch_layout(record.bytes_in(bytes)?, self.ref_width);
+            crate::nurbs::core::solved_curve_patch_layout(record.bytes_in(bytes)?, self.ref_width);
         Self::patch_cache_fit(
             bytes,
             record,
@@ -1615,6 +1632,17 @@ fn patch_silhouette_definition(
     Ok(())
 }
 
+/// Refuse an edit for which the stored spline block of `record` has no room.
+fn refuse_shape_change(record: &sab::Record, what: &str, changed: bool) -> Result<(), CodecError> {
+    if changed {
+        return Err(CodecError::NotImplemented(format!(
+            "edit changes the {what} of spline record {}",
+            record.index
+        )));
+    }
+    Ok(())
+}
+
 fn patch_nurbs_surface_record(
     bytes: &mut [u8],
     stream_width: RefWidth,
@@ -1626,7 +1654,7 @@ fn patch_nurbs_surface_record(
     let record_bytes = record.bytes_in(bytes)?;
     let layout = surface_ordinal
         .map_or_else(
-            || crate::nurbs::core::final_surface_patch_layout(record_bytes, stream_width),
+            || crate::nurbs::core::solved_surface_patch_layout(record_bytes, stream_width),
             |ordinal| {
                 crate::nurbs::core::surface_patch_layout_at(record_bytes, ordinal, stream_width)
             },
@@ -1637,22 +1665,26 @@ fn patch_nurbs_surface_record(
                 record.index
             ))
         })?;
-    let u_count = surface.u_count();
     let v_count = surface.v_count();
-    if layout.surface.u_count() != u_count
-        || layout.surface.v_count() != v_count
-        || matches!(
-            layout.surface.pole_grid(),
-            cadmpeg_ir::geometry::nurbs::NurbsPoleGrid::Rational { .. }
-        ) != matches!(
-            surface.pole_grid(),
-            cadmpeg_ir::geometry::nurbs::NurbsPoleGrid::Rational { .. }
-        )
+    for (what, changed) in [
+        (
+            "u control-point count",
+            layout.surface.u_count() != surface.u_count(),
+        ),
+        ("v control-point count", layout.surface.v_count() != v_count),
+        (
+            "rational form",
+            discriminant(layout.surface.pole_grid()) != discriminant(surface.pole_grid()),
+        ),
+    ] {
+        refuse_shape_change(record, what, changed)?;
+    }
+    for (offset, degree) in layout
+        .degree_value_offsets
+        .into_iter()
+        .zip([surface.u_degree(), surface.v_degree()])
     {
-        return Err(CodecError::NotImplemented(format!(
-            "spline record {} changed NURBS cache structure",
-            record.index
-        )));
+        AsmEditSet::patch_degree(bytes, record.offset + offset, stream_width, degree)?;
     }
     AsmEditSet::patch_knot_structure(
         bytes,
@@ -1668,14 +1700,6 @@ fn patch_nurbs_surface_record(
         surface.v_knots(),
         stream_width,
     )?;
-    for (offset, degree) in layout
-        .degree_value_offsets
-        .into_iter()
-        .zip([surface.u_degree(), surface.v_degree()])
-    {
-        let at = record.offset + offset;
-        AsmEditSet::patch_layout_integer(bytes, at, stream_width, i64::from(degree))?;
-    }
     if let Some(periodic) = edit.periodic {
         for (offset, periodic) in layout.periodic_value_offsets.into_iter().zip(periodic) {
             let at = record.offset + offset;
@@ -1732,8 +1756,8 @@ fn patch_nurbs_curve_record(
         CacheTarget::Final => {
             crate::nurbs::core::final_curve_patch_layout(record_bytes, stream_width)
         }
-        CacheTarget::First => {
-            crate::nurbs::core::first_curve_patch_layout(record_bytes, stream_width)
+        CacheTarget::Solved => {
+            crate::nurbs::core::solved_curve_patch_layout(record_bytes, stream_width)
         }
     }
     .ok_or_else(|| {
@@ -1742,14 +1766,18 @@ fn patch_nurbs_curve_record(
             record.index
         ))
     })?;
-    if layout.curve.control_points().len() != curve.control_points().len()
-        || layout.curve.weights().is_some() != curve.weights().is_some()
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "spline record {} changed NURBS curve structure",
-            record.index
-        )));
-    }
+    refuse_shape_change(
+        record,
+        "control-point count",
+        layout.curve.pole_count() != curve.pole_count(),
+    )?;
+    refuse_shape_change(
+        record,
+        "rational form",
+        discriminant(layout.curve.pole_rows()) != discriminant(curve.pole_rows()),
+    )?;
+    let degree_at = record.offset + layout.degree_value_offset;
+    AsmEditSet::patch_degree(bytes, degree_at, stream_width, curve.degree())?;
     AsmEditSet::patch_knot_structure(
         bytes,
         record.offset,
@@ -1757,8 +1785,6 @@ fn patch_nurbs_curve_record(
         curve.knots(),
         stream_width,
     )?;
-    let degree_at = record.offset + layout.degree_value_offset;
-    AsmEditSet::patch_layout_integer(bytes, degree_at, stream_width, i64::from(curve.degree()))?;
     if let Some(periodic) = edit.periodic {
         let periodic = if periodic { 2i64 } else { 0i64 };
         let periodic_at = record.offset + layout.periodic_value_offset;
@@ -1914,14 +1940,18 @@ fn patch_nurbs_pcurve_record(
             record.index
         ))
     })?;
-    if layout.control_count != nurbs.control_points().len()
-        || layout.rational() != nurbs.weights().is_some()
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "pcurve record {} changed UV cache structure",
-            record.index
-        )));
-    }
+    refuse_shape_change(
+        record,
+        "control-point count",
+        layout.control_count != nurbs.control_points().len(),
+    )?;
+    refuse_shape_change(
+        record,
+        "rational form",
+        layout.rational() != nurbs.weights().is_some(),
+    )?;
+    let at = scope.start + layout.degree_value_offset;
+    AsmEditSet::patch_degree(bytes, at, stream_width, nurbs.degree())?;
     AsmEditSet::patch_knot_structure(
         bytes,
         scope.start,
@@ -1929,8 +1959,6 @@ fn patch_nurbs_pcurve_record(
         nurbs.knots(),
         stream_width,
     )?;
-    let at = scope.start + layout.degree_value_offset;
-    AsmEditSet::patch_layout_integer(bytes, at, stream_width, i64::from(nurbs.degree()))?;
     if let Some(periodic) = edit.periodic() {
         let value = if periodic { 2i64 } else { 0i64 };
         let at = scope.start + layout.periodic_value_offset;
@@ -2697,5 +2725,139 @@ mod tests {
         .expect_err("overflow must fail");
 
         assert!(error.to_string().contains("BinaryFile4 range"));
+    }
+
+    /// A record of one polynomial spline block of degree one with the knots
+    /// zero and one in each of its `directions`.
+    fn spline_record(directions: u32) -> (Vec<u8>, Vec<crate::sab::Record>) {
+        use crate::test_support::carrier::{put_double, put_int, put_name};
+        let width = RefWidth::Eight;
+        let mut bytes = Vec::new();
+        put_name(&mut bytes, "spline");
+        bytes.extend_from_slice(crate::nurbs::reader::NUBS_MARKER);
+        for _ in 0..directions {
+            put_int(&mut bytes, width, 0x04, 1);
+        }
+        let enums = if directions == 1 { 1 } else { 4 };
+        for _ in 0..enums {
+            put_int(&mut bytes, width, 0x15, 0);
+        }
+        for _ in 0..directions {
+            put_int(&mut bytes, width, 0x04, 2);
+        }
+        for _ in 0..directions {
+            for knot in [0.0, 1.0] {
+                put_double(&mut bytes, knot);
+                put_int(&mut bytes, width, 0x04, 1);
+            }
+        }
+        for pole in 0..2_u32.pow(directions) {
+            for coordinate in [f64::from(pole % 2), f64::from(pole / 2), 0.0] {
+                put_double(&mut bytes, coordinate);
+            }
+        }
+        bytes.push(0x11);
+        let records =
+            crate::test_support::sab::frame(&bytes, 0, bytes.len(), width).expect("one record");
+        (bytes, records)
+    }
+
+    fn row(count: u32) -> Vec<super::Point3> {
+        (0..count)
+            .map(|pole| super::Point3::new(f64::from(pole), 0.0, 0.0))
+            .collect()
+    }
+
+    #[test]
+    fn a_curve_edit_keeps_the_shape_of_its_spline_block() {
+        let (bytes, records) = spline_record(1);
+        let edits = AsmEditSet::from_framed(records.clone(), RefWidth::Eight);
+        let patch = |degree, knots: Vec<f64>, poles, weights| {
+            let curve = super::NurbsCurve::from_lanes(degree, knots, row(poles), weights, false)
+                .expect("degree, knots and control points agree");
+            let edit = super::NurbsCurveEdit {
+                curve: &curve,
+                periodic: None,
+            };
+            edits
+                .patch_nurbs_curve(
+                    &mut bytes.clone(),
+                    &records[0],
+                    edit,
+                    super::CacheTarget::Solved,
+                )
+                .map_err(|error| error.to_string())
+        };
+        let refused = |result: Result<(), String>, message: &str| {
+            let error = result.expect_err(message);
+            assert!(error.contains(message), "{error}");
+        };
+        patch(1, vec![0.0, 0.0, 2.0, 2.0], 2, None).expect("the shape of the block");
+        refused(
+            patch(1, vec![0.0, 0.5, 1.0, 1.0], 2, None),
+            "edit changes the distinct-knot count",
+        );
+        refused(
+            patch(0, vec![0.0, 0.0, 1.0], 2, None),
+            "NURBS degree 0 is outside [1, 20]",
+        );
+        refused(
+            patch(1, vec![0.0, 0.0, 1.0, 1.0], 2, Some(vec![1.0, 1.0])),
+            "edit changes the rational form of spline record 0",
+        );
+        refused(
+            patch(1, vec![0.0, 0.0, 1.0, 1.0, 1.0], 3, None),
+            "edit changes the control-point count of spline record 0",
+        );
+    }
+
+    #[test]
+    fn a_surface_edit_keeps_the_shape_of_its_spline_block() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+        let unit = || (1, vec![0.0, 0.0, 1.0, 1.0], 2);
+        let (bytes, records) = spline_record(2);
+        let edits = AsmEditSet::from_framed(records.clone(), RefWidth::Eight);
+        let patch = |u: (u32, Vec<f64>, u32), v: (u32, Vec<f64>, u32), weights| {
+            let surface = super::NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(u.0, u.1, false),
+                NurbsSurfaceAxis::new(v.0, v.1, false),
+                NurbsSurfaceLanes::new((0..u.2).map(|_| row(v.2)).collect(), weights),
+                false,
+            )
+            .expect("degrees, knots and control grid agree");
+            let edit = super::NurbsSurfaceEdit {
+                surface: &surface,
+                periodic: None,
+            };
+            edits
+                .patch_nurbs_surface(&mut bytes.clone(), &records[0], edit, None)
+                .map_err(|error| error.to_string())
+        };
+        patch(unit(), (1, vec![0.0, 0.0, 2.0, 2.0], 2), None).expect("the shape of the block");
+        let refused = |result: Result<(), String>, message: &str| {
+            let error = result.expect_err(message);
+            assert!(error.contains(message), "{error}");
+        };
+        let more_knots = || (1, vec![0.0, 0.5, 1.0, 1.0], 2);
+        let no_degree = || (0, vec![0.0, 0.0, 1.0], 2);
+        let more_poles = || (1, vec![0.0, 0.0, 1.0, 1.0, 1.0], 3);
+        for (u, v) in [(more_knots(), unit()), (unit(), more_knots())] {
+            refused(patch(u, v, None), "edit changes the distinct-knot count");
+        }
+        for (u, v) in [(no_degree(), unit()), (unit(), no_degree())] {
+            refused(patch(u, v, None), "NURBS degree 0 is outside [1, 20]");
+        }
+        refused(
+            patch(more_poles(), unit(), None),
+            "edit changes the u control-point count of spline record 0",
+        );
+        refused(
+            patch(unit(), more_poles(), None),
+            "edit changes the v control-point count of spline record 0",
+        );
+        refused(
+            patch(unit(), unit(), Some(vec![vec![1.0; 2]; 2])),
+            "edit changes the rational form of spline record 0",
+        );
     }
 }

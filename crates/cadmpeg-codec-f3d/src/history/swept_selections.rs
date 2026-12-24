@@ -253,7 +253,7 @@ fn limits(
         }
         _ => match scope.extrude_prologue() {
             Some(prologue) => {
-                let LimitGroups { start, ends } = LimitGroups::read(prologue, groups);
+                let LimitGroups { start, ends, .. } = LimitGroups::read(scope, prologue, groups);
                 start.into_iter().chain(ends).collect()
             }
             None => Vec::new(),

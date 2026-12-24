@@ -330,6 +330,7 @@ name = "cadmpeg-container"
 version = "0.7.15"
 dependencies = [
  "cadmpeg-core",
+ "cadmpeg-ir",
  "crc32fast",
  "flate2",
  "zip",

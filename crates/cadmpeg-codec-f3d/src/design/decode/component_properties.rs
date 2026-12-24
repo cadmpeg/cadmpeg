@@ -4,7 +4,7 @@
 
 use cadmpeg_core::decode::View;
 
-use super::property_block::PropertyBlock;
+use crate::bytes::property_block::PropertyBlock;
 use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::layout::component_aggregate_head as head;
 

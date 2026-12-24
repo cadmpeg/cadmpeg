@@ -51,13 +51,15 @@ fn component_insert_binds_the_occurrence_a_joint_moved() {
         .features
         .iter()
         .filter_map(|feature| match &feature.definition.operation {
-            FeatureOperation::Place(place) => Some(place),
+            FeatureOperation::Place(place) => Some((feature.name.as_deref(), place)),
             _ => None,
         })
         .collect::<Vec<_>>();
-    let [place] = places.as_slice() else {
+    let [(name, place)] = places.as_slice() else {
         panic!("one Place feature, found {}", places.len());
     };
+    // The item is named after the occurrence that it inserts.
+    assert_eq!(*name, Some("Component Insert f2sc-screws-plate:1"));
     assert_eq!(place.occurrence, plate.id);
     // The joint's pose, not the insertion matrix (5 mm along y): the plate's
     // corner at x = 1.0425 mm in its own design sits on the origin.

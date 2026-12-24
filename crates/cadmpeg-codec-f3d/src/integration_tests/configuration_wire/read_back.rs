@@ -245,8 +245,7 @@ fn authored_width(ir: &mut CadIr, rename: bool) -> cadmpeg_ir::design::ids::Para
             ..Default::default()
         },
         &mut Vec::new(),
-    )
-    .unwrap();
+    );
     ir.design.parameters = crate::design_v11::parameters::project(
         &stated,
         &std::collections::HashMap::new(),

@@ -384,6 +384,18 @@ pub(crate) fn neutral_component_record_id(
     )
 }
 
+/// Identity suffix of the definition that groups the fallback-owned bodies of a
+/// Design stream without a component definition.
+pub(crate) const STORED_FRAME_GROUP_SUFFIX: &str = ":product-definition#stored-frame";
+
+/// Whether `id` names a group of fallback-owned bodies in their stored frame:
+/// that of a Design stream or that of a component definition.
+pub(crate) fn is_stored_frame_group(id: &cadmpeg_ir::ids::ProductDefinitionId) -> bool {
+    [STORED_FRAME_GROUP_SUFFIX, "/stored-frame"]
+        .iter()
+        .any(|suffix| id.as_str().ends_with(suffix))
+}
+
 /// One instance of the nested occurrence `own`, identified by the instance
 /// it sits in and its own occurrence identity.
 pub(crate) fn nested_occurrence_id(
