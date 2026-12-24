@@ -20,7 +20,9 @@ use super::body::{chained, ruled, Source, MM_PER_CM};
 use super::read::Read;
 use crate::design::treatment_sets::{self, Bevel, BevelSet, Law, Round, Scalar};
 use crate::loss::F3dLossCode;
-use crate::records::feature::chamfer_set::{DesignChamferCornerType, DesignChamferScope};
+use crate::records::feature::chamfer_set::{
+    DesignChamferCornerType, DesignChamferScope, DesignChamferSet,
+};
 use crate::records::feature::fillet_set::{DesignFilletScope, DesignFilletSetListForm};
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
