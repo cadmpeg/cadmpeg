@@ -4,6 +4,7 @@ use cadmpeg_ir::appearance::Appearance;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
+use cadmpeg_test_support::appearance::bind_color;
 
 use crate::materials::{EntryOwner, FaceAppearanceAssignment};
 use crate::test_support::body_map_fixture::resolved_body_binding;
@@ -488,6 +489,30 @@ fn a_translucent_body_fades_its_painted_face_and_charges_the_assumption() {
         losses,
         [crate::loss::F3dLossCode::BodyDisplayAssumed.kind()]
     );
+}
+
+/// The opacity of a body reaches the colours that bindings alone state, and
+/// the bindings and the appearances keep theirs.
+#[test]
+fn a_translucent_body_fades_the_colours_of_its_bindings() {
+    use cadmpeg_ir::appearance::AppearanceTarget;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+    let (red, blue) = (
+        Color::new(1.0, 0.0, 0.0, 1.0),
+        Color::new(0.0, 0.0, 1.0, 1.0),
+    );
+    let body = AppearanceTarget::Body(ir.geometry.bodies[0].id.clone());
+    let face = AppearanceTarget::Face(ir.geometry.faces[0].id.clone());
+    ir.geometry.bodies[0].color = None;
+    bind_color(&mut ir, body, "body", red);
+    bind_color(&mut ir, face, "face", blue);
+    let model = ir.model.clone();
+    halve_opacity(&mut ir);
+    assert_eq!(ir.geometry.bodies[0].color, Color::new(1.0, 0.0, 0.0, 0.5));
+    assert_eq!(ir.geometry.faces[0].color, Color::new(0.0, 0.0, 1.0, 0.5));
+    assert_eq!(ir.geometry.faces[1].color, None);
+    assert_eq!(ir.model, model);
 }
 
 /// The opacity of a body multiplies the alpha of a transparent colour, and

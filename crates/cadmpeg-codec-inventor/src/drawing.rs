@@ -20,7 +20,7 @@ use crate::container::InventorContainer;
 use crate::loss::InventorLossCode;
 use crate::native::StructuralIssueRecord;
 use crate::records::meta_section_part;
-use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind, SegmentMetaState};
+use crate::rse::{SegmentKind, SegmentMetaState};
 
 pub(crate) use records::Record;
 pub(crate) use validate::validate_native;
@@ -375,11 +375,7 @@ pub(crate) fn inventory<'a>(
         if frames.is_none() {
             continue;
         }
-        let (Some(registry), SegmentBulkState::Framed(bulk)) = (segment.registry, &segment.bulk)
-        else {
-            continue;
-        };
-        let RecordFrameState::Framed(table) = &bulk.records else {
+        let (Some(version), Some(table)) = (segment.version_major(), segment.record_table()) else {
             continue;
         };
         inventory.record_count += table.records.len();
@@ -387,15 +383,9 @@ pub(crate) fn inventory<'a>(
             if !records::recognizes(family, frame.type_id) {
                 continue;
             }
-            match ctx.run_part(|| {
-                Record::read(
-                    ctx,
-                    segment.pair.token.key(),
-                    family,
-                    registry.version_major,
-                    frame,
-                )
-            })? {
+            match ctx
+                .run_part(|| Record::read(ctx, segment.pair.token.key(), family, version, frame))?
+            {
                 Ok(record) => {
                     ctx.charge_entities(1, "retain Inventor drawing record")?;
                     offsets.insert(

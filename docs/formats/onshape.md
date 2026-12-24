@@ -1209,12 +1209,13 @@ When both parameters are present, `directionOne` selects the first direction.
 `oppositeDirectionTwo` and `isCenteredTwo` control the second run.
 A first or second direction that selects a default plane uses its normal.
 The normals of `Top`, `Front`, and `Right` are +Z, -Y, and +X.
-The direction retains its selection and reversal flag.
+The direction retains its selection. A true opposite-direction flag reverses the
+selected direction; the reader states a `Flip` step and the reversed value.
 A circular pattern stores `axis`, `angle`, and `instanceCount`.
-`equalSpace: true` makes `angle` the total angular extent;
+`equalSpace: true` makes `angle` the total angular extent, a `Span`;
 a full turn distributes the instances around the axis without a repeated
-endpoint. With `equalSpace` false, `angle` is the increment between instances.
-`oppositeDirection` reverses the angular sense.
+endpoint. With `equalSpace` false, `angle` is the increment between instances, a
+`Pitch`. `oppositeDirection` reverses the angular sense, a `Flip` step of the axis.
 A pattern or revolve `axis` query that selects one cylindrical face takes the
 axis of that face's cylinder: the stored surface `origin` and `axis` in the
 rollback state before the feature. A revolve that takes its axis from a face

@@ -148,6 +148,29 @@ fn a_surface_foot_converges_on_a_torus_with_a_reversed_parameter_frame() {
 }
 
 #[test]
+fn the_foot_on_a_sphere_with_a_negative_radius_is_the_nearest_point() {
+    use cadmpeg_ir::geometry::analytic::SphereSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::Vector3;
+    const EPS_SAME_POINT_E12: f64 = 1.0e-12;
+    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+        SphereSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            -13.0,
+        )
+        .expect("a sphere"),
+    ));
+    let (foot, _) = super::analytic_surface_foot(&sphere, Point3::new(6.0, 8.0, 24.0))
+        .expect("the foot converges");
+    assert!(
+        foot.distance(Point3::new(3.0, 4.0, 12.0)) < EPS_SAME_POINT_E12,
+        "{foot:?}"
+    );
+}
+
+#[test]
 fn analytic_surface_foot_matches_unhoisted_on_all_analytic_surfaces() {
     use cadmpeg_ir::geometry::analytic::{
         ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,

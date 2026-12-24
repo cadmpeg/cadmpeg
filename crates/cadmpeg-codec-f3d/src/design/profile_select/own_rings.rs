@@ -6,6 +6,7 @@ use super::{
     DesignParameterScope, EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
     SketchCurveSelectionResolution,
 };
+use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
@@ -23,11 +24,23 @@ use std::collections::{BTreeSet, HashSet};
 /// ordinal and piece count.
 pub(super) type Ring = Vec<(SketchEntityUse, [u32; 2])>;
 
+/// Whether the curves of a stored region may run along one another on its
+/// boundary.
+#[derive(Clone, Copy)]
+pub(super) enum Coincident {
+    /// Such a region has no reading.
+    Refused,
+    /// The region is read, and the assumption on the traversal flags of these
+    /// curves is noted.
+    Assumed,
+}
+
 /// Read the rings of the one profile that `scope` stores.
 pub(super) fn of_extrude(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(stream) = native_stream(&scope.id) else {
         return Ok(None);
@@ -55,6 +68,7 @@ pub(super) fn of_extrude(
             sketch,
             selection.curve_identities,
             resolution,
+            coincident,
         );
     }
     let mut groups = selection.groups.iter().filter(|group| {
@@ -65,7 +79,7 @@ pub(super) fn of_extrude(
     let (Some(group), None) = (groups.next(), groups.next()) else {
         return Ok(None);
     };
-    resolve_group(group, &selection.path_resolution(), resolution)
+    resolve_group(group, &selection.path_resolution(), resolution, coincident)
 }
 
 /// Whether `operand` states the whole profile of `scope`: no profile group
@@ -93,6 +107,7 @@ fn resolve_operand(
     sketch: &Sketch,
     curves: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let (Some(selection), Ok(owner)) = (
         operand.planar_region_selection(),
@@ -114,7 +129,7 @@ fn resolve_operand(
             regions.push(rings);
         }
     }
-    resolve(&regions, sketch, resolution)
+    resolve(&regions, sketch, resolution, coincident)
 }
 
 /// The exterior ring and then the hole rings of one region of an operand.
@@ -157,6 +172,7 @@ pub(super) fn resolve_group(
     group: &DesignConstructionOperandGroup,
     path: &EntitySelectionPathResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(stream) = native_stream(&group.id) else {
         return Ok(None);
@@ -237,7 +253,7 @@ pub(super) fn resolve_group(
     if named.next().is_some() {
         return Ok(None);
     }
-    resolve(&regions, sketch, resolution)
+    resolve(&regions, sketch, resolution, coincident)
 }
 
 /// The areas that `stored` encloses, one exterior ring and its hole rings per
@@ -247,10 +263,11 @@ fn resolve(
     stored: &[Vec<Ring>],
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let mut regions = Vec::new();
     for rings in stored {
-        let Some(region) = region(rings, sketch, resolution)? else {
+        let Some(region) = region(rings, sketch, resolution, coincident)? else {
             return Ok(None);
         };
         if !regions.contains(&region) {
@@ -266,6 +283,7 @@ pub(super) fn region(
     rings: &[Ring],
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<SketchProfileRegion>, CodecError> {
     let ScopedExtrudeProfileResolution {
         entities,
@@ -294,20 +312,18 @@ pub(super) fn region(
     else {
         return Ok(None);
     };
-    if selected.crossing_runs_assumed()
-        || selected.assumptions.coincident
-        || selected.assumptions.island_absence
-        || selected.assumptions.coincident_circle_piece
-    {
+    let allowed = RingAssumptions {
+        coincident: matches!(coincident, Coincident::Assumed),
+        ..RingAssumptions::PIECES
+    };
+    if !selected.assumptions.within(allowed) {
         return Ok(None);
     }
-    Ok(sole_region(
-        &selected.regions,
-        sketch,
-        entities,
-        tolerance,
-        work,
-    ))
+    let region = sole_region(&selected.regions, sketch, entities, tolerance, work);
+    if region.is_some() && selected.assumptions.coincident {
+        work.note_coincident_direction_assumed();
+    }
+    Ok(region)
 }
 
 /// The one region of `regions`, where a loop that one closed curve makes is
@@ -380,33 +396,14 @@ fn region_curves<'a>(
         return None;
     };
     let source = sketches.iter().find(|source| source.id == *sketch)?;
-    let loop_curves = |index: u32| -> Option<BTreeSet<&'a SketchEntityId>> {
-        let profile = source.profiles.get(usize::try_from(index).ok()?)?;
-        Some(profile.iter().map(|use_| &use_.entity).collect())
-    };
     regions
         .iter()
         .map(|region| -> Option<RegionCurves<'a>> {
-            match region {
-                SketchProfileRegion::Loops { loops } => Some((
-                    loop_curves(loops.outer())?,
-                    loops
-                        .holes()
-                        .iter()
-                        .map(|hole| loop_curves(*hole))
-                        .collect::<Option<_>>()?,
-                )),
-                SketchProfileRegion::Trimmed {
-                    outer_boundary,
-                    hole_boundaries,
-                } => Some((
-                    outer_boundary.iter().map(|use_| &use_.entity).collect(),
-                    hole_boundaries
-                        .iter()
-                        .map(|hole| hole.iter().map(|use_| &use_.entity).collect())
-                        .collect(),
-                )),
-            }
+            let mut rings = region
+                .rings(source)?
+                .into_iter()
+                .map(|ring| ring.curves().collect());
+            Some((rings.next()?, rings.collect()))
         })
         .collect()
 }

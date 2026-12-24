@@ -44,6 +44,7 @@ pub(crate) mod origin_types;
 pub(crate) mod own_path_fixture;
 pub(crate) mod parameter_machinery;
 pub(crate) mod path_carrier;
+pub(crate) mod placed_carriers;
 pub(crate) mod procedural_support;
 pub(crate) mod producers;
 pub(crate) mod record_archive;
@@ -693,6 +694,7 @@ pub(crate) mod manifest_fixture;
 pub(crate) mod appearance_fixture;
 pub(crate) mod body_display_fixture;
 pub(crate) mod occurrence_appearance_fixture;
+pub(crate) mod occurrence_pin;
 pub(crate) mod protein_fixture;
 
 pub(crate) mod empty_attribute_occurrences;

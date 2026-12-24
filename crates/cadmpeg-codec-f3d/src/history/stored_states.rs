@@ -158,6 +158,30 @@ pub(crate) struct Blob<'a> {
     pub(crate) history_boundary: usize,
 }
 
+/// The identity that the reads of this module give to a history head whose
+/// header stores the identity `0`. The states before that head store higher
+/// identities, and this one orders the head after them.
+pub(crate) const UNNUMBERED_HEAD: i64 = i64::MAX;
+
+/// The identity by which the reads order a state whose header stores
+/// `state_id` and links the node indices `previous_ref` and `next_ref`.
+fn ordered_id(state_id: i64, previous_ref: Option<i64>, next_ref: Option<i64>) -> i64 {
+    if state_id == 0 && previous_ref.is_none() && next_ref.is_some() {
+        UNNUMBERED_HEAD
+    } else {
+        state_id
+    }
+}
+
+/// The identity that the header of the state `ordered` stores.
+pub(crate) fn stored_id(ordered: i64) -> i64 {
+    if ordered == UNNUMBERED_HEAD {
+        0
+    } else {
+        ordered
+    }
+}
+
 /// One state of a history, with the consumed bodies it keeps.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Want {
@@ -420,8 +444,13 @@ pub(crate) trait Sink {
     fn must_save_revisions(&self, _want: &Want) -> bool {
         true
     }
+    /// The state whose records the next step of the sink leaves, where that
+    /// is a stored state.
+    fn stands_at(&self) -> Option<i64> {
+        None
+    }
     /// Takes the wanted state `want` together with the exact slot-revision
-    /// delta from the previous wanted state.
+    /// delta from the state [`Self::stands_at`].
     fn state_with_delta(
         &mut self,
         want: &Want,
@@ -470,6 +499,8 @@ pub(crate) trait Sink {
         None
     }
     /// Commits a pre-computed compact step produced by [`Self::step_compactor`].
+    /// The step into `want` must be the sink's next one: the sink takes any
+    /// other `want` as a state that is not read.
     fn commit_compact_step(&mut self, _want: &Want, _step: CompactStep) {}
 }
 
@@ -594,10 +625,13 @@ impl StateReader {
             )?
             .ok_or_else(|| "the history or its record archive does not decode".to_owned()))
         })?;
-        let (states, cached) = match unbound {
+        let (mut states, cached) = match unbound {
             Ok(unbound) => unbound,
             Err(reason) => return Ok(Err(reason)),
         };
+        for state in &mut states {
+            state.state_id = ordered_id(state.state_id, state.previous_ref, state.next_ref);
+        }
         let crate::history_records::CachedRecordArchive {
             archive,
             active_count,
@@ -638,14 +672,16 @@ impl StateReader {
         }
         let mut revisions = FastSet::default();
         let mut before_revs: FastMap<i64, Option<i64>> = FastMap::default();
-        let mut have_revs_anchor = false;
+        // The state that `before_revs` holds revisions of.
+        let mut anchor = None::<i64>;
+        let mut walked = None::<i64>;
         let mut head = None::<Result<HeadState<'_>, String>>;
         let mut refusals = Refusals::default();
         let mut undone = None::<usize>;
         let mut ambiguous = Ambiguous::default();
         let mut walker = EntityVersionWalker::new(&states, active_count, &archived_ids);
         loop {
-            if have_revs_anchor {
+            if anchor.is_some() {
                 if let Some(later) = undone {
                     let prev_versions = walker.versions();
                     for change in &states[later].changes {
@@ -670,9 +706,10 @@ impl StateReader {
             }
             let state_id = states[index].state_id;
             let state_wants: Vec<&Want> = wants_at(wanted, state_id).collect();
+            let hands_over = head.is_none() || !state_wants.is_empty();
             let single_delta_want = if head.is_some()
                 && refusals.stopped.is_none()
-                && have_revs_anchor
+                && anchor.is_some()
                 && !revisions.contains(&state_id)
                 && state_want_counts.get(&state_id).copied().unwrap_or(0) == 1
                 && state_wants.len() == 1
@@ -694,7 +731,7 @@ impl StateReader {
                     sink.revisions(state_id, Revisions::from_slot_versions(versions));
                 }
                 let mut changed = Slots::default();
-                for (slot, before_rev) in before_revs.drain() {
+                for (&slot, &before_rev) in &before_revs {
                     if let Some(after_rev) = versions.get(slot) {
                         if Some(after_rev) != before_rev {
                             changed.insert(slot);
@@ -708,8 +745,6 @@ impl StateReader {
             {
                 revisions.insert(state_id);
                 sink.revisions(state_id, Revisions::from_slot_versions(versions));
-                before_revs.clear();
-                have_revs_anchor = true;
             }
             if head.is_none() {
                 head = Some(decoder.read_head(ctx, sink, (state_id, versions), held)?);
@@ -722,15 +757,30 @@ impl StateReader {
                 let at = (versions, &ambiguous);
                 let mut records = decoder.step(ctx, sink, head, at, read, &mut refusals)?;
                 if let Some(changed) = delta_changed.take() {
-                    if let (Ok(rec), Some(patch)) = (&mut records, decoder.patch.borrow().as_ref())
-                    {
-                        if let Some(dirty) = rec.dirty.as_mut() {
-                            patch.extend_revised(&changed, dirty);
+                    // The candidates compare with the state walked before.
+                    if walked == anchor {
+                        if let (Ok(rec), Some(patch)) =
+                            (&mut records, decoder.patch.borrow().as_ref())
+                        {
+                            if let Some(dirty) = rec.dirty.as_mut() {
+                                patch.extend_revised(&changed, dirty);
+                            }
                         }
                     }
                     sink.state_with_delta(read.want, records, &changed, versions, active_count);
                 } else {
                     sink.state(read.want, records);
+                }
+            }
+            if hands_over {
+                walked = Some(state_id);
+                let stands_at = sink.stands_at();
+                if stands_at == walked {
+                    before_revs.clear();
+                    anchor = walked;
+                } else if stands_at != anchor {
+                    before_revs.clear();
+                    anchor = None;
                 }
             }
         }
@@ -931,8 +981,9 @@ impl StateReader {
                            drop_last_records: bool,
                            kept: &std::sync::atomic::AtomicUsize|
          -> Option<SegmentOutput> {
-            // The states that the segments of a wave hold until their commit
-            // fit together in what the decode has left.
+            // The states that the sink keeps and those that the segments of a
+            // wave hold until their commit fit together in what the decode has
+            // left.
             let holds = |state: &StateRecords| {
                 let count = state.records.entity_count();
                 let before = kept.fetch_add(count, std::sync::atomic::Ordering::Relaxed);
@@ -1254,7 +1305,7 @@ impl StateReader {
                     (s, seg, drop_last)
                 })
                 .collect();
-            let kept = std::sync::atomic::AtomicUsize::new(0);
+            let kept = std::sync::atomic::AtomicUsize::new(sink.kept());
             let forks = ctx.fork_each(wave_width, &seg_tasks, |local, &(_, seg, drop_last)| {
                 run_segment(local, seg, compactor.as_deref(), drop_last, &kept)
             });
@@ -2018,18 +2069,29 @@ impl StateDecoder<'_> {
 }
 
 /// The state id of each `delta_state` of the history of `blob` and the
-/// native id of its record, read from the state headers.
+/// native id of its record, read from the state headers. The key of a head
+/// that stores the identity `0` is [`UNNUMBERED_HEAD`].
 pub(crate) fn state_ids(blob: &Blob<'_>) -> Option<BTreeMap<i64, String>> {
     let index =
         crate::history_records::framing::HistoryHeaderIndex::read(blob.bytes, blob.width, 0)?;
-    Some(
-        index
-            .history(blob.stream)
-            .states()
-            .iter()
-            .map(|state| (state.state_id, state.id.clone()))
-            .collect(),
-    )
+    Some(ordered_states(&index.history(blob.stream)))
+}
+
+/// The native id of the record of each state of `history`, keyed as by
+/// [`state_ids`].
+pub(crate) fn ordered_states(
+    history: &crate::history_records::AsmHistory,
+) -> BTreeMap<i64, String> {
+    history
+        .states()
+        .iter()
+        .map(|state| {
+            (
+                ordered_id(state.state_id, state.previous_ref, state.next_ref),
+                state.id.clone(),
+            )
+        })
+        .collect()
 }
 
 /// The slots whose revision a state of a walk does not fix: each slot that

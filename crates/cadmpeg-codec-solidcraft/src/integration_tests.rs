@@ -10,6 +10,7 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_test_support::appearance::{shown_color, stated_color};
 use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -1122,7 +1123,7 @@ fn body_and_face_looks_colour_the_cached_body() {
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .unwrap();
     let geometry = &result.ir().geometry;
-    let body = geometry.bodies[0].color.unwrap();
+    let body = shown_color(result.ir(), &geometry.bodies[0].id).unwrap();
     assert_eq!(
         (body.r(), body.g(), body.b(), body.a()),
         (1.0, 0.0, 0.0, 0.5)
@@ -1130,7 +1131,7 @@ fn body_and_face_looks_colour_the_cached_body() {
     let coloured: Vec<_> = geometry
         .faces
         .iter()
-        .filter_map(|face| face.color)
+        .filter_map(|face| stated_color(result.ir(), &face.id))
         .collect();
     assert_eq!(coloured.len(), 1);
     assert_eq!((coloured[0].r(), coloured[0].b()), (0.0, 1.0));
@@ -1160,6 +1161,8 @@ fn body_and_face_looks_colour_the_cached_body() {
     assert!((density - 1.2e-6).abs() < 1e-18, "{density}");
 }
 
+mod looks;
+mod occurrences;
 mod parameters;
 mod suppressed_body;
 
@@ -1957,5 +1960,6 @@ fn generated_primitive_keeps_its_parameter_binding() {
 }
 
 mod live_chain;
+mod patterns;
 mod sketch_constructs;
 pub(crate) mod sketch_writer;

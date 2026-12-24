@@ -596,6 +596,20 @@ pub struct PatternRun<Q> {
     pub increments: Vec<Increment>,
 }
 
+impl<Q> PatternRun<Q> {
+    /// A run whose seed is its first instance and whose instances repeat the
+    /// seed's own values.
+    #[must_use]
+    pub fn new(spacing: Spacing<Q>, sides: Option<RunSides<Q>>) -> Self {
+        Self {
+            spacing,
+            sides,
+            seed: None,
+            increments: Vec::new(),
+        }
+    }
+}
+
 /// Where a run places its instances.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

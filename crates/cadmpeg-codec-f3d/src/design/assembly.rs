@@ -644,7 +644,7 @@ pub(crate) fn compact_placement_as_built_prefix_shift(
     .then_some(count_offset - layout::REFERENCE_COUNT)
 }
 
-const OPERAND_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
+pub(crate) const OPERAND_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 
 pub(crate) const AS_BUILT_SCOPE_TYPE_GUID: &str = "AA8B3D40-B67D-4AF1-B3CF-E1E00279B5F0";
 
@@ -1273,7 +1273,12 @@ pub(crate) fn project_assembly_joints_with_paths(
     let (linked, unbound_links) = motion_link::project(scopes, motions, paths, &mut joints);
     if unbound_links != 0 {
         losses.push(F3dLossCode::AssemblyJointUnprojected.note(format!(
-            "{unbound_links} MotionLink scope(s) retain their source relation because both revolute joints could not be bound."
+            "{unbound_links} MotionLink scope(s) retain their source relation because their two joints could not be bound, or because both joints translate and no coupling states the ratio of two translations."
+        )));
+    }
+    if linked != 0 {
+        losses.push(F3dLossCode::AssemblyMotionLinkDirectionAssumed.note(format!(
+            "{linked} MotionLink scope(s) are assumed to move both joints in the positive sense of their own motions, or in opposite senses where the link is reversed (open item DR-4590)."
         )));
     }
     assumed_active += linked;
@@ -3284,6 +3289,7 @@ mod tests {
             JointForm::Cylindrical { .. } => "cylindrical",
             JointForm::Ball => "ball",
             JointForm::Gears { .. } => "gears",
+            JointForm::RackPinion { .. } => "rack and pinion",
         };
 
         let rigid = project(&[]);

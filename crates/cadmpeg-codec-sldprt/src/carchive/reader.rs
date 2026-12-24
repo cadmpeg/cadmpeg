@@ -693,6 +693,8 @@ pub(crate) enum WalkedEntity {
     /// A point of the sketch whose feature has the number `sketch`, and the model position, in
     /// metres, that the reference stores after its handle block.
     SketchPoint { sketch: u32, held: Option<[f64; 3]> },
+    /// The sketch whose feature has this number.
+    Sketch(u32),
 }
 
 /// The classes of the components that a [`WalkedEntity`] states.
@@ -708,8 +710,19 @@ const ENTITY_CLASSES: &[&str] = &[
 ];
 /// The classes of a component that names a body.
 const BODY_CLASSES: &[&str] = &["moCompSolidBody_c", "moCompSurfaceBody_c"];
+/// The class of a component that names a sketch or another curve feature.
+const PROFILE_CLASS: &str = "moCompProfile_c";
 /// The class of a component that names an entity of a sketch.
 const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
+
+/// Where a mesh feature takes its mesh from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MeshSource {
+    /// Its own object holds the mesh.
+    Held,
+    /// The feature of this number holds the mesh.
+    Feature(u32),
+}
 
 /// What a `Chamfer_c` that the walk read selects.
 #[derive(Debug, Clone, PartialEq)]
@@ -873,6 +886,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The chamfers read, in stream order.
     pub(crate) chamfers: Vec<WalkedChamfer>,
+    /// The numbers of the macro features read that take a mesh, each with the number of the feature
+    /// that it takes the mesh from, and of those that hold a mesh of their own.
+    pub(crate) mesh_sources: Vec<(u32, MeshSource)>,
     /// The identity hops that the objects read name, in stream order, each with the position after
     /// the pointer or the hop that names it.
     hop_reads: Vec<(usize, WalkedFaceHop)>,
@@ -1073,6 +1089,7 @@ pub(crate) struct Snapshot {
     threads: usize,
     thin_walls: usize,
     chamfers: usize,
+    mesh_sources: usize,
     hop_reads: usize,
     entities: SharedMap<HashMap<usize, Option<WalkedEntity>>>,
     entity_reads: usize,
@@ -1146,6 +1163,7 @@ impl<'b> Reader<'b> {
             threads: Vec::new(),
             thin_walls: Vec::new(),
             chamfers: Vec::new(),
+            mesh_sources: Vec::new(),
             hop_reads: Vec::new(),
             entities: SharedMap::default(),
             entity_reads: Vec::new(),
@@ -1268,6 +1286,7 @@ impl<'b> Reader<'b> {
             threads: self.threads.len(),
             thin_walls: self.thin_walls.len(),
             chamfers: self.chamfers.len(),
+            mesh_sources: self.mesh_sources.len(),
             hop_reads: self.hop_reads.len(),
             entities: self.entities.clone(),
             entity_reads: self.entity_reads.len(),
@@ -1330,6 +1349,7 @@ impl<'b> Reader<'b> {
         self.threads.truncate(snapshot.threads);
         self.thin_walls.truncate(snapshot.thin_walls);
         self.chamfers.truncate(snapshot.chamfers);
+        self.mesh_sources.truncate(snapshot.mesh_sources);
         self.hop_reads.truncate(snapshot.hop_reads);
         self.entities = snapshot.entities;
         self.entity_reads.truncate(snapshot.entity_reads);
@@ -2229,6 +2249,11 @@ impl<'b> Reader<'b> {
             self.entities.insert(at, entity.clone());
             self.entity_reads.push((self.p, entity));
         }
+        if &*class == PROFILE_CLASS {
+            let feature = value.get("fid").as_int();
+            let feature = feature.and_then(|feature| u32::try_from(feature).ok());
+            self.entities.insert(at, feature.map(WalkedEntity::Sketch));
+        }
         let retained = retained_value_bytes(&value)?;
         self.ctx
             .retain_bytes(retained, "retain SLDPRT CArchive object value")
@@ -2268,6 +2293,11 @@ impl<'b> Reader<'b> {
             _ => {}
         }
         lists.collect::<Option<Vec<_>>>().map(WalkedEntity::Vertex)
+    }
+
+    /// What the component whose tag stands at `at` names.
+    pub(super) fn component(&self, at: usize) -> Option<WalkedEntity> {
+        self.entities.get(&at).cloned().flatten()
     }
 
     /// Keep that the sketch entity component being read names a point of the sketch `feature`.

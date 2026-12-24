@@ -6,7 +6,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FiniteVector3;
-use cadmpeg_ir::units::{FiniteVector, UnitVector3};
+use cadmpeg_ir::units::{FiniteVector, ProperRigidTransform, UnitVector3};
 
 pub(crate) fn placement_matrix(
     property: &PropertyRecord,
@@ -122,35 +122,9 @@ pub(crate) fn placement_components(values: &[f64]) -> Option<FiniteFrame> {
 
 fn placement_components_admitted(values: FiniteVector<7>) -> Option<FiniteFrame> {
     let [px, py, pz, x, y, z, w] = values.get();
-    let scale = x.abs().max(y.abs()).max(z.abs()).max(w.abs());
-    if scale == 0.0 {
-        return None;
-    }
-    let (x, y, z, w) = (x / scale, y / scale, z / scale, w / scale);
-    let norm = x.hypot(y).hypot(z).hypot(w);
-    let (x, y, z, w) = (x / norm, y / norm, z / norm, w / norm);
-    FiniteFrame::try_from([
-        [
-            1.0 - 2.0 * (y * y + z * z),
-            2.0 * (x * y - z * w),
-            2.0 * (x * z + y * w),
-            px,
-        ],
-        [
-            2.0 * (x * y + z * w),
-            1.0 - 2.0 * (x * x + z * z),
-            2.0 * (y * z - x * w),
-            py,
-        ],
-        [
-            2.0 * (x * z - y * w),
-            2.0 * (y * z + x * w),
-            1.0 - 2.0 * (x * x + y * y),
-            pz,
-        ],
-        [0.0, 0.0, 0.0, 1.0],
-    ])
-    .ok()
+    let position = FiniteVector3::new(Vector3::new(px, py, pz))?;
+    let rotation = ProperRigidTransform::from_quaternion([w, x, y, z])?;
+    Some(rotation.with_translation(position).into())
 }
 
 /// The tolerance `FreeCAD`'s `Rotation::getYawPitchRoll` uses to detect the

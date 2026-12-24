@@ -24,7 +24,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, PlaneValue,
+    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
+    PlaneValue, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
@@ -153,7 +154,7 @@ pub(super) fn index(parameters: &[DesignParameter]) -> Parameters<'_> {
     }
     result
 }
-fn dimension<T>(
+pub(super) fn dimension<T>(
     feature: &FeatureId,
     parameters: &Parameters<'_>,
     name: &str,
@@ -208,6 +209,7 @@ pub(super) struct Context<'a> {
     pub(super) bodies: &'a BTreeMap<FeatureId, ContainerId>,
     pub(super) scope: &'a super::sketches::Scope<'a>,
     pub(super) targets: &'a super::sketches::Targets,
+    pub(super) texts: &'a super::text_outlines::TextOutlines,
     /// The current geometry, which holds the body that a feature stores.
     pub(super) geometry: &'a Topology,
 }
@@ -364,6 +366,12 @@ impl Stating<'_> {
     /// The picks of a profile link, and whether the design holds no sketch
     /// the link names.
     fn profile(&self, profile: &ReadProfile) -> (OrderedSelection, bool) {
+        if let Some(regions) = self.context.texts.profile(self.feature) {
+            let picks = regions.iter().map(|region| pick(region.clone(), None));
+            let mut selection = unread(None, &self.anchor);
+            selection.picks = Picks::Named(Members::new(picks.collect()).unwrap_or_default());
+            return (selection, false);
+        }
         match profile {
             ReadProfile::Sketch(id) if self.context.sketches.contains_key(id.as_str()) => {
                 (picked(PickTarget::Sketch(id.clone()), &self.anchor), false)
@@ -527,6 +535,91 @@ impl Stating<'_> {
         true
     }
 
+    /// The plane that an end at `selection` states, where it picks one whole
+    /// plane: of a datum, of a datum frame, or of an origin. `None` where the
+    /// end is at other geometry.
+    fn end_plane(&self, selection: &ReadSelection) -> Option<Construction<kinds::Plane>> {
+        let picks = self.ordered_selection(selection);
+        let Picks::Named(members) = &picks.picks else {
+            return None;
+        };
+        let [picked] = members.as_slice() else {
+            return None;
+        };
+        let frame_plane = matches!(
+            picked.target,
+            PickTarget::Datum {
+                part: Some(DatumPart::Principal(
+                    PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane
+                )),
+                ..
+            }
+        );
+        if !frame_plane && !self.context.targets.is_plane(&picked.target) {
+            return None;
+        }
+        let resolved = self.end_plane_value(&picked.target, selection);
+        Some(Construction {
+            inputs: vec![ConstructionInput {
+                role: Some(InputRole {
+                    subject: Subject::Whole,
+                    relation: Relation::Coincident,
+                }),
+                reference: Some(InputReference::Picks(picks)),
+                value: None,
+                reversed: None,
+            }],
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved,
+            resolved_in: BTreeMap::new(),
+        })
+    }
+
+    /// Where the plane `target`, the one pick of `selection`, lies: by the
+    /// stored placement of its datum or of its origin plane. `None` for another
+    /// plane of a frame, whose normal the decoder does not take from the frame.
+    fn end_plane_value(
+        &self,
+        target: &PickTarget,
+        selection: &ReadSelection,
+    ) -> Option<PlaneValue> {
+        match target {
+            PickTarget::Datum {
+                feature,
+                part: None | Some(DatumPart::Principal(PrincipalEntity::XyPlane)),
+            } => {
+                let ReadOperation::Datum(datum) = &self.context.features.get(feature)?.operation
+                else {
+                    return None;
+                };
+                Some(PlaneValue {
+                    origin: FinitePoint3::new(datum.origin)?,
+                    normal: UnitVector3::normalized(datum.z_axis)?,
+                    x_axis: UnitVector3::normalized(datum.x_axis)?,
+                })
+            }
+            PickTarget::Principal { .. } => {
+                let [Some(link)] = selection.links.as_slice() else {
+                    return None;
+                };
+                let frame = self
+                    .context
+                    .source
+                    .property(&link.object, "Placement")
+                    .and_then(crate::placement::placement_matrix_unreported)
+                    .and_then(super::frame_value)?;
+                Some(PlaneValue {
+                    origin: frame.origin,
+                    normal: frame.z_axis,
+                    x_axis: frame.x_axis,
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// The path that `read` names.
     fn path(&self, read: &ReadPath) -> OrderedSelection {
         let picks = self.curves(&read.selection).and_then(|mut picks| {
@@ -578,17 +671,25 @@ impl Stating<'_> {
                 feature: feature.clone(),
                 part: None,
             },
-            ReadTarget::Feature(_) => result,
+            ReadTarget::Feature(feature) => self
+                .context
+                .texts
+                .sketch(feature)
+                .map_or(result, |sketch| PickTarget::Sketch(sketch.clone())),
         })
     }
 
     /// A sub-element pick on `target`, typing sketch frame axes and datum frame
     /// parts where `FreeCAD` names them explicitly.
     fn subelement_pick(&self, link: &ReadLink, target: &ReadTarget, name: &str) -> Option<Picked> {
-        match target {
-            ReadTarget::Sketch { sketch, .. }
-                if self.context.sketches.contains_key(sketch.as_str()) =>
-            {
+        let sketch = match target {
+            ReadTarget::Sketch { sketch, .. } => Some(sketch),
+            ReadTarget::Feature(feature) => self.context.texts.sketch(feature),
+            ReadTarget::Datum(_) => None,
+        }
+        .filter(|sketch| self.context.sketches.contains_key(sketch.as_str()));
+        match (sketch, target) {
+            (Some(sketch), _) => {
                 let entity = match name {
                     "H_Axis" => Some(PrincipalEntity::XAxis),
                     "V_Axis" => Some(PrincipalEntity::YAxis),
@@ -605,7 +706,7 @@ impl Stating<'_> {
                     ));
                 }
             }
-            ReadTarget::Datum(feature) if self.context.is_frame(feature) => {
+            (None, ReadTarget::Datum(feature)) if self.context.is_frame(feature) => {
                 let entity = match name {
                     "X_Axis" | "XAxis" | "X" => Some(PrincipalEntity::XAxis),
                     "Y_Axis" | "YAxis" | "Y" => Some(PrincipalEntity::YAxis),
@@ -673,6 +774,51 @@ impl Stating<'_> {
         let mut selection = unread(Some(&read.property), &at);
         selection.picks = Picks::Named(picks);
         selection
+    }
+
+    /// The mirror plane `resolved` that `selection` picks. A sketch, picked
+    /// whole or by its normal, and a whole coordinate system mirror across
+    /// their own XY plane.
+    fn mirror_plane(
+        &self,
+        mut selection: OrderedSelection,
+        resolved: Option<PlaneValue>,
+    ) -> Construction<kinds::Plane> {
+        if let Picks::Named(picks) = &selection.picks {
+            let [only] = picks.as_slice() else {
+                let input = ConstructionInput {
+                    role: None,
+                    reference: Some(InputReference::Picks(selection)),
+                    value: None,
+                    reversed: None,
+                };
+                return Construction::new(vec![input], resolved);
+            };
+            let target = match &only.target {
+                PickTarget::Sketch(sketch)
+                | PickTarget::SketchFrame {
+                    sketch,
+                    entity: PrincipalEntity::ZAxis,
+                } => Some(PickTarget::SketchFrame {
+                    sketch: sketch.clone(),
+                    entity: PrincipalEntity::XyPlane,
+                }),
+                PickTarget::Datum {
+                    feature,
+                    part: None,
+                } if self.context.is_frame(feature) => Some(PickTarget::Datum {
+                    feature: feature.clone(),
+                    part: Some(DatumPart::Principal(PrincipalEntity::XyPlane)),
+                }),
+                _ => None,
+            };
+            if let Some(target) = target {
+                let native = only.native.clone();
+                selection.picks =
+                    Picks::Named(Members::new(vec![pick(target, native)]).unwrap_or_default());
+            }
+        }
+        Construction::new(vec![ConstructionInput::coincident(selection)], resolved)
     }
 
     /// One loss per operand the design does not state as it is stored.
