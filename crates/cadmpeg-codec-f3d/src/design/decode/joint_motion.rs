@@ -143,7 +143,7 @@ pub(crate) struct SkippedMotion {
 
 #[derive(Default)]
 struct AsBuiltJoints<'a> {
-    types: HashMap<u64, (&'a str, u32)>,
+    types: crate::design::decode::meta::StreamTypes<'a>,
     joints: HashSet<u32>,
     /// The record indices of the stream's `AsBuilt` scopes.
     scopes: HashSet<u32>,
@@ -326,7 +326,8 @@ fn decode_stream(
     let record_end = |start: usize| records.next_offset(start + 1).unwrap_or(bytes.len());
     let (mut by_record, ungrammatical) = registered_records(bytes, records, &record_end, as_built);
     // A registered record is read by its grammar and is not searched.
-    let registered: HashSet<usize> = by_record.iter().map(|record| record.start).collect();
+    let registered: crate::history_records::fast_map::FastSet<usize> =
+        by_record.iter().map(|record| record.start).collect();
     // Freedom entries of the other records, grouped by the record that holds
     // them.
     let mut starts = memchr::memmem::find_iter(bytes, &FREEDOM_ENTRY_PREFIX)
