@@ -225,11 +225,11 @@ fn small_shears_are_not_similarities() {
         ])
         .unwrap();
         let shear2 = Transform2::affine([[a, 0.5 * a, 0.], [0., 0.75_f64.sqrt() * a, 0.]]).unwrap();
-        assert!(super::similarity_transform(&shear).is_none());
+        assert!(!super::states_similarity(&shear));
         assert!(!super::similarity_transform_2d(&shear2));
         let uniform =
             Transform::affine([[a, 0., 0., 0.], [0., a, 0., 0.], [0., 0., a, 0.]]).unwrap();
-        assert!(super::similarity_transform(&uniform).is_some());
+        assert!(super::states_similarity(&uniform));
     }
 }
 

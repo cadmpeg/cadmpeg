@@ -21,7 +21,6 @@ use super::nurbs_fit::fit_nurbs_surface_parameter;
 use super::offset::{
     offset_surface_parameters_with_tolerance_with_index_and_budget,
     refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
-    surface_parameter_periods_with_index, unwrap_periodic_lane,
 };
 use super::support_uv::{
     attempt_in_order_conflict_aware, attempt_in_order_conflict_aware_with_speculation,
@@ -43,12 +42,12 @@ use cadmpeg_ir::eval::nurbs_curve_speed_bound;
 use cadmpeg_ir::eval::nurbs_surface_isocurve;
 use cadmpeg_ir::eval::nurbs_surface_parameter_within_nonnegative_tolerance_with_budget;
 use cadmpeg_ir::eval::pcurve_tangent;
-use cadmpeg_ir::eval::surface_second_partials;
 use cadmpeg_ir::geometry::{
     intersection_curves::TolerantIntersectionParameterization,
     nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis},
     pcurve::{PcurveGeometry, PcurveNurbs},
     procedural_curves::ProceduralCurveDefinition,
+    revolved::RevolvedForm,
     Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry,
 };
@@ -2700,14 +2699,8 @@ fn exact_boundary_pcurve_with_index(
     let Some(carrier) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex) else {
         return Ok(None);
     };
-    if let Some(candidate) = exact_analytic_isocurve_pcurve_with_index_and_budget(
-        index,
-        curve,
-        surface,
-        range,
-        tolerance,
-        geometry_budget,
-    )? {
+    if let Some(candidate) = exact_analytic_isocurve_pcurve(index, curve, surface, range, tolerance)
+    {
         return Ok(Some(candidate));
     }
     let Some(curve_carrier) = index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex) else {
@@ -3136,196 +3129,47 @@ fn exact_boundary_curve_breaks(
     Some(breaks)
 }
 
-fn exact_analytic_isocurve_pcurve_with_index_and_budget(
+/// The line in the chart of a surface of revolution that a circle or an ellipse
+/// follows over `range`, where the whole conic stays within `tolerance` of the
+/// surface points of the line. The parameters are principal at `range[0]`.
+fn exact_analytic_isocurve_pcurve(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     curve: &CurveId,
     surface: &SurfaceId,
     range: [f64; 2],
     tolerance: f64,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<PcurveGeometry>, cadmpeg_core::decode::ResourceLimit> {
-    (|| -> Option<Result<PcurveGeometry, cadmpeg_core::decode::ResourceLimit>> {
-        const SAMPLE_INTERVALS: usize = 8;
-
-        let curve_carrier = (index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex))?;
-        let curve_speed = match curve_carrier.geometry.solved()? {
-            SolvedCurveGeometry::Circle(circle_curve) => {
-                let radius = circle_curve.radius().get();
-                radius.abs()
-            }
-            SolvedCurveGeometry::Ellipse(ellipse_curve) => {
-                let major_radius = ellipse_curve.major_radius().get();
-                let minor_radius = ellipse_curve.minor_radius().get();
-                major_radius.abs().max(minor_radius.abs())
-            }
-            _ => return None,
-        };
-        let surface_carrier = (index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex))?;
-        matches!(
-            surface_carrier.geometry.solved(),
-            Some(
-                SolvedSurfaceGeometry::Cylinder(_)
-                    | SolvedSurfaceGeometry::Cone(_)
-                    | SolvedSurfaceGeometry::Sphere(_)
-                    | SolvedSurfaceGeometry::Torus(_)
-            )
-        )
-        .then_some(())?;
-        let periods = surface_parameter_periods_with_index(index, surface);
-        let mut samples = Vec::new();
-        for index in 0..=SAMPLE_INTERVALS {
-            let parameter = finite_parameter_sample(range, index, SAMPLE_INTERVALS)?;
-            let point = match finite_or_refusal(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                    .within_work_slice(geometry_budget, |admission| {
-                        cadmpeg_ir::eval::decode::curve_point(
-                            admission,
-                            &curve_carrier.geometry,
-                            parameter,
-                        )
-                    }),
-            ) {
-                Ok(Some(point)) => point,
-                Ok(None) => return None,
-                Err(limit) => return Some(Err(limit)),
-            };
-            samples.push(Point2::from(analytic_surface_parameters(
-                &surface_carrier.geometry,
-                point.get(),
-            )?));
+) -> Option<PcurveGeometry> {
+    let curve = index.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    let curve = curve.geometry.solved()?;
+    let surface = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    let surface = surface.geometry.solved()?;
+    let form = RevolvedForm::of(surface)?;
+    let (image, extent) = match curve {
+        SolvedCurveGeometry::Circle(circle) => {
+            (form.image(curve, range[0])?, circle.radius().get())
         }
-        unwrap_periodic_lane(periods, &mut samples);
-        let parameter_span = range[1] - range[0];
-        let first = *samples.first()?;
-        let last = *samples.last()?;
-        let mut direction = Point2::new(
-            (last.u - first.u) / parameter_span,
-            (last.v - first.v) / parameter_span,
-        );
-        let angular_tolerance = (tolerance / curve_speed.max(tolerance))
-            .max(EPS_PCURVES_EXACT_ANALYTIC_ISOCURVE_PCURVE_E10);
-        let u_constant = samples
-            .iter()
-            .all(|uv| (uv.u - first.u).abs() <= angular_tolerance);
-        let v_constant = samples
-            .iter()
-            .all(|uv| (uv.v - first.v).abs() <= angular_tolerance);
-        match (u_constant, v_constant) {
-            (true, false) => direction.u = 0.0,
-            (false, true) => direction.v = 0.0,
-            _ => return None,
-        }
-        let varying_scale = if direction.u == 0.0 {
-            &mut direction.v
-        } else {
-            &mut direction.u
-        };
-        (((*varying_scale).abs() - 1.0).abs() <= angular_tolerance).then_some(())?;
-        *varying_scale = varying_scale.signum();
-        let candidate = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(
-                    first.u - direction.u * range[0],
-                    first.v - direction.v * range[0],
-                ),
-                direction,
-            )
-            .ok()?,
-        );
-        let parameter = range[0];
-        let uv = match finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-            geometry_budget.ctx,
-            &candidate,
-            parameter,
-        )) {
-            Ok(Some(uv)) => uv,
-            Ok(None) => return None,
-            Err(limit) => return Some(Err(limit)),
-        };
-        if !geometry_budget.charge() {
+        SolvedCurveGeometry::Ellipse(ellipse) => (
+            form.ellipse_parallel(ellipse, range[0])?,
+            ellipse
+                .major_radius()
+                .get()
+                .max(ellipse.minor_radius().get()),
+        ),
+        _ => return None,
+    };
+    let PcurveGeometry::Line(line) = &image.pcurve else {
+        return None;
+    };
+    // The chart of a sphere ends at the poles.
+    if matches!(surface, SolvedSurfaceGeometry::Sphere(_)) {
+        let reach = std::f64::consts::FRAC_PI_2
+            + (tolerance / extent).max(EPS_PCURVES_EXACT_ANALYTIC_ISOCURVE_PCURVE_E10);
+        let latitude = |at: f64| line.direction().as_raw().v.mul_add(at, line.origin().v);
+        if range.into_iter().any(|at| latitude(at).abs() > reach) {
             return None;
         }
-        let surface_jet = match finite_or_refusal(surface_second_partials(
-            geometry_budget.ctx,
-            &surface_carrier.geometry,
-            uv.u,
-            uv.v,
-        )) {
-            Ok(Some(jet)) => jet.into_raw(),
-            Ok(None) => return None,
-            Err(limit) => return Some(Err(limit)),
-        };
-        let curve_position = match finite_or_refusal(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                .within_work_slice(geometry_budget, |admission| {
-                    cadmpeg_ir::eval::decode::curve_point(
-                        admission,
-                        &curve_carrier.geometry,
-                        parameter,
-                    )
-                }),
-        ) {
-            Ok(Some(point)) => point,
-            Ok(None) => return None,
-            Err(limit) => return Some(Err(limit)),
-        };
-        let curve_tangent = match finite_or_refusal(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                .within_work_slice(geometry_budget, |admission| {
-                    cadmpeg_ir::eval::decode::curve_tangent(
-                        admission,
-                        &curve_carrier.geometry,
-                        parameter,
-                    )
-                }),
-        ) {
-            Ok(Some(tangent)) => tangent,
-            Ok(None) => return None,
-            Err(limit) => return Some(Err(limit)),
-        };
-        let curve_acceleration = match finite_or_refusal(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                .within_work_slice(geometry_budget, |admission| {
-                    cadmpeg_ir::eval::curve_second_derivative(
-                        admission,
-                        &curve_carrier.geometry,
-                        parameter,
-                    )
-                }),
-        ) {
-            Ok(Some(acceleration)) => acceleration,
-            Ok(None) => return None,
-            Err(limit) => return Some(Err(limit)),
-        };
-        let surface_tangent = Vector3::new(
-            direction.u * surface_jet.du.x + direction.v * surface_jet.dv.x,
-            direction.u * surface_jet.du.y + direction.v * surface_jet.dv.y,
-            direction.u * surface_jet.du.z + direction.v * surface_jet.dv.z,
-        );
-        let surface_acceleration = Vector3::new(
-            direction.u * direction.u * surface_jet.duu.x
-                + 2.0 * direction.u * direction.v * surface_jet.duv.x
-                + direction.v * direction.v * surface_jet.dvv.x,
-            direction.u * direction.u * surface_jet.duu.y
-                + 2.0 * direction.u * direction.v * surface_jet.duv.y
-                + direction.v * direction.v * surface_jet.dvv.y,
-            direction.u * direction.u * surface_jet.duu.z
-                + 2.0 * direction.u * direction.v * surface_jet.duv.z
-                + direction.v * direction.v * surface_jet.dvv.z,
-        );
-        let vector_error = |first: Vector3, second: Vector3| {
-            ((first.x - second.x).powi(2)
-                + (first.y - second.y).powi(2)
-                + (first.z - second.z).powi(2))
-            .sqrt()
-        };
-        (Point3::distance(curve_position.get(), surface_jet.point) <= tolerance
-            && vector_error(curve_tangent.get(), surface_tangent) <= tolerance
-            && vector_error(curve_acceleration.get(), surface_acceleration) <= tolerance)
-            .then_some(())?;
-        Some(Ok(candidate))
-    })()
-    .transpose()
+    }
+    (image.departure.of_circle(extent) <= tolerance).then_some(image.pcurve)
 }
 
 fn coincident_pcurve_pair_with_index(
@@ -5658,7 +5502,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
     solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
 ) -> Result<DeferredFinAttachment, cadmpeg_core::CodecError> {
     use crate::xt::carrier::blend::rail_inputs;
-    use crate::xt::emitted::replay_solves::CompactInputKey;
+    use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink};
     use cadmpeg_ir::index::FastBuildHasher;
     use std::collections::HashMap;
 
