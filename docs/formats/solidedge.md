@@ -985,6 +985,9 @@ loss text names the assumption (DR-4532).
 A protrusion adds material to the part body and a cutout removes material
 from it. The feature stores no target body. A protrusion that is the first
 function or pattern feature in the feature order (§4) creates the part body.
+A suppressed feature makes no body, so the first protrusion that is not
+suppressed also creates it when all earlier features of these kinds are
+suppressed.
 
 ### 6.2 Extent kind and side
 
@@ -1874,6 +1877,9 @@ otherwise.
 A second file moniker of the same layout follows in the stream. Its up-level
 count is `1` and its path is relative to the folder of the assembly
 document. It carries the Unicode extension by the same rule.
+
+A site states one external product definition. Where its link does not read,
+the definition has no path and states `unstated: members`.
 
 ### 9.4 Occurrence structure list
 

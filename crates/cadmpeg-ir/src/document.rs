@@ -786,6 +786,17 @@ macro_rules! declare_home_arenas {
                 })*
             }
 
+            fn append_arenas(&mut self, other: &mut Self) {
+                $(self.$field.append(&mut other.$field);)*
+            }
+
+            /// Keeps the records whose id `keep` selects.
+            pub(crate) fn retain_records(&mut self, keep: &dyn Fn(&str) -> bool) {
+                $(self.$field.retain(|record| {
+                    keep(crate::schema::ArenaRecord::record_identity(record))
+                });)*
+            }
+
             fn repro_select_arenas(&self, ids: &std::collections::BTreeSet<String>) -> Self {
                 use crate::schema::ArenaRecord;
                 let mut selected = Self::default();
@@ -797,14 +808,10 @@ macro_rules! declare_home_arenas {
     };
 }
 
-/// The merges of a home whose records rewrite their identities.
+/// The merge of a home whose records rewrite their identities.
 macro_rules! declare_home_rewrite {
     ($home:ident, $($field:ident: $ty:ty;)*) => {
         impl $home {
-            fn append_arenas(&mut self, other: &mut Self) {
-                $(self.$field.append(&mut other.$field);)*
-            }
-
             fn extend_rewritten_arenas<R: EntityRewrite>(
                 &mut self, other: &mut Self, rewrite: &mut R,
             ) -> Result<(), ModelRewriteError<R::Error>> {
@@ -813,6 +820,26 @@ macro_rules! declare_home_rewrite {
                         self.$field.push(rewrite.rewrite(entity).map_err(ModelRewriteError::Rewrite)?);
                     }
                 )*
+                Ok(())
+            }
+        }
+    };
+}
+
+/// The identity rewrite of a home whose record types have no typed one.
+macro_rules! declare_home_rescope {
+    ($home:ident, $($field:ident: $ty:ty;)*) => {
+        impl $home {
+            /// Moves the identities that the records hold, as
+            /// [`member::rescoped`](crate::codec::member::rescoped) does.
+            pub(crate) fn rescope_arenas(
+                &mut self,
+                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                identity: crate::codec::member::Moved<'_>,
+            ) -> Result<(), CodecError> {
+                $(for record in &mut self.$field {
+                    *record = crate::codec::member::rescoped(ctx, record, identity)?;
+                })*
                 Ok(())
             }
         }
@@ -1163,6 +1190,7 @@ macro_rules! declare_design {
         }
 
         declare_home_arenas!(Design, $($field: $ty;)*);
+        declare_home_rescope!(Design, $($field: $ty;)*);
         declare_home_zero!(Design, {$($field,)* names});
 
         /// Every design arena borrowed in canonical identity order.
@@ -1200,6 +1228,12 @@ macro_rules! declare_design {
                     $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity),)*
                     names: home.names(),
                 }
+            }
+
+            /// Moves every arena and every name from another design.
+            pub(crate) fn append(&mut self, mut other: Self) {
+                self.append_arenas(&mut other);
+                self.names.entries_mut().append(other.names.entries_mut());
             }
 
             /// Whether every design arena and the current name table are empty.
@@ -1249,6 +1283,7 @@ macro_rules! declare_process {
         }
 
         declare_home_arenas!(Process, $($field: $ty;)*);
+        declare_home_rescope!(Process, $($field: $ty;)*);
         declare_home_zero!(Process, {$($field,)*});
 
         /// Every process arena borrowed in canonical identity order.
@@ -1282,6 +1317,11 @@ macro_rules! declare_process {
                 Self {
                     $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity),)*
                 }
+            }
+
+            /// Moves every arena from another process.
+            pub(crate) fn append(&mut self, mut other: Self) {
+                self.append_arenas(&mut other);
             }
 
             /// Whether every process arena is empty.

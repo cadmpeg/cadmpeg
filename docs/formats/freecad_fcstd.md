@@ -2831,7 +2831,9 @@ frame. Reversal inverts the direction.
 
 A body's `Group` list orders its solid features. Its first solid feature creates a new body
 when it adds material and both the body's `BaseFeature` link and the feature's `BaseFeature` link
-are empty.
+are empty. A suppressed solid feature passes on the shape of its base, so the next solid feature
+has the same input solid: after suppressed first features, the first active one creates the new
+body.
 An absent `BaseFeature` property also denotes an empty link. Later features add to or remove from
 the result of the same body. A body with a `BaseFeature` link starts from that base. These rules
 apply to PartDesign pads, revolutions, primitives, lofts, pipes, and helices. Pockets, grooves,

@@ -273,7 +273,7 @@ pub(crate) fn transfer(
         &in_cycle,
         &attachment_owners,
     );
-    let starts_body = first_feature::starting_members(objects, &properties_by_owner);
+    let starts_body = first_feature::starting_members(ctx, objects, &properties_by_owner)?;
     let kinds = objects
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))

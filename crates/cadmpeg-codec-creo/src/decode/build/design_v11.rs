@@ -358,9 +358,7 @@ fn project_scope(
             .then_some(cadmpeg_ir::design::dimension::Dimension::Literal(false));
         features.push(projected);
     }
-    if timeline.is_empty() {
-        scope.unproduced.extend(bodies);
-    } else {
+    if !timeline.is_empty() {
         let id = crate::identity::compose_checked::<ContainerId>(&TIMELINE, "root")?;
         ctx.charge_entities(1, "project Creo v11 timeline")?;
         scope.current.push(CurrentState {
@@ -406,6 +404,7 @@ fn project_scope(
         });
     }
     ir.design.features.extend(features);
+    scope.unproduced = ir.unproduced_bodies(&scope);
     ir.design.scopes.push(scope);
     Ok(())
 }

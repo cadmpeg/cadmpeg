@@ -296,9 +296,7 @@ pub(crate) fn state_unproduced(
     let Some(scope) = ir.design.scopes.first() else {
         return Ok(losses);
     };
-    let spanned = ir.spanned_definitions(&scope.definition);
-    let unproduced =
-        ir.unproduced_bodies(scope, |definition| spanned.contains(definition.as_str()));
+    let unproduced = ir.unproduced_bodies(scope);
     if unproduced.is_empty() {
         return Ok(losses);
     }

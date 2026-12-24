@@ -922,11 +922,6 @@ impl Walk<'_, '_> {
         {
             return Ok(());
         }
-        let produced_ids: BTreeSet<_> = produced.iter().collect();
-        let unproduced = owned
-            .into_iter()
-            .filter(|body| !produced_ids.contains(body))
-            .collect();
         let mut roots = Vec::new();
         let mut current = Vec::new();
         if let Some(last) = features.last() {
@@ -970,7 +965,7 @@ impl Walk<'_, '_> {
         self.ir.design.features.extend(features);
         self.ir.design.features.extend(joints);
         self.ir.design.names = NameTable::from(names);
-        self.ir.design.scopes.push(DesignScope {
+        let mut scope = DesignScope {
             definition: root,
             roots,
             active_configuration: None,
@@ -992,9 +987,11 @@ impl Walk<'_, '_> {
                 })
                 .collect(),
             current,
-            unproduced,
+            unproduced: BTreeSet::new(),
             unstated: None,
-        });
+        };
+        scope.unproduced = self.ir.unproduced_bodies(&scope);
+        self.ir.design.scopes.push(scope);
         Ok(())
     }
 }

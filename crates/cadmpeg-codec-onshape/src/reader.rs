@@ -36,7 +36,6 @@ use crate::loss::OnshapeLossCode;
 use archive::Bundle;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::codec::Decoded;
-use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 
 type Mapping<T> = Result<T, String>;
@@ -487,7 +486,6 @@ fn admit_history(ctx: &DecodeContext<'_>, feature: &Value) -> Result<(), Error> 
 
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
-    token: NativeToken,
     root: View<'_>,
     step_decoder: crate::StepDecoder,
     report: &mut Report,
@@ -531,7 +529,6 @@ pub(super) fn read(
     let mut model = if studio.is_some() {
         let mut session = Session {
             ctx,
-            token,
             bundle: &bundle,
             root,
             step_decoder,
@@ -539,7 +536,7 @@ pub(super) fn read(
         };
         read_studio(&mut session, manifest, "", 0, report)?
     } else {
-        assembly::read(ctx, token, step_decoder, report, &bundle, &mid, manifest)?
+        assembly::read(ctx, step_decoder, report, &bundle, &mid, manifest)?
     };
     report
         .notes
@@ -568,7 +565,6 @@ pub(super) fn read(
 /// The shared state of one decode across a host studio and its referenced studios.
 struct Session<'s, 'a> {
     ctx: &'s DecodeContext<'a>,
-    token: NativeToken,
     bundle: &'s Bundle<'a>,
     root: View<'a>,
     step_decoder: crate::StepDecoder,
@@ -736,10 +732,18 @@ fn studio_in(
             step_decoder(ctx, source)
         })?;
         match decoded {
-            Ok(decoded) => Some(Model::from_step(
-                decoded,
-                std::str::from_utf8(source.window()).ok().map(str::to_owned),
-            )),
+            Ok(mut decoded) => {
+                if depth > 0 {
+                    let label = assembly::component_label(&step_path);
+                    for loss in &mut decoded.body.losses {
+                        loss.message.insert_str(0, &label);
+                    }
+                }
+                Some(Model::from_step(
+                    decoded,
+                    std::str::from_utf8(source.window()).ok().map(str::to_owned),
+                ))
+            }
             Err(error) if features.is_empty() => return Err(error.into()),
             Err(error) => {
                 report.give_up(
@@ -1256,7 +1260,7 @@ fn studio_in(
         .extend(inputs.sampling_report.into_inner().notes);
     annotate(&mut model, features, &history, &assumed_sides)?;
     if !model.ir.design.features.is_empty() {
-        retain_derived_studios(ctx, session.token, &mut model, &sources)?;
+        retain_derived_studios(ctx, &mut model, &sources)?;
     }
     if depth > 0 {
         model.ir.finalize();
@@ -1266,7 +1270,6 @@ fn studio_in(
 
 fn retain_derived_studios(
     ctx: &DecodeContext<'_>,
-    token: NativeToken,
     model: &mut Model,
     sources: &design::Sources<'_>,
 ) -> Result<(), Error> {
@@ -1286,22 +1289,20 @@ fn retain_derived_studios(
         if !existing_definitions.insert(captured.definition.clone()) {
             continue;
         }
-        let rehome = assembly::Rehome::for_definition(&captured.studio.ir, &captured.definition)?;
-        let rescope = |text: &str| Ok(rehome.map(text));
-        let mut ir = assembly::rescope_cadir(ctx, &captured.studio.ir, &rehome)?;
-        let mut annotations = captured.studio.source_fidelity.annotations.clone();
-        annotations
-            .map_ids(rescope)?
-            .map_err(|e| Error::Decode(e.to_string()))?;
-        assembly::strip_existing_components(
-            token,
-            &mut ir,
-            &mut annotations,
-            &existing_definitions,
-        );
-        for definition in &mut ir.model.product_definitions {
+        let studio = &captured.studio;
+        let mut part = assembly::Rehome::for_definition(&studio.ir, &captured.definition)?.apply(
+            ctx,
+            Decoded {
+                ir: studio.ir.clone(),
+                body: studio.body.clone(),
+                source_fidelity: studio.source_fidelity.clone(),
+            },
+        )?;
+        assembly::strip_existing_components(&mut part, &existing_definitions);
+        for definition in &mut part.ir.model.product_definitions {
             if definition.id == captured.definition {
-                let source_meta = ir
+                let source_meta = part
+                    .ir
                     .source
                     .clone()
                     .or_else(|| model.ir.source.clone())
@@ -1323,22 +1324,13 @@ fn retain_derived_studios(
             }
         }
         existing_definitions.extend(
-            ir.model
+            part.ir
+                .model
                 .product_definitions
                 .iter()
                 .map(|definition| definition.id.clone()),
         );
-        model
-            .source_fidelity
-            .annotations
-            .append(annotations)
-            .map_err(|e| Error::Decode(e.to_string()))?;
-        assembly::merge_design(&mut model.ir.design, ir.design);
-        model
-            .ir
-            .try_append(ir.geometry, ir.model, ir.native, |_| {
-                Ok(Ok::<(), Error>(()))
-            })??;
+        model.append_component(part, Some(&captured.definition))?;
     }
     Ok(())
 }
@@ -1495,6 +1487,20 @@ impl Model {
             final_step: true,
             ..Self::from_decoded(decoded)
         }
+    }
+    /// Moves the decode of a component, whose `File` definition is `file`,
+    /// into this model.
+    pub(super) fn append_component(
+        &mut self,
+        component: Decoded,
+        file: Option<&cadmpeg_ir::ids::ProductDefinitionId>,
+    ) -> Result<(), Error> {
+        let mut body = component.append_to(&mut self.ir, &mut self.source_fidelity, file)?;
+        self.body.losses.append(&mut body.losses);
+        self.body.notes.append(&mut body.notes);
+        let ledger = &mut self.body.transfer_ledger.entries;
+        ledger.append(&mut body.transfer_ledger.entries);
+        Ok(())
     }
     pub(super) fn into_decoded(self) -> Decoded {
         Decoded {

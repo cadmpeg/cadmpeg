@@ -1035,7 +1035,7 @@ impl Writer<'_, '_> {
             }
             self.frame_lines(side, frame);
         }
-        if matches!(feature.suppressed, Some(Dimension::Literal(true))) {
+        if feature.is_suppressed() {
             self.out.line("bool physics:jointEnabled = 0");
         }
         {

@@ -14,17 +14,50 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::DefinitionRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::{feature_id, function_span, Kind, Listed};
+use crate::assembly::{site_definition, site_document, SITE_CLASSES};
+use crate::container::DocStreams;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
-pub(super) fn project(
-    ctx: &DecodeContext<'_>,
-    snapshot: &crate::container::DocStreams<'_, '_>,
+/// The definition of the document that site object `site` names, or `None`
+/// where its link does not read.
+fn source_document<'a>(
+    ctx: &DecodeContext<'a>,
+    streams: &DocStreams<'_, 'a>,
+    site: u32,
+    ir: &mut CadIr,
+) -> Result<Option<DefinitionRef>, CodecError> {
+    let definition = site_definition(site);
+    let known = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|known| known.id == definition)
+        .map(|known| known.unstated.is_none());
+    let read = match known {
+        Some(read) => read,
+        None => {
+            let document = site_document(ctx, streams, site)?;
+            let read = document.unstated.is_none();
+            if read {
+                ir.model.product_definitions.push(document);
+            }
+            read
+        }
+    };
+    Ok(read.then_some(DefinitionRef {
+        definition,
+        configuration: None,
+    }))
+}
+
+pub(super) fn project<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &DocStreams<'_, 'a>,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     listed: &[Listed],
@@ -58,10 +91,7 @@ pub(super) fn project(
         if types.class_name(source.form, source.flags) != Some("CLSID_JMPartReference") {
             continue;
         }
-        let Some(feature) = feature_indices
-            .get(&feature_id(entry.object))
-            .and_then(|&i| ir.design.features.get_mut(i))
-        else {
+        let Some(&index) = feature_indices.get(&feature_id(entry.object)) else {
             continue;
         };
         let mut native_options = BTreeMap::new();
@@ -71,35 +101,11 @@ pub(super) fn project(
             .filter(|o| {
                 types
                     .class_name(o.form, o.flags)
-                    .is_some_and(|name| crate::assembly::SITE_CLASSES.contains(&name))
+                    .is_some_and(|name| SITE_CLASSES.contains(&name))
             });
-        let path = site
-            .and_then(|o| snapshot.stream(&crate::assembly::site_stream(o.id)))
-            .and_then(|entry| snapshot.open(ctx, entry).ok())
-            .and_then(|view| crate::assembly::link_path(view.window()));
-        let document = if let (Some(site), Some(path)) = (site, path) {
-            let definition = crate::assembly::site_definition(site.id);
-            if !ir
-                .model
-                .product_definitions
-                .iter()
-                .any(|d| d.id == definition)
-            {
-                ctx.charge_entities(1, "project Solid Edge referenced document")?;
-                ir.model.product_definitions.push(ProductDefinition::new(
-                    definition.clone(),
-                    Storage::External(ExternalDocument {
-                        path: Some(path),
-                        ..ExternalDocument::default()
-                    }),
-                ));
-            }
-            Some(DefinitionRef {
-                definition,
-                configuration: None,
-            })
-        } else {
-            None
+        let document = match site {
+            Some(site) => source_document(ctx, snapshot, site.id, ir)?,
+            None => None,
         };
         let mut unread = vec![
             "source selection",
@@ -139,6 +145,7 @@ pub(super) fn project(
         } else {
             None
         };
+        let feature = &mut ir.design.features[index];
         feature.definition.operation = FeatureOperation::Stored {
             bodies: None,
             tessellations: Vec::new(),
@@ -198,10 +205,7 @@ pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut V
         .features
         .iter()
         .enumerate()
-        .filter(|(_, feature)| {
-            feature.suppressed != Some(Dimension::Literal(true))
-                && !feature.definition.operation.cannot_change_state()
-        });
+        .filter(|(_, feature)| !feature.is_stateless());
     let sole_feature = match (changing.next(), changing.next()) {
         (Some((position, _)), None) => Some(position),
         _ => None,
