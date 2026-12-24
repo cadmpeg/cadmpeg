@@ -75,6 +75,7 @@ fn legacy_shifted(
         side_extent_discriminators: sides.discriminators,
         side_extent_discriminator_offsets: sides.offsets,
         extent: Some(sides.extent),
+        distance_tail: None,
         direction_face_extend_offsets: [operation_at + 4, operation_at + 8],
         direction_reversed,
         direction_reversed_offset: operation_at + 12,

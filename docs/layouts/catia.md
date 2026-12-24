@@ -332,7 +332,7 @@ Parsed by:
 
 Spec §6.6 · layout: byte offsets · size: 11 B
 
-`frame_flag` is `03`, `13`, or `83`. References inside the payload are compact tokens selecting an id width (`18` selects u16, `38` selects u24).
+`frame_flag` is `03`, `13`, `83`, or `93`. References inside the payload are compact tokens selecting an id width (`18` selects u16, `38` selects u24).
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -2423,60 +2423,43 @@ Parsed by:
 
 Spec §6.3 · layout: ordered slots (no stated byte offsets) · size: not stated
 
-Variable-length compact `A_21`/`B_21` 2D B-spline pcurve payload (`0x1a`/`0x3a` store `span_count`; single-span `0x1e`/`0x3e` omit `span_count`).
+Compact `A_21`/`B_21` pcurve payload. The bits of `form` select the optional slots.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/families/spline_record.rs`
 
 | # | Slot | Type | Endian | Src | Meaning |
 | -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `support_ref` | `token_stream` | little | spec | `<support_ref> <form:0x1a\|0x3a\|0x1e\|0x3e> |
-| 1 | `form` | `u8` | little | spec | Forms `0x1e` and `0x3e` are single-span encodings |
-| 2 | `span_count` | `token_stream` | little | spec | forms `0x1a` and `0x3a` store `<span_count:compact>` |
-| 3 | `chord_len` | `f64` | little | spec | <chord_len:f64le> |
-| 4 | `degree_and_nknots` | `token_stream` | little | spec | <degree:compact(1..=5)> <nknots:compact(2..=4096)> |
-| 5 | `marker` | `token_stream` | little | spec | accept marker `0x0c` (implicit multiplicities) or `0x04` (explicit `compact` multiplicities) |
-| 6 | `knots` | `array` | little | spec | <knots:f64le[nknots]> |
-| 7 | `multiplicities` | `token_stream` | little | spec | [mults:compact[nknots]] |
-| 8 | `poles` | `array` | little | spec | <poles:f64le[2*pole_count]> |
-| 9 | `trailing` | `token_stream` | little | spec | and one trailing `4n+1` byte |
+| 0 | `support_ref` | `token_stream` | little | spec | `<support_ref> <form:u8> [span_count:compact] |
+| 1 | `form` | `u8` | little | spec | The bits of the form select the optional fields |
+| 2 | `span_count` | `token_stream` | little | spec | have one active span and store no span count |
+| 3 | `scalar` | `f64` | little | spec | Form `16` stores one positive scalar before the span length |
+| 4 | `last_span` | `f64` | little | spec | `last_span` is the length of the last active span |
+| 5 | `axis` | `subrecord` | little | spec | store a spline axis in one form: `<degree> <K> <marker> <knots:f64le[K]> [multiplicities]` |
+| 6 | `poles` | `array` | little | spec | <poles:f64le[2*pole_count]> [trailing:compact] [terminal:compact]` |
+| 7 | `trailing` | `token_stream` | little | spec | store the count of trailing spans after the poles |
+| 8 | `terminal` | `token_stream` | little | spec | store a terminal control after that count |
 
 ## `compact_nurbs_curve_payload`
 
 Spec §6.4 · layout: ordered slots (no stated byte offsets) · size: not stated
 
-Variable-length compact `A_16`/`B_16` polynomial 3D NURBS curve payload preceding the fixed 34-byte `compact_nurbs_curve_domain_tail`.
+Compact `A_16`/`B_16` curve payload.
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
+- `crates/cadmpeg-codec-catia/src/families/spline_record.rs`
 
 | # | Slot | Type | Endian | Src | Meaning |
 | -: | ---- | ---- | ------ | --- | ------- |
-| 0 | `degree_and_knot_count` | `token_stream` | little | spec | `<degree:compact(1..=64)> <K:compact> |
-| 1 | `marker` | `u8` | little | spec | <marker:0x0c\|0x04> |
-| 2 | `knots` | `array` | little | spec | <knots:f64le[K]> |
-| 3 | `multiplicities` | `token_stream` | little | spec | [mults:compact[K]] |
-| 4 | `mode` | `u8` | little | spec | Consolidated polynomial (`0x01`) · value `1` |
-| 5 | `control_points` | `array` | little | spec | <control_points:[f64le;3]^control_count> |
-| 6 | `span_bounds` | `token_stream` | little | spec | <start_span=1:compact> <end_span=K-1:compact> |
-| 7 | `domain_tail` | `subrecord` | little | spec | followed by a fixed 34-byte domain tail |
-
-## `compact_nurbs_curve_domain_tail`
-
-Spec §6.4 · layout: byte offsets · size: 34 B
-
-Fixed 34-byte domain and affine-map tail of a compact `A_16`/`B_16` polynomial NURBS curve.
-
-Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `dom0` | `f64` | little | spec | `dom0:f64le` at `+0` |
-| 8 | 8 | `dom1` | `f64` | little | spec | `dom1:f64le` at `+8` |
-| 16 | 8 | `scale` | `f64` | little | spec | `scale:f64le=1.0` at `+16` |
-| 24 | 8 | `offset` | `f64` | little | spec | `offset:f64le=0.0` at `+24` |
-| 32 | 2 | `terminal` | `bytes[2]` | little | spec | terminal `00 07` at `+32` · value `[0, 7]` |
+| 0 | `axis` | `subrecord` | little | spec | with the spline axis of §6.3 |
+| 1 | `rational` | `token_stream` | little | spec | `rational` is `1` when positive weights follow the control points |
+| 2 | `control_points` | `array` | little | spec | <control_points:[f64le;3]^pole_count> |
+| 3 | `weights` | `array` | little | spec | [weights:f64le[pole_count]] |
+| 4 | `ordinals` | `token_stream` | little | spec | `first` and `last` are knot ordinals |
+| 5 | `limits` | `f64[2]` | little | spec | <lower:f64le> <upper:f64le> <scale:f64le=1> |
+| 6 | `scale` | `f64` | little | spec | <scale:f64le=1> <offset:f64le=0> |
+| 7 | `offset` | `f64` | little | spec | <offset:f64le=0> <terminal>` |
+| 8 | `terminal` | `bytes[2]` | little | spec | In a compact record, `rational`, `first`, and `last` are compact integers and the terminal is `00 07` · value `[0, 7]` |
 
 ## `sheet_plane_a4_00_payload`
 

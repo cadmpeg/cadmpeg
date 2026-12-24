@@ -620,7 +620,7 @@ pub(super) fn check_references_with<'ir>(
             CurveGeometry::Solved(_) => {}
         }
     }
-    composite::check(ctx, ir, findings)?;
+    composite::check(ir, findings);
     for procedural in &ir.geometry.procedural_surfaces {
         match procedural.definition() {
             ProceduralSurfaceDefinition::Exact(..) => {}

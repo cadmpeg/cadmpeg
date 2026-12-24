@@ -197,6 +197,7 @@ fn a_revolve_that_reads_a_coincident_edge_has_a_loss_with_its_id() {
         profile: None,
         inferred: false,
         axis: None,
+        axis_sense: None,
         face_against: None,
     }];
     let resolution = SketchProfileResolution {

@@ -958,6 +958,63 @@ fn twin_circles_with_one_extra_piece_take_a_node_at_pi() {
 }
 
 #[test]
+fn twin_circles_take_a_node_at_pi_beside_a_spline() {
+    let (sketch, mut entities) = notched_disk(0.0, true);
+    let base = entities.len() - 2;
+    let SketchGeometry::Curve(PlanarCurve::Line { start, end }) = entities[base].geometry else {
+        panic!("the notch has a line at its base");
+    };
+    entities[base] = SketchEntity::new(
+        entities[base].id().clone(),
+        sketch.id.clone(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(
+            cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![start.get(), end.get()],
+                None,
+                false,
+            )
+            .unwrap(),
+        )),
+    );
+    let program = entities
+        .iter()
+        .enumerate()
+        .map(|(index, entity)| {
+            let use_ = SketchEntityUse {
+                entity: entity.id().clone(),
+                reversed: false,
+            };
+            (use_, if index < 2 { [1, 3] } else { [1, 1] })
+        })
+        .collect::<Vec<_>>();
+    let work = ProfileGeometryWork::new();
+    let held = crate::test_support::with_decode_context(|ctx| {
+        let faces =
+            curve_arrangement_faces(&sketch, &entities, LOOP_UNION_TOLERANCE, &work, ctx, true)
+                .unwrap()
+                .unwrap();
+        faces
+            .iter()
+            .map(|face| {
+                validate_twin_circle_coincident(
+                    &face.ring,
+                    &entities,
+                    &program,
+                    LOOP_UNION_TOLERANCE,
+                    &work,
+                    ctx,
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(held.len(), 2);
+    assert_eq!(held.iter().filter(|held| **held).count(), 1);
+}
+
+#[test]
 fn a_piece_that_the_assumed_node_bounds_stays_native() {
     use std::f64::consts::PI;
     assert!(notched_selection(1.5 * PI, true, false, [2, 3]).0.is_none());

@@ -5,7 +5,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use super::*;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalFaceSense,
-    AsmHistoricalPlane, AsmHistoricalPoint,
+    AsmHistoricalPlane, AsmHistoricalPoint, AsmHistoricalRelation,
 };
 
 const TOLERANCES: (f64, f64) = (1.0e-6, 1.0e-9);

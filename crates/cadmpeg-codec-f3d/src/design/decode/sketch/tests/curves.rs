@@ -202,6 +202,27 @@ fn decode_two_curves_in_version(
     )
 }
 
+#[test]
+fn a_curve_reads_its_identities_beside_another_property() {
+    let plain = curve_record(7);
+    let extended = crate::test_support::with_another_property(&plain, 21);
+    let read = |record: &[u8]| {
+        let mut bytes = record.to_vec();
+        bytes.extend(curve_record(8));
+        let (curves, _, given_up) = decode_two_curves(&bytes, record.len(), [7, 8]);
+        assert_eq!(given_up.len(), 0);
+        curves.into_iter().next().unwrap()
+    };
+    let expected = read(&plain);
+    let curve = read(&extended);
+    assert_eq!(
+        (curve.primary_id, curve.secondary_id),
+        (expected.primary_id, 0)
+    );
+    assert!(expected.geometry.is_some());
+    assert_eq!(curve.geometry, expected.geometry);
+}
+
 fn marked_slot(record_index: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     crate::test_support::push_marked_reference(&mut bytes, record_index);

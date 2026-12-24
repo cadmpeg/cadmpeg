@@ -901,6 +901,25 @@ fn hole_extent_reads_distance_and_saved_through_all() {
 }
 
 #[test]
+fn a_hole_reads_its_extent_beside_another_property() {
+    for saved in [false, true] {
+        let plain = extent_payload(&[0, 0, 0, 0, 1, 1, u8::from(saved), 0], saved);
+        let extended = crate::test_support::with_another_property(&plain, 2);
+        let [expected, extent] = [plain, extended]
+            .map(|payload| super::hole_extent_payload(&payload, 0, WORDED).unwrap());
+        assert_eq!(extent.extent_control, expected.extent_control);
+        let depth = |extent: &crate::records::feature::hole::DesignHoleExtent| {
+            extent
+                .saved_non_distance_depth
+                .as_ref()
+                .map(|depth| depth.value)
+        };
+        assert_eq!(depth(&extent), depth(&expected));
+        assert_eq!(depth(&extent).is_some(), saved);
+    }
+}
+
+#[test]
 fn hole_extent_leading_word_follows_the_type_version() {
     let word = extent_payload(&[2, 0, 0, 0, 1, 1, 0, 0], false);
     let extent = super::hole_extent_payload(&word, 0, WORDED).unwrap();

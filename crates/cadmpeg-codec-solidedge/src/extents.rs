@@ -9,6 +9,7 @@
 
 mod combined;
 mod open_side;
+mod sheet_cut;
 
 use std::collections::BTreeMap;
 
@@ -1109,13 +1110,8 @@ fn first_feature(listed: &[Listed]) -> Option<u32> {
 
 /// A protrusion that no feature precedes creates the part's first body.
 fn create_body(operation: &mut FeatureOperation) {
-    let output = match operation {
-        FeatureOperation::Extrude(extrude) => &mut extrude.output,
-        FeatureOperation::Revolve(revolve) => &mut revolve.output,
-        FeatureOperation::Sweep(sweep) => &mut sweep.output,
-        FeatureOperation::HelicalSweep(sweep) => &mut sweep.output,
-        FeatureOperation::Loft(loft) => &mut loft.output,
-        _ => return,
+    let Some(output) = operation.solid_output_mut() else {
+        return;
     };
     if matches!(
         output.boolean,
@@ -1193,6 +1189,18 @@ pub(crate) fn project(
                     limit_note,
                 } = extrude(cluster, types, &object, end, &run)?;
                 losses.extend(limit_note);
+                if function == crate::features::SHEET_CUTOUT_FUNCTION {
+                    let shift = (profiles.len() - 1) * crate::sketches::LOFT_SECTION_STRIDE;
+                    losses.extend(sheet_cut::state(
+                        cluster,
+                        types,
+                        &object,
+                        end + shift,
+                        ir,
+                        &id,
+                        &mut operation,
+                    ));
+                }
                 combined = combined::read(ir, &id, &profiles, &sketches);
                 let side = if combined.is_some() {
                     Ok((BTreeMap::new(), open_side::Assumed::default()))

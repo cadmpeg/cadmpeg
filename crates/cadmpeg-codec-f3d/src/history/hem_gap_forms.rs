@@ -1,78 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Hem gap length forms and parallel directions.
+//! Hem gap length forms.
 
+use super::added_cylinders::{coaxial_radii, parallel_directions, AddedCylinders};
 use super::edge_operand_history::historical_edge_axis;
-use super::{EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7, EPS_HISTORY_PARALLEL_DIRECTIONS_E7};
-use crate::history_records::same_axis_line;
-use crate::history_records::states::{
-    effective_scope_previous_history_state_id, unique_history_state_pair,
-};
+use super::EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7;
 use crate::history_records::{AsmHistoricalCylinder, AsmHistory};
 use crate::records::feature::sheet_metal::DesignHemGapForm;
 
 /// Distinguish Flat and Open Hem forms from the inserted coaxial bend carriers.
+/// Where the edge of the hem has no axis, every inserted cylinder is a
+/// candidate.
 pub(super) fn hem_gap_length_form_for_scope(
     scope: &crate::records::feature::scope::DesignParameterScope,
     edge_slot: i64,
     histories: &[AsmHistory],
 ) -> Option<DesignHemGapForm> {
-    let (Some(state_id), Some(previous_state_id)) = (
-        scope.history_state_id(),
-        effective_scope_previous_history_state_id(scope, histories),
-    ) else {
-        return None;
-    };
-    let (history, state, previous) =
-        unique_history_state_pair(histories, state_id, previous_state_id)?;
-    let (Some(previous_topology), Some(transition)) =
-        (history.topology(previous), state.transition.as_ref())
-    else {
-        return None;
-    };
-    let current_topology = history.topology(state)?;
-    let inserted_surfaces = &transition.topology.surfaces.inserted;
-    if !current_topology
-        .surface_cylinders
-        .iter()
-        .any(|cylinder| inserted_surfaces.contains(&cylinder.surface))
-    {
-        return None;
-    }
+    let added = AddedCylinders::of_scope(scope, histories)?;
     let edge_direction =
-        historical_edge_axis(edge_slot, &previous_topology).map(|(_, direction)| direction);
-    let cylinders = || {
-        current_topology
-            .surface_cylinders
-            .iter()
-            .filter(|cylinder| {
-                inserted_surfaces.contains(&cylinder.surface)
-                    && edge_direction
-                        .is_none_or(|direction| parallel_directions(direction, cylinder.axis))
-            })
-    };
-    cylinders().next()?;
-    hem_gap_length_form(cylinders())
+        historical_edge_axis(edge_slot, &added.before).map(|(_, direction)| direction);
+    hem_gap_length_form(added.iter().filter(|cylinder| {
+        edge_direction.is_none_or(|direction| parallel_directions(direction, cylinder.axis))
+    }))
 }
 
 pub(super) fn hem_gap_length_form<'a>(
     mut cylinders: impl Iterator<Item = &'a AsmHistoricalCylinder>,
 ) -> Option<DesignHemGapForm> {
-    let first = cylinders.next()?;
-    let second = cylinders.next()?;
-    if cylinders.next().is_some() {
+    let (Some(first), Some(second), None) = (cylinders.next(), cylinders.next(), cylinders.next())
+    else {
         return None;
-    }
-    if !same_axis_line((first.origin, first.axis), (second.origin, second.axis)) {
-        return None;
-    }
-    let [inner, outer] = if first.radius <= second.radius {
-        [first.radius, second.radius]
-    } else {
-        [second.radius, first.radius]
     };
-    if !inner.is_finite() || !outer.is_finite() || inner < 0.0 || outer <= inner {
-        return None;
-    }
+    let [inner, outer] = coaxial_radii(first, second)?;
     let thickness = outer - inner;
     let tolerance = EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7 * (1.0 + outer.abs() + inner.abs());
     if (2.0 * inner - thickness).abs() <= tolerance {
@@ -82,23 +40,4 @@ pub(super) fn hem_gap_length_form<'a>(
     } else {
         None
     }
-}
-
-pub(super) fn parallel_directions(
-    left: cadmpeg_ir::math::Vector3,
-    right: cadmpeg_ir::math::Vector3,
-) -> bool {
-    let left_length = left.norm();
-    let right_length = right.norm();
-    if !(left_length.is_finite()
-        && left_length > 0.0
-        && right_length.is_finite()
-        && right_length > 0.0)
-    {
-        return false;
-    }
-    let dot = left
-        .scale(1.0 / left_length)
-        .dot(right.scale(1.0 / right_length));
-    dot.is_finite() && (dot.abs() - 1.0).abs() <= EPS_HISTORY_PARALLEL_DIRECTIONS_E7
 }

@@ -9,7 +9,6 @@ use cadmpeg_ir::design::ops::shared::RadialDimension;
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature, EquationCoordinates};
 use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape, HelixStart};
 use cadmpeg_ir::design::options::{Hand, NativeOptions};
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
@@ -67,16 +66,17 @@ fn frame(axis: &HelixAxis) -> Option<FrameValue> {
     else {
         return None;
     };
-    let sense = if pitch.get() < 0.0 { -1.0 } else { 1.0 };
-    let z_axis = UnitVector3::normalized(Vector3::from(*direction).scale(sense))?;
-    let x_axis = UnitVector3::normalized(Vector3::from(*reference))?;
-    let y_axis = UnitVector3::normalized(Vector3::from(z_axis).cross(Vector3::from(x_axis)))?;
-    Some(FrameValue {
-        origin: *origin,
-        x_axis,
-        y_axis,
+    let direction = UnitVector3::normalized_nonzero((*direction).into())?;
+    let z_axis = if pitch.get() < 0.0 {
+        direction.negated()
+    } else {
+        direction
+    };
+    FrameValue::from_axes(
+        *origin,
         z_axis,
-    })
+        UnitVector3::normalized_nonzero((*reference).into())?,
+    )
 }
 
 /// A helix a relation states by its rise and its turns over one unit of the
