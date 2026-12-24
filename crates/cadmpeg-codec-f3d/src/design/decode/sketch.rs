@@ -5794,7 +5794,10 @@ fn sketch_nurbs_members(bytes: &[u8], base: usize) -> Option<SketchNurbsMembers>
 /// The members in the layout with (`state_word`) or without the u32 after the
 /// fit tolerance.
 fn sketch_nurbs_layout(bytes: &[u8], base: usize, state_word: bool) -> Option<SketchNurbsMembers> {
-    use crate::layout::sketch_spline_carrier_head as head;
+    use crate::layout::{
+        sketch_spline_carrier_head as head, sketch_spline_degree_run as degree_run,
+        sketch_spline_tolerance_run as tolerance_run,
+    };
 
     let fields = bytes.get(base..base.checked_add(head::LEN)?)?;
     if View::u32_le_at(fields, head::CLASS_TAG_LENGTH) != Some(3)
@@ -5806,27 +5809,26 @@ fn sketch_nurbs_layout(bytes: &[u8], base: usize, state_word: bool) -> Option<Sk
     let LocalTarget::Record(_) = take_local_target(bytes, &mut at)? else {
         return None;
     };
-    if bytes.get(at..at + 4)? != [0; 4] {
+    if bytes.get(at..at + tolerance_run::FIT_TOLERANCE)? != [0; tolerance_run::FIT_TOLERANCE] {
         return None;
     }
-    let fit_tolerance = at + 4;
-    let state = fit_tolerance + 8 + if state_word { 4 } else { 0 };
+    let fit_tolerance = at + tolerance_run::FIT_TOLERANCE;
+    let state = at + tolerance_run::LEN + if state_word { 4 } else { 0 };
     at = state + 1;
     for _ in 0..3 {
         take_local_target(bytes, &mut at)?;
     }
-    let degree = at + 2;
-    let knots = degree + 4 + TXT_TAG_OUTLINE_CURVE_TOKEN.len();
-    if [state, at, at + 1]
+    let knots = at + degree_run::LEN;
+    if [state, at, at + degree_run::SECOND_FLAG]
         .iter()
         .any(|&flag| bytes.get(flag).is_none_or(|value| *value > 1))
-        || bytes.get(degree + 4..knots)? != TXT_TAG_OUTLINE_CURVE_TOKEN
+        || bytes.get(at + degree_run::TOKEN..knots)? != TXT_TAG_OUTLINE_CURVE_TOKEN
     {
         return None;
     }
     Some(SketchNurbsMembers {
         fit_tolerance,
-        degree,
+        degree: at + degree_run::DEGREE,
         knots,
     })
 }
