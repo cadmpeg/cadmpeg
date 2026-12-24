@@ -548,6 +548,7 @@ pub(crate) fn face_name_tag(
         selector: 1,
         token: token.into(),
         token_integer: 0,
+        discriminator: 0,
         design_references: references.to_vec(),
         ordinal: 0,
     }

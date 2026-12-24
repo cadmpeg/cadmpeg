@@ -122,6 +122,23 @@ fn assumed(record_index: u32) -> LossNote {
     ))
 }
 
+/// The loss for the member `record_index` that takes its updated edge although
+/// its names join faces that do not bound it.
+fn assumed_against_faces(record_index: u32) -> LossNote {
+    F3dLossCode::HistoricalEdgeSelectionUpdatedEdgeAssumed.note(format!(
+        "Operand f3d:test:edge-operand#{record_index} is read with the assumption that the one boundary edge that the flange updates is the selected edge; the names of its recipe select no edge, and no face that they join bounds this edge."
+    ))
+}
+
+/// A member whose one updated boundary edge is `updated` and whose prefix holds
+/// no name.
+fn nameless(record_index: u32, updated: i64) -> DesignEdgeOperand {
+    let mut operand = member(record_index, updated, 0, None);
+    operand.recipe_references.clear();
+    operand.recipe_reference_contexts.clear();
+    operand
+}
+
 /// The edges `slots` of state 7 without the member `unresolved`.
 fn without(slots: &[i64], unresolved: u32) -> GroupEdges {
     GroupEdges::State {
@@ -145,10 +162,13 @@ fn names_that_settle_no_edge_leave_the_updated_edge_as_an_assumption() {
         select(&group, &[member(10, 17, DISCRIMINATOR, Some(&[17, 90]))]),
         seventeen
     );
-    // The named face does not bound the updated edge.
+    // The named face does not bound the updated edge, which the loss states.
     assert_eq!(
         select(&group, &[member(10, 17, DISCRIMINATOR, Some(&[90, 91]))]),
-        (GroupEdges::Unread, Vec::new())
+        (
+            GroupEdges::state(7, [17]).assumed(),
+            vec![assumed_against_faces(10)]
+        )
     );
     // A zero discriminator admits no updated edge beside the names.
     assert_eq!(
@@ -189,6 +209,48 @@ fn a_member_that_its_names_select_keeps_its_edge_beside_an_updated_edge() {
     assert_eq!(
         select(&group, &[named(10, 20), named(11, 21)]),
         (GroupEdges::state(7, [20, 21]), Vec::new())
+    );
+}
+
+#[test]
+fn a_member_without_names_keeps_its_updated_edge_beside_a_discriminated_member() {
+    let group = two_member_group();
+    let mut named = member(10, 17, DISCRIMINATOR, None);
+    named.resolved_edge_slot = Some(20);
+    // The member without names has no other reading, so it charges nothing.
+    assert_eq!(
+        select(&group, &[named, nameless(11, 18)]),
+        (GroupEdges::state(7, [20, 18]), Vec::new())
+    );
+    assert_eq!(
+        select(
+            &group,
+            &[member(10, 17, DISCRIMINATOR, None), nameless(11, 18)]
+        ),
+        (GroupEdges::state(7, [17, 18]).assumed(), vec![assumed(10)])
+    );
+    assert_eq!(
+        select(&group, &[nameless(10, 17), nameless(11, 18)]),
+        (GroupEdges::state(7, [17, 18]), Vec::new())
+    );
+}
+
+#[test]
+fn an_edge_that_the_group_assigns_to_discriminated_names_keeps_the_updated_edge_of_the_other() {
+    let group = two_member_group();
+    // The two edge sets of the first member share the edge 20, and its one
+    // updated edge is 17.
+    let mut first = member(10, 17, DISCRIMINATOR, Some(&[20, 21]));
+    let mut second_set = first.recipe_reference_contexts[0].clone();
+    second_set.changed_reference_edge_slots = vec![20, 22];
+    first.recipe_reference_contexts.push(second_set);
+    assert_eq!(
+        select(&group, &[first.clone(), nameless(11, 18)]),
+        (GroupEdges::state(7, [20, 18]), Vec::new())
+    );
+    assert_eq!(
+        select(&group, &[first, member(11, 18, DISCRIMINATOR, None)]),
+        (GroupEdges::state(7, [20, 18]).assumed(), vec![assumed(11)])
     );
 }
 
