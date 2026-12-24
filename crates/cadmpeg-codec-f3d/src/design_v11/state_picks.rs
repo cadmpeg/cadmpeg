@@ -111,373 +111,67 @@ impl SharedBaseGeometry {
     }
 }
 
-/// Populate `Picked.resolved` on features of `scope_definition` whose picks
-/// anchor in a stored state of `ir` and whose ASM slots are already resolved in
-/// `records`. Returns the features whose picks the resolution changed and
-/// whose operation then states no operand field in native terms alone.
-#[cfg(test)]
-pub(crate) fn resolve(
-    ir: &mut CadIr,
-    records: &Records,
-    scope_definition: &ProductDefinitionId,
-    inputs: &Inputs<'_>,
-    marks: &mut Vec<Mark>,
-    losses: &mut Vec<LossNote>,
-) -> Result<BTreeSet<FeatureId>, CodecError> {
-    resolve_inner(
-        ir,
-        None,
-        records,
-        scope_definition,
-        (inputs, &BTreeMap::new()),
-        marks,
-        losses,
-    )
-}
-
-/// [`resolve`] with `(blob_name, asm_body_key)` mappings resolved from
-/// history heads.
-pub(crate) fn resolve_with_head_consumed(
-    ir: &mut CadIr,
-    records: &Records,
-    scope_definition: &ProductDefinitionId,
-    inputs: &Inputs<'_>,
-    head_consumed: &BTreeMap<(String, u64), BodyId>,
-    marks: &mut Vec<Mark>,
-    losses: &mut Vec<LossNote>,
-) -> Result<BTreeSet<FeatureId>, CodecError> {
-    resolve_inner(
-        ir,
-        None,
-        records,
-        scope_definition,
-        (inputs, head_consumed),
-        marks,
-        losses,
-    )
-}
-
-/// [`resolve`] reusing a caller-owned [`SharedBaseGeometry`] built once from
-/// `ir.geometry`.
-#[cfg(test)]
-pub(crate) fn resolve_with_base(
-    ir: &mut CadIr,
-    base: &SharedBaseGeometry,
-    records: &Records,
-    scope_definition: &ProductDefinitionId,
-    inputs: &Inputs<'_>,
-    marks: &mut Vec<Mark>,
-    losses: &mut Vec<LossNote>,
-) -> Result<BTreeSet<FeatureId>, CodecError> {
-    resolve_inner(
-        ir,
-        Some(base),
-        records,
-        scope_definition,
-        (inputs, &BTreeMap::new()),
-        marks,
-        losses,
-    )
-}
-
-/// [`resolve_with_head_consumed`] reusing a caller-owned [`SharedBaseGeometry`]
-/// built once from `ir.geometry`.
-pub(crate) fn resolve_with_base_and_head_consumed(
-    ir: &mut CadIr,
-    base: &SharedBaseGeometry,
-    records: &Records,
-    scope_definition: &ProductDefinitionId,
-    inputs: (&Inputs<'_>, &BTreeMap<(String, u64), BodyId>),
-    marks: &mut Vec<Mark>,
-    losses: &mut Vec<LossNote>,
-) -> Result<BTreeSet<FeatureId>, CodecError> {
-    resolve_inner(
-        ir,
-        Some(base),
-        records,
-        scope_definition,
-        inputs,
-        marks,
-        losses,
-    )
-}
-
-type ScopeWalkData = Option<(
-    Vec<Mark>,
-    Vec<LossNote>,
-    Vec<(FeatureId, exactness::Selected)>,
-    Vec<FeatureId>,
-    bool,
-)>;
-
-type BatchSlot = Result<ScopeWalkData, CodecError>;
-
-/// One scope's pick-resolution inputs for [`resolve_batch_with_base`].
+/// One scope whose picks [`resolve_scopes`] resolves.
+#[derive(Clone, Copy)]
 pub(crate) struct ScopePickRequest<'a> {
     pub(crate) scope_definition: &'a ProductDefinitionId,
     pub(crate) inputs: Inputs<'a>,
+    /// The body that each `(blob_name, asm_body_key)` pair of a history head
+    /// names.
     pub(crate) head_consumed: &'a BTreeMap<(String, u64), BodyId>,
 }
 
-/// One scope's parallel walk result produced by [`walk_batch_with_base`] and
-/// applied in request order by [`apply_scope_outcome`].
-pub(crate) struct ScopePickOutcome {
-    data: ScopeWalkData,
+/// Populate `Picked.resolved` on the features of the scope of `request` whose
+/// picks anchor in a stored state of `ir` and whose ASM slots are already
+/// resolved in `records`. Returns what [`ScopePicks::settle`] returns.
+pub(crate) fn resolve(
+    ir: &mut CadIr,
+    records: &Records,
+    request: &ScopePickRequest<'_>,
+    marks: &mut Vec<Mark>,
+    losses: &mut Vec<LossNote>,
+) -> Result<BTreeSet<FeatureId>, CodecError> {
+    let resolved = resolve_scopes(ir, None, records, std::slice::from_ref(request))?;
+    Ok(resolved
+        .into_iter()
+        .flat_map(|picks| picks.settle(marks, losses))
+        .collect())
 }
 
-/// Walk disjoint scopes in parallel against a single shared base geometry
-/// snapshot without mutating shared `marks` or `losses`. Returns `None` when
-/// the batch should run serially (fewer than two scopes, one thread, or
-/// overlapping feature ownership).
-pub(crate) fn walk_batch_with_base(
+/// Resolve the picks of each scope of `requests` in `ir`, on the idle worker
+/// threads where the scopes share no feature. `base` is the index of
+/// `ir.geometry` that the scopes share. The result holds, in the order of
+/// `requests`, what each scope states beside the model.
+pub(crate) fn resolve_scopes(
     ir: &mut CadIr,
-    base: &SharedBaseGeometry,
+    base: Option<&SharedBaseGeometry>,
     records: &Records,
     requests: &[ScopePickRequest<'_>],
-) -> Result<Option<Vec<ScopePickOutcome>>, CodecError> {
-    let helpers = cadmpeg_core::parallelism::available_helpers();
-    if requests.len() < 2 || helpers == 0 {
-        return Ok(None);
-    }
-    let scopes_by_id: FastMap<&str, (&str, u32)> = records
-        .design_parameter_scopes
-        .iter()
-        .filter_map(|scope| {
-            Some((
-                scope.id.as_str(),
-                (native_stream(&scope.id)?, scope.record_index),
-            ))
-        })
-        .collect();
-    let groups_by_scope = groups_by_scope(records);
+) -> Result<Vec<ScopePicks>, CodecError> {
     let metas: Vec<Option<ScopeMeta>> = requests
         .iter()
         .map(|request| ScopeMeta::collect(ir, request.scope_definition))
         .collect();
-    let mut feature_owner: HashMap<&FeatureId, usize> = HashMap::new();
-    for (scope_idx, meta) in metas.iter().enumerate() {
-        let Some(meta) = meta else { continue };
-        for fid in &meta.owned_features {
-            if feature_owner.insert(fid, scope_idx).is_some() {
-                return Ok(None);
-            }
+    let mut owners = FastMap::<&FeatureId, usize>::default();
+    let disjoint = metas.iter().enumerate().all(|(scope, meta)| {
+        meta.iter()
+            .flat_map(|meta| &meta.owned_features)
+            .all(|feature| owners.insert(feature, scope).is_none())
+    });
+    if !disjoint {
+        let mut resolved = Vec::with_capacity(requests.len());
+        for request in requests {
+            let request = std::slice::from_ref(request);
+            resolved.extend(resolve_scopes(ir, base, records, request)?);
         }
+        return Ok(resolved);
     }
 
-    let geometry = &ir.geometry;
-    let design_scopes = &ir.design.scopes;
-    let design_evaluations = &ir.design.evaluations;
-    let linear_tolerance = ir.tolerances.linear.get();
-    let angular_tolerance = ir.tolerances.angular.get();
-
-    let mut buckets: Vec<Vec<(&mut cadmpeg_ir::design::feature::Feature, &str, u32)>> =
-        (0..requests.len()).map(|_| Vec::new()).collect();
-    for feature in &mut ir.design.features {
-        let Some(&scope_idx) = feature_owner.get(&feature.id) else {
-            continue;
-        };
-        let Some(native_ref) = feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-        else {
-            continue;
-        };
-        let Some(&(stream, scope_record_index)) = scopes_by_id.get(native_ref) else {
-            continue;
-        };
-        buckets[scope_idx].push((feature, stream, scope_record_index));
-    }
-
-    let mut out_slots: Vec<Option<BatchSlot>> = (0..requests.len()).map(|_| None).collect();
-    let tasks: Vec<_> = requests
-        .iter()
-        .zip(metas)
-        .zip(buckets)
-        .zip(out_slots.iter_mut())
-        .map(|(((request, meta), owned), slot)| {
-            std::sync::Mutex::new(Some((request, meta, owned, slot)))
-        })
-        .collect();
-    let next_task = std::sync::atomic::AtomicUsize::new(0);
-    let run_worker = || loop {
-        let idx = next_task.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let Some(cell) = tasks.get(idx) else {
-            break;
-        };
-        let Some((request, meta, owned, slot)) = cell
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        else {
-            continue;
-        };
-        let Some(meta) = meta else {
-            *slot = Some(Ok(None));
-            continue;
-        };
-        let Some(states) = ScopeStates::build(
-            geometry,
-            design_scopes,
-            design_evaluations,
-            request.scope_definition,
-            meta,
-            Some(base),
-        ) else {
-            *slot = Some(Ok(None));
-            continue;
-        };
-        let mut local_marks = Vec::new();
-        let mut local_losses = Vec::new();
-        let consumed_slots = consumed_slots::ConsumedSlots::new(
-            &states,
-            request.head_consumed,
-            std::iter::once(geometry)
-                .chain(
-                    design_evaluations
-                        .iter()
-                        .filter(|evaluation| evaluation.scope == *request.scope_definition)
-                        .filter_map(|evaluation| evaluation.content.as_ref())
-                        .map(|content| &content.delta.records),
-                )
-                .collect(),
-        );
-        let slots = OperandSlots::new(records, request.inputs.scope_histories, &mut local_losses);
-        let prefix = history_prefix(request.scope_definition.as_str());
-        let tails = TailBodies::new(
-            records,
-            request.inputs.scope_histories,
-            &prefix,
-            request.inputs.body_tails,
-            request.head_consumed,
-        );
-        let identities =
-            body_identity::collect(records, request.inputs.body_tails, request.head_consumed);
-        let identity_creators = body_identity::creators(
-            records,
-            request.inputs.body_tails,
-            &identities,
-            request.inputs.scope_histories,
-            request.head_consumed,
-        );
-        let copy_sources = body_identity::copy_sources(records, request.head_consumed);
-        let needs_sketch_derivation = !(slots.sketch_derivations.is_empty()
-            && slots.sketch_derivation_candidates.is_empty()
-            && slots.sketch_derivation_entities.is_empty());
-        let walk_env = ScopeWalkEnv {
-            states: &states,
-            slots: &slots,
-            tails: &tails,
-            identities: &identities,
-            identity_creators: &identity_creators,
-            copy_sources: &copy_sources,
-            consumed_slots: &consumed_slots,
-            prefix: &prefix,
-            scope_histories: request.inputs.scope_histories,
-            bound_move_faces: request.inputs.bound_move_faces,
-            groups_by_scope: &groups_by_scope,
-            linear_tolerance,
-            angular_tolerance,
-        };
-        let mut local_refreshed = Vec::new();
-        let mut local_offset_parents = Vec::new();
-        let mut err = None;
-        for (feature, stream, scope_record_index) in owned {
-            match walk_feature_in_scope(
-                feature,
-                stream,
-                scope_record_index,
-                &walk_env,
-                &mut local_marks,
-                &mut local_losses,
-            ) {
-                Ok(Some((feature_id, selected, resolved_offset_parent))) => {
-                    if resolved_offset_parent {
-                        local_offset_parents.push(feature_id.clone());
-                    }
-                    local_refreshed.push((feature_id, selected));
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    err = Some(error);
-                    break;
-                }
-            }
-        }
-        *slot = Some(match err {
-            Some(error) => Err(error),
-            None => Ok(Some((
-                local_marks,
-                local_losses,
-                local_refreshed,
-                local_offset_parents,
-                needs_sketch_derivation,
-            ))),
-        });
-    };
-    cadmpeg_core::parallelism::join_pool(helpers.min(tasks.len() - 1), &run_worker, run_worker);
-
-    let mut outcomes = Vec::with_capacity(requests.len());
-    for slot in out_slots {
-        let data =
-            slot.ok_or_else(|| CodecError::malformed("parallel scope pick walk skipped a scope"))??;
-        outcomes.push(ScopePickOutcome { data });
-    }
-    Ok(Some(outcomes))
-}
-
-/// Apply one [`ScopePickOutcome`] onto `marks` and `losses` in exact request
-/// order, returning the features whose native operands were fully cleared.
-pub(crate) fn apply_scope_outcome(
-    ir: &mut CadIr,
-    base: &SharedBaseGeometry,
-    records: &Records,
-    request: &ScopePickRequest<'_>,
-    outcome: ScopePickOutcome,
-    marks: &mut Vec<Mark>,
-    losses: &mut Vec<LossNote>,
-) -> BTreeSet<FeatureId> {
-    let Some((
-        local_marks,
-        local_losses,
-        refreshed,
-        resolved_offset_parents,
-        needs_sketch_derivation,
-    )) = outcome.data
-    else {
-        return BTreeSet::new();
-    };
-    marks.extend(local_marks);
-    losses.extend(local_losses);
-    if !resolved_offset_parents.is_empty() {
-        let resolved_set: BTreeSet<&FeatureId> = resolved_offset_parents.iter().collect();
-        let kind = F3dLossCode::WorkPlaneOffsetParentInferred.kind();
-        let prefixes: BTreeSet<String> = resolved_set
-            .iter()
-            .map(|id| format!("feature {id}: "))
-            .collect();
-        losses.retain(|loss| {
-            !(loss.code == kind
-                && prefixes
-                    .iter()
-                    .any(|prefix| loss.message.starts_with(prefix)))
-        });
-        marks.retain(|mark| {
-            !(resolved_set.contains(&mark.feature)
-                && mark.exactness == Exactness::Inferred
-                && mark.field
-                    == "value.element.value.inputs.0.reference.value.picks.value.0.witness")
-        });
-    }
-    let mut cleared = BTreeSet::new();
-    for (feature_id, selected) in refreshed {
-        refresh_native_loss(losses, &feature_id, &selected.native);
-        if selected.native.is_empty() {
-            cleared.insert(feature_id);
-        }
-    }
-    if needs_sketch_derivation {
-        let scopes_by_id: FastMap<&str, (&str, u32)> = records
+    let document = DocumentTables {
+        geometry: &ir.geometry,
+        base,
+        records,
+        scopes_by_id: records
             .design_parameter_scopes
             .iter()
             .filter_map(|scope| {
@@ -486,115 +180,405 @@ pub(crate) fn apply_scope_outcome(
                     (native_stream(&scope.id)?, scope.record_index),
                 ))
             })
-            .collect();
-        if let Some(meta) = ScopeMeta::collect(ir, request.scope_definition) {
-            if let Some(states) = ScopeStates::build(
-                &ir.geometry,
-                &ir.design.scopes,
-                &ir.design.evaluations,
+            .collect(),
+        groups_by_scope: groups_by_scope(records),
+        linear_tolerance: ir.tolerances.linear.get(),
+        angular_tolerance: ir.tolerances.angular.get(),
+    };
+    let mut owned: Vec<Vec<OwnedFeature<'_>>> = requests.iter().map(|_| Vec::new()).collect();
+    for feature in &mut ir.design.features {
+        let Some(&scope) = owners.get(&feature.id) else {
+            continue;
+        };
+        let Some(&(stream, scope_record_index)) = feature
+            .native_ref
+            .as_ref()
+            .and_then(|native_ref| document.scopes_by_id.get(native_ref.as_str()))
+        else {
+            continue;
+        };
+        owned[scope].push((feature, stream, scope_record_index));
+    }
+
+    let (scopes, evaluations) = (&ir.design.scopes, &ir.design.evaluations);
+    let tasks = requests.iter().zip(metas).zip(owned).collect();
+    let workers = cadmpeg_core::parallelism::available_helpers() + 1;
+    let walks = run_owned(workers, tasks, |((request, meta), owned)| {
+        let mut walked = Walked::default();
+        let states = meta.and_then(|meta| {
+            ScopeStates::build(
+                document.geometry,
+                scopes,
+                evaluations,
                 request.scope_definition,
                 meta,
-                Some(base),
-            ) {
-                let mut ignored_losses = Vec::new();
-                let slots =
-                    OperandSlots::new(records, request.inputs.scope_histories, &mut ignored_losses);
-                let prefix = history_prefix(request.scope_definition.as_str());
-                let occurrence_breps = if slots
-                    .sketch_derivation_candidates
-                    .values()
-                    .any(|(_, occs)| !occs.is_empty())
-                {
-                    build_occurrence_brep_sources(&ir.model, &records.design_component_occurrences)
-                } else {
-                    HashMap::new()
-                };
-                resolve_sketch_derivation_picks(
-                    &mut ir.design,
-                    &occurrence_breps,
-                    &states,
-                    &slots,
-                    &prefix,
-                    &scopes_by_id,
-                    (marks, losses),
-                );
-            }
+                document.base,
+            )
+        });
+        let Some(states) = states else {
+            return Ok::<_, CodecError>((walked, None));
+        };
+        let walk = ScopeWalk::new(&document, request, states, evaluations, &mut walked.losses);
+        walk.walk(owned, &mut walked)?;
+        Ok((walked, walk.into_derivations()))
+    });
+
+    let mut resolved = Vec::with_capacity(requests.len());
+    for walk in walks {
+        let (walked, derivations) = walk?;
+        let mut derived = (Vec::new(), Vec::new());
+        if let Some((states, slots, prefix)) = derivations {
+            let occurrence_breps = if slots
+                .sketch_derivation_candidates
+                .values()
+                .any(|(_, occs)| !occs.is_empty())
+            {
+                build_occurrence_brep_sources(&ir.model, &records.design_component_occurrences)
+            } else {
+                HashMap::new()
+            };
+            resolve_sketch_derivation_picks(
+                &mut ir.design,
+                &occurrence_breps,
+                &states,
+                &slots,
+                &prefix,
+                &document.scopes_by_id,
+                (&mut derived.0, &mut derived.1),
+            );
         }
+        resolved.push(ScopePicks { walked, derived });
     }
-    cleared
+    Ok(resolved)
 }
 
-struct ScopeWalkEnv<'a, 'b> {
-    states: &'a ScopeStates<'b>,
-    slots: &'a OperandSlots<'a>,
-    tails: &'a TailBodies<'a>,
-    identities: &'a body_identity::Bodies,
-    identity_creators: &'a body_identity::Creators,
-    copy_sources: &'a body_identity::CopySources<'a>,
-    consumed_slots: &'a consumed_slots::ConsumedSlots<'b>,
-    prefix: &'a str,
-    scope_histories: &'a HashMap<String, String>,
-    bound_move_faces: &'a BTreeSet<FeatureId>,
-    groups_by_scope: &'a FastMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
+/// Run `work` once on each of `tasks`, on up to `workers` threads, and return
+/// the results in the order of `tasks`.
+fn run_owned<T: Send, R: Send>(
+    workers: usize,
+    tasks: Vec<T>,
+    work: impl Fn(T) -> R + Sync,
+) -> Vec<R> {
+    let tasks: Vec<_> = tasks
+        .into_iter()
+        .map(|task| std::sync::Mutex::new(Some(task)))
+        .collect();
+    let run = |at: usize| {
+        let task = tasks
+            .get(at)?
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()?;
+        Some(work(task))
+    };
+    let schedule = cadmpeg_core::parallelism::Schedule {
+        serial_span: std::time::Duration::ZERO,
+        workers,
+    };
+    let ran = schedule.ordered(tasks.len(), run, || Some(()), |(), at| run(at));
+    ran.serial
+        .into_iter()
+        .chain(ran.parallel)
+        .flatten()
+        .collect()
+}
+
+/// What the resolution of the picks of one scope states beside the model.
+pub(crate) struct ScopePicks {
+    walked: Walked,
+    /// The marks and losses of the sources of derived sketch entities.
+    derived: (Vec<Mark>, Vec<LossNote>),
+}
+
+impl ScopePicks {
+    /// Add what the scope states to the lists of its document, and remove from
+    /// them what a resolved pick no longer states. Returns the features whose
+    /// picks the resolution changed and whose operation then states no operand
+    /// field in native terms alone.
+    pub(crate) fn settle(
+        self,
+        marks: &mut Vec<Mark>,
+        losses: &mut Vec<LossNote>,
+    ) -> BTreeSet<FeatureId> {
+        let Walked {
+            marks: walked_marks,
+            losses: walked_losses,
+            refreshed,
+            offset_parents,
+            given_up,
+        } = self.walked;
+        if !given_up.is_empty() {
+            let mut by_feature = FastMap::<&FeatureId, Vec<&GivenUp>>::default();
+            for selection in &given_up {
+                by_feature
+                    .entry(&selection.feature)
+                    .or_default()
+                    .push(selection);
+            }
+            marks.retain(|mark| {
+                !by_feature
+                    .get(&mark.feature)
+                    .is_some_and(|selections| selections.iter().any(|one| one.holds(&mark.field)))
+            });
+        }
+        marks.extend(walked_marks);
+        losses.extend(walked_losses);
+        if !offset_parents.is_empty() {
+            let kind = F3dLossCode::WorkPlaneOffsetParentInferred.kind();
+            let prefixes: BTreeSet<String> = offset_parents
+                .iter()
+                .map(|id| format!("feature {id}: "))
+                .collect();
+            losses.retain(|loss| {
+                !(loss.code == kind
+                    && prefixes
+                        .iter()
+                        .any(|prefix| loss.message.starts_with(prefix)))
+            });
+            marks.retain(|mark| {
+                !(offset_parents.contains(&mark.feature)
+                    && mark.exactness == Exactness::Inferred
+                    && mark.field
+                        == "value.element.value.inputs.0.reference.value.picks.value.0.witness")
+            });
+        }
+        let mut cleared = BTreeSet::new();
+        for (feature_id, selected) in refreshed {
+            refresh_native_loss(losses, &feature_id, &selected.native);
+            if selected.native.is_empty() {
+                cleared.insert(feature_id);
+            }
+        }
+        marks.extend(self.derived.0);
+        losses.extend(self.derived.1);
+        cleared
+    }
+}
+
+/// What the walk over features of one scope states beside the features.
+#[derive(Default)]
+struct Walked {
+    marks: Vec<Mark>,
+    losses: Vec<LossNote>,
+    /// Each feature whose picks changed, with what its operation then states.
+    refreshed: Vec<(FeatureId, exactness::Selected)>,
+    /// The offset planes whose parent face the walk resolved.
+    offset_parents: BTreeSet<FeatureId>,
+    given_up: Vec<GivenUp>,
+}
+
+impl Walked {
+    fn append(&mut self, later: Self) {
+        self.marks.extend(later.marks);
+        self.losses.extend(later.losses);
+        self.refreshed.extend(later.refreshed);
+        self.offset_parents.extend(later.offset_parents);
+        self.given_up.extend(later.given_up);
+    }
+}
+
+/// A selection that gave up the resolved entities of its picks.
+struct GivenUp {
+    feature: FeatureId,
+    /// The path of the selection in the operation of its feature.
+    at: String,
+    /// Whether the selection still states the list of its resolved picks.
+    keeps_list: bool,
+}
+
+impl GivenUp {
+    /// Whether `field` is a field of a resolved entity that the selection gave
+    /// up.
+    fn holds(&self, field: &str) -> bool {
+        let Some(picks) = field
+            .strip_prefix("value.")
+            .and_then(|field| field.strip_prefix(self.at.as_str()))
+            .and_then(|field| field.strip_prefix(".picks."))
+        else {
+            return false;
+        };
+        if self.keeps_list {
+            picks.ends_with(".resolved") && picks != "value.resolved"
+        } else {
+            picks.ends_with(".resolved") || picks.starts_with("value.resolved.")
+        }
+    }
+}
+
+/// What the scopes of one document read in common.
+struct DocumentTables<'a> {
+    geometry: &'a Topology,
+    base: Option<&'a SharedBaseGeometry>,
+    records: &'a Records,
+    /// The Design stream and the record of each parameter scope.
+    scopes_by_id: FastMap<&'a str, (&'a str, u32)>,
+    groups_by_scope: FastMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
     linear_tolerance: f64,
     angular_tolerance: f64,
+}
+
+/// A feature with the Design stream and the record of its parameter scope.
+type OwnedFeature<'a> = (&'a mut cadmpeg_ir::design::feature::Feature, &'a str, u32);
+
+/// The fewest features of a scope that worker threads share.
+const SHARED_WALK_FEATURES: usize = 32;
+
+/// What the picks of one scope read.
+struct ScopeWalk<'a, 'b> {
+    document: &'b DocumentTables<'a>,
+    inputs: Inputs<'b>,
+    states: ScopeStates<'a>,
+    slots: OperandSlots<'a>,
+    tails: TailBodies<'a>,
+    identities: body_identity::Bodies,
+    identity_creators: body_identity::Creators,
+    copy_sources: body_identity::CopySources<'a>,
+    consumed_slots: consumed_slots::ConsumedSlots<'b>,
+    prefix: String,
+}
+
+impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
+    fn new(
+        document: &'b DocumentTables<'a>,
+        request: &ScopePickRequest<'b>,
+        states: ScopeStates<'a>,
+        evaluations: &'b [cadmpeg_ir::design::evaluation::Evaluation],
+        losses: &mut Vec<LossNote>,
+    ) -> Self {
+        let records = document.records;
+        let head_consumed = request.head_consumed;
+        let Inputs {
+            scope_histories,
+            body_tails,
+            ..
+        } = request.inputs;
+        let prefix = history_prefix(request.scope_definition.as_str());
+        let identities = body_identity::collect(records, body_tails, head_consumed);
+        Self {
+            document,
+            inputs: request.inputs,
+            consumed_slots: consumed_slots::ConsumedSlots::new(
+                &states,
+                head_consumed,
+                std::iter::once(document.geometry)
+                    .chain(
+                        evaluations
+                            .iter()
+                            .filter(|evaluation| evaluation.scope == *request.scope_definition)
+                            .filter_map(|evaluation| evaluation.content.as_ref())
+                            .map(|content| &content.delta.records),
+                    )
+                    .collect(),
+            ),
+            states,
+            slots: OperandSlots::new(records, scope_histories, losses),
+            tails: TailBodies::new(records, scope_histories, &prefix, body_tails, head_consumed),
+            identity_creators: body_identity::creators(
+                records,
+                body_tails,
+                &identities,
+                scope_histories,
+                head_consumed,
+            ),
+            identities,
+            copy_sources: body_identity::copy_sources(records, head_consumed),
+            prefix,
+        }
+    }
+
+    /// Resolve the picks of `owned`, the features of the scope in document
+    /// order.
+    fn walk(
+        &self,
+        mut owned: Vec<OwnedFeature<'_>>,
+        walked: &mut Walked,
+    ) -> Result<(), CodecError> {
+        let workers = if owned.len() < SHARED_WALK_FEATURES {
+            1
+        } else {
+            cadmpeg_core::parallelism::available_helpers() + 1
+        };
+        let chunk_len = owned.len().div_ceil(workers).max(1);
+        let chunks = run_owned(workers, owned.chunks_mut(chunk_len).collect(), |chunk| {
+            let mut walked = Walked::default();
+            for (feature, stream, scope_record_index) in chunk {
+                walk_feature_in_scope(feature, stream, *scope_record_index, self, &mut walked)?;
+            }
+            Ok::<_, CodecError>(walked)
+        });
+        for chunk in chunks {
+            walked.append(chunk?);
+        }
+        Ok(())
+    }
+
+    /// What the derived sketch entities of the scope read, where a record
+    /// names the source of one.
+    fn into_derivations(self) -> Option<(ScopeStates<'a>, OperandSlots<'a>, String)> {
+        let stated = !(self.slots.sketch_derivations.is_empty()
+            && self.slots.sketch_derivation_candidates.is_empty()
+            && self.slots.sketch_derivation_entities.is_empty());
+        stated.then_some((self.states, self.slots, self.prefix))
+    }
 }
 
 fn walk_feature_in_scope(
     feature: &mut cadmpeg_ir::design::feature::Feature,
     stream: &str,
     scope_record_index: u32,
-    env: &ScopeWalkEnv<'_, '_>,
-    marks: &mut Vec<Mark>,
-    losses: &mut Vec<LossNote>,
-) -> Result<Option<(FeatureId, exactness::Selected, bool)>, CodecError> {
+    env: &ScopeWalk<'_, '_>,
+    walked: &mut Walked,
+) -> Result<(), CodecError> {
     let native_ref = feature
         .native_ref
         .as_ref()
         .map(cadmpeg_ir::ids::Identity::as_str)
         .unwrap_or_default();
     let brep_source = env
+        .inputs
         .scope_histories
         .get(native_ref)
         .and_then(|history| historical_brep_source(history));
     let mut walker = FeatureWalker {
-        states: env.states,
-        slots: env.slots,
-        tails: env.tails,
+        states: &env.states,
+        slots: &env.slots,
+        tails: &env.tails,
         identities: matches!(
             feature.definition.operation,
             FeatureOperation::Extrude(_) | FeatureOperation::Revolve(_)
         )
-        .then_some(env.identities),
-        identity_creators: env.identity_creators,
+        .then_some(&env.identities),
+        identity_creators: &env.identity_creators,
         copy_sources: env.copy_sources.get(native_ref),
-        consumed_slots: env.consumed_slots,
+        consumed_slots: &env.consumed_slots,
         assumed_consumed: std::cell::RefCell::default(),
         assumed_identity: std::cell::Cell::new(false),
         assumed_tail: std::cell::Cell::new(false),
         assumed_body: std::cell::Cell::new(false),
         target_bodies: Vec::new(),
-        prefix: env.prefix,
+        prefix: &env.prefix,
         brep_source,
         feature: &feature.id,
         stream,
         scope_record_index,
-        asm_move_face_slots: env.bound_move_faces.contains(&feature.id),
+        asm_move_face_slots: env.inputs.bound_move_faces.contains(&feature.id),
         datum_element: false,
         assumed_datum: std::cell::Cell::new(false),
         assumed_datum_face: std::cell::Cell::new(false),
         assumed_datum_input: std::cell::Cell::new(false),
         ranked_datum_input: std::cell::Cell::new(false),
         offset_parent: OffsetParentState::Unchanged,
-        linear_tolerance: env.linear_tolerance,
-        angular_tolerance: env.angular_tolerance,
+        linear_tolerance: env.document.linear_tolerance,
+        angular_tolerance: env.document.angular_tolerance,
         changed: false,
         unstored: 0,
-        marks,
+        marks: &mut walked.marks,
+        given_up: &mut walked.given_up,
         unresolved: Vec::new(),
         loft_losses: Vec::new(),
     };
     walker.operation(&mut feature.definition.operation);
+    let losses = &mut walked.losses;
     for (code, reason) in std::mem::take(&mut walker.unresolved) {
         losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
     }
@@ -652,7 +636,7 @@ fn walk_feature_in_scope(
     }
     let unbound = unbound_tail_nodes(
         &feature.definition.operation,
-        env.tails,
+        &env.tails,
         (stream, scope_record_index),
     );
     if unbound > 0 {
@@ -663,385 +647,19 @@ fn walk_feature_in_scope(
     }
     if walker.changed {
         let groups = env
+            .document
             .groups_by_scope
             .get(&(stream, scope_record_index))
             .map_or(&[][..], Vec::as_slice);
-        Ok(Some((
+        if walker.offset_parent == OffsetParentState::Resolved {
+            walked.offset_parents.insert(feature.id.clone());
+        }
+        walked.refreshed.push((
             feature.id.clone(),
             exactness::selected(&feature.definition.operation, groups)?,
-            walker.offset_parent == OffsetParentState::Resolved,
-        )))
-    } else {
-        Ok(None)
+        ));
     }
-}
-
-type WalkChunkResult = Result<
-    (
-        Vec<Mark>,
-        Vec<LossNote>,
-        Vec<(FeatureId, exactness::Selected)>,
-        Vec<FeatureId>,
-    ),
-    CodecError,
->;
-
-fn resolve_inner(
-    ir: &mut CadIr,
-    shared_base: Option<&SharedBaseGeometry>,
-    records: &Records,
-    scope_definition: &ProductDefinitionId,
-    (inputs, head_consumed): (&Inputs<'_>, &BTreeMap<(String, u64), BodyId>),
-    marks: &mut Vec<Mark>,
-    losses: &mut Vec<LossNote>,
-) -> Result<BTreeSet<FeatureId>, CodecError> {
-    let Inputs {
-        scope_histories,
-        body_tails,
-        bound_move_faces,
-    } = *inputs;
-    let Some(meta) = ScopeMeta::collect(ir, scope_definition) else {
-        return Ok(BTreeSet::new());
-    };
-    let Some(states) = ScopeStates::build(
-        &ir.geometry,
-        &ir.design.scopes,
-        &ir.design.evaluations,
-        scope_definition,
-        meta,
-        shared_base,
-    ) else {
-        return Ok(BTreeSet::new());
-    };
-    let consumed_slots = consumed_slots::ConsumedSlots::new(
-        &states,
-        head_consumed,
-        std::iter::once(&ir.geometry)
-            .chain(
-                ir.design
-                    .evaluations
-                    .iter()
-                    .filter(|evaluation| evaluation.scope == *scope_definition)
-                    .filter_map(|evaluation| evaluation.content.as_ref())
-                    .map(|content| &content.delta.records),
-            )
-            .collect(),
-    );
-    let slots = OperandSlots::new(records, scope_histories, losses);
-    let prefix = history_prefix(scope_definition.as_str());
-    let tails = TailBodies::new(records, scope_histories, &prefix, body_tails, head_consumed);
-    let identities = body_identity::collect(records, body_tails, head_consumed);
-    let identity_creators = body_identity::creators(
-        records,
-        body_tails,
-        &identities,
-        scope_histories,
-        head_consumed,
-    );
-    let copy_sources = body_identity::copy_sources(records, head_consumed);
-    let scopes_by_id: FastMap<&str, (&str, u32)> = records
-        .design_parameter_scopes
-        .iter()
-        .filter_map(|scope| {
-            Some((
-                scope.id.as_str(),
-                (native_stream(&scope.id)?, scope.record_index),
-            ))
-        })
-        .collect();
-    let groups_by_scope = groups_by_scope(records);
-
-    let linear_tolerance = ir.tolerances.linear.get();
-    let angular_tolerance = ir.tolerances.angular.get();
-    let walk_one = |feature: &mut cadmpeg_ir::design::feature::Feature,
-                    stream: &str,
-                    scope_record_index: u32,
-                    marks: &mut Vec<Mark>,
-                    losses: &mut Vec<LossNote>|
-     -> Result<Option<(FeatureId, exactness::Selected, bool)>, CodecError> {
-        let native_ref = feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            .unwrap_or_default();
-        let brep_source = scope_histories
-            .get(native_ref)
-            .and_then(|history| historical_brep_source(history));
-        let mut walker = FeatureWalker {
-            states: &states,
-            slots: &slots,
-            tails: &tails,
-            identities: matches!(
-                feature.definition.operation,
-                FeatureOperation::Extrude(_) | FeatureOperation::Revolve(_)
-            )
-            .then_some(&identities),
-            identity_creators: &identity_creators,
-            copy_sources: copy_sources.get(native_ref),
-            consumed_slots: &consumed_slots,
-            assumed_consumed: std::cell::RefCell::default(),
-            assumed_identity: std::cell::Cell::new(false),
-            assumed_tail: std::cell::Cell::new(false),
-            assumed_body: std::cell::Cell::new(false),
-            target_bodies: Vec::new(),
-            prefix: &prefix,
-            brep_source,
-            feature: &feature.id,
-            stream,
-            scope_record_index,
-            asm_move_face_slots: bound_move_faces.contains(&feature.id),
-            datum_element: false,
-            assumed_datum: std::cell::Cell::new(false),
-            assumed_datum_face: std::cell::Cell::new(false),
-            assumed_datum_input: std::cell::Cell::new(false),
-            ranked_datum_input: std::cell::Cell::new(false),
-            offset_parent: OffsetParentState::Unchanged,
-            linear_tolerance,
-            angular_tolerance,
-            changed: false,
-            unstored: 0,
-            marks,
-            unresolved: Vec::new(),
-            loft_losses: Vec::new(),
-        };
-        walker.operation(&mut feature.definition.operation);
-        for (code, reason) in std::mem::take(&mut walker.unresolved) {
-            losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
-        }
-        for (code, reason) in std::mem::take(&mut walker.loft_losses) {
-            losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
-        }
-        if walker.assumed_datum_face.get() {
-            losses.push(F3dLossCode::FeatureDatumReferencedFaceAssumed.note(format!(
-                "feature {}: its simple datum face recipe is assumed to select the one explicitly referenced face candidate that is unique in every stored input state",
-                feature.id
-            )));
-        }
-        if walker.assumed_datum.get() {
-            losses.push(F3dLossCode::FeatureDatumRecipeAssumed.note(format!(
-                "feature {}: its datum element reference is assumed to select the one entity that its decoded topology recipe names in every stored input state",
-                feature.id
-            )));
-        }
-        walker.note_datum_inputs(losses);
-        if walker.unstored > 0 {
-            losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
-                "feature {}: {} picks resolve to entities of a state that the document does not store at the anchor of their selection; the picks keep their native references and state no resolved entities",
-                feature.id, walker.unstored
-            )));
-        }
-        if walker.assumed_tail.get() {
-            losses.push(F3dLossCode::FeatureBodyTailSlotAssumed.note(format!(
-                "feature {}: a body browser node of its whole-body reference tail is assumed to name the one body that the transition into the state of its creating scope inserts; when the consuming state is unavailable or belongs to a new component, the pick is assumed to read that body after its creating scope",
-                feature.id
-            )));
-        }
-        let assumed_consumed = walker.assumed_consumed.take();
-        if !assumed_consumed.is_empty() {
-            let slots = assumed_consumed
-                .iter()
-                .map(i64::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-            losses.push(F3dLossCode::FeatureConsumedBodySlotAssumed.note(format!(
-                "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to a body that an earlier item consumed, and the picks name the entities of the other slots",
-                feature.id
-            )));
-        }
-        if walker.assumed_identity.get() {
-            losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
-                "feature {}: its stored Design link, body browser node or source body suffix is assumed to select the unique body of the body map of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
-                feature.id
-            )));
-        }
-        if walker.assumed_body.get() {
-            losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
-                "feature {}: the design link and the face clauses of a body operand name two different bodies; the pick is assumed to select one of them, and no body browser node names that body",
-                feature.id
-            )));
-        }
-        let unbound = unbound_tail_nodes(
-            &feature.definition.operation,
-            &tails,
-            (stream, scope_record_index),
-        );
-        if unbound > 0 {
-            losses.push(F3dLossCode::FeatureBodyTailUnbound.note(format!(
-                "feature {}: {unbound} body browser nodes of its whole-body reference tail bind no body",
-                feature.id
-            )));
-        }
-        if walker.changed {
-            let groups = groups_by_scope
-                .get(&(stream, scope_record_index))
-                .map_or(&[][..], Vec::as_slice);
-            Ok(Some((
-                feature.id.clone(),
-                exactness::selected(&feature.definition.operation, groups)?,
-                walker.offset_parent == OffsetParentState::Resolved,
-            )))
-        } else {
-            Ok(None)
-        }
-    };
-
-    let mut owned = Vec::new();
-    for feature in &mut ir.design.features {
-        if !states.owns_feature(&feature.id) {
-            continue;
-        }
-        let Some(native_ref) = feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-        else {
-            continue;
-        };
-        let Some(&(stream, scope_record_index)) = scopes_by_id.get(native_ref) else {
-            continue;
-        };
-        owned.push((feature, stream, scope_record_index));
-    }
-
-    let mut refreshed = Vec::new();
-    let mut resolved_offset_parents = Vec::new();
-    let helpers = cadmpeg_core::parallelism::available_helpers();
-    if owned.len() >= 32 && helpers >= 1 {
-        let workers = (helpers + 1).min(owned.len());
-        let chunk_len = owned.len().div_ceil(workers);
-        let mut chunks = Vec::with_capacity(workers);
-        let mut rest = owned.as_mut_slice();
-        while !rest.is_empty() {
-            let take = chunk_len.min(rest.len());
-            let (head, tail) = rest.split_at_mut(take);
-            chunks.push(head);
-            rest = tail;
-        }
-        let next_chunk = std::sync::atomic::AtomicUsize::new(0);
-        let mut out_slots: Vec<Option<WalkChunkResult>> = (0..chunks.len()).map(|_| None).collect();
-        let tasks: Vec<_> = chunks
-            .into_iter()
-            .zip(out_slots.iter_mut())
-            .map(|(chunk, slot)| std::sync::Mutex::new(Some((chunk, slot))))
-            .collect();
-        let run_worker = || loop {
-            let idx = next_chunk.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some(cell) = tasks.get(idx) else {
-                break;
-            };
-            let Some((chunk, slot)) = cell
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()
-            else {
-                continue;
-            };
-            let mut local_marks = Vec::new();
-            let mut local_losses = Vec::new();
-            let mut local_refreshed = Vec::new();
-            let mut local_offset_parents = Vec::new();
-            let mut err = None;
-            for (feature, stream, scope_record_index) in chunk.iter_mut() {
-                match walk_one(
-                    feature,
-                    stream,
-                    *scope_record_index,
-                    &mut local_marks,
-                    &mut local_losses,
-                ) {
-                    Ok(Some((feature_id, selected, resolved_offset_parent))) => {
-                        if resolved_offset_parent {
-                            local_offset_parents.push(feature_id.clone());
-                        }
-                        local_refreshed.push((feature_id, selected));
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        err = Some(error);
-                        break;
-                    }
-                }
-            }
-            *slot = Some(match err {
-                Some(error) => Err(error),
-                None => Ok((
-                    local_marks,
-                    local_losses,
-                    local_refreshed,
-                    local_offset_parents,
-                )),
-            });
-        };
-        cadmpeg_core::parallelism::join_pool(helpers.min(tasks.len() - 1), &run_worker, run_worker);
-        for slot in out_slots {
-            let (local_marks, local_losses, local_refreshed, local_offset_parents) = slot
-                .ok_or_else(|| CodecError::malformed("parallel feature walk skipped a chunk"))??;
-            marks.extend(local_marks);
-            losses.extend(local_losses);
-            refreshed.extend(local_refreshed);
-            resolved_offset_parents.extend(local_offset_parents);
-        }
-    } else {
-        for (feature, stream, scope_record_index) in owned {
-            if let Some((feature_id, selected, resolved_offset_parent)) =
-                walk_one(feature, stream, scope_record_index, marks, losses)?
-            {
-                if resolved_offset_parent {
-                    resolved_offset_parents.push(feature_id.clone());
-                }
-                refreshed.push((feature_id, selected));
-            }
-        }
-    }
-
-    if !resolved_offset_parents.is_empty() {
-        let resolved_set: BTreeSet<&FeatureId> = resolved_offset_parents.iter().collect();
-        let kind = F3dLossCode::WorkPlaneOffsetParentInferred.kind();
-        let prefixes: BTreeSet<String> = resolved_set
-            .iter()
-            .map(|id| format!("feature {id}: "))
-            .collect();
-        losses.retain(|loss| {
-            !(loss.code == kind
-                && prefixes
-                    .iter()
-                    .any(|prefix| loss.message.starts_with(prefix)))
-        });
-        marks.retain(|mark| {
-            !(resolved_set.contains(&mark.feature)
-                && mark.exactness == Exactness::Inferred
-                && mark.field
-                    == "value.element.value.inputs.0.reference.value.picks.value.0.witness")
-        });
-    }
-
-    let mut cleared = BTreeSet::new();
-    for (feature_id, selected) in refreshed {
-        refresh_native_loss(losses, &feature_id, &selected.native);
-        if selected.native.is_empty() {
-            cleared.insert(feature_id);
-        }
-    }
-    let occurrence_breps = if slots
-        .sketch_derivation_candidates
-        .values()
-        .any(|(_, occs)| !occs.is_empty())
-    {
-        build_occurrence_brep_sources(&ir.model, &records.design_component_occurrences)
-    } else {
-        HashMap::new()
-    };
-    drop(consumed_slots);
-    resolve_sketch_derivation_picks(
-        &mut ir.design,
-        &occurrence_breps,
-        &states,
-        &slots,
-        &prefix,
-        &scopes_by_id,
-        (marks, losses),
-    );
-    Ok(cleared)
+    Ok(())
 }
 
 fn build_occurrence_brep_sources<'a>(
@@ -1132,12 +750,6 @@ fn resolve_sketch_derivation_picks(
     scopes_by_id: &FastMap<&str, (&str, u32)>,
     (marks, losses): (&mut Vec<Mark>, &mut Vec<LossNote>),
 ) {
-    if slots.sketch_derivations.is_empty()
-        && slots.sketch_derivation_candidates.is_empty()
-        && slots.sketch_derivation_entities.is_empty()
-    {
-        return;
-    }
     let mut planar_owners: HashMap<String, (FeatureId, &str, u32)> = HashMap::new();
     let mut spatial_owners: HashMap<String, (FeatureId, &str, u32)> = HashMap::new();
     let mut sketch_owner_feature: HashMap<&str, &FeatureId> = HashMap::new();
@@ -4332,6 +3944,7 @@ struct FeatureWalker<'a, 'b> {
     /// state gives up.
     unstored: usize,
     marks: &'a mut Vec<Mark>,
+    given_up: &'a mut Vec<GivenUp>,
     /// Why each Extrude extent or Shell removed-face pick keeps its native identity.
     unresolved: Vec<(F3dLossCode, String)>,
     /// Loft-specific section/point ambiguity and unresolved state losses.
@@ -5332,24 +4945,20 @@ impl FeatureWalker<'_, '_> {
         }
         self.unstored += cleared;
         self.changed = true;
-        let prefix = format!("value.{at}.picks.");
-        let list = format!("value.{at}.picks.value.resolved");
-        let kept = matches!(
-            selection.picks,
-            Picks::Rule {
-                resolved: Some(_),
-                ..
-            }
-        );
-        self.marks.retain(|mark| {
-            let field = mark.field.as_str();
-            let dangling = if kept {
-                field.ends_with(".resolved") && field != list
-            } else {
-                field.ends_with(".resolved") || field.starts_with(&format!("{list}."))
-            };
-            mark.feature != *self.feature || !field.starts_with(&prefix) || !dangling
-        });
+        let given_up = GivenUp {
+            feature: self.feature.clone(),
+            at: at.to_owned(),
+            keeps_list: matches!(
+                selection.picks,
+                Picks::Rule {
+                    resolved: Some(_),
+                    ..
+                }
+            ),
+        };
+        self.marks
+            .retain(|mark| mark.feature != given_up.feature || !given_up.holds(&mark.field));
+        self.given_up.push(given_up);
     }
 
     /// The one feature after which a body browser node binds the body of each

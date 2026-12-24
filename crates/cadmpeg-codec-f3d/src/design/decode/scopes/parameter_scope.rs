@@ -2903,17 +2903,14 @@ pub(super) fn parse_registered_parameter_scope(
             None
         };
         let edge_flange_operation = if kind == scope::DesignFeatureKind::EdgeFlange {
-            match exact_edge_flange_operation(
+            exact_edge_flange_operation(
                 bytes,
                 start,
                 paired_at,
                 class_tag.as_str(),
                 paired_class_tag,
                 reference_members,
-            ) {
-                Ok(operation) => operation,
-                Err(error) => return Some(Err(error)),
-            }
+            )
         } else {
             None
         };

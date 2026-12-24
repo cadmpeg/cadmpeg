@@ -160,9 +160,7 @@ fn node_ordinals(operand: &DesignFaceOperand, operand_count: usize) -> Option<Ha
             .flat_map(|node| {
                 [node.root, node.prelude[0]]
                     .into_iter()
-                    .chain(node.sides.iter().flat_map(|side| {
-                        std::iter::once(side.header_value).chain(side.scalars.iter().copied())
-                    }))
+                    .chain(node.sides.iter().flat_map(|side| side.values()))
             })
             .filter_map(|ordinal| usize::try_from(ordinal).ok())
             .collect(),

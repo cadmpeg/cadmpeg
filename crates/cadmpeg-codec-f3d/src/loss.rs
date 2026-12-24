@@ -736,7 +736,7 @@ pub(crate) enum F3dLossCode {
     AlignConstructionUnparsed,
     /// A decoded native feature envelope has no interpreted specialized payload.
     FeatureScopePayloadUninterpreted,
-    /// A Fillet set list contradicts the radius group that the indexed-owner path projects.
+    /// A Fillet set names other parameters than the order of the owners gives its edge group.
     FeatureFilletSetConflict,
     /// A Chamfer set list pairs groups and specifications against owner order.
     FeatureChamferSetConflict,

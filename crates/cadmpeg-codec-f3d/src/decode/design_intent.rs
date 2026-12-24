@@ -2481,13 +2481,12 @@ fn extend_related_design_records(
             &chamfer_set_conflicts,
         ),
     );
-    let fillet_set_conflicts =
-        crate::design::decode::scopes::fillet_set::retain_consistent_fillet_sets(
-            &mut design.design_parameter_scopes,
-            &decoded_groups,
-            &design.design_fillet_radius_groups,
-            &prereqs.design_parameter_owners,
-        );
+    let fillet_set_conflicts = crate::design::decode::scopes::fillet_set::settle_fillet_sets(
+        &mut design.design_parameter_scopes,
+        &decoded_groups,
+        &mut design.design_fillet_radius_groups,
+        &prereqs.design_parameter_owners,
+    );
     profile_losses.extend(
         crate::design::decode::scopes::fillet_set::fillet_set_conflict_loss(&fillet_set_conflicts),
     );

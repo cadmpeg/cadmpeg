@@ -24,8 +24,28 @@ struct RankBlock {
     keys: u64,
 }
 
-/// Among rows that share a key the last one wins.
-pub(super) struct KeyedRows<'a, T> {
+/// The rows of one state by key, with `None` at a key that several rows have.
+pub(super) fn unique_rows<K: Eq + std::hash::Hash, V>(
+    rows: impl IntoIterator<Item = (K, V)>,
+) -> FastMap<K, Option<V>> {
+    let mut table = FastMap::default();
+    cadmpeg_core::decode::extend_unique(&mut table, rows);
+    table
+}
+
+/// The owner of each member of `relations`, `None` for a member that the rows
+/// name several times.
+pub(super) fn sole_owners(relations: &[AsmHistoricalRelation]) -> FastMap<i64, Option<i64>> {
+    unique_rows(relations.iter().flat_map(|relation| {
+        relation
+            .member_refs
+            .iter()
+            .map(|member| (*member, relation.owner_ref))
+    }))
+}
+
+/// The rows of one family by key.
+pub(crate) struct KeyedRows<'a, T> {
     rows: &'a [T],
     /// Row positions in key order, when the rows are not already in key order.
     order: Option<Vec<usize>>,
@@ -33,7 +53,7 @@ pub(super) struct KeyedRows<'a, T> {
 }
 
 impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
-    pub(super) fn new(rows: &'a [T]) -> Self {
+    pub(crate) fn new(rows: &'a [T]) -> Self {
         let order = (!rows.is_sorted_by_key(T::key)).then(|| {
             let mut order = (0..rows.len()).collect::<Vec<_>>();
             order.sort_by_key(|&row| rows[row].key());
@@ -128,8 +148,24 @@ impl<'a, T: AsmHistoricalRow> KeyedRows<'a, T> {
         self.get(key)
     }
 
+    /// The last row with `key`.
     pub(super) fn get(&self, key: i64) -> Option<&'a T> {
         self.rank(key).map(|rank| self.at(rank))
+    }
+
+    /// The first row with `key`.
+    pub(crate) fn first(&self, key: i64) -> Option<&'a T> {
+        let row = match &self.order {
+            Some(order) => {
+                let rank = order.partition_point(|&row| self.rows[row].key() < key);
+                &self.rows[*order.get(rank)?]
+            }
+            None => {
+                let rank = self.rows.partition_point(|row| row.key() < key);
+                self.rows.get(rank)?
+            }
+        };
+        (row.key() == key).then_some(row)
     }
 
     /// The row with `key`, where only one row has it.

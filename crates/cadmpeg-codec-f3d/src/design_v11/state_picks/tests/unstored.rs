@@ -237,24 +237,29 @@ fn a_blend_resolves_its_edges_in_an_entering_state_whose_records_a_later_item_st
     assert!(pick_errors(&ir).is_empty(), "{:?}", pick_errors(&ir));
 }
 
-/// The timeline is Extrude 1, Extrude 2, Fillet. Only the state after
-/// Extrude 1 is stored, so the Fillet's entering state, the state after
-/// Extrude 2, is not. The resolved edges that the Fillet's records state
-/// have no state to resolve in.
-#[test]
-fn a_blend_whose_entering_state_is_not_stored_states_no_resolved_edges() {
+/// The timeline is Extrude 1, Extrude 2, Fillet, then `later` Extrudes. Only
+/// the state after Extrude 1 is stored, so the Fillet's entering state, the
+/// state after Extrude 2, is not. The resolved edges that the Fillet's records
+/// state have no state to resolve in, and the document keeps no mark for them.
+#[track_caller]
+fn assert_a_blend_without_a_stored_entering_state_gives_up_its_edges(later: usize) {
     let scope_id = scope_at(DesignFeatureKind::Fillet, SCOPE).id;
-    let (mut ir, scope) = base_ir(
-        vec![
-            extrude("extrude-1"),
-            extrude("extrude-2"),
-            fillet(
-                &scope_id,
-                Some(["f3d:brep:entity#20", "f3d:brep:entity#21"]),
-            ),
-        ],
-        None,
-    );
+    let mut timeline = vec![
+        extrude("extrude-1"),
+        extrude("extrude-2"),
+        fillet(
+            &scope_id,
+            Some(["f3d:brep:entity#20", "f3d:brep:entity#21"]),
+        ),
+    ];
+    timeline.extend((0..later).map(|at| {
+        feature(
+            id(&format!("later-{at}")).as_str(),
+            Some(&scope_id),
+            FeatureOperation::unresolved(OperationFamily::Extrude),
+        )
+    }));
+    let (mut ir, scope) = base_ir(timeline, None);
     ir.design.evaluations = vec![evaluation(
         &scope,
         "extrude-1",
@@ -280,4 +285,16 @@ fn a_blend_whose_entering_state_is_not_stored_states_no_resolved_edges() {
     assert!(losses[0].contains("2 picks"), "{losses:?}");
     assert!(marks.is_empty(), "{marks:?}");
     assert!(pick_errors(&ir).is_empty(), "{:?}", pick_errors(&ir));
+}
+
+#[test]
+fn a_blend_whose_entering_state_is_not_stored_states_no_resolved_edges() {
+    assert_a_blend_without_a_stored_entering_state_gives_up_its_edges(0);
+}
+
+#[test]
+fn a_blend_gives_up_the_marks_of_its_document_where_threads_share_the_walk() {
+    assert_a_blend_without_a_stored_entering_state_gives_up_its_edges(
+        super::super::SHARED_WALK_FEATURES,
+    );
 }

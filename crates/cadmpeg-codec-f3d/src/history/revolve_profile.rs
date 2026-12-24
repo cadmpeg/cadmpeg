@@ -10,7 +10,9 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
+use super::face_points::FacePoints;
 use super::topology_cache::FaceBoundaries;
+use super::topology_rows::KeyedRows;
 use crate::design::feature_project::revolve::runs_against_plane;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::revolutions::Revolution;
@@ -74,6 +76,8 @@ fn against(
 ) -> Option<bool> {
     let mut normal: Option<Vector3> = None;
     let boundaries = FaceBoundaries::new(topology);
+    let face_points = FacePoints::new(topology);
+    let samples = KeyedRows::new(&topology.edge_samples);
     let mut points = Vec::new();
     for slot in slots {
         let outward = topology.outward_normal(*slot)?.unit()?;
@@ -82,52 +86,15 @@ fn against(
             Some(held) if 1.0 - held.dot(outward) <= EPS_SAME_NORMAL => {}
             Some(_) => return None,
         }
-        points.extend(face_points(topology, &boundaries, *slot));
-    }
-    runs_against_plane(axis, normal?, points, reversed, tolerances)
-}
-
-/// The vertices of the boundary of a face, and the interior sample of each of
-/// its edges.
-fn face_points(
-    topology: &AsmHistoricalTopology,
-    boundaries: &FaceBoundaries<'_>,
-    face: i64,
-) -> Vec<Point3> {
-    let position = |vertex: i64| {
-        let point = topology
-            .vertex_points
-            .iter()
-            .find(|binding| binding.entity == vertex)?
-            .carrier;
-        topology
-            .point_positions
-            .iter()
-            .find(|held| held.point == point)
-            .map(|held| held.position)
-    };
-    let mut points = Vec::new();
-    for edge in boundaries.stated_edges(face) {
-        for ends in topology
-            .edge_vertices
-            .iter()
-            .filter(|ends| ends.edge == edge)
-        {
-            points.extend(
-                [ends.start_vertex, ends.end_vertex]
-                    .into_iter()
-                    .filter_map(position),
-            );
-        }
+        points.extend(face_points.stated(*slot));
         points.extend(
-            topology
-                .edge_samples
-                .iter()
-                .filter(|sample| sample.edge == edge)
+            boundaries
+                .stated_edges(*slot)
+                .filter_map(|edge| samples.first(edge))
                 .map(|sample| sample.interior),
         );
     }
-    points
+    runs_against_plane(axis, normal?, points, reversed, tolerances)
 }
 
 #[cfg(test)]
