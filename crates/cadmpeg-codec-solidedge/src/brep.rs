@@ -883,14 +883,30 @@ pub(crate) fn project(
         let Some(shell) = nodes.get(&shell_index).copied() else {
             continue;
         };
-        let [wire_edges, free_vertices] = ["edge", "vertex"].map(|field| {
-            let (members, defect) = chain(&nodes, ptr(shell, field), "next");
-            chain_losses(defect, &format!("a shell's {field} chain"), losses);
-            if defect.is_some() {
-                partial_shells.insert(shell_id(stream, shell_index));
-            }
-            members
-        });
+        let (wire_edges, defect) = chain(&nodes, ptr(shell, "edge"), "next");
+        chain_losses(defect, "a shell's edge chain", losses);
+        if defect.is_some() {
+            partial_shells.insert(shell_id(stream, shell_index));
+        }
+        let (mut free_vertices, defect) = chain(&nodes, ptr(shell, "vertex"), "next");
+        chain_losses(defect, "a shell's vertex chain", losses);
+        if defect.is_some() {
+            partial_shells.insert(shell_id(stream, shell_index));
+        }
+        // A shell-owned free vertex lies in the enclosing body's vertex list,
+        // so `next` can continue into other shells and into the body's edge
+        // vertices.
+        if free_vertices
+            .first()
+            .and_then(|head| nodes.get(head))
+            .is_some_and(|head| ptr(*head, "owner") == Some(shell_index))
+        {
+            free_vertices.retain(|vertex| {
+                nodes
+                    .get(vertex)
+                    .is_some_and(|node| ptr(*node, "owner") == Some(shell_index))
+            });
+        }
         shell_members.push((wire_edges, free_vertices));
         ir.geometry.shells.push(Shell::new(
             shell_id(stream, shell_index),
