@@ -6,7 +6,7 @@ use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::test_support::origin_types::{component_row, origin_design_types};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::ids::{ContainerId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::math::Point2;
@@ -59,7 +59,7 @@ pub(super) fn sketch_line(
     owner: u32,
     primary_id: u64,
     suffix: &str,
-) -> (SketchCurveIdentity, SketchEntity) {
+) -> (SketchCurveIdentity, SketchEntity<Planar>) {
     let native_id = format!("{STREAM}:sketch-curve#{suffix}");
     let identity = SketchCurveIdentity {
         id: native_id.clone(),
