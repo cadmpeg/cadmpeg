@@ -12,10 +12,10 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::layout::{ol_directory_entry as entry, ol_header, ol_preamble_block as preamble, token};
-use crate::loss::{give_up_cause, PvzLossCode};
+use crate::loss::PvzLossCode;
 use crate::read::{at, record};
 pub(crate) use attributes::{Appearance, AppearanceTable};
 pub(crate) use surface::Mesh;
@@ -313,8 +313,8 @@ pub(crate) fn decode(
 }
 
 /// Expands and reads one stream, the part `part` whose stored bytes are
-/// `stored`. A resource refusal stays fatal; any other failure gives the part
-/// up and is recorded, and only a stream that reads whole adds its residue.
+/// `stored`. A stream that does not read is given up, and only a stream that
+/// reads whole adds its residue.
 fn read_stream<T>(
     ctx: &DecodeContext<'_>,
     part: Part<'_>,
@@ -324,23 +324,20 @@ fn read_stream<T>(
     read: impl FnOnce(View<'_>, &mut MemberResidue) -> Result<T, CodecError>,
 ) -> Result<Option<T>, CodecError> {
     let mut local = MemberResidue::default();
-    match crate::gzip::expand(ctx, stored).and_then(|stream| read(stream, &mut local)) {
-        Ok(value) => {
-            residue.merge(&local);
-            Ok(Some(value))
-        }
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => {
-            given_up.push(ctx.give_up_part(
-                part,
-                give_up_cause(&error),
-                CodecError::malformed(format_args!(
+    let value = ctx.decode_part(part, Cause::Unreadable, given_up, || {
+        crate::gzip::expand(ctx, stored)
+            .and_then(|stream| read(stream, &mut local))
+            .map_err(|error| match error {
+                error @ (CodecError::Io(_) | CodecError::ResourceLimit(_)) => error,
+                error => Cause::Unreadable.of(&error).error(format!(
                     "the {label} stream {id:#010x} was not decoded: {error}"
                 )),
-            )?);
-            Ok(None)
-        }
+            })
+    })?;
+    if value.is_some() {
+        residue.merge(&local);
     }
+    Ok(value)
 }
 
 /// Records of one stream that the decoder does not transfer, by tag.

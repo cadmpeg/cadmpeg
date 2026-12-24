@@ -397,17 +397,6 @@ fn decode_unbound(
         .map(|archive| (read.views, archive)))
 }
 
-pub(crate) fn map_headers<T: Sync, R: Send>(items: &[T], read: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let schedule = cadmpeg_core::parallelism::Schedule::default();
-    let results = schedule.ordered(
-        items.len(),
-        |i| read(&items[i]),
-        || Some(()),
-        |(), i| read(&items[i]),
-    );
-    results.serial.into_iter().chain(results.parallel).collect()
-}
-
 /// The states of the ASM history of the BREP stream `bytes` with their
 /// bulletin boards and history records, read without binding historical
 /// topology; `None` where the stream holds no history.

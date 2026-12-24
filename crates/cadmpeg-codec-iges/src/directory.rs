@@ -615,7 +615,7 @@ pub(crate) fn parse(
     let paired_lines = &lines[..pair_count * 2];
     let remainder = &lines[pair_count * 2..];
     let chunks: Vec<_> = paired_lines.chunks(DIRECTORY_PARSE_CHUNK * 2).collect();
-    let chunk_results = ctx.map_ordered(&chunks, |ctx, chunk| {
+    let parsed = ctx.try_map_ordered(&chunks, |ctx, chunk| {
         let mut chunk_entries = Vec::with_capacity(chunk.len() / 2);
         let mut chunk_quarantined = Vec::new();
         for pair in chunk.chunks_exact(2) {
@@ -628,11 +628,10 @@ pub(crate) fn parse(
             }
         }
         Ok::<_, CodecError>((chunk_entries, chunk_quarantined))
-    });
+    })?;
     let mut entries = Vec::with_capacity(pair_count);
     let mut quarantined = Vec::new();
-    for result in chunk_results {
-        let (chunk_entries, chunk_quarantined) = result?;
+    for (chunk_entries, chunk_quarantined) in parsed {
         entries.extend(chunk_entries);
         quarantined.extend(chunk_quarantined);
     }

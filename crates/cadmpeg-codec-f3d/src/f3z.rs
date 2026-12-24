@@ -430,15 +430,14 @@ fn finalize_result(
         );
     }
     let depth = body.transfer.depth();
-    let mut projected = crate::design_v11::Projected::default();
     let mut project = |ctx: &DecodeContext<'_>, walk: Option<&crate::design_v11::Walk<'_>>| {
         cadmpeg_ir::design::projection::project_layer(
             ctx,
-            "f3d",
+            &cadmpeg_ir::codec_id!("f3d"),
             &mut ir,
             &mut body.losses,
             |ir, losses| {
-                projected = crate::design_v11::project_with_states(
+                crate::design_v11::project_with_states(
                     ctx,
                     token,
                     ir,
@@ -457,8 +456,7 @@ fn finalize_result(
                         pre_compact_annotations: None,
                     },
                     losses,
-                )?;
-                Ok(())
+                )
             },
         )
     };
@@ -483,11 +481,12 @@ fn finalize_result(
                 },
             )
         });
-    match walked {
+    let mut projected = match walked {
         Some(Ok(projection)) => projection?,
         Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
         Some(Err(_)) | None => project(ctx, None)?,
     }
+    .unwrap_or_default();
     let walks_states = ctx.wants(Product::StoredStates);
     if histories.values().any(|(_, member)| member.skipped_history) {
         projected.states_omitted = true;

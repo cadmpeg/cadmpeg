@@ -11,6 +11,7 @@ use crate::carchive::declaration::schema_one_declarations;
 use crate::container::{ContainerScan, Section};
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -1447,33 +1448,16 @@ fn assign_unique_surface_owners_with_workers(
             candidates.push(candidate);
         }
     }
-    if candidates.len() >= 64 {
-        let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
-            candidates.len(),
-            |idx| {
-                candidates[idx]
-                    .surface
-                    .solved()
-                    .and_then(NurbsPatchBoxes::of)
-            },
-            || Some(()),
-            |(), idx| {
-                candidates[idx]
-                    .surface
-                    .solved()
-                    .and_then(NurbsPatchBoxes::of)
-            },
-        );
-        for (candidate, boxes) in candidates
-            .iter_mut()
-            .zip(ordered.serial.into_iter().chain(ordered.parallel))
-        {
-            candidate.patch_boxes = boxes;
-        }
-    } else {
-        for candidate in &mut candidates {
-            candidate.patch_boxes = candidate.surface.solved().and_then(NurbsPatchBoxes::of);
-        }
+    let boxes = Schedule::default()
+        .when(candidates.len() >= 64)
+        .map(candidates.len(), |at| {
+            candidates[at]
+                .surface
+                .solved()
+                .and_then(NurbsPatchBoxes::of)
+        });
+    for (candidate, boxes) in candidates.iter_mut().zip(boxes) {
+        candidate.patch_boxes = boxes;
     }
 
     let solves = cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default();

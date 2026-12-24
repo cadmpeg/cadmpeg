@@ -2,6 +2,7 @@
 //! Binding histories and oldest-first state visits.
 
 use crate::history_records::{AsmDeltaState, AsmHistory};
+use cadmpeg_core::parallelism::Schedule;
 
 /// History access for a pass that visits states oldest first.
 pub(crate) enum BindingHistories<'a> {
@@ -143,16 +144,7 @@ pub(super) fn visit_histories_parallel<J: Send, R: Send + Default>(
                         }
                     }
                 }
-                let chunks = chunks
-                    .into_iter()
-                    .map(std::sync::Mutex::new)
-                    .collect::<Vec<_>>();
-                return crate::scoped::ordered(chunks.len(), |i| {
-                    let chunk = std::mem::take(
-                        &mut *chunks[i]
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner),
-                    );
+                return Schedule::at_once(workers).map_owned(chunks, |chunk| {
                     let mut result = R::default();
                     visit_state_groups_oldest_first(
                         BindingHistories::Shared(all),
@@ -268,7 +260,7 @@ fn histories_needing_warm(
 fn warm_history_checkpoints(all: &[AsmHistory], checkpoint_warm: &FastMap<usize, usize>) {
     let to_warm = histories_needing_warm(all, checkpoint_warm);
     if to_warm.len() > 1 {
-        crate::scoped::ordered(to_warm.len(), |i| {
+        Schedule::at_once(cadmpeg_core::parallelism()).map(to_warm.len(), |i| {
             let (h, max_rank) = to_warm[i];
             if let Some(history) = all.get(h) {
                 history.warm_checkpoints_streaming(max_rank, |_| {});
@@ -363,101 +355,79 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
                     });
                     result
                 };
-                let mut ordered: Vec<(usize, R)> = if let Some((warm_h, max_rank)) = warm_single {
-                    let state = std::sync::Mutex::new((
-                        0usize,
-                        chunks
-                            .into_iter()
-                            .zip(chunk_buckets)
-                            .enumerate()
-                            .map(|(i, (chunk, bucket))| (i, bucket, Some(chunk)))
-                            .collect::<Vec<_>>(),
-                    ));
-                    let cvar = std::sync::Condvar::new();
-                    let consumer_count = chunk_workers.checked_sub(1).map_or(1, |n| n.max(1));
-                    crate::scoped::scope(|scope| {
-                        let producer = scope.spawn(|| {
-                            if let Some(history) = all.get(warm_h) {
-                                history.warm_checkpoints_streaming(max_rank, |bucket| {
-                                    let mut guard = state
-                                        .lock()
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                    if bucket > guard.0 {
-                                        guard.0 = bucket;
-                                        cvar.notify_all();
-                                    }
-                                });
-                            } else {
+                let Some((warm_h, max_rank)) = warm_single else {
+                    return Schedule::at_once(chunk_workers).map_owned(chunks, run_chunk);
+                };
+                let state = std::sync::Mutex::new((
+                    0usize,
+                    chunks
+                        .into_iter()
+                        .zip(chunk_buckets)
+                        .enumerate()
+                        .map(|(i, (chunk, bucket))| (i, bucket, Some(chunk)))
+                        .collect::<Vec<_>>(),
+                ));
+                let cvar = std::sync::Condvar::new();
+                let consumer_count = chunk_workers.checked_sub(1).map_or(1, |n| n.max(1));
+                let mut ordered: Vec<(usize, R)> = crate::scoped::scope(|scope| {
+                    let producer = scope.spawn(|| {
+                        if let Some(history) = all.get(warm_h) {
+                            history.warm_checkpoints_streaming(max_rank, |bucket| {
                                 let mut guard = state
                                     .lock()
                                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                guard.0 = usize::MAX;
-                                cvar.notify_all();
-                            }
-                        });
-                        let results = crate::scoped::ordered(consumer_count, |_| {
-                            let mut out = Vec::new();
-                            loop {
-                                let next = {
-                                    let mut guard = state
-                                        .lock()
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                    loop {
-                                        let ready = guard.0;
-                                        if let Some(slot) =
-                                            guard.1.iter_mut().find(|(_, bucket, chunk)| {
-                                                chunk.is_some()
-                                                    && (ready == usize::MAX || *bucket <= ready)
-                                            })
-                                        {
-                                            let i = slot.0;
-                                            let chunk = slot.2.take();
-                                            break chunk.map(|c| (i, c));
-                                        }
-                                        if ready == usize::MAX
-                                            || guard.1.iter().all(|(_, _, c)| c.is_none())
-                                        {
-                                            break None;
-                                        }
-                                        guard = cvar
-                                            .wait(guard)
-                                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                    }
-                                };
-                                let Some((i, chunk)) = next else {
-                                    break;
-                                };
-                                out.push((i, run_chunk(chunk)));
-                            }
-                            out
-                        });
-                        drop(producer.join());
-                        results.into_iter().flatten().collect()
-                    })
-                } else {
-                    let chunks = chunks
-                        .into_iter()
-                        .map(std::sync::Mutex::new)
-                        .collect::<Vec<_>>();
-                    let next_chunk = std::sync::atomic::AtomicUsize::new(0);
-                    let results = crate::scoped::ordered(chunk_workers, |_| {
+                                if bucket > guard.0 {
+                                    guard.0 = bucket;
+                                    cvar.notify_all();
+                                }
+                            });
+                        } else {
+                            let mut guard = state
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            guard.0 = usize::MAX;
+                            cvar.notify_all();
+                        }
+                    });
+                    let results = Schedule::at_once(workers).map(consumer_count, |_| {
                         let mut out = Vec::new();
                         loop {
-                            let i = next_chunk.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            if i >= chunk_count {
-                                break;
-                            }
-                            let chunk = std::mem::take(
-                                &mut *chunks[i]
+                            let next = {
+                                let mut guard = state
                                     .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-                            );
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                loop {
+                                    let ready = guard.0;
+                                    if let Some(slot) =
+                                        guard.1.iter_mut().find(|(_, bucket, chunk)| {
+                                            chunk.is_some()
+                                                && (ready == usize::MAX || *bucket <= ready)
+                                        })
+                                    {
+                                        let i = slot.0;
+                                        let chunk = slot.2.take();
+                                        break chunk.map(|c| (i, c));
+                                    }
+                                    if ready == usize::MAX
+                                        || guard.1.iter().all(|(_, _, c)| c.is_none())
+                                    {
+                                        break None;
+                                    }
+                                    guard = cvar
+                                        .wait(guard)
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                }
+                            };
+                            let Some((i, chunk)) = next else {
+                                break;
+                            };
                             out.push((i, run_chunk(chunk)));
                         }
                         out
                     });
+                    drop(producer.join());
                     results.into_iter().flatten().collect()
-                };
+                });
                 ordered.sort_unstable_by_key(|(i, _)| *i);
                 return ordered.into_iter().map(|(_, r)| r).collect();
             }

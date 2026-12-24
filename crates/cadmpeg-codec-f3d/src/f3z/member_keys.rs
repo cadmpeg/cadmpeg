@@ -240,114 +240,34 @@ impl MemberKeys {
         let mut native_targets = BTreeMap::new();
         if ir.native.own(token).is_some() {
             let namespace = ir.native.own_mut(token);
-            let workers = cadmpeg_core::parallelism();
-            let mut arena_entries: Vec<(String, Vec<cadmpeg_ir::NativeRecord>)> = namespace
-                .arenas_mut()
-                .iter_mut()
-                .filter(|(_, records)| !records.is_empty())
-                .map(|(arena, records)| (arena.as_str().to_owned(), std::mem::take(records)))
-                .collect();
-            let total: usize = arena_entries.iter().map(|(_, records)| records.len()).sum();
-            if workers > 1 && total >= 16 {
-                struct NativeChunk {
-                    arena_pos: usize,
-                    start: usize,
-                    end: usize,
-                }
-                let chunk_size = (total / workers).clamp(16, 128);
-                let mut chunks = Vec::new();
-                for (arena_pos, (_, records)) in arena_entries.iter().enumerate() {
-                    let mut start = 0;
-                    while start < records.len() {
-                        let end = (start + chunk_size).min(records.len());
-                        chunks.push(NativeChunk {
-                            arena_pos,
-                            start,
-                            end,
-                        });
-                        start = end;
+            let arenas = namespace
+                .arenas()
+                .iter()
+                .map(|(name, records)| (name.as_str(), records.as_slice()))
+                .collect::<Vec<_>>();
+            let mut rescoped = arenas
+                .iter()
+                .map(|(_, records)| Vec::with_capacity(records.len()))
+                .collect::<Vec<Vec<cadmpeg_ir::NativeRecord>>>();
+            let chunks = super::merge::map_arena_chunks(ctx, &arenas, |ctx, name, records| {
+                let mut rescoped = Vec::with_capacity(records.len());
+                let mut targets = Vec::new();
+                for record in records {
+                    if let Some(target) = map(record.id()) {
+                        targets.push((record.id().to_owned(), target));
+                        rescoped.push(super::merge::rescope_record(ctx, record, name, &map)?);
+                    } else {
+                        rescoped.push(record.clone());
                     }
                 }
-                let forks = ctx.fork_each(workers, &chunks, |local, chunk| {
-                    let (ref arena_name, ref records) = arena_entries[chunk.arena_pos];
-                    let mut rescoped = Vec::with_capacity(chunk.end - chunk.start);
-                    let mut targets = Vec::new();
-                    for record in &records[chunk.start..chunk.end] {
-                        if let Some(target) = map(record.id()) {
-                            targets.push((record.id().to_owned(), target));
-                            let next = super::merge::rescope_record(
-                                local,
-                                record,
-                                arena_name.as_str(),
-                                &map,
-                            )
-                            .ok()?;
-                            rescoped.push(next);
-                        } else {
-                            rescoped.push(record.clone());
-                        }
-                    }
-                    Some((rescoped, targets))
-                });
-                let mut out_arenas: Vec<Vec<cadmpeg_ir::NativeRecord>> = arena_entries
-                    .iter()
-                    .map(|(_, records)| Vec::with_capacity(records.len()))
-                    .collect();
-                let mut committed = 0usize;
-                for (chunk, fork) in chunks.iter().zip(forks) {
-                    if !ctx.commit_fork(&fork) {
-                        break;
-                    }
-                    let (rescoped, targets) = fork.value;
-                    native_targets.extend(targets);
-                    out_arenas[chunk.arena_pos].extend(rescoped);
-                    committed += 1;
-                }
-                for chunk in &chunks[committed..] {
-                    let (ref arena_name, ref records) = arena_entries[chunk.arena_pos];
-                    for record in &records[chunk.start..chunk.end] {
-                        if let Some(target) = map(record.id()) {
-                            native_targets.insert(record.id().to_owned(), target);
-                            out_arenas[chunk.arena_pos].push(super::merge::rescope_record(
-                                ctx,
-                                record,
-                                arena_name.as_str(),
-                                &map,
-                            )?);
-                        } else {
-                            out_arenas[chunk.arena_pos].push(record.clone());
-                        }
-                    }
-                }
-                for ((arena_name, _), rescoped) in arena_entries.into_iter().zip(out_arenas) {
-                    if let Some(slot) = namespace
-                        .arenas_mut()
-                        .iter_mut()
-                        .find(|(k, _)| k.as_str() == arena_name)
-                        .map(|(_, v)| v)
-                    {
-                        *slot = rescoped;
-                    }
-                }
-            } else {
-                for (arena_name, mut records) in arena_entries.drain(..) {
-                    for record in &mut records {
-                        let Some(target) = map(record.id()) else {
-                            continue;
-                        };
-                        native_targets.insert(record.id().to_owned(), target);
-                        *record =
-                            super::merge::rescope_record(ctx, record, arena_name.as_str(), &map)?;
-                    }
-                    if let Some(slot) = namespace
-                        .arenas_mut()
-                        .iter_mut()
-                        .find(|(k, _)| k.as_str() == arena_name)
-                        .map(|(_, v)| v)
-                    {
-                        *slot = records;
-                    }
-                }
+                Ok((rescoped, targets))
+            })?;
+            for (at, (records, targets)) in chunks {
+                rescoped[at].extend(records);
+                native_targets.extend(targets);
+            }
+            for (records, rescoped) in namespace.arenas_mut().values_mut().zip(rescoped) {
+                *records = rescoped;
             }
         }
         let native_text = TextReplacements::build(native_targets.iter())?;
@@ -368,35 +288,29 @@ impl MemberKeys {
         };
         ir.model.extend_rewritten(model, &mut rewrite)?;
         let workers = cadmpeg_core::parallelism();
-        let mut done_attrs = 0_usize;
-        if workers > 1 && attributes.len() >= 128 {
-            let chunk_size = (attributes.len() / workers).clamp(32, 256);
-            let chunks: Vec<_> = attributes.chunks(chunk_size).collect();
-            let forks = ctx.fork_each(workers, &chunks, |local, chunk| {
-                let mut local_rewrite = Rekey {
+        let rewritten = if attributes.len() >= 128 {
+            let chunks = attributes
+                .chunks((attributes.len() / workers).clamp(32, 256))
+                .collect::<Vec<_>>();
+            ctx.fork_prefix(workers, &chunks, |ctx, chunk| {
+                let mut rewrite = Rekey {
                     native_text: &native_text,
-                    ctx: local,
+                    ctx,
                     map: &map,
                 };
-                let mut out = Vec::with_capacity(chunk.len());
-                for attr in *chunk {
-                    out.push(local_rewrite.rewrite(attr.clone()).ok()?);
-                }
-                Some(out)
-            });
-            for (chunk, fork) in chunks.iter().zip(forks) {
-                if !ctx.commit_fork(&fork) {
-                    break;
-                }
-                ir.model.attributes.extend(fork.value);
-                done_attrs += chunk.len();
-            }
-        }
-        if done_attrs < attributes.len() {
-            ir.model.attributes.reserve(attributes.len() - done_attrs);
-            for attr in attributes.into_iter().skip(done_attrs) {
-                ir.model.attributes.push(rewrite.rewrite(attr)?);
-            }
+                chunk
+                    .iter()
+                    .map(|attribute| rewrite.rewrite(attribute.clone()).ok())
+                    .collect::<Option<Vec<_>>>()
+            })
+        } else {
+            Vec::new()
+        };
+        let done = rewritten.iter().map(Vec::len).sum();
+        ir.model.attributes.reserve(attributes.len());
+        ir.model.attributes.extend(rewritten.into_iter().flatten());
+        for attribute in attributes.into_iter().skip(done) {
+            ir.model.attributes.push(rewrite.rewrite(attribute)?);
         }
         *joints = std::mem::take(joints)
             .into_iter()

@@ -5,6 +5,7 @@
 use serde::{ser::SerializeMap, Deserialize, Serialize};
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::parallelism::{parallelism, Schedule};
 use cadmpeg_ir::native::catalogue::{Catalogue, FamilyRow, Phase};
 
 use std::cell::LazyCell;
@@ -94,108 +95,27 @@ impl Serialize for LaneArenaView<'_> {
 }
 
 const SERIALIZE_CHUNK: usize = 512;
-const NATIVE_PAR_MIN: usize = SERIALIZE_CHUNK;
 const NATIVE_PAR_BYTES: usize = 256 * 1024;
 
-fn set_arena_forked<T: Serialize + Sync>(
+/// Store the records of a family that can hold few but large ones: on workers
+/// where they are many, or where their `estimated_bytes` reach
+/// [`NATIVE_PAR_BYTES`].
+fn set_arena_of_large_records<T: Serialize + Sync>(
     namespace: &mut cadmpeg_ir::native::NativeNamespace,
     ctx: &DecodeContext<'_>,
     name: &str,
     records: &[T],
+    estimated_bytes: Option<usize>,
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    set_arena_forked_with_estimate(
-        namespace,
-        ctx,
-        name,
-        records,
-        cadmpeg_core::parallelism::Schedule::default(),
-        records.len().checked_mul(256),
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn set_arena_forked_with_schedule<T: Serialize + Sync>(
-    namespace: &mut cadmpeg_ir::native::NativeNamespace,
-    ctx: &DecodeContext<'_>,
-    name: &str,
-    records: &[T],
-    schedule: cadmpeg_core::parallelism::Schedule,
-) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    set_arena_forked_with_estimate(
-        namespace,
-        ctx,
-        name,
-        records,
-        schedule,
-        records.len().checked_mul(256),
-    )
-}
-
-fn set_arena_forked_with_estimate<T: Serialize + Sync>(
-    namespace: &mut cadmpeg_ir::native::NativeNamespace,
-    ctx: &DecodeContext<'_>,
-    name: &str,
-    records: &[T],
-    schedule: cadmpeg_core::parallelism::Schedule,
-    total_estimated_bytes: Option<usize>,
-) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    let bytes_trigger = total_estimated_bytes.is_none_or(|bytes| bytes >= NATIVE_PAR_BYTES);
-    if records.len() <= 1
-        || schedule.runs_serially()
-        || (records.len() < NATIVE_PAR_MIN && !bytes_trigger)
-    {
-        return namespace.set_arena_from(ctx, name, records.iter());
-    }
-    let effective_schedule = if records.len() < NATIVE_PAR_MIN {
-        cadmpeg_core::parallelism::Schedule {
-            serial_span: std::time::Duration::ZERO,
-            workers: schedule.workers.min(4),
-        }
+    let (schedule, chunk) = if records.len() >= SERIALIZE_CHUNK {
+        (Schedule::default(), SERIALIZE_CHUNK)
     } else {
-        schedule
+        let workers = parallelism().min(4);
+        let schedule = Schedule::at_once(workers)
+            .when(estimated_bytes.is_none_or(|bytes| bytes >= NATIVE_PAR_BYTES));
+        (schedule, records.len().div_ceil(workers).max(1))
     };
-    let workers = effective_schedule.workers.max(1);
-    let chunk_size = if records.len() >= NATIVE_PAR_MIN {
-        SERIALIZE_CHUNK
-    } else {
-        records.len().div_ceil(workers).max(1)
-    };
-    let chunks = records.chunks(chunk_size).collect::<Vec<_>>();
-    let converted = ctx.map_ordered_with(effective_schedule, &chunks, |ctx, chunk| {
-        cadmpeg_ir::native::arena_from(
-            ctx,
-            chunk.iter().map(Ok::<_, cadmpeg_ir::NativeConvertError>),
-        )
-    });
-    let mut arena = Vec::new();
-    if arena.try_reserve_exact(records.len()).is_err() {
-        return namespace.set_arena_from(ctx, name, records.iter());
-    }
-    for (index, chunk) in converted.into_iter().enumerate() {
-        let source = match chunk {
-            Ok(chunk) => {
-                arena.extend(chunk);
-                continue;
-            }
-            Err(cadmpeg_ir::NativeConvertError::WriteRecord { ordinal, source }) => {
-                cadmpeg_ir::NativeConvertError::WriteRecord {
-                    ordinal: index * chunk_size + ordinal,
-                    source,
-                }
-            }
-            Err(
-                source @ cadmpeg_ir::NativeConvertError::Resource(
-                    cadmpeg_core::CodecError::ResourceLimit(_),
-                ),
-            ) => return Err(source),
-            Err(source) => source,
-        };
-        return Err(cadmpeg_ir::NativeConvertError::Arena {
-            arena: name.to_owned(),
-            source: Box::new(source),
-        });
-    }
-    namespace.set_arena_records(name, arena)
+    namespace.set_arena_forked(ctx, schedule, name, records, chunk)
 }
 
 macro_rules! lane_family {
@@ -210,7 +130,13 @@ macro_rules! lane_family {
                     .iter()
                     .flat_map(|lane| lane.$field.iter())
                     .collect::<Vec<_>>();
-                set_arena_forked(namespace, ctx, row.arena, &records)
+                namespace.set_arena_forked(
+                    ctx,
+                    Schedule::default(),
+                    row.arena,
+                    &records,
+                    SERIALIZE_CHUNK,
+                )
             },
             len: |model| {
                 model
@@ -244,14 +170,7 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
                 .iter()
                 .map(HistoryArenaView)
                 .collect::<Vec<_>>();
-            set_arena_forked_with_estimate(
-                namespace,
-                ctx,
-                row.arena,
-                &records,
-                cadmpeg_core::parallelism::Schedule::default(),
-                estimated_bytes,
-            )
+            set_arena_of_large_records(namespace, ctx, row.arena, &records, estimated_bytes)
         },
         len: |model| model.feature_histories.len(),
         counts_toward_emptiness: true,
@@ -261,7 +180,13 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
-            set_arena_forked(namespace, ctx, row.arena, &model.pmi_dimensions)
+            namespace.set_arena_forked(
+                ctx,
+                Schedule::default(),
+                row.arena,
+                &model.pmi_dimensions,
+                SERIALIZE_CHUNK,
+            )
         },
         len: |model| model.pmi_dimensions.len(),
         counts_toward_emptiness: true,
@@ -276,7 +201,13 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
                 .iter()
                 .flat_map(|history| history.configurations.iter())
                 .collect::<Vec<_>>();
-            set_arena_forked(namespace, ctx, row.arena, &records)
+            namespace.set_arena_forked(
+                ctx,
+                Schedule::default(),
+                row.arena,
+                &records,
+                SERIALIZE_CHUNK,
+            )
         },
         len: |model| {
             model
@@ -297,7 +228,13 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
                 .iter()
                 .flat_map(|history| history.features.iter())
                 .collect::<Vec<_>>();
-            set_arena_forked(namespace, ctx, row.arena, &records)
+            namespace.set_arena_forked(
+                ctx,
+                Schedule::default(),
+                row.arena,
+                &records,
+                SERIALIZE_CHUNK,
+            )
         },
         len: |model| {
             model
@@ -326,14 +263,7 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
                 .iter()
                 .map(LaneArenaView)
                 .collect::<Vec<_>>();
-            set_arena_forked_with_estimate(
-                namespace,
-                ctx,
-                row.arena,
-                &records,
-                cadmpeg_core::parallelism::Schedule::default(),
-                estimated_bytes,
-            )
+            set_arena_of_large_records(namespace, ctx, row.arena, &records, estimated_bytes)
         },
         len: |model| model.feature_input_lanes.len(),
         counts_toward_emptiness: true,

@@ -76,6 +76,9 @@ pub(crate) enum SolidcraftLossCode {
     SketchPlaneUnresolved,
     /// A sketch constraint has no neutral family.
     SketchConstraintNative,
+    /// A field of a native feature or relation is too long, or has no value
+    /// form, for a native option.
+    NativeValueOmitted,
     /// A joint has no neutral form.
     AssemblyJointUnresolved,
     /// A joint names an occurrence inside a component that is placed several
@@ -155,6 +158,7 @@ impl SolidcraftLossCode {
         Self::SketchCurveUntyped,
         Self::SketchPlaneUnresolved,
         Self::SketchConstraintNative,
+        Self::NativeValueOmitted,
         Self::AssemblyJointUnresolved,
         Self::AssemblyJointCopyAssumed,
         Self::AssemblyJointLimitsUnread,
@@ -209,6 +213,7 @@ impl SolidcraftLossCode {
             Self::SketchCurveUntyped => "history.sketch-curve-untyped",
             Self::SketchPlaneUnresolved => "history.sketch-plane-unresolved",
             Self::SketchConstraintNative => "history.sketch-constraint-native",
+            Self::NativeValueOmitted => "history.native-value-omitted",
             Self::AssemblyJointUnresolved => "assembly.joint-unresolved",
             Self::AssemblyJointCopyAssumed => "assembly.joint-copy-assumed",
             Self::AssemblyJointLimitsUnread => "assembly.joint-limits-unread",
@@ -270,6 +275,7 @@ impl SolidcraftLossCode {
             | Self::SketchCurveUntyped
             | Self::SketchPlaneUnresolved
             | Self::SketchConstraintNative
+            | Self::NativeValueOmitted
             | Self::AssemblyJointUnresolved
             | Self::AssemblyJointCopyAssumed
             | Self::AssemblyJointLimitsUnread
@@ -305,6 +311,7 @@ impl SolidcraftLossCode {
             | Self::SketchCurveUntyped
             | Self::SketchPlaneUnresolved
             | Self::SketchConstraintNative
+            | Self::NativeValueOmitted
             | Self::SplitSideInferred
             | Self::WriterHistoryStepFallback
             | Self::WriterPresentationFeatureOmitted
@@ -421,6 +428,7 @@ mod tests {
                 "history.sketch-curve-untyped",
                 "history.sketch-plane-unresolved",
                 "history.sketch-constraint-native",
+                "history.native-value-omitted",
                 "assembly.joint-unresolved",
                 "assembly.joint-copy-assumed",
                 "assembly.joint-limits-unread",

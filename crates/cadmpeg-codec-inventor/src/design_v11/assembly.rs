@@ -436,7 +436,10 @@ mod tests {
             &mut losses
         )
         .expect("projection"));
-        cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.design, "inventor");
+        cadmpeg_ir::design::projection::name_sketch_owners(
+            &mut ir.design,
+            &cadmpeg_ir::codec_id!("inventor"),
+        );
         assert!(
             matches!(&ir.design.features[0].definition.operation, FeatureOperation::Sketch(id) if id == &sketch)
         );
@@ -527,7 +530,10 @@ mod tests {
             &mut Vec::new()
         )
         .expect("datum projection"));
-        cadmpeg_ir::design::projection::name_sketch_owners(&mut plane_ir.design, "inventor");
+        cadmpeg_ir::design::projection::name_sketch_owners(
+            &mut plane_ir.design,
+            &cadmpeg_ir::codec_id!("inventor"),
+        );
         let plane_feature = plane_ir
             .design
             .features

@@ -2,6 +2,7 @@
 //! Bounded `FCStd` archive scanning and physical byte accounting.
 
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::parallelism::Schedule;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -495,7 +496,8 @@ pub(crate) fn entry_records<'a>(
         };
         readable.push((entry, bytes));
     }
-    let built = crate::parallel::ordered(&readable, |&(entry, bytes)| {
+    let built = Schedule::default().map(readable.len(), |at| {
+        let (entry, bytes) = readable[at];
         let owners = references
             .get(entry.name.as_str())
             .map_or(&[][..], Vec::as_slice);

@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use crate::history_records::fast_map::FastMap;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
@@ -205,7 +206,7 @@ pub(crate) fn resolve_scopes(
     let (scopes, evaluations) = (&ir.design.scopes, &ir.design.evaluations);
     let tasks = requests.iter().zip(metas).zip(owned).collect();
     let workers = cadmpeg_core::parallelism::available_helpers() + 1;
-    let walks = run_owned(workers, tasks, |((request, meta), owned)| {
+    let walks = Schedule::at_once(workers).map_owned(tasks, |((request, meta), owned)| {
         let mut walked = Walked::default();
         let states = meta.and_then(|meta| {
             ScopeStates::build(
@@ -251,37 +252,6 @@ pub(crate) fn resolve_scopes(
         resolved.push(ScopePicks { walked, derived });
     }
     Ok(resolved)
-}
-
-/// Run `work` once on each of `tasks`, on up to `workers` threads, and return
-/// the results in the order of `tasks`.
-fn run_owned<T: Send, R: Send>(
-    workers: usize,
-    tasks: Vec<T>,
-    work: impl Fn(T) -> R + Sync,
-) -> Vec<R> {
-    let tasks: Vec<_> = tasks
-        .into_iter()
-        .map(|task| std::sync::Mutex::new(Some(task)))
-        .collect();
-    let run = |at: usize| {
-        let task = tasks
-            .get(at)?
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()?;
-        Some(work(task))
-    };
-    let schedule = cadmpeg_core::parallelism::Schedule {
-        serial_span: std::time::Duration::ZERO,
-        workers,
-    };
-    let ran = schedule.ordered(tasks.len(), run, || Some(()), |(), at| run(at));
-    ran.serial
-        .into_iter()
-        .chain(ran.parallel)
-        .flatten()
-        .collect()
 }
 
 /// What the resolution of the picks of one scope states beside the model.
@@ -504,13 +474,14 @@ impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
             cadmpeg_core::parallelism::available_helpers() + 1
         };
         let chunk_len = owned.len().div_ceil(workers).max(1);
-        let chunks = run_owned(workers, owned.chunks_mut(chunk_len).collect(), |chunk| {
-            let mut walked = Walked::default();
-            for (feature, stream, scope_record_index) in chunk {
-                walk_feature_in_scope(feature, stream, *scope_record_index, self, &mut walked)?;
-            }
-            Ok::<_, CodecError>(walked)
-        });
+        let chunks =
+            Schedule::at_once(workers).map_owned(owned.chunks_mut(chunk_len).collect(), |chunk| {
+                let mut walked = Walked::default();
+                for (feature, stream, scope_record_index) in chunk {
+                    walk_feature_in_scope(feature, stream, *scope_record_index, self, &mut walked)?;
+                }
+                Ok::<_, CodecError>(walked)
+            });
         for chunk in chunks {
             walked.append(chunk?);
         }

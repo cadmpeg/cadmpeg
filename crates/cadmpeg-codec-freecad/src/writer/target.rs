@@ -11,6 +11,7 @@ use std::collections::HashSet;
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::dialect::DialectId;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     carried_source_losses, edit_dropped, edit_unverified,
@@ -485,8 +486,8 @@ fn read_entries(
             }
         }
     }
-    let checked = crate::parallel::ordered(&read, |(_, record)| {
-        record.as_ref().and_then(StoredEntry::check)
+    let checked = Schedule::default().map(read.len(), |at| {
+        read[at].1.as_ref().and_then(StoredEntry::check)
     });
     let mut records = Vec::with_capacity(read.len());
     let mut unreadable = Vec::new();

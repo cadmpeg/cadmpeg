@@ -23,6 +23,7 @@ use crate::history_records::same_axis_line;
 use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -206,7 +207,7 @@ where
                 .collect();
             let chunk_size = (active_locked.len() / workers).clamp(4, 32);
             let chunks: Vec<_> = active_locked.chunks(chunk_size).collect();
-            let bound = crate::scoped::ordered(chunks.len(), |ci| {
+            let bound = Schedule::at_once(workers).map(chunks.len(), |ci| {
                 let mut topology_queries = TopologyQueryCache::default();
                 let mut local_first = None;
                 let mut readings = Vec::new();

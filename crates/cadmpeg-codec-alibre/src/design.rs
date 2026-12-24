@@ -1371,13 +1371,7 @@ pub(crate) fn project(
     for (at, feature) in history.features.iter().enumerate() {
         if let Operation::SpatialSketch(sketch) = &feature.operation {
             let id = mint::<SpatialSketchId>("spatial-sketch", sketch.record)?;
-            let source_name = match NonBlankString::new(sketch.name.clone()) {
-                Some(name) => NativeOption::Text(Dimension::Literal(name)),
-                None => NativeOption::Blank(
-                    cadmpeg_ir::design::options::BlankText::new(sketch.name.clone())
-                        .ok_or_else(|| invalid("a spatial sketch name has invalid text"))?,
-                ),
-            };
+            let source_name = NativeOption::text(sketch.name.as_str());
             spatial_sketches.push(SpatialSketch {
                 id: id.clone(),
                 owner: projection.features[at].clone(),

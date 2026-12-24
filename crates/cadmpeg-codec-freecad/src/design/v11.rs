@@ -770,6 +770,20 @@ impl<'a> Source<'a> {
         self.properties.get(&(object, name)).copied()
     }
 
+    /// The properties that each of `objects` stores, by name.
+    fn stored_by(&self, objects: &BTreeSet<&str>) -> HashMap<&'a str, Vec<&'a PropertyRecord>> {
+        let mut stored = HashMap::<_, Vec<_>>::new();
+        for (&(owner, _), &property) in &self.properties {
+            if objects.contains(owner) && !property.is_transient() {
+                stored.entry(owner).or_default().push(property);
+            }
+        }
+        for owned in stored.values_mut() {
+            owned.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+        }
+        stored
+    }
+
     /// The `Label` that object `object` stores, its user-visible name.
     fn label(&self, object: &str) -> Option<String> {
         self.property(object, "Label")?.label().map(str::to_owned)

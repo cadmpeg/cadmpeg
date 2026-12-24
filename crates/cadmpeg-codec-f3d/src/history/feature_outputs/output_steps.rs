@@ -10,6 +10,7 @@ use crate::history_records::fast_map::FastSet;
 use crate::history_records::{
     AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory, AsmTopologyScope,
 };
+use cadmpeg_core::parallelism::Schedule;
 use std::collections::HashMap;
 use std::sync::{Condvar, Mutex, PoisonError};
 
@@ -254,7 +255,7 @@ fn chunked_outputs(
                 });
             })
         });
-        let chunks = crate::scoped::ordered(chunk_count, |chunk| {
+        let chunks = Schedule::at_once(cadmpeg_core::parallelism()).map(chunk_count, |chunk| {
             let start = chunk * chunk_len;
             let end = ((chunk + 1) * chunk_len).min(len);
             if start >= end {

@@ -505,7 +505,7 @@ pub(super) fn read<'a>(
     } else if let Some(root) = root {
         cadmpeg_ir::design::projection::project_layer(
             ctx,
-            "Onshape assembly",
+            &cadmpeg_ir::codec_id!("onshape"),
             &mut model.ir,
             &mut report.notes,
             |ir, notes| {

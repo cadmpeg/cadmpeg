@@ -30,6 +30,7 @@ type HashMap<K, V> = std::collections::HashMap<K, V, FastBuildHasher>;
 type HashSet<T> = std::collections::HashSet<T, FastBuildHasher>;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
@@ -1460,6 +1461,9 @@ fn snapshot(
 /// Rows of one fork of [`Restate::arena`].
 const RESTATE_CHUNK: usize = 256;
 
+/// Records of an arena that one worker keys by content at a time.
+const KEY_CHUNK: usize = 256;
+
 /// The rewrite of the rows of one snapshot to the ids of its state.
 struct Restate<'s, 'c> {
     ctx: &'s DecodeContext<'c>,
@@ -1865,7 +1869,7 @@ impl BaseKeyCache {
         macro_rules! fill {
             ($($arena:ident),*) => {$( {
                 let missing = side.records.$arena.iter().filter(|row| !self.0.contains_key(row.record_identity())).collect::<Vec<_>>();
-                let keys = crate::parallel::ordered_fine(&missing, |row| {
+                let keys = Schedule::default().map_chunks(&missing, KEY_CHUNK, |row| {
                     let mut key = Key::new(&unmapped, None);
                     row.content(side, &mut key).map(|()| key.finish().0)
                 });
@@ -1945,7 +1949,7 @@ fn pair_by_content<'a, T: Carrier + Sync>(
         .collect::<Vec<_>>();
     let keyed = {
         let map = &*map;
-        crate::parallel::ordered_fine(&due_now, |&index| {
+        Schedule::default().map_chunks(&due_now, KEY_CHUNK, |&index| {
             let mut key = Key::recording_misses(map);
             rows[index]
                 .content(side, &mut key)
@@ -2150,7 +2154,7 @@ fn couple<'a>(
     let sinks = [nodes.len(), nodes.len() + 1];
     let mut colors = Vec::with_capacity(nodes.len() + 2);
     let mut successors = Vec::with_capacity(nodes.len() + 2);
-    let keyed = crate::parallel::ordered_fine(&nodes, |&(_, _, value, new)| {
+    let keyed = Schedule::default().map_chunks(&nodes, KEY_CHUNK, |&(_, _, value, new)| {
         let open = |id: &str| {
             place.get(&(new, id)).copied().or_else(|| {
                 place

@@ -747,7 +747,7 @@ pub(in super::super) fn build_ir(
     if ctx.depth() >= DecodeDepth::Design {
         cadmpeg_ir::design::projection::project_layer(
             ctx,
-            "creo",
+            &cadmpeg_ir::codec_id!("creo"),
             &mut ir,
             &mut transfer_losses,
             |ir, losses| {

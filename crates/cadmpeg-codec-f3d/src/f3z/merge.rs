@@ -2,6 +2,7 @@
 //! Shared product definitions and instance trees for decoded F3Z members.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{EntityRewrite, Model};
 use cadmpeg_ir::native::NativeToken;
@@ -593,10 +594,7 @@ impl MergeSession<'_, '_> {
         }
         let part = match self.archive.members.get(names.path) {
             None => {
-                let error = crate::loss::give_up_error(
-                    Cause::Undecoded,
-                    "F3Z member is not an F3D document",
-                );
+                let error = Cause::Undecoded.error("F3Z member is not an F3D document");
                 let entry =
                     self.scan
                         .give_up_entry(self.ctx, names.path, Cause::Undecoded, error)?;
@@ -2238,12 +2236,6 @@ fn extend_native(
     mut component: Native,
     occurrence: &str,
 ) -> Result<(), CodecError> {
-    struct Chunk {
-        arena_pos: usize,
-        name: &'static str,
-        start: usize,
-        end: usize,
-    }
     let Some(mut source) = component.own_remove(token) else {
         return Ok(());
     };
@@ -2261,71 +2253,48 @@ fn extend_native(
             arenas.push((name, key, records));
         }
     }
-    let workers = cadmpeg_core::parallelism();
-    let total: usize = arenas.iter().map(|(_, _, records)| records.len()).sum();
-    if workers > 1 && total >= 16 {
-        let chunk_size = (total / workers).clamp(16, 128);
-        let mut chunks = Vec::new();
-        for (arena_pos, &(name, _, ref records)) in arenas.iter().enumerate() {
-            let mut start = 0;
-            while start < records.len() {
-                let end = (start + chunk_size).min(records.len());
-                chunks.push(Chunk {
-                    arena_pos,
-                    name,
-                    start,
-                    end,
-                });
-                start = end;
-            }
-        }
-        let forks = ctx.fork_each(workers, &chunks, |local, chunk| {
-            arenas[chunk.arena_pos].2[chunk.start..chunk.end]
-                .iter()
-                .map(|record| {
-                    rescope_record(local, record, chunk.name, &|text| rescope(text, occurrence))
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .ok()
-        });
-        let mut out_arenas: Vec<Vec<NativeRecord>> = arenas
+    let mut rescoped = arenas
+        .iter()
+        .map(|(_, _, records)| Vec::with_capacity(records.len()))
+        .collect::<Vec<Vec<NativeRecord>>>();
+    let sources = arenas
+        .iter()
+        .map(|(name, _, records)| (*name, records.as_slice()))
+        .collect::<Vec<_>>();
+    for (at, records) in map_arena_chunks(ctx, &sources, |ctx, name, records| {
+        records
             .iter()
-            .map(|(_, _, records)| Vec::with_capacity(records.len()))
-            .collect();
-        let mut committed = 0usize;
-        for (chunk, fork) in chunks.iter().zip(forks) {
-            if !ctx.commit_fork(&fork) {
-                break;
-            }
-            out_arenas[chunk.arena_pos].extend(fork.value);
-            committed += 1;
-        }
-        for chunk in &chunks[committed..] {
-            for record in &arenas[chunk.arena_pos].2[chunk.start..chunk.end] {
-                out_arenas[chunk.arena_pos].push(rescope_record(
-                    ctx,
-                    record,
-                    chunk.name,
-                    &|text| rescope(text, occurrence),
-                )?);
-            }
-        }
-        for ((_, key, _), rescoped) in arenas.into_iter().zip(out_arenas) {
-            let arena = target.arenas_mut().entry(key).or_default();
-            arena.extend(rescoped);
-        }
-        return Ok(());
+            .map(|record| rescope_record(ctx, record, name, &|text| rescope(text, occurrence)))
+            .collect::<Result<Vec<_>, _>>()
+    })? {
+        rescoped[at].extend(records);
     }
-
-    for (name, key, records) in arenas {
-        let arena = target.arenas_mut().entry(key).or_default();
-        for record in records {
-            arena.push(rescope_record(ctx, &record, name, &|text| {
-                rescope(text, occurrence)
-            })?);
-        }
+    for ((_, key, _), records) in arenas.into_iter().zip(rescoped) {
+        target.arenas_mut().entry(key).or_default().extend(records);
     }
     Ok(())
+}
+
+/// Runs `run` of the name and each chunk of the records of `arenas` on forks
+/// of `ctx` ([`DecodeContext::try_map_ordered_with`]). Returns each result
+/// with the position of its arena, in the order of the records.
+pub(super) fn map_arena_chunks<T: Send>(
+    ctx: &DecodeContext<'_>,
+    arenas: &[(&str, &[NativeRecord])],
+    run: impl Fn(&DecodeContext<'_>, &str, &[NativeRecord]) -> Result<T, CodecError> + Sync,
+) -> Result<Vec<(usize, T)>, CodecError> {
+    let workers = cadmpeg_core::parallelism();
+    let total: usize = arenas.iter().map(|(_, records)| records.len()).sum();
+    let size = (total / workers).clamp(16, 128);
+    let chunks = arenas
+        .iter()
+        .enumerate()
+        .flat_map(|(at, (_, records))| records.chunks(size).map(move |chunk| (at, chunk)))
+        .collect::<Vec<_>>();
+    let schedule = Schedule::at_once(workers).when(total >= 16);
+    ctx.try_map_ordered_with(schedule, &chunks, |ctx, &(at, chunk)| {
+        Ok((at, run(ctx, arenas[at].0, chunk)?))
+    })
 }
 
 /// Rescopes one native record's identity and every identity it references.

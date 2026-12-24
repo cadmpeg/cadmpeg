@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth, Product, View};
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -605,10 +606,12 @@ fn decode_result(
     }
     let given_up = retention.take_given_up();
     retention.apply(&mut source_fidelity)?;
-    for part in given_up {
-        body.losses
-            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
-    }
+    body.losses.extend(GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+    )?);
     Ok(Decoded {
         ir,
         body,
@@ -2423,21 +2426,11 @@ fn collect_display_sections_with_workers<'s>(
     max_workers: usize,
 ) -> Result<CollectedDisplaySections<'s>, CodecError> {
     let sections: Vec<_> = scan.sections().collect();
-    let workers = max_workers.min(sections.len());
-    let mut display_sections = if workers > 1 && sections.len() >= 4 {
-        ctx.fork_prefix(workers, &sections, |fork_ctx, &section| {
-            crate::tessellation::section_display_faces(fork_ctx, section)
-                .ok()
-                .map(|faces| (section, faces))
-        })
-    } else {
-        Vec::new()
-    };
-    for &section in &sections[display_sections.len()..] {
+    let schedule = Schedule::at_once(max_workers).when(sections.len() >= 4);
+    ctx.try_map_ordered_with(schedule, &sections, |ctx, &section| {
         let faces = crate::tessellation::section_display_faces(ctx, section)?;
-        display_sections.push((section, faces));
-    }
-    Ok(display_sections)
+        Ok((section, faces))
+    })
 }
 
 fn display_binding_channels(
@@ -2669,17 +2662,9 @@ fn push_display_meshes_with_schedule(
             });
             (key, verdict)
         };
-        let joins = schedule.ordered(face_count, join, || Some(()), |(), index| join(index));
+        let joins = schedule.map(face_count, join);
         let ordinal = display.ordinal();
-        let slots = display_faces
-            .into_iter()
-            .map(|face| std::sync::Mutex::new(Some(face)))
-            .collect::<Vec<_>>();
-        let build = |index: usize| {
-            let face = slots[index]
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()?;
+        let build = |(index, face): (usize, crate::tessellation::DisplayFace)| {
             let id = format!("sldprt:displaylist:record#{ordinal}:{index}");
             let invalid = |error: &dyn std::fmt::Display| {
                 CodecError::malformed(format_args!("invalid display tessellation: {error}"))
@@ -2693,13 +2678,11 @@ fn push_display_meshes_with_schedule(
                         .map_err(|error| invalid(&error))?;
                     Ok((tessellation_id, tessellation))
                 });
-            Some((face.table.start(), id, built))
+            (face.table.start(), id, built)
         };
-        let meshes = schedule.ordered(face_count, build, || Some(()), |(), index| build(index));
-        let joins = joins.serial.into_iter().chain(joins.parallel);
-        let meshes = meshes.serial.into_iter().chain(meshes.parallel).flatten();
+        let meshes = schedule.map_owned(display_faces.into_iter().enumerate().collect(), build);
         for (table_index, ((table_start, id, built), (face_key, verdict))) in
-            meshes.zip(joins).enumerate()
+            meshes.into_iter().zip(joins).enumerate()
         {
             if let Some(key) = face_key {
                 face_key_bindings.push(crate::tessellation::FaceKeyBinding {
@@ -4383,7 +4366,10 @@ fn project_design(
     })?;
     match result {
         Ok(mut projection) => {
-            cadmpeg_ir::design::projection::name_sketch_owners(&mut projection.design, "sldprt");
+            cadmpeg_ir::design::projection::name_sketch_owners(
+                &mut projection.design,
+                &cadmpeg_ir::codec_id!("sldprt"),
+            );
             ir.design = std::mem::take(&mut projection.design);
             if let Some(root) = projection.root.take() {
                 ir.model.product_definitions.push(root);

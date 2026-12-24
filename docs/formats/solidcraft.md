@@ -380,6 +380,9 @@ are tracked in [`solidcraft-open-items.md`](solidcraft-open-items.md) (SC-08).
 format. Each decodes as a native operation of its kind, with its scalar
 fields (`position`, `direction`, `height`, `width`, `thickness`, and so on)
 and its parameter names. Each is charged `solidcraft/history.features-undecoded`.
+A field of any native operation that has no native option form, such as a list
+longer than an option holds, stays in the retained document, and one
+`solidcraft/history.native-value-omitted` loss of the feature names it.
 Their geometry is in the model cache, so the body they make decodes; only the
 operation is native. A neutral form needs an operation in the IR, which is a
 change to the shared feature schema and is not made by this codec.
