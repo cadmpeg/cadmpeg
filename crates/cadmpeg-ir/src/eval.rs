@@ -65,6 +65,9 @@ pub mod decode;
 /// The parameter range of an edge on its curve.
 pub mod edge_range;
 
+/// The point and the tangent that describe an edge.
+pub mod edge_sample;
+
 /// Polynomial B-spline approximation of native helix paths.
 pub mod helix_nurbs;
 

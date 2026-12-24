@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source definition and placement indexes.
+use super::super::external::{sole_microversion, Reference};
 use super::{key, optional_rows, split_rows, text, Error, Report, Rows};
 use crate::archive::Bundle;
 use crate::loss::OnshapeLossCode;
@@ -22,7 +23,8 @@ pub(super) struct Index<'a> {
     pub names: BTreeMap<(String, String, String), usize>,
     pub studios: BTreeMap<StudioKey, usize>,
     pub native_features: BTreeMap<(String, String), &'a Value>,
-    external: BTreeMap<StudioKey, Option<&'a str>>,
+    /// The `external` entries of each Part Studio.
+    external: BTreeMap<StudioKey, Vec<Reference<'a>>>,
     pinned: String,
     document: String,
 }
@@ -56,19 +58,11 @@ impl<'a> Index<'a> {
         for row in source_rows(manifest, "external", None, report) {
             ctx.charge_entities(1, "Onshape external reference index")?;
             let studio = index.studio_key(row);
-            let microversion = row
-                .get("microversionId")
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty());
             index
                 .external
                 .entry(studio)
-                .and_modify(|known| {
-                    if *known != microversion {
-                        *known = None;
-                    }
-                })
-                .or_insert(microversion);
+                .or_default()
+                .push(Reference::of(row));
         }
         for (position, row) in source_rows(
             definition.get("rootAssembly").unwrap_or(&Value::Null),
@@ -258,11 +252,30 @@ impl<'a> Index<'a> {
     }
 
     /// The stated document microversion. An empty value is an omitted one;
-    /// an omitted value is the external reference entry's.
+    /// an omitted value is the one of the external reference entries, except
+    /// those of another version.
     pub(super) fn microversion<'b>(&'b self, row: &'b Value) -> Option<&'b str> {
-        nonempty(row, "documentMicroversion")
-            .or_else(|| nonempty(row, "microversionId"))
-            .or_else(|| self.external.get(&self.studio_key(row)).copied().flatten())
+        let wanted = Reference::of(row);
+        wanted.microversion.or_else(|| {
+            let entries = self.external.get(&self.studio_key(row))?;
+            sole_microversion(
+                entries
+                    .iter()
+                    .filter(|entry| wanted.same_state(entry))
+                    .map(|entry| entry.microversion),
+            )
+        })
+    }
+    /// The state of another document that a source row names: its
+    /// microversion, or its version where no microversion is known. A row of
+    /// the bundle's own document that omits its microversion names the pinned
+    /// one.
+    pub(super) fn state<'b>(&'b self, row: &'b Value) -> Option<&'b str> {
+        self.microversion(row).or_else(|| {
+            Reference::of(row)
+                .version
+                .filter(|_| !self.local_document(row))
+        })
     }
     /// The Part Studio of a source row. An omitted or empty `documentId`
     /// names the bundle's own document.
@@ -278,7 +291,8 @@ impl<'a> Index<'a> {
     pub(super) fn local_document(&self, row: &Value) -> bool {
         nonempty(row, "documentId").is_none_or(|document| document == self.document)
     }
-    /// The identity key of a source row. The pinned document microversion,
+    /// The identity key of a source row, with the [`Self::state`] of its
+    /// document. The pinned document microversion,
     /// an omitted and an empty one share one key component, as do an
     /// omitted, empty and `default` configuration and an omitted and the
     /// bundle's own `documentId`.
@@ -289,8 +303,8 @@ impl<'a> Index<'a> {
             document,
             element,
             string(row, "partId"),
-            self.microversion(row)
-                .filter(|microversion| *microversion != self.pinned)
+            self.state(row)
+                .filter(|state| *state != self.pinned)
                 .unwrap_or("")
                 .into(),
             if configuration == "default" {
@@ -301,8 +315,50 @@ impl<'a> Index<'a> {
         ]
     }
     pub(super) fn definition_key(&self, row: &Value) -> DefinitionKey {
-        let [document, element, _, microversion, configuration] = self.reference(row);
-        [document, element, microversion, configuration]
+        let [document, element, _, state, configuration] = self.reference(row);
+        [document, element, state, configuration]
+    }
+    /// The part record of `instance`, whose own key is `reference`.
+    pub(super) fn part(&self, instance: &Value, reference: ReferenceKey) -> Option<&'a Value> {
+        self.recorded(&self.parts, instance, reference, 3)
+    }
+    /// The subassembly definition of `instance` with its position.
+    pub(super) fn subassembly(&self, instance: &Value) -> Option<(usize, &'a Value)> {
+        self.recorded(
+            &self.subassemblies,
+            instance,
+            self.definition_key(instance),
+            2,
+        )
+    }
+    /// The record in `records` of `instance`, whose own key is `key` with the
+    /// state of its document at `state`. A record that names no document
+    /// state is the record of each version. An instance of another document
+    /// that names no state has the one record that differs in the state
+    /// alone.
+    fn recorded<const N: usize, T: Copy>(
+        &self,
+        records: &BTreeMap<[String; N], T>,
+        instance: &Value,
+        mut key: [String; N],
+        state: usize,
+    ) -> Option<T> {
+        if let Some(record) = records.get(&key) {
+            return Some(*record);
+        }
+        if self.microversion(instance).is_some() || self.local_document(instance) {
+            return None;
+        }
+        if !key[state].is_empty() {
+            key[state].clear();
+            return records.get(&key).copied();
+        }
+        let mut others = records
+            .range::<[String; N], _>(&key..)
+            .take_while(|(other, _)| other[..state] == key[..state])
+            .filter(|(other, _)| other[state + 1..] == key[state + 1..])
+            .map(|(_, record)| *record);
+        others.next().filter(|_| others.next().is_none())
     }
 }
 

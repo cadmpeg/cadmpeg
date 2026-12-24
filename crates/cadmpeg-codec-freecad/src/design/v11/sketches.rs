@@ -350,11 +350,7 @@ pub(super) fn project(
             .collect(),
         stateless: features
             .iter()
-            .filter(|feature| {
-                feature.definition.operation.cannot_change_state()
-                    || texts.sketch(&feature.id).is_some()
-                    || matches!(feature.suppressed, Some(Dimension::Literal(true)))
-            })
+            .filter(|feature| feature.is_stateless() || texts.sketch(&feature.id).is_some())
             .map(|feature| feature.id.clone())
             .collect(),
         placing: features

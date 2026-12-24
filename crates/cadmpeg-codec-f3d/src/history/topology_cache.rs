@@ -3,7 +3,7 @@
 use super::cache::SnapshotCache;
 use super::loop_index::LoopIndex;
 use super::selection::EdgeContextIndex;
-use super::topology_rows::KeyedRows;
+use super::topology_rows::{unique_rows, KeyedRows};
 use crate::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology};
 use std::collections::{HashMap, HashSet};
 
@@ -45,14 +45,12 @@ impl VertexBoundaryIndex {
 }
 
 pub(super) fn endpoint_index(topology: &AsmHistoricalTopology) -> EdgeEndpoints {
-    let mut endpoints = FastMap::default();
-    for edge in &topology.edge_vertices {
-        endpoints
-            .entry(edge.edge)
-            .and_modify(|value| *value = None)
-            .or_insert(Some([edge.start_vertex, edge.end_vertex]));
-    }
-    endpoints
+    unique_rows(
+        topology
+            .edge_vertices
+            .iter()
+            .map(|edge| (edge.edge, [edge.start_vertex, edge.end_vertex])),
+    )
 }
 
 /// The rows of one state that lead from a face over its loops and coedges to

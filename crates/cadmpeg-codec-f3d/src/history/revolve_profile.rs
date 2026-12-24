@@ -10,7 +10,8 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::topology_cache::FaceBoundaries;
+use super::face_points::FacePoints;
+use super::topology_rows::KeyedRows;
 use crate::design::feature_project::revolve::runs_against_plane;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::revolutions::Revolution;
@@ -73,7 +74,8 @@ fn against(
     tolerances: (f64, f64),
 ) -> Option<bool> {
     let mut normal: Option<Vector3> = None;
-    let boundaries = FaceBoundaries::new(topology);
+    let face_points = FacePoints::new(topology);
+    let samples = KeyedRows::new(&topology.edge_samples);
     let mut points = Vec::new();
     for slot in slots {
         let outward = topology.outward_normal(*slot)?.unit()?;
@@ -82,52 +84,14 @@ fn against(
             Some(held) if 1.0 - held.dot(outward) <= EPS_SAME_NORMAL => {}
             Some(_) => return None,
         }
-        points.extend(face_points(topology, &boundaries, *slot));
+        points.extend(face_points.stated(*slot));
+        face_points.visit_edges(*slot, |edge| {
+            let sample = edge.and_then(|edge| samples.first(edge));
+            points.extend(sample.map(|sample| sample.interior));
+            Some(())
+        });
     }
     runs_against_plane(axis, normal?, points, reversed, tolerances)
-}
-
-/// The vertices of the boundary of a face, and the interior sample of each of
-/// its edges.
-fn face_points(
-    topology: &AsmHistoricalTopology,
-    boundaries: &FaceBoundaries<'_>,
-    face: i64,
-) -> Vec<Point3> {
-    let position = |vertex: i64| {
-        let point = topology
-            .vertex_points
-            .iter()
-            .find(|binding| binding.entity == vertex)?
-            .carrier;
-        topology
-            .point_positions
-            .iter()
-            .find(|held| held.point == point)
-            .map(|held| held.position)
-    };
-    let mut points = Vec::new();
-    for edge in boundaries.stated_edges(face) {
-        for ends in topology
-            .edge_vertices
-            .iter()
-            .filter(|ends| ends.edge == edge)
-        {
-            points.extend(
-                [ends.start_vertex, ends.end_vertex]
-                    .into_iter()
-                    .filter_map(position),
-            );
-        }
-        points.extend(
-            topology
-                .edge_samples
-                .iter()
-                .filter(|sample| sample.edge == edge)
-                .map(|sample| sample.interior),
-        );
-    }
-    points
 }
 
 #[cfg(test)]

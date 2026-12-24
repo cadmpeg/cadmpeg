@@ -28,6 +28,7 @@ pub mod names;
 pub(crate) mod normalize;
 pub mod ops;
 pub mod options;
+pub mod outputs;
 pub mod parameter;
 pub mod program;
 #[doc(hidden)]

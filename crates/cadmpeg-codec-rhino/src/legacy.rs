@@ -18,7 +18,6 @@ use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry, PcurveNurbs},
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
@@ -38,6 +37,7 @@ use crate::chunks::{chunk_at, parse_header, ArchiveVersion, BoundedReader, Frami
 use crate::container::{give_up_retained, V1_RECORD_PART};
 use crate::layout::file_header;
 use crate::loss::RhinoLossCode;
+use crate::retention::SourceRetention;
 use crate::settings::MillimeterScale;
 
 const TCODE_COMMENT: u32 = 0x0000_0001;
@@ -548,15 +548,9 @@ fn retain_v1_record(
     ctx: &DecodeContext<'_>,
     data: &[u8],
     chunk: &crate::chunks::Chunk,
-    retained_bytes: &mut usize,
+    retention: &mut SourceRetention,
 ) -> Result<UnknownRecord, CodecError> {
-    let range = chunk.range();
-    let bytes = &data[range.clone()];
     ctx.charge_entities(1, "Rhino V1 source record")?;
-    let retained_end = retained_bytes.checked_add(bytes.len()).filter(|end| {
-        bytes.len() <= crate::decode::RETAINED_RECORD_CAP
-            && *end <= crate::decode::RETAINED_DOCUMENT_CAP
-    });
     let typecode = chunk.typecode.to_be_bytes();
     let header = chunk.header_start.to_be_bytes();
     let key = IdentityKey::hex_byte(typecode[0])
@@ -566,35 +560,7 @@ fn retain_v1_record(
         &cadmpeg_ir::identity_namespace!("rhino", "legacy", "record"),
         key,
     );
-    let offset = cadmpeg_core::decode::u64_from_index(range.start);
-    Ok(match retained_end {
-        Some(end) => {
-            *retained_bytes = end;
-            ctx.retain_bytes(
-                cadmpeg_core::decode::u64_from_index(bytes.len()),
-                "Rhino V1 source record bytes",
-            )?;
-            UnknownRecord::retained(id, offset, bytes.to_vec(), Vec::new())
-        }
-        None => UnknownRecord::unavailable(
-            id,
-            offset,
-            cadmpeg_core::decode::u64_from_index(bytes.len()),
-            sha256_hex(bytes),
-            Vec::new(),
-        ),
-    })
-}
-
-fn push_v1_record(
-    ctx: &DecodeContext<'_>,
-    records: &mut Vec<UnknownRecord>,
-    data: &[u8],
-    chunk: &crate::chunks::Chunk,
-    retained_bytes: &mut usize,
-) -> Result<(), CodecError> {
-    records.push(retain_v1_record(ctx, data, chunk, retained_bytes)?);
-    Ok(())
+    retention.record(ctx, id, data, chunk.range(), "Rhino V1 source record bytes")
 }
 
 /// Gives up the V1 record `chunk` for `cause` with the `code` text `message`.
@@ -2511,7 +2477,7 @@ pub(crate) fn decode_v1(
     let mut opaque_records = Vec::new();
     let mut direct_records = Vec::new();
     let mut typed_source_records = Vec::new();
-    let mut retained_bytes = 0_usize;
+    let mut retention = SourceRetention::new();
     let mut diagnostics = Vec::new();
     let mut tolerance_losses = Vec::new();
     let mut scale = MillimeterScale::IDENTITY;
@@ -2562,7 +2528,7 @@ pub(crate) fn decode_v1(
                 &mut tolerance_losses,
             );
         } else if is_v1_presentation_setting(chunk.typecode) && !chunk.short() {
-            let record = retain_v1_record(ctx, data, &chunk, &mut retained_bytes)?;
+            let record = retain_v1_record(ctx, data, &chunk, &mut retention)?;
             given_up.push(v1_record_given_up(
                 ctx,
                 data,
@@ -2636,13 +2602,7 @@ pub(crate) fn decode_v1(
                 Vec::new(),
                 vec![vertex_id],
             );
-            push_v1_record(
-                ctx,
-                &mut typed_source_records,
-                data,
-                &chunk,
-                &mut retained_bytes,
-            )?;
+            typed_source_records.push(retain_v1_record(ctx, data, &chunk, &mut retention)?);
             decoded += 1;
         } else if matches!(
             chunk.typecode,
@@ -2677,13 +2637,7 @@ pub(crate) fn decode_v1(
                         decoded_nurbs_breps += 1;
                     }
                     direct_records.push(record);
-                    push_v1_record(
-                        ctx,
-                        &mut typed_source_records,
-                        data,
-                        &chunk,
-                        &mut retained_bytes,
-                    )?;
+                    typed_source_records.push(retain_v1_record(ctx, data, &chunk, &mut retention)?);
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
@@ -2691,7 +2645,7 @@ pub(crate) fn decode_v1(
                         &mut diagnostics,
                         format_args!("V1 direct record at offset {offset}: {error}"),
                     );
-                    let record = retain_v1_record(ctx, data, &chunk, &mut retained_bytes)?;
+                    let record = retain_v1_record(ctx, data, &chunk, &mut retention)?;
                     given_up.push(v1_record_given_up(
                         ctx,
                         data,
@@ -2799,13 +2753,7 @@ pub(crate) fn decode_v1(
                         );
                         decoded_curves += 1;
                     }
-                    push_v1_record(
-                        ctx,
-                        &mut typed_source_records,
-                        data,
-                        &chunk,
-                        &mut retained_bytes,
-                    )?;
+                    typed_source_records.push(retain_v1_record(ctx, data, &chunk, &mut retention)?);
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
@@ -2813,7 +2761,7 @@ pub(crate) fn decode_v1(
                         &mut diagnostics,
                         format_args!("V1 curve at offset {offset}: {error}"),
                     );
-                    let record = retain_v1_record(ctx, data, &chunk, &mut retained_bytes)?;
+                    let record = retain_v1_record(ctx, data, &chunk, &mut retention)?;
                     given_up.push(v1_record_given_up(
                         ctx,
                         data,
@@ -2835,13 +2783,7 @@ pub(crate) fn decode_v1(
                 )
             }) {
                 Ok(()) => {
-                    push_v1_record(
-                        ctx,
-                        &mut typed_source_records,
-                        data,
-                        &chunk,
-                        &mut retained_bytes,
-                    )?;
+                    typed_source_records.push(retain_v1_record(ctx, data, &chunk, &mut retention)?);
                     decoded_breps += 1;
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -2850,7 +2792,7 @@ pub(crate) fn decode_v1(
                         &mut diagnostics,
                         format_args!("V1 Brep at offset {offset}: {error}"),
                     );
-                    let record = retain_v1_record(ctx, data, &chunk, &mut retained_bytes)?;
+                    let record = retain_v1_record(ctx, data, &chunk, &mut retention)?;
                     given_up.push(v1_record_given_up(
                         ctx,
                         data,
@@ -2877,13 +2819,7 @@ pub(crate) fn decode_v1(
                             crate::product::root_definition_id(),
                         ),
                     ));
-                    push_v1_record(
-                        ctx,
-                        &mut typed_source_records,
-                        data,
-                        &chunk,
-                        &mut retained_bytes,
-                    )?;
+                    typed_source_records.push(retain_v1_record(ctx, data, &chunk, &mut retention)?);
                     decoded_meshes += 1;
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -2892,7 +2828,7 @@ pub(crate) fn decode_v1(
                         &mut diagnostics,
                         format_args!("V1 mesh at offset {offset}: {error}"),
                     );
-                    let record = retain_v1_record(ctx, data, &chunk, &mut retained_bytes)?;
+                    let record = retain_v1_record(ctx, data, &chunk, &mut retention)?;
                     given_up.push(v1_record_given_up(
                         ctx,
                         data,
@@ -2906,7 +2842,7 @@ pub(crate) fn decode_v1(
             }
         } else {
             count_v1_omission(&mut omitted, chunk.typecode);
-            push_v1_record(ctx, &mut opaque_records, data, &chunk, &mut retained_bytes)?;
+            opaque_records.push(retain_v1_record(ctx, data, &chunk, &mut retention)?);
         }
         offset = chunk.next_offset();
     }

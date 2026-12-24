@@ -8,7 +8,7 @@ use cadmpeg_ir::design::parameter::{DeviationPair, ParameterValue, Tolerance};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::value::ValueType;
-use super::{native_flag, native_option, native_text, text_value};
+use super::{native_flag, native_option, native_text};
 use crate::native::named_value::StoredValue;
 use crate::native::properties::Properties;
 use crate::operation::ScalarKind;
@@ -100,7 +100,7 @@ pub(super) fn options(properties: &Properties<'_>, value_type: ValueType) -> Nat
     let list = if value_type == ValueType::Text {
         properties
             .texts("ListOfValues")
-            .and_then(|texts| texts.into_iter().map(text_value).collect())
+            .map(|texts| texts.into_iter().map(NativeOption::text).collect())
     } else {
         properties.reals("ListOfValues").and_then(|reals| {
             reals

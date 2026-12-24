@@ -2,6 +2,7 @@
 //! STEP target resolution and export reporting.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
@@ -349,31 +350,23 @@ fn check_replaced_agreements_on(
         })
         .map(|(idx, _)| idx)
         .collect();
-    let mut agreements = vec![None; replaced_pairs.len()];
-    if workers > 1 && !cfg!(target_arch = "wasm32") && eligible_indices.len() >= 2 {
-        let forks = context.fork_each(workers, &eligible_indices, |fork_ctx, &pair_idx| {
+    let checked = context.try_map_ordered_with(
+        Schedule::at_once(workers),
+        &eligible_indices,
+        |ctx, &pair_idx| {
             let (orig_ordinal, doc_ordinal) = replaced_pairs[pair_idx];
-            check_one(fork_ctx, orig_ordinal, doc_ordinal).ok()
-        });
-        for (&pair_idx, fork) in eligible_indices.iter().zip(forks) {
-            if !context.commit_fork(&fork) {
-                break;
-            }
-            agreements[pair_idx] = Some(fork.value);
-        }
+            check_one(ctx, orig_ordinal, doc_ordinal)
+        },
+    )?;
+    let mut agreements = vec![None; replaced_pairs.len()];
+    for (&pair_idx, disagrees) in eligible_indices.iter().zip(checked) {
+        agreements[pair_idx] = Some(disagrees);
     }
 
     let mut restore = Vec::new();
     for (pair_idx, &(orig_ordinal, doc_ordinal)) in replaced_pairs.iter().enumerate() {
         let original = &ir.geometry.edges[orig_ordinal];
-        let unknown = original
-            .curve()
-            .is_some_and(|id| prep.unknown_curves.contains(id));
-        if !unknown && recovered_edges.contains(&original.id) {
-            let disagrees = match agreements[pair_idx] {
-                Some(disagrees) => disagrees,
-                None => check_one(context, orig_ordinal, doc_ordinal)?,
-            };
+        if let Some(disagrees) = agreements[pair_idx] {
             if !disagrees || sampled_fit_set.contains(&original.id) {
                 recovered_edges.remove(&original.id);
             }

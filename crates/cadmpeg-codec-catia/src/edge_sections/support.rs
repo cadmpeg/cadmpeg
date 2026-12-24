@@ -314,7 +314,10 @@ impl<'index, 'ir> Support<'index, 'ir> {
             }
             Carrier::Solved(SolvedSurfaceGeometry::Nurbs(_)) | Carrier::Construction { .. } => near,
             Carrier::Solved(solved) => {
-                let uv = cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point);
+                let nearest = solved
+                    .nearest_point(point)
+                    .map_or(point, cadmpeg_ir::units::FinitePoint3::get);
+                let uv = cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, nearest);
                 return match uv {
                     Some(uv) => self.foot_at(ctx, uv.get()),
                     None => Ok(None),

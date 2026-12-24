@@ -763,6 +763,16 @@ impl FrameValue {
         })
     }
 
+    /// The affine map the frame states: its axes as columns, then its
+    /// origin.
+    #[must_use]
+    pub fn to_transform(&self) -> Transform {
+        let [x, y, z] = [self.x_axis, self.y_axis, self.z_axis]
+            .map(|axis| FiniteVector3::from(axis).components());
+        let origin = self.origin.coordinates();
+        Transform::from_finite_rows([0, 1, 2].map(|row| [x[row], y[row], z[row], origin[row]]))
+    }
+
     /// The right-handed frame whose z axis is `normal` and whose x axis is
     /// `u_axis`, or `None` where an axis has no unit direction.
     #[must_use]

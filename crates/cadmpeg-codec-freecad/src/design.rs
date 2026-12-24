@@ -53,11 +53,24 @@ macro_rules! required {
     };
 }
 
+/// The value of an option, or the return of the reason it leaves a sheet-metal
+/// object native.
+macro_rules! stated {
+    ($value:expr, $reason:expr) => {
+        match $value {
+            Some(value) => value,
+            None => return Ok(Err($reason)),
+        }
+    };
+}
+
+mod bend;
 mod bend_wall;
 mod binder;
 mod body;
 pub(crate) mod cell_content;
 mod combine;
+mod corner_relief;
 mod curve;
 mod datum;
 mod dressup;
@@ -85,6 +98,7 @@ mod sketch_cache;
 mod sketch_curve;
 mod stored;
 mod surface;
+mod unfold;
 pub(crate) mod v11;
 
 pub(crate) use stored::FileParameters;
@@ -259,7 +273,7 @@ pub(crate) fn transfer(
         &in_cycle,
         &attachment_owners,
     );
-    let starts_body = first_feature::starting_members(objects, &properties_by_owner);
+    let starts_body = first_feature::starting_members(ctx, objects, &properties_by_owner)?;
     let kinds = objects
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))
@@ -536,6 +550,12 @@ fn read_operation(
     Ok(match kind {
         _ if bend_wall::is_bend_wall(object, owned) => {
             Some(Read::BendWall(bend_wall::read(ctx, owned, links)?))
+        }
+        _ if corner_relief::is_corner_relief(object, owned) => {
+            Some(Read::CornerRelief(corner_relief::read(ctx, owned, links)?))
+        }
+        _ if unfold::is_unfold(object, owned) => {
+            Some(Read::Unfold(unfold::read(ctx, owned, links)?))
         }
         kind if is_body(kind) => {
             body::read(id, owned, links.feature_ids, parent_map).map(Read::Body)

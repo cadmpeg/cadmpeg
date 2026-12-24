@@ -7,8 +7,8 @@ use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
-use crate::design::profile_select::historical_face_points;
 use crate::design::trimmed_regions::TrimmedRegions;
+use crate::history::face_points::FacePoints;
 use crate::history_records::fast_map::FastMap;
 use crate::loss::F3dLossCode;
 use crate::records::{
@@ -8003,12 +8003,13 @@ fn historical_entity_positions(
             }
         }
         AsmHistoricalEntityKind::Face => {
-            let points = historical_face_points(local_id, topology)?;
+            let points = FacePoints::new(topology).complete(local_id)?;
             for point in points {
                 positions.push(point);
             }
         }
         AsmHistoricalEntityKind::Surface => {
+            let face_points = FacePoints::new(topology);
             let mut found = false;
             for binding in topology
                 .face_surfaces
@@ -8016,7 +8017,7 @@ fn historical_entity_positions(
                 .filter(|binding| binding.carrier == local_id)
             {
                 found = true;
-                let points = historical_face_points(binding.entity, topology)?;
+                let points = face_points.complete(binding.entity)?;
                 for point in points {
                     positions.push(point);
                 }
@@ -8029,8 +8030,9 @@ fn historical_entity_positions(
         | AsmHistoricalEntityKind::Region
         | AsmHistoricalEntityKind::Shell => {
             let faces = historical_owned_faces(kind, local_id, topology)?;
+            let face_points = FacePoints::new(topology);
             for face in faces {
-                let points = historical_face_points(face, topology)?;
+                let points = face_points.complete(face)?;
                 for point in points {
                     positions.push(point);
                 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned document structure and canonical arena ordering.
 
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::serde_erase::json;
 use std::borrow::Borrow;
 use std::cmp::Ordering;
@@ -786,6 +787,17 @@ macro_rules! declare_home_arenas {
                 })*
             }
 
+            fn append_arenas(&mut self, other: &mut Self) {
+                $(self.$field.append(&mut other.$field);)*
+            }
+
+            /// Keeps the records whose id `keep` selects.
+            pub(crate) fn retain_records(&mut self, keep: &dyn Fn(&str) -> bool) {
+                $(self.$field.retain(|record| {
+                    keep(crate::schema::ArenaRecord::record_identity(record))
+                });)*
+            }
+
             fn repro_select_arenas(&self, ids: &std::collections::BTreeSet<String>) -> Self {
                 use crate::schema::ArenaRecord;
                 let mut selected = Self::default();
@@ -797,14 +809,10 @@ macro_rules! declare_home_arenas {
     };
 }
 
-/// The merges of a home whose records rewrite their identities.
+/// The merge of a home whose records rewrite their identities.
 macro_rules! declare_home_rewrite {
     ($home:ident, $($field:ident: $ty:ty;)*) => {
         impl $home {
-            fn append_arenas(&mut self, other: &mut Self) {
-                $(self.$field.append(&mut other.$field);)*
-            }
-
             fn extend_rewritten_arenas<R: EntityRewrite>(
                 &mut self, other: &mut Self, rewrite: &mut R,
             ) -> Result<(), ModelRewriteError<R::Error>> {
@@ -813,6 +821,26 @@ macro_rules! declare_home_rewrite {
                         self.$field.push(rewrite.rewrite(entity).map_err(ModelRewriteError::Rewrite)?);
                     }
                 )*
+                Ok(())
+            }
+        }
+    };
+}
+
+/// The identity rewrite of a home whose record types have no typed one.
+macro_rules! declare_home_rescope {
+    ($home:ident, $($field:ident: $ty:ty;)*) => {
+        impl $home {
+            /// Moves the identities that the records hold, as
+            /// [`member::rescoped`](crate::codec::member::rescoped) does.
+            pub(crate) fn rescope_arenas(
+                &mut self,
+                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                identity: crate::codec::member::Moved<'_>,
+            ) -> Result<(), CodecError> {
+                $(for record in &mut self.$field {
+                    *record = crate::codec::member::rescoped(ctx, record, identity)?;
+                })*
                 Ok(())
             }
         }
@@ -1163,6 +1191,7 @@ macro_rules! declare_design {
         }
 
         declare_home_arenas!(Design, $($field: $ty;)*);
+        declare_home_rescope!(Design, $($field: $ty;)*);
         declare_home_zero!(Design, {$($field,)* names});
 
         /// Every design arena borrowed in canonical identity order.
@@ -1200,6 +1229,12 @@ macro_rules! declare_design {
                     $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity),)*
                     names: home.names(),
                 }
+            }
+
+            /// Moves every arena and every name from another design.
+            pub(crate) fn append(&mut self, mut other: Self) {
+                self.append_arenas(&mut other);
+                self.names.entries_mut().append(other.names.entries_mut());
             }
 
             /// Whether every design arena and the current name table are empty.
@@ -1249,6 +1284,7 @@ macro_rules! declare_process {
         }
 
         declare_home_arenas!(Process, $($field: $ty;)*);
+        declare_home_rescope!(Process, $($field: $ty;)*);
         declare_home_zero!(Process, {$($field,)*});
 
         /// Every process arena borrowed in canonical identity order.
@@ -1282,6 +1318,11 @@ macro_rules! declare_process {
                 Self {
                     $($field: home.arena(stringify!($field), <$ty as crate::schema::ArenaRecord>::record_identity),)*
                 }
+            }
+
+            /// Moves every arena from another process.
+            pub(crate) fn append(&mut self, mut other: Self) {
+                self.append_arenas(&mut other);
             }
 
             /// Whether every process arena is empty.
@@ -3595,48 +3636,15 @@ impl CadIr {
                 }
             }
         }
-        let count = jobs.len();
-        if count == 0 {
-            return Vec::new();
-        }
-        let mut order: Vec<usize> = (0..count).collect();
-        order.sort_unstable_by(|&a, &b| jobs[b].0.cmp(&jobs[a].0).then_with(|| a.cmp(&b)));
-        let slots: Vec<std::sync::Mutex<Option<ArenaRepeatedJob<'_>>>> = jobs
+        // The largest scans start first; the findings return in arena order.
+        let mut jobs = jobs.into_iter().enumerate().collect::<Vec<_>>();
+        jobs.sort_by_key(|(_, (len, _))| std::cmp::Reverse(*len));
+        let mut found = Schedule::at_once(workers).map_owned(jobs, |(at, (_, scan))| (at, scan()));
+        found.sort_unstable_by_key(|(at, _)| *at);
+        found
             .into_iter()
-            .map(|(_, job)| std::sync::Mutex::new(Some(job)))
-            .collect();
-        let results: Vec<std::sync::Mutex<Vec<RepeatedId>>> = (0..count)
-            .map(|_| std::sync::Mutex::new(Vec::new()))
-            .collect();
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let run = || loop {
-            let pos = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some(&slot) = order.get(pos) else {
-                break;
-            };
-            let job = slots[slot]
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some(job) = job {
-                let found = job();
-                if !found.is_empty() {
-                    *results[slot]
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = found;
-                }
-            }
-        };
-        let helpers = workers.min(count) - 1;
-        cadmpeg_core::parallelism::join_pool(helpers, &run, run);
-        let mut repeated = Vec::new();
-        for slot in results {
-            repeated.extend(
-                slot.into_inner()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            );
-        }
-        repeated
+            .flat_map(|(_, repeated)| repeated)
+            .collect()
     }
 
     /// Whether every arena of the document's homes and native namespaces
@@ -3740,23 +3748,8 @@ impl CadIr {
                 ));
             }
         }
-        jobs.sort_unstable_by_key(|(len, _)| *len);
-        let count = jobs.len();
-        let jobs = std::sync::Mutex::new(jobs);
-        let sort = |_| {
-            let job = jobs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .pop();
-            if let Some((_, run)) = job {
-                run();
-            }
-        };
-        cadmpeg_core::parallelism::Schedule {
-            workers,
-            serial_span: std::time::Duration::ZERO,
-        }
-        .ordered(count, sort, || Some(()), |(), at| sort(at));
+        jobs.sort_unstable_by_key(|(len, _)| std::cmp::Reverse(*len));
+        Schedule::at_once(workers).map_owned(jobs, |(_, sort)| sort());
     }
 
     /// Count arena rows and native loss tallies without running validation.

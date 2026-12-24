@@ -630,7 +630,7 @@ impl<'a> SketchPlan<'a> {
             .iter()
             .find(|sketch| &sketch.id == id)
             .ok_or("has no sketch record")?;
-        if matches!(feature.suppressed, Some(Dimension::Literal(true))) {
+        if feature.is_suppressed() {
             return Err("is suppressed".into());
         }
         if let Some(reason) = dropped.get(id) {

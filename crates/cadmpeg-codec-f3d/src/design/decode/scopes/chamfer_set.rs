@@ -6,7 +6,6 @@ use super::shared_frames::marked_record_reference;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::ids::native_stream;
 use crate::layout::chamfer_scope_prologue as prologue;
 use crate::layout::chamfer_set_compact_equal as compact;
 use crate::layout::chamfer_set_distance_angle as distance_angle;
@@ -395,15 +394,10 @@ pub(crate) fn agrees_with_owner_order(
     list: &DesignChamferSetList,
     parameter_owners: &[DesignParameterOwner],
 ) -> Option<bool> {
-    let stream = native_stream(&scope.id);
     let local_ordinal = |owner_record_index: u32| {
-        let mut owners = parameter_owners.iter().filter(|owner| {
-            native_stream(owner.id()) == stream
-                && owner.scope_record_index() == scope.record_index
-                && owner.record_index() == owner_record_index
-        });
-        let owner = owners.next()?;
-        owners.next().is_none().then(|| owner.local_ordinal())
+        scope
+            .sole_owner_at(owner_record_index, parameter_owners)
+            .map(DesignParameterOwner::local_ordinal)
     };
     let mut ordered = Vec::new();
     for set in &list.sets {

@@ -19,15 +19,16 @@ use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::{ConfigurationValues, DesignRead};
 use crate::records::FeatureHistory;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::history::bind::bind_unique_sketch_feature;
-use crate::history::literals::valid_plane_frame;
 use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{apply_evaluated_parameters, project_parameters};
-use crate::resolved_features::datums::Datums;
+use crate::resolved_features::curves::{
+    node_plane_frames, reference_plane_frame, SketchPlaneFrame,
+};
+use crate::resolved_features::datums::{Datums, PlaneFrame};
 
 const EPS_CONFIGURATION_ALIGN_CONFIGURATION_PARAMETER_KINDS_E9: f64 = 1.0e-9;
 
@@ -103,7 +104,11 @@ pub(crate) fn enrich_history_semantic(
         supplemental_lanes,
     );
     crate::resolved_features::operations::enrich_history_split_lines(histories, lanes);
-    crate::resolved_features::direct_edits::enrich_history_move_face_translations(histories, lanes);
+    crate::resolved_features::direct_edits::enrich_history_move_face_translations(
+        histories,
+        lanes,
+        part.version,
+    );
     crate::resolved_features::direct_edits::enrich_history_move_body_translations(histories, lanes);
     enrich_history_parameters_semantic(histories, lanes);
     if matches!(mode, HistoryEnrichment::Read(_)) {
@@ -263,6 +268,7 @@ fn project_configuration_design_states_within(
             .entry(&parameter.name)
             .or_insert(&parameter.id);
     }
+    let shared_planes = SharedPlanes::new(nodes);
     let mut result = ConfigurationProjection::default();
     for (position, &(configuration_index, lane_index)) in assignments.iter().enumerate() {
         if !history_units.is_some_and(|units| work.charge_by(units)) {
@@ -346,7 +352,7 @@ fn project_configuration_design_states_within(
             part,
         )?;
         let mut configuration_nodes = design_nodes::read(&projection, &datums, scoped_lanes)?;
-        inherit_plane_references(&mut configuration_nodes, nodes);
+        shared_planes.inherit(&mut configuration_nodes);
         result.nodes.insert(
             configurations[configuration_index].id.clone(),
             configuration_nodes,
@@ -358,106 +364,57 @@ fn project_configuration_design_states_within(
     Ok(result)
 }
 
-/// The frame of the plane that `reference` names among the nodes `base`, with
-/// the frames of `known`, where it keeps those of the offset planes it passes.
-fn plane_reference_frame<'a>(
-    mut reference: &'a PlaneReference,
-    base: &HashMap<&FeatureId, &'a Node>,
-    known: &mut HashMap<&'a FeatureId, Option<ConfigurationPlaneFrame>>,
-) -> Option<ConfigurationPlaneFrame> {
-    let mut offsets = Vec::new();
-    let mut frame = loop {
-        let frame = match reference {
-            PlaneReference::Face => break None,
-            PlaneReference::Support(frame) => (
-                frame.origin().get(),
-                frame.normal().get(),
-                frame.u_axis().get(),
-            ),
-            PlaneReference::Feature(id) => {
-                if let Some(frame) = known.get(id) {
-                    break *frame;
-                }
-                match base.get(id).map(|node| &node.role) {
-                    Some(Role::Plane(Plane::Principal(plane))) => {
-                        crate::resolved_features::compact_reference_planes::principal_sketch_frame(
-                            *plane,
-                        )
-                    }
-                    Some(Role::Plane(Plane::Placed { frame, .. })) => (
-                        frame.origin().get(),
-                        frame.normal().get(),
-                        frame.u_axis().get(),
-                    ),
-                    Some(Role::Plane(Plane::Offset {
-                        reference: next,
-                        distance,
-                        ..
-                    })) => {
-                        known.insert(id, None);
-                        offsets.push((id, distance.get()));
-                        let Some(next) = next else { break None };
-                        reference = next;
-                        continue;
-                    }
-                    _ => break None,
-                }
-            }
-        };
-        break Some(frame).filter(|(_, normal, u_axis)| valid_plane_frame(*normal, *u_axis));
-    };
-    for (id, distance) in offsets.into_iter().rev() {
-        frame = frame.map(|(origin, normal, u_axis)| {
-            let length = normal.norm();
-            let origin = Point3::new(
-                origin.x + normal.x * distance / length,
-                origin.y + normal.y * distance / length,
-                origin.z + normal.z * distance / length,
-            );
-            (origin, normal, u_axis)
-        });
-        known.insert(id, frame);
-    }
-    frame
-}
+/// The reference of each offset plane of the part, and the frame of the plane
+/// that it names.
+struct SharedPlanes<'a>(HashMap<&'a FeatureId, (&'a PlaneReference, Option<PlaneFrame>)>);
 
-/// Give each offset plane of a configuration the reference that the plane of
-/// `base` names, where its own lane states none or states the frame of that
-/// reference.
-pub(crate) fn inherit_plane_references(nodes: &mut [Node], base: &[Node]) {
-    let base = base
-        .iter()
-        .map(|node| (&node.id, node))
-        .collect::<HashMap<_, _>>();
-    let mut known = HashMap::new();
-    for node in nodes {
-        let Role::Plane(Plane::Offset { reference, .. }) = &mut node.role else {
-            continue;
-        };
-        let state = match reference {
-            None => None,
-            Some(PlaneReference::Support(frame))
-                if valid_plane_frame(frame.normal().get(), frame.u_axis().get()) =>
-            {
-                Some((
+impl<'a> SharedPlanes<'a> {
+    fn new(nodes: &'a [Node]) -> Self {
+        let frames = node_plane_frames(nodes);
+        Self(
+            nodes
+                .iter()
+                .filter_map(|node| match &node.role {
+                    Role::Plane(Plane::Offset {
+                        reference: Some(reference),
+                        ..
+                    }) => Some((
+                        &node.id,
+                        (
+                            reference,
+                            reference_plane_frame(reference, &frames)
+                                .map(SketchPlaneFrame::as_tuple),
+                        ),
+                    )),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
+    /// Give each offset plane of a configuration the reference that the same
+    /// plane of the part names, where its own lane states none or states the
+    /// frame of that reference.
+    fn inherit(&self, nodes: &mut [Node]) {
+        for node in nodes {
+            let Role::Plane(Plane::Offset { reference, .. }) = &mut node.role else {
+                continue;
+            };
+            let state = match reference {
+                None => None,
+                Some(PlaneReference::Support(frame)) => Some((
                     frame.origin().get(),
                     frame.normal().get(),
                     frame.u_axis().get(),
-                ))
+                )),
+                Some(PlaneReference::Feature(_) | PlaneReference::Face) => continue,
+            };
+            let Some(&(shared, Some(frame))) = self.0.get(&node.id) else {
+                continue;
+            };
+            if state.is_none_or(|state| configuration_plane_frame_matches(state, frame)) {
+                *reference = Some(shared.clone());
             }
-            Some(_) => continue,
-        };
-        let Some(Role::Plane(Plane::Offset {
-            reference: Some(shared),
-            ..
-        })) = base.get(&node.id).map(|node| &node.role)
-        else {
-            continue;
-        };
-        if plane_reference_frame(shared, &base, &mut known).is_some_and(|shared| {
-            state.is_none_or(|state| configuration_plane_frame_matches(state, shared))
-        }) {
-            *reference = Some(shared.clone());
         }
     }
 }
@@ -724,14 +681,9 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
     Ok((losses, relation_points))
 }
 
-type ConfigurationPlaneFrame = (Point3, Vector3, Vector3);
-
 const CONFIGURATION_PLANE_FRAME_TOLERANCE: f64 = 1.0e-8;
 
-fn configuration_plane_frame_matches(
-    left: ConfigurationPlaneFrame,
-    right: ConfigurationPlaneFrame,
-) -> bool {
+fn configuration_plane_frame_matches(left: PlaneFrame, right: PlaneFrame) -> bool {
     let same = |left: f64, right: f64| {
         (left - right).abs()
             <= CONFIGURATION_PLANE_FRAME_TOLERANCE * left.abs().max(right.abs()).max(1.0)
