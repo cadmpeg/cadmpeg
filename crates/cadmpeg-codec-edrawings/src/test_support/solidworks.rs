@@ -128,7 +128,7 @@ impl Writer<'_> {
         self.out.open(segment).v_text().close().slot();
         let id = self.next_id;
         self.next_id += 1;
-        let mut object = Stream::of(Grammar::SolidWorks);
+        let mut object = Stream::of(Grammar::new(18, 0));
         object.side_text(id, text);
         self.store.push((id, object.into_bytes()));
     }
@@ -152,7 +152,7 @@ impl Writer<'_> {
                 let id = self.next_id;
                 self.next_id += 1;
                 self.out.shell_placeholder().slot();
-                let mut object = Stream::of(Grammar::SolidWorks);
+                let mut object = Stream::of(Grammar::new(18, 0));
                 match item {
                     SwItem::Local(Item::Shell { points, strips }) => {
                         object.shell(id, points, strips);
@@ -275,7 +275,7 @@ impl SolidWorksModel {
     pub(crate) fn stream(&self) -> Vec<u8> {
         let mut writer = Writer {
             spec: self,
-            out: Stream::of(Grammar::SolidWorks),
+            out: Stream::of(Grammar::new(18, 0)),
             next_id: 0,
             store: Vec::new(),
             defined: vec![false; self.bodies.len()],

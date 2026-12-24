@@ -1105,7 +1105,7 @@
       "attributes": {
         "hsf_version": "19.10",
         "member_count": "4",
-        "model_stream_bytes": "1302"
+        "model_stream_bytes": "1508"
       },
       "identity": {
         "dialects": {
@@ -1181,7 +1181,7 @@
     },
     "codec_digests": {},
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "1c8b8887add17ab165742302c43a36019d439d7cbd1bf3bb658e4caec5563921",
+    "decode_digest": "a19426b0173ca9d1ef2c6700fa300fb71356f958493dff293af2e5213466647e",
     "file_digests": {},
     "retained_records": {},
     "unrepresented": []

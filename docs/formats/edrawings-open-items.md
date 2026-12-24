@@ -35,19 +35,19 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Need.** We must convert the lengths of the model stream to millimetres.
 
 ### EDR-03. Records with unknown meaning
-**Question.** What do these fields mean: the constant byte after the `S` opcode of a shell, the first mask byte of the `~` record, the flag byte of the `&` record, the `u32` of the `0` record, the `0xff` flag of the `-` and `0x0d` records, the symbol code of the `@` record, and the content of the header block, the camera, and the texture matrix?
+**Question.** What do these fields mean: the shell flag bits `0x02` and `0x04`, shell attribute `28` (`f32` tuples of width `2` and `5` in `20.90` shells), visibility mask bit `26` (`0x04000000`), the flag byte of the `&` record, the symbol codes of `@`, and the fields inside the application-data header block, the camera, and the texture matrix?
 
-**Known.** `edrawings.md` §3.3 gives the length of each record. The decoder checks the length and ignores the values. The symbol code 9 occurs in `star` segments and the code 7 in `plus` segments. The conditional form of the `{` record and the `0x00` pad record are not in any sample.
+**Known.** `edrawings.md` §3.3 and §3.6.1 frame every listed record. Shell attribute `28` matches attribute `27` (a width byte followed by `vertex_count * width` little-endian `f32` values), and visibility bit `26` carries no additional operand byte. The colour mask of `~`, the `i32` priority of `0`, the `0xff` named-pattern flag of `-`, `0x0d`, and `@`, the view projection bits of `}`, and the `0xbe` application-data envelope framing are settled. The decoder checks record lengths and ignores unused values.
 
-**Need.** We must know whether a value other than the observed one changes how we read the geometry or the colour.
+**Need.** We must know whether an unobserved flag value, attribute `28`, or visibility bit `26` changes how we read the geometry, appearance, visibility, or placement.
 
 ### EDR-04. Other stream versions
 
 **Question.** Which stream versions other than `19.10`, `19.00`, and `18.00` occur, and do they change the wrapper or the model stream?
 
-**Known.** `edrawings.md` §2.2 maps `19.10`, `19.00`, and `18.00` to a dialect. The re-saved samples declare `19.10`. The files that SolidWorks wrote declare `18.00` or `19.00`. Any other version is read with the rules of `19.10` and reported as `edrawings/source.dialect-unverified`.
+**Known.** `edrawings.md` §2.2 maps `19.10`, `19.00`, and `18.00` to admitted dialects. Version `20.90` also occurs and inserts a zero precision byte after selected record opcodes (§3.1); the walker uses the `(major, minor)` pair of every stream, while `classify` still reports versions outside `19.10`, `19.00`, and `18.00` as `edrawings/source.dialect-unverified`.
 
-**Need.** We must know whether the dialect rows `edrawings:hsf-19-10`, `edrawings:hsf-19-00`, and `edrawings:hsf-18-00` cover other files.
+**Need.** We must know whether additional dialect rows and wrapper rules are needed for `20.90` and other versions.
 
 ### EDR-05. Tail byte
 
@@ -66,17 +66,10 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Need.** We must know them to transfer materials, document properties, and lighting.
 
 ## 2. Model stream
-### EDR-07. Attribute masks
-**Question.** What do the bits of the mask words of the `H` and `R` records mean, and how many extra bytes does each bit add? What do the other forms of the `V` record hold?
-
-**Known.** `edrawings.md` §3.4 and §3.11 give the admitted lists and forms: five `H` mask lists, seven `R` mask lists, the `R` run form `0x00100000`, three fixed `V` templates plus the `40 00 74` texture definition for `19.10`, and two fixed `V` templates (including `ff 00 ff ff 00 00 03 00`) plus `40 00` for `18.00` and `19.00`. The reader refuses any other list or form. The `R` record with mask `0x00100000` holds 16 bytes and a run of the pairs `ff 01` or of the bytes `ff` of unknown meaning. The `R` list `0x80010000 0x80000000 0x00000002` has one extra byte of unknown meaning. The `H` records with masks `0x0002` and `0x0004` and the `V` record with the bytes `40 00` have unknown meaning.
-
-**Need.** The decoder gives up the `eModel` member of a file with another list with `record.undecoded`. We must know the rule to read such a file.
-
 ### EDR-08. Exact geometry and annotations
 **Question.** Does any file carry exact surfaces, curves, edges, 2D drawing content, or annotations in the model stream?
 
-**Known.** The model bodies hold display meshes only. The decoder rebuilds planar faces and reports `edrawings/geometry.reconstructed-from-mesh`. Hole marker segments (`star`, `plus`, `axisNN`) occur in the 2D branch of SolidWorks streams (`edrawings.md` §3.9.1, §3.12); geometry and image side objects are parsed and reported as `edrawings/annotation.not-transferred`.
+**Known.** The model bodies hold display meshes only. The decoder rebuilds planar faces and reports `edrawings/geometry.reconstructed-from-mesh`. Geometry and image records inside reopened segments are framed and reported as `edrawings/annotation.not-transferred`.
 
 **Need.** We must transfer exact geometry when a file holds it. Surface fitting on the meshes is a different work item.
 
@@ -88,25 +81,18 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Need.** We must place the instances of a file with such a matrix, and show the visibility of every state.
 
 ### EDR-10. Writer and version
-**Question.** Does a stream that SolidWorks wrote with version `19.10`, or a stream that the eDrawings viewer wrote with version `18.00`, follow the rules of `19.10` or those of `18.00`?
+**Question.** Do scene-level colour, visibility, and display-state rules depend on the stream version or on the writer?
 
-**Known.** `edrawings.md` §3.11 and §3.12 give the rules of the files with versions `18.00` and `19.00`. SolidWorks wrote these files. The codec selects the rules from the declared version. In the `18.00` file, every `assempart` of the tree is a leaf, no `subassem` occurs, each `part` holds an absolute matrix, and the include paths have the form `/include library/shared/bodyN`.
+**Known.** Record framing follows the version-driven rules in `edrawings.md` §3 for every stream version. Scene collection still applies `"` material colours, `defaultvisibility`, `defaultcolor`, and `default=` display-state fallback only for versions `18.00` and `19.00` (`edrawings.md` §3.11).
 
-**Need.** We must know whether the version or the writer selects the rules. The decoder can give up the `eModel` member of a file in the other combination, or read it with wrong rules.
+**Need.** We must know whether `19.10` and `20.90` streams also require those scene-level rules.
 
-### EDR-11. Header length and trailer code
-**Question.** Why does the closing bracket of the header block stand L + 7 bytes after the opcode in `edrawings:hsf-18-00` and `edrawings:hsf-19-00`, and L + 6 in `edrawings:hsf-19-10`? What do the trailer codes `be 2c` (`18.00`) and `be 2d` (`19.00`) mean, against `be 33` (`19.10`)?
+### EDR-11. Header length accounting and trailer revision
+**Question.** Why does the declared length of the first `[` block fall short of the computed payload length?
 
-**Known.** `edrawings.md` §3.11 gives the end offset. The reader skips the content between the length and the bracket and does not check the trailer code.
+**Known.** `edrawings.md` §3.4 gives the exact field walk and conditional accounting: `1` byte short with a non-empty include path (`0` at revision `17`), `2` bytes short with an empty include path, and `3` bytes shorter still in some streams with `flag0 = 1` and a non-empty include path. The trailer carries `be` and the same 32-bit revision integer, with either a zero tail or DIB bitmaps.
 
-**Need.** We must know the content of the header block to find a file where the end offset rule fails.
-
-### EDR-12. Material extra bytes
-**Question.** What do the seven extra bytes of a material with flags `01 09` hold, and which other flag values occur?
-
-**Known.** `edrawings.md` §3.11 gives the rule: bit 3 of the second flag byte adds seven bytes. Two records show the bytes: a colour triple, a zero byte, and a second triple. The decoder takes no colour from such a record.
-
-**Need.** We must know whether the first triple is a diffuse colour that overrides the colour of a sub-segment or of a part.
+**Need.** We must know the origin of the deficit to verify whether another flag combination can produce a different difference.
 
 ### EDR-13. Colour precedence and face colours
 **Question.** Which colour wins when a part, a sub-segment, and a body each hold a material? Which faces does a sub-segment colour cover?
@@ -123,32 +109,18 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Need.** We must show the visibility of every part as the source application shows it.
 
 ### EDR-15. Unexercised length forms
-**Question.** What index width does a shell with 255 to 260 vertices use? Does a text object with the length byte `0xfe` occur in a SolidWorks stream?
+**Question.** Does a text record (`x`) with the `0xfe` 16-bit length form occur in `18.00` streams?
 
-**Known.** `edrawings.md` §3.6 gives width 8 up to 254 vertices and width 16 from 261. The width of a shell with 255 to 260 vertices is not known. The reader takes the width from the face list and decodes both.
+**Known.** Shell face lists accept 8-, 16-, and 32-bit widths; `255` and `256` vertices occur with 8-bit indices, `254` and `256` also occur with 16-bit indices, and shells from `257` vertices use 16-bit or 32-bit indices.
 
-**Need.** We must know whether the face list of such a shell is read correctly.
+**Need.** We must confirm the long text length form across older stream versions.
 
-### EDR-16. Range block meaning
-**Question.** What do the fields of the range block of a shell mean: the byte `02`, the pairs `u0 v0 u1 v1`, and the K bytes?
+### EDR-18. Poly-polyline and annotation semantics
+**Question.** How do the axis-mode flags and coordinate arrays of `0x10` poly-polyline records and the other primitive records map to 2D drawing and annotation entities?
 
-**Known.** `edrawings.md` §3.6.1 gives the layout. The values `u0` and `u1` are 0, `v0` is less than `v1`, and the difference is the extent of the shell along one coordinate axis. K is twice the vertex count, and its bytes are `00` or `ff`. The decoder discards the block.
+**Known.** `edrawings.md` §3.3 frames `0x10` with its `u16` axis-mode flags, primitive lengths (each at least 2), points, and restricted-axis values. The decoder skips the items.
 
-**Need.** We must know whether the block carries texture coordinates that a texture transfer needs. We must know whether the byte `02` is a `u8` or the low byte of a `u32`.
-
-### EDR-17. Shells with a range block
-**Question.** Which shells carry a range block and which shells carry a face tag?
-
-**Known.** `edrawings.md` §3.6.1 gives the layout. The range block occurs on shells of textured sub-segments, and not every textured shell has it. The face tag `swfaceid` occurs on most shells of a stream and is absent from the others.
-
-**Need.** We must know the rule to predict the optional parts, and we must know whether the face identifier links a shell to an exact face.
-
-### EDR-18. Geometry object details
-**Question.** What order do the `x`, `z`, and `y` arrays of a polyline set have, what do the two bytes `00 0c` mean, and how many items can one geometry object hold?
-
-**Known.** `edrawings.md` §3.9.1 gives the layout. The reader accepts a run of any length of each item. The decoder skips the items.
-
-**Need.** We must know them to transfer the 2D annotation of a file.
+**Need.** We must know the mapping to transfer the 2D annotation of a file.
 
 ### EDR-19. Bodies that stay sheets
 **Question.** Which sheet bodies of a stream are surface bodies of the source, and which are solids whose display mesh is incomplete?
@@ -161,6 +133,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What do the `mbd_comp_name`, `showbits0`, `componentdescription`, and `defaulttransmission` user-option fields and the `configname` text slot of an instance node control?
 
-**Known.** `edrawings.md` §3.9.2 and §3.12 document these fields on tree nodes in `edrawings:hsf-18-00` and `edrawings:hsf-19-00`. The scene builder reads only `name`, `defaultvisibility`, and `defaultcolor` from node user options and ignores all other keys and the `configname` slot.
+**Known.** `edrawings.md` §3.9.1 and §3.11 document these fields on tree nodes in `edrawings:hsf-18-00` and `edrawings:hsf-19-00`. The scene builder reads only `name`, `defaultvisibility`, and `defaultcolor` from node user options and ignores all other keys and the `configname` slot.
 
 **Need.** Save assemblies with a changed component description, a changed transparency/transmission, a non-default configuration name, and changed `showbits0` or MBD component-name settings, one change per save. Compare the node user-option records and `configname` text slots.

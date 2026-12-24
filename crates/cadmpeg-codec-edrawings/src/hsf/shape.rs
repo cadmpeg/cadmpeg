@@ -12,7 +12,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::unknown::part::Cause;
 
 use super::scene::{Object, Scene};
-use super::walk::Shell;
+use super::walk::{Faces, Points, Shell};
 
 /// Millimetres per metre.
 pub(super) const MILLIMETRES_PER_METRE: f64 = 1000.0;
@@ -23,6 +23,8 @@ const MAX_INSTANCE_CHAIN: usize = 8;
 const WIDTH_8: u8 = 8;
 /// Index width marker of a 16-bit face list.
 const WIDTH_16: u8 = 16;
+/// Index width marker of a 32-bit face list.
+const WIDTH_32: u8 = 32;
 
 /// A point set with triangles.
 #[derive(Debug, Default)]
@@ -88,18 +90,25 @@ pub(super) fn determinant(matrix: &[f32; 12]) -> f64 {
 }
 
 /// The vertices of `shell` in metres.
-fn vertices(shell: &Shell<'_>) -> Vec<[f64; 3]> {
-    let mut view = View::over_retained(shell.points);
+fn vertices(shell: &Shell<'_>) -> Result<Vec<[f64; 3]>, ShellError> {
+    let Points::Raw(bytes) = shell.points else {
+        return Err(ShellError::NotShell);
+    };
+    let mut view = View::over_retained(bytes);
     let mut points = Vec::new();
     while let (Some(x), Some(y), Some(z)) = (view.f32_le(), view.f32_le(), view.f32_le()) {
         points.push([f64::from(x), f64::from(y), f64::from(z)]);
     }
-    points
+    Ok(points)
 }
 
 /// The strips of a face list as index lists.
 fn strips(shell: &Shell<'_>) -> Result<Vec<Vec<u32>>, ShellError> {
-    let Some((&width, body)) = shell.facelist.split_first() else {
+    let Faces::List {
+        width,
+        values: body,
+    } = shell.faces
+    else {
         return Err(ShellError::FaceList);
     };
     let values: Vec<u32> = match width {
@@ -110,6 +119,13 @@ fn strips(shell: &Shell<'_>) -> Result<Vec<Vec<u32>>, ShellError> {
             }
             let mut view = View::over_retained(body);
             std::iter::from_fn(|| view.u16_le().map(u32::from)).collect()
+        }
+        WIDTH_32 => {
+            if body.len() % 4 != 0 {
+                return Err(ShellError::FaceList);
+            }
+            let mut view = View::over_retained(body);
+            std::iter::from_fn(|| view.u32_le()).collect()
         }
         _ => return Err(ShellError::FaceList),
     };
@@ -169,7 +185,7 @@ pub(super) fn append_shell(
 ) -> Result<(), ShellError> {
     let (shell, affine) = resolve(scene, id)?;
     let strips = strips(&shell)?;
-    let points = vertices(&shell);
+    let points = vertices(&shell)?;
     let mut triangles = Vec::new();
     for strip in &strips {
         strip_triangles(strip, &mut triangles);

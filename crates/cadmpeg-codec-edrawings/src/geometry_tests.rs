@@ -626,7 +626,11 @@ fn broken_streams_give_up_the_model_member_with_offsets() {
         cadmpeg_ir::unknown::part::record_unreadable_kind()
     );
     assert_eq!(note.severity, Severity::Error);
-    assert!(note.message.contains("24 byte trailer"), "{}", note.message);
+    assert!(
+        note.message.contains("bytes follow the end record"),
+        "{}",
+        note.message
+    );
     assert!(result.ir().geometry.bodies.is_empty());
     assert!(!result.report().geometry_transferred());
 
@@ -1013,16 +1017,11 @@ fn without_a_default_state_only_the_default_visibility_applies() {
 }
 
 #[test]
-fn a_stream_of_the_other_grammar_under_the_solidworks_version_is_malformed() {
+fn a_stream_uses_general_rules_across_versions() {
     let package = assembly_package_of(SOLIDWORKS_VERSION, &assembly().stream());
     let result = decode(&package);
-    let note = result.report().losses.first().unwrap();
-    assert_eq!(
-        note.code,
-        cadmpeg_ir::unknown::part::record_unreadable_kind()
-    );
-    assert!(note.message.contains("at byte 0"), "{}", note.message);
-    assert!(!result.report().geometry_transferred());
+    assert!(result.report().geometry_transferred());
+    assert!(!result.ir().geometry.bodies.is_empty());
 }
 
 #[test]

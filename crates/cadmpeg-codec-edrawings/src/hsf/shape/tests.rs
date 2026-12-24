@@ -54,7 +54,7 @@ fn the_row_vector_matrix_maps_basis_rows() {
 #[test]
 fn a_shell_decodes_to_millimetres() {
     let bytes = one_body(vec![quad(0.002)]);
-    let scene = Scene::collect(View::over_retained(&bytes), Grammar::Resaved).unwrap();
+    let scene = Scene::collect(View::over_retained(&bytes), Grammar::new(19, 10)).unwrap();
     let mut mesh = MeshData::default();
     append_shell(&scene, 4, None, LIMITS, &mut mesh).unwrap();
     assert_eq!(mesh.triangles, [[0, 1, 3], [3, 1, 2]]);
@@ -76,7 +76,7 @@ fn an_instance_applies_its_affine_to_the_source_points() {
             matrix: m,
         },
     ]);
-    let scene = Scene::collect(View::over_retained(&bytes), Grammar::Resaved).unwrap();
+    let scene = Scene::collect(View::over_retained(&bytes), Grammar::new(19, 10)).unwrap();
     let mut mesh = MeshData::default();
     // Object ids 0 to 3 are the document and part names and paths; shells follow.
     append_shell(&scene, 5, None, LIMITS, &mut mesh).unwrap();
@@ -89,7 +89,7 @@ fn an_instance_applies_its_affine_to_the_source_points() {
 #[test]
 fn a_mirroring_world_matrix_flips_the_winding() {
     let bytes = one_body(vec![quad(0.0)]);
-    let scene = Scene::collect(View::over_retained(&bytes), Grammar::Resaved).unwrap();
+    let scene = Scene::collect(View::over_retained(&bytes), Grammar::new(19, 10)).unwrap();
     let mirror = matrix(
         [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]],
         [0.0; 3],
@@ -118,7 +118,7 @@ fn wide_face_lists_use_sixteen_bit_indices() {
         strips: vec![vec![0, 1, 299]],
     };
     let bytes = one_body(vec![item]);
-    let scene = Scene::collect(View::over_retained(&bytes), Grammar::Resaved).unwrap();
+    let scene = Scene::collect(View::over_retained(&bytes), Grammar::new(19, 10)).unwrap();
     let mut mesh = MeshData::default();
     append_shell(&scene, 4, None, LIMITS, &mut mesh).unwrap();
     assert_eq!(mesh.triangles, [[0, 1, 299]]);
@@ -142,7 +142,7 @@ fn bad_shells_report_their_reason() {
             matrix: IDENTITY,
         },
     ]);
-    let mut scene = Scene::collect(View::over_retained(&bytes), Grammar::Resaved).unwrap();
+    let mut scene = Scene::collect(View::over_retained(&bytes), Grammar::new(19, 10)).unwrap();
     let mut mesh = MeshData::default();
     assert_eq!(
         append_shell(&scene, 4, None, LIMITS, &mut mesh),
@@ -168,7 +168,10 @@ fn bad_shells_report_their_reason() {
         ..
     }) = scene.objects.get_mut(&5)
     {
-        shell.facelist = &[8, 5, 0, 1];
+        shell.faces = super::Faces::List {
+            width: 8,
+            values: &[5, 0, 1],
+        };
     }
     assert_eq!(
         append_shell(&scene, 5, None, LIMITS, &mut mesh),
@@ -179,7 +182,7 @@ fn bad_shells_report_their_reason() {
 #[test]
 fn box_shells_decode_to_outward_triangles() {
     let bytes = one_body(crate::test_support::hsf::box_shells([0.01; 3]));
-    let scene = Scene::collect(View::over_retained(&bytes), Grammar::Resaved).unwrap();
+    let scene = Scene::collect(View::over_retained(&bytes), Grammar::new(19, 10)).unwrap();
     let mut mesh = MeshData::default();
     for id in 4..10 {
         append_shell(&scene, id, None, LIMITS, &mut mesh).unwrap();
