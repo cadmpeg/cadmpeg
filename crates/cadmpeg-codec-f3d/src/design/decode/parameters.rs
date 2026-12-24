@@ -2420,16 +2420,14 @@ fn companions_past<'a, S: std::hash::BuildHasher>(
     );
     let mut counts = std::collections::BTreeMap::new();
     for companion in companions {
-        let (Some(stream), Some(payload)) = (native_stream(companion.id()), companion.payload())
-        else {
+        let payload = companion.payload().and_then(|payload| {
+            let start = payload.byte_offset();
+            Some(start..start.checked_add(payload.byte_length())?)
+        });
+        let (Some(stream), Some(payload)) = (native_stream(companion.id()), payload) else {
             continue;
         };
-        let start = payload.byte_offset();
-        if passes(
-            &bounds,
-            stream,
-            start..start.saturating_add(payload.byte_length()),
-        ) {
+        if passes(&bounds, stream, payload) {
             *counts.entry(stream.to_owned()).or_insert(0) += 1;
         }
     }
