@@ -20,7 +20,6 @@ use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::Storage;
@@ -1170,87 +1169,43 @@ fn item_names(bytes: &[u8], wanted: &BTreeSet<u32>) -> BTreeMap<u32, String> {
     names
 }
 
-/// The rollback position after the first `built` listed items: before the next
-/// timeline member.
-fn rollback_after(
-    built: usize,
-    objects: &[u32],
-    listed: &[Listed],
-    members: &[Member],
-) -> Rollback {
+/// The number of timeline members before the member after the first `listed`
+/// items `built`.
+fn members_built(built: usize, objects: &[u32], listed: &[Listed]) -> usize {
     listed
         .iter()
         .skip(built)
         .find_map(|entry| objects.iter().position(|&object| object == entry.object))
-        .and_then(|next| members.get(next))
-        .map_or(Rollback::End, |next| Rollback::Before(next.clone()))
+        .unwrap_or(objects.len())
 }
 
-/// The rollback position that the navigator's last-feature identifier states
-/// over the timeline `members`. An unreadable listed object uses the next
-/// decoded member and adds `feature.rollback-unread`. An absent identifier
-/// states no position and adds the same loss.
-fn rollback(
+/// The number of timeline members that the navigator's last-feature identifier
+/// builds. An unreadable listed object uses the next decoded member and adds
+/// `feature.rollback-unread`. An absent identifier states no number and adds
+/// the same loss.
+fn members_through(
     last: u32,
     objects: &[u32],
     listed: &[Listed],
-    members: &[Member],
     losses: &mut Vec<LossNote>,
-) -> Option<Rollback> {
-    let positions = objects
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(i, &id)| (id, i))
-        .collect::<BTreeMap<_, _>>();
-    match positions.get(&last).copied() {
-        Some(at) => match at.checked_add(1).and_then(|next| members.get(next)) {
-            Some(next) => Some(Rollback::Before(next.clone())),
-            None => Some(Rollback::End),
-        },
-        None => {
-            if let Some(at) = listed
-                .iter()
-                .position(|entry| entry.object == last && entry.kind == Kind::Unreadable)
-            {
-                losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
-                    "the navigator's last feature {last:#x} was not decoded; rollback uses the next decoded feature in navigator order"
-                )));
-                return Some(
-                    listed[at + 1..]
-                        .iter()
-                        .find_map(|entry| positions.get(&entry.object).copied())
-                        .map_or(Rollback::End, |next| {
-                            Rollback::Before(members[next].clone())
-                        }),
-                );
-            }
-            losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
-                "the navigator's last feature {last:#x} is not a decoded feature; the timeline \
-                 states no rollback position"
-            )));
-            None
-        }
+) -> Option<usize> {
+    if let Some(at) = objects.iter().position(|&object| object == last) {
+        return Some(at + 1);
     }
-}
-
-/// The position of the document's current state: the timeline's rollback
-/// position. A timeline with no rollback position has none.
-fn current_position(
-    container: &ContainerId,
-    rollback: Option<&Rollback>,
-    members: &[Member],
-) -> Option<Position> {
-    let end = match rollback? {
-        Rollback::End => members.len(),
-        Rollback::Before(next) => members.iter().position(|member| member == next)?,
-    };
-    Some(
-        match end.checked_sub(1).and_then(|last| members.get(last)) {
-            Some(member) => Position::After(member.clone()),
-            None => Position::Start(container.clone()),
-        },
-    )
+    if let Some(at) = listed
+        .iter()
+        .position(|entry| entry.object == last && entry.kind == Kind::Unreadable)
+    {
+        losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
+            "the navigator's last feature {last:#x} was not decoded; rollback uses the next decoded feature in navigator order"
+        )));
+        return Some(members_built(at + 1, objects, listed));
+    }
+    losses.push(SolidEdgeLossCode::FeatureRollbackUnread.note(format!(
+        "the navigator's last feature {last:#x} is not a decoded feature; the timeline \
+         states no rollback position"
+    )));
+    None
 }
 
 /// Give each current state of the document the bodies of the root
@@ -1360,25 +1315,7 @@ fn assembly_copies(
             .map(|feature| Member::Feature(feature.id.clone()))
             .collect(),
     });
-    if let Some(scope) = ir
-        .design
-        .scopes
-        .iter_mut()
-        .find(|scope| &scope.definition == definition)
-    {
-        scope.roots.push(id);
-    } else {
-        ir.design.scopes.push(DesignScope {
-            definition: definition.clone(),
-            roots: vec![id],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: None,
-        });
-    }
+    ir.design.scope_entry(definition).roots.push(id);
     ir.design.features.extend(features);
     losses.push(SolidEdgeLossCode::AssemblyCopyOperandsPending.note("assembly copy definitions retain native object links; source selection and reversal are not decoded"));
 }
@@ -1602,21 +1539,12 @@ pub(crate) fn project<'a>(
         .iter()
         .map(|feature| Member::Feature(feature.id.clone()))
         .collect();
-    let rollback = match built {
-        Some(built) => Some(rollback_after(built, &objects, &listed, &members)),
-        None => rollback(last, &objects, &listed, &members, losses),
+    let built = match built {
+        Some(built) => Some(members_built(built, &objects, &listed)),
+        None => members_through(last, &objects, &listed, losses),
     };
     let id = container_id();
-    let current = current_position(&id, rollback.as_ref(), &members).map(|at| CurrentState {
-        at,
-        bodies: Vec::new(),
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
-    });
-    let unstated = current
-        .is_none()
-        .then_some(cadmpeg_ir::topology::Unstated::Members);
+    let (rollback, at) = Rollback::built_through(&id, &members, built);
     let container = Container::Ordered {
         id: id.clone(),
         name: None,
@@ -1626,27 +1554,15 @@ pub(crate) fn project<'a>(
         rollback,
         placement: None,
     };
-    if let Some(scope) = ir
-        .design
-        .scopes
-        .iter_mut()
-        .find(|scope| scope.definition == *definition)
-    {
-        scope.roots.push(id);
-        scope.current.extend(current);
-        scope.unstated = unstated;
-    } else {
-        ir.design.scopes.push(DesignScope {
-            definition: definition.clone(),
-            roots: vec![id],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: current.into_iter().collect(),
-            unproduced: BTreeSet::new(),
-            unstated,
-        });
-    }
+    let scope = ir.design.scope_entry(definition);
+    scope.roots.push(id);
+    scope.current.push(CurrentState {
+        at,
+        bodies: Vec::new(),
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    });
     let targets_at_end = matches!(
         container,
         Container::Ordered {

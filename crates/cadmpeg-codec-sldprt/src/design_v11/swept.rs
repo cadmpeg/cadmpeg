@@ -74,10 +74,13 @@ impl Context<'_> {
     }
 
     /// Whether `feature`, which the record of `other` names, precedes it in
-    /// the timeline.
+    /// the timeline. A feature with no place there precedes none.
     pub(super) fn precedes(&self, feature: &FeatureId, other: &FeatureId) -> bool {
         self.name(feature, other);
-        self.order.get(feature) < self.order.get(other)
+        matches!(
+            (self.order.get(feature), self.order.get(other)),
+            (Some(at), Some(other)) if at < other
+        )
     }
 
     /// The points of `sketch` that are positions of a hole, each with its

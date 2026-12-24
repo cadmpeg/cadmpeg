@@ -15,10 +15,14 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::options::{BodyForm, NativeOption, NativeOptions};
+use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -1048,15 +1052,13 @@ fn install_scope(
     bar: &RollbackBar,
     definition: &cadmpeg_ir::ids::ProductDefinitionId,
 ) -> Result<usize, String> {
-    let container = id("container", "Part Studio");
-    let bodies: Vec<_> = ir.geometry.bodies.iter().map(|body| &body.id).collect();
+    let timeline = ContainerId::mint(id("container", "Part Studio")).map_err(|e| e.to_string())?;
     let members: Vec<_> = ir
         .design
         .features
         .iter()
-        .map(|feature| json!({"kind":"feature","value":feature.id}))
+        .map(|feature| Member::Feature(feature.id.clone()))
         .collect();
-    let count = members.len();
     // The bar stands before the first kept member at or after the stored
     // rollback feature. The current state is the state before the bar.
     let barred = bar.0.iter().find_map(|native| {
@@ -1066,30 +1068,35 @@ fn install_scope(
             .iter()
             .position(|feature| feature.id.as_str() == member)
     });
-    let (rollback, at) = match barred {
-        Some(0) => (
-            json!({"kind":"before","value":members[0]}),
-            json!({"kind":"start","value":container}),
-        ),
-        Some(index) => (
-            json!({"kind":"before","value":members[index]}),
-            json!({"kind":"after","value":members[index - 1]}),
-        ),
-        None => (
-            json!({"kind":"end"}),
-            json!({"kind":"after","value":members[members.len() - 1]}),
-        ),
+    let built = barred.unwrap_or(members.len());
+    let (rollback, at) = Rollback::built_through(&timeline, &members, Some(built));
+    let current = CurrentState {
+        at,
+        bodies: ir
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect(),
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
     };
-    push(
-        &mut ir.design.containers,
-        json!({"kind":"ordered","value":{"id":container,"kind":"timeline","members":members,"folders":[],"rollback":rollback}}),
-    )?;
-    push(
-        &mut ir.design.scopes,
-        json!({"definition":definition,"roots":[container],"active_arrangements":[],"occurrences":{},"unproduced":[],
-        "current":[{"at":at,"bodies":bodies,"poses":[],"status":"current"}]}),
-    )?;
-    Ok(barred.unwrap_or(count))
+    ir.design.containers.push(Container::Ordered {
+        id: timeline.clone(),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members,
+        folders: Vec::new(),
+        rollback,
+        placement: None,
+    });
+    ir.design.scopes.push(DesignScope {
+        roots: vec![timeline],
+        current: vec![current],
+        ..DesignScope::new(definition.clone())
+    });
+    Ok(built)
 }
 
 /// Adds the record that `row` states.

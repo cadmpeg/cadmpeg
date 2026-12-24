@@ -849,6 +849,12 @@ fn serialize_features(
             let before = lowered.lineage.body_counter;
             let result = (|| -> Result<Value, CodecError> {
             write.failed_at.set(index);
+            if item.in_placed_container {
+                return Err(refuse(format!(
+                    "a SolidCraft timeline has no placement for the container of feature {}",
+                    item.feature.id
+                )));
+            }
             if !suppressed_ids.is_empty() {
                 let links = cadmpeg_core::serde_erase::json::to_value((
                     &item.feature.placement,
@@ -1696,6 +1702,7 @@ fn independent_histories<'a>(
                     id: target,
                     suppressed: false,
                     rolled_back: false,
+                    in_placed_container: false,
                 });
             }
         }

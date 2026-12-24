@@ -12,7 +12,7 @@ use cadmpeg_ir::codec::write::{
     evaluation_missing, parameter_flattened, parameter_renamed, value_unwritable,
 };
 use cadmpeg_ir::design::configuration::DesignConfiguration;
-use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension as Value;
 use cadmpeg_ir::design::expr::{Expression, Node};
 use cadmpeg_ir::design::feature::{Feature as DesignFeature, FeatureOperation};
@@ -28,6 +28,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
+use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::ArenaRecord;
@@ -324,8 +325,7 @@ pub(in crate::writer) fn configuration_name(ir: &CadIr) -> String {
 /// A feature at its place in the scope's order.
 struct Step<'a> {
     feature: &'a DesignFeature,
-    /// The ordered container that holds the feature, and the containers about
-    /// it.
+    /// The containers about the feature.
     containers: Vec<&'a ContainerId>,
     /// Whether the design states no place for the feature among the others.
     unordered: bool,
@@ -338,116 +338,67 @@ struct Step<'a> {
 /// The features of `scope`: those of its unordered roots, then those of each
 /// ordered root.
 fn steps<'a>(ir: &'a CadIr, scope: &'a DesignScope) -> Vec<Step<'a>> {
-    struct Walk<'a> {
-        containers: BTreeMap<&'a ContainerId, &'a Container>,
-        features: BTreeMap<&'a FeatureId, &'a DesignFeature>,
-        visited: BTreeSet<&'a ContainerId>,
-        steps: Vec<Step<'a>>,
-    }
-    #[derive(Clone)]
-    struct Place<'a> {
-        containers: Vec<&'a ContainerId>,
-        unordered: bool,
-        rollback: bool,
-        barred: Option<&'static str>,
-    }
-    impl<'a> Walk<'a> {
-        fn container(&mut self, id: &'a ContainerId, about: &Place<'a>) {
-            let Some(container) = self.containers.get(id).copied() else {
-                return;
-            };
-            if !self.visited.insert(id) {
-                return;
-            }
-            let mut place = about.clone();
-            place.containers.push(id);
-            match container {
-                Container::Ordered {
-                    members,
-                    rollback,
-                    placement,
-                    ..
-                } => {
-                    place.rollback &= rollback.is_some();
-                    if placement.is_some() {
-                        place.barred = Some("its container is placed");
-                    }
-                    for member in members {
-                        if matches!(rollback, Some(Rollback::Before(before)) if before == member) {
-                            place.barred = Some("it lies after the rollback bar");
-                        }
-                        self.member(member, &place);
-                    }
-                }
-                Container::Unordered { members, .. } => {
-                    place.unordered |= members.len() > 1;
-                    for member in members {
-                        self.member(member, &place);
-                    }
-                }
-                Container::Unstated { members, .. } => {
-                    place.barred = Some("the order of its container is not stated");
-                    for member in members {
-                        self.member(member, &place);
-                    }
-                }
-            }
-        }
-
-        fn member(&mut self, member: &'a Member, place: &Place<'a>) {
-            match member {
-                Member::Container(id) => self.container(id, place),
-                Member::Feature(id) => {
-                    if let Some(feature) = self.features.get(id).copied() {
-                        let place = place.clone();
-                        self.steps.push(Step {
-                            feature,
-                            containers: place.containers,
-                            unordered: place.unordered,
-                            rollback: place.rollback,
-                            barred: place.barred,
-                        });
-                    }
-                }
-            }
-        }
-    }
-    let mut walk = Walk {
-        containers: ir
-            .design
-            .containers
-            .iter()
-            .map(|container| (container.id(), container))
-            .collect(),
-        features: ir
-            .design
-            .features
-            .iter()
-            .map(|feature| (&feature.id, feature))
-            .collect(),
-        visited: BTreeSet::new(),
-        steps: Vec::new(),
-    };
-    let (ordered, unordered): (Vec<_>, Vec<_>) = scope
-        .roots
+    let features = ir
+        .design
+        .features
         .iter()
-        .partition(|root| matches!(walk.containers.get(root), Some(Container::Ordered { .. })));
-    for (at, root) in unordered
+        .map(|feature| (&feature.id, feature))
+        .collect::<BTreeMap<_, _>>();
+    let timeline = Timelines::new(&ir.design).of(scope);
+    let ordered = |container: &Container| matches!(container, Container::Ordered { .. });
+    let main = timeline
+        .containers
         .iter()
-        .map(|root| (1, *root))
-        .chain(ordered.iter().copied().enumerate())
-    {
-        walk.container(
-            root,
-            &Place {
-                containers: Vec::new(),
-                unordered: at > 0,
-                rollback: true,
-                barred: None,
+        .find(|held| held.parent.is_none() && ordered(held.container))
+        .map(|held| held.container.id());
+    let mut steps = Vec::new();
+    for placed in &timeline.features {
+        let Some(&feature) = features.get(placed.feature) else {
+            continue;
+        };
+        let about = timeline.around(placed).collect::<Vec<_>>();
+        let Some((root, _)) = about.last() else {
+            continue;
+        };
+        steps.push((
+            ordered(root),
+            Step {
+                feature,
+                containers: about.iter().map(|(container, _)| container.id()).collect(),
+                unordered: main != Some(root.id())
+                    || about.iter().any(|(container, _)| {
+                        matches!(container, Container::Unordered { members, .. } if members.len() > 1)
+                    }),
+                rollback: about.iter().all(|(container, _)| {
+                    !matches!(container, Container::Ordered { rollback: None, .. })
+                }),
+                barred: about
+                    .iter()
+                    .find_map(|(container, member)| bar(container, *member)),
             },
-        );
+        ));
     }
-    walk.steps
+    steps.sort_by_key(|(ordered, _)| *ordered);
+    steps.into_iter().map(|(_, step)| step).collect()
+}
+
+/// Why the tree writes no feature in the member `member` of `container`.
+fn bar(container: &Container, member: usize) -> Option<&'static str> {
+    if matches!(container, Container::Unstated { .. }) {
+        Some("the order of its container is not stated")
+    } else if container.built().is_some_and(|built| member >= built.len()) {
+        Some("it lies after the rollback bar")
+    } else if matches!(
+        container,
+        Container::Ordered {
+            placement: Some(_),
+            ..
+        }
+    ) {
+        Some("its container is placed")
+    } else {
+        None
+    }
 }
 
 /// What the design states of the state after an extrusion.

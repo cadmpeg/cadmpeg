@@ -840,6 +840,42 @@ fn stored_feature_refuses_stale_current_rolled_back_tail_and_multi_region_body()
 }
 
 #[test]
+fn the_features_of_a_placed_container_are_frozen() {
+    use cadmpeg_ir::design::container::Container;
+
+    let mut ir = design::cube();
+    design::push_sketch(
+        &mut ir,
+        "Sketch",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+    );
+    design::push_extrusion(&mut ir, "Extrude", "Sketch", Boolean::NewBody, 10.0);
+    let (live, _, imported, _, _) = document(&ir, Encoding::Json, Some(exporter())).unwrap();
+    assert!(!imported);
+    assert_eq!(live["features"].as_array().unwrap().len(), 2);
+
+    let Container::Ordered { placement, .. } = &mut ir.design.containers[0] else {
+        panic!("ordered root");
+    };
+    let mut moved = design::frame(UnitVector3::Z_AXIS);
+    moved.origin =
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(5.0, 0.0, 0.0)).unwrap();
+    *placement = Some(Box::new(
+        cadmpeg_ir::design::construction::Construction::new(Vec::new(), Some(moved)),
+    ));
+    let (frozen, _, imported, _, losses) = document(&ir, Encoding::Json, Some(exporter())).unwrap();
+    assert!(imported);
+    let features = frozen["features"].as_array().unwrap();
+    assert_eq!(features.len(), 1);
+    assert_eq!(features[0]["name"], "Import1");
+    assert!(losses.iter().any(|loss| {
+        loss.code == crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
+            && loss.message.contains("no placement for the container")
+    }));
+}
+
+#[test]
 fn face_offset_datum_in_non_root_component_is_refused() {
     let mut ir = design::cube();
     let child_id: cadmpeg_ir::ids::ProductDefinitionId = "synthetic:test:product-definition#child"

@@ -803,24 +803,20 @@ pub(crate) fn project(
     let (mut containers, current, unproduced, table, states, between) = if listed {
         let id = container_id(cadmpeg_ir::identity_key!("timeline"));
         let members = sheet_metal::folded_members(&timeline);
-        let (mut rollback, mut at) = match stated(&timeline.features, rollback) {
-            Ok((built, None)) => {
-                let (rollback, at) =
-                    built_through(&id, &members, sheet_metal::folded_count(&timeline, built));
-                (Some(rollback), at)
-            }
+        let built = match stated(&timeline.features, rollback) {
+            Ok((built, None)) => Some(sheet_metal::folded_count(&timeline, built)),
             Ok((_, Some(unread))) | Err(unread) => {
                 losses.push(SldprtLossCode::HistoryRollbackUnread.note(format!(
                     "The rollback position of the feature tree is not read ({unread}); the \
                      timeline's rollback is not stated."
                 )));
-                (None, Position::After(Member::Container(id.clone())))
+                None
             }
         };
+        let (mut rollback, mut at) = Rollback::built_through(&id, &members, built);
         if let Position::After(Member::Feature(feature)) = &at {
             if joins.as_ref().is_some_and(|joined| joined.earlier(feature)) {
-                rollback = None;
-                at = Position::After(Member::Container(id.clone()));
+                (rollback, at) = Rollback::built_through(&id, &members, None);
             }
         }
         let stale = configurations
@@ -1147,14 +1143,11 @@ pub(crate) fn project(
     let mut design = Design::default();
     let root = root(definition.clone(), length, bodies);
     design.scopes.push(DesignScope {
-        definition,
         roots,
         active_configuration: configurations.active,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
         current,
         unproduced,
-        unstated: None,
+        ..DesignScope::new(definition)
     });
     design.containers.extend(containers);
     design.features.extend(features);
@@ -1412,14 +1405,9 @@ pub(crate) fn state_current_model(
             ir.design.parameters = parameters;
             ir.design.configurations = configurations.records;
             ir.design.scopes.push(DesignScope {
-                definition,
-                roots: Vec::new(),
                 active_configuration: configurations.active,
-                active_arrangements: BTreeSet::new(),
-                occurrences: BTreeMap::new(),
-                current: Vec::new(),
                 unproduced: bodies.iter().cloned().collect(),
-                unstated: None,
+                ..DesignScope::new(definition)
             });
         }
     }
@@ -1512,21 +1500,6 @@ fn stated(features: &[Feature], reading: Reading) -> Result<(usize, Option<Unrea
                 .unwrap_or_else(|| feature.id.to_string()),
         });
     Ok((built, unrecorded))
-}
-
-/// The rollback of a timeline `id` whose first `built` members are built, and
-/// the position of its current state.
-fn built_through(id: &ContainerId, members: &[Member], built: usize) -> (Rollback, Position) {
-    let at = built
-        .checked_sub(1)
-        .and_then(|last| members.get(last))
-        .cloned()
-        .map_or_else(|| Position::Start(id.clone()), Position::After);
-    let rollback = members
-        .get(built)
-        .cloned()
-        .map_or(Rollback::End, Rollback::Before);
-    (rollback, at)
 }
 
 /// The root definition: the part file itself, which no occurrence places.

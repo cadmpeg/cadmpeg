@@ -6,6 +6,7 @@
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::MissingStateForm;
+use cadmpeg_ir::design::configuration::FeatureStateOverride;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{Evaluation, EvaluationStatus, StateBase, StateDelta};
@@ -24,6 +25,7 @@ use cadmpeg_ir::topology::Unstated;
 use crate::loss::F3dLossCode;
 use crate::test_support::native_fixture::f3d_native;
 
+use super::super::configurations::configuration;
 use super::super::sketch::{
     feature, feature_id, frame, picked, point2, principal, sketch_id, unread, Source,
 };
@@ -141,6 +143,35 @@ fn the_run_is_written_with_its_state_and_the_later_features_follow_the_marker() 
 /// The export note of a history-true request written in the geometry-true
 /// form.
 const GEOMETRY_TRUE: &str = "in the geometry-true form and not the history-true form";
+
+#[test]
+fn a_feature_that_the_active_configuration_suppresses_changes_no_state() {
+    let mut ir = sketch_and_extrude(blind(), false);
+    let fillet = with_fillet(&mut ir);
+    let mut active = configuration("Active");
+    active.overrides.features.insert(
+        fillet,
+        FeatureStateOverride {
+            suppressed: Some(true),
+            definition: None,
+        },
+    );
+    ir.design.scopes[0].active_configuration = Some(active.id.clone());
+    ir.design.configurations.push(active);
+    for form in [
+        MissingStateForm::GeometryTrue,
+        MissingStateForm::HistoryTrue,
+    ] {
+        let (report, decoded, _) = write_bytes_as(&ir, form);
+        assert_eq!(
+            kinds(&decoded),
+            ["sketch", "extrude"],
+            "{:#?}",
+            report.losses
+        );
+        assert_eq!(decoded.geometry.bodies.len(), 1);
+    }
+}
 
 #[test]
 fn a_history_true_write_notes_the_geometry_true_form_only_where_it_writes_it() {

@@ -36,7 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
+use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
@@ -772,24 +772,11 @@ pub(crate) fn project<'a>(
             .occurrences
             .extend(occurrences.iter().map(|occurrence| occurrence.id.clone()));
     }
-    if let Some(scope) = ir
-        .design
-        .scopes
-        .iter_mut()
-        .find(|scope| scope.definition == *root)
-    {
-        scope.occurrences.extend(occurrence_designs);
-    } else if !occurrence_designs.is_empty() {
-        ir.design.scopes.push(DesignScope {
-            definition: root.clone(),
-            occurrences: occurrence_designs,
-            roots: Vec::new(),
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: None,
-        });
+    if !occurrence_designs.is_empty() {
+        ir.design
+            .scope_entry(root)
+            .occurrences
+            .extend(occurrence_designs);
     }
     ir.model.product_definitions.extend(new_definitions);
     ir.model.occurrences.extend(occurrences);

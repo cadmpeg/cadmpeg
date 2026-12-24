@@ -142,8 +142,8 @@ pub(super) struct Index<'a> {
     scope_histories: HashMap<String, String>,
 }
 
-/// Ordering of features across a scope's containers, matching the entering-state
-/// order rule used to validate feature-scoped pick targets.
+/// The order of the features in the containers of a design (cadir-v11.md
+/// §5.3).
 pub(super) struct FeatureOrder {
     /// `(container_index, member_index)` for each feature placed in a container.
     features: HashMap<FeatureId, (usize, usize)>,
@@ -154,7 +154,7 @@ pub(super) struct FeatureOrder {
 }
 
 enum ContainerOrder {
-    Ordered { before_rollback: usize },
+    Ordered { before_rollback: Option<usize> },
     Unordered,
     Unstated,
 }
@@ -170,48 +170,26 @@ impl FeatureOrder {
         let mut container_places = HashMap::new();
         let mut kinds = Vec::with_capacity(containers.len());
         for (index, container) in containers.iter().enumerate() {
-            let mut register = |member_index: usize, member: &Member| match member {
-                Member::Feature(feature) => {
-                    features
-                        .entry(feature.clone())
-                        .or_insert((index, member_index));
-                }
-                Member::Container(child) => {
-                    if let Some(&child_index) = id_to_index.get(child) {
-                        container_places
-                            .entry(child_index)
-                            .or_insert((index, member_index));
+            for (member_index, member) in container.members().into_iter().enumerate() {
+                let place = (index, member_index);
+                match member {
+                    Member::Feature(feature) => {
+                        features.entry(feature.clone()).or_insert(place);
+                    }
+                    Member::Container(child) => {
+                        if let Some(&child_index) = id_to_index.get(child) {
+                            container_places.entry(child_index).or_insert(place);
+                        }
                     }
                 }
-            };
-            let kind = match container {
-                Container::Ordered {
-                    members, rollback, ..
-                } => {
-                    let before_rollback = rollback
-                        .as_ref()
-                        .and_then(|rollback| rollback.built(members))
-                        .unwrap_or(members)
-                        .len();
-                    for (member_index, member) in members.iter().enumerate() {
-                        register(member_index, member);
-                    }
-                    ContainerOrder::Ordered { before_rollback }
-                }
-                Container::Unordered { members, .. } => {
-                    for (member_index, member) in members.iter().enumerate() {
-                        register(member_index, member);
-                    }
-                    ContainerOrder::Unordered
-                }
-                Container::Unstated { members, .. } => {
-                    for (member_index, member) in members.iter().enumerate() {
-                        register(member_index, member);
-                    }
-                    ContainerOrder::Unstated
-                }
-            };
-            kinds.push(kind);
+            }
+            kinds.push(match container {
+                Container::Ordered { .. } => ContainerOrder::Ordered {
+                    before_rollback: container.built().map(<[Member]>::len),
+                },
+                Container::Unordered { .. } => ContainerOrder::Unordered,
+                Container::Unstated { .. } => ContainerOrder::Unstated,
+            });
         }
         Self {
             features,
@@ -220,16 +198,15 @@ impl FeatureOrder {
         }
     }
 
-    /// Whether `target` depend-orders before `holder`'s entering state, or
-    /// whether `holder` is unplaced or sits under an unstated container order.
-    pub(super) fn precedes(&self, target: &FeatureId, holder: &FeatureId) -> bool {
-        let Some(&(mut h_container, mut h_index)) = self.features.get(holder) else {
-            return true;
-        };
+    /// Whether the state that `holder` enters rests on `target`. `None` where
+    /// `holder` has no place, and where a container that decides states no
+    /// order.
+    pub(super) fn before(&self, target: &FeatureId, holder: &FeatureId) -> Option<bool> {
+        let &(mut h_container, mut h_index) = self.features.get(holder)?;
         let mut holder_chain = Vec::new();
         for _ in 0..=self.kinds.len() {
             if matches!(self.kinds[h_container], ContainerOrder::Unstated) {
-                return true;
+                return None;
             }
             holder_chain.push((h_container, h_index));
             let Some(&(parent, parent_index)) = self.containers.get(&h_container) else {
@@ -239,7 +216,7 @@ impl FeatureOrder {
             h_index = parent_index;
         }
         let Some(&(mut t_container, mut t_index)) = self.features.get(target) else {
-            return false;
+            return Some(false);
         };
         for _ in 0..=self.kinds.len() {
             if let Some(&(_, holder_index)) = holder_chain
@@ -247,27 +224,32 @@ impl FeatureOrder {
                 .find(|&&(container, _)| container == t_container)
             {
                 return match self.kinds[t_container] {
-                    ContainerOrder::Ordered { .. } => t_index < holder_index,
-                    ContainerOrder::Unordered => false,
-                    ContainerOrder::Unstated => true,
+                    ContainerOrder::Ordered { .. } => Some(t_index < holder_index),
+                    ContainerOrder::Unordered => Some(false),
+                    ContainerOrder::Unstated => None,
                 };
             }
             match self.kinds[t_container] {
                 ContainerOrder::Ordered { before_rollback } => {
-                    if t_index >= before_rollback {
-                        return false;
+                    if before_rollback.is_some_and(|bar| t_index >= bar) {
+                        return Some(false);
                     }
                 }
                 ContainerOrder::Unordered => {}
-                ContainerOrder::Unstated => return true,
+                ContainerOrder::Unstated => return None,
             }
             let Some(&(parent, parent_index)) = self.containers.get(&t_container) else {
-                return false;
+                return Some(false);
             };
             t_container = parent;
             t_index = parent_index;
         }
-        false
+        Some(false)
+    }
+
+    /// Whether nothing states that `target` is not before `holder`.
+    pub(super) fn precedes(&self, target: &FeatureId, holder: &FeatureId) -> bool {
+        self.before(target, holder).unwrap_or(true)
     }
 }
 
@@ -2928,5 +2910,64 @@ mod tests {
         // Features in an earlier ordered container precede members of a later unordered one.
         assert!(order.precedes(&a, &u1));
         assert!(order.precedes(&u1, &d));
+    }
+
+    #[test]
+    fn feature_order_is_strict_across_nested_and_unordered_containers() {
+        use cadmpeg_ir::design::container::{OrderedKind, UnorderedKind};
+        use cadmpeg_ir::design::ids::ContainerId;
+
+        let fid = |name: &str| FeatureId::mint(format!("f3d:model:feature#{name}")).unwrap();
+        let cid = |name: &str| ContainerId::mint(format!("f3d:model:container#{name}")).unwrap();
+
+        let f_early = fid("early");
+        let f_nested_a = fid("nested_a");
+        let f_nested_b = fid("nested_b");
+        let f_late = fid("late");
+        let f_unordered = fid("unordered");
+
+        let containers = vec![
+            Container::Ordered {
+                id: cid("root"),
+                name: None,
+                kind: OrderedKind::Timeline,
+                members: vec![
+                    Member::Feature(f_early.clone()),
+                    Member::Container(cid("sub")),
+                    Member::Feature(f_late.clone()),
+                ],
+                folders: Vec::new(),
+                rollback: None,
+                placement: None,
+            },
+            Container::Ordered {
+                id: cid("sub"),
+                name: None,
+                kind: OrderedKind::Timeline,
+                members: vec![
+                    Member::Feature(f_nested_a.clone()),
+                    Member::Feature(f_nested_b.clone()),
+                ],
+                folders: Vec::new(),
+                rollback: None,
+                placement: None,
+            },
+            Container::Unordered {
+                id: cid("group"),
+                name: None,
+                kind: UnorderedKind::Group,
+                members: [Member::Feature(f_unordered.clone())].into_iter().collect(),
+            },
+        ];
+        let order = FeatureOrder::new(&containers);
+        let before = |target, holder| order.before(target, holder) == Some(true);
+        assert!(before(&f_early, &f_nested_a));
+        assert!(before(&f_nested_a, &f_nested_b));
+        assert!(before(&f_nested_b, &f_late));
+        assert!(!before(&f_early, &f_early));
+        assert!(!before(&f_late, &f_early));
+        assert!(!before(&f_nested_b, &f_nested_a));
+        assert!(!before(&f_unordered, &f_late));
+        assert!(!before(&f_early, &f_unordered));
     }
 }

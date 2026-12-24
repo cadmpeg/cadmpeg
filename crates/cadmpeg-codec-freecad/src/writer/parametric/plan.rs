@@ -12,6 +12,7 @@ use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
+use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
@@ -97,14 +98,15 @@ struct Entry<'a> {
     body: Option<&'a ContainerId>,
 }
 
+/// The features of the scope in the order in which a rebuild runs them.
 fn history<'a>(
     ir: &'a CadIr,
-    scope: &DesignScope,
+    scope: &'a DesignScope,
     parameters: &Parameters,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entry<'a>>, CodecError> {
-    let mut containers: BTreeMap<_, _> = ir.design.containers.iter().map(|c| (c.id(), c)).collect();
-    let mut features: BTreeMap<_, _> = ir.design.features.iter().map(|f| (&f.id, f)).collect();
+    let containers: BTreeSet<_> = ir.design.containers.iter().map(Container::id).collect();
+    let features: BTreeMap<_, _> = ir.design.features.iter().map(|f| (&f.id, f)).collect();
     if containers.len() != ir.design.containers.len() || features.len() != ir.design.features.len()
     {
         return Err(CodecError::malformed("duplicate container or feature id"));
@@ -137,7 +139,7 @@ fn history<'a>(
         match &parameter.owner {
             None => (),
             Some(ParameterOwner::Feature(id)) if features.contains_key(id) => (),
-            Some(ParameterOwner::Container(id)) if containers.contains_key(id) => (),
+            Some(ParameterOwner::Container(id)) if containers.contains(id) => (),
             _ => {
                 return Err(CodecError::malformed(format_args!(
                     "parameter {} has an unresolved owner",
@@ -146,90 +148,83 @@ fn history<'a>(
             }
         }
     }
-    let mut pending: Vec<_> = scope
-        .roots
-        .iter()
-        .rev()
-        .map(|id| (Member::Container(id.clone()), None))
-        .collect();
-    let mut ordered = Vec::new();
-    while let Some((member, body)) = pending.pop() {
-        match member {
-            Member::Feature(id) => {
-                let feature = features.remove(&id).ok_or_else(|| {
-                    CodecError::malformed(format_args!("missing or repeated feature {id}"))
-                })?;
-                ordered.push(Entry { feature, body });
+    let timeline = Timelines::new(&ir.design).of(scope);
+    if let Some(problem) = timeline.problems.first() {
+        return Err(CodecError::malformed(problem));
+    }
+    for held in &timeline.containers {
+        match held.container {
+            Container::Ordered {
+                id,
+                rollback: Some(Rollback::Before(member)),
+                ..
+            } => {
+                return Err(unsupported(format!(
+                    "container {id} is rolled back before {member:?}"
+                )));
             }
-            Member::Container(id) => {
-                let container = containers.remove(&id).ok_or_else(|| {
-                    CodecError::malformed(format_args!("missing or repeated container {id}"))
-                })?;
-                match container {
-                    Container::Ordered {
-                        kind,
-                        members,
-                        rollback,
-                        placement,
-                        ..
-                    } => {
-                        if let Some(Rollback::Before(member)) = rollback {
-                            return Err(unsupported(format!(
-                                "container {id} is rolled back before {member:?}"
-                            )));
-                        }
-                        if placement.is_some() {
-                            return Err(unsupported(format!("container {id} has a placement")));
-                        }
-                        let owner = if *kind == OrderedKind::Body {
-                            Some(container.id())
-                        } else {
-                            body
-                        };
-                        pending.extend(members.iter().rev().map(|member| (member.clone(), owner)));
-                    }
-                    Container::Unordered { members, .. } => {
-                        // A group's independent sweeps can depend on sketches in that group.
-                        let mut group = Vec::new();
-                        for member in members {
-                            let Member::Feature(id) = member else {
-                                return Err(unsupported("nested unordered group"));
-                            };
-                            let feature = features.get(id).ok_or_else(|| {
-                                CodecError::malformed(format_args!("missing group feature {id}"))
-                            })?;
-                            let sweep = matches!(
-                                feature.definition.operation,
-                                FeatureOperation::Extrude(_)
-                            );
-                            if let FeatureOperation::Extrude(extrude) =
-                                &feature.definition.operation
-                            {
-                                if !matches!(extrude.output.boolean, Some(Boolean::NewBody)) {
-                                    return Err(unsupported(format!("feature {id}: unordered group cannot resolve a Boolean target")));
-                                }
-                            }
-                            group.push((sweep, member));
-                        }
-                        group.sort_by_key(|(sweep, _)| *sweep);
-                        pending.extend(
-                            group
-                                .into_iter()
-                                .rev()
-                                .map(|(_, member)| (member.clone(), body)),
-                        );
-                    }
-                    Container::Unstated { .. } => {
-                        return Err(unsupported(format!(
-                            "container {id} has no execution order"
-                        )))
-                    }
+            Container::Ordered {
+                id,
+                placement: Some(_),
+                ..
+            } => return Err(unsupported(format!("container {id} has a placement"))),
+            Container::Ordered { .. } => {}
+            Container::Unordered { members, .. } => {
+                if members
+                    .iter()
+                    .any(|member| matches!(member, Member::Container(_)))
+                {
+                    return Err(unsupported("nested unordered group"));
                 }
+            }
+            Container::Unstated { id, .. } => {
+                return Err(unsupported(format!(
+                    "container {id} has no execution order"
+                )));
             }
         }
     }
-    if !features.is_empty() || !containers.is_empty() {
+    let mut ordered = Vec::with_capacity(timeline.features.len());
+    for placed in &timeline.features {
+        let id = placed.feature;
+        let feature = *features
+            .get(id)
+            .ok_or_else(|| CodecError::malformed(format_args!("missing feature {id}")))?;
+        if let (Container::Unordered { .. }, FeatureOperation::Extrude(extrude)) = (
+            timeline.containers[placed.container].container,
+            &feature.definition.operation,
+        ) {
+            if !matches!(extrude.output.boolean, Some(Boolean::NewBody)) {
+                return Err(unsupported(format!(
+                    "feature {id}: unordered group cannot resolve a Boolean target"
+                )));
+            }
+        }
+        let body = timeline
+            .around(placed)
+            .find_map(|(container, _)| match container {
+                Container::Ordered {
+                    id,
+                    kind: OrderedKind::Body,
+                    ..
+                } => Some(id),
+                _ => None,
+            });
+        ordered.push(Entry { feature, body });
+    }
+    if ordered.len() != features.len() || timeline.containers.len() != containers.len() {
         return Err(unsupported("feature or container outside the design scope"));
+    }
+    // A group's independent sweeps can depend on sketches in that group.
+    for group in &timeline.containers {
+        if matches!(group.container, Container::Unordered { .. }) {
+            ordered[group.features.clone()].sort_by_key(|entry| {
+                matches!(
+                    entry.feature.definition.operation,
+                    FeatureOperation::Extrude(_)
+                )
+            });
+        }
     }
     Ok(ordered)
 }

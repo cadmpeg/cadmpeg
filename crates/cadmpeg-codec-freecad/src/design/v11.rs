@@ -160,25 +160,10 @@ pub(crate) fn project(
         let empty_tip = source.property(&body.read.object, "Tip").is_some_and(|property| {
             property.type_name == "App::PropertyLink" && matches!(property.values(), [value] if value.tag == "Link" && value.attributes.get("value").is_some_and(String::is_empty))
         });
-        let (rollback, at) = match tip_position {
-            Some(index) => (
-                Some(
-                    members
-                        .get(index + 1)
-                        .map_or(Rollback::End, |next| Rollback::Before(next.clone())),
-                ),
-                Position::After(members[index].clone()),
-            ),
-            None if empty_tip => (
-                Some(
-                    members
-                        .first()
-                        .map_or(Rollback::End, |first| Rollback::Before(first.clone())),
-                ),
-                Position::Start(id.clone()),
-            ),
-            None => (None, Position::After(Member::Container(id.clone()))),
-        };
+        let built = tip_position
+            .map(|index| index + 1)
+            .or_else(|| empty_tip.then_some(0));
+        let (rollback, at) = Rollback::built_through(&id, &members, built);
         current.push(CurrentState {
             at,
             bodies: body.read.outputs.clone(),
@@ -231,14 +216,10 @@ pub(crate) fn project(
         properties,
     );
     let design_scope = |current| DesignScope {
-        definition,
         roots,
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
         occurrences: joints.grounded,
         current,
-        unproduced: BTreeSet::new(),
-        unstated: None,
+        ..DesignScope::new(definition)
     };
     if !ctx.wants(Product::ModelingHistory) {
         if features.is_empty() && parameters.is_empty() {

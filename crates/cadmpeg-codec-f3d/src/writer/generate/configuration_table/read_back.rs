@@ -554,17 +554,13 @@ impl<'a> Destination<'a> {
             if (active.get(&actual.scope) == Some(&&actual.id)) != expected.active {
                 missing.push(format!("{path}: expected active state {}", expected.active));
             }
-            let mut ancestor = Some(*authored_row);
-            let mut seen = BTreeSet::new();
-            let mut description = false;
-            while let Some(row) =
-                ancestor.filter(|row| row.scope == authored_row.scope && seen.insert(&row.id))
-            {
-                if let Some(fields) = row.overrides.definitions.get(&authored_row.scope) {
-                    description |= fields.description.is_some();
-                }
-                ancestor = row.parent.as_ref().and_then(|id| authored.get(id).copied());
-            }
+            let description = authored_row
+                .chain(|id| authored.get(id).copied())
+                .levels
+                .iter()
+                .take_while(|level| level.scope == authored_row.scope)
+                .filter_map(|level| level.overrides.definitions.get(&authored_row.scope))
+                .any(|fields| fields.description.is_some());
             if !expected.active {
                 let mut vocabulary = Vocabulary::default();
                 for parameter in target

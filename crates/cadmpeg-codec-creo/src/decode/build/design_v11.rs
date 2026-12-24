@@ -328,16 +328,7 @@ fn project_scope(
     names: &names::Names,
 ) -> Result<(), CodecError> {
     ctx.charge_entities(1, "project Creo v11 scope")?;
-    let mut scope = DesignScope {
-        definition: definition.clone(),
-        roots: Vec::new(),
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
-        unproduced: BTreeSet::new(),
-        unstated: None,
-    };
+    let mut scope = DesignScope::new(definition.clone());
     let bodies = definition_bodies(ir, definition);
     let stated = operations::Stated::new(&ir.design.sketches, owners, names);
     let active = active_features(ir, &bodies, timeline, names);

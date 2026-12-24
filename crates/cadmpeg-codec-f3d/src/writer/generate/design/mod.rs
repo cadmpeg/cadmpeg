@@ -54,9 +54,10 @@ use cadmpeg_ir::codec::write::{
     MissingStateForm,
 };
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
-use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
+use cadmpeg_ir::design::edit::state_view::{ResolvedState, StateResolutionError};
+use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
+use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
 use cadmpeg_ir::design::names::TopoName;
@@ -65,6 +66,7 @@ use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::StepRef;
+use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::NativeToken;
@@ -619,7 +621,7 @@ pub(super) fn plan_with_expressions<'a>(
             MissingStateForm::GeometryTrue => None,
             MissingStateForm::HistoryTrue => features
                 .iter()
-                .position(|feature| !target.is_stateless(feature, None).unwrap_or(false)),
+                .position(|feature| !is_stateless(target, scope, feature)),
         };
         let mut decide = |run: Run<'a, '_>| {
             item::plan(
@@ -875,7 +877,7 @@ fn rolled_back_items<'a>(
     let mut ordinal = ordinal;
     for position in positions {
         let feature = &features[position];
-        if target.is_stateless(feature, None).unwrap_or(false) {
+        if is_stateless(target, scope, feature) {
             continue;
         }
         let planned = ordinal.and_then(|next| {
@@ -925,7 +927,7 @@ fn history_reason(reason: &str) -> String {
 fn first_item_on<'a>(target: &'a CadIr, sketch: &SketchId) -> Option<&'a FeatureId> {
     let scope = root_scope(target)?;
     scope_features(target, scope).into_iter().find(|feature| {
-        !target.is_stateless(feature, None).unwrap_or(false)
+        !is_stateless(target, scope, feature)
             && item::profile_sketch(target, feature) == Some(sketch)
     })
 }
@@ -956,14 +958,14 @@ struct Marker<'a> {
 /// whichever comes first. `None` where the run is the whole timeline.
 fn run_end(
     target: &CadIr,
-    root: &DesignScope,
+    scope: &DesignScope,
     features: &[&FeatureId],
     ends: &BTreeMap<FeatureId, String>,
 ) -> Option<(usize, Option<String>)> {
     let second = features
         .iter()
         .enumerate()
-        .filter(|(_, feature)| !target.is_stateless(feature, None).unwrap_or(false))
+        .filter(|(_, feature)| !is_stateless(target, scope, feature))
         .enumerate()
         .find_map(|(earlier, (at, feature))| {
             let reason = match ends.get(*feature) {
@@ -974,7 +976,7 @@ fn run_end(
             };
             Some((at, Some(reason)))
         });
-    let rollback = match written_timeline(target, root) {
+    let rollback = match written_timeline(target, scope) {
         Some(Container::Ordered {
             rollback: Some(Rollback::Before(Member::Feature(before))),
             ..
@@ -1028,7 +1030,7 @@ pub(in crate::writer::generate) fn state_at_marker(
     }
     let Some(last) = run
         .iter()
-        .rposition(|feature| !target.is_stateless(feature, None).unwrap_or(false))
+        .rposition(|feature| !is_stateless(target, scope, feature))
     else {
         return Ok(None);
     };
@@ -1555,25 +1557,26 @@ fn restated<'a>(
         bodies.extend(item.body());
         written.insert(item.feature(), (item, bodies.clone()));
     }
-    let mut restated = BTreeSet::new();
-    for evaluation in &target.design.evaluations {
+    let written_state = |evaluation: &Evaluation| {
         if evaluation.scope != scope.definition
             || evaluation.configuration.is_some()
             || evaluation.status != EvaluationStatus::Current
         {
-            continue;
+            return None;
         }
-        let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of else {
-            continue;
+        match &evaluation.of {
+            Evaluated::State(Position::After(Member::Feature(feature))) => written.get(feature),
+            _ => None,
+        }
+    };
+    let mut restated = BTreeMap::new();
+    let limits = ResourceLimits::default();
+    let mut read = |index: usize, state: Result<ResolvedState, StateResolutionError>| {
+        let evaluation = &target.design.evaluations[index];
+        let (Some((_, bodies)), Ok(state)) = (written_state(evaluation), state) else {
+            return;
         };
-        let Some((_, bodies)) = written.get(feature) else {
-            continue;
-        };
-        let Ok(state) =
-            target.resolved_evaluation_state(&evaluation.id, &ResourceLimits::default())
-        else {
-            continue;
-        };
+        let mut losses = Vec::new();
         if !state.poses().is_empty()
             || !state
                 .records()
@@ -1584,7 +1587,7 @@ fn restated<'a>(
             || !super::reduce::geometry_records_outside(state.records(), &target.geometry)
                 .is_empty()
         {
-            continue;
+            return;
         }
 
         let id = &evaluation.id;
@@ -1646,9 +1649,20 @@ fn restated<'a>(
                 .keys()
                 .map(|path| format!("{path:?} in evaluation {id}")),
         ));
-        restated.insert(id);
-    }
+        restated.insert(index, (id, losses));
+    };
+    target.evaluation_resolver().resolve_each(
+        &limits,
+        |evaluation| written_state(evaluation).is_some(),
+        &mut read,
+    );
     restated
+        .into_values()
+        .map(|(id, charged)| {
+            losses.extend(charged);
+            id
+        })
+        .collect()
 }
 
 pub(in crate::writer) fn position(at: &Position) -> String {
@@ -1682,9 +1696,10 @@ fn unwritten_records(
         .into_iter()
         .collect::<BTreeSet<_>>();
     let mut placed = BTreeMap::new();
+    let timelines = Timelines::new(&target.design);
     for scope in others() {
-        for feature in scope_features(target, scope) {
-            placed.entry(feature).or_insert(&scope.definition);
+        for at in timelines.of(scope).features {
+            placed.entry(at.feature).or_insert(&scope.definition);
         }
     }
     let mut losses = Vec::new();
@@ -1849,69 +1864,44 @@ fn member_id(member: &Member) -> &str {
     }
 }
 
+/// Whether `feature` changes no state in the active configuration of `scope`,
+/// whose state the Design stream holds. Where that configuration does not
+/// resolve, the feature's own values decide.
+fn is_stateless(target: &CadIr, scope: &DesignScope, feature: &FeatureId) -> bool {
+    target
+        .is_stateless(feature, scope.active_configuration.as_ref())
+        .or_else(|_| target.is_stateless(feature, None))
+        .unwrap_or(false)
+}
+
 /// Every feature of the scope's containers, in container order. Beside the
 /// written timeline the stateless members of a group come first: they have
 /// no place in the timeline (cadir-v11.md §5.2), so no feature of it stands
 /// before them and its marker does not roll them back. They also come first
 /// in a scope without an ordered container, whose members have no order.
 fn scope_features<'a>(target: &'a CadIr, scope: &'a DesignScope) -> Vec<&'a FeatureId> {
-    let containers = target
-        .design
+    let placed = Timelines::new(&target.design).of(scope);
+    let mut features = placed
+        .features
+        .iter()
+        .map(|at| at.feature)
+        .collect::<Vec<_>>();
+    let timeline = written_timeline(target, scope);
+    let ordered = placed
         .containers
         .iter()
-        .map(|container| (container.id(), container))
-        .collect::<BTreeMap<_, _>>();
-    let mut features = Vec::new();
-    let mut visited = BTreeSet::new();
-    for root in &scope.roots {
-        walk(root, &containers, &mut visited, &mut features);
-    }
-    let mut listed = Vec::new();
-    let timeline = written_timeline(target, scope);
-    if let Some(timeline) = timeline {
-        walk(
-            timeline.id(),
-            &containers,
-            &mut BTreeSet::new(),
-            &mut listed,
-        );
-    }
-    let ordered = visited
-        .iter()
-        .any(|id| matches!(containers.get(id), Some(Container::Ordered { .. })));
+        .any(|held| matches!(held.container, Container::Ordered { .. }));
     if timeline.is_some() || !ordered {
-        let listed = listed.into_iter().collect::<BTreeSet<_>>();
+        let listed = timeline
+            .into_iter()
+            .flat_map(|timeline| placed.under(timeline.id()))
+            .map(|at| at.feature)
+            .collect::<BTreeSet<_>>();
         features.sort_by_cached_key(|feature| {
-            listed.contains(feature) || !target.is_stateless(feature, None).unwrap_or(false)
+            listed.contains(feature) || !is_stateless(target, scope, feature)
         });
     }
     features
-}
-
-fn walk<'a>(
-    id: &'a ContainerId,
-    containers: &BTreeMap<&'a ContainerId, &'a Container>,
-    visited: &mut BTreeSet<&'a ContainerId>,
-    features: &mut Vec<&'a FeatureId>,
-) {
-    if !visited.insert(id) {
-        return;
-    }
-    let Some(container) = containers.get(id) else {
-        return;
-    };
-    let members: Vec<&Member> = match container {
-        Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
-            members.iter().collect()
-        }
-    };
-    for member in members {
-        match member {
-            Member::Feature(feature) => features.push(feature),
-            Member::Container(nested) => walk(nested, containers, visited, features),
-        }
-    }
 }
 
 /// A history state whose result body the B-rep stream does not write.

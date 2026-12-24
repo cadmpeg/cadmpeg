@@ -187,14 +187,10 @@ pub(in crate::reader) fn project(
         })
         .collect();
     ir.design.scopes.push(DesignScope {
-        definition: root.clone(),
         roots,
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
         occurrences,
-        current: Vec::new(),
         unproduced,
-        unstated: None,
+        ..DesignScope::new(root.clone())
     });
     Ok(())
 }

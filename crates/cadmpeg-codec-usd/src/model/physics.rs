@@ -850,14 +850,9 @@ impl super::Builder<'_, '_, '_, '_> {
             .flat_map(|record| record.bodies.iter().cloned())
             .collect();
         self.ir.design.scopes.push(DesignScope {
-            definition,
             roots: vec![group],
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
             unproduced,
-            unstated: None,
+            ..DesignScope::new(definition)
         });
         self.admit("usd_joint_scope")
     }

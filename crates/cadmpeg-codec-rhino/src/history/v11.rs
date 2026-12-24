@@ -208,14 +208,9 @@ pub(crate) fn project(
         );
     }
     let mut scope = DesignScope {
-        definition: root,
         roots,
-        active_configuration: None,
-        active_arrangements: BTreeSet::default(),
-        occurrences: BTreeMap::default(),
         current,
-        unproduced: BTreeSet::default(),
-        unstated: None,
+        ..DesignScope::new(root)
     };
     let spanned = ir.spanned_definitions(&scope.definition);
     scope.unproduced =

@@ -990,10 +990,7 @@ impl Walk<'_, '_> {
         self.ir.design.features.extend(joints);
         self.ir.design.names = NameTable::from(names);
         self.ir.design.scopes.push(DesignScope {
-            definition: root,
             roots,
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
             occurrences: assembled
                 .grounded
                 .into_iter()
@@ -1012,7 +1009,7 @@ impl Walk<'_, '_> {
                 .collect(),
             current,
             unproduced,
-            unstated: None,
+            ..DesignScope::new(root)
         });
         Ok(())
     }

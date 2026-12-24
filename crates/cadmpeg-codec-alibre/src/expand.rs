@@ -415,14 +415,11 @@ fn scope(build: &mut Build, active: Option<ConfigurationId>) {
         .flat_map(|definition| definition.bodies.iter().cloned())
         .collect::<BTreeSet<BodyId>>();
     let scope = DesignScope {
-        definition: root.id.clone(),
         roots: build.joints.iter().cloned().collect(),
         active_configuration: active,
-        active_arrangements: BTreeSet::new(),
         occurrences,
-        current: Vec::new(),
         unproduced,
-        unstated: None,
+        ..DesignScope::new(root.id.clone())
     };
     build.ir.design.scopes.push(scope);
 }

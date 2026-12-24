@@ -1207,7 +1207,7 @@ fn resolve_sketch_derivation_picks(
                     .or_insert(Some(entry));
             }
         }
-        OrderedFeaturePaths::build(&design.containers)
+        super::read::FeatureOrder::new(&design.containers)
     });
     let resolve_source = |feature_id: &FeatureId,
                           stream: &str,
@@ -1359,7 +1359,7 @@ fn resolve_sketch_derivation_picks(
                         let Some(&target_owner) = sketch_owner_feature.get(sketch.as_str()) else {
                             continue;
                         };
-                        if !order.strictly_precedes(target_owner, feature_id) {
+                        if order.before(target_owner, feature_id) != Some(true) {
                             continue;
                         }
                         PickTarget::SketchEntity(id.clone())
@@ -1368,7 +1368,7 @@ fn resolve_sketch_derivation_picks(
                         let Some(&target_owner) = sketch_owner_feature.get(sketch.as_str()) else {
                             continue;
                         };
-                        if !order.strictly_precedes(target_owner, feature_id) {
+                        if order.before(target_owner, feature_id) != Some(true) {
                             continue;
                         }
                         PickTarget::SpatialSketchEntity(id.clone())
@@ -1662,90 +1662,6 @@ struct OperandSlots<'a> {
     sketch_derivation_candidates: HashMap<OperandKey<'a>, SiblingDerivationCandidates<'a>>,
     /// Resolved direct sketch-entity derivation sources keyed by `(stream, sketch_ref, member_record)`.
     sketch_derivation_entities: HashMap<OperandKey<'a>, &'a str>,
-}
-
-/// Ordered-container path lookup for proving one feature strictly precedes
-/// another in the document's ordered timeline tree.
-struct OrderedFeaturePaths<'a> {
-    paths: HashMap<&'a str, Vec<(&'a str, usize)>>,
-}
-
-impl<'a> OrderedFeaturePaths<'a> {
-    fn build(containers: &'a [Container]) -> Self {
-        let by_id: HashMap<&'a str, &'a Container> = containers
-            .iter()
-            .map(|container| (container.id().as_str(), container))
-            .collect();
-        let mut child_ids = HashSet::new();
-        for container in containers {
-            match container {
-                Container::Ordered { members, .. } => {
-                    for member in members {
-                        if let Member::Container(child) = member {
-                            child_ids.insert(child.as_str());
-                        }
-                    }
-                }
-                Container::Unordered { members, .. } => {
-                    for member in members {
-                        if let Member::Container(child) = member {
-                            child_ids.insert(child.as_str());
-                        }
-                    }
-                }
-                Container::Unstated { .. } => {}
-            }
-        }
-        let mut paths: HashMap<&'a str, Vec<(&'a str, usize)>> = HashMap::new();
-        let mut visited = HashSet::new();
-        for container in containers {
-            if child_ids.contains(container.id().as_str()) {
-                continue;
-            }
-            if matches!(container, Container::Ordered { .. }) {
-                let mut stack = vec![(container.id().as_str(), Vec::<(&'a str, usize)>::new())];
-                while let Some((cid, prefix)) = stack.pop() {
-                    if !visited.insert(cid) {
-                        continue;
-                    }
-                    let Some(Container::Ordered { members, .. }) = by_id.get(cid).copied() else {
-                        continue;
-                    };
-                    for (index, member) in members.iter().enumerate() {
-                        let mut path = prefix.clone();
-                        path.push((cid, index));
-                        match member {
-                            Member::Feature(feature_id) => {
-                                paths.entry(feature_id.as_str()).or_insert(path);
-                            }
-                            Member::Container(child) => {
-                                stack.push((child.as_str(), path));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Self { paths }
-    }
-
-    fn strictly_precedes(&self, earlier: &FeatureId, later: &FeatureId) -> bool {
-        let (Some(a), Some(b)) = (
-            self.paths.get(earlier.as_str()),
-            self.paths.get(later.as_str()),
-        ) else {
-            return false;
-        };
-        for ((ca, ia), (cb, ib)) in a.iter().zip(b.iter()) {
-            if ca != cb {
-                return false;
-            }
-            if ia != ib {
-                return ia < ib;
-            }
-        }
-        false
-    }
 }
 
 impl<'a> OperandSlots<'a> {

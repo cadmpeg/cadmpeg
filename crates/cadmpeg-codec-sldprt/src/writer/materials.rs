@@ -80,6 +80,9 @@ pub(super) fn swobjects_materials(ir: &CadIr) -> Materials<'_> {
     let mut materials = Materials::default();
     let mut body = None;
     for binding in &ir.model.appearance_bindings {
+        if binding.target.state.is_some() {
+            continue;
+        }
         let AppearanceTarget::Body(_) = &binding.target.entity else {
             continue;
         };

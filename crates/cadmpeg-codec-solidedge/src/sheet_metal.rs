@@ -7,7 +7,7 @@
 //! does not read stays unresolved and adds `sheet-metal.base-tab-unread`.
 //! Stored lengths are metres; the design states millimetres.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::container::DocStreams;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -337,14 +337,8 @@ pub(crate) fn complete_scope(ir: &mut CadIr) {
             .all(|scope| scope.definition != rule.scope)
         {
             design.scopes.push(DesignScope {
-                definition: rule.scope.clone(),
-                roots: Vec::new(),
-                active_configuration: None,
-                active_arrangements: BTreeSet::new(),
-                occurrences: BTreeMap::new(),
-                current: Vec::new(),
-                unproduced: BTreeSet::new(),
                 unstated: Some(cadmpeg_ir::topology::Unstated::Members),
+                ..DesignScope::new(rule.scope.clone())
             });
         }
     }
