@@ -57,7 +57,7 @@ use crate::container::{
 use crate::dialect::classify_assembly;
 use crate::loss::AlibreLossCode;
 use crate::merge::{merge_component, scoped_datums};
-use crate::nested::{answered, Below, Facts, Members, Reached};
+use crate::nested::{answered, Below, Facts, Members as NamedMembers, Reached};
 use crate::operands::{self, Elements};
 use crate::part21;
 use crate::references::{self, extensions, Reference, EXTENSIONS};
@@ -147,10 +147,16 @@ struct Build {
     flexible: BTreeSet<OccurrenceId>,
     /// The components below each subassembly definition that a nested member
     /// can name.
-    nested: BTreeMap<ProductDefinitionId, Members>,
+    nested: BTreeMap<ProductDefinitionId, NamedMembers>,
     /// The hidden nested members that no occurrence of a decoded subassembly
     /// answers, by inclusion.
     nested_unread: BTreeMap<u32, usize>,
+    /// The components that the file of a subassembly hides and whose nested
+    /// member states no hidden state, by inclusion.
+    nested_shown: BTreeMap<u32, usize>,
+    /// The nested members without a hidden state that name no member of their
+    /// decoded component file, by inclusion.
+    nested_absent: BTreeMap<u32, usize>,
     /// The group that holds the joint features of the constraints, where the
     /// assembly has any.
     joints: Option<ContainerId>,
@@ -297,6 +303,8 @@ fn decode_assembly_with_facts<'a>(
         flexible: BTreeSet::new(),
         nested: BTreeMap::new(),
         nested_unread: BTreeMap::new(),
+        nested_shown: BTreeMap::new(),
+        nested_absent: BTreeMap::new(),
         joints: None,
     };
     let mut owned = Vec::new();
@@ -390,6 +398,8 @@ fn decode_assembly_with_facts<'a>(
             .losses
             .push(AlibreLossCode::AssemblyNestedStateUnread.note(note));
     }
+    let nested = nested_losses(&build);
+    build.losses.extend(nested);
     scope(&mut build, active);
     expansion.below = Some(Below {
         members: reached(&build, &model, &owned, &prototypes),
@@ -480,6 +490,37 @@ fn more(total: usize) -> String {
     } else {
         String::new()
     }
+}
+
+/// The losses of the nested members that differ from the file of their
+/// subassembly without a hidden state of their own.
+fn nested_losses(build: &Build) -> Vec<LossNote> {
+    let mut losses = Vec::new();
+    for (counts, code, what) in [
+        (
+            &build.nested_shown,
+            AlibreLossCode::AssemblyNestedStateUnread,
+            "component(s) as not hidden that the file of the subassembly hides; the decode assumes \
+             that the component stays hidden",
+        ),
+        (
+            &build.nested_absent,
+            AlibreLossCode::AssemblyReferenceMismatch,
+            "member(s) that the component file does not hold, so the file is not the one that the \
+             assembly was saved with; the occurrence places the file as it is",
+        ),
+    ] {
+        if counts.is_empty() {
+            continue;
+        }
+        let inclusions = counts.keys().copied().collect::<Vec<_>>();
+        let total = counts.values().sum::<usize>();
+        losses.push(code.note(format!(
+            "inclusion(s) {} list {total} {what}",
+            numbers(&inclusions)
+        )));
+    }
+    losses
 }
 
 /// The reference that the `VERSION` stream of a file states for the file.
@@ -914,8 +955,10 @@ fn load<'a>(
         }
     };
     let mut reasons = Vec::new();
-    // The first file of the name that is another document.
+    // The first file of the name that is another document, and the first that
+    // is already being decoded.
     let mut other = None;
+    let mut open_already = None;
     for extension in extensions(inclusion.reference.as_ref().map(Reference::kind)) {
         let file_name = format!("{name}.{extension}");
         let opened = match ctx.open_companion(anchor, &file_name)? {
@@ -934,13 +977,10 @@ fn load<'a>(
             .as_ref()
             .is_some_and(|root| *root == Sha256Digest::digest(opened.view.window()));
         if is_root || expansion.stack.contains(&opened.id) {
-            if other.is_some() {
-                continue;
-            }
-            losses.push(AlibreLossCode::AssemblyMemberCycle.note(format!(
-                "component {name} is a file that is already being decoded; the occurrence stays external"
-            )));
-            return Ok(Loaded::Absent);
+            // An assembly and a part of one name can stand side by side, so
+            // the component can be the file of another extension.
+            open_already.get_or_insert(opened.name);
+            continue;
         }
         let _depth = ctx.enter_nested("decode Alibre component")?;
         expansion.stack.push(opened.id.clone());
@@ -990,12 +1030,16 @@ fn load<'a>(
         }
     }
     let wanted = inclusion.document_id.as_deref().unwrap_or("of no GUID");
-    losses.push(match other {
-        Some((file_name, actual)) => AlibreLossCode::AssemblyMemberDocumentMismatch.note(format!(
+    losses.push(match (other, open_already) {
+        (None, Some(file_name)) => AlibreLossCode::AssemblyMemberCycle.note(format!(
+            "component {name}: the file {file_name} is already being decoded, and no other file of the name opens; \
+             the inclusion references the document {wanted}, and the occurrence stays external"
+        )),
+        (Some((file_name, actual)), _) => AlibreLossCode::AssemblyMemberDocumentMismatch.note(format!(
             "the file {file_name} beside the assembly is the document {actual}, and the inclusion references the document {wanted}; \
              the occurrence stays external"
         )),
-        None => AlibreLossCode::AssemblyMemberUnavailable.note(format!(
+        (None, None) => AlibreLossCode::AssemblyMemberUnavailable.note(format!(
             "component {name} is not available: {}; the inclusion references the document {wanted}",
             informative(&reasons)
         )),
@@ -1123,20 +1167,26 @@ fn place(
     }
     // A hidden member that names a member of the subassembly hides the nested
     // occurrence of that member.
-    let mut unread = 0_usize;
+    let (mut unread, mut shown, mut absent) = (0_usize, 0_usize, 0_usize);
     for member in inclusion.members.iter().filter(|member| member.nested()) {
-        if !hides(configuration, member) {
-            continue;
-        }
-        match known.and_then(|members| answered(members, member)) {
-            Some(target) => occurrence
+        let target = known.and_then(|members| answered(members, member));
+        match (hides(configuration, member), target) {
+            (true, Some(target)) => occurrence
                 .overrides
                 .push(nested_visibility(&target.path, false)),
-            None => unread += 1,
+            (true, None) => unread += 1,
+            (false, Some(target)) => shown += usize::from(target.hidden),
+            (false, None) => absent += usize::from(known.is_some()),
         }
     }
-    if unread > 0 {
-        build.nested_unread.insert(inclusion.id, unread);
+    for (count, counts) in [
+        (unread, &mut build.nested_unread),
+        (shown, &mut build.nested_shown),
+        (absent, &mut build.nested_absent),
+    ] {
+        if count > 0 {
+            counts.insert(inclusion.id, count);
+        }
     }
     // An inclusion without a member of its own states no hidden flag.
     occurrence.visible = evidence.then_some(!hidden);
@@ -1167,10 +1217,11 @@ fn reached(
     model: &Assembly,
     owned: &[OccurrenceId],
     prototypes: &[ProductDefinitionId],
-) -> Members {
-    let mut members = Members::new();
+) -> NamedMembers {
+    let configuration = model.active_configuration();
+    let mut members = NamedMembers::new();
     for ((inclusion, occurrence), prototype) in model.inclusions.iter().zip(owned).zip(prototypes) {
-        let direct = own(inclusion, occurrence, prototype);
+        let direct = own(configuration, inclusion, occurrence, prototype);
         let known = build.nested.get(prototype);
         for member in &inclusion.members {
             let Some(guid) = &member.guid else {
@@ -1179,7 +1230,10 @@ fn reached(
             let named = if member.nested() {
                 known
                     .and_then(|known| answered(known, member))
-                    .map(|below| below.through(occurrence, direct.placement))
+                    .map(|below| Reached {
+                        hidden: below.hidden || direct.hidden || hides(configuration, member),
+                        ..below.through(occurrence, direct.placement)
+                    })
             } else {
                 Some(direct.clone())
             };
@@ -1193,6 +1247,7 @@ fn reached(
 
 /// The component that an inclusion places itself.
 fn own(
+    configuration: Option<&assembly::Configuration>,
     inclusion: &Inclusion,
     occurrence: &OccurrenceId,
     prototype: &ProductDefinitionId,
@@ -1205,6 +1260,10 @@ fn own(
             .and_then(|placement| transform(placement).ok()),
         component: prototype.clone(),
         file: stem(&inclusion.path).to_owned(),
+        hidden: inclusion
+            .members
+            .iter()
+            .any(|member| !member.nested() && hides(configuration, member)),
     }
 }
 
@@ -1322,7 +1381,12 @@ fn operand(
             stem(&inclusion.path)
         ));
     };
-    let mut component = own(inclusion, occurrence, prototype);
+    let mut component = own(
+        model.active_configuration(),
+        inclusion,
+        occurrence,
+        prototype,
+    );
     if member.nested() {
         let Some(below) = build
             .nested
