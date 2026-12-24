@@ -458,6 +458,33 @@ fn an_insert_whose_relation_is_read_takes_the_occurrences_of_its_carrier_out() {
     }
 }
 
+/// A reference that no carrier is bound to can be the one of an insert whose
+/// carrier names no occurrence.
+#[test]
+fn an_insert_beside_an_unbound_reference_charges_the_occurrence_of_the_container() {
+    let mut reference = resolved_role_reference();
+    reference.placement_source = None;
+    let references = [reference];
+    for (tail, own, charges) in [
+        (flags(true, false), Some(true), 2),
+        (flags(false, true), None, 1),
+    ] {
+        assert_eq!(
+            inserted(unbound_insert(Some(52), tail), &references),
+            (vec![None, own], vec![assumed()[0].clone(); charges])
+        );
+    }
+    // The role of the construction tells the reference of another insert.
+    for (role, charges) in [("resolved-role", 2), ("other-role", 1)] {
+        let mut scope = component_insert_scope(50, role);
+        scope.tail_flags = Some(flags(true, false));
+        assert_eq!(
+            inserted(scope, &references),
+            (vec![None, Some(true)], vec![assumed()[0].clone(); charges])
+        );
+    }
+}
+
 /// A pattern scope with one generated instance, which the run `instances`
 /// states.
 fn pattern(instances: Option<DesignRectangularPatternInstances>) -> DesignParameterScope {

@@ -1230,6 +1230,29 @@ pub(super) fn unresolved_component_insert_carrier(
     )
 }
 
+/// Whether the relation of the insert `scope` states its item as neither
+/// suppressed nor rolled back.
+pub(super) fn component_insert_is_active(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+) -> bool {
+    (|| {
+        let relation = *scope.reference_members().values().next()?;
+        let relation_at = records.first_at_or_after(0, relation)?;
+        let end = next_indexed_record_offset(bytes, relation_at + 1)?;
+        let state_flags = match end - relation_at {
+            57 => 32,
+            58 => 33,
+            typed_relation::LEN => typed_relation::NO_RESULT_FLAG,
+            _ => return None,
+        };
+        let at = relation_at + state_flags;
+        Some(bytes.get(at..at + 2)? == [0; 2])
+    })()
+    .unwrap_or(false)
+}
+
 /// The carrier that a standard `Component Insert` relation names by its first
 /// marked reference. The relation precedes the scope and names it by its last
 /// marked reference. The 272-, 276-, 400- and 404-byte frames have the 58-byte

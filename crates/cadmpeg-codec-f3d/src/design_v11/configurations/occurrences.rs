@@ -16,9 +16,13 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::design::components::suppressed::inserts_with_unnamed_occurrences;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::DesignDerivedInstanceConstruction;
+use crate::records::feature::assembly_features::{
+    DesignComponentOccurrence, DesignDerivedInstanceConstruction,
+};
 use crate::records::feature::scope::DesignParameterScope;
+use crate::records::xref::XrefReference;
 
 /// A feature that places an occurrence.
 struct Creator<'a> {
@@ -259,11 +263,14 @@ fn open(operation: &FeatureOperation) -> bool {
 /// occurrences whose state its features change. A loss names the states that
 /// the features leave open. The scopes `scopes` tell the copies that store
 /// no placement, whose occurrences are suppressed whatever their feature
-/// states.
+/// states. With `carriers` and `references` they tell the inserts that can
+/// create another occurrence than the one that their feature names.
 pub(in crate::design_v11) fn state(
     design: &mut Design,
     occurrences: &[Occurrence],
     scopes: &[DesignParameterScope],
+    carriers: &[DesignComponentOccurrence],
+    references: &[XrefReference],
     losses: &mut Vec<LossNote>,
 ) {
     if design.configurations.is_empty() {
@@ -284,18 +291,8 @@ pub(in crate::design_v11) fn state(
         })
         .map(crate::record_ids::neutral_feature_id)
         .collect::<BTreeSet<_>>();
-    // An insert whose relation is not read names the occurrence at its own
-    // placement, and the container can place another one for it.
-    let uncarried = scopes
-        .iter()
-        .filter(|scope| {
-            scope.component_insert_construction().is_none()
-                && scope
-                    .component_insert_placement()
-                    .is_some_and(|placement| placement.carrier_record_index.is_none())
-        })
-        .map(crate::record_ids::neutral_feature_id)
-        .collect::<BTreeSet<_>>();
+    let unnamed_inserts =
+        inserts_with_unnamed_occurrences(scopes, carriers, references, occurrences);
     let is_unplaced = |placement: &Placement<'_>| {
         placement
             .by
@@ -327,7 +324,7 @@ pub(in crate::design_v11) fn state(
                 continue;
             }
             resumes |= base;
-            if open(&feature.definition.operation) || uncarried.contains(&feature.id) {
+            if open(&feature.definition.operation) || unnamed_inserts.contains(&feature.id) {
                 unnamed.push(format!("{} in {}", feature.id, configuration.id));
             }
         }

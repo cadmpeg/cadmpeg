@@ -26190,7 +26190,7 @@ name = "first_marker"
 offset = 21
 type = "u8"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 value = 1
 
 [[record.field]]
@@ -26210,21 +26210,21 @@ name = "no_result_flag"
 offset = 32
 type = "u8"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 
 [[record.field]]
 name = "rolled_back_flag"
 offset = 33
 type = "u8"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 
 [[record.field]]
 name = "second_marker"
 offset = 34
 type = "u8"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 value = 1
 
 [[record.field]]
@@ -26232,7 +26232,7 @@ name = "second_record_index"
 offset = 35
 type = "u32"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 
 [[record.gap]]
 offset = 39
@@ -26244,7 +26244,7 @@ name = "scope_marker"
 offset = 46
 type = "u8"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 value = 1
 
 [[record.field]]
@@ -26252,7 +26252,7 @@ name = "scope_record_index"
 offset = 47
 type = "u32"
 source = "spec"
-anchor = "the same three marked references and zero tails"
+anchor = "the same three marked references, separators and state flags"
 
 [[record.gap]]
 offset = 51

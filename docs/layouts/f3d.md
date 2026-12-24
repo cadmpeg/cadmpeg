@@ -7839,14 +7839,14 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | a 57-byte class-`348`/class-`266` relation |
-| 21 | 1 | `first_marker` | `u8` | little | spec | the same three marked references and zero tails · value `1` |
+| 21 | 1 | `first_marker` | `u8` | little | spec | the same three marked references, separators and state flags · value `1` |
 | 22 | 4 | `first_carrier_record_index` | `u32` | little | spec | Its first reference names a class-`341` grouped identity carrier |
-| 32 | 1 | `no_result_flag` | `u8` | little | spec | the same three marked references and zero tails |
-| 33 | 1 | `rolled_back_flag` | `u8` | little | spec | the same three marked references and zero tails |
-| 34 | 1 | `second_marker` | `u8` | little | spec | the same three marked references and zero tails · value `1` |
-| 35 | 4 | `second_record_index` | `u32` | little | spec | the same three marked references and zero tails |
-| 46 | 1 | `scope_marker` | `u8` | little | spec | the same three marked references and zero tails · value `1` |
-| 47 | 4 | `scope_record_index` | `u32` | little | spec | the same three marked references and zero tails |
+| 32 | 1 | `no_result_flag` | `u8` | little | spec | the same three marked references, separators and state flags |
+| 33 | 1 | `rolled_back_flag` | `u8` | little | spec | the same three marked references, separators and state flags |
+| 34 | 1 | `second_marker` | `u8` | little | spec | the same three marked references, separators and state flags · value `1` |
+| 35 | 4 | `second_record_index` | `u32` | little | spec | the same three marked references, separators and state flags |
+| 46 | 1 | `scope_marker` | `u8` | little | spec | the same three marked references, separators and state flags · value `1` |
+| 47 | 4 | `scope_record_index` | `u32` | little | spec | the same three marked references, separators and state flags |
 
 Unstated regions:
 

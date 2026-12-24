@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The occurrences that a suppressed timeline item creates.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
@@ -11,7 +12,7 @@ use crate::design::decode::new_component::GROUP_TYPE;
 use crate::design::decode::scopes::base_feature::BODY_TO_COMPONENT_TYPE_GUID;
 use crate::design::decode::scopes::parameter_scope::family::from_type_guid;
 use crate::design::features::item_suppressed;
-use crate::ids::native_stream;
+use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
@@ -266,16 +267,73 @@ impl<'a> Joins<'a> {
             scope,
         ));
         let mut keys = vec![own.as_str().to_owned()];
-        if let Some(ids) =
-            carrier.and_then(|carrier| self.by_record.get(&(stream, u64::from(carrier))))
-        {
-            keys.extend(ids.iter().map(|id| (*id).to_owned()));
-        }
+        let placed = carrier.and_then(|carrier| self.by_record.get(&(stream, u64::from(carrier))));
+        keys.extend(placed.into_iter().flatten().map(|id| (*id).to_owned()));
         Joined {
             keys,
-            complete: carrier.is_some(),
+            complete: carrier.is_some() && (placed.is_some() || !self.leaves_unbound(scope)),
         }
     }
+
+    /// Whether the document of the insert `scope` has a reference without a
+    /// carrier that can be the one of the insert. A role that the construction
+    /// reads excludes the references of the other roles.
+    fn leaves_unbound(&self, scope: &DesignParameterScope) -> bool {
+        let document = document_prefix(&scope.id);
+        self.references.iter().any(|reference| {
+            reference.placement_source.is_none()
+                && document_prefix(&reference.id) == document
+                && scope
+                    .component_insert_construction()
+                    .is_none_or(|construction| {
+                        reference
+                            .neutron_role
+                            .as_str()
+                            .eq_ignore_ascii_case(&construction.neutron_role)
+                    })
+        })
+    }
+}
+
+/// The features of the Component Inserts among `scopes` that can create an
+/// occurrence which they do not name.
+pub(crate) fn inserts_with_unnamed_occurrences(
+    scopes: &[DesignParameterScope],
+    carriers: &[DesignComponentOccurrence],
+    references: &[XrefReference],
+    occurrences: &[Occurrence],
+) -> BTreeSet<FeatureId> {
+    let stated = occurrences
+        .iter()
+        .flat_map(|occurrence| {
+            [
+                Some(occurrence.id.as_str()),
+                occurrence.native_ref.as_ref().map(Identity::as_str),
+            ]
+        })
+        .flatten()
+        .collect::<HashSet<_>>();
+    let joins = Joins::new(&Sources {
+        scopes,
+        timelines: &[],
+        types: &[],
+        groups: &[],
+        carriers,
+        references,
+    });
+    scopes
+        .iter()
+        .filter(|scope| scope.kind() == DesignFeatureKind::ComponentInsert)
+        .filter(|scope| {
+            let Some(stream) = native_stream(&scope.id) else {
+                return false;
+            };
+            let Joined { keys, complete } = joins.inserted(stream, scope);
+            let created = keys.iter().filter(|key| stated.contains(key.as_str()));
+            !keys.is_empty() && (!complete || created.count() > 1)
+        })
+        .map(crate::record_ids::neutral_feature_id)
+        .collect()
 }
 
 /// The carrier of the copy that the `CopyPaste` scope `scope` creates.

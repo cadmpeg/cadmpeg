@@ -905,6 +905,8 @@ pub(crate) fn project_with_states(
         &mut ir.design,
         &ir.model.occurrences,
         scope_records,
+        &records.design_component_occurrences,
+        &records.xref_references,
         losses,
     );
     ir.design.sheet_metal_rules = sheet_metal::rules(ctx, records, &definitions, losses)?;

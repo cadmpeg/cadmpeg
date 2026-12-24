@@ -87,12 +87,14 @@ fn stated(
     occurrences: &[Occurrence],
     cells: &[(&Feature, bool)],
 ) -> (Vec<(OccurrenceId, Option<bool>)>, usize) {
-    stated_beside(&[], features, occurrences, cells)
+    stated_beside(&[], &[], features, occurrences, cells)
 }
 
-/// [`stated`] beside the parameter scopes `scopes`.
+/// [`stated`] beside the parameter scopes `scopes` and the container
+/// references `references`.
 fn stated_beside(
     scopes: &[DesignParameterScope],
+    references: &[XrefReference],
     features: Vec<Feature>,
     occurrences: &[Occurrence],
     cells: &[(&Feature, bool)],
@@ -114,7 +116,14 @@ fn stated_beside(
         ..Design::default()
     };
     let mut losses = Vec::new();
-    state(&mut design, occurrences, scopes, &mut losses);
+    state(
+        &mut design,
+        occurrences,
+        scopes,
+        &[],
+        references,
+        &mut losses,
+    );
     let code = F3dLossCode::FeatureOccurrenceSuppressionAssumed.kind();
     assert!(losses.iter().all(|loss| loss.code == code), "{losses:?}");
     assert_eq!(design.configurations[0].overrides, Overrides::default());
@@ -190,13 +199,47 @@ fn a_state_that_follows_a_component_insert_is_an_assumed_one() {
     );
 }
 
-/// The container can place another occurrence for an insert whose relation is
-/// not read.
+/// The container reference `ordinal`, bound to the carrier `carrier`.
+fn reference(ordinal: u32, carrier: Option<u32>) -> XrefReference {
+    XrefReference {
+        current_pose: None,
+        operation_pose: None,
+        contained_poses: Vec::new(),
+        owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
+        id: format!("f3d:xref:reference#{ordinal}-occurrence-0"),
+        ordinal,
+        occurrence_ordinal: 0,
+        placement_source: carrier.map(|carrier| crate::records::xref::XrefPlacementSource {
+            frame_bytes: Vec::new().into(),
+            occurrence_guid: None,
+            stream: "f3d:Design/BulkStream.dat".into(),
+            carrier_record_index: u64::from(carrier),
+            owner: None,
+        }),
+        from: "root.f3d".to_owned().try_into().unwrap(),
+        relative_path: "part.f3d".to_owned().try_into().unwrap(),
+        neutron_role: "role".to_owned().try_into().unwrap(),
+        neutron_data: "data".into(),
+        transform: None,
+    }
+}
+
+/// The feature of an insert names one occurrence. The loss names a cell that
+/// changes an insert which can create another one.
 #[test]
-fn a_cell_of_an_insert_whose_relation_is_not_read_is_charged() {
+fn a_cell_of_an_insert_with_an_unnamed_occurrence_is_charged() {
     use crate::records::feature::assembly_features::DesignComponentInsertPlacement;
     use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
-    for (carrier_record_index, losses) in [(None, 2), (Some(52), 1)] {
+    let bound = [reference(0, Some(52)), reference(1, Some(52))];
+    let unbound = [reference(0, None)];
+    for (carrier_record_index, references, losses) in [
+        (None, &[][..], 2),
+        (Some(52), &[][..], 1),
+        (Some(52), &bound[..1], 1),
+        (Some(52), &bound[..], 2),
+        (Some(52), &unbound[..], 2),
+    ] {
         let mut scope = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#30",
             DesignFeatureKind::ComponentInsert,
@@ -212,10 +255,16 @@ fn a_cell_of_an_insert_whose_relation_is_not_read_is_charged() {
         let part = occurrence("part", None);
         let mut insert = feature("insert", false, places("Component Insert", &part));
         insert.id = crate::record_ids::neutral_feature_id(&scope);
-        let occurrences = [part];
+        let mut occurrences = vec![part];
+        for reference in references {
+            let mut placed = occurrence(&reference.ordinal.to_string(), None);
+            placed.native_ref = cadmpeg_ir::native::native_record_id(reference.id.clone());
+            occurrences.push(placed);
+        }
         assert_eq!(
             stated_beside(
                 &[scope],
+                references,
                 vec![insert.clone()],
                 &occurrences,
                 &[(&insert, true)]
@@ -319,7 +368,7 @@ fn a_copy_that_stores_no_placement_is_not_charged() {
     mirror.id = crate::record_ids::neutral_feature_id(&scope);
     let occurrences = [copy];
     assert_eq!(
-        stated_beside(&[scope], vec![mirror.clone()], &occurrences, &[]),
+        stated_beside(&[scope], &[], vec![mirror.clone()], &occurrences, &[]),
         (Vec::new(), 0)
     );
     assert_eq!(stated(vec![mirror], &occurrences, &[]), (Vec::new(), 1));

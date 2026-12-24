@@ -6,6 +6,7 @@ use super::{
 use crate::design::decode::scopes::axial_assembly::bind_axial_assembly_operand_targets;
 use crate::records::feature::assembly::DesignAssemblyAxialOperandTarget;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::test_support::indexed_header;
 
 #[test]
 fn axial_assembly_selectors_bind_component_insert_occurrences_exactly() {
@@ -66,11 +67,13 @@ fn axial_assembly_selectors_bind_component_insert_occurrences_exactly() {
         axial_test_component_scope(300, second_role),
     ];
     let unresolved_scopes = scopes.clone();
+    let mut losses = Vec::new();
 
     bind_axial_assembly_operand_targets(
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
         &mut scopes,
+        &mut losses,
     )
     .unwrap();
     let targets = scopes[0]
@@ -90,6 +93,7 @@ fn axial_assembly_selectors_bind_component_insert_occurrences_exactly() {
             Some([first?, second?])
         })
         .expect("two exact pathless assembly targets");
+    assert!(losses.is_empty());
     let DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
         component_insert_scope_record_index,
         construction_byte_offset,
@@ -143,6 +147,7 @@ fn axial_assembly_selectors_bind_component_insert_occurrences_exactly() {
         &mismatched,
         &crate::design::test_support::indexed_record_offsets_for_test(&mismatched),
         &mut mismatched_scopes,
+        &mut Vec::new(),
     )
     .unwrap();
     assert!(mismatched_scopes[0]
@@ -162,13 +167,29 @@ fn axial_assembly_selectors_bind_component_insert_occurrences_exactly() {
         )));
 }
 
-#[test]
-fn axial_assembly_selector_binds_a_document_root_joint_origin() {
+/// The targets of the two operands of `scope`, where both are axial.
+fn axial_targets(scope: &DesignParameterScope) -> Option<[DesignAssemblyAxialOperandTarget; 2]> {
+    let crate::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(operands) =
+        scope.assembly_alignment()?.form.as_ref()?
+    else {
+        return None;
+    };
+    let [first, second] = operands.each_ref().map(|operand| match &operand.qualifier {
+        crate::records::feature::assembly::DesignAssemblyOperandQualifier::AxialTarget {
+            target,
+        } => Some(target.clone()),
+        _ => None,
+    });
+    Some([first?, second?])
+}
+
+/// A joint of the insert of the role `role` with a joint origin of the document
+/// root, the bytes of its operand, and its scopes.
+fn joint_with_a_root_origin(role: &str) -> (Vec<u8>, [DesignParameterScope; 2]) {
     let first_transform = crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows();
     let mut second_transform =
         crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows();
     second_transform[1][3] = 2.5;
-    let role = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     let mut bytes = vec![0; 705];
     let members = append_axial_test_component_operand(
         &mut bytes,
@@ -207,31 +228,25 @@ fn axial_assembly_selector_binds_a_document_root_joint_origin() {
         80,
     );
     origin.with_joint_origin_transform(second_transform.try_into().unwrap());
+    (bytes, [assembly, origin])
+}
+
+#[test]
+fn axial_assembly_selector_binds_a_document_root_joint_origin() {
+    let role = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    let (bytes, [assembly, origin]) = joint_with_a_root_origin(role);
     let mut scopes = vec![assembly, axial_test_component_scope(200, role), origin];
+    let mut losses = Vec::new();
 
     bind_axial_assembly_operand_targets(
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
         &mut scopes,
+        &mut losses,
     )
     .unwrap();
-    let targets = scopes[0]
-        .assembly_alignment()
-        .and_then(|alignment| {
-            let crate::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(operands) =
-                alignment.form.as_ref()?
-            else {
-                return None;
-            };
-            let [first, second] = operands.each_ref().map(|operand| match &operand.qualifier {
-                crate::records::feature::assembly::DesignAssemblyOperandQualifier::AxialTarget { target } => {
-                    Some(target.clone())
-                }
-                _ => None,
-            });
-            Some([first?, second?])
-        })
-        .expect("component and root assembly targets");
+    assert!(losses.is_empty());
+    let targets = axial_targets(&scopes[0]).expect("component and root assembly targets");
     assert!(matches!(
         &targets[0],
         DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
@@ -245,4 +260,62 @@ fn axial_assembly_selector_binds_a_document_root_joint_origin() {
             scope_record_index: 80
         }
     );
+}
+
+/// Two inserts of one design carry one role. The operand takes the one whose
+/// relation has clear state flags.
+#[test]
+fn an_axial_operand_takes_the_active_one_of_several_inserts_of_its_role() {
+    let role = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    let (operand, [assembly, origin]) = joint_with_a_root_origin(role);
+    let inserts = [200, 300].map(|record| {
+        let mut scope = axial_test_component_scope(record, role);
+        scope
+            .try_edit(|draft| {
+                draft.reference_members =
+                    crate::records::identity::ReferenceRun::unlocated(vec![record + 1]);
+                draft.layout_fixture_references();
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        scope
+    });
+    for (flags, expected) in [
+        ([[0, 0], [1, 0]], Some(200)),
+        ([[0, 1], [0, 0]], Some(300)),
+        ([[0, 0], [0, 0]], None),
+        ([[1, 0], [1, 0]], None),
+    ] {
+        let mut bytes = operand.clone();
+        for (relation, flags) in [201_u32, 301].into_iter().zip(flags) {
+            let at = bytes.len();
+            indexed_header(&mut bytes, *b"325", relation);
+            bytes.resize(at + 57, 0);
+            bytes[at + 32..at + 34].copy_from_slice(&flags);
+        }
+        indexed_header(&mut bytes, *b"261", 301);
+        let [first, second] = inserts.clone();
+        let mut scopes = vec![assembly.clone(), first, second, origin.clone()];
+        let mut losses = Vec::new();
+        bind_axial_assembly_operand_targets(
+            &bytes,
+            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+            &mut scopes,
+            &mut losses,
+        )
+        .unwrap();
+        let selected = axial_targets(&scopes[0]).map(|[target, _]| match target {
+            DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
+                component_insert_scope_record_index,
+                ..
+            } => component_insert_scope_record_index,
+            DesignAssemblyAxialOperandTarget::DocumentRootJointOrigin { .. } => {
+                panic!("the first operand must select a component insertion")
+            }
+        });
+        assert_eq!(selected, expected, "{flags:?}");
+        let assumed = crate::loss::F3dLossCode::AssemblyConnectorOperandsAssumed.kind();
+        assert_eq!(losses.len(), usize::from(expected.is_some()));
+        assert!(losses.iter().all(|loss| loss.code == assumed));
+    }
 }
