@@ -163,6 +163,8 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | --- | --- | --- | --- |
 | `extrude_one_of_two_texts.f3d` | none | `0..8.8404 mm` | `10.4707..18.7381 mm` |
 | `extrude_flipped_text.f3d` | horizontal and vertical | `9.8977..18.7381 mm` | `0..8.2674 mm` |
+| `extrude_horizontally_flipped_text.f3d` | horizontal | `9.8977..18.7381 mm` | `0..8.2674 mm` |
+| `extrude_vertically_flipped_text.f3d` | vertical | `0..8.8404 mm` | `10.4707..18.7381 mm` |
 
 ### Tapered Cuts
 
