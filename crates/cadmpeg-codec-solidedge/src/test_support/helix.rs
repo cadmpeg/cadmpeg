@@ -2,8 +2,8 @@
 //! Synthetic helical protrusion documents (`docs/formats/solidedge.md` §6.5).
 
 use super::{
-    feature_with_groups, part_body_with_profile, profile_group, put_reals, slot_object, Member2d,
-    ProfileFrame, Slot, EXTENT_CLASSES, EXTENT_SET,
+    feature_with_groups, number_profile_classes, part_body_with_profile, profile_group, put_reals,
+    slot_object, Member2d, ProfileFrame, Slot, EXTENT_CLASSES, EXTENT_SET,
 };
 
 /// The first slot object of a helix document.
