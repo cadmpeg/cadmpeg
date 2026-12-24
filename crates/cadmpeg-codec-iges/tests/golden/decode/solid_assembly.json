@@ -538,7 +538,44 @@
       },
       "kind": "classified"
     },
-    "losses": [],
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "csg.solid-unsynthesized",
+            "kind": "geometry_not_transferred",
+            "namespace": "iges"
+          }
+        },
+        "message": "IGES entity type 158 form 0 is a constructed solid and has no body",
+        "provenance": {
+          "format": "iges",
+          "offset": 243,
+          "stream": "iges",
+          "tag": "directory_entry:D1"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "csg.solid-unsynthesized",
+            "kind": "geometry_not_transferred",
+            "namespace": "iges"
+          }
+        },
+        "message": "IGES entity type 158 form 0 is a constructed solid and has no body",
+        "provenance": {
+          "format": "iges",
+          "offset": 405,
+          "stream": "iges",
+          "tag": "directory_entry:D3"
+        },
+        "severity": "warning"
+      }
+    ],
     "notes": [
       "entities=4",
       "entity.124.form.0=1",
@@ -558,7 +595,7 @@
         {
           "outcome": {
             "kind": "retained",
-            "note": "native record retained; semantic projection emitted",
+            "note": "native record retained; semantic projection emitted with an attributed loss",
             "target": "iges:entity:directory#1"
           },
           "source": "D1"
@@ -566,7 +603,7 @@
         {
           "outcome": {
             "kind": "retained",
-            "note": "native record retained; semantic projection emitted",
+            "note": "native record retained; semantic projection emitted with an attributed loss",
             "target": "iges:entity:directory#3"
           },
           "source": "D3"

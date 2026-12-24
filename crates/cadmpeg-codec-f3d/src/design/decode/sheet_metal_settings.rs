@@ -102,7 +102,7 @@ pub(crate) fn decode_settings(
         if !has_supported_settings(&meta) {
             continue;
         }
-        let mut by_entity = HashMap::new();
+        let mut by_entity = crate::design::decode::meta::StreamTypes::default();
         for row in &meta.types {
             for &id in row.entities.values() {
                 if by_entity.contains_key(&id) {
@@ -156,7 +156,7 @@ pub(crate) fn decode_settings(
 fn rule_thickness(
     mut view: View<'_>,
     version: u32,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<(PositiveReal, u64)> {
     use crate::layout::sheet_metal_rule_prefix as rule;
     view.skip(rule::ZERO_RUN_11)?;
@@ -216,7 +216,7 @@ fn local(view: &mut View<'_>) -> Result<Option<u64>, ()> {
 /// registration.
 fn typed_local(
     view: &mut View<'_>,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<(Option<u64>, bool)> {
     let mut end = 0;
     let read = match take_reference(view.unread(), &mut end)? {
@@ -255,7 +255,7 @@ struct SettingsStream<'a> {
     bytes: &'a [u8],
     registrations: &'a [crate::records::entity_header::SegmentTypeData],
     primary: &'a HashSet<u64>,
-    by_entity: &'a HashMap<u64, (&'a str, u32)>,
+    by_entity: &'a crate::design::decode::meta::StreamTypes<'a>,
     frames_by_entity: &'a HashMap<u64, &'a PrimaryRecordFrame>,
 }
 
@@ -369,7 +369,7 @@ fn parse_settings(
     frame: PrimaryRecordFrame,
     version: u32,
     primary: &HashSet<u64>,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     registrations: &[crate::records::entity_header::SegmentTypeData],
 ) -> Option<SettingsFields> {
     let read = |mask_first| {
@@ -400,7 +400,7 @@ fn parse_order(
     frame: PrimaryRecordFrame,
     version: u32,
     primary: &HashSet<u64>,
-    types: &HashMap<u64, (&str, u32)>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     registrations: &[crate::records::entity_header::SegmentTypeData],
     mask_first: bool,
 ) -> Option<SettingsFields> {

@@ -21,7 +21,7 @@ use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputRefe
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
-use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
+use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, ParameterId};
 use cadmpeg_ir::design::names::{NameKind, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::body::{
     Kept, PatternSeeds, PieceForm, SplitMode, SplitTool, TransformStep,
@@ -75,6 +75,7 @@ use cadmpeg_core::decode::unique_index;
 
 mod body_identity;
 mod consumed_slots;
+mod datum_faces;
 mod tail_slots;
 
 /// What the picks of a scope read beside its records.
@@ -267,6 +268,7 @@ pub(crate) fn walk_batch_with_base(
     let geometry = &ir.geometry;
     let design_scopes = &ir.design.scopes;
     let design_evaluations = &ir.design.evaluations;
+    let parameters = datum_faces::evaluated(&ir.design.parameters);
     let linear_tolerance = ir.tolerances.linear.get();
     let angular_tolerance = ir.tolerances.angular.get();
 
@@ -376,6 +378,7 @@ pub(crate) fn walk_batch_with_base(
             groups_by_scope: &groups_by_scope,
             linear_tolerance,
             angular_tolerance,
+            parameters: &parameters,
         };
         let mut local_refreshed = Vec::new();
         let mut local_offset_parents = Vec::new();
@@ -532,6 +535,7 @@ struct ScopeWalkEnv<'a, 'b> {
     groups_by_scope: &'a FastMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
     linear_tolerance: f64,
     angular_tolerance: f64,
+    parameters: &'a HashMap<&'a ParameterId, f64>,
 }
 
 fn walk_feature_in_scope(
@@ -582,6 +586,7 @@ fn walk_feature_in_scope(
         offset_parent: OffsetParentState::Unchanged,
         linear_tolerance: env.linear_tolerance,
         angular_tolerance: env.angular_tolerance,
+        parameters: env.parameters,
         changed: false,
         unstored: 0,
         marks,
@@ -745,6 +750,7 @@ fn resolve_inner(
         .collect();
     let groups_by_scope = groups_by_scope(records);
 
+    let parameters = datum_faces::evaluated(&ir.design.parameters);
     let linear_tolerance = ir.tolerances.linear.get();
     let angular_tolerance = ir.tolerances.angular.get();
     let walk_one = |feature: &mut cadmpeg_ir::design::feature::Feature,
@@ -792,6 +798,7 @@ fn resolve_inner(
             offset_parent: OffsetParentState::Unchanged,
             linear_tolerance,
             angular_tolerance,
+            parameters: &parameters,
             changed: false,
             unstored: 0,
             marks,
@@ -1950,7 +1957,7 @@ impl<'a> OperandSlots<'a> {
         }
 
         for scope in &records.design_parameter_scopes {
-            if let (Some(stream), Some((record, slot))) = (
+            if let (Some(stream), Some((record, placed))) = (
                 native_stream(&scope.id),
                 crate::history::input_states::direct_hole_start_face(
                     scope,
@@ -1959,7 +1966,7 @@ impl<'a> OperandSlots<'a> {
             ) {
                 faces
                     .entry((stream, scope.record_index, record))
-                    .or_insert(Some((vec![slot], true)));
+                    .or_insert(Some((vec![placed.slot], !placed.drilled)));
             }
         }
 
@@ -3313,12 +3320,8 @@ impl<'a> TopoIndex<'a> {
         Some((surface, curves))
     }
 
-    /// The origin and outward unit normal of a planar face, oriented by the
-    /// face's `sense`.
-    fn face_oriented_plane(
-        &self,
-        face: &FaceId,
-    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
+    /// The surface of a face and the `sense` of the face on it.
+    fn face_surface(&self, face: &FaceId) -> Option<(InlineSurface, Sense)> {
         let (surface_id, sense) = if let Some(topo) = self.overlay.faces.get(face.as_str()) {
             (&topo.surface, topo.sense)
         } else {
@@ -3333,7 +3336,16 @@ impl<'a> TopoIndex<'a> {
                 }
             }
         };
-        let InlineSurface::Plane(plane) = self.inline_surface(surface_id.as_str())? else {
+        Some((self.inline_surface(surface_id.as_str())?, sense))
+    }
+
+    /// The origin and outward unit normal of a planar face, oriented by the
+    /// face's `sense`.
+    fn face_oriented_plane(
+        &self,
+        face: &FaceId,
+    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
+        let (InlineSurface::Plane(plane), sense) = self.face_surface(face)? else {
             return None;
         };
         let normal = cadmpeg_ir::math::Vector3::from(*plane.frame().axis());
@@ -4431,6 +4443,7 @@ struct FeatureWalker<'a, 'b> {
     offset_parent: OffsetParentState,
     linear_tolerance: f64,
     angular_tolerance: f64,
+    parameters: &'a HashMap<&'a ParameterId, f64>,
     changed: bool,
     /// The picks whose resolved entities a selection anchored at an unstored
     /// state gives up.
@@ -5497,8 +5510,8 @@ impl FeatureWalker<'_, '_> {
     }
 
     /// Resolve a candidate `5662F619` planar-face parent of an offset
-    /// `WorkPlane` when its recipe resolves to a unique planar face in every
-    /// stored entering state and that face's oriented plane matches the
+    /// `WorkPlane` when exactly one face that its recipe references in every
+    /// stored entering state is planar with an oriented plane that matches the
     /// expected parent plane stored in the pick witness. Returns `true` when
     /// the plane matched the offset-parent-candidate shape (whether resolved
     /// or cleanly reverted to an unnamed inferred witness).
@@ -5559,58 +5572,28 @@ impl FeatureWalker<'_, '_> {
         let expected_normal = Vector3::from(*expected_parent.frame().axis());
         let sin_angular = self.angular_tolerance.portable_sin();
         let stored = self.states.of_feature(self.feature).anchored(&picks.at);
-        let key = (self.stream, self.scope_record_index, record);
         let matched_entity = if stored.is_empty() {
             None
         } else {
-            self.slots.resolve_datum(key).and_then(|(kind, slots, _)| {
-                if kind != EntityKind::Face {
-                    return None;
-                }
-                let datum_candidates = self.slots.datum_face_candidates.contains_key(&key);
-                if !datum_candidates && slots.len() != 1 {
-                    return None;
-                }
-                let mut resolved: Option<EntityRef> = None;
-                for slot in slots {
-                    match self.states.slot_entities(
-                        &stored,
-                        self.prefix,
-                        self.brep_source,
-                        EntityKind::Face,
-                        slot,
-                    ) {
-                        0 if datum_candidates => continue,
-                        1 => {}
-                        _ => return None,
-                    }
-                    let entity = self.states.match_slot(
-                        &stored,
-                        self.prefix,
-                        self.brep_source,
-                        EntityKind::Face,
-                        slot,
-                    )?;
-                    if resolved.as_ref().is_some_and(|prev| *prev != entity) {
-                        return None;
-                    }
-                    resolved = Some(entity);
-                }
-                let entity = resolved?;
-                let EntityRef::Face(ref face_id) = entity else {
-                    return None;
-                };
-                let (face_origin, face_normal) = self.states.topo.face_oriented_plane(face_id)?;
-                let delta = Vector3::new(
-                    expected_origin.x - face_origin.x,
-                    expected_origin.y - face_origin.y,
-                    expected_origin.z - face_origin.z,
-                );
-                (face_normal.dot(expected_normal) > 0.0
-                    && face_normal.cross(expected_normal).norm() <= sin_angular
-                    && delta.dot(face_normal).abs() <= self.linear_tolerance)
-                    .then_some(entity)
-            })
+            let faces = self.datum_recipe_faces(&stored, record);
+            let mut parents = faces.into_iter().flatten().filter(|face| {
+                self.states.topo.face_oriented_plane(face).is_some_and(
+                    |(face_origin, face_normal)| {
+                        let delta = Vector3::new(
+                            expected_origin.x - face_origin.x,
+                            expected_origin.y - face_origin.y,
+                            expected_origin.z - face_origin.z,
+                        );
+                        face_normal.dot(expected_normal) > 0.0
+                            && face_normal.cross(expected_normal).norm() <= sin_angular
+                            && delta.dot(face_normal).abs() <= self.linear_tolerance
+                    },
+                )
+            });
+            parents
+                .next()
+                .filter(|_| parents.next().is_none())
+                .map(EntityRef::Face)
         };
 
         let mut updated = members.as_slice().to_vec();
@@ -6482,10 +6465,12 @@ impl FeatureWalker<'_, '_> {
                 match &mut datum.element {
                     DatumElement::Plane(plane) => {
                         if !self.try_resolve_offset_plane_parent(plane) {
+                            self.settle_plane_faces(plane);
                             self.construction("element.value", plane, ExpectedKind::Any);
                         }
                     }
                     DatumElement::Axis(axis) => {
+                        self.settle_axis_faces(axis);
                         self.construction("element.value", axis, ExpectedKind::Any);
                     }
                     DatumElement::Frame(frame) => {

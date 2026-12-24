@@ -50,8 +50,8 @@ pub(crate) mod rolling_ball_patch;
 mod standard_carriers_tests;
 
 use crate::assemble::{
-    annotate, inadmissible_faces, insert_unresolved_carrier_loss, link_payload_carriers,
-    neutral_model_is_admissible, preserve_raw_payload, quintic_jet_pcurve,
+    annotate, give_up_faces, inadmissible_faces, insert_unresolved_carrier_loss,
+    link_payload_carriers, neutral_model_is_admissible, preserve_raw_payload, quintic_jet_pcurve,
 };
 use crate::assemble::{cgm_source, cgm_source_key};
 use crate::container::{self, ContainerScan};
@@ -325,23 +325,22 @@ fn loop_metadata_counts<'a>(
 
 /// One give-up for each distinct class-`5f` face of a graph that does not close.
 fn unclosed_face_losses(faces: &[u32]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let code = CatiaLossCode::TopologyB5GraphUnclosed.kind();
-    faces
+    let faces = faces
         .iter()
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .map(|object_id| {
-            cadmpeg_ir::unknown::part::GivenUpRecord::new(
-                cadmpeg_ir::ids::Identity::compose(
-                    &cadmpeg_ir::identity_namespace!("catia", "b5", "face"),
-                    object_id,
-                ),
-                cadmpeg_ir::unknown::part::Cause::Undecoded,
-                format_args!("{code}: the face/loop/pcurve/edge graph did not close"),
+            cadmpeg_ir::ids::Identity::compose(
+                &cadmpeg_ir::identity_namespace!("catia", "b5", "face"),
+                object_id,
             )
-            .loss()
-        })
-        .collect()
+        });
+    give_up_faces(
+        faces,
+        CatiaLossCode::TopologyB5GraphUnclosed,
+        "the face/loop/pcurve/edge graph did not close",
+    )
+    .collect()
 }
 
 /// Non-datum class-`5f` consolidated face records outside axis-system groups.

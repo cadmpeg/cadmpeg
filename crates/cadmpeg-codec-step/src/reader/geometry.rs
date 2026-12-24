@@ -8,12 +8,13 @@ use super::{
     entity_type, inherited_attribute, listed_pcurves, named_parameter, record_values,
     step_instance_id, RecordExt, ValueExt, SURFACE_CURVE_NAMES,
 };
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::offset_nurbs::{offset_nurbs, OffsetFit};
 use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_curve_parameter_near_point};
-use cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError;
+use cadmpeg_ir::geometry::legacy_cache::{LegacyCache, ProceduralGeometryError};
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
@@ -53,6 +54,13 @@ pub(super) use self::units::{context_angle_unit_symbol, context_length_unit_symb
 const EPS_GEOMETRY_READ_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_GEOMETRY_READ_GEOMETRY: f64 = 1.0e-9;
 const EPS_GEOMETRY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
+
+/// The evaluation work that the splines of all offset curves of a file may use, where the
+/// share of its records is less.
+const OFFSET_FIT_WORK: usize = 1 << 26;
+/// The share of one record in the work of [`OFFSET_FIT_WORK`]. A control point is a record, and
+/// adds one span to a spline and to each offset of it.
+const OFFSET_FIT_WORK_PER_RECORD: usize = 1 << 10;
 
 macro_rules! geometry_or_none {
     ($value:expr) => {
@@ -1100,6 +1108,16 @@ pub(super) fn decode(
         }
     }
     let mut curve_parameter_offsets = BTreeMap::<u64, f64>::new();
+    // For an offset that is no curve of the kind of its basis, and a replica
+    // of one, the curve whose parameter it has.
+    let mut curve_parameter_sources = BTreeMap::<u64, u64>::new();
+    let offset_fit_work = WorkBudget::new(
+        exchange
+            .records()
+            .len()
+            .checked_mul(OFFSET_FIT_WORK_PER_RECORD)
+            .map_or(OFFSET_FIT_WORK, |work| work.max(OFFSET_FIT_WORK)),
+    );
     let mut invalid_curves = BTreeMap::new();
     let mut invalid_surfaces = BTreeMap::new();
     for (id, record) in exchange.entities_any(LeafCurveEntity::NAMES) {
@@ -1340,28 +1358,32 @@ pub(super) fn decode(
             let Some(transform) = transformation_operators.get(&operator_step).copied() else {
                 continue;
             };
-            let Some(basis) = ir
-                .geometry
-                .curves
-                .get(parent_index.0)
-                .and_then(|curve| curve.geometry.solved())
-            else {
+            let Some(parent) = ir.geometry.curves.get(parent_index.0) else {
                 continue;
             };
-            let basis = basis.clone();
-            let Ok(placed) = cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(basis), transform)
-            else {
-                losses.push(StepLossCode::DecodeWarning.note(format!(
-                    "CURVE_REPLICA #{id} nests past the admitted inline basis depth"
-                )));
-                past_nesting.insert(id);
-                continue;
+            let construction =
+                ProceduralCurveId::from(ids::construction(kind!("curve_replica"), id));
+            let geometry = if let Some(basis) = parent.geometry.solved() {
+                let Ok(placed) =
+                    cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(basis.clone()), transform)
+                else {
+                    losses.push(StepLossCode::DecodeWarning.note(format!(
+                        "CURVE_REPLICA #{id} nests past the admitted inline basis depth"
+                    )));
+                    past_nesting.insert(id);
+                    continue;
+                };
+                CurveGeometry::Solved(SolvedCurveGeometry::Transformed(placed))
+            } else {
+                CurveGeometry::Procedural {
+                    construction: construction.clone(),
+                    cache: None,
+                }
             };
-            let geometry = SolvedCurveGeometry::Transformed(placed);
             let curve_index = CurveIndex(ir.geometry.curves.len());
             let curve = CurveId::from(ids::data(kind!("curve"), id));
             let procedural = ProceduralCurve::new(
-                ProceduralCurveId::from(ids::construction(kind!("curve_replica"), id)),
+                construction,
                 ProceduralCurveDefinition::Replica {
                     source: CurveId::from(ids::data(kind!("curve"), parent_step)),
                     transform,
@@ -1370,13 +1392,16 @@ pub(super) fn decode(
             ir.geometry.curves.push(Curve {
                 parameter_range: None,
                 id: curve.clone(),
-                geometry: CurveGeometry::Solved(geometry),
+                geometry,
                 source_object: None,
             });
             let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
             carrier_index.curves.insert(id, curve_index);
             if let Some(offset) = curve_parameter_offsets.get(&parent_step).copied() {
                 curve_parameter_offsets.insert(id, offset);
+            }
+            if let Some(source) = curve_parameter_sources.get(&parent_step).copied() {
+                curve_parameter_sources.insert(id, source);
             }
             typed.insert(id);
             typed.insert(operator_step);
@@ -1398,15 +1423,15 @@ pub(super) fn decode(
             }
             let curve = CurveId::from(ids::data(kind!("curve"), id));
             let basis = CurveId::from(ids::data(kind!("curve"), basis_step));
-            let Some(geometry) = carrier_index
-                .curves
-                .get(&basis_step)
-                .and_then(|index| ir.geometry.curves.get(index.0))
-                .map(|candidate| &candidate.geometry)
-            else {
-                continue;
+            let solved = |step: &u64| {
+                let index = carrier_index.curves.get(step)?;
+                ir.geometry.curves.get(index.0)?.geometry.solved()
             };
-            let Some(solved_geometry) = geometry.solved() else {
+            let geometry = solved(&basis_step);
+            let parameter_step = curve_parameter_sources
+                .get(&basis_step)
+                .unwrap_or(&basis_step);
+            let Some(parameter_geometry) = solved(parameter_step) else {
                 continue;
             };
             let record_scale = unit_scales.length([id]);
@@ -1426,6 +1451,7 @@ pub(super) fn decode(
                 let mut trim_context = TrimParameterContext {
                     points: &points,
                     geometry,
+                    parameter_geometry,
                     angle_scale: record_angle_scale,
                     linear_parameter_scale: linear_parameter_scale.get(),
                     parameter_offset,
@@ -1449,7 +1475,8 @@ pub(super) fn decode(
             let Some((start, end)) = start.zip(end) else {
                 continue;
             };
-            let parameter_range = trimmed_curve_parameter_range(geometry, start, end, sense);
+            let parameter_range =
+                trimmed_curve_parameter_range(parameter_geometry, start, end, sense);
             let construction_id =
                 ProceduralCurveId::from(ids::construction(kind!("trimmed_curve"), id));
             let mut local_cache = None;
@@ -1461,7 +1488,8 @@ pub(super) fn decode(
                     None,
                 )
                 .and_then(|admitted_payload| {
-                    local_cache = admitted_payload.local_cache(solved_geometry);
+                    local_cache =
+                        geometry.and_then(|geometry| admitted_payload.local_cache(geometry));
                     let mut definition = ProceduralCurveDefinition::Subset(admitted_payload);
                     if local_cache.is_some() {
                         definition.set_legacy_cache(
@@ -1585,41 +1613,63 @@ pub(super) fn decode(
             defer_geometry_dependency(&mut waiting_on, source_step, id);
             continue;
         }
-        let Some(geometry) = carrier_index
-            .curves
-            .get(&source_step)
-            .and_then(|index| ir.geometry.curves.get(index.0))
-            .and_then(|candidate| candidate.geometry.solved())
-        else {
-            continue;
-        };
         let curve = CurveId::from(ids::data(kind!("curve"), id));
         let curve_index = CurveIndex(ir.geometry.curves.len());
-        let copied_geometry = geometry.clone();
-        let procedural =
+        let construction = ProceduralCurveId::from(ids::construction(kind!("offset_curve"), id));
+        let mut definition =
             match cadmpeg_ir::geometry::curve_payloads::SpatialOffsetCurveConstruction::try_from_parts(
                 source,
                 distance * unit_scales.length([id]).get(),
                 reference_direction,
                 self_intersect,
-            )
-            .map(|admitted_payload| {
-                ProceduralCurve::new(
-                    ProceduralCurveId::from(ids::construction(kind!("offset_curve"), id)),
-                    ProceduralCurveDefinition::SpatialOffset(admitted_payload),
-                )
-            }) {
-                Ok(procedural) => procedural,
+            ) {
+                Ok(admitted_payload) => ProceduralCurveDefinition::SpatialOffset(admitted_payload),
                 Err(error) => {
                     losses.push(StepLossCode::DecodeWarning
                             .note(format!("curve construction #{id}: {error}")));
                     continue;
                 }
             };
+        let basis = carrier_index
+            .curves
+            .get(&source_step)
+            .and_then(|index| ir.geometry.curves.get(index.0))
+            .and_then(|source| source.geometry.solved());
+        let offset = definition.plane_offset().zip(basis);
+        let geometry = if let Some(solved) = offset.and_then(|(offset, basis)| offset.solve(basis))
+        {
+            CurveGeometry::Solved(solved)
+        } else {
+            let source = curve_parameter_sources.get(&source_step).copied();
+            curve_parameter_sources.insert(id, source.unwrap_or(source_step));
+            let linear = ir.tolerances.linear;
+            let fit = offset
+                .map(|(offset, basis)| offset_nurbs(ctx, &offset, basis, linear, &offset_fit_work))
+                .transpose()?
+                .flatten();
+            if fit.is_none() && offset_fit_work.exhausted() {
+                losses.push(StepLossCode::DecodeWarning.note(format!(
+                    "OFFSET_CURVE_3D #{id} has no solved spline: the work limit for the offsets \
+                     of the file is spent"
+                )));
+            }
+            match fit {
+                // Attaching the construction makes a solved carrier its cache.
+                Some(OffsetFit { curve, error }) => {
+                    definition.set_legacy_cache(LegacyCache::new(error))?;
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))
+                }
+                None => CurveGeometry::Procedural {
+                    construction: construction.clone(),
+                    cache: None,
+                },
+            }
+        };
+        let procedural = ProceduralCurve::new(construction, definition);
         ir.geometry.curves.push(Curve {
             parameter_range: None,
             id: curve.clone(),
-            geometry: CurveGeometry::Solved(copied_geometry),
+            geometry,
             source_object: None,
         });
         let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
@@ -3358,7 +3408,10 @@ enum TrimMasterRepresentation {
 
 struct TrimParameterContext<'a> {
     points: &'a BTreeMap<u64, FinitePoint3>,
-    geometry: &'a CurveGeometry,
+    /// The basis curve, where it has a solved form.
+    geometry: Option<&'a SolvedCurveGeometry>,
+    /// The curve that gives the basis curve its parameter.
+    parameter_geometry: &'a SolvedCurveGeometry,
     angle_scale: f64,
     linear_parameter_scale: f64,
     parameter_offset: f64,
@@ -4427,11 +4480,13 @@ fn trim_parameter(
         Value::Reference(_) => (None, Some(value)),
         _ => (None, None),
     };
+    // A point gives a parameter only on a solved curve.
+    let cartesian = cartesian.filter(|_| context.geometry.is_some());
     select_trim_parameter(parameter, cartesian, context)
 }
 
 fn trimmed_curve_parameter_range(
-    geometry: &CurveGeometry,
+    geometry: &SolvedCurveGeometry,
     start: f64,
     end: f64,
     sense: bool,
@@ -4464,12 +4519,12 @@ fn directed_parameter_range(
     }
 }
 
-fn curve_periodic_domain(geometry: &CurveGeometry) -> Option<[f64; 2]> {
+fn curve_periodic_domain(geometry: &SolvedCurveGeometry) -> Option<[f64; 2]> {
     match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
+        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
             Some([0.0, std::f64::consts::TAU])
         }
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) if curve.periodic() => {
+        SolvedCurveGeometry::Nurbs(curve) if curve.periodic() => {
             let [lower, upper] = nurbs_curve_parameter_domain(curve)?.endpoints();
             (upper > lower).then_some([lower, upper])
         }
@@ -4490,11 +4545,8 @@ fn trim_parameter_value(
     context: &TrimParameterContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
     let _depth = context.ctx.enter_nested("step_trim_parameter_value_walk")?;
-    let Some(geometry) = context.geometry.solved() else {
-        return Ok(None);
-    };
     let scale = parameter_scale(
-        geometry,
+        context.parameter_geometry,
         context.angle_scale,
         context.linear_parameter_scale,
         context.ctx,
@@ -4520,7 +4572,7 @@ fn trim_cartesian_parameter(
     let Some(point) = context.points.get(id) else {
         return Ok(None);
     };
-    let Some(geometry) = context.geometry.solved() else {
+    let Some(geometry) = context.geometry else {
         return Ok(None);
     };
     curve_parameter_at_point(context.ctx, geometry, point.get(), context.tolerance)

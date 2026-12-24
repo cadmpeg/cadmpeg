@@ -12,7 +12,6 @@ use crate::records::feature::work_geometry::DesignWorkPointConstruction;
 use crate::records::feature::work_geometry::DesignWorkPointInput;
 use crate::records::feature::work_geometry::DesignWorkPointRule;
 use cadmpeg_core::decode::View;
-use std::collections::HashMap;
 
 /// Type GUID of the point-data class a `WorkPoint` scope references. Every
 /// record of this class carries the `point3d` member sequence below.
@@ -134,7 +133,7 @@ pub(super) fn exact_work_point_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignWorkPointConstruction> {
     if scope.kind() != scope::DesignFeatureKind::WorkPoint {
         return None;
@@ -151,7 +150,7 @@ pub(in crate::design::decode) fn exact_point_data_construction<'a>(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     point_record_indices: impl IntoIterator<Item = &'a u32>,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<DesignWorkPointConstruction> {
     exact_point_data(bytes, records, point_record_indices, stream_types)
         .map(|(construction, _)| construction)
@@ -163,7 +162,7 @@ pub(super) fn exact_point_data<'a>(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     point_record_indices: impl IntoIterator<Item = &'a u32>,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> Option<(DesignWorkPointConstruction, usize)> {
     let mut candidate = None;
     for record_index in point_record_indices {

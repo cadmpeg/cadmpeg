@@ -2,8 +2,9 @@
 //! Synthetic sheet-metal cutouts after a base tab.
 
 use super::{
-    cluster_and_map, document, navigator_body, part_body_with_profile, profile_group, put_words,
-    slot_object, type_table, Member2d, Object, ProfileFrame, Slot, EXTENT_CLASSES,
+    cluster_and_map, cluster_table, document, navigator_body, part_body_with_profile,
+    profile_group, put_words, slot_object, type_table, Member2d, Object, ProfileFrame, Slot,
+    EXTENT_CLASSES,
 };
 
 /// The object identifier of the base tab, which the navigator lists first.
@@ -116,6 +117,7 @@ pub(crate) fn sheet_cutout_document(
     document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
         ("PSMtypetable", type_table(&EXTENT_CLASSES, &[])),
     ])
 }

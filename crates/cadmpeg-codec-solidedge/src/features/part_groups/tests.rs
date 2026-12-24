@@ -148,7 +148,8 @@ fn owner(last: u32) -> Object {
 fn read<T>(objects: &[Object], with: impl Fn(&Cluster<'_>, &TypeTable) -> T) -> T {
     let (bytes, map) = cluster_and_map(objects);
     let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
     let types = TypeTable::parse(&type_table(&CLASSES, &[])).unwrap();
     with(&cluster, &types)
 }
@@ -387,6 +388,7 @@ fn a_mirror_group_reads_its_plane_and_the_members_of_a_seed_group() {
     let file = crate::test_support::document(&[
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
         ("PSMtypetable", type_table(&CLASSES, &[])),
     ]);
     let result = crate::SolidEdgeCodec

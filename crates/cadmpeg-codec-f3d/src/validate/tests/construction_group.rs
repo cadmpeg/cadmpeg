@@ -143,7 +143,7 @@ pub(super) fn native(valid: bool, duplicate: bool) -> crate::native::F3dNative {
 
 /// [`native`] whose scope is an empty scope of `kind` that references
 /// `members`.
-fn native_with_scope(
+pub(super) fn native_with_scope(
     kind: crate::records::feature::scope::DesignFeatureKind,
     members: Vec<u32>,
 ) -> crate::native::F3dNative {
@@ -195,7 +195,9 @@ fn a_mesh_plane_cut_admits_the_group_of_its_plane_alone() {
 }
 
 /// The group findings for `native` beside an empty document.
-fn group_findings(native: &crate::native::F3dNative) -> Vec<cadmpeg_ir::report::check::Finding> {
+pub(super) fn group_findings(
+    native: &crate::native::F3dNative,
+) -> Vec<cadmpeg_ir::report::check::Finding> {
     crate::test_support::with_decode_context(|decode| {
         let ir = cadmpeg_ir::CadIr::empty();
         let ctx = super::validation_ctx(&ir, native, decode);
