@@ -842,7 +842,6 @@ fn finalize_result(
     crate::design_v11::mark_incomplete_scopes(&mut ir, &mut body.losses);
     crate::geometry_admission::record_projected(&mut body.coverage, projected.line_endpoints);
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;
-    crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     derives::apply(
         ctx,
         token,
@@ -851,7 +850,8 @@ fn finalize_result(
         &mut body.losses,
         &mut body.notes,
     )?;
-    derives::unite_records(&mut ir, &mut body.losses)?;
+    crate::design_v11::derived_context::unite(&mut ir, true, &mut body.losses)?;
+    crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     crate::decode::release_projection_inputs(ctx, token, &mut ir);
     if compact {
         crate::decode::compact_source_backed_native(token, &mut ir, &mut source_fidelity);

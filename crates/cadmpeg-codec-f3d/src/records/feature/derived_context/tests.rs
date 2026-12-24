@@ -19,8 +19,10 @@ fn record() -> serde_json::Value {
                 "scope_record_index": 42,
                 "sources": [
                     { "kind": "body", "record_index": 855, "matches_source_identity": true },
-                    { "kind": "sketch", "record_index": 860, "matches_source_identity": false },
-                    { "kind": "body", "record_index": 861 },
+                    { "kind": "sketch", "record_index": 860, "matches_source_identity": false,
+                      "other_identity": { "occurrence": 7 } },
+                    { "kind": "body", "record_index": 861, "other_identity": { "file": {
+                        "asset": ZERO_GUID, "version_urn": "urn:example:file?version=3" } } },
                     null
                 ]
             }
@@ -89,12 +91,26 @@ fn a_derived_context_off_its_rules_is_refused() {
 fn a_source_element_off_its_rules_is_refused() {
     for (key, value) in [
         ("matches_source_identity", serde_json::Value::Null),
+        ("other_identity", serde_json::Value::Null),
+        ("other_identity", cadmpeg_core::json!({ "occurrence": 7 })),
         ("kind", cadmpeg_core::json!("face")),
         ("other", cadmpeg_core::json!(1)),
     ] {
         let mut changed = record();
         changed["scopes"][1]["sources"][0][key] = value.clone();
         assert!(read(changed).is_err(), "{key}: {value}");
+    }
+}
+
+#[test]
+fn a_record_without_an_asset_or_a_cloud_file_has_no_null_in_its_place() {
+    for key in ["source_asset", "source_version_urn"] {
+        let mut changed = record();
+        changed["scopes"] = cadmpeg_core::json!([]);
+        changed.as_object_mut().unwrap().remove(key);
+        assert!(read(changed.clone()).is_ok(), "{key}");
+        changed[key] = serde_json::Value::Null;
+        assert!(read(changed).is_err(), "{key}");
     }
 }
 

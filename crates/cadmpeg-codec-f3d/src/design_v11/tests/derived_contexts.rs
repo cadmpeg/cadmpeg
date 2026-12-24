@@ -8,15 +8,30 @@ use crate::records::feature::derived_context::DesignDerivedContext;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::feature::StoredOrigin;
 
+const VERSION: &str = "urn:adsk.wipprod:fs.file:vf.SourceKey?version=17";
+
 #[test]
 fn the_item_of_a_derive_without_a_scope_links_its_source_and_stays_incomplete() {
     let context: DesignDerivedContext = json::from_value(cadmpeg_core::json!({
         "id": format!("{STREAM}:design-derived-context#900"), "byte_offset": 900,
-        "record_index": 40, "ordinal": 1, "source_name": "Source v17", "scopes": []
+        "record_index": 40, "ordinal": 1, "source_name": "Source v17",
+        "source_version_urn": VERSION, "scopes": []
     }))
     .unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
     cadmpeg_ir::examples::add_document_root(&mut ir);
+    // The archive reader links this definition after its derives add theirs.
+    let external = cadmpeg_ir::products::ExternalDocument {
+        version: cadmpeg_core::text::NonBlankString::new(VERSION),
+        ..Default::default()
+    };
+    ir.model
+        .product_definitions
+        .push(cadmpeg_ir::products::ProductDefinition::new(
+            cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:product-definition#external")
+                .unwrap(),
+            cadmpeg_ir::products::Storage::External(external),
+        ));
     let mut losses = Vec::new();
     let mut marks = Vec::new();
     crate::test_support::with_decode_context(|ctx| {

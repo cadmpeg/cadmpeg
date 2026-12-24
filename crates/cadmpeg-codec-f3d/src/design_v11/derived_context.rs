@@ -33,7 +33,7 @@ use crate::records::feature::scope::DesignParameterScope;
 /// a history holds the derived body.
 pub(super) const UNREAD_FRAME: &str = "the frame of the derived bodies";
 
-/// The operand that no field of a derive record states.
+/// The operand that the decoder reads from no field of a derive record.
 pub(super) const UNREAD_ASSOCIATIVITY: &str = "the associativity of the link";
 
 /// The derive records by stream and record index.
@@ -196,11 +196,8 @@ pub(crate) fn source_selection(
 /// What the derive operation names for its scopes.
 #[derive(Default)]
 struct Sources {
-    /// The bodies with the source identity of the root component element, and
-    /// those whose document the record does not settle.
+    /// The bodies with the source identity of the root component element.
     bodies: Vec<u64>,
-    settled: bool,
-    unsettled: bool,
     /// The other elements that the record names.
     held: BTreeSet<&'static str>,
     /// What the record does not name.
@@ -226,12 +223,11 @@ fn sources(context: &DesignDerivedContext, led: &BTreeSet<u32>) -> Sources {
             let held = match (source.kind, source.matches_source_identity) {
                 (DesignDerivedSourceKind::Sketch, _) => "a source sketch",
                 (_, Some(false)) => "a source body with another source identity",
+                (_, None) => "a source body whose document the derive record does not settle",
                 _ if i64::try_from(source.record_index).is_err() => {
                     "a source body whose record index exceeds the range of a name"
                 }
-                (_, settled) => {
-                    sources.settled |= settled.is_some();
-                    sources.unsettled |= settled.is_none();
+                _ => {
                     sources.bodies.push(source.record_index);
                     continue;
                 }
@@ -268,23 +264,16 @@ pub(super) fn linked(context: &DesignDerivedContext, led: &BTreeSet<u32>) -> Lin
     let definition = definition_id(context);
     let Sources {
         bodies,
-        settled,
-        unsettled,
         held,
         absent,
     } = sources(context, led);
     let mut unread = absent.into_iter().collect::<Vec<_>>();
     let mut unstated = held.into_iter().collect::<Vec<_>>();
-    let read = match (settled, unsettled) {
-        (true, false) => "the bodies with the source identity of its root component",
-        (false, _) => "the bodies whose document the record does not settle",
-        (true, true) => "the bodies with the source identity of its root component and those whose document the record does not settle",
-    };
     let (source, assumed, field) = if let Some(picks) = source_selection(&bodies, &[], &definition)
     {
         (
             LinkSource::Elements(picks),
-            format!("the document `{name}` that the derive record names is read as the source of the derive, and {read} as the source bodies (DR-4509)"),
+            format!("the document `{name}` that the derive record names is read as the source of the derive, and the bodies with the source identity of its root component as the source bodies (DR-4509)"),
             "value.origin.source",
         )
     } else {
@@ -385,7 +374,8 @@ fn link_record(feature: &Feature) -> Option<&str> {
 
 /// Add the external definition of the document of each derive record that a
 /// feature of `ir` links to. Of the records that share a definition, the first
-/// gives its name, and a loss names each with another name or asset GUID.
+/// gives its name. A loss names each other one with another name or asset GUID,
+/// and each that shares it without a stored version.
 pub(super) fn define(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -405,26 +395,35 @@ pub(super) fn define(
     {
         match known.entry(definition_id(context)) {
             Entry::Vacant(vacant) => {
-                vacant.insert(context);
+                vacant.insert((context, context.source_asset.as_ref()));
                 ctx.charge_entities(1, "F3D derive source definition")?;
                 ir.model.product_definitions.push(definition(context));
             }
-            Entry::Occupied(first) => {
-                let first = *first.get();
-                let asset = first
-                    .source_asset
-                    .as_ref()
-                    .zip(context.source_asset.as_ref())
-                    .is_some_and(|(first, other)| !first.eq_ignore_ascii_case(other));
-                let other = match (first.source_name != context.source_name, asset) {
-                    (false, false) => continue,
-                    (true, false) => "another name",
-                    (false, true) => "another asset GUID",
-                    (true, true) => "another name and asset GUID",
+            Entry::Occupied(mut held) => {
+                let (first, asset) = held.get_mut();
+                let own = context.source_asset.as_ref();
+                let another = asset
+                    .zip(own)
+                    .is_some_and(|(asset, own)| !asset.eq_ignore_ascii_case(own));
+                *asset = asset.or(own);
+                let shared = if context.source_version_urn.is_none() {
+                    "the asset GUID and the name of"
+                } else {
+                    match (first.source_name != context.source_name, another) {
+                        (false, false) => continue,
+                        (true, false) => "another name than",
+                        (false, true) => "another asset GUID than",
+                        (true, true) => "another name and asset GUID than",
+                    }
+                };
+                let basis = if context.source_version_urn.is_none() {
+                    "and no stored version"
+                } else {
+                    "with the same stored version"
                 };
                 losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-                    "derive record {}: the document `{}` has {other} than the document `{}` of the same stored version, and both are read as one (DR-4509).",
-                    context.id, context.source_name, first.source_name
+                    "derive record {}: the document `{}` has {shared} the document `{}` of derive record {} {basis}, and both are read as one (DR-4509).",
+                    context.id, context.source_name, first.source_name, first.id
                 )));
             }
         }
@@ -432,49 +431,83 @@ pub(super) fn define(
     Ok(())
 }
 
-/// The lineage and the version of the document of `definition`.
-fn identity(definition: &ProductDefinition) -> Option<(NonBlankString, NonBlankString)> {
+/// The identities that `definition` states of its document.
+fn document(definition: &ProductDefinition) -> Option<&ExternalDocument> {
     match &definition.storage {
-        Storage::File { document, .. } | Storage::External(document) => {
-            Some((document.document_id.clone()?, document.version.clone()?))
-        }
+        Storage::File { document, .. } | Storage::External(document) => Some(document),
         Storage::Embedded => None,
     }
 }
 
+/// Whether `held` states the version of the document `source`. One version URN
+/// names one lineage, so two stated lineages that differ refuse the pair.
+fn same_version(source: &ExternalDocument, held: &ExternalDocument) -> bool {
+    let lineages = source.document_id.as_ref().zip(held.document_id.as_ref());
+    source.version.is_some()
+        && source.version == held.version
+        && lineages.is_none_or(|(source, held)| source == held)
+}
+
 /// Whether `definition` is the one that [`define`] adds for a derive record.
-pub(crate) fn is_derive_document(definition: &ProductDefinition) -> bool {
+fn is_derive_document(definition: &ProductDefinition) -> bool {
     definition.id.as_str().contains("derive:document#")
 }
 
 /// Link each derive to the definition that `ir` already has of its source
 /// document at that version, first one that the decode read (`cadir-v11.md`
 /// §8.1), and remove the definition of the derive. A loss names a document
-/// that several such definitions state.
-pub(crate) fn unite(ir: &mut CadIr, losses: &mut Vec<LossNote>) -> Result<(), CodecError> {
+/// that several such definitions state, and one that keeps its own definition
+/// beside other external documents or in an `archive`.
+pub(crate) fn unite(
+    ir: &mut CadIr,
+    archive: bool,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
     let definitions = &mut ir.model.product_definitions;
+    let mut held = definitions
+        .iter()
+        .filter(|row| !is_derive_document(row))
+        .collect::<Vec<_>>();
     // The documents that the decode read go before the others.
-    let mut stated = BTreeMap::<_, Vec<_>>::new();
-    for read in [true, false] {
-        for definition in definitions.iter().filter(|row| {
-            !is_derive_document(row) && matches!(row.storage, Storage::File { .. }) == read
-        }) {
-            if let Some(identity) = identity(definition) {
-                stated.entry(identity).or_default().push(&definition.id);
-            }
-        }
-    }
+    held.sort_by_key(|row| !matches!(row.storage, Storage::File { .. }));
+    let beside = held
+        .iter()
+        .any(|row| matches!(row.storage, Storage::External(_)));
     let mut united = BTreeMap::new();
     for definition in definitions.iter().filter(|row| is_derive_document(row)) {
-        let held = identity(definition).and_then(|identity| stated.get(&identity));
-        if let Some((first, others)) = held.and_then(|held| held.split_first()) {
-            if !others.is_empty() {
-                losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-                    "{} definitions have the stored version of the derive source `{}`, and the derive links {first} (DR-4509).",
-                    others.len() + 1,
-                    definition.source_name.as_deref().unwrap_or_default()
-                )));
+        let name = definition.source_name.as_deref().unwrap_or_default();
+        let source = document(definition);
+        let same = held
+            .iter()
+            .filter(|row| {
+                source
+                    .zip(document(row))
+                    .is_some_and(|(source, held)| same_version(source, held))
+            })
+            .map(|row| &row.id)
+            .collect::<Vec<_>>();
+        let assumed = match same.as_slice() {
+            [_] => None,
+            [first, others @ ..] => {
+                let others = others.iter().map(|id| id.as_str()).collect::<Vec<_>>();
+                Some(format!(
+                    "the derive links {first} as the source `{name}`, and these definitions have the same stored version: {} (DR-4509).",
+                    others.join(", ")
+                ))
             }
+            [] if archive => Some(format!(
+                "no other definition is read as the derive source `{name}`, and {} states it as an external document, although a member of the archive can hold it (DR-4509).",
+                definition.id
+            )),
+            [] if beside => Some(format!(
+                "no other definition is read as the derive source `{name}`, and {} states it as an external document (DR-4509).",
+                definition.id
+            )),
+            [] => None,
+        };
+        losses
+            .extend(assumed.map(|assumed| F3dLossCode::FeatureDerivedSourceAssumed.note(assumed)));
+        if let Some(first) = same.first() {
             united.insert(definition.id.clone(), (*first).clone());
         }
     }
@@ -507,6 +540,17 @@ pub(crate) fn unite(ir: &mut CadIr, losses: &mut Vec<LossNote>) -> Result<(), Co
         }
     }
     Ok(())
+}
+
+/// The definitions of [`define`] whose document identity is the lineage that
+/// the version URN gives, which no record stores.
+pub(super) fn computed_lineages(ir: &CadIr) -> impl Iterator<Item = &ProductDefinitionId> {
+    ir.model
+        .product_definitions
+        .iter()
+        .filter(|row| is_derive_document(row))
+        .filter(|row| document(row).is_some_and(|document| document.document_id.is_some()))
+        .map(|row| &row.id)
 }
 
 #[cfg(test)]

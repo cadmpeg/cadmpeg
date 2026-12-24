@@ -13,8 +13,8 @@ use crate::container::ContainerScan;
 use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::derived_context::{
-    DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSource, DesignDerivedSourceKind,
-    Wire, ZERO_GUID,
+    DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity, DesignDerivedSource,
+    DesignDerivedSourceKind, Wire, ZERO_GUID,
 };
 
 /// The registered type of a derive operation of this form.
@@ -39,8 +39,7 @@ const SOURCE_TYPES: [(&str, DesignDerivedSourceKind); 2] = [
 /// How a record spells the document that it names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Form {
-    /// A source element with the asset GUID of its document and the URN of a
-    /// cloud file.
+    /// A source element with an asset GUID and the URN of a cloud file.
     Urn,
     /// A source element with a source occurrence identity.
     Key,
@@ -60,38 +59,31 @@ impl Form {
     }
 }
 
-/// The source identity of an element.
-enum Document {
-    Key(u64),
-    File { asset: String, urn: String },
-}
-
-impl Document {
-    /// Whether the identity of this document equals that of `root`. `None`
-    /// where an identity is zero, and where the asset GUID and the cloud file
-    /// disagree.
-    fn matches(&self, root: &Self) -> Option<bool> {
-        match (self, root) {
-            (Self::Key(key), Self::Key(root)) => (*key != 0 && *root != 0).then_some(key == root),
-            (
-                Self::File { asset, urn },
-                Self::File {
-                    asset: root_asset,
-                    urn: root_urn,
-                },
-            ) if asset != ZERO_GUID && root_asset != ZERO_GUID => {
-                let same = asset.eq_ignore_ascii_case(root_asset);
-                (same == (urn == root_urn)).then_some(same)
-            }
-            _ => None,
+/// Whether the identity `element` equals that of the root component element
+/// `root`. `None` where an identity is zero, and where the asset GUID and the
+/// cloud file disagree.
+fn matches(element: &DesignDerivedIdentity, root: &DesignDerivedIdentity) -> Option<bool> {
+    use DesignDerivedIdentity::{File, Occurrence};
+    match (element, root) {
+        (Occurrence(key), Occurrence(root)) => (*key != 0 && *root != 0).then_some(key == root),
+        (
+            File { asset, version_urn },
+            File {
+                asset: root_asset,
+                version_urn: root_urn,
+            },
+        ) if asset != ZERO_GUID && root_asset != ZERO_GUID => {
+            let same = asset.eq_ignore_ascii_case(root_asset);
+            (same == (version_urn == root_urn)).then_some(same)
         }
+        _ => None,
     }
 }
 
 struct Element {
     record: u64,
     type_guid: String,
-    document: Document,
+    identity: DesignDerivedIdentity,
 }
 
 /// A reader of one frame that fails at the first byte off the grammar.
@@ -170,7 +162,7 @@ impl Fields<'_> {
         self.literal(&[1])?;
         let record = self.long().filter(|record| *record != 0)?;
         self.literal(&[1])?;
-        let (type_guid, document) = if form == Form::Urn {
+        let (type_guid, identity) = if form == Form::Urn {
             self.zeros(4)?;
             let asset = self.guid()?;
             self.zeros(1)?;
@@ -178,19 +170,22 @@ impl Fields<'_> {
             self.guid()?;
             self.literal(&[1])?;
             self.guid()?;
-            let urn = self.text()?;
-            (type_guid, Document::File { asset, urn })
+            let version_urn = self.text()?;
+            (
+                type_guid,
+                DesignDerivedIdentity::File { asset, version_urn },
+            )
         } else {
             let key = self.long()?;
             self.zeros(1)?;
             let type_guid = self.type_guid()?;
             self.zeros(1)?;
-            (type_guid, Document::Key(key))
+            (type_guid, DesignDerivedIdentity::Occurrence(key))
         };
         Some(Element {
             record,
             type_guid,
-            document,
+            identity,
         })
     }
 }
@@ -234,15 +229,15 @@ fn parse(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
                 .filter(|root| root.type_guid.eq_ignore_ascii_case(ROOT_TYPE))?,
         )
     };
-    let source_version_urn = match root.as_ref().map(|root| &root.document) {
-        Some(Document::File {
-            asset: document,
-            urn,
+    let source_version_urn = match root.as_ref().map(|root| &root.identity) {
+        Some(DesignDerivedIdentity::File {
+            asset: repeated,
+            version_urn,
         }) => {
-            document.eq_ignore_ascii_case(&asset).then_some(())?;
-            Some(urn.clone())
+            repeated.eq_ignore_ascii_case(&asset).then_some(())?;
+            Some(version_urn.clone())
         }
-        Some(Document::Key(_)) | None => None,
+        Some(DesignDerivedIdentity::Occurrence(_)) | None => None,
     };
     let source_name = fields.text()?;
     if form == Form::Name {
@@ -272,12 +267,14 @@ fn parse(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
             let (_, kind) = SOURCE_TYPES
                 .into_iter()
                 .find(|(guid, _)| element.type_guid.eq_ignore_ascii_case(guid))?;
+            let same = root
+                .as_ref()
+                .and_then(|root| matches(&element.identity, &root.identity));
             sources.push(Some(DesignDerivedSource {
                 kind,
                 record_index: element.record,
-                matches_source_identity: root
-                    .as_ref()
-                    .and_then(|root| element.document.matches(&root.document)),
+                matches_source_identity: same,
+                other_identity: (same != Some(true)).then_some(element.identity),
             }));
         }
         fields.reference()?;

@@ -2169,7 +2169,7 @@ pub(crate) struct F3dNative {
     /// New-component groups joined to their occurrence steps.
     #[serde(default)]
     pub(crate) design_new_components: Vec<DesignNewComponent>,
-    /// Older derive operations with their source documents.
+    /// Older derive operations with the documents that they name.
     #[serde(default)]
     pub(crate) design_derived_contexts: Vec<DesignDerivedContext>,
     /// Timeline groups with their member items.
@@ -2856,7 +2856,6 @@ impl F3dNative {
                 }
                 "design_feature_timelines"
                 | "design_new_components"
-                | "design_derived_contexts"
                 | "design_timeline_groups"
                 | "design_parameter_owners"
                 | "design_joint_motions"

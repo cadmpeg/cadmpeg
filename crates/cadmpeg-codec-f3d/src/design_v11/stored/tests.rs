@@ -283,7 +283,7 @@ fn a_derived_base_links_the_source_document_that_its_derive_record_names() {
         (
             body_of(None),
             true,
-            "does not state the frame of the derived bodies, the associativity of the link.",
+            "does not state a source body whose document the derive record does not settle, the frame",
         ),
     ] {
         let stated = derived_from(Some(&[(SCOPE, body_of)]));

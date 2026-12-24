@@ -13,6 +13,11 @@ cadmpeg_core::named_optional_field!(
     bool,
     "matches_source_identity"
 );
+cadmpeg_core::named_optional_field!(
+    deserialize_other_identity,
+    DesignDerivedIdentity,
+    "other_identity"
+);
 
 /// The kind of a source element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,8 +27,18 @@ pub(crate) enum DesignDerivedSourceKind {
     Sketch,
 }
 
+/// The source identity that an element stores.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum DesignDerivedIdentity {
+    /// A source occurrence identity.
+    Occurrence(u64),
+    /// An asset GUID and the URN of a cloud file with its version.
+    File { asset: String, version_urn: String },
+}
+
 /// A source element that a derive operation names for one of its scopes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignDerivedSource {
     pub(crate) kind: DesignDerivedSourceKind,
@@ -40,6 +55,14 @@ pub(crate) struct DesignDerivedSource {
         deserialize_with = "deserialize_matches_source_identity"
     )]
     pub(crate) matches_source_identity: Option<bool>,
+    /// The stored identity, except where it equals that of the root component
+    /// element.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_other_identity"
+    )]
+    pub(crate) other_identity: Option<DesignDerivedIdentity>,
 }
 
 /// One derived base scope of a derive operation.
@@ -136,7 +159,11 @@ impl TryFrom<Wire> for DesignDerivedContext {
                 .scopes
                 .iter()
                 .flat_map(|scope| scope.sources.iter().flatten())
-                .any(|source| source.record_index == 0)
+                .any(|source| {
+                    source.record_index == 0
+                        || source.matches_source_identity == Some(true)
+                            && source.other_identity.is_some()
+                })
         {
             return Err("derived context has an invalid scope run".into());
         }

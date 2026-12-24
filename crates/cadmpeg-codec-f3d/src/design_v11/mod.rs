@@ -808,7 +808,7 @@ pub(crate) fn project_with_states(
     ir.design.features.extend(projected_features);
     derived_context::define(ctx, ir, &records.design_derived_contexts, losses)?;
     if !merged_document {
-        derived_context::unite(ir, losses)?;
+        derived_context::unite(ir, false, losses)?;
     }
     losses.extend(joint::unbound(scope_joints, &ir.design.features));
     ctx.charge_entities(

@@ -7,8 +7,8 @@ use super::{
 use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 use crate::design::test_support::design_type;
 use crate::records::feature::derived_context::{
-    DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSource, DesignDerivedSourceKind,
-    ZERO_GUID,
+    DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity, DesignDerivedSource,
+    DesignDerivedSourceKind, ZERO_GUID,
 };
 use crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets;
 use crate::test_support::streams_fixture::design_metastream_with_records;
@@ -175,7 +175,19 @@ fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, &[Option<Body>
     frame
 }
 
-fn scope(scope_record_index: u32, sources: &[Option<Body>]) -> DesignDerivedContextScope {
+fn scope(
+    form: Form,
+    scope_record_index: u32,
+    sources: &[Option<Body>],
+) -> DesignDerivedContextScope {
+    let other = if form == Form::Urn {
+        DesignDerivedIdentity::File {
+            asset: OTHER_ASSET.to_owned(),
+            version_urn: OTHER_URN.to_owned(),
+        }
+    } else {
+        DesignDerivedIdentity::Occurrence(KEY + 1)
+    };
     let source = |(record_index, matches_source_identity)| DesignDerivedSource {
         kind: if record_index < SKETCH {
             DesignDerivedSourceKind::Body
@@ -184,6 +196,7 @@ fn scope(scope_record_index: u32, sources: &[Option<Body>]) -> DesignDerivedCont
         },
         record_index,
         matches_source_identity: Some(matches_source_identity),
+        other_identity: (!matches_source_identity).then(|| other.clone()),
     };
     DesignDerivedContextScope {
         scope_record_index,
@@ -209,12 +222,12 @@ fn a_record_states_the_document_that_it_names_and_the_scopes_of_both_runs() {
                 source_asset: Some(ASSET.to_owned()),
                 source_version_urn: urn,
                 scopes: vec![
-                    scope(486, &[]),
-                    scope(488, &[]),
-                    scope(490, entries[0].1),
-                    scope(492, entries[1].1),
-                    scope(494, entries[2].1),
-                    scope(496, entries[3].1),
+                    scope(form, 486, &[]),
+                    scope(form, 488, &[]),
+                    scope(form, 490, entries[0].1),
+                    scope(form, 492, entries[1].1),
+                    scope(form, 494, entries[2].1),
+                    scope(form, 496, entries[3].1),
                 ],
             })
         );
@@ -226,6 +239,11 @@ fn a_record_states_the_document_that_it_names_and_the_scopes_of_both_runs() {
 fn a_body_of_a_record_without_a_root_element_compares_with_no_identity() {
     let frame = frame(Form::Name, ASSET, &[], &[(490, &[Some((855, true))])]);
     assert_eq!(matches_source_identity(&frame.bytes, Form::Name), None);
+    let parsed = parse(&frame.bytes, RECORD, Form::Name).unwrap();
+    assert_eq!(
+        parsed.scopes[0].sources[0].as_ref().unwrap().other_identity,
+        Some(DesignDerivedIdentity::Occurrence(KEY))
+    );
 }
 
 /// Whether the one body of the record `bytes` has the source identity of the
@@ -603,11 +621,14 @@ fn a_record_reads_from_the_streams_of_its_own_segment() {
     assert_eq!(read.len(), 2);
     assert_eq!(
         stated(DESIGN),
-        Some((Some(ASSET.to_owned()), vec![scope(486, &[])]))
+        Some((Some(ASSET.to_owned()), vec![scope(Form::Key, 486, &[])]))
     );
     assert_eq!(
         stated(SECOND_DESIGN),
-        Some((Some(OTHER_ASSET.to_owned()), vec![scope(488, &[])]))
+        Some((
+            Some(OTHER_ASSET.to_owned()),
+            vec![scope(Form::Key, 488, &[])]
+        ))
     );
 }
 

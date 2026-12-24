@@ -21,9 +21,7 @@ use super::F3zSession;
 use crate::design::decode::external_derive::{
     decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_TYPE,
 };
-use crate::design_v11::derived_context::{
-    derived_origin, is_derive_document, source_selection, unite, LinkSource,
-};
+use crate::design_v11::derived_context::{derived_origin, source_selection, LinkSource};
 use crate::loss::F3dLossCode;
 use crate::xref::message_name;
 
@@ -444,24 +442,6 @@ pub(super) fn apply(
             ));
         }
     }
-    Ok(())
-}
-
-/// Links each `DerivedContext` record to the definition that the archive gives
-/// its document. A loss names each document without one: the decoder does not
-/// look for a member with its asset GUID.
-pub(super) fn unite_records(
-    ir: &mut cadmpeg_ir::CadIr,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    unite(ir, losses)?;
-    let definitions = ir.model.product_definitions.iter();
-    losses.extend(definitions.filter(|row| is_derive_document(row)).map(|row| {
-        F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-            "the document `{}` that a derive record names is read as no member of the archive (DR-4509).",
-            row.source_name.as_deref().unwrap_or_default()
-        ))
-    }));
     Ok(())
 }
 

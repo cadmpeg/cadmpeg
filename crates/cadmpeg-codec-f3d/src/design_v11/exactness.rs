@@ -135,6 +135,9 @@ pub(crate) fn annotate(
             builder.field_exactness(&entity, new, exactness)?;
         }
     }
+    for definition in super::derived_context::computed_lineages(ir) {
+        builder.derived(definition, "storage.document_id")?;
+    }
     for mark in marks {
         let field = format!("definition.operation.{}", mark.field);
         builder.field_exactness(&mark.feature, field, mark.exactness)?;

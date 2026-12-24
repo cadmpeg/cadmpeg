@@ -133,9 +133,18 @@ fn assumed(result: &DecodeResult) -> (usize, Vec<&str>) {
     (features.len(), others)
 }
 
-/// The loss of a derive source that an archive does not give a definition.
-fn outside() -> String {
-    format!("the document `{NAME}` that a derive record names is read as no member of the archive (DR-4509).")
+/// Whether each other loss of `result` names the derive source that keeps its
+/// own definition, and whether it names an archive.
+fn apart(result: &DecodeResult) -> Vec<bool> {
+    let start = format!("no other definition is read as the derive source `{NAME}`, and ");
+    let (_, others) = assumed(result);
+    others
+        .iter()
+        .map(|loss| {
+            assert!(loss.starts_with(&start), "{loss}");
+            loss.contains("although a member of the archive can hold it")
+        })
+        .collect()
 }
 
 #[test]
@@ -143,13 +152,12 @@ fn a_derive_record_in_the_timeline_links_its_document_alone_and_in_an_archive() 
     let design = design();
     let archive = f3z_archive("root.f3d", &[("root.f3d", &design)]);
     let everything = DecodeDemand::everything();
-    for (bytes, others) in [(&design, Vec::new()), (&archive, vec![outside()])] {
+    for (bytes, others) in [(&design, Vec::new()), (&archive, vec![true])] {
         for demand in [everything, everything.with_native(NativeDemand::None)] {
             let result = decode(bytes, demand);
             assert_eq!(linked(&result), [NAME]);
-            let (features, found) = assumed(&result);
-            assert_eq!(features, 1);
-            assert_eq!(found, others);
+            assert_eq!(assumed(&result).0, 1);
+            assert_eq!(apart(&result), others);
         }
     }
 }
@@ -185,7 +193,7 @@ fn a_derive_links_the_external_document_that_its_design_references_at_its_versio
         zip.write_all(table.as_bytes()).unwrap();
         let design = zip.finish().unwrap().into_inner();
         let archive = f3z_archive("root.f3d", &[("root.f3d", &design)]);
-        for (bytes, others) in [(&design, Vec::new()), (&archive, vec![outside()])] {
+        for (bytes, in_archive) in [(&design, false), (&archive, true)] {
             let result = decode(bytes, DecodeDemand::everything());
             let ir = result.ir();
             let document =
@@ -216,11 +224,9 @@ fn a_derive_links_the_external_document_that_its_design_references_at_its_versio
                 .expect("an external document");
             assert_eq!(linked.version.as_ref().unwrap().as_str(), version);
             assert_eq!(linked.path.is_some(), referenced);
-            let others = if referenced { Vec::new() } else { others };
-            assert_eq!(
-                assumed(&result),
-                (1, others.iter().map(String::as_str).collect())
-            );
+            assert_eq!(assumed(&result).0, 1);
+            let others = (!referenced).then_some(in_archive);
+            assert_eq!(apart(&result), Vec::from_iter(others));
         }
     }
 }
