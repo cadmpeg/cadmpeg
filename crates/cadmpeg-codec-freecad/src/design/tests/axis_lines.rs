@@ -2,7 +2,7 @@
 //! Axes that a link takes from a sketch line or from an edge.
 
 use cadmpeg_ir::codec::DecodeResult;
-use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
+use cadmpeg_ir::design::construction::{ConstructionInput, InputReference, Relation};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::shared::PatternLayout;
@@ -414,6 +414,11 @@ fn a_straight_edge_is_the_axis_of_a_pattern() {
     assert_vector(direction, [0.0, 0.0, 1.0]);
 }
 
+/// The relation that `input` states to the line it selects.
+fn relation(input: &ConstructionInput) -> Option<Relation> {
+    input.role.as_ref().map(|role| role.relation.clone())
+}
+
 /// A circle of radius 5 about +Z through the origin.
 const CIRCLE: &str = "2 0 0 0 0 0 1 1 0 0 0 1 0 5";
 
@@ -422,7 +427,9 @@ fn a_circle_edge_is_the_axis_of_a_polar_pattern_only() {
     let seed = || vec![("Seed", brep_with(&SEED, EDGE, CIRCLE))];
     let polar = "PartDesign::PolarPattern";
     let result = pattern(polar, "Seed", "Edge1", seed()).decode();
-    let (origin, direction) = axis(&result, "Run").1.expect("an axis");
+    let (input, resolved) = axis(&result, "Run");
+    assert_eq!(relation(&input), Some(Relation::AxisOf));
+    let (origin, direction) = resolved.expect("an axis");
     assert_eq!(origin, Some(Point3::new(0.0, 0.0, 0.0)));
     assert_vector(direction, [0.0, 0.0, 1.0]);
 
@@ -632,5 +639,9 @@ fn the_fixture_turns_about_the_axis_of_a_circle_edge() {
             Some(center),
             [0.0, -sine, cosine],
         );
+        let (input, _) = axis(&result, name);
+        assert_eq!(relation(&input), Some(Relation::AxisOf), "{name}");
     }
+    let (input, _) = axis(&result, "PolarPatternReversedEdge");
+    assert_eq!(relation(&input), Some(Relation::Coincident));
 }

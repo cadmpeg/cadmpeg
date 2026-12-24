@@ -71,26 +71,29 @@ const ASSUMED_PULL: &str =
 const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
 
 /// States `relation` between a construction and the line that `selection`
-/// selects. `false` where it selects none.
+/// selects. An axis coincident with that line is the `AxisOf` a circle edge
+/// that selects it. `false` where the selection selects no line.
 fn along_line(
     input: &mut ConstructionInput,
     selection: &ReadSelection,
     relation: Relation,
 ) -> bool {
-    if let [Some(ReadLink {
-        line: ReadLinePick::Read { opposite, .. },
-        ..
-    })] = selection.links.as_slice()
-    {
-        input.role = Some(InputRole {
-            subject: Subject::Whole,
-            relation,
-        });
-        input.reversed = opposite.then_some(true);
-        true
-    } else {
-        false
-    }
+    let [Some(ReadLink { line, .. })] = selection.links.as_slice() else {
+        return false;
+    };
+    let (relation, opposite) = match (line, relation) {
+        (ReadLinePick::Circle { opposite }, Relation::Coincident) => (Relation::AxisOf, *opposite),
+        (ReadLinePick::Read { opposite, .. } | ReadLinePick::Circle { opposite }, relation) => {
+            (relation, *opposite)
+        }
+        (ReadLinePick::None | ReadLinePick::Unread, _) => return false,
+    };
+    input.role = Some(InputRole {
+        subject: Subject::Whole,
+        relation,
+    });
+    input.reversed = opposite.then_some(true);
+    true
 }
 
 fn face_maker_loops(class: &str) -> Option<LoopNesting> {

@@ -145,13 +145,18 @@ pub(super) enum ReadLinePick {
         /// The axis points from the stored end of the line to its start.
         opposite: bool,
     },
+    /// A circle edge, whose axis is the line.
+    Circle {
+        /// The axis points against the stored normal of the circle.
+        opposite: bool,
+    },
     /// The sub-element can name no line that the owner can use.
     Unread,
 }
 
 impl ReadLinePick {
     pub(super) fn reverse(&mut self) {
-        if let Self::Read { opposite, .. } = self {
+        if let Self::Read { opposite, .. } | Self::Circle { opposite } = self {
             *opposite = !*opposite;
         }
     }

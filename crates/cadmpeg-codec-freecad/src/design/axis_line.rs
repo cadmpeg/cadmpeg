@@ -190,24 +190,35 @@ impl<'a> Shapes<'a> {
     /// The line of edge `number` of shape property `property`: a straight
     /// edge along its stored curve, or the axis of a circle edge where `edges`
     /// admits one.
-    fn edge(&self, property: &str, number: usize, edges: Edges) -> Option<(Point3, UnitVector3)> {
+    fn edge(&self, property: &str, number: usize, edges: Edges) -> Option<EdgeLine> {
         let edge = self
             .edge_records
             .get((*self.edges.get(&(property, number))?)?)?;
         let curve = self.curve_records.get(edge.curve()?.as_str())?;
-        let (origin, direction) = match placed::curve(curve)?.as_ref() {
-            SolvedCurveGeometry::Line(line) => (line.origin().get(), *line.direction().as_raw()),
+        let (origin, direction, circle) = match placed::curve(curve)?.as_ref() {
+            SolvedCurveGeometry::Line(line) => {
+                (line.origin().get(), *line.direction().as_raw(), false)
+            }
             SolvedCurveGeometry::Circle(circle) if edges == Edges::LinesAndCircles => {
-                (circle.center().get(), *circle.frame().axis().as_raw())
+                (circle.center().get(), *circle.frame().axis().as_raw(), true)
             }
             _ => return None,
         };
         let placement = (*self.placements.get(property)?)?;
-        Some((
-            placement.apply_point(origin)?.get(),
-            UnitVector3::normalized(placement.apply_vector(direction)?.get())?,
-        ))
+        Some(EdgeLine {
+            origin: placement.apply_point(origin)?.get(),
+            direction: UnitVector3::normalized(placement.apply_vector(direction)?.get())?,
+            circle,
+        })
     }
+}
+
+/// The line that an edge gives.
+struct EdgeLine {
+    origin: Point3,
+    direction: UnitVector3,
+    /// The edge is a circle, and the line is its axis.
+    circle: bool,
 }
 
 fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> HashMap<&'a str, &'a T> {
@@ -308,7 +319,19 @@ fn selected(
             } else {
                 edges
             };
-            let (origin, direction) = required!(shapes.edge(&shape.id, number, edges));
+            let EdgeLine {
+                origin,
+                direction,
+                circle,
+            } = required!(shapes.edge(&shape.id, number, edges));
+            if circle {
+                let axis = ReadAxis {
+                    origin,
+                    direction,
+                    pick: ReadLinePick::Circle { opposite: false },
+                };
+                return Ok(Some((axis, normal)));
+            }
             let drawn = sketch.and_then(|sketch| sketch.drawn_on(origin, direction));
             let opposite = drawn
                 .as_ref()
