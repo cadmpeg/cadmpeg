@@ -74,6 +74,24 @@ pub(in crate::writer::generate) struct GeneratedDesignType {
     pub(super) entity_ids: Vec<u64>,
 }
 
+impl GeneratedDesignType {
+    /// The row with only the records that `written` holds.
+    pub(super) fn listing(&self, written: &BTreeSet<u64>) -> Self {
+        Self {
+            type_guid: self.type_guid.clone(),
+            base_type_guid: self.base_type_guid.clone(),
+            version: self.version,
+            module: self.module.clone(),
+            entity_ids: self
+                .entity_ids
+                .iter()
+                .copied()
+                .filter(|id| written.contains(id))
+                .collect(),
+        }
+    }
+}
+
 impl TryFrom<&SegmentType> for GeneratedDesignType {
     type Error = CodecError;
     fn try_from(value: &SegmentType) -> Result<Self, Self::Error> {

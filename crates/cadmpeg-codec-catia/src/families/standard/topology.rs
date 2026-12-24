@@ -2,6 +2,7 @@
 //! CATIA V5 B-rep streams.
 
 use crate::families::standard::trim_packet::TrimPacket;
+use crate::solve::closed_walk::closes;
 use crate::solve::union_find::UnionFind;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
@@ -55,14 +56,11 @@ impl Boundary {
                 end_vertex,
             });
         }
-        let mut at = coedges.last()?.end_vertex;
-        for coedge in &coedges {
-            if coedge.start_vertex != at {
-                return None;
-            }
-            at = coedge.end_vertex;
-        }
-        Some(Self { coedges })
+        let ends: Vec<_> = coedges
+            .iter()
+            .map(|coedge| [coedge.start_vertex, coedge.end_vertex])
+            .collect();
+        closes(&ends).then_some(Self { coedges })
     }
 
     pub(crate) fn coedges(&self) -> &[CoedgeUse] {

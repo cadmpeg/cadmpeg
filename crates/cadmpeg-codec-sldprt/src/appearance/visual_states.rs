@@ -21,6 +21,7 @@ use crate::layout::{
 };
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::hops;
+use crate::resolved_features::scalars::FeatureObjects;
 
 /// The most own words an identity class writes (`sldprt.md` §2.3).
 const IDENTITY_OWN_WORDS: usize = 3;
@@ -443,20 +444,13 @@ fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<Fea
     }
     let mut objects = Vec::new();
     for lane in inputs.lanes {
-        if let Some(name) =
-            crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names).of(feature)
-        {
-            objects.push((lane, name));
+        if let Some(span) = FeatureObjects::new(inputs.histories, lane).span(feature) {
+            objects.push(&lane.native_payload[span]);
         }
     }
-    let [(lane, name)] = objects.as_slice() else {
+    let [object] = objects.as_slice() else {
         return None;
     };
-    let start = usize::try_from(name.offset).ok()?;
-    let names = crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names);
-    let end = crate::resolved_features::scalars::FeatureObjectStarts::new(inputs.histories, &names)
-        .end(name.offset, lane.native_payload.len());
-    let object = lane.native_payload.get(start..end)?;
     let faces: BTreeSet<_> = inputs
         .faces
         .iter()

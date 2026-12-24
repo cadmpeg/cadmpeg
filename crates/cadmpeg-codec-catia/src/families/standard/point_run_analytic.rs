@@ -19,8 +19,8 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, Point, Region, Sense, Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
+    LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
@@ -1013,7 +1013,6 @@ fn emit_faces(
 ) -> Result<Option<()>, CodecError> {
     let shell_id = point_run_id::<ShellId>("shell", body)?;
     let first_coedge = ir.geometry.coedges.len();
-    let mut partners: BTreeMap<usize, Vec<CoedgeId>> = BTreeMap::new();
     for (ordinal, (face, loops)) in solid.faces.iter().zip(&solid.loops).enumerate() {
         let face_index = before.faces + ordinal;
         let surface_id = point_run_id::<SurfaceId>("surface", face_index)?;
@@ -1041,7 +1040,7 @@ fn emit_faces(
                     id: coedge_id.clone(),
                     owner_loop: loop_id.clone(),
                     edge: point_run_id::<EdgeId>("edge", before.edges + edge)?,
-                    radial_next: coedge_id.clone(),
+                    radial_next: coedge_id,
                     sense: if *forward {
                         Sense::Forward
                     } else {
@@ -1050,7 +1049,6 @@ fn emit_faces(
                     pcurves: Vec::new(),
                     use_curve: None,
                 });
-                partners.entry(*edge).or_default().push(coedge_id);
             }
             ir.geometry.loops.push(Loop {
                 id: loop_id.clone(),
@@ -1079,23 +1077,7 @@ fn emit_faces(
             tolerance: None,
         });
     }
-    let partner_of: BTreeMap<String, CoedgeId> = partners
-        .values()
-        .filter_map(|coedges| {
-            let first = coedges.first()?;
-            let second = coedges.get(1)?;
-            Some([
-                (first.as_str().to_owned(), second.clone()),
-                (second.as_str().to_owned(), first.clone()),
-            ])
-        })
-        .flatten()
-        .collect();
-    for coedge in ir.geometry.coedges.iter_mut().skip(first_coedge) {
-        if let Some(partner) = partner_of.get(coedge.id.as_str()) {
-            coedge.radial_next = partner.clone();
-        }
-    }
+    radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
     Ok(Some(()))
 }
 

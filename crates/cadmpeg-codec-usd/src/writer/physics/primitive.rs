@@ -4,6 +4,8 @@
 
 use cadmpeg_ir::physics::ColliderShape;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::units::UnitVector3;
 
 use super::super::text::{floats, real};
 
@@ -21,36 +23,15 @@ pub(in crate::writer) struct PrimitivePrim {
     pub(in crate::writer) properties: Vec<String>,
 }
 
-/// A rigid transform whose z axis is the unit vector `axis` and whose origin
-/// is `origin`.
-fn along(axis: [f64; 3], origin: [f64; 3]) -> Option<Transform> {
-    let [along_x, along_y, along_z] = axis.map(f64::abs);
-    // The world axis least aligned with `axis` fixes the x axis.
-    let seed = if along_x <= along_y && along_x <= along_z {
-        [1.0, 0.0, 0.0]
-    } else if along_y <= along_z {
-        [0.0, 1.0, 0.0]
-    } else {
-        [0.0, 0.0, 1.0]
-    };
-    let cross = |a: [f64; 3], b: [f64; 3]| {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
-    let first = cross(seed, axis);
-    let norm = first.iter().map(|value| value * value).sum::<f64>().sqrt();
-    if norm <= 0.0 {
-        return None;
-    }
-    let first = first.map(|value| value / norm);
-    let second = cross(axis, first);
+/// A rigid transform whose z axis is `axis` and whose origin is `origin`.
+fn along(axis: UnitVector3, origin: [f64; 3]) -> Option<Transform> {
+    let first = *ReferenceRule::USD_COLLIDER.direction(axis).as_raw();
+    let axis = *axis.as_raw();
+    let second = axis.cross(first);
     Transform::affine([
-        [first[0], second[0], axis[0], origin[0]],
-        [first[1], second[1], axis[1], origin[1]],
-        [first[2], second[2], axis[2], origin[2]],
+        [first.x, second.x, axis.x, origin[0]],
+        [first.y, second.y, axis.y, origin[1]],
+        [first.z, second.z, axis.z, origin[2]],
     ])
 }
 
@@ -68,21 +49,17 @@ pub(super) fn prim(shape: &ColliderShape, length: f64) -> Option<PrimitivePrim> 
     Some(match shape {
         ColliderShape::Capsule { start, end, radius } => {
             let (start, end) = (start.get(), end.get());
-            let delta = [end.x - start.x, end.y - start.y, end.z - start.z];
-            let distance = delta.iter().map(|value| value * value).sum::<f64>().sqrt();
-            if !(distance > 0.0 && distance.is_finite()) {
-                return None;
-            }
+            let (axis, distance) = UnitVector3::normalized_with_length(end.vector_from(start))?;
             let middle = [
                 f64::midpoint(start.x, end.x),
                 f64::midpoint(start.y, end.y),
                 f64::midpoint(start.z, end.z),
             ];
             let radius = radius.get() / length;
-            let height = distance / length;
+            let height = distance.get() / length;
             PrimitivePrim {
                 type_name: "Capsule",
-                transform: along(delta.map(|value| value / distance), middle)?,
+                transform: along(axis, middle)?,
                 scale: [1.0; 3],
                 properties: vec![
                     "uniform token axis = \"Z\"".to_owned(),

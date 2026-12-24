@@ -1050,6 +1050,77 @@ fn companion_interval_ends_only_at_members_another_scope_lists() {
 }
 
 #[test]
+fn a_position_without_ordered_references_does_not_end_an_interval() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::records::identity::ReferenceRun;
+
+    let (companion, _, _) = scope_member_fixture();
+    for (kind, members, interval, after) in [
+        ("Position", Vec::new(), (58, 400), None),
+        ("Position", vec![55], (58, 80), Some((1, 80))),
+        ("Extrude", vec![55], (58, 80), Some((1, 80))),
+    ] {
+        let mut scope = DesignParameterScope::empty(
+            "f3d:native:parameter-scope#12",
+            DesignFeatureKind::native(kind),
+            12,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.byte_offset = 80;
+                draft.reference_count_offset = 89;
+                draft.reference_members = ReferenceRun::unlocated(members);
+                draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
+                draft.layout_fixture_frame();
+            })
+            .unwrap();
+        let scopes = [scope];
+        let bounds = super::CompanionBounds::new(std::iter::empty(), &[], &scopes, &[]);
+        assert_eq!(bounds.interval(&companion, 400), Some(interval), "{kind}");
+        assert_eq!(bounds.after_record("f3d:native", 0), after, "{kind}");
+        let lengths = std::collections::HashMap::from([("f3d:native".to_owned(), 400)]);
+        let inputs = crate::design::decode::parameters::ParameterCompanionInputs {
+            parameters: &[],
+            owners: &[],
+            scopes: &scopes,
+            entities: &[],
+            headers: &[],
+            recipes: &[],
+            stream_lengths: &lengths,
+        };
+        let bound = crate::design::decode::parameters::bind_parameter_companion_payloads(
+            vec![companion.clone()],
+            &inputs,
+        );
+        let passed = crate::design::decode::parameters::companions_past_a_position(&bound, &inputs);
+        assert_eq!(
+            passed.values().sum::<usize>(),
+            usize::from(after.is_none()),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn an_offset_is_held_from_the_start_to_before_the_end_of_an_interval() {
+    let offsets = [10, 20, 30];
+    for (interval, held) in [
+        (0..10, false),
+        (0..11, true),
+        (10..11, true),
+        (11..20, false),
+        (11..40, true),
+        (31..40, false),
+    ] {
+        assert_eq!(
+            super::holds_an_offset(&offsets, interval.clone()),
+            held,
+            "{interval:?}"
+        );
+    }
+}
+
+#[test]
 fn dimension_annotation_interval_of_zero_bytes_has_no_frames() {
     use std::io::{Cursor, Write};
     use zip::CompressionMethod;
@@ -1083,8 +1154,10 @@ fn dimension_annotation_interval_of_zero_bytes_has_no_frames() {
             points: &[],
             curves: &[],
         };
-        let admitted = super::decode_dimension_annotation_frames(&inputs, &[]).unwrap();
+        let (admitted, past_a_position) =
+            super::decode_dimension_annotation_frames(&inputs, &[]).unwrap();
         assert!(admitted.is_empty());
+        assert!(past_a_position.is_empty());
     });
 }
 
