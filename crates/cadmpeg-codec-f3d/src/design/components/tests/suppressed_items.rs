@@ -173,14 +173,18 @@ fn derived_scope(record: u32, suppressed: bool) -> DesignParameterScope {
 #[test]
 fn a_new_component_step_suppresses_its_occurrence_and_a_rolled_back_step_does_not() {
     let types = [item_type(GROUP_TYPE)];
-    let group = DesignNewComponent::try_new(
-        format!("{STREAM}:design-new-component#7"),
-        7,
-        GROUP,
-        501,
-        8,
-        345,
-    )
+    let group = DesignNewComponent {
+        id: format!("{STREAM}:design-new-component#7"),
+        byte_offset: 7,
+        record_index: GROUP,
+        rows: Vec::new(),
+        step_record_index: 501,
+        step_byte_offset: 8,
+        occurrence_record_index: 345,
+        no_result: false,
+        rolled_back: false,
+    }
+    .admit()
     .unwrap();
     for (suppressed, rolled_back, expected) in [
         (false, false, None),
