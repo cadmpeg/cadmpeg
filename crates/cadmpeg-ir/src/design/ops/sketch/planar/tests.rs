@@ -156,14 +156,13 @@ fn a_spline_clamped_at_one_end_keeps_that_pole() {
 }
 
 #[test]
-fn a_spline_with_a_knot_too_many_starts_past_its_outer_pole() {
-    let ctx = service_decode_context();
+fn a_spline_with_a_knot_too_many_does_not_end_at_its_outer_pole() {
     let curve = spline(vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0], None, false);
-    assert_eq!(curve.ends(), None);
-    assert_eq!(
-        curve.evaluated_ends(&ctx).unwrap(),
-        Some([at(2.0, 4.0), at(8.0, 0.0)])
-    );
+    assert_eq!(curve.role_point(&DefiningRole::Start), None);
+    assert_eq!(curve.role_point(&DefiningRole::End), Some(at(8.0, 0.0)));
+    let curve = spline(vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], None, false);
+    assert_eq!(curve.role_point(&DefiningRole::Start), Some(at(0.0, 0.0)));
+    assert_eq!(curve.role_point(&DefiningRole::End), None);
 }
 
 #[test]
