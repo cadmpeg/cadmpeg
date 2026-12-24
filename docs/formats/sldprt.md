@@ -3654,6 +3654,13 @@ The records follow the order of their features. The persistent PMARK identifiers
 
 Compatible main lines from other configurations supplement the active main line when they order features that it does not. A configuration whose order conflicts with the shared CADIR timeline still supplies its own states in its stored mark order. Where the shared position cannot express the dependency of a structured name, the evaluation keeps the native name attached to its entity.
 
+The current partition also states the end position in a second way. Its bodies are the bodies at the current mark, and the `LAST_BODY_MODIFYING_FEATURE_ID` attribute of a body names the last feature that modified it (§5). Features regenerate in tree order. Thus, when a current body names a feature that only suppressed features follow in the tree, that feature and all features before it are built, and the bar stands at the end. The named feature can itself be suppressed, in a part whose suppression changed after its bodies were stored. The decoder uses this reading when the marks do not fix the position and all of these conditions are true:
+
+- The marks name no later feature: no record follows a record at the current mark, and where no record names the current mark, the last record that the stream holds names a mark of the main line.
+- A `ResolvedFeatures` lane names the feature. In each lane that names it, the only features named after it are suppressed or nested under it in Keywords.
+
+An earlier feature in the attribute does not state the position: a later feature can change no body, or the bar can stand before it.
+
 A feature that holds no record sets no mark. Where such a feature lies after the feature at the current mark and before the first unbuilt feature that is not suppressed (or the end of the tree), the marks do not place the bar before or after it. No other field that states the position is known (open item DI-4427).
 
 The deltas transmit also stores the states before the current mark. The deltas of the main line, applied from the current mark back, give the node set of the state at each earlier mark of the main line (`parasolid.md`). The state at the mark of a record is the state after one feature of the record:

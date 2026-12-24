@@ -213,14 +213,18 @@ fn part_with_marks_stream_parts(keywords: &[u8], config: &[u8], resolved: &[u8])
 /// `Config-0-ResolvedFeatures` stream, or with no such stream where it is
 /// `None`: the configuration then holds its feature-input objects itself.
 fn part_decoded(keywords: &[u8], config: &[u8], resolved: Option<&[u8]>) -> Marked {
+    part_with_body(keywords, config, resolved, &triangle_body())
+}
+
+/// [`part_decoded`] whose partition holds `body`.
+fn part_with_body(keywords: &[u8], config: &[u8], resolved: Option<&[u8]>, body: &[u8]) -> Marked {
     use cadmpeg_parasolid::test_support::test_pmarks;
 
     use crate::loss::SldprtLossCode;
     use crate::test_support::container::outer_header;
     use crate::test_support::parasolid::parasolid_with_body;
 
-    let mut partition =
-        parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body());
+    let mut partition = parasolid_with_body("partition body", "SCH_SW_33103_11000", body);
     partition.extend(test_pmarks::complete(test_pmarks::prefix(1)));
     let mut source = outer_header();
     source.extend(make_block(0x20, "Contents/Config-0-Partition", &partition));
@@ -363,6 +367,130 @@ fn a_mark_class_the_map_of_an_early_ending_scan_names_is_not_inferred() {
         "the unreconciled map runs no archive walk, so no feature names the record: {:#?}",
         marked.unread
     );
+}
+
+/// Two extrusions, the second after a sketch of its own.
+const TWO_EXTRUSIONS: &[u8] = br#"<Keywords Name="Marked">
+    <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
+    <Extrusion Name="Cut" Type="CutExtrude" id="9">
+        <Sketch Name="Sketch2" Type="ProfileFeature" id="8"/>
+    </Extrusion>
+</Keywords>"#;
+
+/// A part of `keywords` whose feature stream names `objects`, each with the
+/// mark of its record where it holds one, and whose body names `modifier` as
+/// the last feature that modified it.
+fn part_modified_by(
+    keywords: &[u8],
+    objects: &[(&str, u32, Option<u32>)],
+    modifier: u32,
+) -> Marked {
+    use crate::test_support::carchive::config_object_stream_declaring;
+    use crate::test_support::parasolid::{int_list_attribute, triangle_nodes};
+
+    let mut nodes = triangle_nodes();
+    int_list_attribute(
+        &mut nodes,
+        "LAST_BODY_MODIFYING_FEATURE_ID",
+        &[9, 1],
+        1120,
+        900,
+        &[modifier],
+    );
+    let mut resolved = 9_u32.to_le_bytes().to_vec();
+    resolved.extend([0, 0]);
+    for &(name, id, mark) in objects {
+        resolved.extend(resolved_feature_classes_with_ids(&[(
+            "moExtrusion_c",
+            name,
+            id,
+        )]));
+        if let Some(mark) = mark {
+            resolved.extend(0x8007_u16.to_le_bytes());
+            for word in [mark, 1, 0] {
+                resolved.extend(word.to_le_bytes());
+            }
+        }
+    }
+    part_with_body(
+        keywords,
+        &config_object_stream_declaring("moPMarkRecord_c"),
+        Some(&resolved),
+        &nodes.stream_body(),
+    )
+}
+
+#[test]
+fn a_body_that_the_last_feature_modified_reads_the_end_without_a_mark_record() {
+    let marked = part_modified_by(
+        TWO_EXTRUSIONS,
+        &[("Boss", 7, None), ("Cut", 9, None), ("Sketch2", 8, None)],
+        9,
+    );
+    assert_eq!(marked.unread, Vec::<String>::new());
+    assert_eq!(timeline_rollback(&marked.ir), Some(&Rollback::End));
+}
+
+#[test]
+fn a_body_that_an_earlier_feature_modified_leaves_the_position_unread() {
+    let marked = part_modified_by(
+        TWO_EXTRUSIONS,
+        &[("Boss", 7, None), ("Cut", 9, None), ("Sketch2", 8, None)],
+        7,
+    );
+    assert_eq!(marked.unread.len(), 1, "{:#?}", marked.unread);
+    assert_eq!(timeline_rollback(&marked.ir), None);
+}
+
+#[test]
+fn a_last_sketch_or_plane_after_the_modifying_feature_leaves_the_position_unread() {
+    for last in [
+        r#"<Sketch Name="Last" Type="ProfileFeature" id="10"/>"#,
+        r#"<Feature Name="Last" Type="RefPlane" id="10"/>"#,
+    ] {
+        let keywords = format!(
+            r#"<Keywords Name="Marked">
+    <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
+    <Extrusion Name="Cut" Type="CutExtrude" id="9"/>
+    {last}
+</Keywords>"#
+        );
+        for mark in [None, Some(CURRENT_MARK)] {
+            let marked = part_modified_by(
+                keywords.as_bytes(),
+                &[("Boss", 7, None), ("Cut", 9, mark), ("Last", 10, None)],
+                9,
+            );
+            assert_eq!(marked.unread.len(), 1, "{last}: {:#?}", marked.unread);
+            assert_eq!(timeline_rollback(&marked.ir), None, "{last}");
+        }
+    }
+}
+
+#[test]
+fn a_feature_after_the_modifying_one_in_the_stream_leaves_the_position_unread() {
+    let marked = part_modified_by(
+        TWO_EXTRUSIONS,
+        &[("Cut", 9, None), ("Sketch2", 8, None), ("Boss", 7, None)],
+        9,
+    );
+    assert_eq!(marked.unread.len(), 1, "{:#?}", marked.unread);
+    assert_eq!(timeline_rollback(&marked.ir), None);
+}
+
+#[test]
+fn marks_that_leave_a_later_feature_unbuilt_outweigh_the_modifying_feature() {
+    let marked = part_modified_by(
+        TWO_EXTRUSIONS,
+        &[
+            ("Boss", 7, Some(CURRENT_MARK)),
+            ("Sketch2", 8, None),
+            ("Cut", 9, Some(5)),
+        ],
+        9,
+    );
+    assert_eq!(marked.unread.len(), 1, "{:#?}", marked.unread);
+    assert_eq!(timeline_rollback(&marked.ir), None);
 }
 
 #[derive(Clone, Copy)]

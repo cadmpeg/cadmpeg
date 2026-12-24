@@ -23,6 +23,7 @@ mod driven;
 mod edge_flange;
 mod equations;
 mod imported;
+mod last_built;
 mod mirrored;
 mod names;
 mod native_values;
@@ -591,7 +592,13 @@ pub(crate) fn project(
         objects,
         ir.tolerances.angular.get(),
     );
-    let built = match stated(&timeline.features, rollback.clone()) {
+    let stored = last_built::Bodies {
+        histories,
+        lanes,
+        current: &bodies,
+        modifiers: body_modifiers,
+    };
+    let built = match position(&timeline, rollback.clone(), stored) {
         Ok((built, None)) => Some(built),
         Ok((_, Some(_))) | Err(_) => None,
     };
@@ -803,7 +810,16 @@ pub(crate) fn project(
     let (mut containers, current, unproduced, table, states, between) = if listed {
         let id = container_id(cadmpeg_ir::identity_key!("timeline"));
         let members = sheet_metal::folded_members(&timeline);
-        let (mut rollback, mut at) = match stated(&timeline.features, rollback) {
+        let (mut rollback, mut at) = match position(
+            &timeline,
+            rollback,
+            last_built::Bodies {
+                histories,
+                lanes,
+                current: &bodies,
+                modifiers: body_modifiers,
+            },
+        ) {
             Ok((built, None)) => {
                 let (rollback, at) =
                     built_through(&id, &members, sheet_metal::folded_count(&timeline, built));
@@ -1445,6 +1461,25 @@ fn root(
     });
     root.bodies = bodies;
     root
+}
+
+/// The number of leading timeline features built: what the marks state or,
+/// where they leave the position unread and name no later feature, all of them
+/// where a current body states that the last one is built.
+fn position(
+    timeline: &tree::Timeline,
+    reading: Reading,
+    bodies: last_built::Bodies<'_>,
+) -> Result<(usize, Option<Unread>), Unread> {
+    let later = reading.names_a_later_feature();
+    match stated(&timeline.features, reading) {
+        Ok((_, Some(_))) | Err(_)
+            if !later && last_built::builds_the_last_feature(timeline, bodies) =>
+        {
+            Ok((timeline.features.len(), None))
+        }
+        stated => stated,
+    }
 }
 
 /// The number of leading timeline features the stored marks state built:

@@ -94,8 +94,9 @@ pub(crate) enum Unread {
     NoFeatureMark { current: u32 },
     /// A record after the one at the current mark names a main-line mark.
     LaterMarkOnMainLine { current: u32 },
-    /// The archive walk names no feature around a record from the current mark on.
-    HolderUnresolved { current: u32 },
+    /// The archive walk names no feature around a record from the current mark
+    /// on. `later` states whether records after the current mark's exist.
+    HolderUnresolved { current: u32, later: bool },
     /// A record's feature names no single timeline feature.
     FeatureUnresolved { name: String },
     /// A later record's feature precedes the rolled-back feature in the timeline.
@@ -104,6 +105,23 @@ pub(crate) enum Unread {
     /// unbuilt feature holds no record, so its mark does not place the bar
     /// before or after it.
     UnrecordedFeature { name: String },
+}
+
+impl Reading {
+    /// Whether the marks name a feature after the one at the current mark, or
+    /// after a current mark that no feature names: a feature that can be
+    /// unbuilt.
+    pub(crate) fn names_a_later_feature(&self) -> bool {
+        matches!(
+            self,
+            Self::RolledBack { .. }
+                | Self::Unread(
+                    Unread::NoFeatureMark { .. }
+                        | Unread::LaterMarkOnMainLine { .. }
+                        | Unread::HolderUnresolved { later: true, .. }
+                )
+        )
+    }
 }
 
 impl std::fmt::Display for Unread {
@@ -136,7 +154,7 @@ impl std::fmt::Display for Unread {
                 f,
                 "a feature after the one at current mark {current} names a main-line mark"
             ),
-            Self::HolderUnresolved { current } => write!(
+            Self::HolderUnresolved { current, .. } => write!(
                 f,
                 "the archive walk names no feature for a mark record from current mark {current} on"
             ),
@@ -611,7 +629,10 @@ fn join(chain: &MarkChain, records: &[MarkRecord], owners: &[MarkOwner]) -> Read
     if last.mark == current {
         return match holder(&last) {
             Some(last) => Reading::End { last, recorded },
-            None => Reading::Unread(Unread::HolderUnresolved { current }),
+            None => Reading::Unread(Unread::HolderUnresolved {
+                current,
+                later: false,
+            }),
         };
     }
     let Some(index) = records.iter().rposition(|record| record.mark == current) else {
@@ -632,7 +653,10 @@ fn join(chain: &MarkChain, records: &[MarkRecord], owners: &[MarkOwner]) -> Read
         holder(&records[index]),
         later.iter().map(holder).collect::<Option<Vec<_>>>(),
     ) else {
-        return Reading::Unread(Unread::HolderUnresolved { current });
+        return Reading::Unread(Unread::HolderUnresolved {
+            current,
+            later: true,
+        });
     };
     Reading::RolledBack {
         after,
