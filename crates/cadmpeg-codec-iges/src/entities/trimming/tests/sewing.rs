@@ -463,6 +463,47 @@ fn faces_that_state_one_arc_in_two_forms_are_sewn() {
     assert_eq!(geometry.bodies.len(), 1);
 }
 
+/// A disk is the base of a cone, and both faces state the rim as one full circle
+/// in the same direction.
+#[test]
+fn a_full_circle_is_shared_in_the_direction_it_runs() {
+    let child = |entity_type, label, parameters: &str| {
+        entity(entity_type, 0, label, "00010000", parameters.into())
+    };
+    let entities = [
+        child(108, "PLANE", "108,0,0,1,0,0,0,0,0,0;"),
+        child(100, "CIRCLE", "100,0,0,0,20,0,20,0;"),
+        child(142, "DISKBND", "142,0,1,0,3,2;"),
+        entity(144, 0, "DISK", "00000000", "144,1,1,0,5;".into()),
+        child(110, "AXIS", "110,0,0,0,0,0,1;"),
+        child(110, "SIDE", "110,20,0,0,0,0,100;"),
+        child(120, "CONE", "120,9,11,0,6.283185307179586;"),
+        child(100, "CIRCLE", "100,0,0,0,20,0,20,0;"),
+        child(110, "UP", "110,20,0,0,0,0,100;"),
+        child(110, "DOWN", "110,0,0,100,20,0,0;"),
+        child(102, "CONERIM", "102,3,15,17,19;"),
+        child(142, "CONEBND", "142,0,13,0,21,2;"),
+        entity(144, 0, "SHELL", "00000000", "144,13,1,0,23;".into()),
+    ];
+
+    let result = decode(owned_test_file(&entities));
+
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.bodies.len(), 1, "{:#?}", result.report().losses);
+    let rim: Vec<_> = geometry
+        .coedges
+        .iter()
+        .filter(|coedge| coedge.radial_next != coedge.id)
+        .collect();
+    let [disk, cone] = rim[..] else {
+        panic!("the rim has two uses: {rim:#?}");
+    };
+    // Both loops run the circle the same way, so one face lies on the other side
+    // of its surface.
+    assert_ne!(disk.sense, cone.sense);
+    assert_ne!(geometry.faces[0].sense, geometry.faces[1].sense);
+}
+
 /// Three faces lie along one edge of a fourth. The parameter curve of that edge
 /// leaves the edge at the second vertex between them, so the edge can only be
 /// split at the first one.
@@ -541,6 +582,11 @@ fn a_spline_with_a_corner_is_split_there() {
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.faces.len(), 3, "{:#?}", result.report().losses);
     assert_eq!(geometry.bodies.len(), 1);
+    let ends_at_the_corner = geometry.edges.iter().any(|edge| {
+        edge.param_range()
+            .is_some_and(|range| (range.get()[1] - 0.39).abs() < 1.0e-12)
+    });
+    assert!(ends_at_the_corner, "{:#?}", geometry.edges);
 }
 
 #[test]

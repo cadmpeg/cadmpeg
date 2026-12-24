@@ -1018,12 +1018,14 @@ fn near_chord(tolerance: f64, chord: f64) -> f64 {
 }
 
 /// The argument that golden-section search finds to minimize `distance` over
-/// `a..b`.
+/// `a..b`. The search only comes near a minimum at an end of the interval, so
+/// the ends are candidates too.
 fn golden_section_min(
     mut a: f64,
     mut b: f64,
     distance: impl Fn(f64) -> Result<f64, CodecError>,
 ) -> Result<f64, CodecError> {
+    let ends = [a, b];
     let inv_phi = 0.5 * (5.0_f64.sqrt() - 1.0);
     let mut c = b - inv_phi * (b - a);
     let mut d = a + inv_phi * (b - a);
@@ -1044,7 +1046,15 @@ fn golden_section_min(
             fd = distance(d)?;
         }
     }
-    Ok(0.5 * (a + b))
+    let mut nearest = 0.5 * (a + b);
+    let mut least = distance(nearest)?;
+    for end in ends {
+        let gap = distance(end)?;
+        if gap <= least {
+            (nearest, least) = (end, gap);
+        }
+    }
+    Ok(nearest)
 }
 
 fn refine_curve_closest_t(
@@ -1326,7 +1336,6 @@ struct EdgeDescriptor {
     samples: Vec<Point3>,
     length: f64,
     tol: f64,
-    closed: bool,
     aabb_min: [f64; 3],
     aabb_max: [f64; 3],
 }
@@ -1407,7 +1416,6 @@ fn sample_edge_descriptor(
         .max(ws.face_slots[face_idx].tolerance)
         .max(MIN_SEW_TOLERANCE_MM)
         .min(length * EDGE_SNAP_LENGTH_FRACTION);
-    let closed = ends.start == ends.end || p_start.distance(p_end) <= tol;
     let (mut min_xyz, mut max_xyz) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for &p in &samples {
         min_xyz[0] = min_xyz[0].min(p.x);
@@ -1425,7 +1433,6 @@ fn sample_edge_descriptor(
         samples,
         length,
         tol,
-        closed,
         aabb_min: min_xyz,
         aabb_max: max_xyz,
     }))
@@ -1811,39 +1818,20 @@ fn edges_match(
         .min(left.length.min(right.length) * EDGE_SNAP_LENGTH_FRACTION);
     let same_ends = left.start.distance(right.start) <= tol && left.end.distance(right.end) <= tol;
     let opp_ends = left.start.distance(right.end) <= tol && left.end.distance(right.start) <= tol;
-    if !same_ends && !opp_ends {
-        return Ok(None);
-    }
-
-    let curves_agree = |reversed: bool| -> Result<bool, CodecError> {
-        let mut right_poly = right.samples.clone();
-        if reversed {
-            right_poly.reverse();
+    let against = match (same_ends, opp_ends) {
+        (false, false) => return Ok(None),
+        // A closed edge has the same ends in both directions.
+        (true, true) => {
+            let apart = |(left, right): (&Point3, &Point3)| left.distance(*right);
+            let along: f64 = left.samples.iter().zip(&right.samples).map(apart).sum();
+            let reversed = right.samples.iter().rev();
+            let back: f64 = left.samples.iter().zip(reversed).map(apart).sum();
+            back <= along
         }
-        // Check directional order on closed edges so midpoint aligns in the same traversal.
-        if left.closed || right.closed {
-            let mid_l = left.samples[left.samples.len() / 2];
-            let mid_r = right_poly[right_poly.len() / 2];
-            let q1_l = left.samples[left.samples.len() / 4];
-            let q1_r = right_poly[right_poly.len() / 4];
-            if mid_l.distance(mid_r) > tol && q1_l.distance(q1_r) > tol {
-                // Fall back to dense Hausdorff check; opposite direction on closed edge
-                // swaps quarter points `q1` and `q3`.
-                let q3_r = right_poly[(right_poly.len() * 3) / 4];
-                if q1_l.distance(q1_r) > q1_l.distance(q3_r) {
-                    return Ok(false);
-                }
-            }
-        }
-        Ok(on_edge(&left.samples, right, tol)? && on_edge(&right.samples, left, tol)?)
+        (_, opposite) => opposite,
     };
-
-    for (reversed, ends_meet) in [(true, opp_ends), (false, same_ends)] {
-        if ends_meet && curves_agree(reversed)? {
-            return Ok(Some(reversed));
-        }
-    }
-    Ok(None)
+    let coincide = on_edge(&left.samples, right, tol)? && on_edge(&right.samples, left, tol)?;
+    Ok(coincide.then_some(against))
 }
 
 /// Whether each of `points` lies within `tol` of the curve of `edge`, which
