@@ -1288,8 +1288,8 @@ mod tests;
 
 use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
-    bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, WalkedMirror, WalkedSweep,
-    WalkedThread, WalkedThreadEnd, V,
+    bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, ThreadValues, WalkedMirror,
+    WalkedSweep, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -7073,6 +7073,9 @@ pub(crate) fn threaddata(r: &mut Reader<'_>) -> Res<V> {
     let Some(next) = next_object_tag(r, from)? else {
         return Err(bad("thread data: no next object"));
     };
+    if let Some(per_mm) = thread::per_mm(r, from) {
+        r.thread_values.push(ThreadValues { at: r.p, per_mm });
+    }
     r.p = next;
     Ok(V::None)
 }
