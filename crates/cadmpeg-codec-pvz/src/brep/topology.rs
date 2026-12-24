@@ -569,7 +569,7 @@ fn coincident_partners(
                 };
                 gap
             };
-            let ends = if same { forward } else { backward };
+            let ends = if same { misses.along } else { misses.against };
             candidates.push((gap.max(ends), *edge, *other, same));
         }
     }
