@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::container::Container;
+use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{

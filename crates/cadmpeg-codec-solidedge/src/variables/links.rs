@@ -825,7 +825,6 @@ mod tests {
     use cadmpeg_ir::design::options::{SolidOutput, SymmetricMeasure, Thickness};
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
     use cadmpeg_ir::design::refs::Member;
-    use cadmpeg_ir::design::scope::DesignScope;
     use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
     use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
     use cadmpeg_ir::document::CadIr;
