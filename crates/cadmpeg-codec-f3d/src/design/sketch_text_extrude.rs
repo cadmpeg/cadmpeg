@@ -53,8 +53,15 @@ pub(crate) fn bind_sketch_text_extrude_profiles(
             .collect::<Option<Vec<_>>>()
         else {
             if candidate.picks.len() > 1 {
+                let owner = extrusions
+                    .iter()
+                    .find(|extrusion| extrusion.scope.id == candidate.scope_id)
+                    .map_or(candidate.scope_id.as_str(), |extrusion| {
+                        extrusion.feature.as_str()
+                    });
                 losses.push(
                     crate::design::decode::operands::sketch_profiles::unresolved_profile_group_loss(
+                        owner,
                         candidate.picks.len(),
                     ),
                 );

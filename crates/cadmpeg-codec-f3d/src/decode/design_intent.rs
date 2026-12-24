@@ -1804,6 +1804,19 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &extrusions,
         )?,
     );
+    losses.extend(
+        crate::design::decode::operands::native_profiles::unstated_profile_losses(
+            scan,
+            &extrusions,
+            &crate::design::decode::operands::native_profiles::MemberRecords {
+                groups: &design.design_construction_operand_groups,
+                headers: &design.design_record_headers,
+                faces: &design.design_face_operands,
+                curves: &design.design_profile_curve_selections,
+                placements: &design.design_sketch_placements,
+            },
+        )?,
+    );
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
         if timeline_scopes.contains(&scope.id) {

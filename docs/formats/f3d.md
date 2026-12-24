@@ -5155,6 +5155,14 @@ A profile selection of an `Extrude`, a `Loft` profile section, or a `Face` sourc
 - The curve selections are the profile of a surface `Extrude`, and no region and no open chain is read from them.
 - The selection lists multiple loop indices without exterior flags, leaving the hole loops ambiguous.
 
+An `Extrude` whose profile is a native pick outside a `Sketch` records the same loss when no other loss of its profile names the cause:
+
+- The recipes of members of its profile group store names that no face of the preceding state carries.
+- The recipes of members of its profile group name faces of the preceding state and select no one face.
+- The selection of a member of its profile group is not read.
+- The regions of several operands of one `Sketch` do not resolve to one selection.
+- The `Sketch` of its operand has no placement.
+
 ### 3.2 Materials
 
 Visual and physical materials are distinct serialized channels.
