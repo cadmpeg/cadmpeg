@@ -397,7 +397,7 @@ mod tests {
             let handle = 160 + index * 160;
             native_payload[handle..handle + 8]
                 .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
-            native_payload[handle + 104..handle + 112].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+            native_payload[handle + 32..handle + 40].copy_from_slice(&0.01_f64.to_le_bytes());
             for (component, value) in [direction.x, direction.y, direction.z]
                 .into_iter()
                 .enumerate()

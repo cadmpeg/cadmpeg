@@ -441,7 +441,7 @@ fn history(stated: &[(&str, Option<&str>)]) -> FeatureHistory {
             })
         })
         .collect::<Vec<_>>();
-    serde_json::from_value(serde_json::json!({
+    cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
         "id": "sldprt:history:feature-history#0",
         "configurations": configurations,
     }))

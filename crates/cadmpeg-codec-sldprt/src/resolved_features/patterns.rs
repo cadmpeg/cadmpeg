@@ -11,7 +11,8 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::axes::{
     circular_pattern_axes, line_blocks, linear_pattern_display_directions,
-    temporary_axis_reference, typed_linear_pattern_dimensions, without_rounding, TypedRun,
+    temporary_axis_reference, typed_linear_pattern_dimensions, without_rounding, LineBlock,
+    TypedRun,
 };
 use super::bindings::history_metadata_ids;
 use super::compact_reference_planes::CompactReferencePlaneIndex;
@@ -506,11 +507,10 @@ impl<'a> Object<'a> {
         heads.next().is_none().then_some(flags)
     }
 
-    /// The one or two directions of the linear pattern: the line blocks of the
-    /// interval, or the display dimensions where it holds none. One or two
-    /// line blocks with the reverse flags and the head of the first
-    /// direction's reference before the first block also give the segments
-    /// and the flags, in order.
+    /// The one or two directions of the linear pattern. Each line block of the
+    /// interval gives a line and its segment, and one or two of them have the
+    /// reverse flags. Without the flags, parallel lines are one direction. An
+    /// interval without a line block has the lines of the display dimensions.
     fn directions(&self) -> Vec<PatternDirection> {
         let payload = &self.lane.native_payload;
         let blocks = line_blocks(payload, self.start, self.end, self.part_version);
@@ -523,13 +523,12 @@ impl<'a> Object<'a> {
                 .iter()
                 .zip(flags)
                 .map(|(block, reversed)| PatternDirection {
-                    line: without_rounding(block.line.direction),
                     reversed: Some(reversed),
-                    segment: Some((block.line.origin, block.line.end)),
+                    ..block_direction(block)
                 })
                 .collect();
         }
-        let directions = if blocks.is_empty() {
+        let stated = if blocks.is_empty() {
             let spacing = |name: &str| {
                 let text = self.record.parameters.get(name)?;
                 parse_positive_dimension_length_mm(text).map(|value| value.get() / 1000.0)
@@ -541,30 +540,39 @@ impl<'a> Object<'a> {
                 &self.lane.names,
                 [spacing("D3"), spacing("D4")],
             )
+            .into_iter()
+            .map(|line| PatternDirection {
+                line: without_rounding(line),
+                reversed: None,
+                segment: None,
+            })
+            .collect::<Vec<_>>()
         } else {
-            blocks.iter().map(|block| block.line.direction).collect()
+            blocks.iter().map(block_direction).collect()
         };
-        let mut unique = Vec::<UnitVector3>::new();
-        for direction in directions {
-            let direction = without_rounding(direction);
-            let parallel = |known: &UnitVector3| {
-                (known.as_raw().dot(*direction.as_raw()).abs() - 1.0).abs() <= EPS_PATTERN_PARALLEL
+        let mut unique = Vec::<PatternDirection>::new();
+        for direction in stated {
+            let parallel = |known: &PatternDirection| {
+                let cosine = known.line.as_raw().dot(*direction.line.as_raw());
+                (cosine.abs() - 1.0).abs() <= EPS_PATTERN_PARALLEL
             };
             if !unique.iter().any(parallel) {
                 unique.push(direction);
             }
         }
-        if !matches!(unique.len(), 1 | 2) {
+        if unique.len() > 2 {
             unique.clear();
         }
         unique
-            .into_iter()
-            .map(|line| PatternDirection {
-                line,
-                reversed: None,
-                segment: None,
-            })
-            .collect()
+    }
+}
+
+/// The line that `block` states, with its sense unread.
+fn block_direction(block: &LineBlock) -> PatternDirection {
+    PatternDirection {
+        line: without_rounding(block.line.direction),
+        reversed: None,
+        segment: Some((block.line.origin, block.line.end)),
     }
 }
 
