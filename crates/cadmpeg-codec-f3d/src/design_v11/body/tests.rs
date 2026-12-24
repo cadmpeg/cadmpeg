@@ -47,6 +47,7 @@ mod split_sketch_tool;
 mod split_tool_resolution;
 mod stored_form;
 mod sweep_rails;
+pub(in crate::design_v11) mod unclosed_groups;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;

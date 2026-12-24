@@ -195,14 +195,10 @@ fn decode_reads_compact_null_owner_frames_and_reports_those_that_do_not_close() 
         panic!("expected one stream with an unparsed parameter frame");
     };
     assert_eq!(unparsed.frames.len(), 1);
-    let [flagged] = decoded.trailer_flags.as_slice() else {
-        panic!("expected one stream with a set trailer flag");
-    };
-    assert_eq!((flagged.stream.as_str(), flagged.count), (stream, 1));
-    let [unstored] = decoded.null_owners.as_slice() else {
-        panic!("expected one stream with a null-owner parameter");
-    };
-    assert_eq!((unstored.stream.as_str(), unstored.count), (stream, 1));
+    // The detached flag states why the parameter has no owner.
+    assert!(parameter.flags().detached);
+    assert!(decoded.trailer_flags.is_empty());
+    assert!(decoded.null_owners.is_empty());
 }
 
 #[test]
