@@ -25,8 +25,9 @@ pub(super) struct Bodies<'a> {
 
 /// Whether a current body names, as the last feature that modified it, a
 /// member of `timeline` that only suppressed members follow, in the timeline
-/// and in the feature streams. A suppressed member can be that feature: a
-/// body that an edit left stale still names it.
+/// and in the feature streams. A body that names a suppressed member states
+/// no position: the suppression changed after the body was stored, and the bar
+/// can have moved after it too.
 pub(super) fn builds_the_last_feature(timeline: &Timeline, bodies: Bodies<'_>) -> bool {
     let records = records_by_source(bodies.histories);
     let member = |source: u32| {
@@ -43,7 +44,7 @@ pub(super) fn builds_the_last_feature(timeline: &Timeline, bodies: Bodies<'_>) -
                 .features
                 .iter()
                 .rev()
-                .find(|feature| feature.id == *modifier || !is_suppressed(feature))
+                .find(|feature| !is_suppressed(feature))
                 .is_some_and(|feature| feature.id == *modifier)
                 && ends_the_lanes(modifier, timeline, bodies, member)
         })

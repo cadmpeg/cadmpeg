@@ -467,6 +467,26 @@ fn a_last_sketch_or_plane_after_the_modifying_feature_leaves_the_position_unread
     }
 }
 
+/// [`TWO_EXTRUSIONS`] with the second extrusion suppressed.
+const SUPPRESSED_LAST: &[u8] = br#"<Keywords Name="Marked">
+    <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
+    <Extrusion Name="Cut" Type="CutExtrude" id="9" Suppressed="true"/>
+</Keywords>"#;
+
+#[test]
+fn a_body_that_a_suppressed_feature_modified_leaves_the_position_unread() {
+    let marked = part_modified_by(SUPPRESSED_LAST, &[("Boss", 7, None), ("Cut", 9, None)], 9);
+    assert_eq!(marked.unread.len(), 1, "{:#?}", marked.unread);
+    assert_eq!(timeline_rollback(&marked.ir), None);
+}
+
+#[test]
+fn only_a_suppressed_feature_after_the_modifying_one_reads_the_end() {
+    let marked = part_modified_by(SUPPRESSED_LAST, &[("Boss", 7, None), ("Cut", 9, None)], 7);
+    assert_eq!(marked.unread, Vec::<String>::new());
+    assert_eq!(timeline_rollback(&marked.ir), Some(&Rollback::End));
+}
+
 #[test]
 fn a_feature_after_the_modifying_one_in_the_stream_leaves_the_position_unread() {
     let marked = part_modified_by(

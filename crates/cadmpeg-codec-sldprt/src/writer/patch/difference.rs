@@ -245,6 +245,9 @@ pub(crate) struct Expected {
     derived: Vec<(String, String)>,
     /// The features that own a parameter whose value the edits change.
     resized: Vec<String>,
+    /// Whether an edit changes a suppression. The stored bodies can then name
+    /// a suppressed feature, which states no rollback position.
+    suppressed: bool,
     /// Whether nothing but the written edits differs.
     strict: bool,
 }
@@ -264,6 +267,7 @@ impl Expected {
         without_offsets(&mut stored, &resized);
         without_offsets(&mut replayed, &resized);
         without_cleared_values(&mut stored, &replayed);
+        let suppressed = edits.iter().any(|edit| matches!(edit, Edit::Suppressed(_)));
         let edits = edits
             .iter()
             .filter_map(|edit| {
@@ -293,6 +297,7 @@ impl Expected {
             edits,
             derived,
             resized,
+            suppressed,
             strict,
         }
     }
@@ -302,6 +307,9 @@ impl Expected {
         let (mut read, _) = canonical(&json(design)?);
         without_offsets(&mut read, &self.resized);
         without_cleared_values(&mut read, &self.replayed);
+        if self.suppressed {
+            with_unread_rollbacks(&mut read, &self.replayed);
+        }
         let mut found = if self.strict {
             residue(READ_BACK, &read, &self.stored, &self.replayed)
         } else {
@@ -330,6 +338,23 @@ impl Expected {
                 None => path,
             })
             .collect())
+    }
+}
+
+/// States in `read` the rollback of each container of `replayed` where `read`
+/// states none. A rollback that `read` states stays as read.
+fn with_unread_rollbacks(read: &mut Value, replayed: &Value) {
+    let containers = read.get_mut("containers").and_then(Value::as_array_mut);
+    for (place, container) in containers.into_iter().flatten().enumerate() {
+        let Some(rollback) = replayed.pointer(&format!("/containers/{place}/value/rollback"))
+        else {
+            continue;
+        };
+        if let Some(value) = container.get_mut("value").and_then(Value::as_object_mut) {
+            if value.get("rollback").is_none_or(Value::is_null) {
+                value.insert("rollback".to_owned(), rollback.clone());
+            }
+        }
     }
 }
 
