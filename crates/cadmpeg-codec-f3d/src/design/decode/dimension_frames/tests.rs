@@ -1072,18 +1072,20 @@ fn a_position_without_ordered_references_does_not_end_an_interval() {
         assert_eq!(bounds.interval(&companion, 400), Some(interval), "{kind}");
         assert_eq!(bounds.after_record("f3d:native", 0), after, "{kind}");
         let lengths = std::collections::HashMap::from([("f3d:native".to_owned(), 400)]);
-        let passed = crate::design::decode::parameters::companions_past_a_position(
-            std::slice::from_ref(&companion),
-            &crate::design::decode::parameters::ParameterCompanionInputs {
-                parameters: &[],
-                owners: &[],
-                scopes: &scopes,
-                entities: &[],
-                headers: &[],
-                recipes: &[],
-                stream_lengths: &lengths,
-            },
+        let inputs = crate::design::decode::parameters::ParameterCompanionInputs {
+            parameters: &[],
+            owners: &[],
+            scopes: &scopes,
+            entities: &[],
+            headers: &[],
+            recipes: &[],
+            stream_lengths: &lengths,
+        };
+        let bound = crate::design::decode::parameters::bind_parameter_companion_payloads(
+            vec![companion.clone()],
+            &inputs,
         );
+        let passed = crate::design::decode::parameters::companions_past_a_position(&bound, &inputs);
         assert_eq!(
             passed.values().sum::<usize>(),
             usize::from(after.is_none()),

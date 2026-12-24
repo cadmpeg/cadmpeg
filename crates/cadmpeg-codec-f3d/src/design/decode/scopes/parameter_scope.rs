@@ -2729,6 +2729,7 @@ pub(super) fn parse_registered_parameter_scope(
         for count_at in start + 11..reference_table_end {
             let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
             let empty_position_table = kind.as_str() == super::position::KIND
+                && history_state_id.is_none()
                 && count_at.checked_add(4) == Some(reference_table_end)
                 && super::position::empty_reference_table_at(bytes, count_at, operation_base);
             if !empty_position_table

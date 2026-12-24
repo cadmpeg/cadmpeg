@@ -1646,7 +1646,8 @@ pub(crate) fn decode_dimension_annotation_frames(
                     let key = (stream, frame.byte_offset());
                     if !decoded_offsets.contains(&key) {
                         decoded_offsets.insert(key);
-                        if after_parameter && bounds.passes_a_position(stream, start..paired_at) {
+                        let before = u64_from_index(start)..frame.byte_offset();
+                        if after_parameter && bounds.passes_a_position(stream, before) {
                             *past_a_position.entry(stream.to_owned()).or_default() += 1;
                         }
 
@@ -2381,51 +2382,28 @@ impl<'a> CompanionBounds<'a> {
         (start <= end && end <= stream_length).then_some((start, end))
     }
 
-    /// Whether the interval of `companion` passes a parameter.
-    pub(super) fn interval_passes_a_parameter(
-        &self,
-        companion: &DesignParameterCompanion,
-        stream_length: usize,
-    ) -> bool {
-        self.interval_passes(&self.passed_parameters, companion, stream_length)
-    }
-
-    /// Whether the interval of `companion` passes a Position scope without
-    /// ordered references.
-    pub(super) fn interval_passes_a_position(
-        &self,
-        companion: &DesignParameterCompanion,
-        stream_length: usize,
-    ) -> bool {
-        self.interval_passes(&self.passed_scopes, companion, stream_length)
-    }
-
-    /// Whether a Position scope of `stream` without ordered references starts
-    /// in `interval`.
-    fn passes_a_position(&self, stream: &str, interval: Range<usize>) -> bool {
-        self.passed_scopes
+    /// Whether a parameter of `stream` that a companion interval passes starts in
+    /// `interval`.
+    pub(super) fn passes_a_parameter(&self, stream: &str, interval: Range<u64>) -> bool {
+        self.passed_parameters
             .get(stream)
             .is_some_and(|passed| holds_an_offset(passed, interval))
     }
 
-    fn interval_passes(
-        &self,
-        passed: &HashMap<&'a str, Vec<usize>>,
-        companion: &DesignParameterCompanion,
-        stream_length: usize,
-    ) -> bool {
-        native_stream(companion.id())
-            .and_then(|stream| passed.get(stream))
-            .zip(self.interval(companion, stream_length))
-            .is_some_and(|(passed, (start, end))| holds_an_offset(passed, start..end))
+    /// Whether a Position scope of `stream` without ordered references starts
+    /// in `interval`.
+    pub(super) fn passes_a_position(&self, stream: &str, interval: Range<u64>) -> bool {
+        self.passed_scopes
+            .get(stream)
+            .is_some_and(|passed| holds_an_offset(passed, interval))
     }
 }
 
 /// Whether one of the sorted `offsets` lies in `interval`.
-fn holds_an_offset(offsets: &[usize], interval: Range<usize>) -> bool {
+fn holds_an_offset(offsets: &[usize], interval: Range<u64>) -> bool {
     offsets
-        .get(offsets.partition_point(|offset| *offset < interval.start))
-        .is_some_and(|offset| *offset < interval.end)
+        .get(offsets.partition_point(|offset| u64_from_index(*offset) < interval.start))
+        .is_some_and(|offset| u64_from_index(*offset) < interval.end)
 }
 
 fn parse_dimension_locus_group(

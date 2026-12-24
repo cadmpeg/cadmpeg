@@ -102,7 +102,7 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
     use crate::loss::F3dLossCode::{PositionEnvelopeUnparsed, PositionFrameAssumed};
     let unparsed = PositionEnvelopeUnparsed.kind();
     let assumed = PositionFrameAssumed.kind();
-    let cases: [(u32, u32, Change, bool, Option<_>); 9] = [
+    let cases: [(u32, u32, Change, bool, Option<_>); 11] = [
         (6, 4, |_, _| {}, true, None),
         // Another class version has no known layout.
         (3, 4, |_, _| {}, true, Some(&unparsed)),
@@ -123,6 +123,28 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
             6,
             4,
             |bulk, count_at| bulk[count_at] = 0,
+            false,
+            Some(&unparsed),
+        ),
+        // A scope can have an empty reference table without a history state only.
+        (
+            6,
+            4,
+            |bulk, count_at| {
+                bulk[count_at] = 0;
+                bulk.drain(count_at + 4..count_at + 15);
+            },
+            true,
+            None,
+        ),
+        (
+            6,
+            4,
+            |bulk, count_at| {
+                bulk[count_at] = 0;
+                bulk.drain(count_at + 4..count_at + 15);
+                bulk[count_at + 4..count_at + 8].copy_from_slice(&3_u32.to_le_bytes());
+            },
             false,
             Some(&unparsed),
         ),

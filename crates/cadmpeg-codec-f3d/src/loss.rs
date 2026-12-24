@@ -741,7 +741,7 @@ pub(crate) enum F3dLossCode {
     /// Decoded parameters set the flag byte of a nine-byte or ten-byte
     /// expression trailer that the decoder reads as the driven flag.
     ParameterDrivenFlagAssumed,
-    /// The payload of a parameter companion passes a parameter with the null
+    /// The payload of a parameter companion holds a parameter with the null
     /// owner in the wide form, or a Position scope without ordered references.
     ParameterCompanionPayloadAssumed,
     /// Annotated dimension frames follow a parameter and a Position scope
@@ -750,6 +750,9 @@ pub(crate) enum F3dLossCode {
     /// Edge operands of terminal group members have a Position scope without
     /// ordered references between their records.
     FeatureEdgeOperandIntervalAssumed,
+    /// Position scopes without ordered references take no place in the order of
+    /// a stream without a timeline.
+    FeaturePositionOrderAssumed,
     /// Decoded parameter owners store a set final flag byte in the compact trailer.
     ParameterOwnerTrailerFlagUninterpreted,
     /// Decoded compact null-owner parameters have no owner binding.
@@ -2162,6 +2165,7 @@ impl F3dLossCode {
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
             Self::FeatureEdgeOperandIntervalAssumed => "feature.edge-operand-interval-assumed",
+            Self::FeaturePositionOrderAssumed => "feature.position-order-assumed",
             Self::ParameterOwnerTrailerFlagUninterpreted => {
                 "parameter.owner-trailer-flag-uninterpreted"
             }
@@ -3187,6 +3191,7 @@ impl F3dLossCode {
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
+            | Self::FeaturePositionOrderAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
@@ -3907,6 +3912,7 @@ impl F3dLossCode {
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
             | Self::FeatureEdgeOperandIntervalAssumed
+            | Self::FeaturePositionOrderAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
@@ -4797,6 +4803,7 @@ mod tests {
                 "parameter.companion-payload-assumed",
                 "dimension.frame-interval-assumed",
                 "feature.edge-operand-interval-assumed",
+                "feature.position-order-assumed",
                 "parameter.owner-trailer-flag-uninterpreted",
                 "parameter.owner-unstored",
                 "parameter.owner-unrecognized",

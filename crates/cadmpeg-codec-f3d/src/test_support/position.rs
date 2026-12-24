@@ -244,3 +244,21 @@ impl Record<'_> {
         }
     }
 }
+
+/// The record 500, a version-6 Position without rows and ordered references,
+/// whose two headers have the class tag `class`.
+pub(crate) fn without_references(class: [u8; 3]) -> Vec<u8> {
+    let (mut bytes, _) = Record {
+        version: 6,
+        flag: false,
+        typed: false,
+        joints: &[],
+        rows: &[],
+    }
+    .bytes();
+    let paired = bytes.len() - 11;
+    for header in [0, paired] {
+        bytes[header + 4..header + 7].copy_from_slice(&class);
+    }
+    bytes
+}

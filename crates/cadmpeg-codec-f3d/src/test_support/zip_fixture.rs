@@ -1037,20 +1037,10 @@ pub(crate) fn f3d_with_sketch_annotation_records(
             }
             AnnotationRecord::Position => {
                 position_at = Some(u64::try_from(start + inserted.len()).unwrap());
-                let (mut position, _) = crate::test_support::position::Record {
-                    version: 6,
-                    flag: false,
-                    typed: false,
-                    joints: &[],
-                    rows: &[],
-                }
-                .bytes();
-                let tag = format!("{:03}", types.len() + 256);
-                let paired = position.len() - 11;
-                for header in [0, paired] {
-                    position[header + 4..header + 7].copy_from_slice(tag.as_bytes());
-                }
-                inserted.extend(position);
+                let class = (types.len() + 256).to_string();
+                inserted.extend(crate::test_support::position::without_references(
+                    class.as_bytes().try_into().unwrap(),
+                ));
                 types.push((
                     crate::design::decode::scopes::position::TYPE_GUID,
                     "",

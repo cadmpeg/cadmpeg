@@ -11,7 +11,7 @@ use crate::ids::native_stream;
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::CodecError;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Default)]
 pub(crate) struct ScopeOrder<'a> {
@@ -48,6 +48,29 @@ pub(crate) fn authored_scope_ordinals_per_stream<'a>(
         }
     }
     Ok(out)
+}
+
+/// The number of Position scopes without ordered references in each stream
+/// scope without a timeline, where they have no place (f3d-open-items.md
+/// DR-4471).
+pub(crate) fn unplaced_positions(
+    scopes: &[DesignParameterScope],
+    timelines: &[DesignFeatureTimeline],
+) -> BTreeMap<String, usize> {
+    let with_timeline: HashSet<_> = timelines
+        .iter()
+        .filter_map(|timeline| native_stream(timeline.id()))
+        .collect();
+    let mut counts = BTreeMap::new();
+    for stream in scopes
+        .iter()
+        .filter(|scope| has_no_references(scope))
+        .filter_map(|scope| native_stream(&scope.id))
+        .filter(|stream| !with_timeline.contains(stream))
+    {
+        *counts.entry(stream.to_owned()).or_default() += 1;
+    }
+    counts
 }
 
 /// The scopes that state an order in a stream without a timeline. A Position

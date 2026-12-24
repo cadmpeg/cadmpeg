@@ -2389,32 +2389,28 @@ pub(crate) fn bind_parameter_companion_payloads<S: std::hash::BuildHasher>(
     bound
 }
 
-/// The number of companions of each stream scope whose interval passes a
+/// The number of bound companions of each stream scope whose payload holds a
 /// parameter (f3d-open-items.md DR-4322).
 pub(crate) fn companions_past_a_parameter<S: std::hash::BuildHasher>(
     companions: &[DesignParameterCompanion],
     inputs: &ParameterCompanionInputs<'_, S>,
 ) -> std::collections::BTreeMap<String, usize> {
-    companions_past(companions, inputs, |bounds, companion, length| {
-        bounds.interval_passes_a_parameter(companion, length)
-    })
+    companions_past(companions, inputs, CompanionBounds::passes_a_parameter)
 }
 
-/// The number of companions of each stream scope whose interval passes a
+/// The number of bound companions of each stream scope whose payload holds a
 /// Position scope without ordered references (f3d-open-items.md DR-4471).
 pub(crate) fn companions_past_a_position<S: std::hash::BuildHasher>(
     companions: &[DesignParameterCompanion],
     inputs: &ParameterCompanionInputs<'_, S>,
 ) -> std::collections::BTreeMap<String, usize> {
-    companions_past(companions, inputs, |bounds, companion, length| {
-        bounds.interval_passes_a_position(companion, length)
-    })
+    companions_past(companions, inputs, CompanionBounds::passes_a_position)
 }
 
 fn companions_past<S: std::hash::BuildHasher>(
     companions: &[DesignParameterCompanion],
     inputs: &ParameterCompanionInputs<'_, S>,
-    passes: impl Fn(&CompanionBounds<'_>, &DesignParameterCompanion, usize) -> bool,
+    passes: impl Fn(&CompanionBounds<'_>, &str, std::ops::Range<u64>) -> bool,
 ) -> std::collections::BTreeMap<String, usize> {
     let bounds = CompanionBounds::new(
         inputs.parameters,
@@ -2424,14 +2420,16 @@ fn companions_past<S: std::hash::BuildHasher>(
     );
     let mut counts = std::collections::BTreeMap::new();
     for companion in companions {
-        let Some(stream) = native_stream(companion.id()) else {
+        let (Some(stream), Some(payload)) = (native_stream(companion.id()), companion.payload())
+        else {
             continue;
         };
-        if inputs
-            .stream_lengths
-            .get(stream)
-            .is_some_and(|&length| passes(&bounds, companion, length))
-        {
+        let start = payload.byte_offset();
+        if passes(
+            &bounds,
+            stream,
+            start..start.saturating_add(payload.byte_length()),
+        ) {
             *counts.entry(stream.to_owned()).or_insert(0) += 1;
         }
     }

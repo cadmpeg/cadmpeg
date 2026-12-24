@@ -163,6 +163,15 @@ fn records_after_a_position_without_references_are_kept_with_the_assumption_repo
                 .count();
             assert_eq!(stated, usize::from(expected == Some(code)), "{code:?}");
         }
+        let unplaced = F3dLossCode::FeaturePositionOrderAssumed.kind();
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == unplaced),
+            order.contains(&Position)
+        );
     }
 }
 

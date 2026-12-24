@@ -219,8 +219,8 @@ fn read(between: &[u8]) -> Reading {
         recipes: &[],
         stream_lengths: &stream_lengths,
     };
-    let assumed = companions_past_a_parameter(&companions, &inputs);
     let bound = bind_parameter_companion_payloads(companions.to_vec(), &inputs);
+    let assumed = companions_past_a_parameter(&bound, &inputs);
     Reading {
         group_companions: groups
             .iter()
