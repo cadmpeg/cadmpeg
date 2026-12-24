@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
     assert_splits_by_the_origin_xz_plane, entity, face_operand, group, names, picks, reference,
     referring, scope, work_plane, Document, Stated, SCOPE, STREAM,
@@ -793,6 +794,35 @@ fn fragments(removed: &SetSelection) -> Vec<(u32, u32)> {
 }
 
 #[test]
+fn the_tool_of_a_trim_does_not_take_the_place_of_an_unclosed_target_group() {
+    for (unclosed, first) in [(100, false), (120, true)] {
+        let scope = with_unclosed(
+            scope(DesignFeatureKind::SurfaceTrim),
+            &[100, 101, 110, 111, 120],
+            &[unclosed],
+        );
+        let stated = Document::new([scope])
+            .groups([group(2, 110, &[111], BODIES)])
+            .stated();
+        let FeatureOperation::Split(split) = &stated.operation else {
+            panic!("expected a split")
+        };
+        let SplitMode::ByTools {
+            targets: Some(targets),
+            tools: SplitTool::Geometry { tools, .. },
+            ..
+        } = &split.mode
+        else {
+            panic!("expected a split by geometry")
+        };
+        assert_eq!(matches!(targets.picks, Picks::Unread), !first);
+        assert_eq!(matches!(tools.picks, Picks::Unread), first);
+        assert_eq!(names(if first { targets } else { tools }), [111]);
+        assert!(stated.marked);
+    }
+}
+
+#[test]
 fn a_trim_removes_the_numbered_pieces_of_its_target() {
     let stated = trimmed(Some(cells(&[(1, Some(4)), (3, Some(4))])));
     assert!(stated.noted(F3dLossCode::FeatureTrimMemberTypeAssumed));
@@ -857,7 +887,7 @@ fn a_trim_marks_pieces_without_a_partition_of_their_face() {
     }
 }
 
-fn outlined(mode_word: u32, body_ordinal: u32) -> Stated {
+fn outlined(mode_word: u32, planar_cut: bool, body_ordinal: u32) -> Stated {
     let mut split = referring(
         scope(DesignFeatureKind::SilhouetteSplit),
         &[120, 121, 100, 101],
@@ -865,6 +895,7 @@ fn outlined(mode_word: u32, body_ordinal: u32) -> Stated {
     if let DesignScopePayloadMut::SilhouetteSplit(stored) = split.payload_mut() {
         *stored = Some(DesignSilhouetteSplit {
             mode_word,
+            planar_cut,
             carrier: Some(DesignSilhouetteDirection {
                 position: [FiniteReal::ZERO; 3],
                 direction: [0.0, 0.0, 2.0].map(real),
@@ -882,23 +913,33 @@ fn outlined(mode_word: u32, body_ordinal: u32) -> Stated {
 /// selector and whose `resolved` is the stored vector, and no method.
 #[test]
 fn a_silhouette_split_is_a_split_along_its_direction() {
-    for (word, kept) in [
+    for (word, planar_cut, kept) in [
         (
             0,
+            false,
             Kept::All {
                 form: Some(PieceForm::Faces),
             },
         ),
         (
             1,
+            true,
             Kept::Native(NonBlankString::new("f3d:silhouette_split_shelled_body").unwrap()),
         ),
         (
             2,
+            true,
+            Kept::All {
+                form: Some(PieceForm::Bodies),
+            },
+        ),
+        (
+            2,
+            false,
             Kept::Native(NonBlankString::new("f3d:silhouette_split_solid_body").unwrap()),
         ),
     ] {
-        let stated = outlined(word, 2);
+        let stated = outlined(word, planar_cut, 2);
         assert!(stated.complete());
         let FeatureOperation::Split(split) = &stated.operation else {
             panic!("expected a split")
@@ -932,9 +973,9 @@ fn a_silhouette_split_is_a_split_along_its_direction() {
 
 #[test]
 fn a_silhouette_split_does_not_state_another_mode_or_another_body_group() {
-    let stated = outlined(3, 2);
+    let stated = outlined(3, false, 2);
     assert!(stated.lost("the result mode") && stated.marked);
-    assert!(outlined(0, 1).lost("the split body"));
+    assert!(outlined(0, false, 1).lost("the split body"));
 }
 
 #[test]

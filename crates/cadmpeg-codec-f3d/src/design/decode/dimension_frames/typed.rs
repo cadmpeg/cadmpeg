@@ -58,7 +58,7 @@ fn is_source_kind_instance(source_kind: &str, kind: &str) -> bool {
 /// What a frame of one stream is checked against.
 struct StreamContext<'a> {
     /// Type GUID of each registered record.
-    record_types: HashMap<u64, (&'a str, u32)>,
+    record_types: crate::design::decode::meta::StreamTypes<'a>,
     /// Type GUID of each class tag.
     class_types: HashMap<u32, &'a str>,
     null_locus: NullLocus,

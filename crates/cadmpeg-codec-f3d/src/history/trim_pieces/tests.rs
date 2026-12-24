@@ -22,7 +22,7 @@ fn state(faces: &[(i64, u32)]) -> AsmHistoricalTopology {
                     token: "6".into(),
                     token_integer,
                     discriminator: 0,
-                    design_references: vec![304],
+                    design_references: vec![304].into(),
                     ordinal,
                 },
             )
@@ -119,7 +119,7 @@ fn a_negative_design_reference_names_no_divided_face() {
         let mut tag = state.persistent_subentity_tags[0].clone();
         tag.entity_ref = 99;
         tag.token_integer = 0;
-        tag.design_references = vec![-305];
+        tag.design_references = vec![-305].into();
         state.persistent_subentity_tags.push(tag);
         state
     };

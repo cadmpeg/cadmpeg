@@ -64,6 +64,7 @@ mod canonical_uuid;
 mod container;
 mod decode;
 mod dialect;
+mod formula;
 mod inspect;
 mod jt;
 mod jt_topology;

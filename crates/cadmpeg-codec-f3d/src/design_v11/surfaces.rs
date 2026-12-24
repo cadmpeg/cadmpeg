@@ -460,6 +460,13 @@ pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
         [target, tool] if target.role() == DesignOperandRole::BODIES_A => {
             (Some(*target), Some(*tool))
         }
+        [tool]
+            if source
+                .scope
+                .unclosed_group_precedes(tool.scope_reference_ordinal) =>
+        {
+            (None, Some(*tool))
+        }
         [target] if target.role() == DesignOperandRole::BODIES_A => (Some(*target), None),
         _ => (None, None),
     };
@@ -552,6 +559,9 @@ pub(super) fn silhouette(
         1 => Some(Kept::Native(cadmpeg_core::nonblank_literal!(
             "f3d:silhouette_split_shelled_body"
         ))),
+        2 if stored.planar_cut => Some(Kept::All {
+            form: Some(PieceForm::Bodies),
+        }),
         2 => Some(Kept::Native(cadmpeg_core::nonblank_literal!(
             "f3d:silhouette_split_solid_body"
         ))),

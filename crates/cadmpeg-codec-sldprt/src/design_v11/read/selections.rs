@@ -284,6 +284,17 @@ impl Read<'_> {
         exact.chamfer(&lane.id, &record.name)
     }
 
+    /// What the plane reference of the body mirror `record` names, as the
+    /// archive walk read it.
+    pub(in crate::design_v11) fn mirror_plane(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let lane = self.lane(|lane| exact.mirror_plane(&lane.id, &record.name).is_some())?;
+        exact.mirror_plane(&lane.id, &record.name)
+    }
+
     /// The counted lists of references that the object of `record` holds, in
     /// stream order.
     pub(in crate::design_v11) fn reference_lists(
@@ -303,6 +314,13 @@ impl Read<'_> {
         let (lane, ..) = self.object_span(record)?;
         let exact = self.objects.witnessed.exact_profiles;
         exact.mesh_source(&lane.id, record.source_value()?)
+    }
+
+    /// The closing word of the object of the combine `record`.
+    pub(in crate::design_v11) fn combine_word(&self, record: &records::Feature) -> Option<u32> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.combine_word(&lane.id, &span)
     }
 
     /// The bodies that the object of `record` selects, each by the

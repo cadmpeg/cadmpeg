@@ -320,14 +320,7 @@ fn rational_boundary_comparison_accepts_projectively_scaled_curves() {
         }
         .unwrap();
         assert_eq!(
-            homogeneous_curve_boundary_matches(
-                &first,
-                &scaled,
-                [0.0, 1.0],
-                0.0,
-                &cadmpeg_core::decode::test_support::service_decode_context()
-            )
-            .unwrap(),
+            homogeneous_curve_boundary_matches(&first, &scaled, [0.0, 1.0], 0.0,),
             Some(true)
         );
         scaled
@@ -344,14 +337,7 @@ fn rational_boundary_comparison_accepts_projectively_scaled_curves() {
             })
             .unwrap();
         assert_eq!(
-            homogeneous_curve_boundary_matches(
-                &first,
-                &scaled,
-                [0.0, 1.0],
-                0.0,
-                &cadmpeg_core::decode::test_support::service_decode_context()
-            )
-            .unwrap(),
+            homogeneous_curve_boundary_matches(&first, &scaled, [0.0, 1.0], 0.0,),
             Some(false)
         );
     });
@@ -462,14 +448,7 @@ fn numerical_followup_closure_uses_every_span_control_and_weight_scale() {
         let a = NurbsCurve::from_lanes(2, knots.clone(), first, None, false).unwrap();
         let b = NurbsCurve::from_lanes(2, knots, second, None, false).unwrap();
         assert_eq!(
-            homogeneous_curve_boundary_matches(
-                &a,
-                &b,
-                [0., 2.],
-                0.,
-                &cadmpeg_core::decode::test_support::service_decode_context()
-            )
-            .unwrap(),
+            homogeneous_curve_boundary_matches(&a, &b, [0., 2.], 0.,),
             Some(false)
         );
         for weight in [1., 1e-200, 1e200] {
@@ -490,25 +469,11 @@ fn numerical_followup_closure_uses_every_span_control_and_weight_scale() {
             )
             .unwrap();
             assert_eq!(
-                homogeneous_curve_boundary_matches(
-                    &a,
-                    &b,
-                    [0., 1.],
-                    0.001,
-                    &cadmpeg_core::decode::test_support::service_decode_context()
-                )
-                .unwrap(),
+                homogeneous_curve_boundary_matches(&a, &b, [0., 1.], 0.001,),
                 Some(false)
             );
             assert_eq!(
-                homogeneous_curve_boundary_matches(
-                    &a,
-                    &a,
-                    [0., 1.],
-                    0.,
-                    &cadmpeg_core::decode::test_support::service_decode_context()
-                )
-                .unwrap(),
+                homogeneous_curve_boundary_matches(&a, &a, [0., 1.], 0.,),
                 Some(true)
             );
         }
@@ -543,10 +508,7 @@ fn numerical_followup_ruled_rails_align_across_overflowing_knot_domains() {
             false,
         )
         .unwrap();
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let pairs = super::super::aligned_homogeneous_spans(&first, &second, &ctx)
-            .unwrap()
-            .unwrap();
+        let pairs = super::super::aligned_homogeneous_spans(&first, &second).unwrap();
         assert_eq!(pairs.len(), 2);
         for (index, (a, b)) in pairs.into_iter().enumerate() {
             assert_eq!(a.controls.len(), 2);

@@ -326,3 +326,108 @@ fn omitted_unit_settings_have_one_loss_per_set() {
         assert!(!losses[0].message.contains("345"));
     }
 }
+
+/// Builds a type-5 property record whose value is `text` padded with
+/// `pad_units` extra UTF-16LE NUL code units.
+fn text_record(name: &str, raw_value: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let name_units: Vec<u8> = name
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    out.extend_from_slice(&u32::try_from(name_units.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(&name_units);
+    out.extend_from_slice(&0_u32.to_le_bytes()); // identifier
+    out.extend_from_slice(&0_u32.to_le_bytes()); // flag
+    out.extend_from_slice(&5_u32.to_le_bytes()); // type 5 string
+    out.extend_from_slice(&u32::try_from(raw_value.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(raw_value);
+    out
+}
+
+fn utf16_padded(text: &str, pad_units: usize) -> Vec<u8> {
+    text.encode_utf16()
+        .chain(std::iter::repeat_n(0, pad_units))
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+fn property_set_raw(index: u32, records: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&0x5151_u16.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&index.to_le_bytes());
+    out.extend_from_slice(&u32::try_from(records.len()).unwrap().to_le_bytes());
+    for record in records {
+        out.extend_from_slice(record);
+    }
+    out
+}
+
+#[test]
+fn type_five_string_records_allow_walking_to_later_unit_records() {
+    let style_raw = utf16_padded("Example (mm)", 3);
+    let label_raw = utf16_padded("Café", 1);
+    let records = vec![
+        text_record("StyleName", &style_raw),
+        text_record("FrameLabel", &label_raw),
+        text_record("EmptyField", &[]),
+    ];
+    let tail = property_set(
+        2,
+        &[
+            ("DefaultDistancePrimary", RecordValue::Word(2, 64)),
+            ("DefaultAnglePrimary", RecordValue::Word(2, 357)),
+        ],
+    );
+    // Append the two unit records after the three text records in one set.
+    let mut set_bytes = property_set_raw(2, &records);
+    let count = u32::try_from(records.len() + 2).unwrap();
+    set_bytes[12..16].copy_from_slice(&count.to_le_bytes());
+    set_bytes.extend_from_slice(&tail[16..]);
+
+    let found = sets(&set_bytes);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].properties.len(), 5);
+    assert_eq!(
+        found[0].properties[0],
+        Property {
+            name: "StyleName".into(),
+            value: Value::Text("Example (mm)".into()),
+        }
+    );
+    assert_eq!(
+        found[0].properties[1],
+        Property {
+            name: "FrameLabel".into(),
+            value: Value::Text("Café".into()),
+        }
+    );
+    assert_eq!(
+        found[0].properties[2],
+        Property {
+            name: "EmptyField".into(),
+            value: Value::Text(String::new()),
+        }
+    );
+    let mut losses = Vec::new();
+    let system = unit_system(&found, &mut losses).expect("units past type-5 records transfer");
+    assert_eq!(
+        (system.length, system.angle),
+        (UnitSymbol::In, Some(UnitSymbol::Deg))
+    );
+    assert!(losses.is_empty());
+}
+
+#[test]
+fn malformed_type_five_string_records_reject_the_set() {
+    let odd = vec![b'A', 0, 0];
+    let no_nul = utf16_padded("abc", 0);
+    let trailing = utf16_padded("a\0b", 1);
+    for bad in [odd, no_nul, trailing] {
+        let bytes = property_set_raw(2, &[text_record("StyleName", &bad)]);
+        assert!(sets(&bytes).is_empty());
+    }
+}
