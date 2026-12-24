@@ -109,7 +109,13 @@ pub(crate) fn read(
             )),
             _ => None,
         };
-        staged.push((extrusion.scope, prof, None, extrusion.inferred, face_pick));
+        staged.push((
+            extrusion.scope,
+            prof,
+            (None, None),
+            extrusion.inferred,
+            face_pick,
+        ));
     }
     for revolution in revolutions {
         let planar = revolution.profile.as_ref();
@@ -131,7 +137,7 @@ pub(crate) fn read(
         staged.push((
             revolution.scope,
             prof,
-            revolution.axis.clone(),
+            (revolution.axis.clone(), revolution.axis_sense),
             revolution.inferred,
             face_pick,
         ));
@@ -151,7 +157,7 @@ pub(crate) fn read(
     } else {
         (0..pending.len()).map(resolve_pending).collect()
     };
-    for (scope, prof, axis, inferred, face_pick) in staged {
+    for (scope, prof, (axis, axis_sense), inferred, face_pick) in staged {
         let prof = prof.and_then(|staged| match staged {
             StagedProfile::Ready(prof) => Some(prof),
             StagedProfile::PendingRegions { sketch, regions } => {
@@ -171,6 +177,7 @@ pub(crate) fn read(
         let selection = DesignSweptSelection {
             profile: prof,
             axis,
+            axis_sense,
             inferred,
         };
         selected.scope(scope, selection);
