@@ -57,6 +57,7 @@ impl HeadState<'_> {
             head: self.id,
             head_consumed: self.found.consumed,
             head_unnamed: self.found.unnamed,
+            head_working: self.found.working,
             head_unread: refusals.unread,
         }
     }

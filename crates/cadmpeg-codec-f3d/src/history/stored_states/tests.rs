@@ -102,6 +102,7 @@ fn read_head(
             current: &BTreeSet::new(),
             keys: &BTreeSet::new(),
             ordinal_keys: false,
+            null_keys: false,
             unnamed: false,
             unconsumed: &BTreeSet::new(),
         },
@@ -211,6 +212,7 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
                     current: &BTreeSet::new(),
                     keys: &BTreeSet::new(),
                     ordinal_keys: false,
+                    null_keys: false,
                     unnamed: false,
                     unconsumed: &BTreeSet::new(),
                 },
@@ -256,6 +258,7 @@ fn a_head_that_stores_the_identity_zero_is_above_the_states_before_it() {
                         current: &BTreeSet::new(),
                         keys: &BTreeSet::new(),
                         ordinal_keys: false,
+                        null_keys: false,
                         unnamed: true,
                         unconsumed: &BTreeSet::new(),
                     },
@@ -305,6 +308,7 @@ fn a_plain_want_of_the_head_state_holds_its_unnamed_bodies_only_where_the_states
                         current: &BTreeSet::new(),
                         keys: &BTreeSet::new(),
                         ordinal_keys: false,
+                        null_keys: false,
                         unnamed,
                         unconsumed: &BTreeSet::new(),
                     },
@@ -361,6 +365,7 @@ fn read_unnamed(
                 current: &BTreeSet::new(),
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: true,
                 unconsumed: &BTreeSet::new(),
             },
@@ -481,19 +486,41 @@ fn a_body_without_a_key_beside_keyed_bodies_is_in_no_state() {
     let mut bytes = keyed.clone();
     null_body_keys(&mut bytes, |at| at == 2);
     let (named, _) = head_bodies_and_states(&bytes);
-    let working = all.difference(&named).collect::<Vec<_>>();
-    let [working] = working.as_slice() else {
-        panic!("one working body: {working:?}");
-    };
-    for (bytes, stated) in [(&keyed, true), (&bytes, false)] {
+    let working = all.difference(&named).cloned().collect::<BTreeSet<_>>();
+    assert_eq!(working.len(), 1);
+    for (bytes, null_keys, omitted) in [
+        (&keyed, false, &BTreeSet::new()),
+        (&bytes, false, &working),
+        (&bytes, true, &BTreeSet::new()),
+    ] {
         crate::test_support::with_decode_context(|ctx| {
             let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
-            let (_, states) = read_unnamed(ctx, bytes, &wanted, &reader).expect("history read");
+            let mut states = Collected::default();
+            let read = reader
+                .read(
+                    ctx,
+                    &blob(bytes),
+                    &HeadBodies {
+                        prefix: "",
+                        current: &BTreeSet::new(),
+                        keys: &BTreeSet::new(),
+                        ordinal_keys: false,
+                        null_keys,
+                        unnamed: true,
+                        unconsumed: &BTreeSet::new(),
+                    },
+                    &wanted,
+                    &mut states,
+                )
+                .expect("no ceiling")
+                .expect("history read");
+            assert_eq!(read.head_working, *omitted);
             let holds = states.0.iter().any(|(_, state)| {
                 let state = state.as_ref().unwrap_or_else(|reason| panic!("{reason}"));
-                state.records.bodies.iter().any(|body| body.id == **working)
+                let mut bodies = state.records.bodies.iter();
+                bodies.any(|body| working.contains(&body.id))
             });
-            assert_eq!(holds, stated);
+            assert_eq!(holds, omitted.is_empty());
         });
     }
 }
@@ -526,6 +553,7 @@ fn read_states(
                 current,
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             },
@@ -594,6 +622,7 @@ fn a_walk_decodes_no_state_after_its_sink_uses_no_more() {
                     current: &current,
                     keys: &BTreeSet::new(),
                     ordinal_keys: false,
+                    null_keys: false,
                     unnamed: false,
                     unconsumed: &BTreeSet::new(),
                 },
@@ -630,6 +659,7 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
                     current: &current,
                     keys: &BTreeSet::new(),
                     ordinal_keys: false,
+                    null_keys: false,
                     unnamed: false,
                     unconsumed: &BTreeSet::new(),
                 },
@@ -729,6 +759,7 @@ fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
                 current: &current_bodies,
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             };
@@ -868,6 +899,7 @@ fn each_stored_state_built_from_the_state_before_states_what_its_rows_state() {
                             current: &current,
                             keys: &BTreeSet::new(),
                             ordinal_keys: false,
+                            null_keys: false,
                             unnamed: false,
                             unconsumed: &BTreeSet::new(),
                         },
@@ -923,6 +955,7 @@ fn within_headroom_fast_path_matches_fallback_across_multiple_states() {
                         current: &current,
                         keys: &BTreeSet::new(),
                         ordinal_keys: false,
+                        null_keys: false,
                         unnamed: false,
                         unconsumed: &BTreeSet::new(),
                     },
@@ -965,6 +998,7 @@ fn segment_parallel_stored_states_matches_serial_with_live_patch_and_fallback() 
                 current: &current,
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             };
@@ -1044,6 +1078,7 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
                         current: &current_bodies,
                         keys: &BTreeSet::new(),
                         ordinal_keys: false,
+                        null_keys: false,
                         unnamed: false,
                         unconsumed: &BTreeSet::new(),
                     },
@@ -1143,6 +1178,7 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
                 current: &current_bodies,
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             },
@@ -1202,6 +1238,7 @@ fn read_targets(
             current: current_bodies,
             keys: &BTreeSet::new(),
             ordinal_keys: false,
+            null_keys: false,
             unnamed: false,
             unconsumed: &BTreeSet::new(),
         };
@@ -1284,6 +1321,7 @@ fn each_state_after_a_refused_head_state_gives_the_same_reason() {
                 current: &current,
                 keys: &BTreeSet::new(),
                 ordinal_keys: false,
+                null_keys: false,
                 unnamed: false,
                 unconsumed: &BTreeSet::new(),
             };
@@ -1450,6 +1488,7 @@ fn each_want_of_one_state_is_stepped_into_in_any_order_of_its_consumed_bodies() 
                         current,
                         keys: &keys,
                         ordinal_keys: true,
+                        null_keys: true,
                         unnamed: false,
                         unconsumed: &BTreeSet::new(),
                     },
@@ -1920,6 +1959,7 @@ fn head_keys_select_by_ordinal_when_the_blob_reads_ordinals() {
             current: &BTreeSet::new(),
             keys: &keys,
             ordinal_keys,
+            null_keys: false,
             unnamed: false,
             unconsumed: &BTreeSet::new(),
         };

@@ -296,6 +296,8 @@ pub(crate) struct Read {
     /// The bodies of the head that are not current, that no consumed key
     /// selects, and that are no sketch region and no working body.
     pub(crate) head_unnamed: BTreeSet<BodyId>,
+    /// The working bodies of the head, which no state keeps.
+    pub(crate) head_working: BTreeSet<BodyId>,
     /// Why the want of the head state that keeps no consumed body is not
     /// read, where it is wanted.
     pub(crate) head_unread: Option<String>,
@@ -520,6 +522,8 @@ pub(crate) struct HeadBodies<'a> {
     pub(crate) unconsumed: &'a BTreeSet<u64>,
     /// The keys are zero-based body ordinals of the head's blob.
     pub(crate) ordinal_keys: bool,
+    /// A null body key marks no working body.
+    pub(crate) null_keys: bool,
 }
 
 impl HeadBodies<'_> {
@@ -1525,6 +1529,9 @@ struct Head {
     /// Its bodies that are not current, that no consumed key selects, and
     /// that are no sketch region and no working body.
     unnamed: BTreeSet<BodyId>,
+    /// Its working bodies that are not current, that no consumed key
+    /// selects, and that are no sketch region.
+    working: BTreeSet<BodyId>,
 }
 
 /// The bodies of `body_keys` that store a null key where another body stores
@@ -1613,7 +1620,7 @@ impl StateDecoder<'_> {
             }
             Err(reason) => return Ok(Err(reason)),
         }
-        let working = if held.ordinal_keys {
+        let working = if held.null_keys {
             BTreeSet::new()
         } else {
             working_bodies(&asm.body_native_keys)
@@ -1621,16 +1628,13 @@ impl StateDecoder<'_> {
                 .collect::<Result<BTreeSet<_>, _>>()?
         };
         let selected = keyed.values().collect::<BTreeSet<_>>();
-        let unnamed = bodies
+        let (working, unnamed) = bodies
             .iter()
             .filter(|body| {
-                !(current.contains(*body)
-                    || selected.contains(body)
-                    || regions.contains(*body)
-                    || working.contains(*body))
+                !(current.contains(*body) || selected.contains(body) || regions.contains(*body))
             })
             .cloned()
-            .collect();
+            .partition(|body| working.contains(body));
         let kept = current
             .iter()
             .filter_map(|body| graph.get(body).cloned())
@@ -1643,6 +1647,7 @@ impl StateDecoder<'_> {
                         bodies,
                         consumed: keyed,
                         unnamed,
+                        working,
                     },
                     records,
                 )
