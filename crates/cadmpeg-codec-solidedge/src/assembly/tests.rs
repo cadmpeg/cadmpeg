@@ -1252,3 +1252,56 @@ fn moniker_accepts_relative_up_level_above_one() {
         Some("sub\\a.par")
     );
 }
+
+#[test]
+fn non_assembly_cluster_with_sites_and_no_collection_adds_no_occurrence_warning() {
+    use crate::test_support::{cluster_and_map, document, type_table, Object};
+    let site_obj = Object {
+        id: SITE,
+        form: 0,
+        flags: 0,
+        body: vec![0_u8; 4],
+    };
+    let (cluster, map) = cluster_and_map(&[site_obj]);
+    let types = type_table(&["CLSID_JSite"], &[u16::MAX]);
+    let result = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMtypetable", types),
+        (
+            "JSite10/\u{1}Ole",
+            link_stream([ABSOLUTE, RELATIVE], [None, None]),
+        ),
+    ]));
+    assert!(occurrences(&result).is_empty());
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 0);
+
+    let ref_site = Object {
+        id: SITE,
+        form: 0,
+        flags: 0,
+        body: vec![0_u8; 4],
+    };
+    let ref_obj = Object {
+        id: 20,
+        form: 1,
+        flags: 0,
+        body: vec![0_u8; 4],
+    };
+    let (cluster, map) = cluster_and_map(&[ref_site, ref_obj]);
+    let types = type_table(
+        &["CLSID_JSite", "CLSID_JAsmReference"],
+        &[u16::MAX, u16::MAX],
+    );
+    let with_ref = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMtypetable", types),
+        (
+            "JSite10/\u{1}Ole",
+            link_stream([ABSOLUTE, RELATIVE], [None, None]),
+        ),
+    ]));
+    assert!(occurrences(&with_ref).is_empty());
+    assert_eq!(count(&with_ref, "assembly.occurrence-unread"), 1);
+}

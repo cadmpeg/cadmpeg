@@ -614,8 +614,14 @@ pub(crate) fn project<'a>(
                 .is_some_and(|name| SITE_CLASSES.contains(&name))
         })
         .count();
+    let has_reference_objects = cluster.objects().any(|object| {
+        types
+            .class_name(object.form, object.flags)
+            .is_some_and(|name| REFERENCE_CLASSES.contains(&name))
+    });
     let listing = listing(&cluster, &types);
     if (sites > 0 || storage_sites > 0)
+        && (listing.is_some() || has_reference_objects)
         && listing.as_ref().is_none_or(|listing| listing.declared == 0)
     {
         losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
