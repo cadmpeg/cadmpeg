@@ -139,17 +139,15 @@ fn a_second_occurrence_takes_its_component_path_pose_over_its_closing_matrix() {
 #[test]
 fn a_paste_places_the_occurrence_of_its_relation_at_any_pasted_placement() {
     use cadmpeg_ir::design::feature::FeatureOperation;
-    use std::io::Read;
 
     const DESIGN: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
     let archive = include_bytes!("../../../../corpus/f3d/occurrence_moved_second_instance.f3d");
-    let mut bulk = Vec::new();
-    zip::ZipArchive::new(Cursor::new(&archive[..]))
-        .unwrap()
-        .by_name(DESIGN)
-        .unwrap()
-        .read_to_end(&mut bulk)
-        .unwrap();
+    let bulk = std::cell::RefCell::new(Vec::new());
+    crate::test_support::zip_fixture::with_member(archive, DESIGN, |payload| {
+        *bulk.borrow_mut() = payload.to_vec();
+        payload.to_vec()
+    });
+    let bulk = bulk.into_inner();
     let mut kind = Vec::new();
     crate::test_support::lp_utf16(&mut kind, "CopyPaste");
     let kinds = bulk
