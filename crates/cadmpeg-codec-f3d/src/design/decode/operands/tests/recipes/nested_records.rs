@@ -381,24 +381,18 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         reference_context(1, vec![18]),
     ];
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::changed_reference_edge_group_candidates(
-                &[&edge_operand, &second_changed_operand],
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::changed_reference_edge_group_candidates(&[
+            &edge_operand,
+            &second_changed_operand
+        ],),
         Some(vec![17, 18])
     );
     second_changed_operand.recipe_reference_contexts[0].changed_reference_edge_slots = vec![17];
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::edge_resolve::changed_reference_edge_group_candidates(
-                &[&edge_operand, &second_changed_operand],
-                decode_ctx,
-            )
-        })
-        .unwrap(),
+        crate::design::edge_resolve::changed_reference_edge_group_candidates(&[
+            &edge_operand,
+            &second_changed_operand
+        ],),
         None
     );
     edge_operand.recipe_reference_contexts.clear();
@@ -696,8 +690,7 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         &[chain_identity],
         Some(8),
         None,
-    )
-    .unwrap();
+    );
     assert!(matches!(chain, GroupEdges::Unread));
     assert_eq!(
         edge_operand.recipe_program_offset,

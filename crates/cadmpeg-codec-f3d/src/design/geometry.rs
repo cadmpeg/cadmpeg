@@ -17,6 +17,7 @@ use crate::records::{
 };
 use cadmpeg_core::decode::AtomicWorkPool;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
+use cadmpeg_core::matching;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain};
 use cadmpeg_ir::design::regions::nesting::Nesting;
@@ -1755,11 +1756,11 @@ impl ArrangementRing {
             };
             free.swap_remove(index);
         }
-        let mut owners = vec![None; free.len()];
-        (0..shared.len()).all(|fragment| {
-            let mut seen = vec![false; free.len()];
-            assign_fragment(fragment, &shared, &free, &mut owners, &mut seen)
-        })
+        let named = |fragment: usize| {
+            let fragment: &ArrangementFragment = shared[fragment];
+            (0..free.len()).filter(|member| fragment.names(free[*member]))
+        };
+        matching::complete(shared.len(), named).is_some()
     }
 
     /// Whether `members` match every non-coincident fragment 1-to-1 and every
@@ -1910,30 +1911,6 @@ impl ArrangementRing {
             .filter(|fragment| !fragment.coincident.is_empty())
             .count()
     }
-}
-
-/// Whether `shared[fragment]` takes a member of `free` that no other fragment
-/// of `shared` holds, moving earlier assignments in `owners` along an
-/// augmenting path.
-fn assign_fragment(
-    fragment: usize,
-    shared: &[&ArrangementFragment],
-    free: &[&crate::design::sketches::SketchEntityUse],
-    owners: &mut [Option<usize>],
-    seen: &mut [bool],
-) -> bool {
-    for (index, member) in free.iter().enumerate() {
-        if seen[index] || !shared[fragment].names(member) {
-            continue;
-        }
-        seen[index] = true;
-        let owner = owners[index];
-        if owner.is_none_or(|owner| assign_fragment(owner, shared, free, owners, seen)) {
-            owners[index] = Some(fragment);
-            return true;
-        }
-    }
-    false
 }
 
 impl SketchArrangementFace {

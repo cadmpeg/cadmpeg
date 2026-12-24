@@ -6,6 +6,7 @@ use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchOffset};
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::scalar::Length;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +28,12 @@ const JOIN_TIE: f64 = 1.0e-9;
 struct Point2 {
     x: f64,
     y: f64,
+}
+
+impl From<Point2> for [f64; 2] {
+    fn from(point: Point2) -> Self {
+        [point.x, point.y]
+    }
 }
 
 impl Point2 {
@@ -283,47 +290,14 @@ fn joint(
     }
 }
 
-#[derive(Default)]
-struct PointGrid(BTreeMap<(u64, u64), Vec<(Point2, usize)>>);
-impl PointGrid {
-    fn cell(x: f64) -> f64 {
-        (x / (2.0 * OFFSET_AGREEMENT_MM)).floor() + 0.0
-    }
-    fn neighbors(x: f64) -> impl Iterator<Item = u64> {
-        let cell = Self::cell(x);
-        [
-            Some(cell),
-            (cell - 1.0 < cell).then_some(cell - 1.0),
-            (cell + 1.0 > cell).then_some(cell + 1.0),
-        ]
-        .into_iter()
-        .flatten()
-        .map(f64::to_bits)
-    }
-    fn insert(&mut self, p: Point2, i: usize) {
-        self.0
-            .entry((Self::cell(p.x).to_bits(), Self::cell(p.y).to_bits()))
-            .or_default()
-            .push((p, i));
-    }
-    fn matches(&self, p: Point2) -> impl Iterator<Item = usize> + '_ {
-        Self::neighbors(p.x)
-            .flat_map(move |a| {
-                Self::neighbors(p.y).flat_map(move |b| self.0.get(&(a, b)).into_iter().flatten())
-            })
-            .filter_map(move |&(q, i)| (p.distance(q) <= OFFSET_AGREEMENT_MM).then_some(i))
-    }
-}
 fn order(pieces: &[Piece]) -> Result<(Vec<usize>, bool), CodecError> {
     let mut next = Vec::with_capacity(pieces.len());
     let mut incoming = BTreeSet::new();
-    let mut starts = PointGrid::default();
-    for (i, piece) in pieces.iter().enumerate() {
-        starts.insert(piece.from, i);
-    }
+    let starts =
+        PointGrid::<Point2, 2>::of(OFFSET_AGREEMENT_MM, pieces.iter().map(|piece| piece.from));
     for current in pieces {
         let mut successor = None;
-        for i in starts.matches(current.to) {
+        for (i, _) in starts.nearby(current.to) {
             if successor.replace(i).is_some() || !incoming.insert(i) {
                 return Err(refuse("offset source chain branches"));
             }
@@ -484,7 +458,7 @@ fn lower(
             first.start
         };
         let mut start = initial;
-        let mut nodes = PointGrid::default();
+        let mut nodes = PointGrid::<Point2, 2>::new(OFFSET_AGREEMENT_MM);
         for (i, index) in indices.iter().enumerate() {
             let current = &pieces[*index];
             let end = if let Some(next) = indices.get(i + 1) {
@@ -496,18 +470,18 @@ fn lower(
             };
             if !(start.distance(current.actual[0]) <= OFFSET_AGREEMENT_MM
                 && end.distance(current.actual[1]) <= OFFSET_AGREEMENT_MM)
-                || nodes.matches(start).next().is_some()
+                || nodes.first_near(start).is_some()
             {
                 return Err(refuse(
                     "offset output branches or disagrees with its signed distance",
                 ));
             }
-            nodes.insert(start, i);
+            nodes.push(start);
             start = end;
             sources.push(json!([ctx.curves[current.source]["id"], true]));
             outputs.push(&ctx.curves[current.output]["id"]);
         }
-        if !closed && nodes.matches(start).next().is_some() {
+        if !closed && nodes.first_near(start).is_some() {
             return Err(refuse("open offset output rejoins the chain"));
         }
     }

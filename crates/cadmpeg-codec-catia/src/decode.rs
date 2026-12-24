@@ -18,12 +18,13 @@ use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{Annotations, SourceFidelity};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::appearance::Appearances;
 use crate::assemble::{build_container_report, build_metadata_fallback};
@@ -489,30 +490,12 @@ fn nested_spine_conflict(
 
 /// Whether each point is at most `reach` from a row.
 fn points_lie_on_rows(points: impl Iterator<Item = Point3>, rows: &[Point3], reach: f64) -> bool {
-    let cell = |value: f64| (value / reach).floor();
-    // Adding zero gives both signs of zero one key.
-    let key = |cell: [f64; 3]| cell.map(|step| (step + 0.0).to_bits());
-    let mut grid = HashMap::<_, Vec<Point3>>::new();
-    for row in rows {
-        grid.entry(key([row.x, row.y, row.z].map(cell)))
-            .or_default()
-            .push(*row);
-    }
+    let grid = PointGrid::<_, 3>::of(reach, rows.iter().copied());
     let budget = WorkBudget::new(MAX_NESTED_SPINE_ROW_COMPARISONS);
-    let steps = [-1.0, 0.0, 1.0];
     points.into_iter().all(|point| {
-        let [x, y, z] = [point.x, point.y, point.z].map(cell);
-        steps.iter().any(|dx| {
-            steps.iter().any(|dy| {
-                steps.iter().any(|dz| {
-                    grid.get(&key([x + dx, y + dy, z + dz]))
-                        .into_iter()
-                        .flatten()
-                        .take_while(|_| budget.charge())
-                        .any(|row| row.distance(point) <= reach)
-                })
-            })
-        })
+        grid.around(point)
+            .take_while(|_| budget.charge())
+            .any(|row| rows[row].distance(point) <= reach)
     })
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-id topology in the CATIA `b5 03` short-frame family.
 
-use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_i64, truncate_f64_to_usize};
+use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 
 type VertexComponentOutput = (HashMap<u32, usize>, Vec<usize>, bool);
 type LoopReferencesOutput = Option<(Vec<u32>, B5LoopMetadata, Vec<[i16; 3]>)>;
@@ -15,6 +15,7 @@ use cadmpeg_ir::eval::{nurbs_pcurve_uv, rolling_ball_jet_point};
 use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, PositiveAngle, PositiveLength, PositiveReal,
@@ -2519,83 +2520,20 @@ fn incidence_vertex_coordinates(
 /// Return the first point that the most points share, and the distance of the
 /// farthest point from it.
 fn shared_point(points: &[FinitePoint3]) -> Option<(FinitePoint3, f64)> {
-    let distances = |from: FinitePoint3| {
-        points
+    let gap = |from| {
+        let distances = points
             .iter()
-            .map(move |&to| distance_squared(coordinates(from), coordinates(to)).sqrt())
+            .map(|&to| distance_squared(coordinates(from), coordinates(to)).sqrt());
+        distances.fold(0.0, f64::max)
     };
-    let gap = |from| distances(from).fold(0.0, f64::max);
     let first = *points.first()?;
     let first_gap = gap(first);
     if first_gap <= POINT_TOLERANCE {
         return Some((first, first_gap));
     }
-    let linear = || {
-        let shares = |from| {
-            distances(from)
-                .filter(|&far| far <= POINT_TOLERANCE)
-                .count()
-        };
-        points
-            .iter()
-            .rev()
-            .copied()
-            .max_by_key(|&point| shares(point))
-    };
-    let shared = if points.len() > 32 {
-        let bin = |value: f64| {
-            cadmpeg_core::convert::truncate_f64_to_i64((value / POINT_TOLERANCE).floor())
-        };
-        let mut grid = HashMap::<[i64; 3], Vec<usize>>::new();
-        let mut cells = Vec::with_capacity(points.len());
-        let mut indexed = true;
-        for (index, &point) in points.iter().enumerate() {
-            let [x, y, z] = coordinates(point);
-            let (Some(cx), Some(cy), Some(cz)) = (bin(x), bin(y), bin(z)) else {
-                indexed = false;
-                break;
-            };
-            grid.entry([cx, cy, cz]).or_default().push(index);
-            cells.push([cx, cy, cz]);
-        }
-        if indexed {
-            let mut best = (0usize, first);
-            for (index, (&point, &key)) in points.iter().zip(&cells).enumerate() {
-                let from = coordinates(point);
-                let mut count = 0usize;
-                for dx in -1..=1 {
-                    for dy in -1..=1 {
-                        for dz in -1..=1 {
-                            let (Some(cx), Some(cy), Some(cz)) = (
-                                key[0].checked_add(dx),
-                                key[1].checked_add(dy),
-                                key[2].checked_add(dz),
-                            ) else {
-                                continue;
-                            };
-                            if let Some(bucket) = grid.get(&[cx, cy, cz]) {
-                                count += bucket
-                                    .iter()
-                                    .filter(|&&other| {
-                                        distance_squared(from, coordinates(points[other])).sqrt()
-                                            <= POINT_TOLERANCE
-                                    })
-                                    .count();
-                            }
-                        }
-                    }
-                }
-                if index == 0 || count > best.0 {
-                    best = (count, point);
-                }
-            }
-            best.1
-        } else {
-            linear()?
-        }
-    } else {
-        linear()?
-    };
+    let grid = on_carrier_points(points);
+    let shares = |point: &FinitePoint3| grid.nearby(point.get()).count();
+    let shared = points.iter().rev().copied().max_by_key(shares)?;
     Some((shared, gap(shared)))
 }
 
@@ -2954,7 +2892,7 @@ fn bind_vertices(
 ) -> Result<BoundVertices, CodecError> {
     let points = crate::families::consolidated::records::object_stream_vertices(bytes)?;
     let endpoints = member_endpoints(ctx, loops, geometry)?;
-    let geometric_edges = bind_edge_vertices(loops, &endpoints, &points)?;
+    let geometric_edges = bind_edge_vertices(loops, &endpoints, &points);
     let native_edges = edges
         .iter()
         .map(|(&object_id, edge)| (object_id, edge.vertices))
@@ -3405,8 +3343,8 @@ fn bind_edge_vertices(
     loops: &BTreeMap<u32, B5Loop>,
     member_endpoints: &MemberEndpoints,
     points: &[FinitePoint3],
-) -> Result<BTreeMap<u32, [usize; 2]>, CodecError> {
-    let point_index = point_index(points)?;
+) -> BTreeMap<u32, [usize; 2]> {
+    let grid = on_carrier_points(points);
     let mut edges: BTreeMap<u32, [usize; 2]> = BTreeMap::new();
     let mut conflicts = HashSet::new();
     for loop_ in loops.values() {
@@ -3417,8 +3355,8 @@ fn bind_edge_vertices(
             let Some(endpoints) = member_endpoints.get(&(member.edge, member.pcurve)) else {
                 continue;
             };
-            let [Some(start), Some(end)] = endpoints
-                .map(|endpoint| canonical_point(points, &point_index, coordinates(endpoint)))
+            let [Some(start), Some(end)] =
+                endpoints.map(|endpoint| grid.first_near(endpoint.get()))
             else {
                 continue;
             };
@@ -3437,7 +3375,7 @@ fn bind_edge_vertices(
             }
         }
     }
-    Ok(edges)
+    edges
 }
 
 fn pcurve_endpoints(
@@ -3505,54 +3443,9 @@ const POINT_TOLERANCE: f64 = 1e-3;
 // resource-cap: MAX_VERTEX_GAP_MM = N
 const MAX_VERTEX_GAP_MM: f64 = 0.1;
 
-fn point_cell(point: [f64; 3]) -> Option<[i64; 3]> {
-    let [x, y, z] =
-        point.map(|coordinate| truncate_f64_to_i64((coordinate / POINT_TOLERANCE).floor()));
-    Some([x?, y?, z?])
-}
-
-fn point_index(points: &[FinitePoint3]) -> Result<HashMap<[i64; 3], Vec<usize>>, CodecError> {
-    let mut index = HashMap::<[i64; 3], Vec<usize>>::new();
-    for (point_index, point) in points.iter().enumerate() {
-        let cell = point_cell(coordinates(*point))
-            .ok_or_else(|| CodecError::malformed("B5 point exceeds spatial index range"))?;
-
-        index.entry(cell).or_default().push(point_index);
-    }
-    Ok(index)
-}
-
-fn canonical_point(
-    points: &[FinitePoint3],
-    index: &HashMap<[i64; 3], Vec<usize>>,
-    endpoint: [f64; 3],
-) -> Option<usize> {
-    let cell = point_cell(endpoint)?;
-    let mut best = None;
-    for dx in -1..=1 {
-        for dy in -1..=1 {
-            for dz in -1..=1 {
-                let (Some(x), Some(y), Some(z)) = (
-                    cell[0].checked_add(dx),
-                    cell[1].checked_add(dy),
-                    cell[2].checked_add(dz),
-                ) else {
-                    continue;
-                };
-                let neighbor = [x, y, z];
-                for &point_index in index.get(&neighbor).into_iter().flatten() {
-                    if distance_squared(coordinates(points[point_index]), endpoint)
-                        <= POINT_TOLERANCE * POINT_TOLERANCE
-                    {
-                        best = Some(
-                            best.map_or(point_index, |previous: usize| previous.min(point_index)),
-                        );
-                    }
-                }
-            }
-        }
-    }
-    best
+/// The points by number, each found again on the carrier that it lies on.
+fn on_carrier_points(points: &[FinitePoint3]) -> PointGrid<Point3, 3> {
+    PointGrid::of(POINT_TOLERANCE, points.iter().map(|point| point.get()))
 }
 
 fn distance_squared(left: [f64; 3], right: [f64; 3]) -> f64 {

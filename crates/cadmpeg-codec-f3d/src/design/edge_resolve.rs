@@ -9,9 +9,8 @@ use crate::records::{
         edge_identity::DesignEdgeOperand,
     },
 };
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use cadmpeg_core::matching::{self, Matching};
+use std::collections::{BTreeSet, HashSet};
 
 pub(crate) mod group_edges;
 mod surface_patch;
@@ -34,8 +33,7 @@ pub(in crate::design) fn edge_group(
     operands: &[DesignEdgeOperand],
     identity_operands: &[DesignEdgeIdentityOperand],
     previous_state_id: Option<i64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<GroupEdges, CodecError> {
+) -> GroupEdges {
     edge_group_with_transition_chain(
         group,
         groups,
@@ -48,7 +46,6 @@ pub(in crate::design) fn edge_group(
             &mut EdgeGroupAssumptions::default(),
             None,
         ),
-        ctx,
     )
 }
 
@@ -60,8 +57,7 @@ fn surface_patch_edges(
     identity_operands: &[DesignEdgeIdentityOperand],
     face_boundaries: &[crate::records::topology::historical_context::AsmFaceBoundary],
     previous_state_id: Option<i64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<GroupEdges, CodecError> {
+) -> GroupEdges {
     let fallback = || {
         edge_group(
             group,
@@ -69,14 +65,13 @@ fn surface_patch_edges(
             operands,
             identity_operands,
             previous_state_id,
-            ctx,
         )
     };
     let stream = native_stream(&group.id);
     let mut member_ids = HashSet::new();
     for member in group.members() {
         if !member_ids.insert(member.value) {
-            return Ok(GroupEdges::Unread);
+            return GroupEdges::Unread;
         }
     }
     let mut matched_operands = Vec::new();
@@ -87,17 +82,17 @@ fn surface_patch_edges(
                 && operand.record_index() == member.value
         });
         let Some(operand) = matches.next() else {
-            return Ok(GroupEdges::Unread);
+            return GroupEdges::Unread;
         };
         if matches.next().is_some() {
-            return Ok(GroupEdges::Unread);
+            return GroupEdges::Unread;
         }
         matched_operands.push(operand);
     }
     let edges = match surface_patch_grouped_recipe_edges(&matched_operands, face_boundaries) {
         SurfacePatchRecipeEdges::Absent => return fallback(),
         SurfacePatchRecipeEdges::Inconclusive => {
-            return Ok(GroupEdges::Unread);
+            return GroupEdges::Unread;
         }
         SurfacePatchRecipeEdges::Resolved(edges) => edges,
     };
@@ -108,7 +103,7 @@ fn surface_patch_edges(
                 .is_some_and(|candidate| candidate != state)
         })
     }) {
-        return Ok(GroupEdges::Unread);
+        return GroupEdges::Unread;
     }
     let state_id = previous_state_id.or_else(|| {
         let mut states = matched_operands
@@ -122,7 +117,7 @@ fn surface_patch_edges(
         .then_some(state_id)
     });
     let Some(state_id) = state_id else {
-        return Ok(GroupEdges::Current(edges));
+        return GroupEdges::Current(edges);
     };
     let mut edge_slots = Vec::new();
     for edge in &edges {
@@ -131,7 +126,7 @@ fn surface_patch_edges(
         };
         edge_slots.push(slot);
     }
-    Ok(GroupEdges::state(state_id, edge_slots))
+    GroupEdges::state(state_id, edge_slots)
 }
 
 fn stable_edge_slot(edge: &cadmpeg_ir::ids::EdgeId) -> Option<i64> {
@@ -153,22 +148,19 @@ fn edge_flange_edges(
     operands: &[DesignEdgeOperand],
     identity_operands: &[DesignEdgeIdentityOperand],
     previous_state_id: Option<i64>,
-    ctx: &DecodeContext<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<GroupEdges, CodecError> {
+) -> GroupEdges {
     let selection = edge_group(
         group,
         groups,
         operands,
         identity_operands,
         previous_state_id,
-        ctx,
-    )?;
-    let updated =
-        edge_flange_updated_edges(group, operands, &selection, previous_state_id, ctx, losses)?;
+    );
+    let updated = edge_flange_updated_edges(group, operands, &selection, previous_state_id, losses);
     match updated {
-        Some(updated) => Ok(updated),
-        None => name_unsettled_members(group, operands, identity_operands, selection, ctx),
+        Some(updated) => updated,
+        None => name_unsettled_members(group, operands, identity_operands, selection),
     }
 }
 
@@ -187,45 +179,35 @@ fn edge_flange_updated_edges(
     operands: &[DesignEdgeOperand],
     selection: &GroupEdges,
     previous_state_id: Option<i64>,
-    ctx: &DecodeContext<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Option<GroupEdges>, CodecError> {
+) -> Option<GroupEdges> {
     // The edges that the names select for fewer than all members.
     let named: &[i64] = match selection {
         GroupEdges::Unread => &[],
         GroupEdges::State {
             slots, unresolved, ..
         } if !unresolved.is_empty() || slots.len() < group.members().len() => slots,
-        _ => return Ok(None),
+        _ => return None,
     };
-    let Some(previous_state_id) = previous_state_id else {
-        return Ok(None);
-    };
+    let previous_state_id = previous_state_id?;
     let mut record_indices = HashSet::new();
     let mut members = Vec::new();
     for member in group.members() {
         if !record_indices.insert(member.value) {
-            return Ok(None);
+            return None;
         }
-        let Some(operand) = sole_group_operand(group, member.value, operands) else {
-            return Ok(None);
-        };
+        let operand = sole_group_operand(group, member.value, operands)?;
         members.push(operand);
     }
     let mut candidate_sets = Vec::new();
     let mut assumed = Vec::new();
-    for (operand, selected) in members
-        .iter()
-        .zip(named_member_edges(&members, named, ctx)?)
-    {
+    for (operand, selected) in members.iter().zip(named_member_edges(&members, named)) {
         let discriminated =
             crate::records::dimensions::stores_discriminator(&operand.recipe_references);
         let edge = match selected {
             Some(edge) if discriminated => edge,
             _ => {
-                let Some(edge) = edge_flange_updated_edge_candidate(operand, discriminated) else {
-                    return Ok(None);
-                };
+                let edge = edge_flange_updated_edge_candidate(operand, discriminated)?;
                 if discriminated {
                     assumed.push((operand, edge));
                 }
@@ -234,15 +216,13 @@ fn edge_flange_updated_edges(
         };
         candidate_sets.push(vec![edge]);
     }
-    let Some(edges) = unique_bipartite_assignment(&candidate_sets, ctx)? else {
-        return Ok(None);
-    };
+    let edges = unique_edges(&candidate_sets)?;
     if edges.is_empty() || named.iter().any(|edge| !edges.contains(edge)) {
-        return Ok(None);
+        return None;
     }
     let updated = GroupEdges::state(previous_state_id, edges);
     if assumed.is_empty() {
-        return Ok(Some(updated));
+        return Some(updated);
     }
     for (operand, edge) in assumed {
         let names = if named_faces_miss_edge(operand, edge) {
@@ -258,23 +238,19 @@ fn edge_flange_updated_edges(
             losses.push(note);
         }
     }
-    Ok(Some(updated.assumed()))
+    Some(updated.assumed())
 }
 
 /// By member, the edge that its names select, alone or in the one assignment of
 /// the group to the edges `named`.
-fn named_member_edges(
-    members: &[&DesignEdgeOperand],
-    named: &[i64],
-    ctx: &DecodeContext<'_>,
-) -> Result<Vec<Option<i64>>, CodecError> {
+fn named_member_edges(members: &[&DesignEdgeOperand], named: &[i64]) -> Vec<Option<i64>> {
     let mut edges = members
         .iter()
         .map(|operand| resolved_edge_operand(operand))
         .collect::<Vec<_>>();
-    let assigned = unique_edge_group_assignment(members, ctx)?;
+    let assigned = unique_edge_group_assignment(members);
     let Some(assigned) = assigned.filter(|assigned| assigned.as_slice() == named) else {
-        return Ok(edges);
+        return edges;
     };
     let mut assigned = assigned.into_iter();
     for (operand, edge) in members.iter().zip(&mut edges) {
@@ -282,7 +258,7 @@ fn named_member_edges(
             *edge = assigned.next();
         }
     }
-    Ok(edges)
+    edges
 }
 
 /// Whether the recipe of `operand` holds no proof that assigns it an edge.
@@ -318,16 +294,15 @@ fn name_unsettled_members(
     operands: &[DesignEdgeOperand],
     identity_operands: &[DesignEdgeIdentityOperand],
     mut selection: GroupEdges,
-    ctx: &DecodeContext<'_>,
-) -> Result<GroupEdges, CodecError> {
+) -> GroupEdges {
     let GroupEdges::State {
         slots, unresolved, ..
     } = &mut selection
     else {
-        return Ok(selection);
+        return selection;
     };
     if !unresolved.is_empty() || slots.len() >= group.members().len() {
-        return Ok(selection);
+        return selection;
     }
     let Some(members) = group
         .members()
@@ -335,9 +310,9 @@ fn name_unsettled_members(
         .map(|member| sole_group_operand(group, member.value, operands))
         .collect::<Option<Vec<_>>>()
     else {
-        return Ok(selection);
+        return selection;
     };
-    let assigned = unique_edge_group_assignment(&members, ctx)?
+    let assigned = unique_edge_group_assignment(&members)
         .is_some_and(|edges| edges.as_slice() == slots.as_slice());
     let stream = native_stream(&group.id);
     let identities = |record_index: u32| {
@@ -359,7 +334,7 @@ fn name_unsettled_members(
             })
             .collect::<HashSet<_>>();
         if !slots.iter().all(|slot| own.contains(slot)) {
-            return Ok(selection);
+            return selection;
         }
     }
     for operand in members {
@@ -378,7 +353,7 @@ fn name_unsettled_members(
             unresolved.push(operand.id.clone());
         }
     }
-    Ok(selection)
+    selection
 }
 
 /// The one updated boundary edge of an `EdgeFlange` member whose names select no
@@ -441,12 +416,11 @@ fn treatment_group(
     group: &DesignConstructionOperandGroup,
     input: EdgeTreatmentInputs<'_>,
     shared_transition: Option<&mut bool>,
-    ctx: &DecodeContext<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<GroupEdges, CodecError> {
+) -> GroupEdges {
     let mut assumptions = EdgeGroupAssumptions::default();
     let mut selection =
-        treatment_group_with_corners(group, input, ctx, (&mut assumptions, shared_transition))?;
+        treatment_group_with_corners(group, input, (&mut assumptions, shared_transition));
     let complete = selection.complete().is_some();
     selection = mark_side_neighbor_selection(group, input.operands, selection, losses);
     if complete && (assumptions.deleted_set || assumptions.first_side_pair) {
@@ -464,7 +438,7 @@ fn treatment_group(
             group.id
         )));
     }
-    Ok(selection)
+    selection
 }
 
 fn mark_side_neighbor_selection(
@@ -494,9 +468,8 @@ fn mark_side_neighbor_selection(
 fn treatment_group_with_corners(
     group: &DesignConstructionOperandGroup,
     input: EdgeTreatmentInputs<'_>,
-    ctx: &DecodeContext<'_>,
     (assumptions, shared_transition): (&mut EdgeGroupAssumptions, Option<&mut bool>),
-) -> Result<GroupEdges, CodecError> {
+) -> GroupEdges {
     let EdgeTreatmentInputs {
         groups,
         operands,
@@ -529,7 +502,6 @@ fn treatment_group_with_corners(
                 assumptions,
                 shared_transition,
             ),
-            ctx,
         );
     }
     let mut corner_slots = Vec::new();
@@ -560,18 +532,18 @@ fn treatment_group_with_corners(
             }
             (0, Some(corner)) => {
                 let Some(resolution) = corner.recipe.resolution else {
-                    return Ok(GroupEdges::Unread);
+                    return GroupEdges::Unread;
                 };
                 if Some(resolution.state_id) != previous_state_id {
-                    return Ok(GroupEdges::Unread);
+                    return GroupEdges::Unread;
                 }
                 corner_slots.push(resolution.vertex_slot());
             }
-            _ => return Ok(GroupEdges::Unread),
+            _ => return GroupEdges::Unread,
         }
     }
     if edge_members.is_empty() {
-        return Ok(GroupEdges::Unread);
+        return GroupEdges::Unread;
     }
     let selection = edge_group_with_transition_chain(
         group,
@@ -587,16 +559,15 @@ fn treatment_group_with_corners(
             assumptions,
             shared_transition,
         ),
-        ctx,
-    )?;
+    );
     if corner_slots.is_empty() {
-        return Ok(selection);
+        return selection;
     }
     let Some((_, slots)) = selection.complete() else {
-        return Ok(GroupEdges::Unread);
+        return GroupEdges::Unread;
     };
     let Some(state_id) = previous_state_id else {
-        return Ok(GroupEdges::Unread);
+        return GroupEdges::Unread;
     };
     let mut states = histories
         .iter()
@@ -604,13 +575,13 @@ fn treatment_group_with_corners(
         .flat_map(|history| history.states().iter().map(move |state| (history, state)))
         .filter(|(_, state)| state.state_id == state_id);
     let Some((history, state)) = states.next() else {
-        return Ok(GroupEdges::Unread);
+        return GroupEdges::Unread;
     };
     let Some(topology) = history.topology(state) else {
-        return Ok(GroupEdges::Unread);
+        return GroupEdges::Unread;
     };
     if states.next().is_some() {
-        return Ok(GroupEdges::Unread);
+        return GroupEdges::Unread;
     }
     let mut endpoints = HashSet::new();
     for edge_slot in slots.iter().copied() {
@@ -619,18 +590,18 @@ fn treatment_group_with_corners(
             .iter()
             .filter(|edge| edge.edge == edge_slot);
         let Some(edge) = matches.next() else {
-            return Ok(GroupEdges::Unread);
+            return GroupEdges::Unread;
         };
         if matches.next().is_some() {
-            return Ok(GroupEdges::Unread);
+            return GroupEdges::Unread;
         }
         endpoints.insert(edge.start_vertex);
         endpoints.insert(edge.end_vertex);
     }
     if corner_slots.iter().all(|corner| endpoints.contains(corner)) {
-        Ok(selection)
+        selection
     } else {
-        Ok(GroupEdges::Unread)
+        GroupEdges::Unread
     }
 }
 
@@ -664,8 +635,7 @@ fn edge_group_with_transition_chain(
         &mut EdgeGroupAssumptions,
         Option<&mut bool>,
     ),
-    ctx: &DecodeContext<'_>,
-) -> Result<GroupEdges, CodecError> {
+) -> GroupEdges {
     let members = members_override.unwrap_or_else(|| group.members());
 
     let (allow_edge_treatment_transition_chain, treatment_radius) = match proof {
@@ -673,21 +643,21 @@ fn edge_group_with_transition_chain(
         EdgeGroupProof::Treatment { radius } => (true, radius),
     };
 
-    let unmatched_selection = |state_id: Option<i64>| -> Result<GroupEdges, CodecError> {
+    let unmatched_selection = |state_id: Option<i64>| -> GroupEdges {
         if group.lost_edge_references.is_empty() {
-            Ok(GroupEdges::Unread)
+            GroupEdges::Unread
         } else {
             let Some(state_id) = state_id else {
-                return Ok(GroupEdges::Unresolved);
+                return GroupEdges::Unresolved;
             };
-            Ok(partial_edges(
+            partial_edges(
                 group
                     .lost_edge_references
                     .iter()
                     .map(|identity| (identity.as_str(), None)),
                 state_id,
             )
-            .unwrap_or(GroupEdges::Unresolved))
+            .unwrap_or(GroupEdges::Unresolved)
         }
     };
     let stream = native_stream(&group.id);
@@ -754,7 +724,7 @@ fn edge_group_with_transition_chain(
         if resolved_edges.is_empty() {
             return unmatched_selection(Some(state_id));
         }
-        return Ok(GroupEdges::state(state_id, resolved_edges));
+        return GroupEdges::state(state_id, resolved_edges);
     }
     let mut identity_matches = Vec::new();
     let mut identities_complete = true;
@@ -864,7 +834,7 @@ fn edge_group_with_transition_chain(
     } else {
         None
     };
-    let recipe_supports_transition_chain = |chain: &[i64]| -> Result<bool, CodecError> {
+    let recipe_supports_transition_chain = |chain: &[i64]| -> bool {
         let mut member_operands = Vec::new();
         for member in members.iter().map(|member| &member.value) {
             let mut matches = operands.iter().filter(|operand| {
@@ -873,28 +843,24 @@ fn edge_group_with_transition_chain(
                     && operand.record_index() == *member
             });
             let Some(operand) = matches.next().filter(|_| matches.next().is_none()) else {
-                return Ok(false);
+                return false;
             };
             member_operands.push(operand);
         }
-        Ok(transition_chain_is_supported_by_recipe(
-            chain,
-            members.len(),
-            &member_operands,
-        ))
+        transition_chain_is_supported_by_recipe(chain, members.len(), &member_operands)
     };
     let identity_transition_is_supported = match identity_transition_slots
         .as_deref()
         .or(identity_group_transition_slots.as_deref())
     {
-        Some(chain) => recipe_supports_transition_chain(chain)?,
+        Some(chain) => recipe_supports_transition_chain(chain),
         None => false,
     };
     // A cardinality mismatch is a group-level transition proof, not a
     // member-to-edge assignment. Recipe evidence must therefore cover the
     // complete chain before it can replace the unresolved member identities.
     let identity_group_transition_is_admitted = match identity_group_transition_slots.as_deref() {
-        Some(edges) => edges.len() == members.len() || recipe_supports_transition_chain(edges)?,
+        Some(edges) => edges.len() == members.len() || recipe_supports_transition_chain(edges),
         None => false,
     };
     let identity_radius_slots = match (treatment_radius, identity_matches.as_ref()) {
@@ -943,17 +909,17 @@ fn edge_group_with_transition_chain(
                     edges.push(edge_slot);
                 }
             }
-            return Ok(GroupEdges::state(previous_state_id, edges));
+            return GroupEdges::state(previous_state_id, edges);
         }
         if let Some(edges) = identity_radius_slots.as_ref() {
-            return Ok(GroupEdges::state(previous_state_id, edges.iter().copied()));
+            return GroupEdges::state(previous_state_id, edges.iter().copied());
         }
         if let Some(edges) = identity_group_transition_slots.as_ref() {
-            return Ok(GroupEdges::state(previous_state_id, edges.iter().copied()));
+            return GroupEdges::state(previous_state_id, edges.iter().copied());
         }
         if identity_matches.len() == 1 && identity_matches[0].resolved_edge_slot.is_none() {
             if let Some(edges) = identity_transition_slots.as_ref() {
-                return Ok(GroupEdges::state(previous_state_id, edges.iter().copied()));
+                return GroupEdges::state(previous_state_id, edges.iter().copied());
             }
         }
         return match partial_edges(
@@ -962,8 +928,8 @@ fn edge_group_with_transition_chain(
                 .map(|operand| (operand.id.as_str(), operand.resolved_edge_slot)),
             previous_state_id,
         ) {
-            Some(selection) => Ok(selection),
-            None => Ok(GroupEdges::Unread),
+            Some(selection) => selection,
+            None => GroupEdges::Unread,
         };
     }
     if let Some(identity_matches) = identity_matches.as_ref().filter(|operands| {
@@ -978,7 +944,7 @@ fn edge_group_with_transition_chain(
                     .map(|operand| (operand.id.as_str(), operand.resolved_edge_slot)),
                 previous_state_id,
             ) {
-                return Ok(selection);
+                return selection;
             }
         }
     }
@@ -1015,9 +981,9 @@ fn edge_group_with_transition_chain(
     let transition_state_id = previous_state_id;
     let Some(previous_state_id) = transition_state_id.or_else(recipe_state_id) else {
         return if group.lost_edge_references.is_empty() {
-            Ok(GroupEdges::Unread)
+            GroupEdges::Unread
         } else {
-            Ok(GroupEdges::Unresolved)
+            GroupEdges::Unresolved
         };
     };
     let lost_selection = || unmatched_selection(Some(previous_state_id));
@@ -1043,22 +1009,22 @@ fn edge_group_with_transition_chain(
         }
     }
     if !has_member_conflict && exact_slots.is_none() {
-        exact_slots = clause_edge_group_assignment(&matched_operands, ctx)?;
+        exact_slots = clause_edge_group_assignment(&matched_operands);
     }
     if !has_member_conflict && exact_slots.is_none() {
-        exact_slots = unique_edge_group_assignment(&matched_operands, ctx)?;
+        exact_slots = unique_edge_group_assignment(&matched_operands);
     }
     if !has_member_conflict && exact_slots.is_none() && allow_edge_treatment_transition_chain {
-        exact_slots = first_side_pair_edge_group_assignment(&matched_operands, ctx)?;
+        exact_slots = first_side_pair_edge_group_assignment(&matched_operands);
         if exact_slots.is_none() {
-            exact_slots = primary_side_changed_group_assignment(&matched_operands, ctx)?;
+            exact_slots = primary_side_changed_group_assignment(&matched_operands);
         }
         assumptions.first_side_pair = exact_slots.is_some();
     }
     if !has_member_conflict && exact_slots.is_none() {
-        exact_slots = changed_reference_edge_group_candidates(&matched_operands, ctx)?;
+        exact_slots = changed_reference_edge_group_candidates(&matched_operands);
     }
-    let mut transition_slots = || -> Result<Option<Vec<i64>>, CodecError> {
+    let mut transition_slots = || -> Option<Vec<i64>> {
         let mut slots = match treatment_radius {
             Some(radius) => radius_edge_group_candidates(&matched_operands, radius),
             None => None,
@@ -1087,7 +1053,7 @@ fn edge_group_with_transition_chain(
             );
         }
         if slots.is_none() {
-            slots = deleted_reference_edge_group_candidates(&matched_operands, ctx)?;
+            slots = deleted_reference_edge_group_candidates(&matched_operands);
         }
         if slots.is_none() {
             slots = common_deleted_edge_group_candidates(matched_operands.iter().map(|operand| {
@@ -1098,7 +1064,7 @@ fn edge_group_with_transition_chain(
             }));
         }
         if slots.is_none() && allow_edge_treatment_transition_chain {
-            slots = contextual_deleted_edge_group_candidates(&matched_operands, ctx)?;
+            slots = contextual_deleted_edge_group_candidates(&matched_operands);
         }
         if slots.is_none() && allow_edge_treatment_transition_chain {
             slots = result_boundary_reference_edge_group_candidates(&matched_operands);
@@ -1107,13 +1073,13 @@ fn edge_group_with_transition_chain(
             slots = deleted_boundary_edge_group_candidates(&matched_operands);
         }
         if slots.is_none() && allow_edge_treatment_transition_chain {
-            slots = shared_reference_deleted_edge_group_candidates(&matched_operands, ctx)?;
+            slots = shared_reference_deleted_edge_group_candidates(&matched_operands);
             assumptions.deleted_set = slots.is_some();
         }
         if slots.is_none() {
             slots = scope_partition_edge_group_candidates(group, groups, operands, members);
         }
-        Ok(slots)
+        slots
     };
     let transition_complete_slots = match (
         allow_edge_treatment_transition_chain,
@@ -1136,14 +1102,14 @@ fn edge_group_with_transition_chain(
         // Standard recipes resolve member by member; their group may also
         // take the edges its transition deletes.
         if allow_edge_treatment_transition_chain {
-            let slots = shared_reference_deleted_edge_group_candidates(&matched_operands, ctx)?;
+            let slots = shared_reference_deleted_edge_group_candidates(&matched_operands);
             assumptions.deleted_set = slots.is_some();
             slots
         } else {
             None
         }
     } else {
-        transition_slots()?
+        transition_slots()
     };
     let Some(resolved_slots) = resolved_slots else {
         if !group.lost_edge_references.is_empty() {
@@ -1153,7 +1119,7 @@ fn edge_group_with_transition_chain(
             let peeled = (!has_member_conflict && allow_edge_treatment_transition_chain)
                 .then(|| primary_side_peeled_edges(&matched_operands))
                 .flatten();
-            return Ok(partial_edges(
+            return partial_edges(
                 matched_operands.iter().enumerate().map(|(index, operand)| {
                     let edge = resolved_edge_operand(operand)
                         .or_else(|| peeled.as_ref().and_then(|slots| slots[index]));
@@ -1161,7 +1127,7 @@ fn edge_group_with_transition_chain(
                 }),
                 previous_state_id,
             )
-            .unwrap_or(GroupEdges::Unread));
+            .unwrap_or(GroupEdges::Unread);
         }
         let peeled = (!has_member_conflict && allow_edge_treatment_transition_chain)
             .then(|| primary_side_peeled_edges(&matched_operands))
@@ -1188,7 +1154,7 @@ fn edge_group_with_transition_chain(
                     edges.push(edge_slot);
                 }
             }
-            return Ok(GroupEdges::state(previous_state_id, edges));
+            return GroupEdges::state(previous_state_id, edges);
         }
         let mut partial_members = Vec::new();
         for ((operand, resolved), conflict) in
@@ -1202,7 +1168,7 @@ fn edge_group_with_transition_chain(
             }
         }
         return match partial_edges(partial_members, previous_state_id) {
-            Some(selection) => Ok(selection),
+            Some(selection) => selection,
             None => unmatched_selection(Some(previous_state_id)),
         };
     };
@@ -1212,7 +1178,7 @@ fn edge_group_with_transition_chain(
             edges.push(edge_slot);
         }
     }
-    Ok(GroupEdges::state(previous_state_id, edges))
+    GroupEdges::state(previous_state_id, edges)
 }
 
 fn hem_edges(
@@ -1221,24 +1187,22 @@ fn hem_edges(
     operands: &[DesignEdgeOperand],
     identity_operands: &[DesignEdgeIdentityOperand],
     previous_state_id: Option<i64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<GroupEdges, CodecError> {
+) -> GroupEdges {
     let selection = edge_group(
         group,
         groups,
         operands,
         identity_operands,
         previous_state_id,
-        ctx,
-    )?;
+    );
     if selection != GroupEdges::Unread {
-        return Ok(selection);
+        return selection;
     }
     let Some(previous_state_id) = previous_state_id else {
-        return Ok(selection);
+        return selection;
     };
     let [crate::records::identity::Located { value: member, .. }] = group.members() else {
-        return Ok(selection);
+        return selection;
     };
     let mut matching_operands = operands.iter().filter(|operand| {
         native_stream(&operand.id) == native_stream(&group.id)
@@ -1249,12 +1213,12 @@ fn hem_edges(
         .next()
         .filter(|_| matching_operands.next().is_none())
     else {
-        return Ok(selection);
+        return selection;
     };
     let Some(edge) = hem_transition_edge_slot(operand) else {
-        return Ok(selection);
+        return selection;
     };
-    Ok(GroupEdges::state(previous_state_id, vec![edge]))
+    GroupEdges::state(previous_state_id, vec![edge])
 }
 
 /// Return the one historical edge a single-member Hem operand identifies.
@@ -1442,40 +1406,33 @@ fn context_only_edge_group_candidates<'a>(
 /// clauses that bind edges. The members select distinct edges, so the
 /// selection is proven when one assignment is possible, or when the members
 /// name together as many edges as the group has members.
-fn clause_edge_group_assignment(
-    operands: &[&DesignEdgeOperand],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<i64>>, CodecError> {
+fn clause_edge_group_assignment(operands: &[&DesignEdgeOperand]) -> Option<Vec<i64>> {
     let mut candidate_sets = Vec::new();
     for operand in operands {
         let candidates = match resolved_edge_operand(operand) {
             Some(edge) => vec![edge],
-            None if operand.clause_edge_slots.is_empty() => return Ok(None),
+            None if operand.clause_edge_slots.is_empty() => return None,
             None => operand.clause_edge_slots.clone(),
         };
         candidate_sets.push(candidates);
     }
-    if let Some(edges) = unique_bipartite_assignment(&candidate_sets, ctx)? {
-        return Ok(Some(edges));
+    if let Some(edges) = unique_edges(&candidate_sets) {
+        return Some(edges);
     }
     let edges = candidate_sets
         .iter()
         .flatten()
         .copied()
         .collect::<BTreeSet<_>>();
-    if edges.len() != operands.len() || bipartite_assignment(&candidate_sets, None, ctx)?.is_none()
-    {
-        return Ok(None);
+    if edges.len() != operands.len() || distinct_edges(&candidate_sets).is_none() {
+        return None;
     }
-    Ok(Some(edges.into_iter().collect()))
+    Some(edges.into_iter().collect())
 }
 
-fn unique_edge_group_assignment(
-    operands: &[&DesignEdgeOperand],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<i64>>, CodecError> {
+fn unique_edge_group_assignment(operands: &[&DesignEdgeOperand]) -> Option<Vec<i64>> {
     if operands.is_empty() {
-        return Ok(None);
+        return None;
     }
     let mut candidate_sets = Vec::new();
     for operand in operands {
@@ -1487,18 +1444,15 @@ fn unique_edge_group_assignment(
                 edge_operand_reference_edge_sets(operand),
             )
         };
-        let Some(candidates) = candidates else {
-            return Ok(None);
-        };
+        let candidates = candidates?;
         candidate_sets.push(candidates);
     }
-    unique_edge_assignment(&candidate_sets, ctx)
+    unique_edge_assignment(&candidate_sets)
 }
 
 pub(super) fn changed_reference_edge_group_candidates(
     operands: &[&DesignEdgeOperand],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<i64>>, CodecError> {
+) -> Option<Vec<i64>> {
     let mut candidate_sets = Vec::new();
     for operand in operands {
         let mut changed_sets = operand
@@ -1506,9 +1460,7 @@ pub(super) fn changed_reference_edge_group_candidates(
             .iter()
             .map(|context| context.changed_reference_edge_slots.as_slice())
             .filter(|edges| !edges.is_empty());
-        let Some(first) = changed_sets.next() else {
-            return Ok(None);
-        };
+        let first = changed_sets.next()?;
         let mut candidates = Vec::new();
         for edge in first {
             candidates.push(*edge);
@@ -1519,17 +1471,14 @@ pub(super) fn changed_reference_edge_group_candidates(
         candidates.sort_unstable_by(Ord::cmp);
         candidates.dedup();
         if candidates.is_empty() {
-            return Ok(None);
+            return None;
         }
         candidate_sets.push(candidates);
     }
-    unique_bipartite_assignment(&candidate_sets, ctx)
+    unique_edges(&candidate_sets)
 }
 
-fn deleted_reference_edge_group_candidates(
-    operands: &[&DesignEdgeOperand],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<i64>>, CodecError> {
+fn deleted_reference_edge_group_candidates(operands: &[&DesignEdgeOperand]) -> Option<Vec<i64>> {
     let mut reference_candidates = Vec::new();
     let mut deleted_candidates = Vec::new();
     for operand in operands {
@@ -1550,16 +1499,15 @@ fn deleted_reference_edge_group_candidates(
         }
         deleted_candidates.push(deleted);
     }
-    unique_deleted_reference_assignment(&reference_candidates, &deleted_candidates, ctx)
+    unique_deleted_reference_assignment(&reference_candidates, &deleted_candidates)
 }
 
 fn unique_deleted_reference_assignment(
     reference_candidates: &[Vec<i64>],
     deleted_candidates: &[Vec<i64>],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<i64>>, CodecError> {
+) -> Option<Vec<i64>> {
     if reference_candidates.len() != deleted_candidates.len() {
-        return Ok(None);
+        return None;
     }
     let mut candidate_sets = Vec::new();
     for (references, deleted) in reference_candidates.iter().zip(deleted_candidates) {
@@ -1574,11 +1522,11 @@ fn unique_deleted_reference_assignment(
         candidates.sort_unstable_by(Ord::cmp);
         candidates.dedup();
         if candidates.is_empty() {
-            return Ok(None);
+            return None;
         }
         candidate_sets.push(candidates);
     }
-    unique_bipartite_assignment(&candidate_sets, ctx)
+    unique_edges(&candidate_sets)
 }
 
 #[derive(Debug, PartialEq)]
@@ -1812,16 +1760,15 @@ pub(crate) struct ScopeGroupSelection<E = GroupEdges> {
 fn fillet_scope_groups(
     scope_groups: &[ScopeTreatmentGroup<'_>],
     input: ScopeTreatmentInputs<'_>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Vec<Option<ScopeGroupSelection>>, CodecError> {
+) -> Vec<Option<ScopeGroupSelection>> {
     if scope_groups
         .iter()
         .any(|scope_group| scope_group.group.is_none())
     {
-        return resolved_scope_pass(scope_groups, input, None, ctx);
+        return resolved_scope_pass(scope_groups, input, None);
     }
     let mut shared = false;
-    let mut selections = resolved_scope_pass(scope_groups, input, Some(&mut shared), ctx)?
+    let mut selections = resolved_scope_pass(scope_groups, input, Some(&mut shared))
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
@@ -1829,9 +1776,9 @@ fn fillet_scope_groups(
         || !shared
         || shared_pass_is_complete(scope_groups, &selections)
     {
-        return Ok(selections.into_iter().map(Some).collect());
+        return selections.into_iter().map(Some).collect();
     }
-    resolved_scope_pass(scope_groups, input, None, ctx)
+    resolved_scope_pass(scope_groups, input, None)
 }
 
 /// Whether the shared-transition pass gives every group a historical
@@ -1857,8 +1804,7 @@ fn resolved_scope_pass(
     scope_groups: &[ScopeTreatmentGroup<'_>],
     input: ScopeTreatmentInputs<'_>,
     mut shared_transition: Option<&mut bool>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Vec<Option<ScopeGroupSelection>>, CodecError> {
+) -> Vec<Option<ScopeGroupSelection>> {
     let mut selections = Vec::new();
     for scope_group in scope_groups {
         let Some(group) = scope_group.group else {
@@ -1870,12 +1816,11 @@ fn resolved_scope_pass(
             group,
             input.with_radius(scope_group.radius),
             shared_transition.as_deref_mut(),
-            ctx,
             &mut losses,
-        )?;
+        );
         selections.push(Some(ScopeGroupSelection { edges, losses }));
     }
-    Ok(selections)
+    selections
 }
 
 /// Give the one native group of a Fillet scope the transition edges that
@@ -2098,10 +2043,7 @@ fn radius_edge_identity_group_candidates(
 /// lanes share no edge. Every other member contributes its proven edge. The
 /// group resolves when exactly one assignment gives each member a distinct
 /// candidate.
-fn first_side_pair_edge_group_assignment(
-    operands: &[&DesignEdgeOperand],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<i64>>, CodecError> {
+fn first_side_pair_edge_group_assignment(operands: &[&DesignEdgeOperand]) -> Option<Vec<i64>> {
     let mut candidate_sets = Vec::new();
     let mut has_pair_member = false;
     for operand in operands {
@@ -2109,16 +2051,14 @@ fn first_side_pair_edge_group_assignment(
             candidate_sets.push(vec![edge]);
             continue;
         }
-        let Some(candidates) = first_side_pair_edge_candidates(operand) else {
-            return Ok(None);
-        };
+        let candidates = first_side_pair_edge_candidates(operand)?;
         has_pair_member = true;
         candidate_sets.push(candidates);
     }
     if !has_pair_member {
-        return Ok(None);
+        return None;
     }
-    unique_bipartite_assignment(&candidate_sets, ctx)
+    unique_edges(&candidate_sets)
 }
 
 fn is_absent_reference_context(
@@ -2326,14 +2266,9 @@ fn primary_side_changed_group_candidate_sets(
     has_ambiguous_member.then_some(candidate_sets)
 }
 
-fn primary_side_changed_group_assignment(
-    operands: &[&DesignEdgeOperand],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<i64>>, CodecError> {
-    let Some(candidate_sets) = primary_side_changed_group_candidate_sets(operands) else {
-        return Ok(None);
-    };
-    unique_bipartite_assignment(&candidate_sets, ctx)
+fn primary_side_changed_group_assignment(operands: &[&DesignEdgeOperand]) -> Option<Vec<i64>> {
+    let candidate_sets = primary_side_changed_group_candidate_sets(operands)?;
+    unique_edges(&candidate_sets)
 }
 
 /// Settle any members forced to a single distinct edge by fixed-point
@@ -2383,10 +2318,7 @@ fn primary_side_peeled_edges(operands: &[&DesignEdgeOperand]) -> Option<Vec<Opti
     newly_settled.then_some(settled)
 }
 
-fn unique_edge_assignment(
-    candidate_sets: &[EdgeAssignmentCandidates],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<i64>>, CodecError> {
+fn unique_edge_assignment(candidate_sets: &[EdgeAssignmentCandidates]) -> Option<Vec<i64>> {
     let mut edge_candidate_sets = Vec::new();
     for candidates in candidate_sets {
         let EdgeAssignmentCandidates::Edges(edges) = candidates else {
@@ -2398,7 +2330,7 @@ fn unique_edge_assignment(
         }
         edge_candidate_sets.push(copied_edges);
     }
-    unique_bipartite_assignment(&edge_candidate_sets, ctx)
+    unique_edges(&edge_candidate_sets)
 }
 
 fn edge_assignment_candidates<'a>(
@@ -2417,97 +2349,19 @@ fn edge_assignment_candidates<'a>(
     corroborated_edge_candidates(selector_contexts, shared_edge_sets, slots)
 }
 
-fn unique_bipartite_assignment(
-    candidate_sets: &[Vec<i64>],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<i64>>, CodecError> {
-    if candidate_sets.is_empty() {
-        return Ok(None);
-    }
-    let mut normalized = ctx.alloc_filled(
-        candidate_sets.len(),
-        Vec::<i64>::new(),
-        "f3d edge normalized groups",
-    )?;
-    for (source, candidates) in candidate_sets.iter().zip(&mut normalized) {
-        *candidates = ctx.alloc_filled(source.len(), 0, "f3d edge normalized candidates")?;
-        candidates.copy_from_slice(source);
-        candidates.sort_unstable_by(Ord::cmp);
-        candidates.dedup();
-        if candidates.is_empty() {
-            return Ok(None);
-        }
-    }
-    let Some(assignment) = bipartite_assignment(&normalized, None, ctx)? else {
-        return Ok(None);
-    };
-    for (member, edge) in assignment.iter().copied().enumerate() {
-        if bipartite_assignment(&normalized, Some((member, edge)), ctx)?.is_some() {
-            return Ok(None);
-        }
-    }
-    Ok(Some(assignment))
+/// The edge of each member where the candidates admit one assignment of
+/// distinct edges and no other. A group without members has none.
+fn unique_edges(candidate_sets: &[Vec<i64>]) -> Option<Vec<i64>> {
+    let edges = distinct_edges(candidate_sets)?;
+    (!candidate_sets.is_empty() && edges.is_only(|member| candidate_sets[member].iter().copied()))
+        .then(|| edges.into_partners())
 }
 
-fn bipartite_assignment(
-    candidate_sets: &[Vec<i64>],
-    forbidden: Option<(usize, i64)>,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<i64>>, CodecError> {
-    fn augment(
-        member: usize,
-        (candidate_sets, forbidden): (&[Vec<i64>], Option<(usize, i64)>),
-        visited: &mut HashSet<i64>,
-        edge_members: &mut HashMap<i64, usize>,
-        ctx: &DecodeContext<'_>,
-    ) -> Result<bool, CodecError> {
-        let _depth = Some((ctx.enter_nested("f3d edge assignment search"))?);
-        for edge in &candidate_sets[member] {
-            if forbidden == Some((member, *edge)) || visited.contains(edge) {
-                continue;
-            }
-
-            visited.insert(*edge);
-            let displaced = edge_members.get(edge).copied();
-            let assignable = match displaced {
-                Some(displaced) => augment(
-                    displaced,
-                    (candidate_sets, forbidden),
-                    visited,
-                    edge_members,
-                    ctx,
-                )?,
-                None => true,
-            };
-            if assignable {
-                edge_members.insert(*edge, member);
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    let mut edge_members = HashMap::new();
-    for member in 0..candidate_sets.len() {
-        let assigned = ({
-            let mut visited = HashSet::new();
-            augment(
-                member,
-                (candidate_sets, forbidden),
-                &mut visited,
-                &mut edge_members,
-                ctx,
-            )
-        })?;
-        if !assigned {
-            return Ok(None);
-        }
-    }
-    let mut assignment = ctx.alloc_filled(candidate_sets.len(), 0, "f3d edge assignment")?;
-    for (edge, member) in edge_members {
-        assignment[member] = edge;
-    }
-    Ok(Some(assignment))
+/// A distinct edge for each member, out of its candidates.
+fn distinct_edges(candidate_sets: &[Vec<i64>]) -> Option<Matching<i64>> {
+    matching::complete(candidate_sets.len(), |member| {
+        candidate_sets[member].iter().copied()
+    })
 }
 
 /// Members of one construction operand group: `(identity, resolved edge slot,
@@ -2740,12 +2594,9 @@ fn deleted_boundary_edge_group_candidates(operands: &[&DesignEdgeOperand]) -> Op
 /// one perfect assignment; otherwise the group remains native. This handles a
 /// legacy group whose transition records consolidate one member's deletion
 /// while retaining the member-to-edge relation in the recipe references.
-fn contextual_deleted_edge_group_candidates(
-    operands: &[&DesignEdgeOperand],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<i64>>, CodecError> {
+fn contextual_deleted_edge_group_candidates(operands: &[&DesignEdgeOperand]) -> Option<Vec<i64>> {
     if operands.is_empty() {
-        return Ok(None);
+        return None;
     }
     let mut deleted = Vec::new();
     let mut has_deleted_member = false;
@@ -2756,25 +2607,25 @@ fn contextual_deleted_edge_group_candidates(
                 != operand.recipe_reference_contexts.len()
             || operand.recipe_reference_contexts.is_empty()
         {
-            return Ok(None);
+            return None;
         }
         for edge in &operand.deleted_boundary_edge_slots {
             if !operand.preceding_boundary_edge_slots.contains(edge)
                 || !operand.changed_boundary_edge_slots.contains(edge)
             {
-                return Ok(None);
+                return None;
             }
             deleted.push(*edge);
             has_deleted_member = true;
         }
     }
     if !has_deleted_member {
-        return Ok(None);
+        return None;
     }
     deleted.sort_unstable_by(Ord::cmp);
     deleted.dedup();
     if deleted.len() != operands.len() {
-        return Ok(None);
+        return None;
     }
 
     let mut candidate_sets = Vec::new();
@@ -2792,44 +2643,39 @@ fn contextual_deleted_edge_group_candidates(
         candidates.dedup();
         candidate_sets.push(candidates);
     }
-    let Some(mut assignment) = unique_bipartite_assignment(&candidate_sets, ctx)? else {
-        return Ok(None);
-    };
+    let mut assignment = unique_edges(&candidate_sets)?;
     assignment.sort_unstable_by(Ord::cmp);
-    Ok(Some(assignment))
+    Some(assignment)
 }
 
 fn shared_reference_deleted_edge_group_candidates(
     operands: &[&DesignEdgeOperand],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<i64>>, CodecError> {
-    let Some(first) = operands.first() else {
-        return Ok(None);
-    };
+) -> Option<Vec<i64>> {
+    let first = operands.first()?;
     let deleted = &first.transition_deleted_edge_slots;
     if deleted.len() != operands.len()
         || operands
             .iter()
             .any(|operand| operand.transition_deleted_edge_slots != *deleted)
     {
-        return Ok(None);
+        return None;
     }
     let mut candidate_sets = Vec::new();
     let mut covered = HashSet::new();
     for operand in operands {
         if resolved_edge_operand(operand).is_some_and(|edge| deleted.binary_search(&edge).is_err())
         {
-            return Ok(None);
+            return None;
         }
         let [first_side, second_side] = operand.recipe_reference_contexts.as_slice() else {
-            return Ok(None);
+            return None;
         };
         if operand.recipe_structure.is_none()
             || first_side.preceding_faces.len() != 1
             || second_side.preceding_faces.len() != 1
             || first_side.preceding_faces == second_side.preceding_faces
         {
-            return Ok(None);
+            return None;
         }
         let mut candidates = first_side
             .changed_reference_edge_slots
@@ -2844,16 +2690,15 @@ fn shared_reference_deleted_edge_group_candidates(
                 .iter()
                 .any(|edge| deleted.binary_search(edge).is_err())
         {
-            return Ok(None);
+            return None;
         }
         covered.extend(candidates.iter().copied());
         candidate_sets.push(candidates);
     }
-    if covered.len() != deleted.len() || bipartite_assignment(&candidate_sets, None, ctx)?.is_none()
-    {
-        return Ok(None);
+    if covered.len() != deleted.len() || distinct_edges(&candidate_sets).is_none() {
+        return None;
     }
-    Ok(Some(deleted.clone()))
+    Some(deleted.clone())
 }
 
 /// Resolve a legacy single-member treatment whose selected edge persists in
@@ -3528,24 +3373,21 @@ pub(in crate::design) fn treatment_edges(
     identity_operands: &[DesignEdgeIdentityOperand],
     previous_state_id: Option<i64>,
     treatment_radius: Option<f64>,
-) -> Result<GroupEdges, CodecError> {
-    crate::test_support::with_decode_context(|ctx| {
-        treatment_group(
-            group,
-            EdgeTreatmentInputs {
-                groups,
-                operands,
-                identity_operands,
-                vertex_operands: &[],
-                histories: &[],
-                previous_state_id,
-                treatment_radius,
-            },
-            None,
-            ctx,
-            &mut Vec::new(),
-        )
-    })
+) -> GroupEdges {
+    treatment_group(
+        group,
+        EdgeTreatmentInputs {
+            groups,
+            operands,
+            identity_operands,
+            vertex_operands: &[],
+            histories: &[],
+            previous_state_id,
+            treatment_radius,
+        },
+        None,
+        &mut Vec::new(),
+    )
 }
 
 #[cfg(test)]

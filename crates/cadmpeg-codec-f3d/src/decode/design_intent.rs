@@ -1366,7 +1366,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     )?;
     losses.extend(scope_history_losses);
     let mut edge_groups = crate::design::edge_resolve::group_edges::resolve(
-        ctx,
         crate::design::edge_resolve::group_edges::Sources {
             scopes: &design.design_parameter_scopes,
             groups: &design.design_construction_operand_groups,
@@ -1380,7 +1379,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         },
         (&design.asm_histories, &scope_histories),
         &mut losses,
-    )?;
+    );
 
     let scopes_ref = &design.design_parameter_scopes;
     let body_bindings_ref = &prereqs.design_body_bindings;

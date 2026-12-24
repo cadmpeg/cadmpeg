@@ -7,15 +7,14 @@ use crate::families::b5::graph::typed_face_records_from_records;
 use crate::families::b5::graph::typed_loop_records_from_records;
 use crate::families::b5::graph::vertex_refs::B5VertexRef;
 use crate::families::b5::graph::{
-    canonical_point, canonical_surface_id, counted_references, distance_squared,
-    edge_pcurve_parameter_values, edge_support_pcurve_references, face_surface_references,
-    incidence_vertex_coordinates, interval_end, loop_chain_closes,
-    loop_metadata as parse_loop_metadata, loop_references, loop_references_and_metadata,
-    parameter_incidence, parse_face_record, parse_loop, pcurve_parameter_domain,
-    sphere_great_circle_point, B5FaceRecord, B5IncidenceLane, B5LogicalVertex, B5Loop,
-    B5LoopMetadata, B5LoopMetadataExtension, B5OpaquePcurve, B5ParameterIncidence, B5Pcurve,
-    B5PcurveContext, B5PcurveParameterization, B5Record, B5SphereGreatCirclePcurve, B5Surface,
-    B5VertexIncidenceLink,
+    canonical_surface_id, counted_references, distance_squared, edge_pcurve_parameter_values,
+    edge_support_pcurve_references, face_surface_references, incidence_vertex_coordinates,
+    interval_end, loop_chain_closes, loop_metadata as parse_loop_metadata, loop_references,
+    loop_references_and_metadata, parameter_incidence, parse_face_record, parse_loop,
+    pcurve_parameter_domain, sphere_great_circle_point, B5FaceRecord, B5IncidenceLane,
+    B5LogicalVertex, B5Loop, B5LoopMetadata, B5LoopMetadataExtension, B5OpaquePcurve,
+    B5ParameterIncidence, B5Pcurve, B5PcurveContext, B5PcurveParameterization, B5Record,
+    B5SphereGreatCirclePcurve, B5Surface, B5VertexIncidenceLink,
 };
 use crate::families::b5::tests::test_loop_members;
 use crate::families::b5::tests::test_loop_metadata;
@@ -114,7 +113,7 @@ fn bind_edge_vertices(
 ) -> BTreeMap<u32, [usize; 2]> {
     crate::test_support::with_service_context(|ctx| {
         let endpoints = super::super::member_endpoints(ctx, loops, geometry)?;
-        super::super::bind_edge_vertices(loops, &endpoints, points)
+        Ok(super::super::bind_edge_vertices(loops, &endpoints, points))
     })
     .expect("bind edge vertices")
 }
@@ -139,10 +138,6 @@ fn bind_native_vertices(
         native_coordinates,
         points.to_vec(),
     )
-}
-
-fn point_index(points: &[cadmpeg_ir::units::FinitePoint3]) -> HashMap<[i64; 3], Vec<usize>> {
-    super::super::point_index(points).expect("compute the point index")
 }
 
 use super::super::merge_pcurve_candidate;
