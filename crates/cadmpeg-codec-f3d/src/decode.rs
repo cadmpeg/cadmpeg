@@ -405,7 +405,9 @@ fn design_projection_gaps(
         .filter_map(|owner| {
             let stream = crate::ids::native_stream(owner.id())?;
             let item = u64::from(owner.scope_record_index());
-            (scope_keys.contains(&(stream, owner.scope_record_index()))
+            // The legacy 68-byte owner form names no scope.
+            (owner.scope_record_index() == 0
+                || scope_keys.contains(&(stream, owner.scope_record_index()))
                 || item_owners.contains(&(stream, item, u64::from(owner.record_index()))))
             .then_some((stream, owner.record_index()))
         })
@@ -644,7 +646,8 @@ fn design_projection_gaps(
                 let Some(stream) = crate::ids::native_stream(&parameter.id) else {
                     return true;
                 };
-                !resolved_owners.contains(&(stream, owner_record_index))
+                !parameter.flags().detached
+                    && !resolved_owners.contains(&(stream, owner_record_index))
             })
             .count(),
         untyped_parameter_units: crate::design::parameters::untyped_parameter_unit_count(
@@ -984,7 +987,7 @@ fn report_parameter_findings(report: &mut DecodeBody, prereqs: &prereqs::Product
             &prereqs.design_parameter_header_flags,
             F3dLossCode::ParameterHeaderFlagUninterpreted,
             "parameter(s)",
-            "set the header flag at offset 21; the flag is not interpreted (f3d-open-items.md DR-1007).",
+            "set the header flag at offset 21, and no sheet-metal rule record names them; the flag is not interpreted (f3d-open-items.md DR-1007).",
         ),
         (
             &prereqs.design_parameter_owner_trailer_flags,
@@ -1016,6 +1019,30 @@ fn report_unparsed_parameter_owners(report: &mut DecodeBody, count: usize) {
             ),
         );
     }
+}
+
+/// The stream and record of each paste object whose owned `Base Feature`
+/// scope states the source and the copy of every pasted body.
+fn stated_paste_objects(
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+) -> std::collections::HashSet<(Option<&str>, u32)> {
+    scopes
+        .iter()
+        .filter_map(|scope| {
+            let construction = scope.base_feature_construction()?;
+            let object = construction.timeline_owner()?;
+            (construction.copy_source_suffixes().len() != 0)
+                .then(|| (crate::ids::native_stream(&scope.id), object))
+        })
+        .collect()
+}
+
+/// Whether `scope` is one of the paste objects `stated`.
+fn is_stated_paste(
+    stated: &std::collections::HashSet<(Option<&str>, u32)>,
+    scope: &crate::records::feature::scope::DesignParameterScope,
+) -> bool {
+    stated.contains(&(crate::ids::native_stream(&scope.id), scope.record_index))
 }
 
 fn report_design_projection_gaps(
@@ -1164,8 +1191,10 @@ fn report_design_projection_gaps(
         Ok(())
     };
     let mut uninterpreted_scopes = 0;
+    let stated_pastes = stated_paste_objects(&native.design_parameter_scopes);
     for scope in &native.design_parameter_scopes {
-        if scope.occurrence_transfer.is_none()
+        if !is_stated_paste(&stated_pastes, scope)
+            && scope.occurrence_transfer.is_none()
             && scope.occurrence_transfer_intent.is_none()
             && scope.captured_positions.is_none()
             && scope.payload().is_uninterpreted()
@@ -2133,11 +2162,11 @@ impl<'a> F3dDecodeSession<'a> {
     /// Note design content held in typed native envelopes whose payload the
     /// decoder did not interpret.
     fn note_uninterpreted_design(&mut self) {
-        if self
-            .native
-            .design_parameter_scopes
-            .iter()
-            .any(|scope| scope.payload().is_uninterpreted())
+        let stated_pastes = stated_paste_objects(&self.native.design_parameter_scopes);
+        let uninterpreted_scope = self.native.design_parameter_scopes.iter().any(|scope| {
+            scope.payload().is_uninterpreted() && !is_stated_paste(&stated_pastes, scope)
+        });
+        if uninterpreted_scope
             || self
                 .native
                 .sketch_curve_identities
@@ -2718,6 +2747,16 @@ impl<'a> F3dDecodeSession<'a> {
             .losses
             .extend(crate::design::decode::joint_motion::motion_record_loss(
                 &prereqs.design_ungrammatical_motions,
+            ));
+        self.report
+            .losses
+            .extend(crate::design::decode::joint_motion::unnamed_motion_loss(
+                &prereqs.design_unnamed_motions,
+            ));
+        self.report
+            .losses
+            .extend(crate::design::decode::joint_motion::external_motion_loss(
+                &prereqs.design_external_motions,
             ));
         let joint_placed = crate::design::assembly::joint_placed_identity_occurrences(
             &self.ir.model.occurrences,

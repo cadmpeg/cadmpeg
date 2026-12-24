@@ -134,7 +134,7 @@ fn parse_derivation(payload: &[u8], version: u32) -> Option<Parsed> {
     any_reference(payload, &mut cursor)?;
     match payload.get(cursor..cursor + 3)? {
         [0, 0, _] => cursor += 2,
-        [1, 0, 0] => cursor += 3,
+        [1, 0, 0] | [1, 1, 0 | 1] => cursor += 3,
         _ => return None,
     }
     any_reference(payload, &mut cursor)?;
@@ -154,7 +154,7 @@ fn parse_derivation(payload: &[u8], version: u32) -> Option<Parsed> {
 }
 
 /// The result record indexes of the result map `payload`, in stored order,
-/// with `None` for an entry that names no result.
+/// with `None` for an entry with all bits set.
 fn parse_result_map(payload: &[u8]) -> Option<Vec<Option<u32>>> {
     if payload.get(result_map::ZERO_RUN..result_map::RESULT_COUNT) != Some(&[0; 10][..]) {
         return None;

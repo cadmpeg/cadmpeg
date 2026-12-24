@@ -1668,8 +1668,24 @@ pub(crate) fn legacy_placement_metadata_native(source: &XrefPlacementSource) -> 
     legacy_external_placement_details(&source.frame_bytes).is_some()
 }
 
+/// Whether the occurrence that `reference` places is grounded to its parent
+/// component. `None` where its placement record states no value.
+pub(crate) fn grounded_to_parent(reference: &XrefReference) -> Option<bool> {
+    let source = reference.placement_source.as_ref()?;
+    legacy_external_placement_details(&source.frame_bytes)?.grounded_to_parent
+}
+
+/// The number after the colon in the browser name of the occurrence that
+/// `reference` places. `None` where its placement record states no number.
+pub(crate) fn instance_ordinal(reference: &XrefReference) -> Option<u32> {
+    let source = reference.placement_source.as_ref()?;
+    legacy_external_placement_details(&source.frame_bytes).map(|details| details.ordinal)
+}
+
 struct LegacyExternalPlacementDetails<'a> {
     carrier_record_index: u64,
+    /// The one-based number of the occurrence among those of its component.
+    ordinal: u32,
     occurrence_guid: crate::records::mesh::DesignRelaxedGuidText,
     occurrence_guid_offset: usize,
     owner: u64,
@@ -1681,6 +1697,9 @@ struct LegacyExternalPlacementDetails<'a> {
     lead: usize,
     /// The byte before the ordinal of a compact placement that stores one.
     ordinal_prefix: Option<u8>,
+    /// Whether the occurrence is grounded to its parent component. A compact
+    /// placement states no value.
+    grounded_to_parent: Option<bool>,
     leading_null_discriminator_assumed: bool,
     leading_target_differs_assumed: bool,
 }
@@ -1792,9 +1811,7 @@ fn compact_legacy_members<'a>(
     ordinal_prefix: Option<u8>,
 ) -> Option<LegacyExternalPlacementDetails<'a>> {
     let mut at = at;
-    if View::u32_le_at(body, at)? == 0 {
-        return None;
-    }
+    let ordinal = View::u32_le_at(body, at).filter(|ordinal| *ordinal != 0)?;
     at += 4;
     let (metadata_guid, next) = lp_utf16_bounded_view(body, at, 36..=36)?;
     if !metadata_guid.is_guid_relaxed() {
@@ -1845,6 +1862,7 @@ fn compact_legacy_members<'a>(
     };
     (owner != 0 && at == body.len()).then_some(LegacyExternalPlacementDetails {
         carrier_record_index: View::u64_le_at(body, legacy_prefix::ENTITY)?,
+        ordinal,
         occurrence_guid,
         occurrence_guid_offset,
         owner,
@@ -1854,6 +1872,7 @@ fn compact_legacy_members<'a>(
         transform_offset,
         lead: 0,
         ordinal_prefix,
+        grounded_to_parent: None,
         leading_null_discriminator_assumed: false,
         leading_target_differs_assumed: false,
     })
@@ -1914,6 +1933,7 @@ fn legacy_leading_path_placement_details(
     let units = usize::try_from(legacy_identity_tail::ROLE_LENGTH_VALUE).ok()?;
     Some(LegacyExternalPlacementDetails {
         carrier_record_index: details.carrier_record_index,
+        ordinal: details.ordinal,
         occurrence_guid: details.occurrence_guid,
         occurrence_guid_offset: details.occurrence_guid_offset.checked_add(lead)?,
         owner: details.owner,
@@ -1926,6 +1946,7 @@ fn legacy_leading_path_placement_details(
         },
         lead,
         ordinal_prefix: None,
+        grounded_to_parent: details.grounded_to_parent,
         leading_null_discriminator_assumed,
         leading_target_differs_assumed,
     })
@@ -1977,10 +1998,11 @@ fn legacy_attributed_placement_generation(
     };
     let members = body.get(members_start..members_start + legacy_members::LEN + leading_len)?;
     let control = View::u16_le_at(members, legacy_members::CONTROL)?;
+    let ordinal = View::u32_le_at(members, legacy_members::ORDINAL)?;
     if (control != legacy_members::CONTROL_VALUE
         && !(control == legacy_identity_control::CONTROL_VALUE
             && (leading_placement || properties.count() != 0)))
-        || View::u32_le_at(members, legacy_members::ORDINAL)? == 0
+        || ordinal == 0
         || members.get(member_offset(legacy_members::REFERENCE_SEPARATOR))
             != Some(&legacy_members::REFERENCE_SEPARATOR_VALUE)
     {
@@ -2069,6 +2091,7 @@ fn legacy_attributed_placement_generation(
     let tracking_units = usize::try_from(legacy_members::TRACKING_GUID_LENGTH_VALUE).ok()?;
     Some(LegacyExternalPlacementDetails {
         carrier_record_index: View::u64_le_at(body, legacy_prefix::ENTITY)?,
+        ordinal,
         occurrence_guid: lp_utf16_bounded_view(
             members,
             member_offset(legacy_members::TRACKING_GUID_LENGTH),
@@ -2088,6 +2111,7 @@ fn legacy_attributed_placement_generation(
         transform_offset: transform.map(|_| tail_start + legacy_matrix_tail::MATRIX),
         lead: 0,
         ordinal_prefix: None,
+        grounded_to_parent: Some(control == legacy_identity_control::CONTROL_VALUE),
         leading_null_discriminator_assumed: false,
         leading_target_differs_assumed: false,
     })
@@ -2632,9 +2656,14 @@ fn placement_matrix_and_tail_with(
     None
 }
 
+/// The tag byte of a closing run that stores the numbers of its occurrences.
+pub(crate) const NUMBERED_CHAIN: u8 = 3;
+
 struct ClosingOccurrenceChain<'a> {
     references: View<'a>,
     count: usize,
+    /// The number of occurrence numbers of a run without references.
+    numbers: u32,
 }
 
 fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_>> {
@@ -2656,9 +2685,15 @@ fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_
     for _ in 0..count {
         take_reference(body, &mut end)?;
     }
+    let numbers = if count == 0 && body.get(end) == Some(&NUMBERED_CHAIN) {
+        View::u32_le_at(body, end + 1)?
+    } else {
+        0
+    };
     Some(ClosingOccurrenceChain {
         references: view.child(start, end)?,
         count,
+        numbers,
     })
 }
 
@@ -3365,8 +3400,9 @@ impl OwnedPathPose {
 
 /// Parse a component-path carrier whose path is the referenced design's root
 /// component (a cross-document element or legacy target element), this
-/// document's occurrence placement, and one or more of its local owners. A path
-/// without owners takes them from its closing occurrence chain.
+/// document's occurrence placement, and one or more of its local owners,
+/// with the placement before or after the owners. A path without owners takes
+/// them from its closing occurrence chain.
 pub(crate) fn owned_component_path_pose(
     body: &[u8],
     serializer_magic: Option<u32>,
@@ -3399,16 +3435,24 @@ pub(crate) fn owned_component_path_pose(
             (component, placement, owners)
         };
         let (_, role) = cross_document_target(component, ROOT_COMPONENT_TYPE_GUID)?;
-        let placement_record_index = typed_local_placement(placement)?;
-        if owners.is_empty() || placement_record_index == 0 || body.get(at) != Some(&0) {
+        if owners.is_empty() || body.get(at) != Some(&0) {
             return None;
         }
-        let owner_record_indices = owners
-            .iter()
-            .map(|(owner, _)| typed_local_placement(owner))
+        let locals = std::iter::once(placement)
+            .chain(owners.iter().map(|(owner, _)| owner))
+            .map(typed_local_placement)
             .collect::<Option<Vec<_>>>()?;
-        let ClosedPlacement { transform, .. } =
-            component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
+        let ClosedPlacement {
+            transform,
+            tail_offset,
+        } = component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
+        // The path lists the placement before or after its owners. The closing
+        // chain, outermost first and target last, tells the two orders apart; a
+        // chain of other elements leaves the placement-first reading.
+        let chain = closing_local_prefix(body, tail_offset)
+            .and_then(|chain| resolve_legacy_local_chain(&locals, Some(&chain)))
+            .or_else(|| resolve_legacy_local_chain(&locals, None));
+        let (placement_record_index, owner_record_indices) = chain?;
         return Some(OwnedPathPose {
             carrier_record_index: View::u64_le_at(body, 7)?,
             role: role.to_owned(),
@@ -3788,11 +3832,15 @@ pub(crate) fn component_path_matches(
 }
 
 /// Whether the closing occurrence chain of a component path ends at the local
-/// record `target`.
-fn closing_chain_ends_at(body: &[u8], target: u64) -> bool {
+/// record `target`. A chain of occurrence numbers ends at any record: the ACT
+/// instance records that bind the numbers are not part of the path.
+fn closing_chain_can_end_at(body: &[u8], target: u64) -> bool {
     let Some(chain) = component_path_closing_chain(body) else {
         return false;
     };
+    if chain.numbers != 0 {
+        return true;
+    }
     let mut at = 0;
     (0..chain.count)
         .map_while(|_| take_reference(chain.references.window(), &mut at))
@@ -3802,7 +3850,7 @@ fn closing_chain_ends_at(body: &[u8], target: u64) -> bool {
 
 /// Re-read a local occurrence's retained current pose through the carrier
 /// parser and require it to name this occurrence's component and carrier. A
-/// superseded pose has a closing chain that ends at the carrier.
+/// superseded pose has a closing chain that can end at the carrier.
 pub(crate) fn local_current_pose_matches(
     occurrence: &crate::records::feature::assembly_features::DesignComponentOccurrence,
 ) -> bool {
@@ -3810,7 +3858,7 @@ pub(crate) fn local_current_pose_matches(
         return true;
     };
     if current.superseded
-        && !closing_chain_ends_at(&current.frame_bytes, u64::from(occurrence.record_index))
+        && !closing_chain_can_end_at(&current.frame_bytes, u64::from(occurrence.record_index))
     {
         return false;
     }
