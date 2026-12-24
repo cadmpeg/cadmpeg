@@ -19,7 +19,7 @@ use super::binding_histories::{
 };
 use crate::history_records::fast_map::{FastMap, FastSet};
 use crate::history_records::states::{
-    bound_scope_history, effective_scope_previous_history_state_id, unique_history_state,
+    effective_scope_previous_history_state_id, histories_of_scope, unique_history_state,
     unique_history_state_pair,
 };
 use crate::history_records::{AsmHistoricalEdgeSample, AsmHistoricalFaceSample, AsmHistory};
@@ -66,11 +66,7 @@ pub(crate) fn bind(
     let mut jobs = Vec::new();
     for (position, scope) in scopes.iter().enumerate() {
         let all = &*histories;
-        let bound = bound_scope_history(&scope.id, scope_histories, all);
-        if bound.is_none() && scope_histories.contains_key(&scope.id) {
-            continue;
-        }
-        let histories = bound.map_or(all, std::slice::from_ref);
+        let histories = histories_of_scope(&scope.id, scope_histories, all);
         let mut read = requests.get(&position).cloned().unwrap_or_default();
         let first = makes_solid(&scope.kind())
             .then(|| effective_scope_previous_history_state_id(scope, histories))
@@ -260,11 +256,11 @@ fn bind_placement_faces(
     scope_histories: &HashMap<String, String>,
 ) {
     for scope in scopes {
-        let bound = bound_scope_history(&scope.id, scope_histories, histories);
-        if bound.is_none() && scope_histories.contains_key(&scope.id) {
+        let held = histories_of_scope(&scope.id, scope_histories, histories);
+        if held.is_empty() {
             continue;
         }
-        let slot = placement_face(scope, bound.map_or(histories, std::slice::from_ref));
+        let slot = placement_face(scope, held);
         if let Some(selection) = scope
             .hole_construction_mut()
             .and_then(|construction| construction.face_selection.as_mut())
@@ -402,11 +398,10 @@ fn direct_placement_face(
     {
         return None;
     }
-    let bound = bound_scope_history(&scope.id, scope_histories, histories);
-    if bound.is_none() && scope_histories.contains_key(&scope.id) {
-        return None;
-    }
-    placement_plane(scope, bound.map_or(histories, std::slice::from_ref))
+    placement_plane(
+        scope,
+        histories_of_scope(&scope.id, scope_histories, histories),
+    )
 }
 
 /// The face slot that the face selection of a Hole names in its input state,

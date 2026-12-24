@@ -19,7 +19,7 @@ use crate::records::{
     indexed_features, Feature, FeatureHistory, FeatureInputClass, FeatureInputLane,
     FeatureInputName,
 };
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{unique_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -131,20 +131,18 @@ pub(super) fn reference_planes(
     let mut known_reference_plane_sources = Vec::new();
     for history in histories {
         let mut sources = HashSet::new();
-        let mut by_source = HashMap::new();
         let mut reference_sources = HashSet::new();
-        for (index, feature) in history.features.iter().enumerate() {
+        for feature in &history.features {
             let Some(source) = feature.source_value() else {
                 continue;
             };
             sources.insert(source);
-            by_source.insert(source, index);
             if classify(feature) == Some(FeatureClass::ReferencePlane) {
                 reference_sources.insert(source);
             }
         }
         known_sources.push(sources);
-        features_by_source.push(by_source);
+        features_by_source.push(history.features_by_source());
         known_reference_plane_sources.push(reference_sources);
     }
     for lane in lanes {
@@ -204,12 +202,15 @@ pub(super) fn reference_planes(
                     at: start + relative_offset,
                     identity: PlaneFaceIdentity::Alias { identity, owner },
                 });
-                if let Some(&target) = features_by_source[history_index].get(&owner) {
-                    let target = &histories[history_index].features[target].id;
+                if let Some(owner) = features_by_source[history_index]
+                    .get(&owner)
+                    .copied()
+                    .flatten()
+                {
                     face_owner_candidates
                         .entry(key)
                         .or_default()
-                        .push(target.clone());
+                        .push(owner.id.clone());
                 }
             }
             if let Some((relative_offset, components)) =
@@ -1566,20 +1567,15 @@ pub(crate) fn enrich_history_sketch_block_references(
     supplemental_lanes: &[FeatureInputLane],
 ) {
     for history in histories {
-        let mut by_source = HashMap::<u32, Option<(usize, NativeClassKind)>>::new();
-        for (feature_index, feature) in history.features.iter().enumerate() {
-            let Some(source) = feature.source_value() else {
-                continue;
-            };
-            let identity = (
-                feature_index,
-                native_object_class(feature.input_class.as_deref().unwrap_or_default()),
-            );
-            by_source
-                .entry(source)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(identity));
-        }
+        let by_source = unique_index(history.features.iter().enumerate().filter_map(
+            |(feature_index, feature)| {
+                let class = feature.input_class.as_deref().unwrap_or_default();
+                Some((
+                    feature.source_value()?,
+                    (feature_index, native_object_class(class)),
+                ))
+            },
+        ));
         let mut candidates = HashMap::<usize, Vec<u32>>::new();
         // Definitions that only a definition index names, for instances with no other candidate.
         let mut indexed = HashMap::<usize, Vec<u32>>::new();
@@ -2378,17 +2374,12 @@ fn reference_axis_frame_key((origin, direction): &(Point3, Vector3)) -> [u64; 6]
 struct ReferenceAxisTriad([usize; 3], [[u32; 2]; 3]);
 
 fn legacy_reference_axis_triads(features: &[crate::records::Feature]) -> Vec<ReferenceAxisTriad> {
-    let mut by_source = HashMap::<u32, Option<usize>>::new();
-    for (index, feature) in features.iter().enumerate() {
-        let Some(source) = feature.source_value() else {
-            continue;
-        };
-        if let Some(existing) = by_source.get_mut(&source) {
-            *existing = None;
-        } else {
-            by_source.insert(source, Some(index));
-        }
-    }
+    let by_source = unique_index(
+        features
+            .iter()
+            .enumerate()
+            .filter_map(|(index, feature)| Some((feature.source_value()?, index))),
+    );
     let mut triads = Vec::new();
     for first in features {
         let Some(source) = first.source_value() else {

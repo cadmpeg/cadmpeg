@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, HashSet};
 const EPS_VALUE: f64 = 1.0e-9;
 const EPS_COORD: f64 = 1.0e-9;
 
-#[test]
-fn legacy_offset_plane_face_alias_requires_the_complete_nested_record() {
+/// The record that names the face `0x4c41ac95` of the feature `owner`.
+fn face_alias(owner: u32) -> Vec<u8> {
     let mut body = vec![0; 115];
     body[..2].copy_from_slice(&0x802d_u16.to_le_bytes());
     body[2..6].copy_from_slice(&2u32.to_le_bytes());
@@ -25,9 +25,15 @@ fn legacy_offset_plane_face_alias_requires_the_complete_nested_record() {
     body[73..77].copy_from_slice(&0x4c41_ac95_u32.to_le_bytes());
     body[77..83].copy_from_slice(&[0, 0, 3, 0, 0, 0]);
     body[83..87].copy_from_slice(&1u32.to_le_bytes());
-    body[91..95].copy_from_slice(&175u32.to_le_bytes());
+    body[91..95].copy_from_slice(&owner.to_le_bytes());
     body[99..103].copy_from_slice(&3u32.to_le_bytes());
     body[107..115].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]);
+    body
+}
+
+#[test]
+fn legacy_offset_plane_face_alias_requires_the_complete_nested_record() {
+    let mut body = face_alias(175);
 
     assert_eq!(
         legacy_offset_plane_face_alias(&body),
@@ -412,6 +418,47 @@ fn stored_offset_plane(
     )
     .unwrap();
     (datums.planes.remove("plane").unwrap(), distance.get())
+}
+
+#[test]
+fn a_face_alias_names_the_one_feature_that_states_its_owner() {
+    let record = |id: &str, tag: &str, source| Feature {
+        xml_tag: tag.into(),
+        source_id: FeatureSource::from_value(source),
+        ..crate::test_support::history::bare_feature(id)
+    };
+    let plane = Feature {
+        input_class: Some("moRefPlane_c".into()),
+        ..record("Plane9", "Feature", 9)
+    };
+    let mut lane = offset_plane_lane([0.0; 3], None);
+    let mut payload = name_record(0x8040, "Plane9");
+    payload.extend_from_slice(&face_alias(31));
+    lane.native_payload = payload.into();
+    let owner = |others: &[Feature]| {
+        let histories = [crate::records::FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: [std::slice::from_ref(&plane), others].concat(),
+        }];
+        super::super::reference_planes(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &histories,
+            std::slice::from_ref(&lane),
+            None,
+        )
+        .unwrap()["Plane9"]
+            .face_owner
+            .clone()
+    };
+    let cut = record("cut", "Cut", 31);
+    let layer = record("layer", "Layer", 31);
+    let sketch = record("sketch", "Sketch", 31);
+    assert_eq!(owner(&[cut.clone(), layer]).as_deref(), Some("cut"));
+    assert_eq!(owner(&[cut, sketch]), None);
 }
 
 /// The stored metres of the `D1` parameter object give the distance in an

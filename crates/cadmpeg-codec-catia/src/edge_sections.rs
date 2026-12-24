@@ -32,7 +32,7 @@ use cadmpeg_ir::topology::{EdgeCarrier, ParameterInterval, PcurveUse, Sense};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::AnnotationBuilder;
 
-use crate::families::freeform::rolling_ball_patch::fit_edge_with_error;
+use crate::families::freeform::rolling_ball_patch::fit_refusable_edge;
 use crate::loss::CatiaLossCode;
 
 mod exact;
@@ -804,23 +804,13 @@ fn fitted_lift(
 ) -> Result<Option<Completed>, CodecError> {
     let linear = collinear_curve(range, &at)?;
     let is_linear = linear.is_some();
-    let fit_curve = || -> Result<Option<cadmpeg_ir::geometry::nurbs::NurbsCurve>, CodecError> {
-        let refused = std::cell::RefCell::new(None);
-        let curve = fit_edge_with_error(
+    let fit_curve = || {
+        fit_refusable_edge(
             range.endpoints(),
-            |parameter| match at(parameter) {
-                Ok(point) => point.map(<[f64; 3]>::from),
-                Err(limit) => {
-                    refused.replace(Some(limit));
-                    None
-                }
-            },
+            &[],
+            |parameter| Ok::<_, ResourceLimit>(at(parameter)?.map(<[f64; 3]>::from)),
             fit::FIT_TARGET_MM,
-        );
-        if let Some(limit) = refused.into_inner() {
-            return Err(limit.into());
-        }
-        Ok(curve)
+        )
     };
     let Some(mut geometry) = (match linear {
         Some(curve) => Some(SolvedCurveGeometry::Nurbs(curve)),

@@ -2469,7 +2469,10 @@ fn object_stream_vertex_row_ranges_from_records(
     let mut ranges = records
         .iter()
         .filter_map(crate::wire::records::ConsolidatedRecord::range)
-        .chain(crate::families::b5::graph::framed_ranges(data))
+        .chain(
+            crate::families::object_frames::object_stream_frames(data)
+                .map(|frame| frame.start..frame.end),
+        )
         .collect::<Vec<_>>();
     if ranges.is_empty() {
         return Vec::new();
