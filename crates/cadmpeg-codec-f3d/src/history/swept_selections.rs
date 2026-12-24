@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use crate::design::profiles::{
     PlanarProfileRef, ProfileRef, SketchProfileLoops, SketchProfileRegion,
 };
-use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -497,7 +497,7 @@ pub(crate) fn bind_operand_regions(
         if !separate.is_empty() {
             let others = other_profile_members(scope, separate, sources.groups);
             losses.extend(separate_profile_losses(
-                scope.record_index,
+                &crate::record_ids::neutral_feature_id(scope),
                 separate,
                 &bound,
                 others,
@@ -562,11 +562,11 @@ fn other_profile_members(
         .count()
 }
 
-/// The losses of the Extrude scope at `scope`, whose `operands` name several
+/// The losses of the Extrude `feature`, whose `operands` name several
 /// sketches. `bound` holds the regions that are read, and `others` counts the
 /// further members of the profile.
 fn separate_profile_losses(
-    scope: u32,
+    feature: &FeatureId,
     operands: &[DesignSketchProfileOperand],
     bound: &[DesignProfileRegions],
     others: usize,
@@ -583,18 +583,18 @@ fn separate_profile_losses(
     let mut losses = Vec::new();
     if read > 1 {
         losses.push(F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed.note(format!(
-            "Extrude scope record {scope} is read to extrude the regions of {read} of its {listed} Sketch-profile operands together; the operands name several Sketches (DR-165)."
+            "Feature {feature} is read to extrude the regions of {read} of its {listed} Sketch-profile operands together; the operands name several Sketches (DR-165)."
         )));
     }
     if read < listed {
         losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
-            "Extrude scope record {scope} keeps {} of its {listed} Sketch-profile operands as native picks, because their regions are not read (DR-165).",
+            "Feature {feature} keeps {} of its {listed} Sketch-profile operands as native picks, because their regions are not read (DR-165).",
             listed - read
         )));
     }
     if others > 0 {
         losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
-            "The profile of Extrude scope record {scope} states {others} further member(s) beside its {listed} Sketch-profile operands, each as a pick of its own; how the Extrude combines them with the Sketch regions is not resolved (DR-165)."
+            "The profile of Feature {feature} states {others} further member(s) beside its {listed} Sketch-profile operands, each as a pick of its own; how the Extrude combines them with the Sketch regions is not resolved (DR-165)."
         )));
     }
     losses
