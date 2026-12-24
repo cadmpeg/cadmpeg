@@ -3,6 +3,7 @@
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::document::procedural::ProceduralAdmission;
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 
 pub(super) mod arc_bounds;
 pub(super) mod cylindrical_arcs;
@@ -12,14 +13,14 @@ pub(super) mod sphere_lunes;
 use super::{
     annotate, cgm_source, circle_parameter_range_from_surface_branch, face_surface, ordered_range,
     point_on_nurbs_surface, rational_pcurve_arc, standard_id,
-    standard_native_support_endpoint_pair, unit_vector, unwrap_angle, AnnotationBuilder, Body,
-    BodyId, BodyKind, CadIr, CodecError, Curve, CurveGeometry, CurveId, DecodeContext,
-    DirectedParameterRange, Exactness, FamilyEntityAdmission, FinitePoint3, FiniteVector3, HashMap,
-    IntcurveSupportContext, IntcurveSupportSide, NurbsCurve, OrthonormalFrame3, PcurveGeometry,
-    Point, Point2, Point3, PositiveLength, ProceduralCurve, ProceduralCurveDefinition,
-    ProceduralCurveId, ProceduralSurface, ProceduralSurfaceId, Region, RegionId, Shell, ShellId,
-    SolvedCurveGeometry, SolvedSurfaceGeometry, StandardEdgeSupport, SupportPcurve, Surface,
-    SurfaceGeometry, SurfaceId, UnitVector3, UnknownId, Vector3, ANALYTIC_CURVE_ENDPOINT_TOLERANCE,
+    standard_native_support_endpoint_pair, unit_vector, unwrap_angle, AnnotationBuilder, BodyId,
+    CadIr, CodecError, Curve, CurveGeometry, CurveId, DecodeContext, DirectedParameterRange,
+    Exactness, FamilyEntityAdmission, FinitePoint3, FiniteVector3, HashMap, IntcurveSupportContext,
+    IntcurveSupportSide, NurbsCurve, OrthonormalFrame3, PcurveGeometry, Point, Point2, Point3,
+    PositiveLength, ProceduralCurve, ProceduralCurveDefinition, ProceduralCurveId,
+    ProceduralSurface, ProceduralSurfaceId, RegionId, ShellId, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, StandardEdgeSupport, SupportPcurve, Surface, SurfaceGeometry, SurfaceId,
+    UnitVector3, UnknownId, Vector3, ANALYTIC_CURVE_ENDPOINT_TOLERANCE,
     CYLINDER_CYLINDER_CONIC_TOLERANCE, CYLINDER_PLANE_CONIC_TOLERANCE,
     EPS_STANDARD_DECODE_COARSE_GEOMETRY, EPS_STANDARD_DECODE_GEOMETRY,
     SPHERE_CENTER_COINCIDENCE_TOLERANCE, SPHERE_SECTION_ENDPOINT_TOLERANCE,
@@ -200,23 +201,6 @@ pub(super) fn attach_free_vertices(
         &cadmpeg_ir::identity_namespace!("catia", "standard", "shell"),
         cadmpeg_ir::identity_key!("unbound-points"),
     );
-    admission.charge()?;
-    let mut free_vertices = Vec::new();
-    for vertex in &ir.geometry.vertices {
-        let id = vertex.id.clone();
-        free_vertices.push(id);
-    }
-    if free_vertices.is_empty() {
-        return Err(cadmpeg_core::CodecError::malformed(
-            cadmpeg_ir::members::BodySelectionError::Empty,
-        ));
-    }
-    let shell = Shell::with_members(
-        shell_id.clone(),
-        region_id.clone(),
-        Vec::new(),
-        free_vertices,
-    );
     for key in [
         cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
         cadmpeg_ir::annotations::AnnotationKey::from(&region_id),
@@ -231,23 +215,24 @@ pub(super) fn attach_free_vertices(
             Exactness::Inferred,
         )?;
     }
-    admission.charge()?;
-    let body_id_copy = body_id.clone();
-    ir.geometry.bodies.push(Body {
-        id: body_id_copy,
-        kind: BodyKind::Wire,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-    admission.charge()?;
-    let region_shells = vec![shell_id];
-    ir.geometry
-        .regions
-        .push(Region::new(region_id, body_id, region_shells));
-    ir.geometry.shells.push(shell);
+    let free_vertices = ir
+        .geometry
+        .vertices
+        .iter()
+        .map(|vertex| vertex.id.clone())
+        .collect();
+    for _ in 0..3 {
+        admission.charge()?;
+    }
+    ir.geometry.push_wire_body(
+        WireBodyIds {
+            body: body_id,
+            region: region_id,
+            shell: shell_id,
+        },
+        Vec::new(),
+        free_vertices,
+    );
     Ok(())
 }
 
@@ -399,10 +384,7 @@ pub(super) fn standard_pcurve_geometry(
                     witness_arc_end(range[0], short_end, angle)
                 })
                 .unwrap_or(short_end);
-            (
-                ordered_range([range[0], end]),
-                witness.is_some() && end < range[0],
-            )
+            (ordered_range([range[0], end]), end < range[0])
         };
         let Some(mut geometry) = rational_pcurve_arc(
             [center_uv.u, center_uv.v],

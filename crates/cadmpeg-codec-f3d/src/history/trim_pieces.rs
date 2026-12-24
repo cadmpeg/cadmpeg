@@ -139,6 +139,7 @@ fn left_numbers(
     )| {
         name.token == stored.token
             && name.token_integer == stored.token_integer
+            && name.discriminator == stored.discriminator
             && name.design_references == stored.design_references
     };
     (names_piece(piece, first)
