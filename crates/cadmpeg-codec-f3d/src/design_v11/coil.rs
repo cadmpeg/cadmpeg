@@ -14,6 +14,7 @@ use cadmpeg_ir::design::options::{BodyForm, Hand, NativeOptions, SolidOutput, Ta
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::geometry::parallel::planes;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::Exactness;
 
@@ -149,11 +150,12 @@ fn placement(
         .or_else(|| stored.transform.as_ref().map(|stored| stored.transform))
         .map(Frame::from);
     let resolved = frame.and_then(|frame| {
-        if reversed {
-            frame.turned_about_x().coordinate_system()
+        let advancing = if reversed {
+            frame.turned_about_x()
         } else {
-            frame.coordinate_system()
-        }
+            frame
+        };
+        advancing.coordinate_system(&source.read.tolerances)
     });
     if reversed && resolved.is_some() {
         source.mark("value.helix.placement.resolved", Exactness::Derived);
@@ -167,7 +169,7 @@ fn placement(
             Some(match pick {
                 Some((pick, plane)) => {
                     if !frame
-                        .and_then(Frame::plane)
+                        .and_then(|frame| frame.plane(&source.read.tolerances))
                         .is_some_and(|base| coplanar(&base, &plane))
                     {
                         source.assume(
@@ -196,15 +198,12 @@ fn placement(
 fn coplanar(left: &PlaneValue, right: &PlaneValue) -> bool {
     const EPS_NORMAL: f64 = 1.0e-9;
     const EPS_DISTANCE_MM: f64 = 1.0e-6;
-    let normal = *right.normal.as_raw();
-    left.normal.as_raw().cross(normal).norm() <= EPS_NORMAL
-        && left
-            .origin
-            .get()
-            .vector_from(right.origin.get())
-            .dot(normal)
-            .abs()
-            <= EPS_DISTANCE_MM
+    planes(
+        (right.origin.get(), right.normal),
+        (left.origin.get(), left.normal),
+        EPS_NORMAL,
+    )
+    .is_some_and(|(_, distance)| distance.abs() <= EPS_DISTANCE_MM)
 }
 
 /// A driving length of the helix: the parameter of a positive value, else the

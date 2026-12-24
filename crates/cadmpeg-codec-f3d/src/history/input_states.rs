@@ -371,7 +371,7 @@ fn drilled(
     topology: &AsmHistoricalTopology,
 ) -> bool {
     let [x, y, z] = construction.direction.map(FiniteReal::get);
-    let Some(axis) = Vector3::new(x, y, z).unit() else {
+    let Some(axis) = UnitVector3::normalized(Vector3::new(x, y, z)) else {
         return false;
     };
     let normal = topology
@@ -382,7 +382,9 @@ fn drilled(
             HistoricalFaceSurface::Plane(plane) => Some(*plane.frame().axis().as_raw()),
             _ => None,
         });
-    if normal.is_none_or(|normal| (normal.dot(axis).abs() - 1.0).abs() > EPS_HOLE_PLACEMENT_AXIS) {
+    if normal.is_none_or(|normal| {
+        (normal.dot(*axis.as_raw()).abs() - 1.0).abs() > EPS_HOLE_PLACEMENT_AXIS
+    }) {
         return false;
     }
     let face_edges = |face: i64| {
@@ -405,7 +407,7 @@ fn drilled(
                 HistoricalFaceSurface::Cone(cone) => (cone.origin(), *cone.frame()),
                 _ => return None,
             };
-            Some((sample.face, (origin.get(), *frame.axis().as_raw())))
+            Some((sample.face, (origin.get(), *frame.axis())))
         })
         .collect::<Vec<_>>();
     let entries = points

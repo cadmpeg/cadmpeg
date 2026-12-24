@@ -11,7 +11,7 @@ use crate::records::topology::construction::{
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceOperand;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -19,15 +19,8 @@ const MM_PER_CM: f64 = 10.0;
 
 /// Millimetres between a wall offset and the offset that the thickness states.
 const SHELL_WALL_POSITION_TOLERANCE: f64 = 1.0e-6;
-/// Cross product of two unit directions that a wall keeps parallel.
+/// Sine of the angle between two directions that a wall keeps parallel.
 const SHELL_WALL_DIRECTION_TOLERANCE: f64 = 1.0e-9;
-
-fn parallel(left: Vector3, right: Vector3) -> bool {
-    match (left.unit(), right.unit()) {
-        (Some(left), Some(right)) => left.cross(right).norm() <= SHELL_WALL_DIRECTION_TOLERANCE,
-        _ => false,
-    }
-}
 
 /// Whether `wall` is the wall of `face` at `offset`: a parallel plane at that
 /// distance along the normal, or a cylinder on the same axis line whose radius
@@ -36,20 +29,21 @@ fn walls(face: Carrier<'_>, wall: Carrier<'_>, offset: f64) -> bool {
     let close = |value: f64| value.abs() <= SHELL_WALL_POSITION_TOLERANCE;
     match (face, wall) {
         (Carrier::Plane(face), Carrier::Plane(wall)) => {
-            let Some(normal) = face.normal.unit() else {
-                return false;
-            };
-            parallel(face.normal, wall.normal)
-                && close(wall.origin.vector_from(face.origin).dot(normal).abs() - offset)
+            let planes = face.point_normal().zip(wall.point_normal());
+            planes
+                .and_then(|(face, wall)| {
+                    parallel::planes(face, wall, SHELL_WALL_DIRECTION_TOLERANCE)
+                })
+                .is_some_and(|(_, distance)| close(distance.abs() - offset))
         }
         (Carrier::Cylinder(face), Carrier::Cylinder(wall)) => {
-            let Some(axis) = face.axis.unit() else {
-                return false;
-            };
-            parallel(face.axis, wall.axis)
-                && wall.origin.vector_from(face.origin).cross(axis).norm()
-                    <= SHELL_WALL_POSITION_TOLERANCE
-                && close((wall.radius - face.radius).abs() - offset)
+            let axes = face.axis_line().zip(wall.axis_line());
+            close((wall.radius - face.radius).abs() - offset)
+                && axes
+                    .and_then(|(face, wall)| {
+                        parallel::lines(face, wall, SHELL_WALL_DIRECTION_TOLERANCE)
+                    })
+                    .is_some_and(|(_, distance)| close(distance))
         }
         _ => false,
     }
