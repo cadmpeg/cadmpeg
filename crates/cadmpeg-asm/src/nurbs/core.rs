@@ -226,8 +226,11 @@ pub(super) fn solved_surface_block(scope: &[Token]) -> Option<(NurbsSurface, usi
 /// construction opens with it, or stores none under another cache form. Every
 /// other construction stores it after its supports and source curves, as the
 /// last block. A `subset_int_cur` without a revision opens with its parent
-/// curve.
+/// curve. An early-close projection holds its source curve only.
 fn located_solved_curve(scope: &[Token]) -> Option<CurveBlock> {
+    if is_early_close_projection(scope) {
+        return None;
+    }
     let mut markers = toks::owned_marker_positions(scope)?.into_iter();
     let decode = |marker| located_curve_block(scope, marker);
     match Opening::read(scope) {
@@ -250,9 +253,53 @@ fn located_solved_curve(scope: &[Token]) -> Option<CurveBlock> {
     }
 }
 
-/// The solved curve of `scope`, and the token index just past its block.
-pub(super) fn solved_curve_block(scope: &[Token]) -> Option<(NurbsCurve, usize)> {
-    located_solved_curve(scope).map(|block| (block.curve, block.controls.end))
+/// Whether `scope` is a projection that closes directly after its source curve
+/// and one flag. Its solved curve follows the scope.
+fn is_early_close_projection(scope: &[Token]) -> bool {
+    let Some(Opening {
+        name: "proj_int_cur" | "projcur",
+        revision: false,
+        ..
+    }) = Opening::read(scope)
+    else {
+        return false;
+    };
+    let last = toks::owned_marker_positions(scope)
+        .and_then(|markers| (markers.into_iter().rev()).find_map(|at| curve_block(scope, at)));
+    last.is_some_and(|(_, end)| {
+        matches!(
+            scope.get(end..),
+            Some([Token::True | Token::False, Token::SubtypeClose])
+        )
+    })
+}
+
+/// The solved curve of the construction whose scope is `place` in `record`,
+/// and the tokens that its positions count in. They start with the scope.
+fn placed_solved_curve<'t>(
+    record: &'t [Token],
+    place: (usize, &'t [Token]),
+) -> Option<(&'t [Token], CurveBlock)> {
+    let (start, scope) = place;
+    if is_early_close_projection(scope) {
+        let tokens = record.get(start..)?;
+        return Some((tokens, located_curve_block(tokens, scope.len())?));
+    }
+    Some((scope, located_solved_curve(scope)?))
+}
+
+/// The solved curve of [`placed_solved_curve`], and the token after its block.
+pub(super) fn solved_curve_and_next<'t>(
+    record: &'t [Token],
+    place: (usize, &'t [Token]),
+) -> Option<(NurbsCurve, Option<&'t Token>)> {
+    let (tokens, block) = placed_solved_curve(record, place)?;
+    Some((block.curve, tokens.get(block.controls.end)))
+}
+
+/// The solved curve that `scope` itself holds.
+fn solved_curve(scope: &[Token]) -> Option<NurbsCurve> {
+    located_solved_curve(scope).map(|block| block.curve)
 }
 
 /// Decode the face-surface cache of a spline surface record from its payload
@@ -326,12 +373,12 @@ fn with_fit((mut surface, end): (NurbsSurface, usize), tokens: &[Token]) -> Opti
 /// Decode the solved 3D curve of a procedural curve record from its payload
 /// tokens. Surface and 2D pcurve blocks do not parse as a 3D curve block.
 pub(super) fn curve_cache(toks: &[Token]) -> Option<NurbsCurve> {
-    solved_curve_block(toks::cache_scope(toks)?).map(|(curve, _)| curve)
+    placed_solved_curve(toks, toks::located_cache_scope(toks)?).map(|(_, block)| block.curve)
 }
 
 /// Decode the solved 3D curve a subtype scope itself owns.
 pub(super) fn owned_curve_cache(scope: toks::SubtypeScope<'_>) -> Option<NurbsCurve> {
-    solved_curve_block(scope.tokens()).map(|(curve, _)| curve)
+    solved_curve(scope.tokens())
 }
 
 /// A scope either supplies a cache, allows a reference search, or rejects
@@ -615,8 +662,9 @@ impl CurvePatchLayout {
 /// [`curve_cache_resolving_refs`] reads, at the stream's known integer width.
 pub fn solved_curve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<CurvePatchLayout> {
     let payload = LexedPayload::new(record, int_width);
-    let (start, scope) = toks::located_cache_scope(payload.tokens())?;
-    CurvePatchLayout::new(&payload, start, located_solved_curve(scope)?)
+    let place = toks::located_cache_scope(payload.tokens())?;
+    let (_, block) = placed_solved_curve(payload.tokens(), place)?;
+    CurvePatchLayout::new(&payload, place.0, block)
 }
 
 /// Locate the final 3D curve cache of a record, such as the spine of a
@@ -690,7 +738,7 @@ pub fn decode_owned_curve_cache_at(
     int_width: RefWidth,
 ) -> Option<NurbsCurve> {
     let payload = LexedPayload::new(scope.bytes(), int_width);
-    solved_curve_block(payload.tokens()).map(|(curve, _)| curve)
+    solved_curve(payload.tokens())
 }
 
 /// The one cache that `take` reads at a B-spline marker of `record_bytes`,

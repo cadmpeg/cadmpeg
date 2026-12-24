@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::kernel_header::RefWidth;
+use crate::nurbs::core::curve_cache;
+use crate::nurbs::core::solved_curve_patch_layout;
+use crate::nurbs::pcurve::tests::assert_no_procedural_curve;
 use crate::nurbs::pcurve::tests::assert_no_procedural_surface;
 use crate::nurbs::pcurve::tests::curve_block;
 use crate::nurbs::pcurve::tests::curve_block_with_endpoint;
@@ -1374,6 +1377,26 @@ fn cache_first_par_curve_selects_mirrored_support_slot() {
         assert_eq!(context.form.extension, 7);
         assert!(!flags.flag);
         assert_eq!(flags.second_flag, Some(false));
+    }
+}
+
+#[test]
+fn an_early_close_projection_takes_the_curve_after_its_subtype() {
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        let mut record = curve_context_record("proj_int_cur", int_width);
+        record.push(0x0a);
+        record.extend_from_slice(&curve_block_with_endpoint(int_width, [2.0, 0.0, 0.0]));
+        record.extend_from_slice(&[0x0b, 0x10]);
+        assert_no_procedural_curve(&record, int_width);
+
+        record.extend_from_slice(&curve_block_with_endpoint(int_width, [7.0, 0.0, 0.0]));
+        push_f64(&mut record, 1.0e-6);
+        let tokens = lex_test_span(&record, int_width).expect("a record");
+        let curve = curve_cache(&tokens).expect("the solved curve");
+        assert!((curve.control_points()[1].x - 70.0).abs() < f64::EPSILON);
+        let layout = solved_curve_patch_layout(&record, int_width).expect("the solved curve");
+        assert_eq!(layout.curve, curve);
+        assert_eq!(layout.end(), record.len() - 9);
     }
 }
 

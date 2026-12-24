@@ -9,7 +9,7 @@ use crate::nurbs::blend::{
 };
 use crate::nurbs::core::{
     curve_block, owned_curve_cache_resolving_refs, owned_surface_cache_resolving_refs,
-    solved_curve_block, surface_block, take_curve_block, take_surface_block,
+    solved_curve_and_next, surface_block, take_curve_block, take_surface_block,
 };
 use crate::nurbs::pcurve::{pcurve_block_with_end, take_pcurve_block};
 use crate::nurbs::proc_surface::{
@@ -1010,9 +1010,9 @@ fn procedural_curve_recursive(
     let compound = (present & B_COMPOUND != 0)
         .then(|| compound_definition(toks))
         .flatten();
-    let (_, cache_scope) = crate::nurbs::toks::cache_scope_from_owned(toks, &owned)?;
-    if let Some((curve, end)) = solved_curve_block(cache_scope) {
-        let cache_fit_tolerance = match cache_scope.get(end) {
+    let place = crate::nurbs::toks::cache_scope_from_owned(toks, &owned)?;
+    if let Some((curve, next)) = solved_curve_and_next(toks, place) {
+        let cache_fit_tolerance = match next {
             Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
             _ => None,
         };
