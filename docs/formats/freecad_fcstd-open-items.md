@@ -171,3 +171,23 @@ that identify the side of the travel.
 **Need.** Saved base walls and folds that differ in one of these settings.
 
 **Conflict.** None.
+
+## AJ-01. Element types of a distance joint across files
+
+**Question.** Which facts of an assembly file give the surface or curve type of a joint element whose
+shape is in a linked file, where the saved connector frames fit more than one type?
+
+**Known.** `freecad_fcstd.md` §9 gives the sub-name, the mapped name, and the connector frames, and
+reads the `:G0;XTR` and `FAC` operations as planes. Other operations do not give the type: `:G;XTR`
+names planes and a cylinder in `design_history.FCStd`, and the face of the revolution in
+`recipes/1.1.4-A02a.FCStd` has the name `;#17:4;:H-c24,F`, whose `#17` is a string-table id of the
+linked file.
+
+**Need.** Saved assemblies of linked files with a distance joint for each other pair of the table in §9:
+plane and cylinder, plane and sphere, two cylinders, cylinder and sphere, and two circles, each with
+its linked files, at solved positions.
+
+**Conflict.** None.
+
+**Note.** These joints remain native and emit `fcstd/feature.joint-distance-unresolved`. The type is in
+the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).

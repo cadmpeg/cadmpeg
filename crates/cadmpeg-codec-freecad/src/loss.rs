@@ -108,6 +108,10 @@ pub(crate) enum FreecadLossCode {
     /// another document or is not decoded, so the form `FreeCAD` solves the
     /// joint in is unknown; the joint keeps the distance as a native option.
     FeatureJointDistanceUnresolved,
+    /// An assembly `Distance` joint names an element whose shape is in
+    /// another document or is not decoded; the joint has the one form that
+    /// the element types allow at the saved positions.
+    FeatureJointDistanceFormAssumed,
     /// An assembly `Distance` joint states a negative separation of two
     /// points, which `FreeCAD`'s solver cannot satisfy; the joint keeps the
     /// distance as a native option.
@@ -267,6 +271,7 @@ impl FreecadLossCode {
             Self::FeatureLinkPlacementUnresolved => "feature.link-placement-unresolved",
             Self::FeatureJointUnresolved => "feature.joint-unresolved",
             Self::FeatureJointDistanceUnresolved => "feature.joint-distance-unresolved",
+            Self::FeatureJointDistanceFormAssumed => "feature.joint-distance-form-assumed",
             Self::FeatureJointDistanceUnsatisfiable => "feature.joint-distance-unsatisfiable",
             Self::FeatureJointValueUnbound => "feature.joint-value-unbound",
             Self::AssemblyPlacementAliasNoncanonical => "assembly.placement-alias-noncanonical",
@@ -385,6 +390,7 @@ impl FreecadLossCode {
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
+            | Self::FeatureJointDistanceFormAssumed
             | Self::FeatureJointDistanceUnsatisfiable
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
@@ -459,6 +465,7 @@ impl FreecadLossCode {
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
+            | Self::FeatureJointDistanceFormAssumed
             | Self::FeatureJointDistanceUnsatisfiable
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread

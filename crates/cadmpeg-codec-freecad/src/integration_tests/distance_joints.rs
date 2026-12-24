@@ -70,6 +70,11 @@ fn decode(first: &str, second: &str, distance: f64) -> Decoded {
 }
 
 fn decode_archive(archive: Vec<u8>) -> Decoded {
+    decode_joint(archive, "RevoluteJoint")
+}
+
+/// The joint feature of object `name` in `archive`.
+fn decode_joint(archive: Vec<u8>, name: &str) -> Decoded {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(archive), &DecodeOptions::default())
         .unwrap();
@@ -80,7 +85,7 @@ fn decode_archive(archive: Vec<u8>) -> Decoded {
         .features
         .iter()
         .find_map(|feature| match &feature.definition.operation {
-            FeatureOperation::Joint(joint) if feature.id.as_str().contains("RevoluteJoint") => {
+            FeatureOperation::Joint(joint) if crate::test_support::of_object(feature, name) => {
                 Some(joint.as_ref().clone())
             }
             _ => None,
@@ -329,6 +334,116 @@ fn an_element_of_another_document_stays_native() {
         &decoded,
         FreecadLossCode::FeatureJointDistanceUnresolved
     ));
+}
+
+/// Assemblies of two linked files, each with one Distance joint between the
+/// end face of a pad and a face of a revolution, and the distance it stores.
+const LINKED: [(&[u8], f64); 4] = [
+    (
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.0.2-A02a.FCStd"),
+        0.0,
+    ),
+    (
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.0.2-A02b.FCStd"),
+        5.0,
+    ),
+    (
+        include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.1.4-A02a.FCStd"),
+        0.0,
+    ),
+    (LINKED_APART, 5.0),
+];
+
+const LINKED_APART: &[u8] =
+    include_bytes!("../../../../corpus/freecad_fcstd/fixtures/recipes/1.1.4-A02b.FCStd");
+
+/// [`LINKED_APART`] with each `from` of its document replaced by `to`.
+fn linked_with(from: &str, to: &str) -> Decoded {
+    let archive = rewrite_entry(LINKED_APART, "Document.xml", |data| {
+        let text = std::str::from_utf8(data).expect("Document.xml is UTF-8");
+        assert!(text.contains(from), "{from}");
+        text.replace(from, to).into_bytes()
+    });
+    decode_joint(archive, "Joint")
+}
+
+fn assert_unresolved(decoded: &Decoded, stored: f64, reason: &str) {
+    assert_eq!(
+        decoded.joint.kind,
+        JointKind::Distance {
+            distance: None,
+            limits: None
+        }
+    );
+    assert!(matches!(
+        native(&decoded.joint, "Distance"),
+        Some(NativeOption::Length(Dimension::Literal(length))) if length.get() == stored
+    ));
+    let code = FreecadLossCode::FeatureJointDistanceUnresolved
+        .note("")
+        .code;
+    assert!(
+        decoded
+            .losses
+            .iter()
+            .any(|loss| loss.code == code && loss.message.contains(reason)),
+        "{:?}",
+        decoded.losses
+    );
+    assert!(!charged(
+        decoded,
+        FreecadLossCode::FeatureJointDistanceFormAssumed
+    ));
+}
+
+#[test]
+fn an_extrusion_end_in_another_file_makes_a_planar_joint() {
+    for (archive, distance) in LINKED {
+        let decoded = decode_joint(archive.to_vec(), "Joint");
+        let JointKind::Motion {
+            motion: JointMotion::Planar { axis: FrameAxis::Z },
+            offset,
+            ..
+        } = &decoded.joint.kind
+        else {
+            panic!("{:?}", decoded.joint.kind);
+        };
+        assert_eq!(length(offset.z.as_ref()), Some(distance));
+        assert_eq!(decoded.joint.alignment, Some(Alignment::Nearest));
+        assert_eq!(
+            decoded.joint.connectors.each_ref().map(connector),
+            [
+                ("frame", None, Some(instance("P01a"))),
+                ("frame", None, Some(instance("P02a"))),
+            ]
+        );
+        assert_eq!(native(&decoded.joint, "Distance"), None);
+        assert!(charged(
+            &decoded,
+            FreecadLossCode::FeatureJointDistanceFormAssumed
+        ));
+        assert!(!charged(
+            &decoded,
+            FreecadLossCode::FeatureJointDistanceUnresolved
+        ));
+    }
+}
+
+#[test]
+fn a_distance_the_saved_positions_contradict_stays_native() {
+    let decoded = linked_with(
+        "<Float value=\"5.0000000000000000\"/>",
+        "<Float value=\"4.0000000000000000\"/>",
+    );
+    assert_unresolved(&decoded, 4.0, "no form that its element types allow holds");
+}
+
+#[test]
+fn unnamed_faces_beside_each_other_in_other_files_stay_native() {
+    // Two cylinders whose radii add up to the gap between the axes fit the
+    // saved positions as two planes do.
+    let decoded = linked_with(" shadow=\"Pad.;#14:1;:G0;XTR;:Hdf7:8,F.Face6\"", "");
+    assert_unresolved(&decoded, 5.0, "fit more than one form");
 }
 
 fn driven_distance() -> Vec<u8> {

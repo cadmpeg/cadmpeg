@@ -1276,11 +1276,50 @@ types), the joint is:
 | each other pair | Planar motion along the first connector frame's z axis with z offset `d` |
 
 A point connector is the origin of the connector frame, an axis connector its origin and z axis,
-and a plane connector its origin, z axis as normal, and x axis. Where an element's object is in
-another document, or a face or edge that the order reads has no decoded surface or curve, the
-joint is a distance joint with no distance, `Distance` is the native option `fcstd:Distance`
-(Length, Rule N case (a)), and the joint emits `feature.joint-distance-unresolved`. The joint is
-the same where a distance and radii have no finite sum. The solver squares a separation from an
+and a plane connector its origin, z axis as normal, and x axis.
+
+An element is unread where its object is in another document, or where a face or edge that the
+order reads has no decoded surface or curve. An assembly of linked files stores three facts about
+such an element, and no shape: `recipes/1.0.2-A02a.FCStd`, `recipes/1.0.2-A02b.FCStd`,
+`recipes/1.1.4-A02a.FCStd`, and `recipes/1.1.4-A02b.FCStd` are examples.
+
+- The sub-name gives the element type and index, such as `Pad.Face6`.
+- The `shadow` attribute of the `Sub` or `XLink` gives the mapped name of the element, such as
+  `Pad.;#14:1;:G0;XTR;:Hdf7:8,F.Face6`.
+- `Placement1` and `Placement2` give the connector frames in the referenced occurrences, and the
+  occurrence placements put both frames in the assembly.
+
+A mapped name whose operation is `:G0;XTR` or `FAC`, followed only by object tags (`:H`, a
+hexadecimal id, an optional `:` and hexadecimal length, and `,F`), names an end face of an
+extrusion: the extruded face, or the face that the face maker made. Each face with such a name in
+the element maps of `recipe_1.0.2_N04a.FCStd`, `recipe_1.1.4_N04a.FCStd`,
+`named_constraint_1.0.2_N10a.FCStd`, `named_constraint_1.1.4_N10a.FCStd`,
+`recipes/1.0.2-S02f.FCStd`, `recipes/1.1.4-S02a.FCStd`, and `design_history.FCStd` lies on a plane.
+The side faces in the N04a files do not. The decoder reads such an unread face as
+a plane.
+
+The decoder gives each other unread face and edge every type in turn, with any radius greater than
+`1e-7` mm for a cylinder, a sphere, or a circle, and compares the joint of each pair with the
+saved frames. A joint is ruled out where the frames miss its distance by more than `1e-5` mm, or its
+axis direction by more than `1e-5` as the sine of the angle. The joint is the one that is left where:
+
+- exactly one is left, and it holds within `1e-7`;
+- it adds no unread radius, because such a radius fits any larger gap;
+- it does not need an exchange of the references that only an unread type implies.
+
+Two planar joints that differ only in the order of the references are one joint where both slots
+have the same detach flag, and the same offset or detached connectors. The decoder reads the pair
+as solved: a joint stated this way emits `feature.joint-distance-form-assumed`. In the A02a and
+A02b files the pad face is an end face, the z axes are parallel, and the second origin is at the
+stored distance along the first z axis. A cylinder against that plane needs a perpendicular axis,
+and a sphere needs a radius of zero, so the joint is planar. Without the mapped name, two cylinders
+whose radii add up to the gap between the axes also fit, and the joint is unresolved.
+
+Otherwise the joint is a distance joint with no distance, `Distance` is the native option
+`fcstd:Distance` (Length, Rule N case (a)), and the joint emits
+`feature.joint-distance-unresolved`. This includes a joint whose saved frames contradict the
+distance. The loss states whether no form holds, more than one form fits, or the saved
+positions are not read. The joint is the same where a distance and radii have no finite sum. The solver squares a separation from an
 axis and holds the length of a separation of two points. A distance less than zero between the
 points of a sphere and sphere or a point and sphere has no solution: the joint is a distance joint with no distance, keeps `fcstd:Distance`, and emits
 `feature.joint-distance-unsatisfiable`.
