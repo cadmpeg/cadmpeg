@@ -33,6 +33,7 @@ mod class_operations;
 mod deleted_faces;
 mod extensions;
 mod fillet_sizes;
+mod drafts;
 mod helix;
 mod patches;
 mod projected_curves;

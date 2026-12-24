@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::decimal_number;
+use cadmpeg_ir::design::construction::{kinds, Construction};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NameKind;
@@ -33,7 +34,7 @@ use super::{picks, Reader};
 use crate::carchive::reader::{RadiusForm, WalkedEntity, WalkedRadius, WalkedWrap};
 use crate::history::literals::parse_angle_rad;
 use crate::history::project::modify::variable_fillet;
-use crate::resolved_features::drafts::DraftAnchor;
+use crate::resolved_features::drafts::{DraftAnchor, DraftOperands};
 use crate::resolved_features::projections::RadiusStation;
 use crate::sole;
 
@@ -522,24 +523,70 @@ pub(super) fn shell(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
-    let outward = reader.record.properties.get("Outward");
-    let unread_outward = outward.is_some_and(|value| {
-        let value = value.trim();
-        value != "0" && !value.eq_ignore_ascii_case("false")
-    });
-    if unread_outward {
-        reader.unread("the outward direction of a draft");
+/// What a draft fixes and drafts.
+struct DraftParts {
+    faces: Option<SetSelection>,
+    neutral: Option<Construction<kinds::Plane>>,
+    parting: Option<SetSelection>,
+    pull: Option<Construction<kinds::Direction>>,
+}
+
+/// The parts of a draft whose object the archive walk read. The plane or the
+/// face of the direction gives the pull. It is also the neutral plane of a
+/// draft of faces. A draft of edges has them as its parting line, and the faces
+/// beside them that it drafts are those that the scan of the lane reads.
+fn walked_draft(reader: &mut Reader<'_>, stored: Option<&DraftOperands>) -> Option<DraftParts> {
+    let walked = reader.context.read.draft(reader.record)?;
+    let plane = reader.entity(walked.direction.as_ref()?)?;
+    let members = walked.members.iter().map(|member| member.as_ref());
+    let members = members.collect::<Option<Vec<_>>>()?;
+    let faces = members.iter().filter(|member| member.names_face()).count();
+    if faces != 0 && faces != members.len() {
+        return None;
     }
+    let members = picks::named(members.into_iter().map(|member| reader.entity(member)))?;
+    let mut plane = || {
+        let plane = picks::named(std::iter::once(Some(plane.clone())))?;
+        Some(reader.selection(plane))
+    };
+    let (neutral, normal) = (plane()?, plane()?);
+    let members = reader.selection(members);
+    let mut pull = picks::normal_to(normal);
+    pull.resolved = stored.map(|stored| stored.pull_direction);
+    if pull.resolved.is_none() {
+        reader.out.draft_pulls.push(reader.feature.id.clone());
+    }
+    let mut parts = DraftParts {
+        faces: None,
+        neutral: None,
+        parting: None,
+        pull: Some(pull),
+    };
+    if faces == 0 {
+        parts.faces = Some(stored_faces(reader, stored));
+        parts.parting = Some(members);
+    } else {
+        parts.faces = Some(members);
+        parts.neutral = Some(picks::coincident(neutral));
+    }
+    Some(parts)
+}
+
+/// The drafted faces that the scan of the lane reads.
+fn stored_faces(reader: &mut Reader<'_>, stored: Option<&DraftOperands>) -> SetSelection {
+    stored
+        .filter(|stored| !stored.faces.is_empty())
+        .and_then(|stored| reader.faces(&reader.context.read.paths(&stored.faces)))
+        .unwrap_or_else(|| reader.unread_picks("the faces of a draft"))
+}
+
+/// The parts of a draft that the scan of the lane reads.
+fn stored_draft(reader: &mut Reader<'_>, stored: Option<&DraftOperands>) -> DraftParts {
     let context = reader.context;
-    let stored = context.read.objects.drafts.get(&reader.record.id);
     if stored.is_some_and(|stored| stored.roles_assumed) {
         reader.out.draft_roles.push(reader.feature.id.clone());
     }
-    let faces = stored
-        .filter(|stored| !stored.faces.is_empty())
-        .and_then(|stored| reader.faces(&context.read.paths(&stored.faces)))
-        .unwrap_or_else(|| reader.unread_picks("the faces of a draft"));
+    let faces = stored_faces(reader, stored);
     let mut neutral = None;
     let mut parting = None;
     match stored.and_then(|stored| stored.anchor.as_ref()) {
@@ -560,6 +607,34 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
         pull.resolved = Some(stored.pull_direction);
         pull
     });
+    DraftParts {
+        faces: Some(faces),
+        neutral,
+        parting,
+        pull,
+    }
+}
+
+/// A draft: its angle, and the drafted faces, the neutral plane or the
+/// parting element and the pull direction that its lane stores.
+pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
+    let outward = reader.record.properties.get("Outward");
+    let unread_outward = outward.is_some_and(|value| {
+        let value = value.trim();
+        value != "0" && !value.eq_ignore_ascii_case("false")
+    });
+    if unread_outward {
+        reader.unread("the outward direction of a draft");
+    }
+    let context = reader.context;
+    let stored = context.read.objects.drafts.get(&reader.record.id);
+    let walked = walked_draft(&mut reader, stored);
+    let DraftParts {
+        faces,
+        neutral,
+        parting,
+        pull,
+    } = walked.unwrap_or_else(|| stored_draft(&mut reader, stored));
     let angle = if unread_outward {
         None
     } else {
@@ -567,7 +642,7 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
     };
     FeatureOperation::Draft(Box::new(Draft {
         sets: vec![DraftSet {
-            faces: Some(faces),
+            faces,
             fixed: None,
             angle: angle.map(DraftAngle::One),
         }],

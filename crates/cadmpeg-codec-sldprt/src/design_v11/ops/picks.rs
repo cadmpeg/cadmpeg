@@ -652,6 +652,17 @@ pub(super) fn coincident<K: ConstructionKind>(reference: OrderedSelection) -> Co
     Construction::new(vec![ConstructionInput::coincident(reference)], None)
 }
 
+/// The direction perpendicular to the plane of `reference`.
+pub(super) fn normal_to(
+    reference: OrderedSelection,
+) -> Construction<cadmpeg_ir::design::construction::kinds::Direction> {
+    let role = InputRole {
+        subject: Subject::Whole,
+        relation: Relation::Perpendicular,
+    };
+    through(Some(role), reference)
+}
+
 pub(super) fn along(
     reference: OrderedSelection,
 ) -> Construction<cadmpeg_ir::design::construction::kinds::Direction> {

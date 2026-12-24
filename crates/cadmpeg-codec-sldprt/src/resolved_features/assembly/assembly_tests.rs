@@ -12,6 +12,7 @@ use crate::test_support::container::{make_block, outer_header, scan};
 use crate::test_support::recursion_depth_policy;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
+        drafts: Vec::new(),
 
 fn lanes_of(bytes: &[u8]) -> (Vec<crate::records::FeatureInputLane>, Vec<LossNote>) {
     let scan = scan(bytes);
