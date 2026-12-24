@@ -409,6 +409,13 @@ impl<'a> Bevel<'a> {
         )
     }
 
+    /// Whether `records` state a scalar of the size.
+    pub(crate) fn is_stated(&self, records: &impl Records<'a>) -> bool {
+        self.scalars()
+            .iter()
+            .any(|scalar| records.scalar_record(*scalar).is_some())
+    }
+
     /// Whether a scalar of the size is a fixed scalar.
     pub(crate) fn is_fixed(&self) -> bool {
         self.scalars()

@@ -466,7 +466,7 @@ pub(super) fn chamfer(stored: &DesignChamferScope, source: &mut Source<'_>) -> F
 }
 
 /// What the sets of a chamfer state and its records do not settle.
-fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mut Source<'_>) {
+fn assume_bevels<'a>(stored: &DesignChamferScope, sets: &[BevelSet<'a>], source: &mut Source<'a>) {
     let mut shared = sets
         .iter()
         .filter(|set| set.shared)
@@ -500,10 +500,11 @@ fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mu
         );
     }
     if let Some([only]) = stored.sets.as_ref().map(|list| list.sets.as_slice()) {
-        let unnamed_face = |set: &BevelSet<'_>| {
+        let unnamed_face = |set: &BevelSet<'a>| {
             set.shared
                 && !set.unlisted
                 && !set.bevel.is_fixed()
+                && set.bevel.is_stated(&*source)
                 && set.group.is_some_and(|group| {
                     group.role() == DesignOperandRole::ROLE_0X10 && !names(only, group)
                 })
