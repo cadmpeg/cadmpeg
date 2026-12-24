@@ -54,7 +54,7 @@ mod face_entries;
 pub(crate) mod occurrences;
 
 use appearance_index::{AppearanceIndex, BodySelections, Selection};
-use face_entries::{face_entries, FaceEntries};
+use face_entries::{face_entries, is_body_entry, FaceEntries};
 
 /// The `AssetLibID` [`encode_protein`] writes for an appearance that names no
 /// library. A stored library identifier is a library GUID or a library path;
@@ -65,9 +65,9 @@ const NO_ASSET_LIB_ID: &str = "00000000-0000-0000-0000-000000000000";
 /// appearance of the last visual token on the body.
 const SETTLED_BODY_APPEARANCE_VERSIONS: [u32; 4] = [15, 16, 18, 19];
 
-/// The type versions of a body-presentation record for which Fusion shows the
-/// colour of the appearance on a face whose entry stores the default colour.
-const SETTLED_DEFAULT_FACE_COLOR_VERSIONS: [u32; 4] = [15, 16, 18, 19];
+/// The type versions of a body-presentation record that store the appearance
+/// entry of the body as the settled versions do, before the end of the record.
+const BODY_ENTRY_VERSIONS: [u32; 3] = [10, 12, 17];
 
 /// The largest difference between a component of a face entry, stored as f32,
 /// and the equal component of its appearance.
@@ -1361,7 +1361,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     }
     if assumed_face_entries != 0 {
         losses.push(F3dLossCode::BodyPresentationVersionAssumed.note(format!(
-            "{assumed_face_entries} face entry or entries of body-presentation records have an inline type GUID, or a shader family and no stored colour, in a combination for which that they set the appearance of the face is assumed (DR-4320)."
+            "{assumed_face_entries} face entry or entries of body-presentation records have an inline type GUID, or a colour beside a shader family of form 0, in a combination for which that they set the appearance of the face is assumed (DR-4320)."
         )));
     }
     if assumed_default_colors != 0 {
@@ -1772,14 +1772,15 @@ fn appearance_body(
     let Some(map_pair) = unique_body_map_pair_indexed(body_map, entity_suffix) else {
         return Ok(None);
     };
-    resolved_body_for_map_pair_indexed(
+    let binding = binding_for_map_pair(
         body_index,
         &crate::ids::native_design_body_binding_id(&stream.stream, map_pair.asm_key_offset),
         map_pair.asm_key,
         u64_from_index(map_pair.asm_key_offset),
         map_pair.entity_suffix,
         u64_from_index(map_pair.entity_suffix_offset()),
-    )
+    )?;
+    Ok(binding.and_then(|binding| binding.body.clone()))
 }
 
 /// One per-face appearance assignment from a Design `BulkStream`.
@@ -1909,15 +1910,7 @@ fn decode_face_appearance_assignments(scan: &ContainerScan) -> Result<FaceAppear
                 out.unread.extend(entries.unread);
                 out.assumed.extend(entries.assumed);
             }
-            if version
-                .is_some_and(|version| !SETTLED_DEFAULT_FACE_COLOR_VERSIONS.contains(&version))
-            {
-                out.assumed_default_colors += entries
-                    .settled
-                    .iter()
-                    .filter(|face| face.color.is_none())
-                    .count();
-            }
+            out.assumed_default_colors += entries.assumed_default_colors;
             out.settled.extend(entries.settled);
             out.settled.extend(paired);
         }
@@ -2133,15 +2126,39 @@ fn collect_body_appearances(
         return Ok(out);
     }
     let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
+    let containers = metadata
+        .types
+        .iter()
+        .filter(|row| {
+            row.type_guid
+                .as_str()
+                .eq_ignore_ascii_case(crate::records::presentation::BREP_CONTAINER_TYPE_GUID)
+        })
+        .flat_map(|row| row.entities.values().copied())
+        .collect::<BTreeSet<u64>>();
     let mut owned = BTreeSet::new();
     for frame in crate::metastream::primary_record_frames(metadata, bytes.len())? {
         if let Some(version) = bodies.get(&frame.entity_id) {
-            let settled = SETTLED_BODY_APPEARANCE_VERSIONS.contains(version);
-            let record = lp_utf16_strings(&bytes[frame.start..frame.end]);
+            let stored_record = &bytes[frame.start..frame.end];
+            let record = lp_utf16_strings(stored_record);
+            // The entry that names the appearance of the body itself.
+            let own = stored_appearance(&record).filter(|(visual, _)| {
+                BODY_ENTRY_VERSIONS.contains(version)
+                    && is_body_entry(stored_record, record[*visual].0, *version, |entity| {
+                        containers.contains(&entity)
+                    })
+            });
+            let settled = |entity: u64, token: &str| {
+                SETTLED_BODY_APPEARANCE_VERSIONS.contains(version)
+                    || (entity == frame.entity_id
+                        && own.is_some_and(|(visual, _)| record[visual].1 == token))
+            };
             let set = body_record_appearances(&record, &nodes);
-            if !settled {
-                out.version_assumed.extend(set.iter().cloned());
-            }
+            out.version_assumed.extend(
+                set.iter()
+                    .filter(|(entity, token)| !settled(*entity, token))
+                    .cloned(),
+            );
             for given in &set {
                 if given.0 == frame.entity_id {
                     owned.insert(given.clone());
@@ -2165,7 +2182,7 @@ fn collect_body_appearances(
                 continue;
             }
             if let Ok(token) = DesignVisualToken::try_from(record[visual].1.clone()) {
-                if !settled {
+                if !settled(frame.entity_id, &token) {
                     out.version_assumed.push((frame.entity_id, token.clone()));
                 }
                 out.material.push((frame.entity_id, token));
@@ -2508,7 +2525,7 @@ fn bind_bodies(
     let index = AppearanceIndex::new(appearances);
     let mut out = Vec::new();
     for assignment in assignments {
-        let Some(body) = resolved_body_for_map_pair_indexed(
+        let Some(body) = binding_for_map_pair(
             body_index,
             &assignment.id,
             assignment.asm_body_key,
@@ -2516,7 +2533,7 @@ fn bind_bodies(
             assignment.entity_id.suffix(),
             assignment.entity_suffix_offset,
         )?
-        else {
+        .and_then(|binding| binding.body.clone()) else {
             continue;
         };
         selections
@@ -2556,7 +2573,7 @@ fn bind_bodies(
 }
 
 enum ResolvedBodyEntry<'a> {
-    Unique(Option<&'a BodyId>),
+    Unique(&'a DesignBodyBinding),
     Ambiguous,
 }
 
@@ -2578,7 +2595,7 @@ fn index_body_bindings<'a>(
         );
         map.entry(key)
             .and_modify(|entry| *entry = ResolvedBodyEntry::Ambiguous)
-            .or_insert_with(|| ResolvedBodyEntry::Unique(binding.body.as_ref()));
+            .or_insert(ResolvedBodyEntry::Unique(binding));
     }
     map
 }
@@ -2586,14 +2603,14 @@ fn index_body_bindings<'a>(
 /// Resolve one material owner through its exact ordered body-map pair.
 ///
 /// ASM keys are local to the pair's BREP basename.
-fn resolved_body_for_map_pair_indexed(
-    body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'_>>,
+fn binding_for_map_pair<'a>(
+    body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'a>>,
     owner_id: &str,
     asm_body_key: u64,
     asm_body_key_offset: u64,
     entity_suffix: u64,
     entity_suffix_offset: u64,
-) -> Result<Option<BodyId>, CodecError> {
+) -> Result<Option<&'a DesignBodyBinding>, CodecError> {
     let owner_stream = crate::ids::native_stream(owner_id).ok_or_else(|| {
         CodecError::malformed(format_args!(
             "F3D material owner has no native stream: {owner_id}"
@@ -2607,7 +2624,7 @@ fn resolved_body_for_map_pair_indexed(
         entity_suffix_offset,
     )) {
         None => Ok(None),
-        Some(ResolvedBodyEntry::Unique(body)) => Ok(body.cloned()),
+        Some(ResolvedBodyEntry::Unique(binding)) => Ok(Some(binding)),
         Some(ResolvedBodyEntry::Ambiguous) => Err(CodecError::malformed(format_args!(
             "F3D material owner {owner_id} matches multiple exact body-map pairs"
         ))),
@@ -3106,15 +3123,20 @@ fn resolve_body_physical_materials(
                     map_pair.asm_key_offset,
                 ),
             };
-            let Some(body) = resolved_body_for_map_pair_indexed(
+            let binding = binding_for_map_pair(
                 body_index,
                 &owner_id,
                 map_pair.asm_key,
                 u64_from_index(map_pair.asm_key_offset),
                 presentation.entity_suffix,
                 u64_from_index(map_pair.entity_suffix_offset()),
-            )?
-            else {
+            )?;
+            let Some(body) = binding.and_then(|binding| binding.body.clone()) else {
+                // The owner is a body outside the current model, which
+                // `HistoryOnlyBodyOmitted` reports with its presentation.
+                if binding.is_some_and(|binding| binding.history_only) {
+                    continue;
+                }
                 losses.push(F3dLossCode::BodyPresentationOwnerUnresolved.note(format!(
                     "Body-presentation owner {owner_id} (ASM body key {}) resolves to no active model body; its native record stays retained and its appearance, physical material, and display name stay unbound.",
                     map_pair.asm_key

@@ -1525,7 +1525,9 @@ fn independent_import(
     match operation {
         FeatureOperation::Primitive(p) if p.output.boolean == Some(Boolean::NewBody) => Ok(None),
         FeatureOperation::Extrude(e) if e.output.boolean == Some(Boolean::NewBody) => Ok(None),
-        FeatureOperation::Native { marker: None, .. } | FeatureOperation::Unresolved { .. }
+        FeatureOperation::Native { marker: None, .. }
+        | FeatureOperation::ReverseBodies(_)
+        | FeatureOperation::Unresolved { .. }
             if !operation.cannot_change_state() && !operation.places_occurrences() =>
         {
             *imports += 1;
