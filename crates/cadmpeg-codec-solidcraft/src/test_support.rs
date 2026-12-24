@@ -5,7 +5,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use cadmpeg_core::decode::DecodeDepth;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_core::json;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
@@ -149,15 +149,18 @@ pub(crate) fn import_container() -> Vec<u8> {
 pub(crate) const CACHED_DESIGN: &[u8] =
     include_bytes!("../tests/golden/fixtures/design-container-v57-cached.sc");
 
+/// The result of `body` with a context of the default limits.
+pub(crate) fn with_context<T>(body: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    body(&ctx)
+}
+
 /// The expanded members of a container, in name order.
 pub(crate) fn members(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        bytes,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .unwrap();
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default()).unwrap();
     let package = crate::package::Package::open(&ctx, root).unwrap();
     package
         .roles()

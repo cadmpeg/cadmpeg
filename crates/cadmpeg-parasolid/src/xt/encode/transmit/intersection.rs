@@ -33,18 +33,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
-    blends::BlendCrossSection, blends::BlendRadiusLaw, intersection_curves::IntcurveSupportSide,
-    procedural_curves::ProceduralCurveDefinition, procedural_surfaces::ProceduralSurfaceDefinition,
-    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    intersection_curves::IntcurveSupportSide, procedural_curves::ProceduralCurveDefinition,
+    procedural_surfaces::ProceduralSurfaceDefinition, Curve, CurveGeometry, ProceduralCurve,
+    ProceduralSurface, SolvedCurveGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::SumSquaresUnitVector3;
 
+use super::super::construction::{surface_has_record, SurfaceRecord};
 use super::super::EmitterProfile;
 use super::declaration::{declare, pointer, value, variable, Descriptor};
-use super::{kind, metres, metres_vec, node, node_with_count, offset_refusal, Sink, NULL_REAL};
+use super::{kind, metres, metres_vec, node, node_with_count, Sink, NULL_REAL};
 use crate::xt::carrier::geometry_work::GeometryWorkBudget;
 use crate::xt::carrier::support_uv::{pcurve_holds_null_parameter, serialized_lane_transfers};
 use crate::xt::driver::MISSING_TOLERANCE;
@@ -334,12 +334,8 @@ fn written_support<'a>(
         return false;
     };
     match &surface.geometry {
-        SurfaceGeometry::Solved(
-            SolvedSurfaceGeometry::Polygonal(_)
-            | SolvedSurfaceGeometry::Transformed(_)
-            | SolvedSurfaceGeometry::Unknown { .. },
-        ) => false,
-        SurfaceGeometry::Solved(_) | SurfaceGeometry::Procedural { cache: Some(_), .. } => true,
+        SurfaceGeometry::Solved(solved) => surface_has_record(solved),
+        SurfaceGeometry::Procedural { cache: Some(_), .. } => true,
         SurfaceGeometry::Procedural {
             construction,
             cache: None,
@@ -371,33 +367,24 @@ fn written_construction<'a>(
     blends: BlendSupports,
     walk: &mut SupportWalk<'a>,
 ) -> bool {
-    match definition {
-        ProceduralSurfaceDefinition::Offset(offset) => {
-            offset_refusal(offset).is_none()
-                && written_support(index, offset.support(), blends, walk)
-        }
-        ProceduralSurfaceDefinition::AxisRevolution(revolution) => {
-            solved_curve(index, revolution.directrix())
-        }
-        ProceduralSurfaceDefinition::LinearSweep(sweep) => {
+    match SurfaceRecord::of(definition) {
+        Ok(SurfaceRecord::Offset(offset)) => written_support(index, offset.support(), blends, walk),
+        Ok(SurfaceRecord::Spun(revolution)) => solved_curve(index, revolution.directrix()),
+        Ok(SurfaceRecord::Swept(sweep)) => {
             solved_curve(index, sweep.directrix())
                 && SumSquaresUnitVector3::new(sweep.direction().get()).is_some()
         }
-        ProceduralSurfaceDefinition::Blend(blend) => {
-            let [Some(first), Some(second)] = blend.supports() else {
-                return false;
-            };
+        Ok(SurfaceRecord::Blend {
+            supports: [first, second],
+            spine,
+            ..
+        }) => {
             blends == BlendSupports::Admitted
-                && matches!(blend.radius(), BlendRadiusLaw::Constant { .. })
-                && *blend.cross_section() == BlendCrossSection::Circular
-                && blend
-                    .spine()
-                    .as_ref()
-                    .is_some_and(|spine| written_curve(index, spine))
+                && written_curve(index, spine)
                 && written_support(index, &first.surface, blends, walk)
                 && written_support(index, &second.surface, blends, walk)
         }
-        _ => false,
+        Err(_) => false,
     }
 }
 

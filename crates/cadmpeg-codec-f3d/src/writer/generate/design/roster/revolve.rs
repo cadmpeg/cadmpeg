@@ -27,7 +27,7 @@ use super::Context;
 use crate::writer::generate::presentation::TypeRow;
 
 /// The feature-family name of the scope.
-pub(super) const FAMILY: &str = "Revolve";
+pub(in crate::writer::generate::design) const FAMILY: &str = "Revolve";
 /// The counter the timeline context keeps for the family.
 pub(super) const COUNTER: &str = "DcRevolveFeatureMetaType";
 /// The result operation `new body`.

@@ -261,7 +261,7 @@ pub(crate) fn with_root_segment_in(archive: Vec<u8>, segment: &str, root: Vec<u8
     );
     let mut source = zip::ZipArchive::new(std::io::Cursor::new(archive)).unwrap();
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     for index in 0..source.len() {
         zip.raw_copy_file(source.by_index_raw(index).unwrap())
             .unwrap();

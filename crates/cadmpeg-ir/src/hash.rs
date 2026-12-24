@@ -546,26 +546,10 @@ impl PrettyRecords<'_, '_> {
             let all_ok = if workers > 1 && records.len() >= 2048 {
                 let chunk_len = records.len().div_ceil(workers).max(512);
                 let chunks: Vec<&[R]> = records.chunks(chunk_len).collect();
-                let next = std::sync::atomic::AtomicUsize::new(0);
-                let ok = std::sync::atomic::AtomicBool::new(true);
-                let worker = || {
-                    while ok.load(std::sync::atomic::Ordering::Relaxed) {
-                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(chunk) = chunks.get(idx) else {
-                            break;
-                        };
-                        if !chunk.iter().all(check) {
-                            ok.store(false, std::sync::atomic::Ordering::Relaxed);
-                            break;
-                        }
-                    }
-                };
-                cadmpeg_core::parallelism::join_pool(
-                    workers.min(chunks.len()) - 1,
-                    &worker,
-                    worker,
-                );
-                ok.load(std::sync::atomic::Ordering::Relaxed)
+                cadmpeg_core::parallelism::Schedule::at_once(workers)
+                    .map(chunks.len(), |at| chunks[at].iter().all(check))
+                    .into_iter()
+                    .all(|ok| ok)
             } else {
                 records.iter().all(check)
             };

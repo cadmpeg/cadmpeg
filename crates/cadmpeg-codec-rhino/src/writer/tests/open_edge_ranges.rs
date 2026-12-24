@@ -217,22 +217,20 @@ fn leaves_out_for_trim(losses: &[String], edge: &str) -> bool {
     losses.iter().any(|loss| {
         loss.contains("writer.record-omitted")
             && loss.contains(&format!("edge {edge}: pcurve"))
-            && loss.contains("does not lie within the trim tolerance")
+            && loss.contains("misses edge curve")
     })
 }
 
 /// A face that only the open-edge plan makes writable is written where its
-/// pcurve lies within the trim tolerance of its edge, with the finding that
-/// the pcurve is not the exact projection of the edge.
+/// pcurve lies within the trim tolerance of its edge, and a pcurve that is not
+/// the exact projection of the edge is no finding there.
 #[test]
 fn a_ranged_face_with_a_pcurve_within_the_trim_tolerance_is_written() {
     let ir = unranged_with_first_pcurve(SHEET_TOLERANCE / 2.0);
     let (decoded, losses) = written(&ir);
     assert_eq!(decoded.geometry.faces.len(), 1, "{losses:?}");
     assert!(
-        losses
-            .iter()
-            .any(|loss| loss.contains("does not exactly match its directed planar C3 projection")),
+        !losses.iter().any(|loss| loss.contains("record.invalid")),
         "{losses:?}"
     );
 }
@@ -293,7 +291,7 @@ fn a_stated_range_face_with_a_pcurve_far_off_its_edge_is_written() {
     assert!(
         losses
             .iter()
-            .any(|loss| loss.contains("does not exactly match its directed planar C3 projection")),
+            .any(|loss| loss.contains("record.invalid") && loss.contains("misses edge curve")),
         "{losses:?}"
     );
 }

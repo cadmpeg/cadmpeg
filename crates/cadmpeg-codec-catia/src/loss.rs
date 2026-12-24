@@ -66,6 +66,8 @@ pub(crate) enum CatiaLossCode {
     SourceAnnotationCollision,
     /// The `7C02` catalog scan skipped candidates at its walk allowance.
     SourceCatalogScanBounded,
+    /// The `7C08` object-graph scan skipped candidates at its walk allowance.
+    SourceObjectGraphScanBounded,
     /// Governing sheet geometry uses an inferred allocation-reference reading.
     SourceAllocationReferenceReadingInferred,
     /// Verbatim vertex points and analytic surface carriers were decoded.
@@ -83,7 +85,7 @@ pub(crate) enum CatiaLossCode {
     GeometryRollingConstructionReadingInferred,
     /// Native rolling result rails select the offset sign at each support layer.
     GeometryRollingOffsetReadingInferred,
-    /// A padded single-span pcurve carries an unassigned terminal control.
+    /// A padded pcurve carries an unassigned terminal control.
     GeometryPcurveTerminalReadingInferred,
     /// A corroborated shared vertex replaces an indirect reflected-circle station.
     GeometrySphericalStationReadingInferred,
@@ -224,7 +226,8 @@ pub(crate) enum CatiaLossCode {
     GeometryE5ReferencedNurbs,
     /// Complete B5 topology transfers under an inferred face-orientation and body-kind gauge.
     TopologyB5GaugeSubstituted,
-    /// Object-stream graph exceeded the bounded work slice.
+    /// The selection of an object-stream population, or the resolution of its
+    /// surfaces, exceeded the bounded work slice.
     TopologyObjectStreamWorkSliceExhausted,
     /// Object-stream and NURBS carriers decoded, but the B5 graph did not close.
     TopologyB5GraphUnclosed,
@@ -751,6 +754,7 @@ impl CatiaLossCode {
             Self::SourceRouteFellThrough => "source.route-fell-through",
             Self::SourceAnnotationCollision => "source.annotation-identity-collision",
             Self::SourceCatalogScanBounded => "source.catalog-scan-bounded",
+            Self::SourceObjectGraphScanBounded => "source.object-graph-scan-bounded",
             Self::SourceAllocationReferenceReadingInferred => {
                 "source.allocation-reference-reading-inferred"
             }
@@ -1029,6 +1033,7 @@ impl CatiaLossCode {
             Self::SourceRouteFellThrough
             | Self::SourceAnnotationCollision
             | Self::SourceCatalogScanBounded
+            | Self::SourceObjectGraphScanBounded
             | Self::SourceNonPartDocumentKind
             | Self::SourceAllocationReferenceReadingInferred
             | Self::TopologySheetComponentsInferred
@@ -1281,6 +1286,7 @@ mod tests {
                 "source.route-fell-through",
                 "source.annotation-identity-collision",
                 "source.catalog-scan-bounded",
+                "source.object-graph-scan-bounded",
                 "source.allocation-reference-reading-inferred",
                 "geometry.carrier-summary",
                 "geometry.rolling-sheet-extended",

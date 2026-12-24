@@ -330,7 +330,7 @@ fn version_one_references_can_carry_the_inline_type_of_their_target() {
 #[test]
 fn settings_decoder_skips_unregistered_bulk_without_requesting_a_metastream() {
     use std::io::{Cursor, Write};
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
@@ -471,7 +471,7 @@ fn decode_two_frames(
     }
     meta.splice(secondary_at..secondary_at + 4, secondary);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
         .unwrap();

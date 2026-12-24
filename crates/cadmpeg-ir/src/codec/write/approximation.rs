@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter-preserving sampled carriers for finite procedural domains.
 
+use crate::eval::end_order::EndMisses;
 use crate::eval::nurbs_projection::SupportFeet;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -14,7 +15,7 @@ use crate::eval::{
     spine_rolling_ball_domain, EvaluationFailure, SmoothChart,
 };
 use crate::geometry::nurbs::{
-    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
+    bezier::cubic_through, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -1928,9 +1929,9 @@ fn keep_refusal<T, R>(
     }
 }
 
-/// Whether every trim endpoint of these faces lies in the sampled
-/// domain and maps onto one of its edge vertices. A pcurve the evaluator
-/// cannot place at an endpoint, of any kind, fails the check.
+/// Whether every trim of these faces has both ends in the sampled domain and
+/// maps them onto the two vertices of its edge, in either order. A pcurve the
+/// evaluator cannot place at an endpoint, of any kind, fails the check.
 fn trims_meet_vertices(
     ir: &CadIr,
     index: &ModelIndex<'_>,
@@ -1996,7 +1997,7 @@ fn trims_meet_vertices(
                     let Some(pcurve) = index.pcurves(use_.pcurve.as_str(), StandardIndex) else {
                         return false;
                     };
-                    for t in range.endpoints() {
+                    let mut place = |t: f64| {
                         let uv = keep_refusal(
                             &evaluation.refusal,
                             evaluation
@@ -2004,20 +2005,19 @@ fn trims_meet_vertices(
                                 .within_work_slice(&evaluation.work, |admission| {
                                     pcurve_uv(admission, &pcurve.geometry, t)
                                 }),
-                        );
-                        let Some(uv) = uv else {
-                            return false;
-                        };
-                        let uv = uv.get();
-                        if !inside(uv) {
-                            return false;
-                        }
-                        let Some(point) = evaluate(uv.u, uv.v) else {
-                            return false;
-                        };
-                        if point.distance(start).min(point.distance(end)) > allowance {
-                            return false;
-                        }
+                        )?
+                        .get();
+                        inside(uv).then(|| evaluate(uv.u, uv.v)).flatten()
+                    };
+                    let [first, second] = range.endpoints();
+                    let (Some(first), Some(second)) = (place(first), place(second)) else {
+                        return false;
+                    };
+                    if EndMisses::new([first, second], [start, end])
+                        .within(allowance)
+                        .is_none()
+                    {
+                        return false;
                     }
                 }
             }
@@ -2408,7 +2408,6 @@ fn exact_projection_or_offset(
     definition: &ProceduralCurveDefinition,
     range: [f64; 2],
 ) -> Option<SolvedCurveGeometry> {
-    use crate::eval::projected_curve::project;
     use crate::geometry::analytic::LineCurve;
     match definition {
         ProceduralCurveDefinition::Projection(payload) => {
@@ -2436,7 +2435,9 @@ fn exact_projection_or_offset(
                 SolvedCurveGeometry::Nurbs(nurbs) => {
                     let mut result = nurbs.clone();
                     result
-                        .try_map_control_points(|_, point| project(surface, point.get()).ok_or(()))
+                        .try_map_control_points(|_, point| {
+                            surface.nearest_point(point.get()).ok_or(())
+                        })
                         .ok()?;
                     Some(SolvedCurveGeometry::Nurbs(result))
                 }
@@ -2455,9 +2456,8 @@ fn exact_projection_or_offset(
                     ellipse.minor_radius().get(),
                 ),
                 SolvedCurveGeometry::Line(line) => {
-                    let origin = project(surface, line.origin().get())?;
-                    let end = project(
-                        surface,
+                    let origin = surface.nearest_point(line.origin().get())?;
+                    let end = surface.nearest_point(
                         line.origin()
                             .get()
                             .translated(*line.direction().as_raw(), 1.0),
@@ -2468,13 +2468,13 @@ fn exact_projection_or_offset(
                         return Some(SolvedCurveGeometry::Line(line));
                     }
                     let points = range.map(|t| {
-                        project(
-                            surface,
-                            line.origin()
-                                .get()
-                                .translated(*line.direction().as_raw(), t),
-                        )
-                        .map(crate::units::FinitePoint3::get)
+                        surface
+                            .nearest_point(
+                                line.origin()
+                                    .get()
+                                    .translated(*line.direction().as_raw(), t),
+                            )
+                            .map(crate::units::FinitePoint3::get)
                     });
                     let [Some(first), Some(last)] = points else {
                         return None;
@@ -2690,14 +2690,11 @@ fn blend(points: [Point3; 4], weights: [f64; 4]) -> Point3 {
 /// poles of the cubic that interpolates them.
 fn controls(points: &mut [Point3]) {
     let mut start = 0;
-    while let Some(&[p0, p1, p2, p3]) = points.get(start..start + 4) {
-        let p = [p0, p1, p2, p3];
-        if let Some(slot) = points.get_mut(start + 1) {
-            *slot = blend(p, [-5.0 / 6.0, 3.0, -1.5, 1.0 / 3.0]);
-        }
-        if let Some(slot) = points.get_mut(start + 2) {
-            *slot = blend(p, [1.0 / 3.0, -1.5, 3.0, -5.0 / 6.0]);
-        }
+    while let Some([first, second, third, last]) = points.get_mut(start..start + 4) {
+        let samples = [*first, *second, *third, *last].map(|point| [point.x, point.y, point.z]);
+        let [_, second_pole, third_pole, _] = cubic_through(samples);
+        *second = Point3::from(second_pole);
+        *third = Point3::from(third_pole);
         start += 3;
     }
 }

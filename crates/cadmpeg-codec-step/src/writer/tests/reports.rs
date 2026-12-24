@@ -537,6 +537,34 @@ fn writer_reports_topology_without_an_emitted_region() {
 }
 
 #[test]
+fn an_edge_before_a_pole_is_reachable() {
+    use cadmpeg_ir::topology::AnchoredVertexUse;
+
+    let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
+        .into_parts()
+        .0;
+    let coedges = ir.geometry.loops[0].coedges().to_vec();
+    let pole = AnchoredVertexUse {
+        vertex: ir.geometry.vertices[0].id.clone(),
+        after: coedges[0].clone(),
+        pcurves: Vec::new(),
+    };
+    ir.geometry.loops[0]
+        .replace_ring(coedges, vec![pole])
+        .expect("ring with a pole");
+
+    let report = written_step(&ir, StepSchema::Ap214).1;
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| loss.code != StepLossCode::TopologyUnreachableFromRegion.kind()),
+        "{:?}",
+        report.losses
+    );
+}
+
+#[test]
 fn writer_reports_wire_region_without_connected_edges() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].kind = cadmpeg_ir::topology::BodyKind::Wire;
@@ -867,11 +895,14 @@ fn unsupported_pcurve_family_is_reported_and_strict_export_rejects() {
     let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
         .into_parts()
         .0;
-    ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Harmonic(
-        cadmpeg_ir::geometry::pcurve::HarmonicPcurve::try_new(
+    ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::PolarHarmonic(
+        cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
             cadmpeg_ir::math::Point2::new(0.0, 0.0),
             cadmpeg_ir::math::Point2::new(1.0, 0.0),
             cadmpeg_ir::math::Point2::new(0.0, 1.0),
+            0.0,
+            0.0,
+            0.0,
         )
         .unwrap(),
     );
@@ -880,12 +911,12 @@ fn unsupported_pcurve_family_is_reported_and_strict_export_rejects() {
 }
 
 #[test]
-fn non_similarity_pcurve_replica_is_reported_and_strict_export_rejects() {
+fn a_parabola_pcurve_under_an_unequal_scale_is_written_as_a_spline() {
     let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
         .into_parts()
         .0;
-    // A parabola under an unequal scale is not a similarity replica of one,
-    // and unlike a conic it has no exact spline export.
+    // No similarity replica of a parabola is this curve, but a quadratic
+    // spline is.
     ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Transformed(
         cadmpeg_ir::geometry::pcurve::PlacedPcurve::try_new(
             Box::new(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Parabola(
@@ -903,7 +934,12 @@ fn non_similarity_pcurve_replica_is_reported_and_strict_export_rejects() {
         .expect("placed pcurve"),
     );
 
-    assert_pcurve_56_unwritable(&ir);
+    let (output, report) = written_step(&ir, StepSchema::Ap214);
+    assert!(output.contains("PCURVE") && output.contains("B_SPLINE_CURVE"));
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::PcurveCarrierUnwritable.kind()));
 }
 
 #[test]

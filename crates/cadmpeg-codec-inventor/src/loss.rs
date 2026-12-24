@@ -63,6 +63,8 @@ pub(crate) enum InventorLossCode {
     /// A face states no loop on a plane, cylinder, or cone; the face is
     /// stated partial.
     TopologyFaceBoundaryUnstated,
+    /// Faces state no surface record. They are not in the document.
+    TopologyFacesNotEmitted,
     /// A stored body states that it is not part of the part's final solid,
     /// and the neutral geometry holds it as a body of the model.
     TopologyBodyOutsideFinalSolid,
@@ -534,6 +536,8 @@ pub(crate) enum InventorLossCode {
     /// parameters, and the design-tracking-control identifiers are outside this
     /// count.
     MetadataPropertyUnmapped,
+    /// A source attribute leaves out the control characters that its text holds.
+    HeaderControlsOmitted,
     /// The Protein package contains no decoded appearance assets.
     ProteinAppearanceAbsent,
     /// `PmApp` document-default appearance assignments did not resolve.
@@ -742,6 +746,7 @@ impl InventorLossCode {
                 "geometry.tolerant-coedge-extension-tail-unread"
             }
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::TopologyBodyOutsideFinalSolid => "topology.body-outside-final-solid",
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
             Self::RseAuxiliarySectionUntyped => "rse.auxiliary-section-untyped",
@@ -1015,6 +1020,7 @@ impl InventorLossCode {
             Self::PropertySetCodePageAssumed => "property-set.code-page-assumed",
             Self::PropertySetStreamMalformed => "property-set.stream-malformed",
             Self::MetadataPropertyUnmapped => "metadata.property-unmapped",
+            Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::ProteinAppearanceAbsent => "protein.appearance-absent",
             Self::AppearanceDefaultUnresolved => "appearance.default-unresolved",
             Self::ProteinGuidAmbiguous => "protein.guid-ambiguous",
@@ -1083,6 +1089,7 @@ impl InventorLossCode {
     const fn severity(self) -> Severity {
         match self {
             Self::GeometryKernelCarrierNotTransferred => Severity::Blocking,
+            Self::TopologyFacesNotEmitted => Severity::Error,
             _ => Severity::Warning,
         }
     }
@@ -1109,9 +1116,9 @@ impl InventorLossCode {
             Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
                 LossTaxonomy::ProceduralReduced
             }
-            Self::TopologyFaceBoundaryUnstated | Self::TopologyBodyOutsideFinalSolid => {
-                LossTaxonomy::TopologyNotTransferred
-            }
+            Self::TopologyFaceBoundaryUnstated
+            | Self::TopologyFacesNotEmitted
+            | Self::TopologyBodyOutsideFinalSolid => LossTaxonomy::TopologyNotTransferred,
             Self::DrawingNativeOnly
             | Self::RseSegmentPairUntyped
             | Self::RseAuxiliarySectionUntyped
@@ -1342,6 +1349,7 @@ impl InventorLossCode {
             | Self::ParameterDisplayUnitConflict
             | Self::DesignRecordsNotStated => LossTaxonomy::ParametricRecordOmitted,
             Self::MetadataPropertyUnmapped
+            | Self::HeaderControlsOmitted
             | Self::FeatureLabelUnusable
             | Self::FeatureLabelNameReplaced => LossTaxonomy::MetadataNotTransferred,
             Self::ProteinAppearanceAbsent
@@ -1425,6 +1433,7 @@ mod tests {
                 "geometry.tolerant-coedge-extension-unsettled",
                 "geometry.tolerant-coedge-extension-tail-unread",
                 "topology.face-boundary-unstated",
+                "topology.faces-not-emitted",
                 "topology.body-outside-final-solid",
                 "rse.segment-pair-untyped",
                 "rse.auxiliary-section-untyped",
@@ -1630,6 +1639,7 @@ mod tests {
                 "property-set.stream-malformed",
                 "property-set.code-page-assumed",
                 "metadata.property-unmapped",
+                "metadata.header-controls-omitted",
                 "protein.appearance-absent",
                 "appearance.default-unresolved",
                 "protein.guid-ambiguous",

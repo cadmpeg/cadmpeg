@@ -353,55 +353,7 @@ fn on_carrier(point: [f64; 3], face: &FaceCarrier) -> bool {
         return plane_gap(point, origin, [normal.x, normal.y, normal.z]) <= CARRIER_TOL
             || (normal.x == 0.0 && normal.y == 0.0 && normal.z == 1.0);
     }
-    carrier_gap(point, &face.geometry).is_some_and(|gap| gap <= CARRIER_TOL)
-}
-
-/// Distance from `point` to an emitted analytic carrier, in millimetres.
-pub(crate) fn carrier_gap(point: [f64; 3], geometry: &SurfaceGeometry) -> Option<f64> {
-    let point = Point3::new(point[0], point[1], point[2]);
-    match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => {
-            let origin = plane.origin().get();
-            let normal = plane.frame().axis().as_raw();
-            Some(
-                ((point.x - origin.x) * normal.x
-                    + (point.y - origin.y) * normal.y
-                    + (point.z - origin.z) * normal.z)
-                    .abs(),
-            )
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
-            let origin = cylinder.origin().get();
-            let axis = cylinder.frame().axis().as_raw();
-            let axial = point.vector_from(origin).dot(*axis);
-            let radial = (point.vector_from(origin) - axis.scale(axial)).norm();
-            Some((radial - cylinder.radius().get()).abs())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
-            let origin = cone.origin().get();
-            let axis = cone.frame().axis().as_raw();
-            let axial = point.vector_from(origin).dot(*axis);
-            let radial = (point.vector_from(origin) - axis.scale(axial)).norm();
-            let section = (cone.radius().get() + axial * cone.half_angle().get().tan()).abs();
-            Some((radial - section).abs())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) => {
-            let center = sphere.center().get();
-            Some((point.distance(center) - sphere.radius().get().abs()).abs())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
-            let center = torus.center().get();
-            let axis = torus.frame().axis().as_raw();
-            let axial = point.vector_from(center).dot(*axis);
-            let radial = (point.vector_from(center) - axis.scale(axial)).norm();
-            Some(
-                ((radial - torus.major_radius().get()).hypot(axial)
-                    - torus.minor_radius().get().abs())
-                .abs(),
-            )
-        }
-        _ => None,
-    }
+    on_surface(point, &face.geometry)
 }
 
 fn plane_gap(point: [f64; 3], origin: [f64; 3], normal: [f64; 3]) -> f64 {
@@ -1123,7 +1075,10 @@ fn classify_loops(
     FaceLoops::classified(outer, inner)
 }
 
-/// Whether every coordinate of `point` lies on `geometry` within 2e-3 mm.
+/// Whether `point` lies on `geometry` within [`CARRIER_TOL`].
 pub(crate) fn on_surface(point: [f64; 3], geometry: &SurfaceGeometry) -> bool {
-    carrier_gap(point, geometry).is_some_and(|gap| gap <= CARRIER_TOL)
+    geometry
+        .solved()
+        .and_then(|solved| solved.signed_distance(Point3::from(point)))
+        .is_some_and(|gap| gap.abs() <= CARRIER_TOL)
 }
