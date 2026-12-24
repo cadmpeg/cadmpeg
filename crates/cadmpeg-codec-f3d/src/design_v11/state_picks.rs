@@ -71,7 +71,7 @@ use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
-use cadmpeg_core::collections::unique_values;
+use cadmpeg_core::decode::unique_index;
 
 mod body_identity;
 mod consumed_slots;
@@ -1754,7 +1754,7 @@ impl<'a> OperandSlots<'a> {
         scope_histories: &HashMap<String, String>,
         losses: &mut Vec<LossNote>,
     ) -> Self {
-        let bodies = unique_values(records.design_body_recipe_operands.iter().filter_map(
+        let bodies = unique_index(records.design_body_recipe_operands.iter().filter_map(
             |operand| {
                 let stream = native_stream(&operand.id)?;
                 if operand.resolved_body_slot.is_none() && operand.resolved_face_slot.is_none() {
@@ -1780,22 +1780,19 @@ impl<'a> OperandSlots<'a> {
             })
             .collect();
 
-        let component_bodies = unique_values(
-            records
-                .design_body_recipe_operands
-                .iter()
-                .filter_map(|operand| {
-                    let stream = native_stream(&operand.id)?;
-                    let body = operand.component_body.as_ref()?;
-                    Some((
-                        (stream, operand.scope_record_index, operand.record_index()),
-                        (body.brep_source.as_str(), body.slot),
-                    ))
-                }),
-        );
+        let component_bodies = unique_index(records.design_body_recipe_operands.iter().filter_map(
+            |operand| {
+                let stream = native_stream(&operand.id)?;
+                let body = operand.component_body.as_ref()?;
+                Some((
+                    (stream, operand.scope_record_index, operand.record_index()),
+                    (body.brep_source.as_str(), body.slot),
+                ))
+            },
+        ));
 
         let mut faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> =
-            unique_values(records.design_face_operands.iter().filter_map(|operand| {
+            unique_index(records.design_face_operands.iter().filter_map(|operand| {
                 let stream = native_stream(&operand.id)?;
                 (!operand.resolved_face_slots.is_empty()).then_some((
                     (stream, operand.scope_record_index, operand.record_index()),
@@ -1959,7 +1956,7 @@ impl<'a> OperandSlots<'a> {
         }
 
         let mut edges = group_edges;
-        for (key, slots) in unique_values(records.design_edge_identity_operands.iter().filter_map(
+        for (key, slots) in unique_index(records.design_edge_identity_operands.iter().filter_map(
             |operand| {
                 let stream = native_stream(&operand.id)?;
                 let slots = match operand.resolved_edge_slot {
@@ -1990,25 +1987,23 @@ impl<'a> OperandSlots<'a> {
                     .push(operand);
             }
         }
-        for (key, slot) in
-            unique_values(records.design_edge_operands.iter().filter_map(|operand| {
-                let stream = native_stream(&operand.id)?;
-                let key = (stream, operand.scope_record_index, operand.record_index());
-                if matches!(
-                    member_unresolved.get(&key).map(|entry| entry.reason),
-                    Some(DesignUnresolvedMemberReason::ConflictingIdentities)
-                ) {
-                    return None;
-                }
-                Some((
-                    key,
-                    (
-                        crate::design::edge_resolve::resolved_edge_operand(operand)?,
-                        crate::design::edge_resolve::side_neighbor_assumed(operand),
-                    ),
-                ))
-            }))
-        {
+        for (key, slot) in unique_index(records.design_edge_operands.iter().filter_map(|operand| {
+            let stream = native_stream(&operand.id)?;
+            let key = (stream, operand.scope_record_index, operand.record_index());
+            if matches!(
+                member_unresolved.get(&key).map(|entry| entry.reason),
+                Some(DesignUnresolvedMemberReason::ConflictingIdentities)
+            ) {
+                return None;
+            }
+            Some((
+                key,
+                (
+                    crate::design::edge_resolve::resolved_edge_operand(operand)?,
+                    crate::design::edge_resolve::side_neighbor_assumed(operand),
+                ),
+            ))
+        })) {
             if let Some((_, true)) = slot {
                 for operand in assumptions.get(&key).into_iter().flatten() {
                     crate::design::edge_resolve::note_side_neighbor_assumption(operand, losses);
@@ -2025,7 +2020,7 @@ impl<'a> OperandSlots<'a> {
         }
         let mut edge_sources = HashMap::new();
         for (key, source) in
-            unique_values(records.design_edge_operands.iter().filter_map(|operand| {
+            unique_index(records.design_edge_operands.iter().filter_map(|operand| {
                 let stream = native_stream(&operand.id)?;
                 let key = (stream, operand.scope_record_index, operand.record_index());
                 if matches!(
@@ -2040,18 +2035,15 @@ impl<'a> OperandSlots<'a> {
         {
             edge_sources.insert(key, source);
         }
-        for (key, slot) in unique_values(
-            records
-                .design_entity_selection_operands
-                .iter()
-                .filter_map(|operand| {
-                    let stream = native_stream(&operand.id)?;
-                    Some((
-                        (stream, operand.scope_record_index, operand.record_index()),
-                        operand.resolved_edge_slot?,
-                    ))
-                }),
-        ) {
+        for (key, slot) in unique_index(records.design_entity_selection_operands.iter().filter_map(
+            |operand| {
+                let stream = native_stream(&operand.id)?;
+                Some((
+                    (stream, operand.scope_record_index, operand.record_index()),
+                    operand.resolved_edge_slot?,
+                ))
+            },
+        )) {
             edges
                 .entry(key)
                 .or_insert(slot.map(|slot| (vec![slot], false)));
@@ -2117,7 +2109,7 @@ impl<'a> OperandSlots<'a> {
                 }
             }
         }
-        let vertices = unique_values(vertex_entries);
+        let vertices = unique_index(vertex_entries);
         let vertex_operands = records
             .design_edge_treatment_vertex_operands
             .iter()
@@ -2132,7 +2124,7 @@ impl<'a> OperandSlots<'a> {
             .collect();
 
         let changed_reference_candidates =
-            unique_values(records.design_edge_operands.iter().filter_map(|operand| {
+            unique_index(records.design_edge_operands.iter().filter_map(|operand| {
                 Some((
                     (
                         native_stream(&operand.id)?,

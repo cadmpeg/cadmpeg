@@ -24,6 +24,7 @@ use super::super::vecmath::{add, components, coordinates, scale};
 use super::edges::ordered_subrange;
 use super::{dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan, POINT_TOLERANCE};
 use crate::analytic::signed_reference_frame;
+use crate::families::freeform::rolling_ball_patch::fit_refusable_edge;
 use crate::math::{distance, unit_vector};
 use crate::nurbs::reverse_nurbs_curve;
 
@@ -499,42 +500,20 @@ pub(super) fn parameterized_lift(
         if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
             return Ok(None);
         }
-        let eval_error = std::cell::RefCell::new(None);
-        let eval_3d = |t: f64| -> Option<[f64; 3]> {
-            let uv = match evaluate_pcurve(ctx, pcurve, t) {
-                Ok(Some(uv)) => uv,
-                Ok(None) => return None,
-                Err(error) => {
-                    *eval_error.borrow_mut() = Some(error);
-                    return None;
-                }
+        let eval_3d = |t: f64| -> Result<Option<[f64; 3]>, cadmpeg_core::CodecError> {
+            let Some([u, v]) = evaluate_pcurve(ctx, pcurve, t)? else {
+                return Ok(None);
             };
-            let point = match cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, uv[0], uv[1]),
-            ) {
-                Ok(Some(point)) => point.get(),
-                Ok(None) => return None,
-                Err(error) => {
-                    *eval_error.borrow_mut() = Some(cadmpeg_core::CodecError::ResourceLimit(error));
-                    return None;
-                }
-            };
-            Some([point.x, point.y, point.z])
+            let point = cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, u, v),
+            )?;
+            Ok(point.map(|point| point.get().into()))
         };
-        let fitted = crate::families::freeform::rolling_ball_patch::fit_edge_with_error(
-            range, eval_3d, 0.00015,
-        )
-        .or_else(|| {
-            if eval_error.borrow().is_some() {
-                return None;
-            }
-            crate::families::freeform::rolling_ball_patch::fit_edge_with_error(
-                range, eval_3d, 0.001,
-            )
-        });
-        if let Some(error) = eval_error.borrow_mut().take() {
-            return Err(error);
-        }
+        let fit = |tolerance| fit_refusable_edge(range, &[], eval_3d, tolerance);
+        let fitted = match fit(0.00015)? {
+            Some(curve) => Some(curve),
+            None => fit(0.001)?,
+        };
         let Some(curve) = fitted else {
             return Ok(None);
         };
@@ -542,11 +521,7 @@ pub(super) fn parameterized_lift(
         for step in 0..=64 {
             let f = f64::from(step) / 64.0;
             let t = (range[1] - range[0]).mul_add(f, range[0]);
-            let target = eval_3d(t);
-            if let Some(error) = eval_error.borrow_mut().take() {
-                return Err(error);
-            }
-            let Some(target) = target else {
+            let Some(target) = eval_3d(t)? else {
                 return Ok(None);
             };
             let Some(fitted_point) = cadmpeg_ir::eval::finite_or_refusal(

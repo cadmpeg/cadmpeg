@@ -517,13 +517,10 @@ fn inherited_thread_diameters(
     let mut inherited = HashMap::<String, Option<f64>>::new();
     for history in histories {
         let mut by_id = HashMap::new();
-        let mut by_source = HashMap::new();
         for feature in &history.features {
             by_id.entry(feature.id.as_str()).or_insert(feature);
-            if let Some(source) = feature.source_id {
-                by_source.insert(source, feature);
-            }
         }
+        let by_source = history.features_by_source();
         let mut majors = HashMap::new();
         for selection in lanes.iter().flat_map(|lane| &lane.surface_selections) {
             let Some(thread) = by_id
@@ -629,7 +626,7 @@ pub(crate) fn thread_major_diameter<'a>(
 /// of the hole that draws a hole.
 fn threaded_hole_major_diameter(
     hole: &crate::records::Feature,
-    features_by_source: &HashMap<FeatureSource, &crate::records::Feature>,
+    features_by_source: &HashMap<u32, Option<&crate::records::Feature>>,
     history_features: &[crate::records::Feature],
     family: impl FnOnce() -> Option<catalog::Family>,
 ) -> Option<f64> {
@@ -642,7 +639,8 @@ fn threaded_hole_major_diameter(
         .filter_map(|child| {
             let record = FeatureSource::try_from(child)
                 .ok()
-                .and_then(|source| features_by_source.get(&source).copied())
+                .and_then(FeatureSource::value)
+                .and_then(|source| features_by_source.get(&source).copied().flatten())
                 .or_else(|| sole(history_features.iter().filter(|record| record.id == child)))
                 .filter(|record| classify(record) == Some(FeatureClass::Sketch))?;
             Some((record, drawn_hole(record, &display_length)?))
@@ -767,7 +765,7 @@ mod thread_diameter_tests {
             .into_iter()
             .map(|name| FeatureContent::Dimension(name.into()))
             .collect();
-        let sources = HashMap::from([(profile.source_id.unwrap(), &profile)]);
+        let sources = HashMap::from([(11, Some(&profile))]);
         let diameter = |hole: &Feature, family| {
             let features = std::slice::from_ref(&profile);
             threaded_hole_major_diameter(hole, &sources, features, || family)
