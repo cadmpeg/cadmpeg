@@ -2166,6 +2166,25 @@ part.
 
 **Need.** A row with another type transfers with an unresolved prototype.
 
+### AS-06. Component `ConfigName` attribute and owner type
+
+**Question.** Does a component-owned `ConfigName` attribute always name a
+family-table configuration of the referenced model, and which component owner
+types can carry it?
+
+**Known.** `creo_prt.md` ?9 defines the `ConfigName` row syntax and treats a
+row with `ref_type = 0x027b` as component-owned: the transfer records its
+text as the occurrence's named configuration, leaves the component name as the
+occurrence name, and charges `assembly.configuration-name-assumed`. A
+controlled save that changes only the selected configuration has not settled
+whether the text always selects a family-table configuration or whether other
+`ref_type` values can name a component.
+
+**Need.** Save one assembly with a component switched between two known
+family-table configurations and one attribute named `ConfigName` owned by a
+non-component object; compare the attribute rows, `ref_id`, `ref_type`, and the
+resolved component, then switch the component back and save again.
+
 ### AS-4065. Assembly component table outside `NeuAsmSld`
 
 **Question.** Which section and record grammar store component occurrences in a

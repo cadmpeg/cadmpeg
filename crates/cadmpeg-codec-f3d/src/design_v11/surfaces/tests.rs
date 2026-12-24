@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
     assert_splits_by_the_origin_xz_plane, entity, face_operand, group, names, picks, reference,
     referring, scope, work_plane, Document, Stated, SCOPE, STREAM,
@@ -790,6 +791,35 @@ fn fragments(removed: &SetSelection) -> Vec<(u32, u32)> {
             _ => panic!("expected a fragment"),
         })
         .collect()
+}
+
+#[test]
+fn the_tool_of_a_trim_does_not_take_the_place_of_an_unclosed_target_group() {
+    for (unclosed, first) in [(100, false), (120, true)] {
+        let scope = with_unclosed(
+            scope(DesignFeatureKind::SurfaceTrim),
+            &[100, 101, 110, 111, 120],
+            &[unclosed],
+        );
+        let stated = Document::new([scope])
+            .groups([group(2, 110, &[111], BODIES)])
+            .stated();
+        let FeatureOperation::Split(split) = &stated.operation else {
+            panic!("expected a split")
+        };
+        let SplitMode::ByTools {
+            targets: Some(targets),
+            tools: SplitTool::Geometry { tools, .. },
+            ..
+        } = &split.mode
+        else {
+            panic!("expected a split by geometry")
+        };
+        assert_eq!(matches!(targets.picks, Picks::Unread), !first);
+        assert_eq!(matches!(tools.picks, Picks::Unread), first);
+        assert_eq!(names(if first { targets } else { tools }), [111]);
+        assert!(stated.marked);
+    }
 }
 
 #[test]

@@ -409,7 +409,8 @@ pub(super) fn decode_scope_images(
     }) {
         return Ok(ProjectedImages::default());
     }
-    let decals = crate::design::decode::decal::decode_decal_images(scan, scopes)?;
+    let decals =
+        crate::design::decode::decal::decode_decal_images(scan, scopes, &prereqs.design_types)?;
     project_scope_images(
         &ScopeImages {
             ctx,
@@ -2191,8 +2192,9 @@ fn extend_related_design_records(
             });
             let h_canvas = scope
                 .spawn(move || crate::design::decode::canvas::decode_canvas_images(scan, scopes));
-            let h_decal = scope
-                .spawn(move || crate::design::decode::decal::decode_decal_images(scan, scopes));
+            let h_decal = scope.spawn(move || {
+                crate::design::decode::decal::decode_decal_images(scan, scopes, types)
+            });
             let face_sources =
                 crate::design::decode::operands::face_sources::decode_face_source_groups(
                     ctx,
@@ -2240,6 +2242,7 @@ fn extend_related_design_records(
         design.design_decal_images = crate::design::decode::decal::decode_decal_images(
             scan,
             &design.design_parameter_scopes,
+            &prereqs.design_types,
         )?;
     }
     crate::design::decode::operands::fillets::disambiguate_fixed_fillet_parameters(
@@ -2957,6 +2960,13 @@ fn extend_related_design_records(
     swept.vertex_operands?;
     design.design_edge_treatment_vertex_operands = vertex_operands;
     let face_history_losses = swept.face_losses?;
+    crate::history::datum_faces::bind_datum_face_history(
+        &mut face_operands,
+        &design.design_parameter_scopes,
+        timelines,
+        &prereqs.construction_recipes,
+        &design.asm_histories,
+    )?;
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses.losses);
