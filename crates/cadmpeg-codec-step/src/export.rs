@@ -33,7 +33,7 @@ use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{MeshProperty, Meshed, Tessellation};
-use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole, Sense};
+use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole};
 use cadmpeg_ir::CadIr;
 
 use crate::geometry;
@@ -4127,7 +4127,10 @@ impl<'a> Builder<'a> {
             let written = WrittenSurface {
                 reference,
                 chart: self.surface_chart(support_id.as_str()),
-                reversed_normal: self.surface_normal_reversed(support_id.as_str()),
+                reversed_normal: face_emit::EmitStore::surface_normal_reversed(
+                    self,
+                    support_id.as_str(),
+                ),
             };
             self.surface_refs.insert(face_rec.surface.as_str(), written);
         }

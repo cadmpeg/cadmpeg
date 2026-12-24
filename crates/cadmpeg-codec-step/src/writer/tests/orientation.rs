@@ -98,7 +98,6 @@ fn a_bspline_face_with_a_reversed_normal_keeps_its_outward_side() {
     use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
     use cadmpeg_ir::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
-    use cadmpeg_ir::topology::Sense;
     // `Pu × Pv` is +z; the reversed oriented normal is -z, the bottom face's
     // outward side.
     let mut source = unit_cube().expect("unit cube fixture is admitted");

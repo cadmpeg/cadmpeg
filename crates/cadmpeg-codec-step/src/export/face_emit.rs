@@ -171,11 +171,8 @@ impl<'a> ModelTables<'a> {
     /// The chart of the record that states `surface`, and whether the surface
     /// declares its normal against the cross product of its partials. A surface
     /// over another one declares the normal of that one.
-    pub(super) fn declared_side(
-        &self,
-        mut surface: &str,
-    ) -> (Option<geometry::WrittenChart>, bool) {
-        let mut of_part = false;
+    pub(super) fn declared_side(&self, surface: &str) -> (Option<geometry::WrittenChart>, bool) {
+        let (mut surface, mut of_part) = (surface, false);
         for _ in 0..=self.procedural_surfaces.len() {
             let solved = self
                 .surfaces
