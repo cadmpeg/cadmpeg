@@ -82,13 +82,13 @@ fn historical_edge_samples_with_mode(
         } else {
             (None, None)
         };
-        samples.push(crate::history_records::AsmHistoricalEdgeSample {
-            edge: edge_ref,
-            interior: interior.get(),
+        samples.push(crate::history_records::AsmHistoricalEdgeSample::new(
+            edge_ref,
+            interior.get(),
             tangent,
             bounds,
             carrier,
-        });
+        ));
     }
     samples.sort_by_key(|sample| sample.edge);
     Ok(samples)
@@ -138,13 +138,9 @@ fn helix_sample(
     else {
         return Ok(None);
     };
-    Ok(Some(crate::history_records::AsmHistoricalEdgeSample {
-        edge,
-        interior: interior.get(),
-        tangent: None,
-        bounds: None,
-        carrier: None,
-    }))
+    Ok(Some(
+        crate::history_records::AsmHistoricalEdgeSample::compact(edge, interior.get(), None),
+    ))
 }
 
 #[cfg(test)]
@@ -306,7 +302,7 @@ mod tests {
         let samples = historical_edge_samples(&brep).unwrap();
         assert_eq!(samples.len(), 1);
         assert_eq!(samples[0].interior, Point3::new(2., 0., 0.));
-        assert!(samples[0].bounds.is_none());
+        assert!(samples[0].bounds().is_none());
     }
 
     #[test]
@@ -321,8 +317,8 @@ mod tests {
             panic!("the test curve is a NURBS curve");
         };
         assert_eq!(
-            samples[0].carrier,
-            Some(HistoricalEdgeCarrier {
+            samples[0].carrier(),
+            Some(&HistoricalEdgeCarrier {
                 curve: HistoricalEdgeCurve::Nurbs(
                     crate::history_records::SharedHistoricalNurbsCurve(std::sync::Arc::new(nurbs)),
                 ),
@@ -403,8 +399,8 @@ mod tests {
             assert!((samples[0].interior.x - expected.x).abs() < 1.0e-12);
             assert!((samples[0].interior.y - expected.y).abs() < 1.0e-12);
             assert!((samples[0].interior.z - expected.z).abs() < 1.0e-12);
-            assert!(samples[0].bounds.is_none());
-            assert!(samples[0].carrier.is_none());
+            assert!(samples[0].bounds().is_none());
+            assert!(samples[0].carrier().is_none());
         }
     }
 
@@ -440,12 +436,12 @@ mod tests {
         let compact = historical_edge_samples_compact(&brep).unwrap();
         assert_eq!(full.len(), 1);
         assert_eq!(compact.len(), 1);
-        assert!(full[0].bounds.is_some());
-        assert!(full[0].carrier.is_some());
+        assert!(full[0].bounds().is_some());
+        assert!(full[0].carrier().is_some());
         assert_eq!(compact[0].edge, full[0].edge);
         assert_eq!(compact[0].interior, full[0].interior);
         assert_eq!(compact[0].tangent, full[0].tangent);
-        assert!(compact[0].bounds.is_none());
-        assert!(compact[0].carrier.is_none());
+        assert!(compact[0].bounds().is_none());
+        assert!(compact[0].carrier().is_none());
     }
 }

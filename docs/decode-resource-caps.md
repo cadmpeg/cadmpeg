@@ -91,7 +91,6 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 | --- | --- | --- | --- | --- |
 | `cadmpeg-codec-f3d` | `src/design/decode/operands.rs` (4 sites) | `RECIPE_SIDE_SEARCH_WORK` | `1 << 22` | Edge/face recipe side search (`feature.recipe-search-budget-exceeded`). |
 | `cadmpeg-codec-f3d` | `src/design/decode/scopes/pattern.rs` | `RECTANGULAR_PATTERN_RUN_WORK` | `1 << 20` | Rectangular pattern run search (`feature.pattern-instance-search-capped`). |
-| `cadmpeg-codec-f3d` | `src/design/feature_project.rs` | `PARAMETER_ORDER_WORK` | `1 << 22` | Parameter ordering (`parameter.order-budget-exceeded`). |
 | `cadmpeg-codec-f3d` | `src/design/sketch_project.rs` | `SPATIAL_PROFILE_SEARCH_WORK` | `1 << 24` | Spatial sketch profile search (`sketch.profile-search-capped`). |
 | `cadmpeg-parasolid` | `src/xt/driver.rs` | `transfer_limit` | 8/chart, `1_024..=65_536` | Opposite-chart transfer budget (`intersection.pcurve-completion-bounded`). |
 | `cadmpeg-parasolid` | `src/xt/driver.rs` (3 sites) | `support_uv_limit` | 4/chart sample, `1_024..=1_048_576` | Support-UV validation and direct and coupled completion budgets (same loss). |
@@ -131,7 +130,7 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 | IGES | Occurrence expansion, Type 124 chains, and composite flattening charge `enter_nested` (clamped to `max_recursion_depth`); planar polyline checks share `PlanarPairBudget`; Bezier operations check `MAX_BEZIER_BLENDS`. |
 | Rhino | Instance expansion uses `ExpansionBudget`; mesh inflation charges decompression ceilings, and `MeshBudget` skips individual meshes without fusing. |
 | NX | `GeometryWorkBudget` slices emit `intersection.pcurve-completion-bounded` or `geometry.adaptive-work-bounded`; source scans, `MAX_STABLE_GRAPH_WORK`, and `MAX_ARITHMETIC_WORK` emit `source.scan-bounded`, `native.record-identity-bounded`, and `container.display-jt-arithmetic-lane-bounded` (unresolvable Display-JT meshes drop with `carrier.display-jt-tessellations-dropped`). |
-| Fusion (`.f3d`) | Recipe, pattern, parameter-order, spatial-profile, extrude-profile, and history-binding bounds emit losses naming their constant; history binding checks `retained_bytes_available()`. |
+| Fusion (`.f3d`) | Recipe, pattern, spatial-profile, extrude-profile, and history-binding bounds emit losses naming their constant; history binding checks `retained_bytes_available()`. |
 | FreeCAD | Link-array occurrences admit against `max_entities` before building; sketch profile chaining uses one `WorkBudget` per sketch. |
 | Creo | Relation evaluation bounds text with `curve-expression.text-capped`; spline, plane-support, and section-sign caps skip individual items with losses. |
 | Inventor | Measures shared parameter expression nodes once, skipping past `MAX_EXPRESSION_TEXT_BYTES` (`parameter.expression-bounded`) and charging emitted text to `retain_bytes`. |

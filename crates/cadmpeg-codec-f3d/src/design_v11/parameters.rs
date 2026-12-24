@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
-use cadmpeg_ir::design::expr::{Node, UnaryOp};
+use cadmpeg_ir::design::expr::{parse, Node};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{
@@ -40,7 +40,7 @@ use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
+use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::design::parameters::{
@@ -157,9 +157,10 @@ pub(super) fn with_item_owners<'a, 'b>(
 /// is a Thread with no timeline item, where that Thread is the one that names
 /// a Hole of the timeline and every Thread of its stream is decoded, belongs
 /// to that Hole and takes no position. A placement parameter of a joint origin
-/// that has a `Host::Joint` belongs to that joint, takes no position, and is
-/// charged. Where the design does not state the feature of that joint or the
-/// scope of the document, the owner of the parameter is unresolved.
+/// that has a `Host::Joint` belongs to that joint and takes no position, and is
+/// charged unless one operation created the two. Where the design does not
+/// state the feature of that joint or the scope of the document, the owner of
+/// the parameter is unresolved.
 pub(crate) fn project(
     stated: &[Parameter],
     places: &HashMap<String, OwnerPlace>,
@@ -181,7 +182,7 @@ pub(crate) fn project(
                 return None;
             };
             let prefix = document_prefix(stream);
-            let assumed = matches!(parameter.host, Some(Host::Joint(_)));
+            let of_joint_origin = matches!(parameter.host, Some(Host::Joint { .. }));
             let owner = match &parameter.owner {
                 Owner::Document => None,
                 Owner::Feature(owner) if features.contains(owner.as_str()) => Some(owner),
@@ -192,7 +193,7 @@ pub(crate) fn project(
                 {
                     Some(host) => Some(host.feature()),
                     None => {
-                        if assumed {
+                        if of_joint_origin {
                             &mut unresolved
                         } else {
                             &mut outside
@@ -209,7 +210,7 @@ pub(crate) fn project(
             let scope = match scopes.get(prefix) {
                 Some(scope) if owner.is_some() || !hosted.contains(prefix) => scope,
                 Some(_) | None => {
-                    if assumed {
+                    if of_joint_origin {
                         &mut unresolved
                     } else {
                         &mut unscoped
@@ -264,13 +265,20 @@ pub(crate) fn project(
     let joint_origins = scoped
         .iter()
         .filter(|(parameter, ..)| {
-            moved(parameter) && matches!(parameter.host, Some(Host::Joint(_)))
+            moved(parameter)
+                && matches!(
+                    parameter.host,
+                    Some(Host::Joint {
+                        created_together: false,
+                        ..
+                    })
+                )
         })
         .map(|(parameter, ..)| parameter.id.as_str())
         .collect::<Vec<_>>();
     if !joint_origins.is_empty() {
         losses.push(F3dLossCode::ParameterJointOriginOwnerAssumed.note(format!(
-            "{} model parameter(s) of joint origin(s) with no timeline position are assumed to be parameters, without a position, of the one joint whose decoded operands name the joint origin; a joint scope with no decoded operand frame and no datum envelope is not compared: {}",
+            "{} model parameter(s) of joint origin(s) with no timeline position are assumed to be parameters, without a position, of the one joint whose decoded operands name the joint origin, where the creation times do not show that one operation created both; a joint scope with no decoded operand frame and no datum envelope is not compared: {}",
             joint_origins.len(),
             joint_origins.join(" ")
         )));
@@ -414,23 +422,11 @@ fn record(
     }
 }
 
+/// The unit of the Fusion symbol product `text`, and its quantity.
 pub(super) fn parse_unit(text: &str) -> Option<(Unit, Quantity)> {
-    let Node::Number { ref unit, .. } =
-        cadmpeg_ir::design::expr::parse::<ParameterRef>(&format!("1[{text}]"), &[], &[]).ok()?
-    else {
-        return None;
-    };
-    let mut quantity = Quantity::REAL;
-    for factor in &unit.0 {
-        let (_, base) = factor.symbol.canonical();
-        let power = factor.power.get();
-        quantity.length = quantity
-            .length
-            .checked_add(base.length.checked_mul(power)?)?;
-        quantity.mass = quantity.mass.checked_add(base.mass.checked_mul(power)?)?;
-        quantity.angle = quantity.angle.checked_add(base.angle.checked_mul(power)?)?;
-        quantity.time = quantity.time.checked_add(base.time.checked_mul(power)?)?;
-    }
+    let node = parse::<ParameterRef>(&format!("1[{text}]"), &[], &[]).ok()?;
+    let (_, unit) = node.as_literal()?;
+    let (_, quantity) = unit.canonical()?;
     Some((unit.clone(), quantity))
 }
 
@@ -467,16 +463,5 @@ pub(crate) fn literal(text: &str, kind: Option<&ValueKind>) -> Option<Node<Param
         }
         unit
     };
-    let number = Node::Number {
-        value: NonNegativeReal::new(signed.abs())?,
-        unit,
-    };
-    Some(if signed.is_sign_negative() && signed != 0.0 {
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand: Box::new(number),
-        }
-    } else {
-        number
-    })
+    Node::literal(signed, unit)
 }

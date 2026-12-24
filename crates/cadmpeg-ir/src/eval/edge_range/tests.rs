@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: Apache-2.0
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+use super::{
+    arc_runs_forward, bounded_domain, canonical_conic_range, canonical_periodic_range, conic_angle,
+    conic_angle_within, forward_range, snap_to_domain, vertex_parameters,
+};
+use crate::geometry::analytic::{CircleCurve, EllipseCurve};
+use crate::geometry::nurbs::NurbsCurve;
+use crate::geometry::{Curve, CurveGeometry, PlacedCurve, SolvedCurveGeometry};
+use crate::math::{Point3, Vector3};
+use crate::topology::IncreasingParameterInterval;
+use crate::transform::Transform;
+
+const TURN: IncreasingParameterInterval = IncreasingParameterInterval::TURN;
+
+/// Distance within which a computed parameter equals the expected one.
+const EPS_PARAMETER: f64 = 1.0e-12;
+
+fn unit_circle() -> SolvedCurveGeometry {
+    SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("circle"),
+    )
+}
+
+/// The ellipse with the radii 2 along `+x` and 1 along `+y`.
+fn ellipse() -> SolvedCurveGeometry {
+    SolvedCurveGeometry::Ellipse(
+        EllipseCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            1.0,
+        )
+        .expect("ellipse"),
+    )
+}
+
+#[test]
+fn periodic_trim_starts_in_the_canonical_turn() {
+    let forward = |range, period| forward_range(range, period, 0.0);
+    assert_eq!(
+        forward([-FRAC_PI_2, FRAC_PI_2], TURN),
+        Some([PI + FRAC_PI_2, TAU + FRAC_PI_2])
+    );
+    assert_eq!(forward([-PI, PI], TURN), Some([PI, PI + TAU]));
+    assert_eq!(forward([0.0, TAU], TURN), Some([0.0, TAU]));
+    let period = IncreasingParameterInterval::new([5.0, 9.0]).expect("increasing");
+    assert_eq!(forward([-1.0, 6.0], period), Some([7.0, 10.0]));
+    assert_eq!(forward([-1.0e-17, FRAC_PI_2], TURN), Some([0.0, FRAC_PI_2]));
+    assert_eq!(forward([-1.0e-17, TAU], TURN), Some([0.0, TAU]));
+}
+
+#[test]
+fn a_start_within_the_seam_is_the_lower_end() {
+    let below = TAU - 1.0e-10;
+    let stored = |seam| canonical_periodic_range([below - TAU, 1.0], TURN, seam);
+    assert_eq!(stored(1.0e-9).map(|[start, _]| start), Some(0.0));
+    let [start, end] = stored(0.0).expect("range");
+    assert!((start - below).abs() < EPS_PARAMETER);
+    assert!((end - (1.0 + TAU)).abs() < EPS_PARAMETER);
+    assert_eq!(canonical_periodic_range([f64::NAN, 1.0], TURN, 0.0), None);
+
+    assert_eq!(forward_range([below, 1.0], TURN, 1.0e-9), Some([0.0, 1.0]));
+    assert_eq!(forward_range([below; 2], TURN, 1.0e-9), Some([0.0, TAU]));
+}
+
+#[test]
+fn an_arc_that_lies_within_the_seam_keeps_its_ends() {
+    let start = TAU - 1.0e-10;
+    let before = TAU - 1.0e-11;
+    assert_eq!(
+        forward_range([start, before], TURN, 1.0e-9),
+        Some([start, before])
+    );
+    assert_eq!(
+        forward_range([start, 0.0], TURN, 1.0e-9),
+        Some([start, TAU])
+    );
+}
+
+#[test]
+fn a_stored_full_turn_keeps_its_phase_and_another_arc_does_not() {
+    assert_eq!(canonical_conic_range([-PI, PI], 0.0), Some([-PI, PI]));
+    assert_eq!(
+        canonical_conic_range([-FRAC_PI_2, 0.0], 0.0),
+        Some([TAU - FRAC_PI_2, TAU])
+    );
+    assert_eq!(
+        canonical_conic_range([-1.0e-17, 1.0], 0.0),
+        Some([0.0, 1.0])
+    );
+}
+
+#[test]
+fn a_parameter_snaps_only_to_the_domain_end_it_passes_within_the_allowance() {
+    let domain = IncreasingParameterInterval::new([2.0, 5.0]).expect("increasing");
+    let snap = |parameter| snap_to_domain(parameter, domain, [0.25, 0.5]);
+    assert_eq!([1.75, 5.5].map(snap), [2.0, 5.0]);
+    assert_eq!([1.5, 5.75].map(snap), [1.5, 5.75]);
+    assert_eq!([2.0, 2.1, 4.9, 5.0].map(snap), [2.0, 2.1, 4.9, 5.0]);
+}
+
+#[test]
+fn a_witness_selects_the_arc_that_passes_it() {
+    assert_eq!(arc_runs_forward(0.0, FRAC_PI_2, 1.0, 1.0e-9), Some(true));
+    assert_eq!(arc_runs_forward(0.0, FRAC_PI_2, PI, 1.0e-9), Some(false));
+    // The arc from 3π/2 to π/2 through 0 crosses the seam.
+    assert_eq!(
+        arc_runs_forward(-FRAC_PI_2, FRAC_PI_2, TAU, 0.0),
+        Some(true)
+    );
+    for end in [0.0, FRAC_PI_2, TAU] {
+        assert_eq!(arc_runs_forward(0.0, FRAC_PI_2, end, 1.0e-9), None);
+    }
+}
+
+#[test]
+fn a_carrier_angle_is_the_parametric_angle_in_a_whole_turn() {
+    use std::f64::consts::FRAC_PI_4;
+
+    // (2 cos t, sin t) at t = π/4; its polar angle is atan(1/2).
+    let point = Point3::new(2.0_f64.sqrt(), 0.5_f64.sqrt(), 0.0);
+    let angle = conic_angle_within(&ellipse(), point, 1e-12).expect("on the ellipse");
+    assert!((angle - FRAC_PI_4).abs() < 1e-12);
+    // Below the reference direction the angle is in [π, 2π).
+    let below = Point3::new(0.0, -1.0, 0.0);
+    let angle = conic_angle_within(&unit_circle(), below, 1e-12).expect("on the circle");
+    assert!((angle - 3.0 * FRAC_PI_2).abs() < 1e-12);
+    // The centre has no angle.
+    let center = Point3::new(0.0, 0.0, 0.0);
+    assert_eq!(
+        conic_angle_within(&unit_circle(), center, f64::INFINITY),
+        None
+    );
+    assert_eq!(conic_angle(&unit_circle(), center), Some(0.0));
+}
+
+#[test]
+fn an_angle_needs_a_curve_point_within_the_allowance() {
+    let off_plane = Point3::new(1.0, 0.0, 0.5);
+    assert_eq!(
+        conic_angle_within(&unit_circle(), off_plane, 0.5),
+        Some(0.0)
+    );
+    assert_eq!(conic_angle_within(&unit_circle(), off_plane, 0.4), None);
+}
+
+#[test]
+fn a_placement_keeps_the_domain_of_a_clamped_spline() {
+    let spline = |periodic| {
+        let nurbs = NurbsCurve::from_lanes(
+            1,
+            vec![2.0, 2.0, 3.0, 5.0, 5.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 0.0, 0.0),
+            ],
+            None,
+            periodic,
+        )
+        .expect("spline");
+        let placed = PlacedCurve::try_new(
+            Box::new(SolvedCurveGeometry::Nurbs(nurbs)),
+            Transform::identity(),
+        )
+        .expect("placed");
+        Curve {
+            id: crate::ids::CurveId::mint("test:model:curve#c").expect("identity grammar"),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Transformed(placed)),
+            parameter_range: None,
+            source_object: None,
+        }
+    };
+    let clamped = spline(false);
+    assert_eq!(bounded_domain(&clamped), Some([2.0, 5.0]));
+    let periodic = spline(true);
+    assert_eq!(bounded_domain(&periodic), None);
+    let period = periodic
+        .geometry
+        .solved()
+        .and_then(SolvedCurveGeometry::period);
+    assert_eq!(
+        period.map(IncreasingParameterInterval::endpoints),
+        Some([2.0, 5.0])
+    );
+}
+
+#[test]
+fn nonperiodic_nurbs_endpoint_seed_selects_the_terminal_branch() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+
+    let nurbs = NurbsCurve::from_lanes(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0],
+        [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 3.0]
+            .map(|x| Point3::new(x, 0.0, 0.0))
+            .to_vec(),
+        None,
+        false,
+    )
+    .expect("spline");
+    let id = crate::ids::CurveId::mint("test:model:curve#c").expect("identity grammar");
+    let mut ir = crate::CadIr::empty();
+    ir.geometry.curves.push(Curve {
+        id: id.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        parameter_range: None,
+        source_object: None,
+    });
+    let index = crate::index::ModelIndex::new_model_only(&ir);
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let ends = [0.0, 3.0].map(|x| (Point3::new(x, 0.0, 0.0), 1.0e-6));
+    let [start, end] = vertex_parameters(&ctx, &index, &id, ends)
+        .expect("no resource limit")
+        .expect("both vertices lie on the spline");
+    assert!(start.abs() < EPS_PARAMETER);
+    assert!((end - 1.0).abs() < EPS_PARAMETER);
+}

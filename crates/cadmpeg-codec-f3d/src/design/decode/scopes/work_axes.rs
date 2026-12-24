@@ -1,6 +1,6 @@
 use super::point_data::{PointDataVersion, POINT_DATA_TYPE_GUID};
+use crate::bytes::property_block::PropertyType;
 use crate::bytes::reference_fields::{read_reference_fields, ReadField};
-use crate::design::decode::property_block::PropertyType;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_axes::{
@@ -550,7 +550,7 @@ fn point_data(
 
 #[derive(Clone, Copy)]
 pub(super) struct WorkAxisRegistrations<'a> {
-    pub(super) entities: &'a HashMap<u64, (&'a str, u32)>,
+    pub(super) entities: &'a crate::design::decode::meta::StreamTypes<'a>,
     pub(super) classes: &'a HashMap<u32, (&'a str, u32)>,
 }
 

@@ -4,6 +4,8 @@
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::document::procedural::ProceduralAdmission;
 use cadmpeg_ir::eval::analytic_surface_parameters;
+use cadmpeg_ir::eval::arc_chart::ArcChart;
+use cadmpeg_ir::eval::edge_range::{arc_runs_forward, conic_offsets};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 
 pub(super) mod arc_bounds;
@@ -442,17 +444,12 @@ pub(super) fn witness_arc_end(start: f64, short_end: f64, witness: f64) -> Optio
         return None;
     }
     let long_end = short_end - delta.signum() * std::f64::consts::TAU;
-    let contains = |end: f64| {
-        (-2..=2).any(|turn| {
-            let witness = witness + f64::from(turn) * std::f64::consts::TAU;
-            witness > start.min(end) && witness < start.max(end)
-        })
-    };
-    match (contains(short_end), contains(long_end)) {
-        (true, false) => Some(short_end),
-        (false, true) => Some(long_end),
-        _ => None,
-    }
+    let forward = arc_runs_forward(start, short_end, witness, 0.0)?;
+    Some(if forward == (delta > 0.0) {
+        short_end
+    } else {
+        long_end
+    })
 }
 
 pub(super) fn witnessed_surface_circle_end(
@@ -1058,20 +1055,20 @@ pub(super) fn standard_native_support_witness(
     native: &StandardEdgeSupport,
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
     let parameter = 0.5 * (native.parameter_range[0] + native.parameter_range[1]);
-    let lift = |carrier: &crate::families::b5::transfer::ResolvedPcurveSurface,
-                pcurve: &PcurveGeometry|
-     -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
-        let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(surface) = carrier
+    let lift = |side: usize| -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+        let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(surface) =
+            &native.carriers[side]
         else {
             return Ok(None);
         };
         let Some(uv) =
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, parameter),
+                cadmpeg_ir::eval::decode::pcurve_uv(ctx, &native.pcurves[side], parameter),
             )?)?
         else {
             return Ok(None);
         };
+        let uv = native.charts[side].point(uv.get());
         Ok(
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::surface_point(ctx, surface, uv.u, uv.v),
@@ -1079,10 +1076,10 @@ pub(super) fn standard_native_support_witness(
             .map(cadmpeg_ir::units::FinitePoint3::get),
         )
     };
-    let Some(first) = lift(&native.carriers[0], &native.pcurves[0])? else {
+    let Some(first) = lift(0)? else {
         return Ok(None);
     };
-    let Some(second) = lift(&native.carriers[1], &native.pcurves[1])? else {
+    let Some(second) = lift(1)? else {
         return Ok(None);
     };
     Ok((first.distance_squared(second).sqrt() <= SUPPORT_AGREEMENT_TOLERANCE).then_some(first))
@@ -1092,42 +1089,13 @@ pub(super) fn standard_analytic_curve_angle(
     geometry: &CurveGeometry,
     point: Point3,
 ) -> Option<f64> {
-    let (center, first, second, first_radius, second_radius) = match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) => {
-            let center = circle_curve.center().get();
-            let axis = circle_curve.frame().axis().as_raw();
-            let ref_direction = circle_curve.frame().reference().as_raw();
-            let radius = circle_curve.radius().get();
-            (
-                center,
-                *ref_direction,
-                axis.cross(*ref_direction),
-                radius,
-                radius,
-            )
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)) => {
-            let center = ellipse_curve.center().get();
-            let axis = ellipse_curve.frame().axis().as_raw();
-            let major_direction = ellipse_curve.frame().reference().as_raw();
-            let major_radius = ellipse_curve.major_radius().get();
-            let minor_radius = ellipse_curve.minor_radius().get();
-            (
-                center,
-                *major_direction,
-                axis.cross(*major_direction),
-                major_radius,
-                minor_radius,
-            )
-        }
-        _ => return None,
+    let CurveGeometry::Solved(conic) = geometry else {
+        return None;
     };
-    let offset = point.vector_from(center);
-    let first_component = offset.dot(first) / first_radius;
-    let second_component = offset.dot(second) / second_radius;
-    let residual = first_component * first_component + second_component * second_component - 1.0;
+    let [cosine, sine] = conic_offsets(conic, point)?;
+    let residual = cosine * cosine + sine * sine - 1.0;
     (residual.is_finite() && residual.abs() <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE)
-        .then(|| second_component.atan2(first_component))
+        .then(|| sine.atan2(cosine))
 }
 
 pub(super) fn standard_analytic_curve_parameter_range(
@@ -1143,7 +1111,8 @@ pub(super) fn standard_analytic_curve_parameter_range(
         if let Some(witness) = witness {
             standard_analytic_curve_angle(geometry, witness)?;
         }
-        return Some([0.0, std::f64::consts::TAU]);
+        let turn = [start_angle, start_angle + std::f64::consts::TAU];
+        return crate::nurbs::canonical_periodic_range(turn);
     }
     let start = start_angle;
     let short_end = unwrap_angle(end_angle, start);
@@ -1775,7 +1744,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
         crate::families::standard::records::StandardCurveGeometry::Bspline
     ) {
         let sides = if let Some(native) = native_support {
-            let Some([first_pcurve, second_pcurve]) = oriented_native_support_pcurves else {
+            let Some(mut pcurves) = oriented_native_support_pcurves else {
                 return Ok(StandardEdgeCurve::ABSENT);
             };
             let first_surface = ensure_native_edge_support_surface(
@@ -1792,6 +1761,16 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                 &native.carriers[1],
                 admission,
             )?;
+            for ((surface, pcurve), chart) in [&first_surface, &second_surface]
+                .into_iter()
+                .zip(&mut pcurves)
+                .zip(&native.charts)
+            {
+                if !draw_on_surface(ctx, ir, surface, chart, pcurve, native.parameter_range)? {
+                    return Ok(StandardEdgeCurve::ABSENT);
+                }
+            }
+            let [first_pcurve, second_pcurve] = pcurves;
             [
                 IntcurveSupportSide {
                     surface: Some(first_surface),
@@ -1883,6 +1862,37 @@ pub(super) fn build_standard_edge_curve_with_deferred(
         param_range,
         sampled,
     })
+}
+
+/// Move `pcurve`, drawn on the construction of its support, to the spline
+/// parameters when the record `surface` has no construction. Returns `false`
+/// when the curve has no finite image.
+fn draw_on_surface(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    surface: &SurfaceId,
+    chart: &ArcChart,
+    pcurve: &mut PcurveGeometry,
+    range: [f64; 2],
+) -> Result<bool, cadmpeg_core::CodecError> {
+    let PcurveGeometry::Nurbs { nurbs } = &*pcurve else {
+        return Ok(true);
+    };
+    let constructed = || {
+        ir.geometry
+            .surfaces
+            .iter()
+            .find(|record| record.id == *surface)
+            .is_some_and(|record| record.geometry.procedural_construction().is_some())
+    };
+    if chart.is_identity() || constructed() {
+        return Ok(true);
+    }
+    let Some(nurbs) = chart.restate(ctx, nurbs.clone(), range)? else {
+        return Ok(false);
+    };
+    *pcurve = PcurveGeometry::Nurbs { nurbs };
+    Ok(true)
 }
 
 pub(super) fn ensure_native_edge_support_surface(
@@ -2103,29 +2113,25 @@ pub(super) fn native_support_circle_param_range(
             0.5 * (support.parameter_range[0] + support.parameter_range[1]),
             support.parameter_range[1],
         ];
-        let lift = |carrier: &crate::families::b5::transfer::ResolvedPcurveSurface,
-                    pcurve: &PcurveGeometry| {
-            let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(surface) = carrier
+        let lift = |side: usize| {
+            let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(surface) =
+                &support.carriers[side]
             else {
                 return None;
             };
             let carrier_axis = standard_circle_axis_from_carrier(center, radius, surface)?;
             (carrier_axis.as_raw().dot(axis) >= 0.9999).then_some(())?;
             // A non-finite lift is measured as a finite one is.
-            Some(super::lifted_standard_support_parameters(
-                ctx, surface, pcurve, parameters,
-            ))
+            support.lifted(ctx, side, parameters).transpose()
         };
-        let [first_start, first_middle, first_end] =
-            match lift(&support.carriers[0], &support.pcurves[0])? {
-                Ok(points) => points,
-                Err(limit) => return Some(Err(limit)),
-            };
-        let [second_start, second_middle, second_end] =
-            match lift(&support.carriers[1], &support.pcurves[1])? {
-                Ok(points) => points,
-                Err(limit) => return Some(Err(limit)),
-            };
+        let [first_start, first_middle, first_end] = match lift(0)? {
+            Ok(points) => points,
+            Err(limit) => return Some(Err(limit)),
+        };
+        let [second_start, second_middle, second_end] = match lift(1)? {
+            Ok(points) => points,
+            Err(limit) => return Some(Err(limit)),
+        };
         let first = [first_start?, first_middle?, first_end?];
         let second = [second_start?, second_middle?, second_end?];
         if first

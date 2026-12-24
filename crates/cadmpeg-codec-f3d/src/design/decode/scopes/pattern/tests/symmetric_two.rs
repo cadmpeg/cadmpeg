@@ -13,7 +13,7 @@ fn rectangular_pattern_payload_distribution_reads_the_symmetric_byte_of_each_dir
             &scope,
             &construction,
             &[direction],
-            &std::collections::HashMap::new(),
+            &crate::design::decode::meta::StreamTypes::default(),
         )
     };
     for (one, two) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
