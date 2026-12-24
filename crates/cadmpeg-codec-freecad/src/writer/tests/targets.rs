@@ -1046,6 +1046,20 @@ fn a_document_whose_held_digest_does_not_compute_reports_the_edit_dropped() {
 /// the stored document (§3.4, Paths item 3).
 #[test]
 fn a_neutral_edit_of_a_retained_document_is_constructed() {
+    fn name_of_the_extrusion(ir: &mut CadIr) -> &mut Option<String> {
+        ir.design
+            .features
+            .iter_mut()
+            .find_map(|feature| {
+                matches!(
+                    feature.definition.operation,
+                    cadmpeg_ir::design::feature::FeatureOperation::Extrude(_)
+                )
+                .then_some(&mut feature.name)
+            })
+            .expect("the document holds an extrusion")
+    }
+
     let decoded = &*CORE_DESIGN;
     let (_, control) = patched(decoded.ir(), Some(decoded.source_fidelity()));
     assert_eq!(
@@ -1054,19 +1068,7 @@ fn a_neutral_edit_of_a_retained_document_is_constructed() {
     );
 
     let mut edited = decoded.ir().clone();
-    let extrude = |ir: &mut CadIr| {
-        ir.design.features.iter_mut().find_map(|feature| {
-            matches!(
-                feature.definition.operation,
-                cadmpeg_ir::design::feature::FeatureOperation::Extrude(_)
-            )
-            .then_some(&mut feature.name)
-        })
-    };
-    let renamed = Some("renamed after decode".to_owned());
-    extrude(&mut edited)
-        .expect("the fixture decodes an extrusion")
-        .clone_from(&renamed);
+    *name_of_the_extrusion(&mut edited) = Some("renamed after decode".to_owned());
     let mut bytes = Vec::new();
     let report = inherit(&edited, Some(decoded.source_fidelity()))
         .expect("the edited document is constructed")
@@ -1088,8 +1090,8 @@ fn a_neutral_edit_of_a_retained_document_is_constructed() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode output");
     assert_eq!(
-        extrude(&mut written.ir().clone()).as_deref(),
-        Some(&renamed)
+        name_of_the_extrusion(&mut written.ir().clone()).as_deref(),
+        Some("renamed after decode")
     );
 }
 
