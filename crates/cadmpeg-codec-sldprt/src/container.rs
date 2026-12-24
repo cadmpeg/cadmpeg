@@ -1000,6 +1000,9 @@ fn decode_imploded_payload(
     }
 }
 
+/// The inflated bytes of a `__ZLB` wrapper (spec §1): its frames joined in
+/// file order. `None` where the bytes are no wrapper or a frame does not read,
+/// so that a stream never counts as read with its end missing.
 fn decode_wrapped_payload(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
@@ -1008,10 +1011,21 @@ fn decode_wrapped_payload(
     if !payload.starts_with(&WRAPPED_PAYLOAD_MAGIC) {
         return Ok(None);
     }
-    match ZlibFrame::at(payload, WRAPPED_PAYLOAD_MAGIC.len()) {
-        Some(frame) if !frame.is_empty() => frame.expand(ctx, payload),
-        _ => Ok(None),
+    let mut frames: Vec<Vec<u8>> = Vec::new();
+    let mut frame_at = WRAPPED_PAYLOAD_MAGIC.len();
+    while let Some(frame) = ZlibFrame::at(payload, frame_at).filter(|frame| !frame.is_empty()) {
+        let Some(decoded) = frame.expand(ctx, payload)? else {
+            return Ok(None);
+        };
+        frames.push(decoded);
+        frame_at = frame.end();
     }
+    if frames.len() > 1 {
+        return Ok(Some(
+            ctx.concat_retained(&frames, "retain joined ZLB frames")?,
+        ));
+    }
+    Ok(frames.pop())
 }
 
 struct RawBlock {

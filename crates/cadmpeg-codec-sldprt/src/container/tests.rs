@@ -852,6 +852,62 @@ fn compound_parasolid_wrapper_expands_once() {
     ctx.finish_session().unwrap();
 }
 
+/// A compound file whose one stream is a ZLB wrapper around `parts`, one frame
+/// each, with `tail` after them.
+fn wrapped_compound(parts: &[&[u8]], tail: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut wrapper = super::WRAPPED_PAYLOAD_MAGIC.to_vec();
+    for part in parts {
+        let mut encoder =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(part).unwrap();
+        let member = encoder.finish().unwrap();
+        wrapper.extend_from_slice(&u32::try_from(part.len()).unwrap().to_le_bytes());
+        wrapper.extend_from_slice(&u32::try_from(member.len()).unwrap().to_le_bytes());
+        wrapper.extend_from_slice(&member);
+    }
+    wrapper.extend_from_slice(tail);
+    assert!(wrapper.len() <= 4096);
+    wrapper.resize(4096, 0);
+    let mut source = cadmpeg_test_support::compound::compound_fixture();
+    source[1024..5120].copy_from_slice(&wrapper);
+    source
+}
+
+fn only_decoded_stream(source: &[u8]) -> Option<Vec<u8>> {
+    let mut scan = crate::test_support::container::scan(source);
+    assert_eq!(scan.compound_streams.len(), 1);
+    scan.compound_streams.remove(0).decoded_payload
+}
+
+#[test]
+fn a_wrapped_compound_stream_joins_its_frames_in_order() {
+    let source = wrapped_compound(&[b"<tree><a/>", b"<b/>", b"</tree>"], &[0; 8]);
+    assert_eq!(
+        only_decoded_stream(&source).as_deref(),
+        Some(b"<tree><a/><b/></tree>".as_slice())
+    );
+}
+
+#[test]
+fn a_wrapped_compound_stream_with_an_unreadable_later_frame_is_not_read_in_part() {
+    // A second frame that declares four bytes and holds no zlib member.
+    let mut broken = Vec::new();
+    broken.extend_from_slice(&4_u32.to_le_bytes());
+    broken.extend_from_slice(&4_u32.to_le_bytes());
+    broken.extend_from_slice(&[0xff; 4]);
+    assert_eq!(
+        only_decoded_stream(&wrapped_compound(&[b"<tree>"], &broken)),
+        None
+    );
+    // One that runs past the stream.
+    let past = [4_u32.to_le_bytes(), 9_000_u32.to_le_bytes()].concat();
+    assert_eq!(
+        only_decoded_stream(&wrapped_compound(&[b"<tree>"], &past)),
+        None
+    );
+}
+
 #[test]
 fn specified_empty_native_block_remains_a_named_semantic_section() {
     let mut source = outer_header();
