@@ -47,11 +47,17 @@ pub(crate) fn decode_decal_images(
     scopes: &[DesignParameterScope],
     types: &[SegmentType],
 ) -> Result<Vec<DesignDecalImage>, CodecError> {
+    let mut class_types: HashMap<String, HashMap<u32, &SegmentType>> = HashMap::new();
     super::image::decode_scoped_images(
         scan,
         scopes,
         &crate::records::feature::scope::DesignFeatureKind::Decal,
-        |bytes, stream, scope| parse_decal_image(bytes, stream, scope, types),
+        |bytes, stream, scope| {
+            let class_types = class_types
+                .entry(stream.to_owned())
+                .or_insert_with(|| stream_types_by_class_tag(types, stream));
+            parse_decal_image(bytes, stream, scope, class_types)
+        },
         |image| image.id.as_str(),
     )
 }
@@ -123,17 +129,14 @@ fn parse_decal_image(
     bytes: &[u8],
     stream: &str,
     scope: &DesignParameterScope,
-    types: &[SegmentType],
+    class_types: &HashMap<u32, &SegmentType>,
 ) -> Result<Option<DesignDecalImage>, CodecError> {
     let Ok(scope_at) = usize::try_from(scope.byte_offset()) else {
         return Ok(None);
     };
     let mut image = parse_decal_image_frame(bytes, stream, scope.record_index, scope_at)?;
     if let Some(placement) = image.as_mut().and_then(|image| image.placement.as_mut()) {
-        placement.type_version = placement_type_version(
-            &placement.class_tag,
-            &stream_types_by_class_tag(types, stream),
-        );
+        placement.type_version = placement_type_version(&placement.class_tag, class_types);
     }
     Ok(image)
 }
@@ -704,6 +707,45 @@ pub(crate) mod tests {
             let types = std::collections::HashMap::from([(267, &row)]);
             assert_eq!(super::placement_type_version("267", &types), read);
             assert_eq!(super::placement_type_version("268", &types), None);
+        }
+    }
+
+    #[test]
+    fn a_decoded_decal_takes_the_type_version_of_its_placement_record() {
+        const BULK: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
+        const PLACEMENT: &str = "9A9B75AF-D286-4548-9301-28910E24EA20";
+        const OTHER: &str = "13412988-776E-4CBC-B8D9-C9F1A0061939";
+        let (mut bulk, scope_at) = fixture(DesignDecalScopeLayout::Compact, 0x01);
+        bulk.rotate_left(scope_at);
+        let placement_at = bulk.len() - scope_at;
+        let mut placement = placement_record(false, 0, [1, 1, 4]);
+        placement[4..7].copy_from_slice(b"256");
+        bulk.splice(placement_at..placement_at, placement);
+        header(&mut bulk, *b"303", 24);
+        let mut scope = scope();
+        scope.id = format!("{}:scope#23", crate::ids::native_scope(BULK));
+        for (guid, version, read) in [
+            (PLACEMENT, 7, Some(7)),
+            (PLACEMENT, 5, Some(5)),
+            (OTHER, 7, None),
+        ] {
+            let meta = crate::test_support::streams_fixture::design_metastream_with_records(
+                &[(guid, "", version, "Fusion", &[17])],
+                &[(17, u64::try_from(placement_at).unwrap())],
+            );
+            let archive = crate::test_support::zip_fixture::manifest_archive(&[
+                ("FusionAssetName[Active]/Design1/MetaStream.dat", &meta),
+                (BULK, &bulk),
+            ]);
+            let images = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+                let types = crate::design::decode::meta::decode_types(scan).unwrap();
+                super::decode_decal_images(scan, std::slice::from_ref(&scope), &types).unwrap()
+            });
+            let [image] = images.as_slice() else {
+                panic!("one Decal image")
+            };
+            assert_eq!(image.placement.as_ref().unwrap().type_version, read);
+            assert_eq!(image.placement_layout_is_assumed(), read != Some(7));
         }
     }
 

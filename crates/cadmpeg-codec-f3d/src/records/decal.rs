@@ -434,7 +434,8 @@ impl DesignDecalImage {
     pub(crate) fn scope_byte_offset(&self) -> u64 {
         self.scope.offset
     }
-    /// Whether the placement record has another layout than the specification states.
+    /// Whether the placement record has another layout, or another type version, than
+    /// the one that the specification states.
     pub(crate) fn placement_layout_is_assumed(&self) -> bool {
         self.placement
             .as_ref()

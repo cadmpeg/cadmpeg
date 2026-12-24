@@ -190,7 +190,7 @@ pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
     });
     if placement.is_none() {
         source.unstated("the placement");
-    } else if image.placement_layout_is_assumed() {
+    } else if stored.placement_layout_is_assumed() {
         source.mark("value.placement", Exactness::Inferred);
     }
     Some(FeatureOperation::Decal(Box::new(Decal {

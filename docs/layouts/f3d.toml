@@ -990,15 +990,17 @@ note = "Assumed prefix through the vertex count of a record with typed reference
 name = "indexed_header"
 offset = 0
 type = "bytes[11]"
-source = "spec"
+source = "derived"
 anchor = "The image-asset record index also names a Decal placement record"
+note = "Assumed for a record with typed references (DR-484)."
 
 [[record.field]]
 name = "zero_run_10"
 offset = 11
 type = "bytes[10]"
-source = "spec"
+source = "derived"
 anchor = "Ten zero bytes occupy placement offsets 11 through 20"
+note = "Assumed for a record with typed references (DR-484)."
 
 [[record.field]]
 name = "leading_reference"
