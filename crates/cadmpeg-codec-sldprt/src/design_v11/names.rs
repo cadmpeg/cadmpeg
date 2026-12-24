@@ -139,7 +139,7 @@ enum Copies {
     Steps,
     /// The offset faces of a shell.
     Offsets,
-    /// The faces of the bodies that a split parts from the body it divides.
+    /// The faces of the bodies that a split or a cut with a surface parts from the body it divides.
     Pieces,
 }
 
@@ -156,7 +156,7 @@ impl Copies {
             "moCirPattern_c" => Self::Circular,
             "moMoveCopyBody_c" if body_copies(record).is_some_and(|count| count > 0) => Self::Steps,
             "moShell_c" => Self::Offsets,
-            "moSplit_c" => Self::Pieces,
+            "moSplit_c" | "moSurfCut_c" => Self::Pieces,
             _ => return None,
         })
     }
@@ -729,6 +729,14 @@ mod tests {
             Some(TopoName::Split { feature: Some(_), piece: Some(2), side: None, from })
                 if Some(&*from) == names.face(&of, |_| true).as_ref()
         ));
+    }
+
+    #[test]
+    fn a_split_and_a_cut_with_a_surface_part_pieces() {
+        for class in ["moSplit_c", "moSurfCut_c"] {
+            let record = crate::test_support::history::classed_feature("cut", 7, Some(class));
+            assert!(Copies::of(&record) == Some(Copies::Pieces), "{class}");
+        }
     }
 
     #[test]
