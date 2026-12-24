@@ -452,7 +452,11 @@ pub(super) fn witness_arc_end(start: f64, short_end: f64, witness: f64) -> Optio
     })
 }
 
-pub(super) fn witnessed_surface_circle_end(
+/// The end parameters of a circle arc on `surface` that runs from `uv[0]`
+/// through `witness`. `uv[1]` holds the end parameters of the shorter arc.
+///
+/// `None` where the parameters do not run evenly along the arc.
+fn witnessed_surface_circle_end(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     surface: &SurfaceGeometry,
     center: Point3,
@@ -460,51 +464,49 @@ pub(super) fn witnessed_surface_circle_end(
     uv: [Point2; 2],
     witness: Point3,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    const CIRCLE_TOLERANCE: f64 = 2e-3;
+
     let Some(witness_uv) = analytic_surface_parameters(surface, witness) else {
         return Ok(None);
     };
-    let lanes: &[usize] = match surface {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => &[0],
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => &[0],
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => &[0],
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => &[0, 1],
+    let runs_in_u = match surface {
+        SurfaceGeometry::Solved(
+            SolvedSurfaceGeometry::Cylinder(_)
+            | SolvedSurfaceGeometry::Cone(_)
+            | SolvedSurfaceGeometry::Sphere(_),
+        ) => true,
+        // A circle about the axis runs in u, and a circle of the tube in v. The
+        // other parameter differs between the ends by rounding only, so it does
+        // not state a direction.
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
+            let offset = center.vector_from(torus.center().get());
+            torus.frame().axis().as_raw().cross(offset).norm() <= CIRCLE_TOLERANCE
+        }
         _ => return Ok(None),
     };
-    let mut selected_candidate = None;
-    for lane in lanes {
-        let mut candidate = uv[1];
-        let (start, short_end, witness) = if *lane == 0 {
-            (uv[0].u, uv[1].u, witness_uv.u)
-        } else {
-            (uv[0].v, uv[1].v, witness_uv.v)
-        };
-        let Some(selected) = witness_arc_end(start, short_end, witness) else {
-            continue;
-        };
-        if *lane == 0 {
-            candidate.u = selected;
-        } else {
-            candidate.v = selected;
-        }
-        let Some(midpoint) = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
-                ctx,
-                surface,
-                0.5 * (uv[0].u + candidate.u),
-                0.5 * (uv[0].v + candidate.v),
-            ))?,
-        )?
-        else {
-            continue;
-        };
-        if (midpoint.distance_squared(center).sqrt() - radius).abs() <= 2e-3 {
-            if selected_candidate.is_some() {
-                return Ok(None);
-            }
-            selected_candidate = Some(candidate);
-        }
-    }
-    Ok(selected_candidate)
+    let mut end = uv[1];
+    let (start, end_parameter, witness) = if runs_in_u {
+        (uv[0].u, &mut end.u, witness_uv.u)
+    } else {
+        (uv[0].v, &mut end.v, witness_uv.v)
+    };
+    let Some(witnessed) = witness_arc_end(start, *end_parameter, witness) else {
+        return Ok(None);
+    };
+    *end_parameter = witnessed;
+    let midpoint = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+        cadmpeg_ir::eval::decode::surface_point(
+            ctx,
+            surface,
+            0.5 * (uv[0].u + end.u),
+            0.5 * (uv[0].v + end.v),
+        ),
+    )?)?;
+    Ok(midpoint
+        .is_some_and(|midpoint| {
+            (midpoint.distance_squared(center).sqrt() - radius).abs() <= CIRCLE_TOLERANCE
+        })
+        .then_some(end))
 }
 
 pub(super) fn unwrap_standard_uv(surface: &SurfaceGeometry, value: &mut Point2, reference: Point2) {
