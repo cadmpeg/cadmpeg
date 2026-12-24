@@ -5,7 +5,9 @@ use super::face_resolution::{active_brep_face_matches_source, historical_brep_so
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::states::{insert_scope_history_binding, StateLookup};
 use crate::history_records::AsmHistory;
+use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
+use crate::records::feature::scope::DesignParameterScope;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) fn bind_scope_histories(
@@ -14,8 +16,10 @@ pub(crate) fn bind_scope_histories(
     body_recipe_operands: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand],
     edge_recipes: super::edge_recipe_scope::Sources<'_>,
     histories: &[AsmHistory],
+    timelines: &[DesignFeatureTimeline],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> HashMap<String, String> {
+    let positions = TimelinePositions::new(timelines);
     let lookup = StateLookup::new(histories);
     let mut by_occurrence = FastMap::<_, Vec<_>>::default();
     for scope in scopes {
@@ -150,6 +154,35 @@ pub(crate) fn bind_scope_histories(
             )));
         }
     }
+    loop {
+        let grouped =
+            bind_by_state_pair_groups(&candidates, &mut resolved, &mut inferred_scopes, losses);
+        let consumed = bind_producers_of_consumed_states(
+            &candidates,
+            &positions,
+            &mut resolved,
+            &mut inferred_scopes,
+            losses,
+        );
+        if !grouped && !consumed {
+            break;
+        }
+    }
+    resolved
+}
+
+type ScopeCandidates<'a> = (&'a DesignParameterScope, Vec<&'a AsmHistory>);
+
+/// Scopes with one state pair that fits as many histories as there are such
+/// scopes each read a different history: a scope takes the one candidate
+/// that no other scope of the pair holds. Returns whether it bound a scope.
+fn bind_by_state_pair_groups(
+    candidates: &[ScopeCandidates<'_>],
+    resolved: &mut HashMap<String, String>,
+    inferred_scopes: &mut HashSet<String>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> bool {
+    let mut bound = false;
     let mut groups = BTreeMap::<(&str, i64, Option<i64>), Vec<usize>>::new();
     for (index, (scope, _)) in candidates.iter().enumerate() {
         let (Some(stream), Some(state_id)) = (
@@ -197,7 +230,7 @@ pub(crate) fn bind_scope_histories(
                     .iter()
                     .filter(|history| !assigned.contains(history.id.as_str()));
                 if let Some(history) = remaining.next().filter(|_| remaining.next().is_none()) {
-                    insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
+                    insert_scope_history_binding(resolved, &scope.id, &history.id);
                     let rests_on_inference = members.iter().any(|other| {
                         let other = &candidates[*other].0.id;
                         other != &scope.id && inferred_scopes.contains(other)
@@ -210,6 +243,7 @@ pub(crate) fn bind_scope_histories(
                         )));
                     }
                     progress = true;
+                    bound = true;
                 }
             }
             if !progress {
@@ -217,7 +251,103 @@ pub(crate) fn bind_scope_histories(
             }
         }
     }
-    resolved
+    bound
+}
+
+/// Where top-level feature scopes stand in the feature timelines. The item
+/// run of a timeline gives authored construction order (f3d.md, feature
+/// timeline); record order is creation order, and a feature inserted after a
+/// rollback is recorded after the features it precedes.
+struct TimelinePositions(HashMap<(String, u32), (u64, usize)>);
+
+impl TimelinePositions {
+    fn new(timelines: &[DesignFeatureTimeline]) -> Self {
+        let mut positions = HashMap::new();
+        for timeline in timelines {
+            let Some(stream) = crate::ids::native_stream(timeline.id()) else {
+                continue;
+            };
+            for (index, item) in timeline.frame().items().iter().enumerate() {
+                let Ok(record_index) = u32::try_from(item.value) else {
+                    continue;
+                };
+                positions
+                    .entry((stream.to_owned(), record_index))
+                    .or_insert((timeline.record_index.get(), index));
+            }
+        }
+        Self(positions)
+    }
+
+    /// Whether `earlier` comes before `later` in the item run of one
+    /// timeline. A scope that no timeline lists precedes nothing and follows
+    /// nothing.
+    fn precedes(&self, earlier: &DesignParameterScope, later: &DesignParameterScope) -> bool {
+        let position = |scope: &DesignParameterScope| {
+            let stream = crate::ids::native_stream(&scope.id)?;
+            self.0.get(&(stream.to_owned(), scope.record_index))
+        };
+        crate::ids::native_stream(&earlier.id) == crate::ids::native_stream(&later.id)
+            && matches!(
+                (position(earlier), position(later)),
+                (Some((timeline, index)), Some((later_timeline, later_index)))
+                    if timeline == later_timeline && index < later_index
+            )
+    }
+}
+
+/// A history's states form one chain, so the scope that leaves a state in a
+/// history comes before the scope that continues from it there, in the
+/// feature timeline. When a scope bound to a history continues from a state
+/// that several scopes leave, none of them yet bound to that history, and
+/// exactly one of those scopes precedes it in the timeline and has that
+/// history among its candidates, that scope takes the history. Returns
+/// whether it bound a scope.
+fn bind_producers_of_consumed_states(
+    candidates: &[ScopeCandidates<'_>],
+    positions: &TimelinePositions,
+    resolved: &mut HashMap<String, String>,
+    inferred_scopes: &mut HashSet<String>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> bool {
+    let mut bound = false;
+    for (consumer, _) in candidates {
+        let (Some(history_id), Some(previous_state_id), Some(stream)) = (
+            resolved.get(&consumer.id).cloned(),
+            consumer.previous_history_state_id(),
+            crate::ids::native_stream(&consumer.id),
+        ) else {
+            continue;
+        };
+        let producers = candidates
+            .iter()
+            .filter(|(producer, histories)| {
+                crate::ids::native_stream(&producer.id) == Some(stream)
+                    && producer.history_state_id() == Some(previous_state_id)
+                    && positions.precedes(producer, consumer)
+                    && histories.iter().any(|history| history.id == history_id)
+                    && resolved
+                        .get(&producer.id)
+                        .is_none_or(|held| held == &history_id)
+            })
+            .collect::<Vec<_>>();
+        let [(producer, _)] = producers.as_slice() else {
+            continue;
+        };
+        if resolved.contains_key(&producer.id) {
+            continue;
+        }
+        insert_scope_history_binding(resolved, &producer.id, &history_id);
+        if inferred_scopes.contains(&consumer.id) {
+            inferred_scopes.insert(producer.id.clone());
+            losses.push(crate::loss::F3dLossCode::HistoricalEdgeRecipeHistoryInferred.note(format!(
+                "scope {}: it reads {}, the history in which scope {} continues from its state, and that scope reads its history through edge-recipe face candidates.",
+                producer.id, history_id, consumer.id
+            )));
+        }
+        bound = true;
+    }
+    bound
 }
 
 /// The one candidate history whose BREP blob holds a body suffix binding.

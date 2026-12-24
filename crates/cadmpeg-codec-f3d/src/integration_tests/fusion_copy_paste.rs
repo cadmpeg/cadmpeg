@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::test_support::design_facts::{operation, pick_records, rows, wire};
+use crate::test_support::design_facts::{operation, pick_records, resolved_bodies, rows, wire};
 
 /// The decode of a corpus file, after checking that the neutral model
 /// validates and that the paste resolves its sources and inserts its copies
@@ -107,7 +107,8 @@ fn assert_each_copy_has_its_source_volume(
 }
 
 /// The paste's one feature extracts a copy of each of its sources and inserts
-/// the bodies of its copies, and none of its sources.
+/// the bodies of its copies, and none of its sources. Each pick of a source
+/// resolves to the body of that source in the state before the paste.
 fn assert_paste_inserts_its_copies(
     ir: &cadmpeg_ir::document::CadIr,
     native: &crate::native::F3dNative,
@@ -122,8 +123,9 @@ fn assert_paste_inserts_its_copies(
     let paste = features.next().expect("the paste's feature");
     assert!(features.next().is_none());
     assert_eq!(paste["name"], "CopyPasteBodies1");
+    let source = &operation(paste, "extract")["source"];
     assert_eq!(
-        pick_records(&operation(paste, "extract")["source"]),
+        pick_records(source),
         construction
             .copy_source_suffixes()
             .map(|suffix| vec![suffix])
@@ -138,6 +140,7 @@ fn assert_paste_inserts_its_copies(
         .copy_source_suffixes()
         .map(|suffix| bound_body(native, scope, suffix))
         .collect::<Vec<_>>();
+    assert_eq!(resolved_bodies(source), sources);
     assert_eq!(outputs.len(), copies);
     assert!(outputs.iter().all(|output| !sources.contains(output)));
 }
