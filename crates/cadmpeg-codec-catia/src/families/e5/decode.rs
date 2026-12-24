@@ -33,8 +33,10 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
+    Vertex,
 };
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::AnnotationBuilder;
@@ -1625,37 +1627,24 @@ fn attach_e5_free_vertices(
             Exactness::Inferred,
         )?;
     }
-    let shells = vec![shell_id.clone()];
     let free_vertices = ir
         .geometry
         .vertices
         .iter()
         .map(|vertex| vertex.id.clone())
         .collect::<Vec<_>>();
-    admission.charge()?;
-    ir.geometry.bodies.push(Body {
-        id: body_id.clone(),
-        kind: BodyKind::Wire,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-    admission.charge()?;
-    ir.geometry
-        .regions
-        .push(Region::new(region_id.clone(), body_id, shells));
-    admission.charge()?;
-    if free_vertices.is_empty() {
-        return Ok(());
+    for _ in 0..3 {
+        admission.charge()?;
     }
-    ir.geometry.shells.push(Shell::with_members(
-        shell_id,
-        region_id,
+    ir.geometry.push_wire_body(
+        WireBodyIds {
+            body: body_id,
+            region: region_id,
+            shell: shell_id,
+        },
         Vec::new(),
         free_vertices,
-    ));
+    );
     Ok(())
 }
 
@@ -3063,7 +3052,7 @@ fn emit_e5_faces_loops_coedges(
     boundary: &E5BoundaryPlan<'_>,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
-    let mut coedges_by_edge = HashMap::<u32, Vec<usize>>::new();
+    let first_coedge = ir.geometry.coedges.len();
     for face_plan in &boundary.faces {
         let face = face_plan.source;
         let face_id = crate::resource::compose_u32_id(
@@ -3167,12 +3156,6 @@ fn emit_e5_faces_loops_coedges(
                 for field in ["owner_loop", "edge", "radial_next", "sense", "pcurves"] {
                     annotations.derived(&id, field)?;
                 }
-                let arena_index = ir.geometry.coedges.len();
-
-                coedges_by_edge
-                    .entry(edge_ref)
-                    .or_default()
-                    .push(arena_index);
                 admission.charge()?;
                 ir.geometry.coedges.push(Coedge {
                     id: id.clone(),
@@ -3190,13 +3173,7 @@ fn emit_e5_faces_loops_coedges(
             }
         }
     }
-    for occurrences in coedges_by_edge.values() {
-        for (position, &arena_index) in occurrences.iter().enumerate() {
-            let radial = occurrences[(position + 1) % occurrences.len()];
-            let next = ir.geometry.coedges[radial].id.clone();
-            ir.geometry.coedges[arena_index].radial_next = next;
-        }
-    }
+    radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
     Ok(true)
 }
 

@@ -53,8 +53,8 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, PcurveUse, Point, Region, Sense,
-    Shell, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, PcurveUse, Point,
+    Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
@@ -5648,10 +5648,11 @@ fn emit_standard_topology(
     for surface_id in recharted {
         annotations.derived(&surface_id, "geometry")?;
     }
-    let mut edge_coedges = ctx.alloc_filled(
+    let first_coedge = ir.geometry.coedges.len();
+    let mut used_edges = ctx.alloc_filled(
         ir.geometry.edges.len(),
-        Vec::new(),
-        "catia_standard_edge_coedge_rows",
+        false,
+        "catia_standard_used_edge_rows",
     )?;
     for (face_index, face_topology) in topology.faces().iter().enumerate() {
         let surface = &ir.geometry.surfaces[surface_indices[&bindings[face_index].0]].geometry;
@@ -5804,8 +5805,7 @@ fn emit_standard_topology(
                     Ok((id, range))
                 })
                 .transpose()?;
-                let arena_index = ir.geometry.coedges.len();
-                edge_coedges[edge_use.edge_row].push(arena_index);
+                used_edges[edge_use.edge_row] = true;
                 let id = coedge_ids[coedge_index].clone();
                 annotate(
                     annotations,
@@ -5864,11 +5864,11 @@ fn emit_standard_topology(
         ir.geometry.faces[face_index].loops = face_loops;
     }
     let mut used_vertices = vec![false; ir.geometry.points.len()];
-    for (row, uses) in edge_coedges.iter().enumerate() {
+    for (row, used) in used_edges.iter().enumerate() {
         for vertex in edge_vertices[row] {
             used_vertices[vertex] = true;
         }
-        if uses.is_empty() {
+        if !used {
             let edge = ir.geometry.edges[row].id.clone();
             if let Some(shell) = shell_of_face(ir, supports[row].faces[0]) {
                 shell.add_wire_edge(edge);
@@ -5888,13 +5888,7 @@ fn emit_standard_topology(
             shell.add_free_vertex(vertex);
         }
     }
-    for uses in edge_coedges {
-        for (position, current) in uses.iter().enumerate() {
-            let next = uses[(position + 1) % uses.len()];
-            let next_id = ir.geometry.coedges[next].id.clone();
-            ir.geometry.coedges[*current].radial_next = next_id;
-        }
-    }
+    radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
     Ok(ir
         .geometry
         .edges

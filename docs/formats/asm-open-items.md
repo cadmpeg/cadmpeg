@@ -523,7 +523,7 @@ projection.
 
 **Question.** Which native records own a SAT shell with no admissible member or owner, a standalone face, and a body-owned wire?
 
-**Known.** The SAT decoder omits a shell with no admissible member or owner and a standalone face with no shell owner, and charges each one `record.undecoded` with the source record retained. It omits a body-owned wire, retains its source record, and charges `TopologyWireOwnerUnprojected`.
+**Known.** The decoder of every ACIS and ASM stream gives up a standalone face with no shell owner as one `record.undecoded` part over its source record. The part names the face, its surface, and each loop, coedge, pcurve, edge, curve, vertex, and point that only the face reaches. The SAT decoder gives up a shell with no admissible member or owner in the same way. It omits a body-owned wire, retains its source record, and charges `TopologyWireOwnerUnprojected`.
 
 **Need.** Native specimens or an authoritative ownership rule must give each record its neutral owner or confirm the ownerless case. Until then these records stay unprojected.
 

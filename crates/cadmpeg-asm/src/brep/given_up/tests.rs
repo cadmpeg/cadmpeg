@@ -476,14 +476,29 @@ fn a_region_with_no_body_is_given_up() {
 }
 
 #[test]
-fn a_face_on_no_shell_stays_retained() {
-    let source = edited(
-        "face $-1 -1 $-1 $-1 $6 $2 $-1 $8 forward single #",
-        "face $-1 -1 $-1 $-1 $6 $-1 $-1 $8 forward single #",
+fn a_face_on_no_shell_drops_its_surface_and_what_only_its_loops_reach() {
+    let face = "face $-1 -1 $-1 $-1 $6 $-1 $-1 $8 forward single #";
+    let source = edited("face $-1 -1 $-1 $-1 $6 $2 $-1 $8 forward single #", face);
+    assert_given_up(
+        &source,
+        &[Expected {
+            kind: "face",
+            line: face,
+            given_up: Cause::Undecoded,
+            cause: "standalone source face has no shell owner",
+            dropped: &[
+                "f3d:brep:entity#11",
+                "f3d:brep:entity#4",
+                "f3d:brep:entity#6",
+                "f3d:brep:entity#8",
+            ],
+            marked: &[],
+        }],
     );
-    let brep = decode(&source, DecodePurpose::Model);
-    assert!(brep.withheld.is_empty());
-    assert!(brep.unknowns.len() > decode(cone(), DecodePurpose::Model).unknowns.len());
+    assert_eq!(
+        decode(&source, DecodePurpose::Model).unknowns.len(),
+        decode(cone(), DecodePurpose::Model).unknowns.len()
+    );
 }
 
 #[test]

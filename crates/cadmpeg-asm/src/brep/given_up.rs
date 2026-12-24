@@ -2,18 +2,18 @@
 //! The topology records a model decode reads and leaves out of the B-rep.
 //!
 //! A record the walk reaches but whose emit pass finds a reference it cannot
-//! state, and a face whose surface reference resolves to no record, is
-//! withheld; the embedding codec gives it up as a part over its own framed
+//! state, a face that no shell owns, and a face whose surface reference
+//! resolves to no record, are withheld; the embedding codec gives it up as a part over its own framed
 //! bytes (CADIR §3.3). Each part's dropped
 //! list names the neutral id the record would carry, so the decode wrapper
-//! drops or marks every record that references it, and, for a face, the
-//! records reached only through its loops that never reached the B-rep. The
+//! drops or marks every record that references it, and, for a face, its
+//! surface and the records its loops reach that never reached the B-rep. The
 //! shell of a withheld face states unstated members, and the face's part
 //! lists it as marked.
 
 use super::dense::{
     IdCache, ReachableBits, RecordKind, RecordTableView, R_COEDGE, R_EDGE, R_EMITTED_ENTITY,
-    R_FACE, R_LOOP, R_POINT, R_VERTEX,
+    R_LOOP, R_POINT, R_VERTEX,
 };
 use super::{FastMap, FastSet};
 
@@ -79,7 +79,7 @@ impl WithheldRecord {
 }
 
 /// Withholds each record of `records` that the walk reached and no emit
-/// pass emitted, and each face that names a shell but no surface record. The
+/// pass emitted, and each face that names no shell or no surface record. The
 /// emitted shell of each withheld face states unstated members. With
 /// `source`, the stream `records` were framed in and whether to keep the
 /// list, `out.withheld` lists each withheld record with its bytes, and a
@@ -107,7 +107,7 @@ pub(super) fn list_withheld_dense(
     inputs: WithheldDenseInputs<'_>,
     id_cache: &mut IdCache,
 ) -> Result<(), CodecError> {
-    const CANDIDATE_MASK: u32 = R_FACE | R_LOOP | R_COEDGE | R_EDGE | R_VERTEX | R_POINT;
+    const CANDIDATE_MASK: u32 = R_LOOP | R_COEDGE | R_EDGE | R_VERTEX | R_POINT;
     let WithheldDenseInputs {
         source,
         view,
@@ -212,12 +212,11 @@ fn withheld_cause_dense(
 ) -> Option<(&'static str, Cause, &'static str)> {
     use Cause::{Undecoded, Unreadable};
     match kind {
-        RecordKind::Face if reach.has(canon, R_FACE) => Some((
+        RecordKind::Face if view.ref_at(pos, r, 5).is_none() => Some((
             "face",
             Undecoded,
-            "the face record names no shell or no surface",
+            "standalone source face has no shell owner required by the IR; face omitted",
         )),
-        RecordKind::Face if view.ref_at(pos, r, 5).is_none() => None,
         RecordKind::Face => match view.ref_at(pos, r, 7) {
             None => Some(("face", Unreadable, "the face record states no surface")),
             Some(surface) if view.pos_of(surface).is_none() => Some((
@@ -322,6 +321,9 @@ fn face_children_dense<'record>(
         reached: Vec::new(),
         seen: FastSet::default(),
     };
+    children.reach(view.ref_at(face_pos, face, 7), |k| {
+        k.is_analytic_surface() || k == RecordKind::Spline
+    });
     let face_index = view.indices[face_pos];
     let mut next_loop = view.ref_at(face_pos, face, 4);
     while let Some(loop_index) = next_loop {

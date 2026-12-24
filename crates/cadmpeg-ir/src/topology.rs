@@ -140,7 +140,8 @@ pub enum BodyKind {
     Solid,
     /// An open, zero-thickness sheet body.
     Sheet,
-    /// A one-dimensional body composed of wires.
+    /// A body of loose edges and vertices, which no face uses. A body that
+    /// holds points alone is of this kind.
     Wire,
     /// A body containing mixed-dimensional topology.
     General,
@@ -257,17 +258,6 @@ impl Region {
     /// empty, a void otherwise.
     pub fn push_shell(&mut self, shell: ShellId) {
         self.shells.push(shell);
-    }
-
-    /// Inserts `shell` in the positional list after `after`, or appends it
-    /// where `after` is not in that list.
-    pub fn insert_shell_after(&mut self, after: &ShellId, shell: ShellId) {
-        let at = self
-            .shells
-            .iter()
-            .position(|listed| listed == after)
-            .map_or(self.shells.len(), |position| position + 1);
-        self.shells.insert(at, shell);
     }
 
     /// Replaces the positional list.
@@ -1192,6 +1182,19 @@ impl LoopRing {
     }
 }
 
+impl LoopBoundary {
+    /// Iterates over every parameter-space image attached to a boundary vertex.
+    pub fn vertex_pcurves_mut(&mut self) -> impl Iterator<Item = &mut PcurveUse> {
+        let (singular, anchored) = match self {
+            Self::Vertex { pcurves, .. } => (pcurves.as_mut_slice(), &mut [][..]),
+            Self::Ring(ring) => (&mut [][..], ring.vertex_uses.as_mut_slice()),
+        };
+        singular
+            .iter_mut()
+            .chain(anchored.iter_mut().flat_map(|use_| &mut use_.pcurves))
+    }
+}
+
 impl Loop {
     /// Replace the complete coedge ring after checking its local structure.
     pub fn replace_ring(
@@ -1347,40 +1350,6 @@ pub struct Coedge {
         deserialize_with = "deserialize_use_curve"
     )]
     pub use_curve: Option<CoedgeUseCurve>,
-}
-
-/// Closes radial rings past the removed coedges whose successors were read.
-pub(crate) fn close_radial_rings(
-    coedges: &mut [Coedge],
-    removed: &std::collections::BTreeMap<String, CoedgeId>,
-) {
-    if removed.is_empty() || coedges.is_empty() {
-        return;
-    }
-    // Double the jump distance, keeping terminal ids fixed. Applying exactly
-    // removed.len() steps also preserves the old result for malformed cycles.
-    let mut jumps: std::collections::HashMap<_, _> = removed
-        .iter()
-        .map(|(id, next)| (id.as_str(), next))
-        .collect();
-    let mut steps = removed.len();
-    loop {
-        if steps & 1 != 0 {
-            for coedge in &mut *coedges {
-                if let Some(&next) = jumps.get(coedge.radial_next.as_str()) {
-                    coedge.radial_next = next.clone();
-                }
-            }
-        }
-        steps >>= 1;
-        if steps == 0 {
-            break;
-        }
-        jumps = jumps
-            .iter()
-            .map(|(&id, &next)| (id, jumps.get(next.as_str()).copied().unwrap_or(next)))
-            .collect();
-    }
 }
 
 /// Next and previous coedge ids from the owning loop ring.
@@ -2956,6 +2925,12 @@ cadmpeg_core::named_optional_field!(
 );
 
 pub mod body_reach;
+pub mod edge_balance;
 mod identity_rewrite;
+pub mod loop_order;
+pub mod radial_rings;
+pub mod reversal;
+pub mod shell_components;
+pub mod wire_body;
 
 mod serialization;

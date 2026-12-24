@@ -14,6 +14,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
     PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -1464,27 +1465,17 @@ fn append_wire_body(
         });
         edge_ids.push(edge_id);
     }
-    ir.geometry.shells.push(Shell::with_members(
-        shell_id.clone(),
-        region_id.clone(),
-        edge_ids,
-        Vec::new(),
-    ));
-    ir.geometry
-        .regions
-        .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
     if hidden {
         annotations.field_exactness(&body_id, "visible", Exactness::Derived)?;
     }
-    ir.geometry.bodies.push(Body {
-        id: body_id,
-        kind: BodyKind::Wire,
-        transform: None,
-        name: None,
-        color: None,
-        visible: hidden.then_some(false),
-        unstated: None,
-    });
+    let ids = WireBodyIds {
+        body: body_id,
+        region: region_id,
+        shell: shell_id,
+    };
+    if let Some(body) = ir.geometry.push_wire_body(ids, edge_ids, Vec::new()) {
+        body.visible = hidden.then_some(false);
+    }
     Ok(true)
 }
 
