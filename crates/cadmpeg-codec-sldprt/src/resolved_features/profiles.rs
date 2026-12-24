@@ -674,6 +674,14 @@ impl ExactProfiles {
         sole::sole_in(&self.walks.get(lane)?.fills, |fill| span.contains(&fill.at))
     }
 
+    /// Whether a lane holds the dome `feature` with closing option bytes of
+    /// zero.
+    pub(crate) fn plain_dome(&self, feature: u32) -> bool {
+        self.walks
+            .values()
+            .any(|walk| walk.plain_domes.contains(&feature))
+    }
+
     pub(crate) fn mirror(
         &self,
         lane: &str,

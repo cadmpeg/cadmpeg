@@ -8,6 +8,9 @@ use crate::carchive::reader::{bad, Reader, Res, V};
 
 const DOME_LEAD: usize = 58;
 
+/// The bytes before the last u32 of a dome that hold its options.
+const DOME_OPTIONS: usize = 16;
+
 /// `moDome_c`, `moPPGordonFeature_c`: a feature, 58 bytes, a mark record
 /// and a block that ends at the next named object.
 pub(crate) fn dome(r: &mut Reader<'_>, class: &str) -> Res<V> {
@@ -36,6 +39,12 @@ pub(crate) fn dome(r: &mut Reader<'_>, class: &str) -> Res<V> {
         before_frame,
         reach,
     )?;
+    let feature = n.get("oid").as_int();
+    let options = r.p.checked_sub(DOME_OPTIONS + size_of::<u32>());
+    if class == "moDome_c" && options.is_some_and(|at| r.zeros(at, DOME_OPTIONS)) {
+        r.plain_domes
+            .extend(feature.and_then(|feature| u32::try_from(feature).ok()));
+    }
     n.set("lead", V::Bytes(lead));
     n.set("mark", V::from(mark));
     n.set("parts", V::from(parts));
