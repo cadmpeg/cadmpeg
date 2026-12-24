@@ -9,7 +9,7 @@ use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchEntityId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::dressup::{
     ChamferSize, Cone, DepthTo, HoleBottom, HoleHead, StandardSize, ThreadLength, ThreadSpec,
 };
@@ -434,6 +434,7 @@ enum Listed<'r, 'a> {
     /// persistent identities.
     Mismatch {
         profile: &'r NamedRecord<'a>,
+        sketch: &'r SketchId,
         member: u32,
         body: u32,
     },
@@ -554,10 +555,50 @@ impl<'r, 'a> Reader<'r, 'a> {
                 target.selected = Some(Box::new(selected));
             }
         }
+        if let Some(sketch) = self.withheld(record)? {
+            self.withhold(record, &sketch, &mut operands)?;
+        }
         if operands.offset.is_some() {
             self.open.sides.push(record.object.id.clone());
         }
         Ok((operands, values))
+    }
+
+    /// The sketch of the profile of `record` for which the profile record and
+    /// the body state different persistent identities.
+    fn withheld(&self, record: &NamedRecord<'a>) -> Result<Option<SketchId>, CodecError> {
+        for name in ["Profile", "ExtendedProfile"] {
+            if let Some(Listed::Mismatch { sketch, .. }) = self.listed(record, name)? {
+                return Ok(Some(sketch.clone()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Leave each pick of `sketch`, or of a part of it, that the feature
+    /// `record` makes with the record that it selects.
+    fn withhold(
+        &self,
+        record: &NamedRecord<'a>,
+        sketch: &SketchId,
+        operands: &mut Operands,
+    ) -> Result<(), CodecError> {
+        if operands.path.as_ref().and_then(Drawn::sketch) == Some(sketch) {
+            operands.path = match self.path_item(record) {
+                Some(item) => self.target(item.entity.entity_id)?,
+                None => None,
+            }
+            .map(|mut target| {
+                target.withhold();
+                Drawn::Record(target)
+            });
+        }
+        for target in operands.targets_mut() {
+            if target.sketch() == Some(sketch) {
+                target.withhold();
+            }
+        }
+        Ok(())
     }
 
     /// The operands that `record` stores for a feature of class `class`.
@@ -776,6 +817,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 selected: None,
                 principal: None,
                 external: true,
+                withheld: false,
             }));
         }
         let operation = classes::operation(record.class());
@@ -801,6 +843,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             .map(|pick| Box::new(Selected::Sketch(pick))),
             principal: explicit_axis(record),
             external: false,
+            withheld: false,
         }))
     }
 
@@ -937,14 +980,13 @@ impl<'r, 'a> Reader<'r, 'a> {
         };
         let member = profile.fields().persistent_identity("ProfileList");
         let body = self.identities.of(record.entity.entity_id, one);
-        Ok(Some(match member.zip(body) {
-            Some((member, body)) if member != body && self.sketch(element)?.is_some() => {
-                Listed::Mismatch {
-                    profile,
-                    member,
-                    body,
-                }
-            }
+        Ok(Some(match (member.zip(body), self.sketch(element)?) {
+            (Some((member, body)), Some(sketch)) if member != body => Listed::Mismatch {
+                profile,
+                sketch: &sketch.id,
+                member,
+                body,
+            },
             _ => Listed::Element(element),
         }))
     }
@@ -983,6 +1025,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                 profile,
                 member,
                 body,
+                ..
             }) => {
                 self.open.profile_identities.push(format!(
                     "{} ({}: member {member}, body {body})",
@@ -1338,11 +1381,14 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    fn sweep(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
-        let path = match self
-            .select(record, "ExtendedCenterCurve")
+    /// The record that the path of the sweep `record` selects.
+    fn path_item(&self, record: &NamedRecord<'a>) -> Option<&'r NamedRecord<'a>> {
+        self.select(record, "ExtendedCenterCurve")
             .and_then(|center| self.select(center, "Item"))
-        {
+    }
+
+    fn sweep(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
+        let path = match self.path_item(record) {
             Some(item) => self.drawn(item)?,
             None => None,
         };
