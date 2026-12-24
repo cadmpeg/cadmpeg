@@ -5,6 +5,11 @@
 //! how exact the solved coordinates are. A relation that incidence and
 //! arithmetic on points, lines, circles, and ellipses do not decide has no
 //! residual.
+//!
+//! A [`SketchRelation`] names operands and a [`StatedRelation`] places, some
+//! relations of one with several of the other. Each has a table that gives the
+//! shapes of a relation to its rule, and each rule stands once, on [`Shape`]
+//! or [`Straight`].
 
 use std::f64::consts::{PI, TAU};
 
@@ -162,9 +167,53 @@ impl Straight {
         (point - self.through).dot(self.direction)
     }
 
-    /// The point of the unbounded line that is nearest to `point`.
-    fn foot(self, point: Vector3) -> Vector3 {
-        self.through + self.direction.scale(self.along(point))
+    /// How far `point` lies beyond the ends of a segment, along its line.
+    fn beyond(self, point: Vector3) -> f64 {
+        let along = self.along(point);
+        self.length
+            .map_or(0.0, |length| (along - length).max(-along).max(0.0))
+    }
+
+    /// The tolerance of a length that the line gives at the distance `away`
+    /// from its segment, where it is `within` at the segment: an error of the
+    /// ends of a segment turns its line.
+    fn swung(self, within: f64, away: f64) -> f64 {
+        within * (1.0 + self.spread() * away)
+    }
+
+    /// `point` on the unbounded line.
+    fn on(self, point: Vector3, tolerance: &impl Tolerance) -> Residual {
+        let within = tolerance.length(Shape::Point(point).reach());
+        Residual::new(self.distance(point), self.swung(within, self.beyond(point)))
+    }
+
+    /// The unbounded line at the distance `support` from `center`. `turn` is
+    /// the largest change of `support` over the angle that turns the line.
+    fn touches(
+        self,
+        center: Vector3,
+        support: f64,
+        turn: f64,
+        tolerance: &impl Tolerance,
+    ) -> Residual {
+        let distance = self.distance(center);
+        let within = tolerance.length(distance.max(support));
+        Residual::new(
+            (distance - support).abs(),
+            self.swung(within, self.beyond(center) + turn),
+        )
+    }
+
+    /// The image of `first` about the unbounded line on `second`.
+    fn mirrors(self, first: Vector3, second: Vector3, tolerance: &impl Tolerance) -> Residual {
+        let middle = (first + second).scale(0.5);
+        let joining = second - first;
+        let off = (2.0 * self.distance(middle)).portable_hypot(joining.dot(self.direction));
+        let size = Shape::Point(first)
+            .reach()
+            .max(Shape::Point(second).reach());
+        let away = 2.0 * self.beyond(middle) + joining.norm();
+        Residual::new(off, self.swung(tolerance.length(size), away))
     }
 
     /// The end of a segment.
@@ -199,12 +248,8 @@ impl Straight {
                 continue;
             }
             for end in std::iter::once(ends.through).chain(ends.end()) {
-                let along = line.along(end);
-                let beyond = line
-                    .length
-                    .map_or(0.0, |length| (along - length).max(-along).max(0.0));
                 let distance = line.distance(end);
-                let slack = tolerance.length(distance) * line.spread() * beyond;
+                let slack = tolerance.length(distance) * line.spread() * line.beyond(end);
                 range = [
                     range[0].min(distance - slack),
                     range[1].max(distance + slack),
@@ -458,7 +503,7 @@ impl Shape {
                 Some(Residual::positions(first, second, tolerance))
             }
             (Self::Point(point), Self::Line(line)) | (Self::Line(line), Self::Point(point)) => {
-                Some(Residual::positions(point, line.foot(point), tolerance))
+                Some(line.on(point, tolerance))
             }
             (Self::Point(point), Self::Circle { center, radius, .. })
             | (Self::Circle { center, radius, .. }, Self::Point(point)) => {
@@ -476,8 +521,14 @@ impl Shape {
 
     fn collinear(self, other: Self, tolerance: &impl Tolerance) -> Option<Residual> {
         let (first, second) = (self.line()?, other.line()?);
-        let on = Residual::positions(second.through, first.foot(second.through), tolerance);
-        Some(first.parallel(second, tolerance).and(on))
+        let size = |line: Straight| line.length.unwrap_or(f64::INFINITY);
+        let (long, short) = if size(first) >= size(second) {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        let on = long.on(short.through, tolerance);
+        Some(long.parallel(short, tolerance).and(on))
     }
 
     /// A line and a circle or an ellipse, or two circles, that touch.
@@ -485,7 +536,7 @@ impl Shape {
         match (self, other) {
             (Self::Line(line), Self::Circle { center, radius, .. })
             | (Self::Circle { center, radius, .. }, Self::Line(line)) => {
-                Some(Residual::lengths(line.distance(center), radius, tolerance))
+                Some(line.touches(center, radius, 0.0, tolerance))
             }
             (
                 Self::Line(line),
@@ -506,7 +557,7 @@ impl Shape {
                 let across = line.direction.cross(major).norm();
                 let along = line.direction.dot(major);
                 let support = (radii[0] * across).portable_hypot(radii[1] * along);
-                Some(Residual::lengths(line.distance(center), support, tolerance))
+                Some(line.touches(center, support, (radii[0] - radii[1]).abs(), tolerance))
             }
             (
                 Self::Circle {
@@ -558,15 +609,16 @@ impl Shape {
     /// Two points or two circles that are mirror images about a line or a
     /// point.
     fn mirrors(self, other: Self, about: Self, tolerance: &impl Tolerance) -> Option<Residual> {
-        let image = |point: Vector3| match about {
-            Self::Line(line) => Some(line.foot(point).scale(2.0) - point),
-            Self::Point(center) => Some(center.scale(2.0) - point),
+        let across = |first: Vector3, second| match about {
+            Self::Line(line) => Some(line.mirrors(first, second, tolerance)),
+            Self::Point(center) => {
+                let image = center.scale(2.0) - first;
+                Some(Residual::positions(image, second, tolerance))
+            }
             _ => None,
         };
         match (self, other) {
-            (Self::Point(first), Self::Point(second)) => {
-                Some(Residual::positions(image(first)?, second, tolerance))
-            }
+            (Self::Point(first), Self::Point(second)) => across(first, second),
             (
                 Self::Circle {
                     center: first,
@@ -580,7 +632,7 @@ impl Shape {
                 },
             ) => {
                 let sizes = Residual::lengths(first_radius, second_radius, tolerance);
-                Some(Residual::positions(image(first)?, second, tolerance).and(sizes))
+                Some(across(first, second)?.and(sizes))
             }
             _ => None,
         }
@@ -606,6 +658,23 @@ impl Shape {
         let (_, [first, second]) = range?;
         let equal = |[low, high]: [f64; 2]| Residual::lengths(low, high, tolerance);
         Some(equal(first).and(equal(second)))
+    }
+
+    /// Two pairs of points that are equally far apart.
+    fn equally_apart(
+        first: [Self; 2],
+        second: [Self; 2],
+        tolerance: &impl Tolerance,
+    ) -> Option<Residual> {
+        let distance = |pair| match pair {
+            [Self::Point(first), Self::Point(second)] => Some((first - second).norm()),
+            _ => None,
+        };
+        Some(Residual::lengths(
+            distance(first)?,
+            distance(second)?,
+            tolerance,
+        ))
     }
 
     /// The distance `stated` of two shapes along `along`, or twice it where it
@@ -707,9 +776,8 @@ impl<S: SketchSpace> SketchRelation<S> {
                 first: [a, b],
                 second: [c, d],
             } => {
-                let first = shape(a)?.distance(shape(b)?)?;
-                let second = shape(c)?.distance(shape(d)?)?;
-                Some(Residual::lengths(first, second, tolerance))
+                let (first, second) = ([shape(a)?, shape(b)?], [shape(c)?, shape(d)?]);
+                Shape::equally_apart(first, second, tolerance)
             }
             Self::Distance {
                 a,
@@ -806,13 +874,9 @@ impl<'a, S: SketchSpace> StatedRelation<'a, S> {
                 a.mirrors(b, shape(*about)?, tolerance)
             }
             Self::Equal(places) => Shape::equal(places.map(&shape), tolerance),
-            Self::EqualDistance(pairs) => {
-                let distance = |places| {
-                    let (a, b) = pair(places)?;
-                    a.distance(b)
-                };
-                let [first, second] = pairs.map(distance);
-                Some(Residual::lengths(first?, second?, tolerance))
+            Self::EqualDistance([first, second]) => {
+                let ((a, b), (c, d)) = (pair(*first)?, pair(*second)?);
+                Shape::equally_apart([a, b], [c, d], tolerance)
             }
             Self::Distance {
                 between,
@@ -823,13 +887,8 @@ impl<'a, S: SketchSpace> StatedRelation<'a, S> {
                 a.at_distance(b, Some(along), *doubled, value?, tolerance)
             }
             Self::Length(of) => {
-                let value = value?;
-                of.iter()
-                    .map(|id| {
-                        let length = entity(id)?.line()?.length?;
-                        Some(Residual::lengths(length, value, tolerance))
-                    })
-                    .reduce(|first, second| Some(first?.and(second?)))?
+                let length = entity(of)?.line()?.length?;
+                Some(Residual::lengths(length, value?, tolerance))
             }
             Self::Radial { of, measure } => {
                 let value = value?;
