@@ -10,7 +10,7 @@ use super::{
 use crate::design::container::Container;
 use crate::design::evaluation::StateBase;
 use crate::design::ids::{ContainerId, EvaluationId, FeatureId, ParameterId};
-use crate::design::ops::assembly::{creating_features, moved_occurrence};
+use crate::design::ops::assembly::creating_features;
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::document::Design;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
@@ -117,9 +117,7 @@ impl CadIr {
     /// Existence). An unstated rollback excludes no feature. An occurrence
     /// that no stated feature creates, or that a member of an unordered
     /// container creates, exists: a cut-and-paste moves an occurrence and
-    /// creates none. The occurrences above an existing one that a rolled-back
-    /// cut-and-paste moved below them count as existing, where no other
-    /// placement shows it.
+    /// creates none.
     #[must_use]
     pub fn rolled_back_occurrences(&self) -> BTreeSet<&OccurrenceId> {
         let cutoffs = rollback_cutoffs(&self.design);
@@ -141,79 +139,11 @@ impl CadIr {
                         || !rolled_back(path, &cutoffs)
                 })
         };
-        let mut absent: BTreeSet<&OccurrenceId> = creating_features(&self.design.features)
+        creating_features(&self.design.features)
             .into_iter()
             .filter(|(_, (_, creating))| !creating.iter().any(|feature| built(feature)))
             .map(|(occurrence, _)| occurrence)
-            .collect();
-        let moved: Vec<&OccurrenceId> = self
-            .design
-            .features
-            .iter()
-            .filter_map(|feature| {
-                let occurrence = moved_occurrence(&feature.definition.operation)?;
-                (!absent.contains(occurrence) && !built(&feature.id)).then_some(occurrence)
-            })
-            .collect();
-        if !absent.is_empty() && !moved.is_empty() {
-            self.keep_above(moved, &mut absent);
-        }
-        absent
-    }
-
-    /// Takes out of `absent` the occurrences above each of `below` that no
-    /// path of occurrences outside `absent` reaches.
-    fn keep_above<'a>(
-        &'a self,
-        mut below: Vec<&'a OccurrenceId>,
-        absent: &mut BTreeSet<&'a OccurrenceId>,
-    ) {
-        let mut placements: BTreeMap<&ProductDefinitionId, Vec<&OccurrenceId>> = BTreeMap::new();
-        let mut prototypes = BTreeMap::new();
-        for occurrence in &self.model.occurrences {
-            placements
-                .entry(&occurrence.prototype)
-                .or_default()
-                .push(&occurrence.id);
-            prototypes.insert(&occurrence.id, &occurrence.prototype);
-        }
-        let mut owners: BTreeMap<&OccurrenceId, Vec<&ProductDefinitionId>> = BTreeMap::new();
-        let mut listed = BTreeMap::new();
-        for definition in &self.model.product_definitions {
-            listed.insert(&definition.id, &definition.occurrences);
-            for occurrence in &definition.occurrences {
-                owners.entry(occurrence).or_default().push(&definition.id);
-            }
-        }
-        let mut pending: Vec<&ProductDefinitionId> = self
-            .model
-            .product_definitions
-            .iter()
-            .filter(|definition| definition.is_root() || !placements.contains_key(&definition.id))
-            .map(|definition| &definition.id)
-            .collect();
-        let mut shown = BTreeSet::new();
-        while let Some(definition) = pending.pop() {
-            if !shown.insert(definition) {
-                continue;
-            }
-            for occurrence in listed.get(definition).into_iter().copied().flatten() {
-                if !absent.contains(occurrence) {
-                    pending.extend(prototypes.get(occurrence).copied());
-                }
-            }
-        }
-        while let Some(occurrence) = below.pop() {
-            for &owner in owners.get(occurrence).into_iter().flatten() {
-                if !shown.insert(owner) {
-                    continue;
-                }
-                for &above in placements.get(owner).into_iter().flatten() {
-                    absent.remove(above);
-                    below.push(above);
-                }
-            }
-        }
+            .collect()
     }
 }
 

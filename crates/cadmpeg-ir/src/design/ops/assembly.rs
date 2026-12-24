@@ -77,7 +77,7 @@ pub(crate) fn named_occurrences(
 
 /// The occurrence that the operation moves, where the occurrence exists before
 /// it: a Fusion cut-and-paste, which its item kind names (§6.7).
-pub(crate) fn moved_occurrence(operation: &FeatureOperation) -> Option<&OccurrenceId> {
+fn moved_occurrence(operation: &FeatureOperation) -> Option<&OccurrenceId> {
     let FeatureOperation::Place(place) = operation else {
         return None;
     };

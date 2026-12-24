@@ -46,6 +46,7 @@ mod fusion_combine_producers;
 mod fusion_combine_tools;
 mod fusion_component_reedit;
 mod fusion_copy_paste;
+mod fusion_cut_paste_rolled_back;
 mod fusion_cut_taper;
 mod fusion_cylinder_489;
 mod fusion_datum_picks;
