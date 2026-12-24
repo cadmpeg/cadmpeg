@@ -11,7 +11,6 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
-use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
@@ -19,9 +18,9 @@ use cadmpeg_ir::topology::Sense;
 
 use super::expression;
 use super::item::body_faces::BodyFaces;
-use super::item::{new_solid, Profiled, Rows};
+use super::item::{built_from_value, new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
-use super::sketch::{CurveGeometry, PlannedSketch};
+use super::sketch::{CurveGeometry, PlannedSketch, NORMAL_TOLERANCE};
 
 use profile::{ProfileLoop, ProfileRegion};
 
@@ -124,7 +123,7 @@ pub(super) fn plan<'a>(
         region: ProfileRegion { loops, open_curve },
         linear,
     } = rows.profiled(&extrude.profile, extrude.loops)?;
-    let reversed = direction(extrude)?;
+    let reversed = direction(extrude, planned)?;
     let sign = if reversed { -1.0 } else { 1.0 };
     let amount = amount(extrude)?;
     let distance = match amount {
@@ -213,9 +212,11 @@ pub(super) fn plan<'a>(
 }
 
 /// Row 7: along or against the profile normal from the profile plane, with
-/// no draft, fit, outside region or sheet-metal cut. Returns whether it runs
-/// against the normal.
-fn direction(extrude: &Extrude) -> Result<bool, &'static str> {
+/// no draft, fit, outside region or sheet-metal cut. A fixed direction is the
+/// normal of the sketch's origin plane, which no edit turns, where the two are
+/// parallel: a length along the one is then a length along the other. Returns
+/// whether it runs against the normal.
+fn direction(extrude: &Extrude, sketch: &PlannedSketch<'_>) -> Result<bool, &'static str> {
     let reversed = match &extrude.direction {
         None => Some(false),
         Some(ExtrudeDirection::ProfileNormal { reversed }) => match reversed {
@@ -223,14 +224,24 @@ fn direction(extrude: &Extrude) -> Result<bool, &'static str> {
             Some(Dimension::Literal(reversed)) => Some(*reversed),
             Some(Dimension::Parameter(_) | Dimension::Negated(_)) => None,
         },
-        Some(ExtrudeDirection::Along { .. }) => None,
+        Some(ExtrudeDirection::Along {
+            lengths_along_normal: Some(Dimension::Parameter(_) | Dimension::Negated(_)),
+            ..
+        }) => None,
+        Some(ExtrudeDirection::Along {
+            direction,
+            lengths_along_normal: None | Some(Dimension::Literal(_)),
+        }) => built_from_value(direction)
+            .zip(sketch.origin_plane())
+            .map(|(value, plane)| dot(vector(value.as_raw()), plane.axes()[2]))
+            .filter(|cosine| (cosine.abs() - 1.0).abs() <= NORMAL_TOLERANCE)
+            .map(|cosine| cosine < 0.0),
     };
     let established = matches!(extrude.origin, None | Some(ExtrudeOrigin::ProfilePlane))
-        && matches!(extrude.loops, None | Some(LoopNesting::EveryLevel))
         && extrude.draft.is_none()
         && extrude.native_options.is_empty()
         && extrude.fit.is_none()
-        && extrude.outside.is_none()
+        && matches!(extrude.outside, None | Some(Dimension::Literal(false)))
         && extrude.sheet_cut.is_none();
     match reversed {
         Some(reversed) if established => Ok(reversed),

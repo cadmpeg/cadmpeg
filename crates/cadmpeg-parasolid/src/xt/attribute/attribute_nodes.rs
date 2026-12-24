@@ -83,6 +83,19 @@ pub(super) struct Declaration<'a> {
     pub(super) field_codes: Vec<AttributeField>,
 }
 
+impl Declaration<'_> {
+    /// Whether `other` states the same fields, at any offset.
+    pub(super) fn states_the_fields_of(&self, other: &Self) -> bool {
+        self.next_definition_xmt == other.next_definition_xmt
+            && self.identifier_xmt == other.identifier_xmt
+            && self.type_id == other.type_id
+            && self.action_codes == other.action_codes
+            && self.field_names_xmt == other.field_names_xmt
+            && self.legal_owner_flags == other.legal_owner_flags
+            && self.field_codes == other.field_codes
+    }
+}
+
 /// Every `ATTRIB_DEF` node with a unique index joined to the `ATT_DEF_ID` node
 /// it names, keeping the declared owner-flag extent.
 pub(super) fn declarations<'a>(

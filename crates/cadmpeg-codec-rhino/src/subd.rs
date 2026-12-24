@@ -10,8 +10,10 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::subd::SubdScheme;
 use cadmpeg_ir::subd::{
-    SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdSurface, SubdVertex, SubdVertexTag,
+    SubdCage, SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdFaceSide, SubdSurface, SubdVertex,
+    SubdVertexTag,
 };
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::chunks::{
@@ -20,6 +22,59 @@ use crate::chunks::{
 };
 use crate::objects::ClassUserdata;
 use crate::settings::MillimeterScale;
+
+/// `cage` with its vertices placed by `placement`. A placement that reverses
+/// orientation reverses the boundary of each face, so the front of a face
+/// stays on its side.
+pub(crate) fn placed(
+    cage: &SubdCage,
+    placement: Transform,
+) -> Result<SubdCage, cadmpeg_ir::subd::SubdError> {
+    let vertices = cage
+        .vertices()
+        .iter()
+        .map(|vertex| {
+            let point = placement.apply_point(vertex.point().get()).ok_or_else(|| {
+                cadmpeg_ir::subd::SubdError::EditRefused(
+                    "a cage vertex leaves the finite range under its placement".into(),
+                )
+            })?;
+            let mut vertex = vertex.clone();
+            vertex.set_point(point);
+            Ok(vertex)
+        })
+        .collect::<Result<_, _>>()?;
+    let faces = if placement.orientation().is_some_and(|sign| sign < 0.0) {
+        cage.faces()
+            .iter()
+            .map(turned_over)
+            .collect::<Result<_, _>>()?
+    } else {
+        cage.faces().to_vec()
+    };
+    SubdCage::new(
+        vertices,
+        cage.edges().to_vec(),
+        faces,
+        cage.symmetries().to_vec(),
+    )
+}
+
+/// `face` with its boundary in the opposite direction.
+fn turned_over(face: &SubdFace) -> Result<SubdFace, cadmpeg_ir::subd::SubdError> {
+    let turned = |side: &SubdFaceSide| SubdFaceSide {
+        edges: side
+            .edges
+            .iter()
+            .rev()
+            .map(|used| SubdEdgeUse {
+                edge: used.edge,
+                reversed: !used.reversed,
+            })
+            .collect(),
+    };
+    SubdFace::new(face.sides().iter().rev().map(turned).collect())
+}
 
 /// Canonical `ON_SubD` class UUID.
 pub(crate) const ON_SUBD: crate::wire::Uuid = crate::wire::Uuid::from_canonical([

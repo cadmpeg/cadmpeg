@@ -18,12 +18,12 @@ use super::base_feature::{
     exact_base_feature_construction, timeline_body_owners, timeline_owned_base_feature,
     TimelineBodyOwner,
 };
-use super::chamfer_set::chamfer_set_list;
+use super::chamfer_set::{chamfer_set_list, ChamferVersions};
 use super::coil::bind_coil_extent_from_parameters;
 use super::coil::exact_coil_discriminators;
 use super::coil::exact_coil_placement;
 use super::coil::exact_long_coil_transform;
-use super::combine::{exact_combine_operation, MiddleLists};
+use super::combine::{exact_combine_operation, ListForm};
 use super::component_constructions::bind_component_pattern_occurrences;
 use super::component_constructions::component_insert_construction;
 use super::component_constructions::exact_copy_paste_component_operation;
@@ -81,6 +81,7 @@ use super::work_geometry::{
     ScopePlacementFrame,
 };
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::property_block::PropertyBlock;
 use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
 use crate::design::decode::canvas::typed_canvas_reference;
@@ -260,10 +261,11 @@ struct StreamScopeContext<'a> {
     bytes: &'a [u8],
     stream: &'a str,
     records: &'a IndexedRecordOffsets,
-    stream_types: &'a HashMap<u64, (&'a str, u32)>,
+    stream_types: &'a crate::design::decode::meta::StreamTypes<'a>,
     class_types: &'a HashMap<u32, &'a crate::records::entity_header::SegmentType>,
     operation_base: Option<u32>,
     axis_classes: &'a HashMap<u32, (&'a str, u32)>,
+    chamfer_versions: ChamferVersions,
     body_owners: &'a HashMap<u32, Vec<TimelineBodyOwner>>,
     split_face_frames: &'a [crate::design::decode::meta::DesignPrimaryFrame<'a>],
     paste_nodes: &'a super::base_feature::PasteNodes,
@@ -387,6 +389,11 @@ fn read_streams(
                     .ok()
                 })
                 .unwrap_or_default(),
+            groups: paste_metadata
+                .and_then(|metadata| {
+                    super::base_feature::paste_groups::group_sources(stream_view, metadata).ok()
+                })
+                .unwrap_or_default(),
         };
         let mut direct_joint_origin_offsets = HashSet::new();
         let mut identity_joint_origins = HashMap::new();
@@ -430,6 +437,7 @@ fn read_streams(
             class_types: &class_types,
             operation_base: super::position::operation_base_version(&class_types),
             axis_classes: &axis_classes,
+            chamfer_versions: ChamferVersions::from_rows(&class_types),
             body_owners: &body_owners,
             split_face_frames: &split_face_frames,
             paste_nodes: &paste_nodes,
@@ -965,7 +973,7 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction = exact_direct_face_operation(bytes, records, &scope, losses);
+            let construction = exact_direct_face_operation(bytes, records, &scope);
             let scope_offset = scope.byte_offset();
             match (scope.payload_mut(), construction) {
                 (
@@ -1141,7 +1149,8 @@ fn decode_header_chunk(
         {
             let construction =
                 exact_fixed_chamfer_parameters(bytes, records, &scope, parameter_owners);
-            let sets = chamfer_set_list(bytes, records, &scope);
+            let versions = stream_ctx.chamfer_versions.of_scope(&scope, class_types);
+            let sets = chamfer_set_list(bytes, records, &scope, versions, losses);
             if let scope::DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
                 *slot = crate::records::feature::chamfer_set::DesignChamferScope {
                     fixed: construction,
@@ -1218,12 +1227,11 @@ fn decode_header_chunk(
                 )));
         }
         {
-            let middle_lists = MiddleLists::of(&scope, class_types);
             let construction = exact_combine_operation(
                 bytes,
                 records,
                 &scope,
-                (stream_types, middle_lists),
+                (stream_types, ListForm::of(&scope, class_types)),
                 losses,
             )?;
             if let scope::DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
@@ -1364,6 +1372,12 @@ fn decode_header_chunk(
                         })
                     },
                 )?;
+                losses.extend(super::assembly_v3::fixed_layout_losses(
+                    bytes,
+                    &scope,
+                    alignment,
+                    stream_types,
+                ));
             }
             if let Some(alignment) = construction
                 .as_mut()
@@ -1488,7 +1502,15 @@ fn decode_header_chunk(
         );
         bind_component_pattern_occurrences(&mut scope, component_occurrences)?;
         {
-            let construction = exact_copy_paste_bodies_operation(bytes, records, &scope);
+            let stated_by_owned_scope = body_owners
+                .values()
+                .flatten()
+                .any(|owner| owner.is_copy_paste(scope.record_index));
+            let construction = if stated_by_owned_scope {
+                None
+            } else {
+                exact_copy_paste_bodies_operation(bytes, records, &scope)
+            };
             if let scope::DesignScopePayloadMut::CopyPasteBodies(slot) = scope.payload_mut() {
                 *slot = construction;
             }
@@ -2143,86 +2165,15 @@ fn strip_scope_variant_provenance(
     Ok(())
 }
 
-/// Skip the payload prologue at `at`: a leading-block presence byte, a property
-/// presence byte, and the property block that byte gates. The leading-block
-/// byte belongs to classes that write one, so this reader only steps over it.
+/// Skip the payload prologue at `at`: a leading-block presence byte and the
+/// property block. The leading-block byte belongs to classes that write one,
+/// so this reader only steps over it.
 pub(in crate::design::decode) fn payload_prologue(
     bytes: &[u8],
     at: usize,
     end: usize,
 ) -> Option<usize> {
-    read_payload_prologue(bytes, at, end).map(|prologue| prologue.end)
-}
-
-pub(super) struct PayloadPrologue {
-    pub(super) end: usize,
-    pub(super) property_count: u32,
-    pub(super) saved_hole_depth:
-        Option<crate::records::identity::Located<cadmpeg_ir::scalar::FiniteReal>>,
-}
-
-pub(super) fn read_payload_prologue(
-    bytes: &[u8],
-    at: usize,
-    end: usize,
-) -> Option<PayloadPrologue> {
-    fn graphic_ascii_at(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
-        let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-        if !(1..=64).contains(&length) {
-            return None;
-        }
-        let start = at.checked_add(4)?;
-        let end = start.checked_add(length)?;
-        let raw = bytes.get(start..end)?;
-        raw.iter().all(u8::is_ascii_graphic).then_some((raw, end))
-    }
-    let bytes = bytes.get(..end)?;
-    let mut cursor = at.checked_add(1)?;
-    let present = *bytes.get(cursor)?;
-    cursor = cursor.checked_add(1)?;
-    let count = match present {
-        0 => 0,
-        1 => {
-            let count = View::u32_le_at(bytes, cursor)?;
-            cursor = cursor.checked_add(4)?;
-            count
-        }
-        _ => return None,
-    };
-    if count > 16 {
-        return None;
-    }
-    let mut saved_hole_depth = None;
-    for _ in 0..count {
-        let (key, after_key) = graphic_ascii_at(bytes, cursor)?;
-        let (type_name, after_type) = graphic_ascii_at(bytes, after_key)?;
-        match type_name {
-            b"IntrinsicMetaTypeuint64" => {
-                View::u64_le_at(bytes, after_type)?;
-            }
-            b"IntrinsicMetaTypedouble" if key == b"SavedHoleDepthInNonDistanceExtentsCase" => {
-                let value =
-                    cadmpeg_ir::scalar::FiniteReal::try_from(View::f64_le_at(bytes, after_type)?)
-                        .ok()?;
-                if saved_hole_depth
-                    .replace(crate::records::identity::Located {
-                        value,
-                        offset: u64::try_from(after_type).ok()?,
-                    })
-                    .is_some()
-                {
-                    return None;
-                }
-            }
-            _ => return None,
-        }
-        cursor = after_type.checked_add(8)?;
-    }
-    (cursor <= end).then_some(PayloadPrologue {
-        end: cursor,
-        property_count: count,
-        saved_hole_depth,
-    })
+    Some(PropertyBlock::read(bytes.get(..end)?, at.checked_add(1)?)?.end())
 }
 
 /// Every indexed-record header that can open a parameter scope: a scope is

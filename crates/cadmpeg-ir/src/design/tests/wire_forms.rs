@@ -4,7 +4,6 @@
 
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
-use std::num::NonZeroI8;
 
 use cadmpeg_core::json;
 
@@ -20,7 +19,7 @@ use crate::design::selection::{
     BoundaryUse, Keyed, Members, Ordered, PickDomain, PickKey, PickResolution, PickTarget, Picked,
     Picks, Unordered, UnresolvedPick, UnresolvedPickReason, Witness,
 };
-use crate::design::units::{Duration, Unit, UnitFactor, UnitSymbol};
+use crate::design::units::{Duration, Unit, UnitSymbol};
 use crate::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
 use crate::geometry::{InlineCurve, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point3, Vector3};
@@ -272,10 +271,7 @@ fn a_unit_symbol_has_one_spelling() {
         let wire = to_value(&symbol).as_str().unwrap().to_owned();
         assert!(!wire.contains('_'), "{wire}");
         assert_eq!(wire, symbol.name());
-        let unit = Unit(vec![UnitFactor {
-            symbol,
-            power: NonZeroI8::new(1).unwrap(),
-        }]);
+        let unit = Unit::from(symbol);
         let number = fixtures::number(30.0, unit);
         assert_eq!(expr::print(&number).unwrap().text, format!("30[{wire}]"));
     }

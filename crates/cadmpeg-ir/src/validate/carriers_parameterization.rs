@@ -980,8 +980,7 @@ pub(super) fn check_parameter_domains(
                     // its serialized phase, which may use any equivalent
                     // angular branch.
                     let sweep = end - start;
-                    let full_period = (sweep - tau).abs()
-                        < EPS_CARRIERS_PARAMETERIZATION_CHECK_PARAMETER_DOMAINS_E9;
+                    let full_period = crate::eval::edge_range::is_full_turn(sweep);
                     valid &= sweep
                         <= tau + EPS_CARRIERS_PARAMETERIZATION_CHECK_PARAMETER_DOMAINS_E9
                         && (full_period || (0.0..tau).contains(&start));
@@ -1145,11 +1144,7 @@ fn curve_range_in_domain(
     end: f64,
     relative_tolerance: f64,
 ) -> bool {
-    let mut evaluated = curve.solved();
-    while let Some(SolvedCurveGeometry::Transformed(placed)) = evaluated {
-        evaluated = Some(placed.basis());
-    }
-    match evaluated {
+    match curve.solved().map(SolvedCurveGeometry::unplaced) {
         Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
             nurbs_range_in_domain(nurbs, start, end, relative_tolerance)
         }

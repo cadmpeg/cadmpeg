@@ -62,9 +62,6 @@ pub(super) fn read(bytes: &[u8]) -> Option<[u8; 3]> {
     r.feature()?;
     r.feature()?;
     r.fixed(b"\x01\x03\x01\x01\x01\x01\0\x01\0\0\0")?;
-    let ordinal = r.feature()?;
-    (r.feature()?.raw() == ordinal.raw()).then_some(())?;
-    r.feature()?;
-    r.fixed(b"\0")?;
-    (r.at == bytes.len()).then_some([owner, manager, endpoint])
+    r.record_end()?;
+    Some([owner, manager, endpoint])
 }

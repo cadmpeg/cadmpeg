@@ -86,6 +86,33 @@ impl PmarkState {
         Some(self.preceding.get()).filter(|index| *index != 1)
     }
 
+    /// Node index of the first following mark, or `None` when no mark follows.
+    #[must_use]
+    pub const fn first_following(self) -> Option<u32> {
+        match self.first_following.get() {
+            1 => None,
+            index => Some(index),
+        }
+    }
+
+    /// Node index of the next sibling mark sharing `preceding`, or `None`.
+    #[must_use]
+    pub const fn next_sibling(self) -> Option<u32> {
+        match self.next_sibling.get() {
+            1 => None,
+            index => Some(index),
+        }
+    }
+
+    /// Node index of the previous sibling mark sharing `preceding`, or `None`.
+    #[must_use]
+    pub const fn prev_sibling(self) -> Option<u32> {
+        match self.prev_sibling.get() {
+            1 => None,
+            index => Some(index),
+        }
+    }
+
     /// Persistent mark identifier, in the domain of WORLD `current_id`.
     #[must_use]
     pub const fn identifier(self) -> u32 {
@@ -119,6 +146,10 @@ mod tests {
         let state = PmarkState::read(&mut view).unwrap();
         assert_eq!(view.position(), bytes.len());
         assert_eq!(state.xmt(), 2);
+        assert_eq!(state.preceding(), None);
+        assert_eq!(state.first_following(), Some(3));
+        assert_eq!(state.next_sibling(), Some(4));
+        assert_eq!(state.prev_sibling(), None);
         assert_eq!(state.preceding.get(), 1);
         assert_eq!(state.first_following.get(), 3);
         assert_eq!(state.identifier, 0x1234_5678);

@@ -7,9 +7,8 @@ mod projection;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use cadmpeg_core::collections::unique_values;
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{unique_index, BudgetExhausted, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::Point3;
@@ -132,7 +131,8 @@ pub(crate) struct SourceResolutionInputs<'a> {
 ///   a strictly preceding feature that inserted one live body in the sketch's
 ///   entering ASM history state;
 /// - a `5A1BF548` direct persistent selection member whose `EntityTracking`
-///   carrier uniquely names a point or curve of a strictly preceding sketch.
+///   carrier, or else whose nested identity record, uniquely names a point or
+///   curve of a strictly preceding sketch.
 ///
 /// A recipe member that names no single entity in any history gives an assumed
 /// source where the solved results select one entity that it admits.
@@ -978,7 +978,7 @@ struct ResultRecords<'a> {
 impl<'a> ResultRecords<'a> {
     fn new(inputs: &SourceResolutionInputs<'a>) -> Self {
         Self {
-            placements: unique_values(inputs.sketch_placements.iter().filter_map(|placement| {
+            placements: unique_index(inputs.sketch_placements.iter().filter_map(|placement| {
                 Some((
                     (native_stream(&placement.id)?, placement.scope_record_index?),
                     placement,
@@ -986,7 +986,7 @@ impl<'a> ResultRecords<'a> {
             })),
             foot_origin: inputs.foot_origins,
             linear_tolerance: inputs.linear_tolerance,
-            points: unique_values(inputs.sketch_points.iter().filter_map(|point| {
+            points: unique_index(inputs.sketch_points.iter().filter_map(|point| {
                 Some((
                     (native_stream(&point.id)?, point.record_index),
                     point.owner_reference,
@@ -995,7 +995,7 @@ impl<'a> ResultRecords<'a> {
             .into_iter()
             .map(|(key, owner)| (key, owner.flatten()))
             .collect(),
-            curves: unique_values(inputs.sketch_curves.iter().filter_map(|curve| {
+            curves: unique_index(inputs.sketch_curves.iter().filter_map(|curve| {
                 Some(((native_stream(&curve.id)?, curve.record_index), curve))
             })),
         }
@@ -1146,12 +1146,20 @@ fn unique_typed_frame_where(
     found
 }
 
-/// Parse the local `EntityTracking` carrier record index from a `5A1BF548` v1
+/// The records that a direct persistent selection references.
+struct DirectSelectionTargets {
+    /// The nested record that stores the persistent identity of the pick.
+    identity: u32,
+    /// The `EntityTracking` carrier that stores the geometry of the pick.
+    carrier: u32,
+}
+
+/// Parse the identity and the carrier record indices from a `5A1BF548` v1
 /// direct persistent selection frame.
-fn parse_direct_selection_carrier_ref(
+fn parse_direct_selection_targets(
     bytes: &[u8],
     member_header: &DesignRecordHeader,
-) -> Option<u32> {
+) -> Option<DirectSelectionTargets> {
     let start = usize::try_from(member_header.byte_offset).ok()?;
     let (tag, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
     if tag != member_header.class_tag.as_str() {
@@ -1194,11 +1202,14 @@ fn parse_direct_selection_carrier_ref(
         return None;
     }
     cursor = cursor.checked_add(12)?;
-    let target = take_reference(bytes, &mut cursor)?.into_local()?.0;
-    u32::try_from(target).ok()
+    let carrier = take_reference(bytes, &mut cursor)?.into_local()?.0;
+    Some(DirectSelectionTargets {
+        identity: u32::try_from(nested).ok()?,
+        carrier: u32::try_from(carrier).ok()?,
+    })
 }
 
-/// Decoded identity target inside a `CB4F4CC2` wrapper record.
+/// The sketch point or sketch curve that an identity record names.
 enum TrackingIdentity {
     Point {
         owner: u32,
@@ -1209,6 +1220,20 @@ enum TrackingIdentity {
         primary_id: u64,
         secondary_id: u64,
     },
+}
+
+/// The offset after the prologue of an `EntityTracking` record that starts at
+/// `start` and stores no property: ten zero bytes, or nine zero bytes, the
+/// presence byte `1`, and the property count `0`.
+fn after_empty_prologue(bytes: &[u8], start: usize) -> Option<usize> {
+    let prologue = start.checked_add(11)?;
+    let plain_end = prologue.checked_add(10)?;
+    if bytes.get(prologue..plain_end)? == [0; 10] {
+        return Some(plain_end);
+    }
+    let marked_end = plain_end.checked_add(4)?;
+    (bytes.get(prologue..marked_end)? == [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0])
+        .then_some(marked_end)
 }
 
 fn parse_point_identity(
@@ -1250,13 +1275,11 @@ fn parse_curve_identity(
         CURVE_IDENTITY_GUID,
         0,
     )?;
-    if bytes.get(start.checked_add(11)?..start.checked_add(21)?)? != [0; 10] {
-        return None;
-    }
-    let secondary_lead = View::u64_le_at(bytes, start.checked_add(21)?)?;
-    let owner = View::u64_le_at(bytes, start.checked_add(29)?)?;
-    let primary_id = View::u32_le_at(bytes, start.checked_add(37)?)?;
-    let secondary_tail = View::u32_le_at(bytes, start.checked_add(41)?)?;
+    let fields = after_empty_prologue(bytes, start)?;
+    let secondary_lead = View::u64_le_at(bytes, fields)?;
+    let owner = View::u64_le_at(bytes, fields.checked_add(8)?)?;
+    let primary_id = View::u32_le_at(bytes, fields.checked_add(16)?)?;
+    let secondary_tail = View::u32_le_at(bytes, fields.checked_add(20)?)?;
     let secondary_id = match (secondary_lead, secondary_tail) {
         (0, tail) => u64::from(tail),
         (lead, 0) => lead,
@@ -1283,15 +1306,7 @@ fn parse_wrapper_identity(
         TRACKING_WRAPPER_GUID,
         2,
     )?;
-    let mut cursor = if bytes.get(start.checked_add(11)?..start.checked_add(21)?)? == [0; 10] {
-        start.checked_add(21)?
-    } else if bytes.get(start.checked_add(11)?..start.checked_add(20)?)? == [0; 9]
-        && bytes.get(start.checked_add(20)?..start.checked_add(25)?)? == [1, 0, 0, 0, 0]
-    {
-        start.checked_add(25)?
-    } else {
-        return None;
-    };
+    let mut cursor = after_empty_prologue(bytes, start)?;
     let target = u32::try_from(take_reference(bytes, &mut cursor)?.into_local()?.0).ok()?;
     parse_point_identity(bytes, offsets, meta_types, target)
         .or_else(|| parse_curve_identity(bytes, offsets, meta_types, target))
@@ -1309,9 +1324,90 @@ struct DirectSelectionContext<'a> {
     curves_by_owner_record: &'a HashMap<(&'a str, u32, u32), Option<&'a SketchCurveIdentity>>,
 }
 
+/// Resolve a direct persistent selection to the sketch entity that its
+/// geometry carrier tracks, else to the one that its nested identity names.
 fn resolve_direct_selection_member(
     ctx: &DirectSelectionContext<'_>,
     member_header: &DesignRecordHeader,
+    sketch_reference: u32,
+    sketch_ordinal: u64,
+) -> Option<(SketchDerivationSketchEntityKind, String, u32)> {
+    let targets = parse_direct_selection_targets(ctx.bytes, member_header)?;
+    resolve_selection_carrier(ctx, targets.carrier, sketch_reference, sketch_ordinal).or_else(
+        || {
+            let identity =
+                parse_point_identity(ctx.bytes, ctx.offsets, ctx.meta_types, targets.identity)
+                    .or_else(|| {
+                        parse_curve_identity(
+                            ctx.bytes,
+                            ctx.offsets,
+                            ctx.meta_types,
+                            targets.identity,
+                        )
+                    })?;
+            resolve_selection_identity(ctx, &identity, sketch_reference, sketch_ordinal)
+        },
+    )
+}
+
+/// Whether the sketch `owner` can precede the sketch `sketch_reference`.
+fn may_precede(
+    ctx: &DirectSelectionContext<'_>,
+    owner: u32,
+    sketch_reference: u32,
+    sketch_ordinal: u64,
+) -> bool {
+    match ctx.source_ordinals.get(&(ctx.stream, owner)) {
+        Some(&owner_ordinal) => owner_ordinal < sketch_ordinal,
+        // Sketch entity owners use the sketch record index, which can differ
+        // from the owning `DesignParameterScope` index; `state_picks` enforces
+        // strict `FeatureOrder` against the projected ordered container tree.
+        None => owner != sketch_reference,
+    }
+}
+
+/// The one decoded sketch point or sketch curve of an earlier sketch that
+/// `identity` names.
+fn resolve_selection_identity(
+    ctx: &DirectSelectionContext<'_>,
+    identity: &TrackingIdentity,
+    sketch_reference: u32,
+    sketch_ordinal: u64,
+) -> Option<(SketchDerivationSketchEntityKind, String, u32)> {
+    let (entity_kind, record_id, owner) = match *identity {
+        TrackingIdentity::Point {
+            owner,
+            persistent_id,
+        } => {
+            let point = ctx
+                .points_by_owner_pid
+                .get(&(ctx.stream, owner, persistent_id))
+                .copied()
+                .flatten()?;
+            (SketchDerivationSketchEntityKind::Point, &point.id, owner)
+        }
+        TrackingIdentity::Curve {
+            owner,
+            primary_id,
+            secondary_id,
+        } => {
+            let curve = ctx
+                .curves_by_owner_id
+                .get(&(ctx.stream, owner, primary_id, secondary_id))
+                .copied()
+                .flatten()?;
+            (SketchDerivationSketchEntityKind::Curve, &curve.id, owner)
+        }
+    };
+    may_precede(ctx, owner, sketch_reference, sketch_ordinal)
+        .then(|| (entity_kind, record_id.clone(), owner))
+}
+
+/// Resolve the `EntityTracking` carrier `carrier_rid` of a direct persistent
+/// selection to the sketch entity that its links name.
+fn resolve_selection_carrier(
+    ctx: &DirectSelectionContext<'_>,
+    carrier_rid: u32,
     sketch_reference: u32,
     sketch_ordinal: u64,
 ) -> Option<(SketchDerivationSketchEntityKind, String, u32)> {
@@ -1320,19 +1416,11 @@ fn resolve_direct_selection_member(
         offsets,
         meta_types,
         stream,
-        source_ordinals,
         points_by_owner_pid,
-        curves_by_owner_id,
         curves_by_owner_record,
+        ..
     } = *ctx;
-    let carrier_rid = parse_direct_selection_carrier_ref(bytes, member_header)?;
-    let strictly_before = |owner: u32| match source_ordinals.get(&(stream, owner)) {
-        Some(&owner_ordinal) => owner_ordinal < sketch_ordinal,
-        // Sketch entity owners use the sketch record index, which can differ
-        // from the owning `DesignParameterScope` index; `state_picks` enforces
-        // strict `FeatureOrder` against the projected ordered container tree.
-        None => owner != sketch_reference,
-    };
+    let strictly_before = |owner: u32| may_precede(ctx, owner, sketch_reference, sketch_ordinal);
     if let Some((start, end)) = unique_typed_frame(
         offsets,
         meta_types,
@@ -1372,25 +1460,9 @@ fn resolve_direct_selection_member(
         } else {
             return None;
         };
-        let TrackingIdentity::Point {
-            owner,
-            persistent_id,
-        } = identity
-        else {
-            return None;
-        };
-        if !strictly_before(owner) {
-            return None;
-        }
-        let point = points_by_owner_pid
-            .get(&(stream, owner, persistent_id))
-            .copied()
-            .flatten()?;
-        return Some((
-            SketchDerivationSketchEntityKind::Point,
-            point.id.clone(),
-            owner,
-        ));
+        return matches!(identity, TrackingIdentity::Point { .. })
+            .then(|| resolve_selection_identity(ctx, &identity, sketch_reference, sketch_ordinal))
+            .flatten();
     }
     if let Some((start, end)) = unique_typed_frame(
         offsets,
@@ -1466,26 +1538,10 @@ fn resolve_direct_selection_member(
         if cursor != end {
             return None;
         }
-        let TrackingIdentity::Curve {
-            owner,
-            primary_id,
-            secondary_id,
-        } = parse_wrapper_identity(bytes, offsets, meta_types, wrapper_rid)?
-        else {
-            return None;
-        };
-        if !strictly_before(owner) {
-            return None;
-        }
-        let curve = curves_by_owner_id
-            .get(&(stream, owner, primary_id, secondary_id))
-            .copied()
-            .flatten()?;
-        return Some((
-            SketchDerivationSketchEntityKind::Curve,
-            curve.id.clone(),
-            owner,
-        ));
+        let identity = parse_wrapper_identity(bytes, offsets, meta_types, wrapper_rid)?;
+        return matches!(identity, TrackingIdentity::Curve { .. })
+            .then(|| resolve_selection_identity(ctx, &identity, sketch_reference, sketch_ordinal))
+            .flatten();
     }
     if let Some((start, end)) = unique_typed_frame(
         offsets,
@@ -1514,26 +1570,10 @@ fn resolve_direct_selection_member(
         if cursor != end {
             return None;
         }
-        let TrackingIdentity::Curve {
-            owner,
-            primary_id,
-            secondary_id,
-        } = parse_wrapper_identity(bytes, offsets, meta_types, wrapper_rid)?
-        else {
-            return None;
-        };
-        if !strictly_before(owner) {
-            return None;
-        }
-        let curve = curves_by_owner_id
-            .get(&(stream, owner, primary_id, secondary_id))
-            .copied()
-            .flatten()?;
-        return Some((
-            SketchDerivationSketchEntityKind::Curve,
-            curve.id.clone(),
-            owner,
-        ));
+        let identity = parse_wrapper_identity(bytes, offsets, meta_types, wrapper_rid)?;
+        return matches!(identity, TrackingIdentity::Curve { .. })
+            .then(|| resolve_selection_identity(ctx, &identity, sketch_reference, sketch_ordinal))
+            .flatten();
     }
     None
 }
@@ -2404,10 +2444,10 @@ mod tests {
             entity_ref,
             selector: 1,
             ordinal: 0,
-            token: token.to_owned(),
+            token: token.into(),
             token_integer: token.parse().unwrap_or(0),
             discriminator: 0,
-            design_references: vec![design_ref],
+            design_references: vec![design_ref].into(),
         }
     }
 
@@ -2517,14 +2557,14 @@ mod tests {
             Point3::new(0.0, 10.0, 0.0),
             Point3::new(0.0, 0.0, 10.0),
         ];
-        let sample = |edge, x, y, z| AsmHistoricalEdgeSample {
-            edge,
-            interior: Point3::new(x, y, z),
-            tangent: Point3::new(x, y, z)
-                .vector_from(Point3::new(0.0, 0.0, 0.0))
-                .unit(),
-            bounds: None,
-            carrier: None,
+        let sample = |edge, x, y, z| {
+            AsmHistoricalEdgeSample::compact(
+                edge,
+                Point3::new(x, y, z),
+                Point3::new(x, y, z)
+                    .vector_from(Point3::new(0.0, 0.0, 0.0))
+                    .unit(),
+            )
         };
         AsmHistoricalTopology {
             vertex_points: [(1000, 50), (1001, 51), (1002, 52), (1003, 53)]
@@ -3200,13 +3240,11 @@ mod tests {
                     })
                     .to_vec()
                     .into();
-                topology.edge_samples = vec![AsmHistoricalEdgeSample {
-                    edge: 100,
-                    interior: Point3::new(2.5, shift, 5.0),
-                    tangent: None,
-                    bounds: None,
-                    carrier: None,
-                }]
+                topology.edge_samples = vec![AsmHistoricalEdgeSample::compact(
+                    100,
+                    Point3::new(2.5, shift, 5.0),
+                    None,
+                )]
                 .into();
                 topology.edge_curves = vec![AsmHistoricalOptionalCarrierBinding {
                     entity: 100,
@@ -3963,6 +4001,171 @@ mod tests {
                 &bad_header,
                 200,
                 2,
+            ),
+            None
+        );
+    }
+
+    /// Write the carrier link `link` with the property block that names the end
+    /// links of the tracked edge, and the identity record `target` as its target.
+    fn write_link_with_edge_ends(buf: &mut Vec<u8>, link: u32, target: u32) {
+        write_header(buf, "260", link);
+        buf.extend_from_slice(&[0; 9]);
+        buf.push(1);
+        buf.extend_from_slice(&2u32.to_le_bytes());
+        for (name, end_link) in [
+            ("EdgeEndVertexProgenitor", link + 4),
+            ("EdgeStartVertexProgenitor", link + 2),
+        ] {
+            crate::test_support::lp_ascii(buf, name);
+            crate::test_support::lp_ascii(buf, "StrongRefMetaType");
+            write_local_ref(buf, end_link);
+        }
+        write_local_ref(buf, target);
+        buf.push(0);
+    }
+
+    /// Resolve the direct selection 447 of the sketch 200 at ordinal 2. Its
+    /// carrier has the class tag `carrier_tag` and ends with a link that stores
+    /// a property block. `write_identity` writes the record 450, its nested
+    /// identity.
+    fn resolve_by_nested_identity(
+        carrier_tag: &str,
+        write_identity: impl Fn(&mut Vec<u8>, u32),
+        points: &HashMap<(&str, u32, u64), Option<&SketchPoint>>,
+        curves: &HashMap<(&str, u32, u64, u64), Option<&SketchCurveIdentity>>,
+        ordinals: &HashMap<(&str, u32), u64>,
+    ) -> Option<(SketchDerivationSketchEntityKind, String, u32)> {
+        let meta_types = synth_meta_types();
+        let mut bytes = Vec::new();
+        let header = write_direct_member(&mut bytes, 447, 454);
+        write_identity(&mut bytes, 450);
+        let carrier = write_header(&mut bytes, carrier_tag, 454);
+        bytes.resize(carrier + 141, 0);
+        write_local_ref(&mut bytes, 455);
+        write_link_with_edge_ends(&mut bytes, 455, 456);
+        write_curve_id(&mut bytes, 456, 100, 165, 0);
+        let offsets = IndexedRecordOffsets::build(&bytes);
+        resolve_direct_selection_member(
+            &DirectSelectionContext {
+                bytes: &bytes,
+                offsets: &offsets,
+                meta_types: &meta_types,
+                stream: IDENTITY_STREAM,
+                source_ordinals: ordinals,
+                points_by_owner_pid: points,
+                curves_by_owner_id: curves,
+                curves_by_owner_record: &HashMap::new(),
+            },
+            &header,
+            200,
+            2,
+        )
+    }
+
+    const IDENTITY_STREAM: &str = "Design1/BulkStream.dat";
+
+    #[test]
+    fn a_direct_selection_resolves_by_its_nested_identity_without_a_readable_carrier() {
+        let curve = synth_sketch_curve(IDENTITY_STREAM, 700, 100, 165, 0);
+        let point = synth_sketch_point(IDENTITY_STREAM, 350, 100, 131, vec![]);
+        let curves = HashMap::from([((IDENTITY_STREAM, 100, 165, 0), Some(&curve))]);
+        let points = HashMap::from([((IDENTITY_STREAM, 100, 131), Some(&point))]);
+        let ordinals = HashMap::from([((IDENTITY_STREAM, 100), 1u64)]);
+        let on_curve = Some((
+            SketchDerivationSketchEntityKind::Curve,
+            curve.id.clone(),
+            100,
+        ));
+
+        // The arc carrier, and a carrier class that names no sketch entity.
+        for carrier_tag in ["259", "256"] {
+            assert_eq!(
+                resolve_by_nested_identity(
+                    carrier_tag,
+                    |bytes, record| write_curve_id(bytes, record, 100, 165, 0),
+                    &points,
+                    &curves,
+                    &ordinals,
+                ),
+                on_curve
+            );
+        }
+        // The 49-byte form of the curve identity.
+        let marked = |count: u32| {
+            move |bytes: &mut Vec<u8>, record: u32| {
+                write_header(bytes, "262", record);
+                bytes.extend_from_slice(&[0; 9]);
+                bytes.push(1);
+                bytes.extend_from_slice(&count.to_le_bytes());
+                for field in [0u64, 100, 165] {
+                    bytes.extend_from_slice(&field.to_le_bytes());
+                }
+            }
+        };
+        assert_eq!(
+            resolve_by_nested_identity("259", marked(0), &points, &curves, &ordinals),
+            on_curve
+        );
+        // A property count without its properties.
+        assert_eq!(
+            resolve_by_nested_identity("259", marked(1), &points, &curves, &ordinals),
+            None
+        );
+        assert_eq!(
+            resolve_by_nested_identity(
+                "259",
+                |bytes, record| write_point_id(bytes, record, 100, 131),
+                &points,
+                &curves,
+                &ordinals,
+            ),
+            Some((
+                SketchDerivationSketchEntityKind::Point,
+                point.id.clone(),
+                100
+            ))
+        );
+    }
+
+    #[test]
+    fn a_nested_identity_of_no_single_earlier_sketch_entity_resolves_no_source() {
+        let curve = synth_sketch_curve(IDENTITY_STREAM, 700, 100, 165, 0);
+        let own = synth_sketch_curve(IDENTITY_STREAM, 701, 200, 165, 0);
+        let curves = HashMap::from([
+            ((IDENTITY_STREAM, 100, 165, 0), Some(&curve)),
+            ((IDENTITY_STREAM, 200, 165, 0), Some(&own)),
+            ((IDENTITY_STREAM, 100, 166, 0), None),
+        ]);
+        let points = HashMap::new();
+        let earlier = HashMap::from([((IDENTITY_STREAM, 100), 1u64)]);
+        let later = HashMap::from([((IDENTITY_STREAM, 100), 3u64)]);
+        let resolve = |owner: u32, primary: u32, ordinals: &HashMap<(&str, u32), u64>| {
+            resolve_by_nested_identity(
+                "259",
+                |bytes, record| write_curve_id(bytes, record, owner, primary, 0),
+                &points,
+                &curves,
+                ordinals,
+            )
+        };
+        assert!(resolve(100, 165, &earlier).is_some());
+        // The owner follows the sketch.
+        assert_eq!(resolve(100, 165, &later), None);
+        // The owner is the sketch.
+        assert_eq!(resolve(200, 165, &earlier), None);
+        // Two curves have the identity.
+        assert_eq!(resolve(100, 166, &earlier), None);
+        // No curve has the identity.
+        assert_eq!(resolve(100, 167, &earlier), None);
+        // The nested record has another class.
+        assert_eq!(
+            resolve_by_nested_identity(
+                "259",
+                |bytes, record| write_wrapper(bytes, record, 456, false),
+                &points,
+                &curves,
+                &earlier,
             ),
             None
         );

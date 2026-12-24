@@ -32,8 +32,6 @@ fn role(key: &str) -> Option<&'static str> {
         "length" => "Length",
         "tipGap" => "Gap",
         "angle" | "bendAngle" => "Angle",
-        "depth" => "AlongDistance",
-        "secondDirectionDepth" => "AgainstDistance",
         _ => return None,
     })
 }
@@ -609,55 +607,33 @@ fn minimal_gap(
     ))
 }
 
+/// The span of the extruded wall along its profile normal: a contour flange has no direction of
+/// its own that a turned travel could state.
 fn extrusion_span(source: &Source<'_>) -> Reading<cadmpeg_ir::design::ops::shared::Span<Length>> {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::options::SymmetricMeasure;
     let reversed = source.flag("oppositeExtrudeDirection")?;
-    let amount = |key, reverse| {
-        source
-            .quantity(key, |v| Length::new(if reverse { -v } else { v }))
-            .map(|v| {
-                let parameter = role(key).and_then(|role| owned(source, role));
-                match parameter {
-                    Some(id) if reverse => cadmpeg_ir::design::dimension::Dimension::Negated(id),
-                    _ => bound(parameter, v),
-                }
-            })
-    };
     let end = match source.tag("endBound") {
-        Some("BLIND") => Limit::Amount(amount("depth", reversed)?),
+        Some("BLIND") => {
+            let parameter = owned(source, "AlongDistance");
+            Limit::Amount(super::signed_length(source, "depth", parameter, false)?)
+        }
         Some("THROUGH_ALL") => Limit::ThroughAll,
         _ => return Err("sheet-metal extrusion bound remains native".into()),
     };
-    if source.flag("symmetric")? {
-        return match end {
-            Limit::Amount(amount) => Ok(Span::Symmetric {
-                amount: Some(amount),
-                measure: Some(SymmetricMeasure::Total),
-                limit: None,
-            }),
-            _ => Ok(Span::Between {
-                start: Box::new(Limit::ThroughAll),
-                end: Box::new(end),
-            }),
-        };
-    }
-    let start = if source.flag("hasSecondDirection")? {
-        match source.tag("secondDirectionBound") {
-            Some("BLIND") => Limit::Amount(amount(
-                "secondDirectionDepth",
-                source.flag("secondDirectionOppositeDirection")? != reversed,
-            )?),
-            Some("THROUGH_ALL") => Limit::ThroughAll,
-            _ => return Err("sheet-metal second extrusion bound remains native".into()),
+    let symmetric = source.flag("symmetric")?;
+    let span = match end {
+        Limit::Amount(total) if symmetric => Span::symmetric(total, SymmetricMeasure::Total),
+        end if symmetric => Span::each_side(end),
+        end if source.flag("hasSecondDirection")? => {
+            let start = super::second_end(source, owned(source, "AgainstDistance"), reversed)?
+                .filter(|limit| !matches!(limit, Limit::Next))
+                .ok_or("sheet-metal second extrusion bound remains native")?;
+            Span::between(start, end)
         }
-    } else {
-        Limit::AtOrigin
+        end => Span::one_side(end),
     };
-    Ok(Span::Between {
-        start: Box::new(start),
-        end: Box::new(end),
-    })
+    Ok(if reversed { span.turned() } else { span })
 }
 
 fn conversion(

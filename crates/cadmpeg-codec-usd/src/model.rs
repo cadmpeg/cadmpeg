@@ -170,6 +170,19 @@ enum Role {
     Consumed,
 }
 
+/// The note on `target`, the direct binding of `prim`, where an inherited
+/// preview binding takes priority over it.
+fn outranked(stage: &Stage<'_>, prim: &Prim<'_>, target: &str) -> Option<String> {
+    if crate::schema::shading::states_preview(prim) {
+        return None;
+    }
+    let (preview, ancestor) = crate::schema::shading::inherited_preview(stage, prim, None)?;
+    Some(format!(
+        "{}: material:binding {target}, preview {preview} from {ancestor} takes priority",
+        prim.path
+    ))
+}
+
 fn role(type_name: Option<&str>) -> Role {
     match type_name {
         None | Some("Xform" | "Scope" | "SkelRoot") => Role::Group,
@@ -311,7 +324,10 @@ struct Builder<'s, 'l, 'c, 'a> {
     /// Material prims written as physical materials.
     physical_materials: BTreeSet<String>,
     colliders: BTreeSet<cadmpeg_ir::ids::ColliderId>,
-    assets: BTreeSet<cadmpeg_ir::assets::AssetId>,
+    /// The asset of each image, by the identity of its file.
+    assets: BTreeMap<String, cadmpeg_ir::assets::AssetId>,
+    /// The images so far by the name that their asset identities hold.
+    asset_names: BTreeMap<String, usize>,
     /// Definitions that own a body.
     bodied: BTreeSet<String>,
     /// Definitions whose geometry is a mesh.
@@ -356,7 +372,8 @@ pub(crate) fn build<'a>(
         appearances: BTreeSet::new(),
         physical_materials: BTreeSet::new(),
         colliders: BTreeSet::new(),
-        assets: BTreeSet::new(),
+        assets: BTreeMap::new(),
+        asset_names: BTreeMap::new(),
         bodied: BTreeSet::new(),
         meshed: BTreeSet::new(),
         pending_joints: Vec::new(),
@@ -367,19 +384,11 @@ pub(crate) fn build<'a>(
         joints_beyond_depth: false,
     };
     for prim in &stage.prims {
-        let preview = !prim
-            .relationship_targets("material:binding:preview")
-            .is_empty();
-        if prim.in_instance.is_some() && !preview {
-            if let (Some((target, _)), Some((inherited, ancestor))) = (
-                crate::schema::shading::direct_binding(prim),
-                crate::schema::shading::inherited_preview(&stage, prim),
-            ) {
-                builder.tallies.binding_drops.insert(format!(
-                    "{}: material:binding {target}, preview {inherited} from {ancestor} takes priority",
-                    prim.path
-                ));
-            }
+        let preview = crate::schema::shading::states_preview(prim);
+        if prim.in_instance.is_some() {
+            let outranked = crate::schema::shading::direct_binding(prim)
+                .and_then(|(target, _)| outranked(&stage, prim, &target));
+            builder.tallies.binding_drops.extend(outranked);
         }
         for name in prim.property_names() {
             if !name.starts_with("material:binding") || name == "material:binding:physics" {
@@ -986,15 +995,41 @@ impl Builder<'_, '_, '_, '_> {
             Ok(mesh) => mesh,
             Err(cause) => {
                 if prim.external.is_empty() {
-                    let error = self.charge_malformed(
-                        since,
-                        "the mesh states no points, or no face of three points",
-                    );
-                    self.give_up_mesh(key, cause, error, &[]);
+                    self.give_up_unread_mesh(key, cause, since);
                 }
                 return Ok(None);
             }
         };
+        let Some((tessellation, color)) = self.mesh_tessellation(prim, key, &mesh)? else {
+            return Ok(None);
+        };
+        self.ir
+            .model
+            .tessellations
+            .push(tessellation.with_of(Meshed::Definition {
+                definition: crate::ids::definition(key),
+                name: None,
+                color,
+                visible: None,
+            }));
+        self.meshed.insert(key.to_owned());
+        for subset in &mesh.subsets {
+            self.subset_material(&subset.path, key)?;
+        }
+        self.transferred = true;
+        self.admit("usd_mesh")?;
+        Ok(None)
+    }
+
+    /// The tessellation `key` of `mesh`, which mesh `prim` states, with its
+    /// constant display color. Charges what the model keeps of the mesh and
+    /// records what it does not. A mesh with no tessellation is given up.
+    fn mesh_tessellation(
+        &mut self,
+        prim: &Prim<'_>,
+        key: &str,
+        mesh: &MeshData,
+    ) -> Result<Option<(Tessellation, Option<Color>)>, CodecError> {
         let coordinate_values: usize = mesh
             .texture_coordinates
             .iter()
@@ -1030,7 +1065,7 @@ impl Builder<'_, '_, '_, '_> {
         if mesh.subdivision.is_some() {
             self.tallies.subdivision += 1;
         }
-        let tessellation = match self.tessellation(key, &mesh, space) {
+        let tessellation = match self.tessellation(key, mesh, space) {
             Ok(tessellation) => tessellation,
             Err(reason) => {
                 self.give_up_mesh(key, Cause::Undecoded, reason, &mesh.subsets);
@@ -1045,25 +1080,20 @@ impl Builder<'_, '_, '_, '_> {
         let color = mesh
             .color
             .and_then(|values| color_from_values(values, space));
-        self.ir
-            .model
-            .tessellations
-            .push(tessellation.with_of(Meshed::Definition {
-                definition: crate::ids::definition(key),
-                name: None,
-                color,
-                visible: None,
-            }));
-        self.meshed.insert(key.to_owned());
-        for subset in &mesh.subsets {
-            self.subset_material(&subset.path, key)?;
-        }
-        self.transferred = true;
-        self.admit("usd_mesh")?;
-        Ok(None)
+        Ok(Some((tessellation, color)))
     }
 
-    /// Gives up the tessellation that mesh `prim` would define for `key`,
+    /// Gives up the tessellation `key` of a mesh that states no surface, for
+    /// `cause`. The reads begun at `since` read the mesh.
+    fn give_up_unread_mesh(&mut self, key: &str, cause: Cause, since: usize) {
+        let error = self.charge_malformed(
+            since,
+            "the mesh states no points, or no face of three points",
+        );
+        self.give_up_mesh(key, cause, error, &[]);
+    }
+
+    /// Gives up the tessellation that a mesh prim would define for `key`,
     /// for `cause` with the text `error`, and drops with it each appearance
     /// binding that would target it.
     fn give_up_mesh(
@@ -1077,21 +1107,29 @@ impl Builder<'_, '_, '_, '_> {
         self.tallies
             .given_up
             .push(GivenUpRecord::new(&tessellation, cause, error));
-        let mut issues = Issues::default();
         for subset in subsets {
-            let bound = self
-                .stage
-                .find(&subset.path)
-                .and_then(|prim| {
-                    crate::schema::shading::direct_binding(prim).map(|(target, _)| target)
-                })
-                .map(|target| crate::schema::shading::material(self.stage, &target, &mut issues));
-            if matches!(bound, Some(Bound::Surface(_))) {
-                self.tallies.dependents.push(dropped_with(
-                    crate::ids::subset_binding(key, &subset.path),
-                    &tessellation,
-                ));
+            if let Some(prim) = self.stage.find(&subset.path) {
+                let binding = crate::ids::subset_binding(key, &subset.path);
+                self.drop_binding_with(prim, binding, &tessellation);
             }
+        }
+    }
+
+    /// Records that the appearance binding `binding`, which the material of
+    /// `prim` would state, is dropped with `tessellation`.
+    fn drop_binding_with(
+        &mut self,
+        prim: &Prim<'_>,
+        binding: cadmpeg_ir::ids::AppearanceBindingId,
+        tessellation: &cadmpeg_ir::tessellation::TessellationId,
+    ) {
+        let bound = crate::schema::shading::direct_binding(prim).map(|(target, _)| {
+            crate::schema::shading::material(self.stage, &target, &mut Issues::default())
+        });
+        if matches!(bound, Some(Bound::Surface(_))) {
+            self.tallies
+                .dependents
+                .push(dropped_with(binding, tessellation));
         }
     }
 
@@ -1207,17 +1245,8 @@ impl Builder<'_, '_, '_, '_> {
         let Some((path, outer)) = crate::schema::shading::direct_binding(prim) else {
             return Ok(());
         };
-        if self.preview_replaces(prim, &path) {
+        let Some(surface) = self.bound_surface(prim, &path) else {
             return Ok(());
-        }
-        let surface = match crate::schema::shading::material(self.stage, &path, &mut self.issues) {
-            Bound::Surface(surface) => surface,
-            Bound::Other(path) => {
-                self.tallies
-                    .binding_drops
-                    .insert(format!("{}: material {path}", prim.path));
-                return Ok(());
-            }
         };
         self.bind_surface(
             &surface,
@@ -1232,25 +1261,51 @@ impl Builder<'_, '_, '_, '_> {
         )
     }
 
-    /// Records an inherited preview binding that takes priority over
-    /// `target`, the direct binding of `prim`. Returns whether the direct
-    /// binding is then left out, which it is outside an instance.
-    fn preview_replaces(&mut self, prim: &Prim<'_>, target: &str) -> bool {
-        if !prim
-            .relationship_targets("material:binding:preview")
-            .is_empty()
-        {
-            return false;
+    /// The surface of the material `target`, which `prim` binds. Records the
+    /// binding as dropped where an inherited preview binding takes its place,
+    /// or where the model reads no surface of the material.
+    ///
+    /// A preview binding outside the instance that holds `prim` applies to that
+    /// instance only, so the definition keeps the binding of `prim`.
+    fn bound_surface(&mut self, prim: &Prim<'_>, target: &str) -> Option<SurfaceShader> {
+        if let Some(note) = outranked(self.stage, prim, target) {
+            self.tallies.binding_drops.insert(note);
+            let root = prim.in_instance.as_ref().map(|(root, _)| *root);
+            if root.is_none()
+                || crate::schema::shading::inherited_preview(self.stage, prim, root).is_some()
+            {
+                return None;
+            }
         }
-        let Some((preview, ancestor)) = crate::schema::shading::inherited_preview(self.stage, prim)
+        match crate::schema::shading::material(self.stage, target, &mut self.issues) {
+            Bound::Surface(surface) => Some(surface),
+            Bound::Other(path) => {
+                self.tallies
+                    .binding_drops
+                    .insert(format!("{}: material {path}", prim.path));
+                None
+            }
+        }
+    }
+
+    /// Whether the binding of `parent`, which is stronger than those of its
+    /// descendants, takes the place of the binding of its subset `child` in
+    /// one definition. Records the binding that it drops.
+    fn covers_subset(&mut self, parent: &Prim<'_>, child: &Prim<'_>) -> bool {
+        use crate::schema::shading::{direct_binding, states_preview};
+        let (Some((covering, true)), Some((own, _))) =
+            (direct_binding(parent), direct_binding(child))
         else {
             return false;
         };
+        if states_preview(child) && !states_preview(parent) {
+            return false;
+        }
         self.tallies.binding_drops.insert(format!(
-            "{}: material:binding {target}, preview {preview} from {ancestor} takes priority",
-            prim.path
+            "{}: material {own}, material {covering} from {} takes priority",
+            child.path, parent.path
         ));
-        prim.in_instance.is_none()
+        true
     }
 
     /// Binds the appearance of `surface` to `target` for the prim at
@@ -1264,6 +1319,18 @@ impl Builder<'_, '_, '_, '_> {
         source: &str,
     ) -> Result<(), CodecError> {
         let appearance = self.appearance(surface)?;
+        self.bind(appearance, id, target, precedence, source)
+    }
+
+    /// Binds `appearance` to `target` for the prim at `source`.
+    fn bind(
+        &mut self,
+        appearance: cadmpeg_ir::ids::AppearanceId,
+        id: cadmpeg_ir::ids::AppearanceBindingId,
+        target: AppearanceTarget,
+        precedence: Option<AppearancePrecedence>,
+        source: &str,
+    ) -> Result<(), CodecError> {
         self.ir.model.appearance_bindings.push(AppearanceBinding {
             id,
             target: target.into(),
@@ -1303,18 +1370,8 @@ impl Builder<'_, '_, '_, '_> {
         let Some((target, _)) = crate::schema::shading::direct_binding(subset) else {
             return Ok(());
         };
-        if self.preview_replaces(subset, &target) {
+        let Some(surface) = self.bound_surface(subset, &target) else {
             return Ok(());
-        }
-        let surface = match crate::schema::shading::material(self.stage, &target, &mut self.issues)
-        {
-            Bound::Surface(surface) => surface,
-            Bound::Other(material) => {
-                self.tallies
-                    .binding_drops
-                    .insert(format!("{path}: material {material}"));
-                return Ok(());
-            }
         };
         self.bind_surface(
             &surface,
@@ -1352,8 +1409,21 @@ impl Builder<'_, '_, '_, '_> {
                     texture.file.clone()
                 }
             };
-            let asset = crate::ids::asset(&identity);
-            if self.assets.insert(asset.clone()) {
+            let known = self.assets.get(&identity).cloned();
+            let asset = known.clone().unwrap_or_else(|| {
+                // The identity of a file is its place on this machine, and
+                // reports state asset identities.
+                let name = match &resource {
+                    Resource::Embedded { name, .. } => format!("[{name}]"),
+                    Resource::Located(_) | Resource::Unlocated => texture.file.clone(),
+                };
+                let count = self.asset_names.entry(name.clone()).or_default();
+                let asset = crate::ids::asset(&name, *count);
+                *count += 1;
+                self.assets.insert(identity.clone(), asset.clone());
+                asset
+            });
+            if known.is_none() {
                 let content = match resource {
                     Resource::Embedded { package, name, .. } => {
                         let bytes = package.snapshot.open(self.ctx, &name)?.window().to_vec();

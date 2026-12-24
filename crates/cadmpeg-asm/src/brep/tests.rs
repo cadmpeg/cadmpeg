@@ -4,17 +4,18 @@
 //! procedural carrier classification.
 use cadmpeg_test_support::edit;
 
-use super::emit::{emit_attributes, emit_edges, CurveSenseRefs};
+use super::dense::{
+    IdCache, ReachableBits, RecordTableView, R_EDGE, R_EMITTED_ATTR, R_EMITTED_SHELL, R_LOOP,
+};
+use super::emit::{emit_attributes_dense, emit_container_rows, emit_edges, CurveSenseRefs};
 use super::geometry::{
     analytic_procedural_surface, classify_body_kinds, collapsed_edges,
-    edge_pcurve_parameter_ranges, is_asm_stream_delimiter, is_known_record_head,
+    edge_pcurve_parameter_ranges, is_known_record_head, is_stream_delimiter,
     pcurve_ranges_on_domain, point_vector, rational_four_arc_circle, straight_parameter_scale,
 };
 use super::records::{self, BodyNativeKey};
 use super::topology::{shell_faces, shell_wire_roots, subshell_ancestor_shells};
-use super::{
-    decode_with_purpose, id, inherited_attribute_target, AsmBrep, DecodePurpose, FastSet, Reachable,
-};
+use super::{decode_with_purpose, id, AsmBrep, DecodePurpose, FastSet, Reachable};
 use crate::ids::IdFormat;
 use crate::kernel_header::RefWidth;
 use crate::nurbs;
@@ -27,6 +28,7 @@ use cadmpeg_ir::topology::{Loop, Shell};
 use std::collections::HashMap;
 
 const FORMAT: IdFormat = crate::asm_format!("f3d");
+const NO_RECORDS: &[Record] = &[];
 
 fn exact_circle_directrix() -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     let center = Point3::new(2.0, 3.0, 4.0);
@@ -388,11 +390,16 @@ fn unreferenced_carrier_heads_are_not_application_records() {
 }
 
 #[test]
-fn asm_stream_delimiters_are_not_application_records() {
-    for name in ["Begin-of-ASM-History-Data", "End-of-ASM-data"] {
-        assert!(is_asm_stream_delimiter(name));
+fn stream_delimiters_are_not_application_records() {
+    for name in [
+        "Begin-of-ACIS-History-Data",
+        "Begin-of-ASM-History-Data",
+        "End-of-ACIS-data",
+        "End-of-ASM-data",
+    ] {
+        assert!(is_stream_delimiter(name));
     }
-    assert!(!is_asm_stream_delimiter("ATTRIB_CUSTOM-attrib"));
+    assert!(!is_stream_delimiter("ATTRIB_CUSTOM-attrib"));
 }
 
 #[test]
@@ -676,10 +683,38 @@ fn null_curve_edge_between_distinct_vertices_stays_curveless() {
     .expect("fixture is within the service input limit");
 }
 
+/// Emit the attributes of `records` into `brep`, whose entities are the
+/// `(record position, emitted kind)` pairs of `emitted`, and return the indices
+/// of the emitted attribute records.
+fn emit_attributes(
+    brep: &mut AsmBrep,
+    records: &[Record],
+    emitted: &[(usize, u32)],
+) -> FastSet<i64> {
+    let view = RecordTableView::new(None, records).expect("record table");
+    let mut reach = ReachableBits::new(&view, false);
+    for &(pos, kind) in emitted {
+        reach.insert(pos, kind);
+    }
+    emit_attributes_dense(
+        brep,
+        records,
+        &view,
+        &super::FastMap::default(),
+        &mut reach,
+        &mut IdCache::new(FORMAT, &view),
+        FORMAT,
+    )
+    .expect("finite attribute values");
+    (0..records.len())
+        .filter(|&pos| reach.has(pos, R_EMITTED_ATTR))
+        .map(|pos| view.indices[pos])
+        .collect()
+}
+
 #[test]
 fn nested_attributes_inherit_their_topology_owner() {
     use cadmpeg_ir::attributes::AttributeTarget;
-    use cadmpeg_ir::ids::EdgeId;
 
     let current_attribute = |index, owner| Record {
         index,
@@ -710,28 +745,36 @@ fn nested_attributes_inherit_their_topology_owner() {
         offset: 0,
         len: 0,
     };
-    let parent = current_attribute(7, 3);
-    let child = legacy_attribute(8, 7);
-    let records = super::FastMap::from_iter([(7, &parent), (8, &child)]);
-    let expected =
-        AttributeTarget::Edge(EdgeId::mint("test:model:edge#0").expect("identity grammar"));
-    let targets = HashMap::from([(3, expected.clone())]);
+    let edge = Record {
+        index: 3,
+        name: "edge".into(),
+        tokens: vec![Token::Ref(-1)].into(),
+        offset: 0,
+        len: 0,
+    };
+    let records = [
+        edge,
+        current_attribute(7, 3),
+        legacy_attribute(8, 7),
+        current_attribute(9, 10),
+        legacy_attribute(10, 9),
+    ];
+    let mut brep = AsmBrep::default();
 
     assert_eq!(
-        inherited_attribute_target(7, &records, &targets, &mut Default::default()),
-        Some(expected.clone())
+        emit_attributes(&mut brep, &records, &[(0, R_EDGE)]),
+        FastSet::from_iter([7, 8])
     );
+    let expected = AttributeTarget::Edge(EdgeId::from(id(FORMAT, 3)));
     assert_eq!(
-        inherited_attribute_target(8, &records, &targets, &mut Default::default()),
-        Some(expected)
-    );
-
-    let cycle_left = current_attribute(9, 10);
-    let cycle_right = legacy_attribute(10, 9);
-    let cycle = super::FastMap::from_iter([(9, &cycle_left), (10, &cycle_right)]);
-    assert_eq!(
-        inherited_attribute_target(9, &cycle, &targets, &mut Default::default()),
-        None
+        brep.attributes
+            .iter()
+            .map(|attribute| (attribute.id.as_str(), &attribute.target.entity))
+            .collect::<Vec<_>>(),
+        [
+            ("f3d:brep:attribute#7", &expected),
+            ("f3d:brep:attribute#8", &expected)
+        ]
     );
 }
 
@@ -836,12 +879,14 @@ fn standard_attribute_chain_uses_forward_links_and_first_exact_color() {
 
     let mut emitted = FastSet::default();
     let mut source = Vec::new();
+    let view = RecordTableView::new(None, NO_RECORDS).expect("record table");
     collect_attributes(
-        &entity,
+        entity.ref_at(0).expect("chain head"),
         &AttributeTarget::Face(FaceId::mint("test:model:face#0").expect("identity grammar")),
-        &by_index,
-        &mut emitted,
+        |index| by_index.get(&index).copied(),
+        |index| emitted.insert(index),
         &mut source,
+        &mut IdCache::new(FORMAT, &view),
         FORMAT,
     )
     .expect("finite attribute values");
@@ -927,12 +972,14 @@ fn legacy_attribute_chain_uses_second_field_forward_link() {
 
     let mut emitted = FastSet::default();
     let mut source = Vec::new();
+    let view = RecordTableView::new(None, NO_RECORDS).expect("record table");
     collect_attributes(
-        &entity,
+        entity.ref_at(0).expect("chain head"),
         &AttributeTarget::Face(FaceId::mint("test:model:face#0").expect("identity grammar")),
-        &by_index,
-        &mut emitted,
+        |index| by_index.get(&index).copied(),
+        |index| emitted.insert(index),
         &mut source,
+        &mut IdCache::new(FORMAT, &view),
         FORMAT,
     )
     .expect("finite attribute values");
@@ -987,18 +1034,9 @@ fn shell_and_loop_attribute_chains_retain_their_native_owners() {
         }],
         ..AsmBrep::default()
     };
-    let by_index: super::FastMap<_, _> = records
-        .iter()
-        .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect();
-    let reach = Reachable {
-        loops: FastSet::from_iter([4]),
-        ..Reachable::default()
-    };
 
     assert_eq!(
-        emit_attributes(&mut brep, &records, &by_index, &reach, FORMAT)
-            .expect("finite attribute values"),
+        emit_attributes(&mut brep, &records, &[(3, R_EMITTED_SHELL), (4, R_LOOP)]),
         FastSet::from_iter([1, 2])
     );
     assert!(brep
@@ -1021,7 +1059,6 @@ fn shell_and_loop_attribute_chains_retain_their_native_owners() {
 fn lump_named_attributes_bind_to_their_owning_body() {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
     use cadmpeg_ir::ids::BodyId;
-    use cadmpeg_ir::topology::{Body, BodyKind, Region};
 
     let record = |index, name: &str, tokens: Vec<Token>| Record {
         index,
@@ -1062,39 +1099,14 @@ fn lump_named_attributes_bind_to_their_owning_body() {
             ],
         ),
     ];
-    let by_index: super::FastMap<_, _> = records
-        .iter()
-        .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect();
     let body_id = BodyId::mint(id(FORMAT, 1).as_str()).expect("identity grammar");
-    let mut brep = AsmBrep {
-        bodies: vec![Body {
-            id: body_id.clone(),
-            kind: BodyKind::Sheet,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        }],
-        regions: vec![Region::new(
-            RegionId::mint(id(FORMAT, 2).as_str()).expect("identity grammar"),
-            body_id.clone(),
-            Vec::new(),
-        )],
-        ..AsmBrep::default()
-    };
 
-    let emitted = emit_attributes(
-        &mut brep,
-        &records,
-        &by_index,
-        &Reachable::default(),
-        FORMAT,
-    )
+    let brep = crate::test_support::with_service_context(&[], |ctx| {
+        emit_container_rows(ctx, &records, &[], &[], FORMAT)
+    })
+    .expect("an empty source is within the service input limit")
     .expect("finite attribute values");
 
-    assert_eq!(emitted, FastSet::from_iter([3]));
     assert_eq!(
         brep.attributes,
         vec![SourceAttribute {
@@ -1491,8 +1503,14 @@ fn a_non_finite_attribute_double_is_refused() {
         offset: 0,
         len: 0,
     };
-    let error = source_attribute(&record, AttributeTarget::Document, FORMAT)
-        .expect_err("a NaN attribute double is refused");
+    let view = RecordTableView::new(None, NO_RECORDS).expect("record table");
+    let error = source_attribute(
+        &record,
+        AttributeTarget::Document,
+        &mut IdCache::new(FORMAT, &view),
+        FORMAT,
+    )
+    .expect_err("a NaN attribute double is refused");
     assert_eq!(
         error.to_string(),
         "malformed container: attribute record 1 (real-st-attrib) holds a non-finite number"

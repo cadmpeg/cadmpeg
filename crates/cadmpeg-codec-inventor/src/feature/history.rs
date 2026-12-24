@@ -77,6 +77,21 @@ impl History {
     pub(crate) fn placement(&self, ordinal: u32) -> Option<HistoryPlacement> {
         self.placements.get(&ordinal).copied()
     }
+
+    /// The placement of a seed that the pattern or mirror at `consumer` can
+    /// repeat: a feature or a pattern that stands earlier in the history.
+    pub(crate) fn seed(
+        &self,
+        ordinal: u32,
+        consumer: HistoryPlacement,
+    ) -> Option<HistoryPlacement> {
+        self.placement(ordinal).filter(|seed| {
+            matches!(
+                seed.kind,
+                HistoryNodeKind::Feature | HistoryNodeKind::Pattern
+            ) && seed.ordinal < consumer.ordinal
+        })
+    }
 }
 
 struct Walk<'a, 'b> {

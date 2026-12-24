@@ -3,6 +3,7 @@
 
 use super::{sketch_profile_member_entity, ScopedExtrudeProfileResolution};
 use crate::design::extrude_travel::ExtrudeTravel;
+use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::records::sketch_geometry::SketchCurveIdentity;
@@ -221,13 +222,8 @@ fn resolve_with_bridge(
         }
         return Ok(None);
     };
-    let crossing_runs_assumed = selected.crossing_runs_assumed();
-    if !allow_assumptions
-        && ((selected.assumptions.coincident && !selected.identity_unique)
-            || selected.assumptions.island_absence
-            || selected.assumptions.coincident_circle_piece
-            || crossing_runs_assumed)
-    {
+    let assumed = selected.assumed(allow_assumptions);
+    if !allow_assumptions && !RingAssumptions::PIECE_PARTITION.holds(assumed) {
         return Ok(None);
     }
     let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), selected.regions).ok();
@@ -235,23 +231,7 @@ fn resolve_with_bridge(
         if later_retry {
             resolution.profile_work.note_later_curve_boundary_assumed();
         }
-        if crossing_runs_assumed {
-            resolution.profile_work.note_crossing_runs_assumed();
-        }
-        if selected.assumptions.coincident && (allow_assumptions || !selected.identity_unique) {
-            resolution.profile_work.note_coincident_direction_assumed();
-        }
-        if selected.assumptions.island_absence {
-            resolution.profile_work.note_island_absence_assumed();
-        }
-        if selected.assumptions.coincident_circle_piece {
-            resolution
-                .profile_work
-                .note_coincident_circle_piece_assumed();
-        }
-        if selected.joined_rings != 0 {
-            resolution.profile_work.note_piece_partition_assumed();
-        }
+        assumed.charge(resolution.profile_work);
     }
     Ok(profile)
 }
@@ -277,11 +257,7 @@ fn resolve_atomic_regions(
     }
     let unnamed = unnamed_curves(curves, sketch, entities);
     let mut all_regions = Vec::new();
-    let mut crossing_runs_assumed = false;
-    let mut coincident_assumed = false;
-    let mut island_absence_assumed = false;
-    let mut coincident_circle_assumed = false;
-    let mut joined_rings = false;
+    let mut all_assumed = RingAssumptions::NONE;
     for ordinal in ordinals {
         let mut first_members = Vec::new();
         for region in stored_regions
@@ -339,13 +315,8 @@ fn resolve_atomic_regions(
             else {
                 return Ok(None);
             };
-            let crossing_runs = selected.crossing_runs_assumed();
-            if !allow_assumptions
-                && ((selected.assumptions.coincident && !selected.identity_unique)
-                    || selected.assumptions.island_absence
-                    || selected.assumptions.coincident_circle_piece
-                    || crossing_runs)
-            {
+            let assumed = selected.assumed(allow_assumptions);
+            if !allow_assumptions && !RingAssumptions::PIECE_PARTITION.holds(assumed) {
                 return Ok(None);
             }
             let Some(resolved) = (selected.regions.len() == 1)
@@ -354,12 +325,7 @@ fn resolve_atomic_regions(
             else {
                 return Ok(None);
             };
-            crossing_runs_assumed |= crossing_runs;
-            coincident_assumed |=
-                selected.assumptions.coincident && (allow_assumptions || !selected.identity_unique);
-            island_absence_assumed |= selected.assumptions.island_absence;
-            coincident_circle_assumed |= selected.assumptions.coincident_circle_piece;
-            joined_rings |= selected.joined_rings != 0;
+            all_assumed |= assumed;
             ordinal_regions.push(resolved);
         }
         if !super::group_union::further_regions_compose_first(
@@ -380,23 +346,7 @@ fn resolve_atomic_regions(
     }
     let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), all_regions).ok();
     if profile.is_some() {
-        if crossing_runs_assumed {
-            resolution.profile_work.note_crossing_runs_assumed();
-        }
-        if coincident_assumed {
-            resolution.profile_work.note_coincident_direction_assumed();
-        }
-        if island_absence_assumed {
-            resolution.profile_work.note_island_absence_assumed();
-        }
-        if coincident_circle_assumed {
-            resolution
-                .profile_work
-                .note_coincident_circle_piece_assumed();
-        }
-        if joined_rings {
-            resolution.profile_work.note_piece_partition_assumed();
-        }
+        all_assumed.charge(resolution.profile_work);
     }
     Ok(profile)
 }
@@ -814,20 +764,9 @@ pub(super) fn resolve_named(
     if !selected.permits_named_assumption(allow_assumptions) {
         return Ok(None);
     }
-    let island_absence = selected.assumptions.island_absence;
-    let coincident = selected.assumptions.coincident;
-    let joined_rings = selected.joined_rings;
     let result = PlanarProfileRef::sketch_regions(sketch.id.clone(), selected.regions).ok();
     if result.is_some() {
-        if island_absence {
-            resolution.profile_work.note_island_absence_assumed();
-        }
-        if coincident {
-            resolution.profile_work.note_coincident_direction_assumed();
-        }
-        if joined_rings != 0 {
-            resolution.profile_work.note_piece_partition_assumed();
-        }
+        selected.assumptions.charge(resolution.profile_work);
     }
     Ok(result)
 }

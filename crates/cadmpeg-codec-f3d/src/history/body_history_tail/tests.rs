@@ -1163,7 +1163,7 @@ fn compact_tail_comparisons_match_record_content_for_short_and_long_runs() {
             for (right, b) in &archive {
                 assert_eq!(
                     compact[left].same_content(&compact[right]),
-                    crate::history_records::tail::same_content(a, b),
+                    cadmpeg_asm::history::content::same_content(a, b),
                 );
             }
         }

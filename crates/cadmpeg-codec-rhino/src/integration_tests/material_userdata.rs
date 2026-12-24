@@ -108,6 +108,34 @@ fn registered_material_userdata_future_payload_is_retained_by_table_owner() {
     assert_valid(&result);
 }
 
+#[test]
+fn materials_that_share_a_uuid_both_stay_under_their_own_identity() {
+    let (_, material_record) = material_with_future_pbr_userdata(0x20);
+    let result = decode(document_with_table_record(
+        ArchiveVersion::V5,
+        0x1000_0010,
+        &[material_record.as_slice(), &material_record].concat(),
+    ));
+
+    let materials = &result.ir().native.namespace_any("rhino").unwrap().arenas()["materials"];
+    assert_eq!(materials.len(), 2);
+    assert_ne!(materials[0].id(), materials[1].id());
+    assert_eq!(
+        materials[0].field("source_uuid"),
+        materials[1].field("source_uuid")
+    );
+    let losses = &result.report().losses;
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| loss.message.contains("2 material source identities"))
+            .count(),
+        1,
+        "{losses:#?}"
+    );
+    assert_valid(&result);
+}
+
 /// A material record that does not parse is given up; the userdata loss it
 /// read before the failure does not stay beside the charge (§21).
 #[test]

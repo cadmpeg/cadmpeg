@@ -5,6 +5,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::index_from_u32;
 
 use crate::bytes::lp_ascii_filtered_view;
+use crate::bytes::property_block::PropertyBlock;
 use crate::container::ContainerScan;
 use crate::design::construction_recipe_family_name_len;
 use crate::design::decode::meta::{
@@ -15,8 +16,6 @@ use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
 use crate::layout::design_parameter_wide_expression_trailer as wide_trailer;
 use crate::layout::dimension_annotation_absent_metadata as annotation_absent_metadata;
-use crate::layout::dimension_annotation_genesis_metadata as annotation_genesis;
-use crate::layout::dimension_annotation_metadata_header as annotation_metadata;
 use crate::layout::grouped_recipe_reference_prefix as grouped_recipe;
 use crate::metastream::{indexed_record_offsets, next_indexed_record_offset};
 use crate::records::{
@@ -287,6 +286,22 @@ pub(crate) fn decode_dimension_recipe_records(
     Ok(out)
 }
 
+/// The form word of the standard selector-bearing recipe prefix.
+const STANDARD_PREFIX_FORM: u32 = 3;
+
+/// Whether `prefix` has the standard form and stores one Design reference for
+/// each of its operands.
+pub(crate) fn one_reference_per_operand(
+    prefix: &[u8],
+    references: &[crate::records::dimensions::DesignRecipeReference],
+) -> bool {
+    View::u32_le_at(prefix, 14) == Some(STANDARD_PREFIX_FORM)
+        && crate::records::dimensions::reference_lanes(references).len() == references.len()
+        && references
+            .windows(2)
+            .all(|pair| pair[0].selector_offset != pair[1].selector_offset)
+}
+
 pub(crate) fn decode_recipe_references(
     prefix: &[u8],
     prefix_offset: u64,
@@ -301,7 +316,7 @@ pub(crate) fn decode_recipe_references(
     }
     match View::u32_le_at(prefix, 14) {
         Some(2) => decode_paired_recipe_references(prefix, prefix_offset),
-        Some(3) => decode_standard_recipe_references(prefix, prefix_offset),
+        Some(STANDARD_PREFIX_FORM) => decode_standard_recipe_references(prefix, prefix_offset),
         Some(group_count) if group_count >= 4 => usize::try_from(group_count)
             .ok()
             .map_or_else(Vec::new, |group_count| {
@@ -1687,7 +1702,7 @@ pub(crate) fn decode_dimension_annotation_frames(
                     if !decoded_offsets.contains(&key) {
                         decoded_offsets.insert(key);
                         let before = u64_from_index(start)..frame.byte_offset();
-                        if after_parameter && bounds.passes_a_position(stream, before) {
+                        if after_parameter && bounds.first_position(stream, before).is_some() {
                             *past_a_position.entry(stream.to_owned()).or_default() += 1;
                         }
 
@@ -1710,37 +1725,13 @@ pub(super) fn annotation_property_block(
     bytes: &[u8],
     at: usize,
 ) -> Option<(Option<u64>, bool, usize)> {
-    if bytes.get(at + annotation_absent_metadata::PRESENT)
-        == Some(&annotation_absent_metadata::PRESENT_VALUE)
-    {
-        return Some((None, true, at.checked_add(annotation_absent_metadata::LEN)?));
-    }
-    if bytes.get(at + annotation_metadata::PRESENT) != Some(&annotation_metadata::PRESENT_VALUE) {
-        return None;
-    }
-    match View::u32_le_at(bytes, at + annotation_metadata::ENTRY_COUNT)? {
-        0 => Some((None, false, at.checked_add(annotation_metadata::LEN)?)),
-        annotation_genesis::ENTRY_COUNT_VALUE => {
-            let (key, after_key) = lp_ascii_filtered_view(
-                bytes,
-                at.checked_add(annotation_metadata::LEN)?,
-                0..=2000,
-                u8::is_ascii_graphic,
-            )?;
-            let (meta_type, after_type) =
-                lp_ascii_filtered_view(bytes, after_key, 0..=2000, u8::is_ascii_graphic)?;
-            (key.as_bytes() == annotation_genesis::KEY_VALUE.as_slice()
-                && meta_type.as_bytes() == annotation_genesis::META_TYPE_VALUE.as_slice()
-                && after_type == at.checked_add(annotation_genesis::ENTITY_GENESIS)?)
-            .then_some(())?;
-            Some((
-                Some(View::u64_le_at(bytes, after_type)?),
-                false,
-                at.checked_add(annotation_genesis::LEN)?,
-            ))
-        }
-        _ => None,
-    }
+    let properties = PropertyBlock::read(bytes, at)?;
+    let entity_genesis = match properties.find("EntityGenesis") {
+        Some(genesis) => Some(genesis.value.unsigned()?),
+        None => None,
+    };
+    let absent = bytes.get(at) == Some(&annotation_absent_metadata::PRESENT_VALUE);
+    Some((entity_genesis, absent, properties.end()))
 }
 
 fn parse_dimension_annotation_frame(
@@ -2430,12 +2421,15 @@ impl<'a> CompanionBounds<'a> {
             .is_some_and(|passed| holds_an_offset(passed, interval))
     }
 
-    /// Whether a Position scope of `stream` without ordered references starts
-    /// in `interval`.
-    pub(super) fn passes_a_position(&self, stream: &str, interval: Range<u64>) -> bool {
-        self.passed_scopes
-            .get(stream)
-            .is_some_and(|passed| holds_an_offset(passed, interval))
+    /// The offset of the first Position scope of `stream` without ordered
+    /// references that starts in `interval`.
+    pub(super) fn first_position(&self, stream: &str, interval: Range<u64>) -> Option<u64> {
+        let passed = self.passed_scopes.get(stream)?;
+        let first = passed.partition_point(|&offset| u64_from_index(offset) < interval.start);
+        passed
+            .get(first)
+            .map(|&offset| u64_from_index(offset))
+            .filter(|&offset| offset < interval.end)
     }
 }
 

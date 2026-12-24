@@ -23,7 +23,6 @@ use crate::records::{
     recipes::ConstructionRecipe,
 };
 use cadmpeg_core::decode::View;
-use std::collections::HashMap;
 
 use super::scopes::hole::exact_hole_construction;
 use super::scopes::point_data::exact_point_data_construction;
@@ -246,7 +245,7 @@ pub(super) fn exact_legacy_as_built_421_operands(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    stream_types: &HashMap<u64, (&str, u32)>,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     recipes: &[ConstructionRecipe],
     solved_frame: &DesignAssemblySolvedFrame,
 ) -> Result<

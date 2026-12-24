@@ -203,10 +203,7 @@ fn derived_transform_hints(transform: Transform) -> [bool; 3] {
             transform.rows()[2][2],
         ],
     ];
-    let determinant = linear[0][0] * (linear[1][1] * linear[2][2] - linear[1][2] * linear[2][1])
-        - linear[0][1] * (linear[1][0] * linear[2][2] - linear[1][2] * linear[2][0])
-        + linear[0][2] * (linear[1][0] * linear[2][1] - linear[1][1] * linear[2][0]);
-    let reflection = determinant.is_sign_negative();
+    let reflection = transform.orientation().is_some_and(|sign| sign < 0.0);
     let columns = [
         [linear[0][0], linear[1][0], linear[2][0]],
         [linear[0][1], linear[1][1], linear[2][1]],

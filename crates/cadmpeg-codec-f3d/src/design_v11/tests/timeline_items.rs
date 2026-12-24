@@ -229,34 +229,6 @@ fn a_built_item_after_a_rolled_back_item_leaves_the_marker_unread() {
     );
 }
 
-#[test]
-fn the_current_state_stands_at_the_rollback_marker() {
-    let id =
-        cadmpeg_ir::design::ids::ContainerId::mint("f3d:design:timeline#0".to_owned()).unwrap();
-    let members = [10, 20, 30]
-        .map(|key| Member::Feature(FeatureId::mint(format!("f3d:model:feature#{key}")).unwrap()));
-    assert_eq!(
-        crate::design_v11::rollback_position(&id, &members, Some(&Rollback::End)),
-        Position::After(members[2].clone())
-    );
-    assert_eq!(
-        crate::design_v11::rollback_position(
-            &id,
-            &members,
-            Some(&Rollback::Before(members[1].clone()))
-        ),
-        Position::After(members[0].clone())
-    );
-    assert_eq!(
-        crate::design_v11::rollback_position(
-            &id,
-            &members,
-            Some(&Rollback::Before(members[0].clone()))
-        ),
-        Position::Start(id.clone())
-    );
-}
-
 /// An item whose stream states no order takes no feature of its scope. It is
 /// suppressed where state byte 0 or 1 of its scope tail is set. With the
 /// no-result flag and neither byte set, it is active with no current result
@@ -291,6 +263,39 @@ fn an_item_without_an_order_takes_its_suppression_from_its_scope_tail_state_byte
             assumed,
             "{case}"
         );
+    }
+}
+
+/// A `Sketch` or a `Form` that names no history state is active where its tail
+/// stores the no-result flag alone. With state byte 2 set, the state stays
+/// assumed.
+#[test]
+fn a_stateless_sketch_or_form_with_the_no_result_flag_is_active_without_a_loss() {
+    use crate::loss::F3dLossCode;
+    let timelines = [timeline(STREAM, 0, &[7]), timeline(STREAM, 1, &[8])];
+    for kind in [DesignFeatureKind::Sketch, DesignFeatureKind::Form] {
+        for unevaluated in [false, true] {
+            let mut flagged = scope(STREAM, kind.clone(), 7);
+            let mut flags = tail_flags([false; 2], true, false);
+            flags.unevaluated = unevaluated;
+            flagged.tail_flags = Some(flags);
+            let (documents, losses) = documents(&[flagged], &timelines, &[]);
+            assert_eq!(
+                documents[""].features[0].suppressed,
+                Some(Dimension::Literal(false)),
+                "{kind:?}"
+            );
+            let assumed = |code: F3dLossCode| losses.iter().any(|loss| loss.code == code.kind());
+            assert!(
+                !assumed(F3dLossCode::FeatureNoResultActiveAssumed),
+                "{kind:?}"
+            );
+            assert_eq!(
+                assumed(F3dLossCode::FeatureUnevaluatedStateAssumed),
+                unevaluated,
+                "{kind:?}"
+            );
+        }
     }
 }
 

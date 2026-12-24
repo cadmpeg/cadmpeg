@@ -3,8 +3,8 @@
 
 use crate::kernel_header::RefWidth;
 use crate::nurbs::core::{
-    curve_block, decode_curve_block, decode_owned_curve_cache_at, decode_owned_surface_cache_at,
-    decode_surface_block, surface_block,
+    curve_block, decode_owned_curve_cache_at, decode_owned_surface_cache_at, solved_surface_block,
+    surface_block, take_curve_block, take_surface_block,
 };
 use crate::nurbs::pcurve::pcurve_block_with_end;
 use crate::nurbs::proc_curve::{
@@ -136,12 +136,7 @@ pub(super) fn cyl_spl_sur(
         let interval = [cur.take_f64()?, cur.take_f64()?];
         let direction = cur.take_vector3()?;
         let native_position = cur.take_position()?;
-        let cache = scope
-            .owned_marker_positions()
-            .into_iter()
-            .rev()
-            .find_map(|at| surface_block(span, at));
-        let cache_fit_tolerance = match cache {
+        let cache_fit_tolerance = match solved_surface_block(span) {
             Some((_, cache_end)) => match span.get(cache_end) {
                 Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
                 _ => None,
@@ -261,11 +256,10 @@ pub(super) fn decode_rolling_ball_surface(
     let kind = take_native_ident(bytes, position)?;
     if kind == "spline" {
         if marker_at(bytes, *position).is_some() {
-            let surface = decode_surface_block(bytes, *position, int_width)?;
-            *position = surface.end();
+            let surface = take_surface_block(bytes, position, int_width)?;
             let ranges = decode_surface_ranges(bytes, position)?;
             return Some((
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface.surface)),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
                 ranges,
             ));
         }
@@ -358,14 +352,13 @@ pub(super) fn decode_rolling_ball_curve(
     int_width: RefWidth,
 ) -> Option<Result<RollingBallSupportCurve<CurveGeometry>, cadmpeg_core::decode::ResourceLimit>> {
     if marker_at(bytes, *position).is_some() {
-        let curve = decode_curve_block(bytes, *position, int_width)?;
-        *position = curve.end();
+        let curve = take_curve_block(bytes, position, int_width)?;
         let parameter_range = [
             take_optional_range_value(bytes, position)?.value(),
             take_optional_range_value(bytes, position)?.value(),
         ];
         return Some(Ok(RollingBallSupportCurve {
-            curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.curve)),
+            curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
             parameter_range,
         }));
     }

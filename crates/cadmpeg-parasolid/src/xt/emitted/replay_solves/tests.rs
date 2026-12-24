@@ -371,11 +371,7 @@ fn a_solve_another_thread_runs_is_waited_for_and_not_run_again() {
         let first = scope.spawn(|| solve(Some((&started, finishing))));
         running.recv().unwrap();
         let second = scope.spawn(|| solve(None));
-        while read_lock(&memo)
-            .running
-            .values()
-            .all(|flight| Arc::strong_count(flight) < 3)
-        {
+        while !read_lock(&memo).running.has_waiter() {
             std::thread::yield_now();
         }
         finish.send(()).unwrap();

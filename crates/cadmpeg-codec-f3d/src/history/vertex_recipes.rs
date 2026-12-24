@@ -2,13 +2,12 @@
 //! Vertex recipe and edge treatment vertex history.
 
 use super::body_closures::stable_ref;
+use super::datum_faces::{authored_input_states, locate_state};
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::WORK_POINT_POSITION_TOLERANCE;
-use crate::history_records::states::{
-    bound_history_state_pair, effective_scope_previous_history_state_id, unique_history_state,
-};
+use crate::history_records::states::{histories_of_scope, scope_state_pair};
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{HashMap, HashSet};
 
@@ -41,60 +40,14 @@ pub(crate) fn bind_vertex_recipe_history(
         transform: Option<[[f64; 4]; 4]>,
         inputs: [crate::records::feature::work_geometry::DesignVertexRecipe; 3],
     }
-    let source_ordinals = crate::design::features::ordinals(scopes, timelines).positions;
-    let mut history_scopes_by_stream: HashMap<&str, Vec<(u64, i64)>> = HashMap::new();
-    for scope in scopes.iter() {
-        let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-        let Some(&ordinal) = source_ordinals.get(&(stream, scope.record_index)) else {
-            continue;
-        };
-        let Some(state_id) = scope.history_state_id() else {
-            continue;
-        };
-        history_scopes_by_stream
-            .entry(stream)
-            .or_default()
-            .push((ordinal, state_id));
-    }
-    for entries in history_scopes_by_stream.values_mut() {
-        entries.sort_by_key(|&(ordinal, _)| ordinal);
-    }
-    let mut input_states = HashMap::new();
-    for scope in scopes.iter().filter(|scope| {
-        matches!(
-            scope.kind(),
-            crate::records::feature::scope::DesignFeatureKind::WorkPlane
-                | crate::records::feature::scope::DesignFeatureKind::WorkPoint
-        )
-    }) {
-        let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
-        let Some(&ordinal) = source_ordinals.get(&(stream, scope.record_index)) else {
-            continue;
-        };
-        let Some(entries) = history_scopes_by_stream.get(stream) else {
-            continue;
-        };
-        let end = entries.partition_point(|&(candidate_ordinal, _)| candidate_ordinal < ordinal);
-        let Some(&(_, state_id)) = end.checked_sub(1).and_then(|idx| entries.get(idx)) else {
-            continue;
-        };
-        input_states.insert(scope.id.clone(), state_id);
-    }
-
-    let history_indices: HashMap<*const AsmHistory, usize> = histories
-        .iter()
-        .enumerate()
-        .map(|(index, history)| (std::ptr::from_ref(history), index))
-        .collect();
-    let locate_state = |state_id: i64| -> Option<(usize, usize)> {
-        let (history, state) = unique_history_state(histories, state_id)?;
-        let history_index = *history_indices.get(&std::ptr::from_ref(history))?;
-        let state_index = history
-            .states()
-            .iter()
-            .position(|candidate| std::ptr::eq(candidate, state))?;
-        Some((history_index, state_index))
-    };
+    let input_states = authored_input_states(
+        scopes,
+        timelines,
+        &[
+            crate::records::feature::scope::DesignFeatureKind::WorkPlane,
+            crate::records::feature::scope::DesignFeatureKind::WorkPoint,
+        ],
+    );
 
     let mut point_jobs = Vec::new();
     for scope in scopes.iter_mut().filter(|scope| {
@@ -114,7 +67,7 @@ pub(crate) fn bind_vertex_recipe_history(
             let Some(state_id) = state_id else {
                 continue;
             };
-            let Some((history_index, state_index)) = locate_state(state_id) else {
+            let Some((history_index, state_index)) = locate_state(histories, state_id) else {
                 continue;
             };
             point_jobs.push((
@@ -168,7 +121,7 @@ pub(crate) fn bind_vertex_recipe_history(
         let entry_index = plane_entries.len();
         let initial = match state_id {
             None => Err("no authored feature before it has a history state"),
-            Some(state_id) => match locate_state(state_id) {
+            Some(state_id) => match locate_state(histories, state_id) {
                 None => Err("no history holds its preceding history state once"),
                 Some((history_index, state_index)) => {
                     let [first, second, third] = construction.inputs();
@@ -289,19 +242,11 @@ pub(super) fn prepare_edge_treatment_vertex_history<'a>(
         if matching_scopes.next().is_some() {
             continue;
         }
-        let (Some(state_id), Some(previous_state_id)) = (
-            scope.history_state_id(),
-            effective_scope_previous_history_state_id(scope, histories),
-        ) else {
+        if !scope_histories.contains_key(&scope.id) {
             continue;
-        };
-        let Some((history, _, previous)) = bound_history_state_pair(
-            &scope.id,
-            state_id,
-            previous_state_id,
-            scope_histories,
-            histories,
-        ) else {
+        }
+        let held = histories_of_scope(&scope.id, scope_histories, histories);
+        let Some((history, _, previous)) = scope_state_pair(scope, held) else {
             continue;
         };
         let Some(&history_index) = history_indices.get(&std::ptr::from_ref::<AsmHistory>(history))
@@ -320,7 +265,7 @@ pub(super) fn prepare_edge_treatment_vertex_history<'a>(
             previous_index,
             VertexHistoryJob {
                 position,
-                previous_state_id,
+                previous_state_id: previous.state_id,
                 operand,
             },
         ));

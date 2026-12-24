@@ -5,9 +5,9 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::super::object_stream_frames;
 use super::super::B5Record;
 use super::{chart_senses, from_records};
+use crate::families::object_frames::object_stream_frames;
 
 fn record(class: u8, object_id: u32, payload: Vec<u8>) -> B5Record {
     B5Record {

@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::body::{
     TransformMode, TransformStep, Transformation,
 };
 use cadmpeg_ir::design::ops::shared::Locus;
-use cadmpeg_ir::design::options::{NativeOptions, ProjectionDirection};
+use cadmpeg_ir::design::options::{BooleanOp, NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
     MemberOrder, Members, NativeOwner, PickTarget, Picks, PrincipalEntity, Selection, SetSelection,
 };
@@ -154,7 +154,12 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
         .unwrap_or_else(|| reader.unread_picks("the tool bodies of a combine"));
     let op = match super::swept::source_boolean(reader.record) {
         Some(super::swept::SourceBoolean::Apply(op)) => Some(op),
-        _ => None,
+        Some(super::swept::SourceBoolean::NewBody) => None,
+        None => match reader.context.read.combine_word(reader.record) {
+            Some(0) => Some(BooleanOp::Join),
+            Some(1) => Some(BooleanOp::Cut),
+            _ => None,
+        },
     };
     if op.is_none() {
         reader.unread("the combination of a combine");
@@ -327,19 +332,25 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
 pub(super) fn delete_bodies(mut reader: Reader<'_>) -> FeatureOperation {
     let stored = reader.body_selection().cloned();
     let mode = match body_retention_mode(reader.record) {
-        None | Some(BodyRetention::Unresolved) => stored.as_ref().and_then(|stored| stored.mode),
+        None | Some(BodyRetention::Unresolved) => reader.context.read.body_retention(reader.record),
         stated => stated,
     };
+    let bodies = reader.bodies(stored.as_ref());
     let retain = match mode {
         Some(BodyRetention::DeleteSelected) => Some(Retention::DeleteSelected),
         Some(BodyRetention::KeepSelected) => Some(Retention::KeepSelected),
+        None if bodies.picks != Picks::Unread => {
+            reader.inferred("definition.operation.value.retain");
+            reader.out.body_deletions.push(reader.feature.id.clone());
+            Some(Retention::DeleteSelected)
+        }
         Some(BodyRetention::Unresolved) | None => {
             reader.unread("which bodies a body deletion keeps");
             None
         }
     };
     FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        bodies: reader.bodies(stored.as_ref()),
+        bodies,
         retain,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

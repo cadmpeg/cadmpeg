@@ -33,6 +33,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{
@@ -56,12 +57,12 @@ pub(in crate::design_v11) mod class {
     /// `moFromSktEnt3IntSurfIdRep_c`: the same, with two fields more.
     pub(in crate::design_v11) const FROM_SKETCH_ENTITY_3INT: u32 = 83;
     /// `moEndFaceSurfIdRep_c`: a cap, by its end (0 start, 1 end) and region.
-    pub(super) const END_FACE: u32 = 40;
+    pub(in crate::design_v11) const END_FACE: u32 = 40;
     /// `moEndFace3IntSurfIdRep_c`: the same, with a zero field after them;
     /// what a nonzero third field states is not established.
-    pub(super) const END_FACE_3INT: u32 = 81;
+    pub(in crate::design_v11) const END_FACE_3INT: u32 = 81;
     /// `moFilletSurfIdRep_c`: a fillet or chamfer face, by its ordinal.
-    pub(super) const FILLET: u32 = 72;
+    pub(in crate::design_v11) const FILLET: u32 = 72;
     /// `moSurfaceIdRep_c`: the four-word set of a feature's faces.
     pub(super) const SURFACE: u32 = 36;
     /// `moWzdHoleSurfIdRep_c`: a face that a Hole Wizard operation makes.
@@ -219,9 +220,12 @@ impl<'a> Names<'a> {
                 .or_insert(producer);
         }
         let records = histories.iter().flat_map(|history| &history.features);
-        let copies = records
-            .filter_map(|record| Some((record.source_value()?, Copies::of(record)?)))
-            .collect();
+        let copies = unique_index(
+            records.filter_map(|record| Some((record.source_value()?, Copies::of(record)))),
+        )
+        .into_iter()
+        .filter_map(|(source, copies)| Some((source, copies??)))
+        .collect();
         let linked = histories.iter().flat_map(|history| &history.features);
         let linked = linked
             .filter(|record| {
