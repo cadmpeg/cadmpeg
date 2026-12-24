@@ -207,16 +207,12 @@ struct StreamPatches {
     curves: Vec<CurvePatch>,
 }
 
+/// The carrier of a sketch curve, without the ends of the part that the sketch
+/// uses.
 enum PatchCurve {
     Circle {
         center: FinitePoint2,
         radius: PositiveLength,
-    },
-    Arc {
-        center: FinitePoint2,
-        radius: PositiveLength,
-        start_angle: Angle,
-        end_angle: Angle,
     },
     Ellipse(PatchEllipse),
     Nurbs(cadmpeg_ir::geometry::pcurve::PcurveNurbs),
@@ -226,7 +222,6 @@ struct PatchEllipse {
     center: FinitePoint2,
     major_angle: Angle,
     radii: OrderedMajorRadius,
-    bounds: Option<[Angle; 2]>,
 }
 
 impl TryFrom<&SketchGeometry> for PatchCurve {
@@ -234,33 +229,22 @@ impl TryFrom<&SketchGeometry> for PatchCurve {
 
     fn try_from(geometry: &SketchGeometry) -> Result<Self, Self::Error> {
         match geometry.definition() {
-            SketchGeometryDefinition::Circle { center, radius } => Ok(Self::Circle {
+            SketchGeometryDefinition::Circle { center, radius }
+            | SketchGeometryDefinition::Arc { center, radius, .. } => Ok(Self::Circle {
                 center: *center,
                 radius: *radius,
-            }),
-            SketchGeometryDefinition::Arc {
-                center,
-                radius,
-                start_angle,
-                end_angle,
-            } => Ok(Self::Arc {
-                center: *center,
-                radius: *radius,
-                start_angle: *start_angle,
-                end_angle: *end_angle,
             }),
             SketchGeometryDefinition::Ellipse {
                 center,
                 major_angle,
                 radii,
-                bounds,
+                ..
             } => Ok(Self::Ellipse(PatchEllipse {
                 center: *center,
                 major_angle: *major_angle,
                 radii: OrderedMajorRadius::new(radii.major(), radii.minor()).ok_or_else(|| {
                     CodecError::malformed("SLDPRT sketch ellipse radii are out of order")
                 })?,
-                bounds: *bounds,
             })),
             SketchGeometryDefinition::Nurbs { curve } => Ok(Self::Nurbs(curve.clone())),
             _ => Err(cadmpeg_core::CodecError::NotImplemented(
@@ -311,9 +295,7 @@ fn patch_direct_curve_body(
     request: &CurvePatch,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let (center_2d, radius) = match &request.geometry {
-        PatchCurve::Circle { center, radius } | PatchCurve::Arc { center, radius, .. } => {
-            (*center, *radius)
-        }
+        PatchCurve::Circle { center, radius } => (*center, *radius),
         PatchCurve::Ellipse(ellipse) => return patch_direct_ellipse(body, request, ellipse),
         PatchCurve::Nurbs(curve) => return patch_direct_nurbs(body, request, curve),
     };
@@ -504,7 +486,6 @@ fn patch_direct_ellipse(
         center,
         major_angle,
         radii,
-        ..
     } = *ellipse;
     let center_3d = lift_point(
         center.get(),
