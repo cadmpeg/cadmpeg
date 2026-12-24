@@ -566,6 +566,8 @@ fn matching_browser_node<'a>(
     }
 }
 
+/// Whether the bare material envelope of `entity_suffix` names a scene node of
+/// this body by the position of its record.
 fn valid_body_scene_node(
     entity_suffix: u64,
     node_guid: Option<&str>,
@@ -628,43 +630,21 @@ fn presentation_material(
         if !is_physical_material_token(&physical_token) || after_token > end {
             continue;
         }
-        let mut reference_at = after_token;
-        let Some(brep_container_entity) = local_reference(bytes, &mut reference_at) else {
-            continue;
-        };
-        let scene_node_entity = match local_reference_value(bytes, &mut reference_at) {
-            Some(LocalReference::Null) => local_reference(bytes, &mut reference_at),
-            Some(LocalReference::Target(target)) if target != 0 => Some(target),
-            _ => None,
-        };
-        let Some(scene_node_entity) = scene_node_entity else {
+        let Some(StoredBodyName {
+            scene_node,
+            name: body_name,
+            end: after_name,
+        }) = stored_body_name(bytes, after_token, entity_types)
+        else {
             continue;
         };
         if !may_be_asset_manager(entity_types, prefix.asset_manager)
-            || entity_types
-                .get(&brep_container_entity)
-                .is_none_or(|(guid, version)| {
-                    !guid.eq_ignore_ascii_case(BREP_CONTAINER_TYPE_GUID)
-                        || *version != BREP_CONTAINER_TYPE_VERSION
-                })
-            || !valid_body_scene_node(
-                entity_suffix,
-                prefix.node_guid.as_deref(),
-                scene_node_entity,
-                nodes,
-            )
-            || entity_types
-                .get(&scene_node_entity)
-                .is_none_or(|(guid, version)| {
-                    !guid.eq_ignore_ascii_case(BODY_SCENE_NODE_TYPE_GUID)
-                        || *version != BODY_SCENE_NODE_TYPE_VERSION
-                })
+            || (entity_suffix.checked_add(1) != Some(scene_node)
+                && matching_browser_node(nodes, entity_suffix, prefix.node_guid.as_deref())
+                    .is_none())
         {
             continue;
         }
-        let Some((body_name, after_name)) = lp_utf16_bounded(bytes, reference_at, 0..=256) else {
-            continue;
-        };
         let Some(visual_at) = record_tail_visual_offset(bytes, after_name, end, |at| {
             repeated_reference_len(bytes, at, prefix.asset_manager)
         }) else {
@@ -853,6 +833,110 @@ fn bare_presentation_material(
     Ok(candidate)
 }
 
+/// The scene node and the display name that a body-presentation record stores
+/// after the reference to its B-rep container.
+struct StoredBodyName {
+    scene_node: u64,
+    name: String,
+    end: usize,
+}
+
+/// Read the run at `at`: the B-rep container, a slot that is null or names the
+/// record that derives the body, the scene node, and the LP-UTF16 display
+/// name. The slot can be absent.
+fn stored_body_name(
+    bytes: &[u8],
+    mut at: usize,
+    entity_types: &HashMap<u64, (&str, u32)>,
+) -> Option<StoredBodyName> {
+    let has_type = |entity: u64, type_guid: &str, type_version: u32| {
+        entity_types.get(&entity).is_some_and(|(guid, version)| {
+            guid.eq_ignore_ascii_case(type_guid) && *version == type_version
+        })
+    };
+    let is_scene_node = |entity| {
+        has_type(
+            entity,
+            BODY_SCENE_NODE_TYPE_GUID,
+            BODY_SCENE_NODE_TYPE_VERSION,
+        )
+    };
+    let container = local_reference(bytes, &mut at)?;
+    if !has_type(
+        container,
+        BREP_CONTAINER_TYPE_GUID,
+        BREP_CONTAINER_TYPE_VERSION,
+    ) {
+        return None;
+    }
+    let scene_node = match local_reference_value(bytes, &mut at)? {
+        LocalReference::Target(target) if is_scene_node(target) => target,
+        LocalReference::Null | LocalReference::Target(_) => {
+            local_reference(bytes, &mut at).filter(|target| is_scene_node(*target))?
+        }
+    };
+    let (name, end) = lp_utf16_bounded(bytes, at, 0..=256)?;
+    Some(StoredBodyName {
+        scene_node,
+        name,
+        end,
+    })
+}
+
+/// The display names of the body-presentation records whose material members
+/// are not read, by entity suffix. A record that stores several names has none.
+pub(crate) fn scan_names_without_material(
+    scan: &ContainerScan,
+    entry_name: &str,
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    presentations: &[BodyPresentation],
+) -> Result<Vec<(u64, Option<String>)>, CodecError> {
+    let frames = scan_typed_primary_frames(
+        scan,
+        entry_name,
+        meta,
+        BODY_PRESENTATION_TYPE_GUID,
+        "body-presentation",
+    )?;
+    names_without_material(bytes, meta, &frames, presentations)
+}
+
+fn names_without_material(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    frames: &[TypedPrimaryFrame<'_>],
+    presentations: &[BodyPresentation],
+) -> Result<Vec<(u64, Option<String>)>, CodecError> {
+    let entity_types = entity_types(meta)?;
+    let read = presentations
+        .iter()
+        .filter(|presentation| presentation.material.is_some())
+        .map(|presentation| presentation.entity_suffix)
+        .collect::<std::collections::HashSet<_>>();
+    let mut out = Vec::new();
+    for frame in frames {
+        if frame.design_type.version != BODY_PRESENTATION_TYPE_VERSION
+            || read.contains(&frame.entity_id)
+        {
+            continue;
+        }
+        let framed_bytes = &bytes[..frame.end];
+        let names = memchr::memchr_iter(1, &framed_bytes[frame.start..])
+            .filter_map(|offset| {
+                stored_body_name(framed_bytes, frame.start + offset, &entity_types)
+            })
+            .map(|stored| stored.name)
+            .filter(|name| is_custom_body_name(name))
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut names = names.into_iter();
+        if let Some(name) = names.next() {
+            out.push((frame.entity_id, names.next().is_none().then_some(name)));
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LocalReference {
     Null,
@@ -979,6 +1063,11 @@ pub(crate) fn is_default_body_name(name: &str) -> bool {
     name == "Body" || name.strip_prefix("Body").is_some_and(is_decimal_digits)
 }
 
+/// Whether `name` is a display name that a body takes from its record.
+fn is_custom_body_name(name: &str) -> bool {
+    !name.trim().is_empty() && !name.chars().any(char::is_control) && !is_default_body_name(name)
+}
+
 pub(crate) fn collect_body_presentation_names(
     stream: &str,
     presentations: &[BodyPresentation],
@@ -988,10 +1077,7 @@ pub(crate) fn collect_body_presentation_names(
         let Some(name) = presentation.name.as_deref() else {
             continue;
         };
-        if name.trim().is_empty()
-            || name.chars().any(char::is_control)
-            || is_default_body_name(name)
-        {
+        if !is_custom_body_name(name) {
             continue;
         }
         match stream_entity_names.entry((stream.to_owned(), presentation.entity_suffix)) {
@@ -1701,6 +1787,81 @@ mod tests {
         assert_eq!(presentations[0].name.as_deref(), Some("Top"));
         assert!(presentations[0].material.is_some());
         assert!(presentations[0].browser_node.is_some());
+    }
+
+    /// A frame of entity 42 whose node GUID belongs to browser node 46. The
+    /// slot before the scene node names `derive`, or is null.
+    fn later_scene_node(derive: Option<u64>, scene_node: u64) -> (Vec<u8>, MetaStream) {
+        let entity = 42;
+        let node_guid = "11111111-2222-8333-A444-555555555555";
+        let mut bytes = named_frame(256, entity);
+        lp_utf16(&mut bytes, node_guid);
+        bytes.extend_from_slice(&SCENE_NODE_TAIL);
+        lp_utf16(&mut bytes, "99999999-8888-8777-A666-555555555555");
+        lp_utf16(&mut bytes, PHYSICAL_MATERIAL_LIBRARY_ID);
+        lp_utf16(&mut bytes, "PrismMaterial-001");
+        push_reference_u64(&mut bytes, 7);
+        match derive {
+            Some(record) => push_reference_u64(&mut bytes, record),
+            None => bytes.push(0),
+        }
+        push_reference_u64(&mut bytes, scene_node);
+        lp_utf16(&mut bytes, "Top");
+        bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        bytes.extend_from_slice(&SCENE_NODE_TAIL);
+        lp_utf16(&mut bytes, "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE_Post2015");
+        for marker in MODERN_APPEARANCE_LIBRARY_IDS {
+            lp_utf16(&mut bytes, marker);
+        }
+        let node_start = bytes.len();
+        push_browser_node(&mut bytes, "257", 46, node_guid, [0, 1, 1], entity);
+        let mut meta = presentation_meta(entity, 60);
+        meta.types
+            .insert(1, browser_node_type(BROWSER_NODE_TYPE_VERSION, vec![46]));
+        meta.records.push(primary_record(46, node_start));
+        (bytes, meta)
+    }
+
+    #[test]
+    fn typed_presentation_reads_a_scene_node_with_an_unrelated_index() {
+        for derive in [None, Some(30)] {
+            let (bytes, meta) = later_scene_node(derive, 60);
+            let presentations = body_presentations(&bytes, &meta).expect("body frame");
+            assert_eq!(presentations.len(), 1);
+            assert_eq!(presentations[0].name.as_deref(), Some("Top"), "{derive:?}");
+            assert!(presentations[0].browser_node.is_some());
+        }
+        // Record 61 is no scene node.
+        let (bytes, meta) = later_scene_node(None, 61);
+        let presentations = body_presentations(&bytes, &meta).expect("body frame");
+        assert_eq!(presentations[0].material, None);
+    }
+
+    #[test]
+    fn a_record_with_unread_material_members_keeps_its_name() {
+        let entity = 42;
+        let names = |stored: &[&str]| {
+            let mut bytes = named_frame(256, entity);
+            for name in stored {
+                push_reference_u64(&mut bytes, 7);
+                bytes.push(0);
+                push_reference_u64(&mut bytes, 60);
+                lp_utf16(&mut bytes, name);
+            }
+            let meta = presentation_meta(entity, 60);
+            let presentations = body_presentations(&bytes, &meta).expect("body frame");
+            let frames = super::typed_primary_frames(
+                &bytes,
+                &meta,
+                BODY_PRESENTATION_TYPE_GUID,
+                "body-presentation",
+            )
+            .expect("body frame");
+            super::names_without_material(&bytes, &meta, &frames, &presentations).unwrap()
+        };
+        assert_eq!(names(&["Top"]), [(entity, Some("Top".to_owned()))]);
+        assert_eq!(names(&["Top", "Lid"]), [(entity, None)]);
+        assert!(names(&["Body1"]).is_empty());
     }
 
     #[test]
