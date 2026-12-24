@@ -276,7 +276,12 @@ fn reconciled(
             }
             return Ok(None);
         }
-        if let Some(capped) = selected.filter(|_| own == Some(slot)) {
+        let is_bound = |capped: i64| {
+            recipes
+                .as_ref()
+                .is_some_and(|recipes| recipes.binds_face(operand, capped))
+        };
+        if let Some(capped) = selected.filter(|&capped| own == Some(slot) && !is_bound(capped)) {
             losses.push(crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
                 "Extrude termination {} selects preceding face {capped} in place of face {slot}, which carries the same names of the first prefix operand of its recipe: a stored cap agrees with face {capped}.", operand.id
             )));

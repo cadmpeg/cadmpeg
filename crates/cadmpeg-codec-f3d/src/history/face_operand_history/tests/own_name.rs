@@ -12,7 +12,7 @@ use crate::records::topology::extrude_selection::{
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::history::changed_boundary_operand;
 
-fn limit_group(usage: DesignExtrudeFaceRole) -> DesignConstructionOperandGroup {
+pub(super) fn limit_group(usage: DesignExtrudeFaceRole) -> DesignConstructionOperandGroup {
     let mut group = super::group(0x10_0000_0000, 21, 10);
     group.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
         encoding: DesignExtrudeFaceEncoding::Faces,

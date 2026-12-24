@@ -71,6 +71,7 @@ fn a_direct_scope_operand_is_not_a_profile_member() {
 }
 
 mod deleted_group;
+mod limit_face;
 mod own_name;
 mod prior_feature;
 

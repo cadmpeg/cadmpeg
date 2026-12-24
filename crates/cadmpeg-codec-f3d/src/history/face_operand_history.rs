@@ -106,7 +106,7 @@ impl OwnNameFace {
         held.iter()
             .filter(|own| selected.get(own.operand.as_str()) == Some(&&[own.face][..]))
             .map(|own| crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
-                "Face operand {} binds no complete counted boundary and selects preceding face {}, the one that the first prefix operand of its recipe names.",
+                "Face operand {} selects preceding face {}, the one that the first prefix operand of its recipe names: the recipe binds no complete counted boundary, or that of a face that its names or its operation contradict.",
                 own.operand, own.face
             )))
             .collect()
@@ -1061,16 +1061,26 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             }
         }
     }
-    let own_face = if reads_index && recipe_face.is_none() && has_extrude_face_group {
+    let mut own_face = None;
+    if reads_index
+        && has_extrude_face_group
+        && (recipe_face.is_none() || reading == RecipeReading::Unique)
+    {
         let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
-        if recipe_index.resolve_loop(operand).is_some() {
-            None
-        } else {
-            own_name_face(operand, topology, recipe_index, withdrawals)
+        if recipe_face.is_some() || recipe_index.resolve_loop(operand).is_none() {
+            own_face = own_name_face(operand, topology, recipe_index, withdrawals);
         }
-    } else {
-        None
-    };
+    }
+    let mut replaces_bound_face = false;
+    if let Some((bound, own)) = recipe_face.zip(own_face) {
+        if bound == own || super::limit_face::state_change_shows_bound_face(transition, bound, own)
+        {
+            own_face = None;
+        } else {
+            recipe_face = None;
+            replaces_bound_face = true;
+        }
+    }
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
         if let Some(face) = recipe_face {
             let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
@@ -1487,7 +1497,9 @@ let mut groups=matching_groups();
     }
     if let Some(face) = recipe_face {
         select_recipe_face(operand, face, reading, withdrawals);
-    } else if let Some(face) = own_face.filter(|face| operand.resolved_face_slots != [*face]) {
+    } else if let Some(face) =
+        own_face.filter(|face| replaces_bound_face || operand.resolved_face_slots != [*face])
+    {
         select_own_face(operand, face, withdrawals);
     }
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace {
