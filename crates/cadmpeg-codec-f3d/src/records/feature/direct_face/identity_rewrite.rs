@@ -20,7 +20,7 @@ rewrite_native_record!(DesignMoveLeading, []; {scalar, references});
 rewrite_native_enum!(DesignMoveReference, []; {Null, Local {record_index}, Typed {record_index, type_guid}});
 rewrite_native_record!(DesignModifyOperation, []; {motion, body_group_record_indices, body_count_offset});
 rewrite_native_record!(DesignOffsetFacesOperation, []; {distance, distance_record_index, distance_offset});
-rewrite_native_record!(DesignShellOperation, []; {thickness, thickness_record_index, thickness_offset, outward, outward_offset, wall_slots, prefix_flag, auxiliary_references});
+rewrite_native_record!(DesignShellOperation, []; {thickness, thickness_record_index, thickness_offset, outward, outward_offset, wall_slots, prefix_flag, group_record_index, auxiliary_references});
 rewrite_native_record!(DesignShellPrefixFlag, []; {value, offset});
 rewrite_native_record!(DesignShellOutsideWall, []; {thickness, thickness_record_index, thickness_offset});
 rewrite_native_record!(DesignShellWallSlots, []; {tangent_chain, rounded_corners, outside});

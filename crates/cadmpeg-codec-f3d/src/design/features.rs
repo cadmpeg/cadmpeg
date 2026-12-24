@@ -16,6 +16,7 @@ use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::record_ids::{neutral_feature_id, neutral_sketch_id, neutral_spatial_sketch_id};
 use crate::records::entity_header::DesignFeatureTimeline;
+use crate::records::feature::item_name::DesignItemName;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
 };
@@ -113,27 +114,61 @@ pub(crate) fn scope_ids(
         .collect()
 }
 
+/// The name of the timeline item of `scope`. A composed name is charged where
+/// Fusion shows other words than the kind spelling. The names of canvases,
+/// decals and pasted occurrences come from other records.
 fn name(scope: &DesignParameterScope, losses: &mut Vec<LossNote>) -> String {
-    let stored = scope
+    if let Some(name) = stored_name(scope) {
+        return name;
+    }
+    if let Some(DesignItemName::Numbered { relation, ordinal }) = &scope.item_name {
+        let name = format!("{} {}", relation.word(), ordinal.value);
+        losses.push(composed_name_loss(scope, &name));
+        return name;
+    }
+    let kind = scope.kind();
+    let word = match kind {
+        DesignFeatureKind::WorkPlane => "Plane",
+        DesignFeatureKind::WorkAxis => "Axis",
+        DesignFeatureKind::WorkPoint => "Point",
+        DesignFeatureKind::JointOrigin => "Joint Origin",
+        DesignFeatureKind::CoordinateSystem => "User Coordinate System",
+        _ => scope.source_kind_name(),
+    };
+    let name = format!("{word}{}", scope.feature_ordinal);
+    let relation = matches!(
+        kind,
+        DesignFeatureKind::Assemble
+            | DesignFeatureKind::AsBuilt
+            | DesignFeatureKind::MotionLink
+            | DesignFeatureKind::GeometricRelationship
+    );
+    if relation || word != scope.source_kind_name() || paste_copy::owned(scope) {
+        losses.push(composed_name_loss(scope, &name));
+    }
+    name
+}
+
+/// The name that the records of `scope` store.
+pub(crate) fn stored_name(scope: &DesignParameterScope) -> Option<String> {
+    scope
         .display_name
         .clone()
         .or_else(|| scope.label.as_ref().map(|label| label.value.clone()))
-        .or_else(|| paste_copy::timeline_name(scope));
-    if let Some(name) = stored {
-        return name;
-    }
-    let name = format!("{}{}", scope.source_kind_name(), scope.feature_ordinal);
-    if matches!(
-        scope.kind(),
-        DesignFeatureKind::WorkPlane | DesignFeatureKind::WorkAxis | DesignFeatureKind::WorkPoint
-    ) {
-        losses.push(F3dLossCode::FeatureConstructionNameComposed.note(format!(
-            "{} scope {} takes the name {name:?} composed from its stored kind spelling and feature ordinal; Fusion shows a construction family name in the language of the reading session.",
-            scope.kind_name(),
-            scope.id
-        )));
-    }
-    name
+        .or_else(|| match &scope.item_name {
+            Some(DesignItemName::Stored(name)) => Some(name.value.clone()),
+            Some(DesignItemName::Numbered { .. }) | None => None,
+        })
+        .or_else(|| paste_copy::timeline_name(scope))
+}
+
+/// The loss of the name `name` that no record of `scope` stores.
+pub(crate) fn composed_name_loss(scope: &DesignParameterScope, name: &str) -> LossNote {
+    F3dLossCode::FeatureConstructionNameComposed.note(format!(
+        "{} scope {} stores no name and takes the composed name {name:?}; Fusion composes a default name in the language of the reading session.",
+        scope.kind_name(),
+        scope.id
+    ))
 }
 
 /// Whether the feature of `scope` is suppressed.

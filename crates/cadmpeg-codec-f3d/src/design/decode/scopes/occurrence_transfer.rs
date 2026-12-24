@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read component paste relations without requiring a neutral occurrence join.
 
+use super::component_context::{context_owner, paired_owner};
 use super::shared_frames::rigid_transform_at;
 use super::shared_frames::zeros;
 use crate::bytes::lp_utf16_bounded;
 use crate::layout::{
     copy_paste_identity_source_prefix as copy_identity_prefix, copy_paste_prefix as copy_prefix,
     cut_paste_prefix as cut_prefix, indexed_design_record_header as indexed_header,
-    paste_context_owner_tail as context_tail, paste_typed_context_owner_tail as typed_context_tail,
+    paste_context_owner_tail as context_tail,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::occurrence_transfer::{
@@ -37,18 +38,6 @@ fn reference_field(view: &mut View<'_>) -> Option<(Option<u32>, bool)> {
 
 fn zero_field(view: &mut View<'_>, count: usize) -> Option<bool> {
     Some(view.take(count)?.iter().all(|byte| *byte == 0))
-}
-
-fn owner(bytes: &[u8], paired: usize, index: u32) -> Option<u64> {
-    (View::u32_le_at(bytes, paired + 7)? == index).then_some(())?;
-    let mut view = View::over_retained(bytes);
-    view.seek(paired + 11)?;
-    zeros(&mut view, 8)?;
-    let mut cursor = 0;
-    let value = crate::bytes::take_reference(view.unread(), &mut cursor)?
-        .into_local()?
-        .0;
-    Some(value)
 }
 
 /// The scope that an occurrence relation names, where its carrier reference
@@ -84,7 +73,7 @@ fn relation(
     let occurrence = reference(&mut view)?;
     let paired = next_indexed_record_offset(bytes, at + 1)?;
     let scope = relation_scope(bytes, view.position(), paired)?;
-    Some((at, occurrence, scope, owner(bytes, paired, index)?))
+    Some((at, occurrence, scope, paired_owner(bytes, paired, index)?))
 }
 
 fn component_owner(
@@ -115,7 +104,7 @@ fn component_owner(
                 continue;
             }
             reference(&mut view)?;
-            let component = owner(bytes, paired, context_record_index)?;
+            let component = paired_owner(bytes, paired, context_record_index)?;
             if !types
                 .get(&component)?
                 .0
@@ -505,7 +494,7 @@ pub(super) fn exact_occurrence_transfer(
             return None;
         }
         let paired = records.first_at_or_after(removal + 11, removal_index)?;
-        let source_owner = owner(bytes, paired, removal_index)?;
+        let source_owner = paired_owner(bytes, paired, removal_index)?;
         let (source_at, source_occurrence, _, source_relation_owner) =
             relation(bytes, records, source_relation)?;
         if source_at >= relation_at
@@ -955,7 +944,7 @@ fn relation_targets(
         if records.first_at_or_after(at.checked_add(1)?, index) != Some(paired) {
             continue;
         }
-        let owner_collection = owner(bytes, paired, index).filter(|collection| {
+        let owner_collection = paired_owner(bytes, paired, index).filter(|collection| {
             *collection != 0
                 && types
                     .get(collection)
@@ -1046,7 +1035,6 @@ fn component_owner_partial(
     if collection_at >= scope_at {
         return None;
     }
-    let mut view = View::over_retained(bytes);
     let mut found = None;
     for (&context, &(context_type, _)) in types {
         if !context_type.eq_ignore_ascii_case(CONTEXT_TYPE) {
@@ -1055,72 +1043,18 @@ fn component_owner_partial(
         let Ok(context_record_index) = u32::try_from(context) else {
             continue;
         };
-        for (context_at, paired) in records.frames(context_record_index) {
-            let Some(next_at) = context_at.checked_add(1) else {
+        for frame in records.frames(context_record_index) {
+            let Some(candidate) = context_owner(bytes, records, types, context_record_index, frame)
+                .filter(|owner| owner.collection == collection_record_index)
+            else {
                 continue;
             };
-            let Some(paired_length) = collection_at.checked_sub(paired) else {
+            let Some(component_at) = records.first_at_or_after(0, candidate.component) else {
                 continue;
             };
-            let reference_width = if paired_length
-                == context_tail::LEN - context_tail::PAIRED_HEADER
-            {
-                11
-            } else if paired_length == typed_context_tail::LEN - typed_context_tail::PAIRED_HEADER {
-                crate::bytes::TYPED_LOCAL_REFERENCE_LEN
-            } else {
-                continue;
-            };
-            if next_indexed_record_offset(bytes, next_at) != Some(paired)
-                || records.first_at_or_after(next_at, context_record_index) != Some(paired)
-            {
+            if component_at >= frame.0 {
                 continue;
             }
-            if context_at >= collection_at || context_at >= scope_at {
-                continue;
-            }
-            let Some(paired_payload) = paired.checked_sub(2 * reference_width) else {
-                continue;
-            };
-            if view.seek(paired_payload).is_none() {
-                continue;
-            }
-            let Some((collection_ref, collection_valid)) = reference_field(&mut view) else {
-                continue;
-            };
-            let Some((_, companion_valid)) = reference_field(&mut view) else {
-                continue;
-            };
-            if !collection_valid
-                || collection_ref != Some(collection_record_index)
-                || !companion_valid
-            {
-                continue;
-            }
-            let Some(component) = owner(bytes, paired, context_record_index) else {
-                continue;
-            };
-            if component == 0
-                || !types
-                    .get(&component)
-                    .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(COMPONENT_TYPE))
-            {
-                continue;
-            }
-            let Ok(component_record_index) = u32::try_from(component) else {
-                continue;
-            };
-            let Some(component_at) = records.first_at_or_after(0, component_record_index) else {
-                continue;
-            };
-            if component_at >= context_at || component_at >= scope_at {
-                continue;
-            }
-            let candidate = DesignPasteOwner {
-                collection: collection_record_index,
-                context: context_record_index,
-                component: component_record_index,
-            };
             if found.replace(candidate).is_some() {
                 return None;
             }
@@ -1180,7 +1114,7 @@ fn cut_source_owner_component(
         {
             continue;
         }
-        let Some(source_collection) = owner(bytes, paired, removal_record_index) else {
+        let Some(source_collection) = paired_owner(bytes, paired, removal_record_index) else {
             continue;
         };
         if source_collection == 0
