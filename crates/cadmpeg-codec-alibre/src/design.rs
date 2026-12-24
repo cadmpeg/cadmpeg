@@ -263,11 +263,11 @@ impl StoredShapes {
                     Operation::Sweep {
                         condition: Some(class),
                         ..
-                    } => format!("a condition record {class}"),
-                    _ => "a condition record".to_owned(),
+                    } => format!(", and a condition record {class},"),
+                    _ => String::new(),
                 };
                 notes.push(AlibreLossCode::HistorySweepSettingsUnmapped.note(format!(
-                    "state {name} holds sweep attributes, and {record}, that the history does not map; {shown}"
+                    "state {name} holds sweep attributes{record} that the history does not map; {shown}"
                 )));
             }
         }
@@ -290,7 +290,7 @@ impl StoredShapes {
                     "definition.operation.value.shape.style"
                 ));
             }
-            if shape.inside > 0 {
+            if shape.is_unmatched() {
                 fields.push(cadmpeg_ir::field_name!(
                     "definition.operation.value.correspondence"
                 ));
@@ -357,10 +357,10 @@ fn section_condition(end: loft_shape::End) -> Option<SectionCondition> {
     match end {
         loft_shape::End::Free => Some(SectionCondition::Free { support: None }),
         loft_shape::End::Normal { .. } => Some(SectionCondition::NormalToProfile {
-            angle: None,
+            angle: Some(Dimension::Literal(Angle::ZERO)),
             weight: None,
         }),
-        loft_shape::End::OneDirection | loft_shape::End::Other => None,
+        loft_shape::End::OneDirection | loft_shape::End::Slanted | loft_shape::End::Other => None,
     }
 }
 
@@ -425,7 +425,7 @@ impl Projection<'_> {
                 cadmpeg_ir::codec_name!("alibre:loft-joints"),
                 NativeOption::List(joints),
             );
-            if shape.inside > 0 {
+            if shape.is_unmatched() {
                 correspondence = Some(Correspondence {
                     mode: Some(CouplingMode::Native(native("alibre:loft-joints")?)),
                     connectors: Vec::new(),

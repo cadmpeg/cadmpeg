@@ -22,7 +22,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
 
 use crate::history::{Curve, Sketch, Vec2};
-use crate::stored_body::{height, placed, plane_distance, StoredFace, Unproven};
+use crate::stored_body::{height, placed, plane_distance, turn_of, StoredFace, Unproven};
 
 /// The number of equal parts of the border of a side face whose ends are
 /// compared with the curves of the section.
@@ -38,11 +38,14 @@ pub(crate) enum End {
     /// along that direction gives too.
     OneDirection,
     /// Normal to the plane of the section along the whole section. The least
-    /// and the greatest length of the derivative, for a loft parameter from 0
-    /// to 1, are given as multiples of the distance from the section to the
-    /// plane of the other one.
+    /// and the greatest length of the derivative are millimetres, for a loft
+    /// parameter from 0 to 1.
     Normal { least: f64, greatest: f64 },
-    /// In no direction that a condition of the section plane gives.
+    /// In one direction that is not normal to the plane of the section. An end
+    /// condition along that direction gives it, and so do two equal sections
+    /// with no condition at this end.
+    Slanted,
+    /// In directions that differ along the section.
     Other,
 }
 
@@ -58,6 +61,14 @@ pub(crate) struct LoftShape {
     pub(crate) joints: Vec<[Point3; 2]>,
     /// The number of joint ends that are no end of a curve of their section.
     pub(crate) inside: usize,
+    /// The number of joints between two curve ends where another curve end of
+    /// the last section is nearer, with the two sections centred on each other.
+    pub(crate) shifted: usize,
+    /// The distance between the planes of the sections, where they are parallel
+    /// and apart.
+    pub(crate) distance: Option<f64>,
+    /// The total length of the curves of each section.
+    pub(crate) outlines: [f64; 2],
 }
 
 /// One side face: the rows of its poles from the first section to the last
@@ -123,19 +134,39 @@ pub(crate) fn prove(
             End::Free
         }; 2]
     } else {
-        [normal(&sides, sections, 0), normal(&sides, sections, 1)]
+        [
+            departure(&sides, sections[0], 0),
+            departure(&sides, sections[1], 1),
+        ]
     };
     let tolerance = sides
         .iter()
         .map(|side| side.tolerance)
         .fold(resolution, f64::max);
+    let ends_of = sections.map(curve_ends);
+    let is_end = |section: usize, point: Point3| {
+        ends_of[section]
+            .iter()
+            .any(|end| end.distance(point) <= tolerance)
+    };
     let inside = joints
         .iter()
-        .flat_map(|joint| joint.iter().zip(sections))
-        .filter(|(point, section)| {
-            !curve_ends(section)
-                .iter()
-                .any(|end| end.distance(**point) <= tolerance)
+        .flat_map(|joint| [(0, joint[0]), (1, joint[1])])
+        .filter(|(section, point)| !is_end(*section, *point))
+        .count();
+    let centres = middle(&ends_of[0]).zip(middle(&ends_of[1]));
+    let shifted = joints
+        .iter()
+        .filter(|[first, last]| {
+            centres.is_some_and(|(from, to)| {
+                let first_centred = *first + to.vector_from(from);
+                let reach = first_centred.distance(*last);
+                is_end(0, *first)
+                    && is_end(1, *last)
+                    && ends_of[1]
+                        .iter()
+                        .any(|end| first_centred.distance(*end) + tolerance < reach)
+            })
         })
         .count();
     Ok(LoftShape {
@@ -143,7 +174,50 @@ pub(crate) fn prove(
         ends,
         joints,
         inside,
+        shifted,
+        distance: distance_between(sections, resolution),
+        outlines: sections.map(outline),
     })
+}
+
+/// The mean of `points`.
+fn middle(points: &[Point3]) -> Option<Point3> {
+    let first = points.first()?;
+    let count = f64::from(u32::try_from(points.len()).ok()?);
+    let sum = points
+        .iter()
+        .fold(Vector3::new(0.0, 0.0, 0.0), |sum, point| {
+            sum + point.vector_from(*first)
+        });
+    Some(*first + sum.scale(1.0 / count))
+}
+
+/// The distance between the planes of `sections`, where they are parallel and
+/// apart.
+fn distance_between([first, last]: [&Sketch; 2], resolution: f64) -> Option<f64> {
+    let [origin, x, y] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
+        .map(|at| height(&first.frame, placed(&last.frame, at)));
+    let parallel = (x - origin).abs() <= resolution && (y - origin).abs() <= resolution;
+    (parallel && origin.abs() > resolution).then_some(origin.abs())
+}
+
+/// The total length of the curves of `section`.
+fn outline(section: &Sketch) -> f64 {
+    section
+        .primitives
+        .iter()
+        .map(|primitive| match primitive.curve {
+            Curve::Point(_) => 0.0,
+            Curve::Line { start, end } => (end[0] - start[0]).portable_hypot(end[1] - start[1]),
+            Curve::Circle { radius, .. } => TAU * radius,
+            Curve::Arc {
+                center,
+                radius,
+                start,
+                end,
+            } => radius * turn_of(center, start, end),
+        })
+        .sum()
 }
 
 /// Whether `plane` is the plane of `section`.
@@ -319,9 +393,11 @@ fn chord(row: &[Point3]) -> Option<Vector3> {
 
 /// Whether the straight lines of every side have one direction.
 fn one_direction(sides: &[Side]) -> bool {
-    let mut chords = sides
-        .iter()
-        .flat_map(|side| side.rows.iter().map(|row| (chord(row), side.tolerance)));
+    let mut chords = sides.iter().flat_map(|side| {
+        side.rows
+            .iter()
+            .map(move |row| (chord(row), side.tolerance))
+    });
     let Some((Some(first), _)) = chords.next() else {
         return false;
     };
@@ -332,38 +408,43 @@ fn one_direction(sides: &[Side]) -> bool {
     })
 }
 
-/// How sides that are not straight leave the section at `end`.
-fn normal(sides: &[Side], sections: [&Sketch; 2], end: usize) -> End {
-    let [own, other] = if end == 0 {
-        sections
-    } else {
-        [sections[1], sections[0]]
-    };
-    let normal = Vector3::from(own.frame.z);
-    let span = height(&own.frame, Point3::from(other.frame.origin)).abs();
-    let mut bounds: Option<(f64, f64)> = None;
+/// How sides that are not straight leave `section`, which is the first one
+/// (`end` 0) or the last one (`end` 1).
+fn departure(sides: &[Side], section: &Sketch, end: usize) -> End {
+    let normal = Vector3::from(section.frame.z);
+    let mut first: Option<Vector3> = None;
+    let mut upright = true;
+    let mut parallel = true;
+    let (mut least, mut greatest) = (f64::INFINITY, 0.0_f64);
     for side in sides {
         for departure in side.departures(end) {
-            let Some(departure) = departure else {
+            let Some(departure) = departure.filter(|across| across.norm() > side.tolerance) else {
                 return End::Other;
             };
-            let along = departure.dot(normal);
-            let aside = departure - normal.scale(along);
-            if aside.norm() > side.tolerance || along.abs() <= side.tolerance {
+            let Some(direction) = first.or_else(|| departure.unit()) else {
+                return End::Other;
+            };
+            first = Some(direction);
+            if departure.dot(direction) <= 0.0 {
                 return End::Other;
             }
-            let length = along.abs() * side.rates[end] / span;
-            if !length.is_finite() {
-                return End::Other;
-            }
-            let (least, greatest) = bounds.unwrap_or((length, length));
-            bounds = Some((least.min(length), greatest.max(length)));
+            let aside = departure - normal.scale(departure.dot(normal));
+            upright &= aside.norm() <= side.tolerance;
+            parallel &= departure.cross(direction).norm() <= side.tolerance;
+            let length = departure.norm() * side.rates[end];
+            least = least.min(length);
+            greatest = greatest.max(length);
         }
     }
-    bounds.map_or(End::Other, |(least, greatest)| End::Normal {
-        least,
-        greatest,
-    })
+    if first.is_none() || !greatest.is_finite() {
+        End::Other
+    } else if upright {
+        End::Normal { least, greatest }
+    } else if parallel {
+        End::Slanted
+    } else {
+        End::Other
+    }
 }
 
 /// The edges between the side faces, where the faces close round the sections:
@@ -454,41 +535,69 @@ fn lies_on(section: &Sketch, point: Point3, tolerance: f64) -> bool {
 }
 
 impl LoftShape {
+    /// Whether the joints do not follow from the curves of the sections, so
+    /// that another rule that matches them gives another shape.
+    pub(crate) fn is_unmatched(&self) -> bool {
+        self.inside > 0 || self.shifted > 0
+    }
+
     /// What the faces show, as the end of the sentence of the loss.
     pub(crate) fn describe(&self) -> String {
-        let end = |end: End, which: &str| {
-            match end {
-            End::Free => format!("no end condition shapes them at the {which} section"),
-            End::OneDirection => format!(
-                "they leave the {which} section in one direction, which a straight loft and an end condition along that direction both give"
-            ),
-            End::Normal { least, greatest } => format!(
-                "they leave the {which} section normal to its plane, with a derivative of {least:.4} to {greatest:.4} times the distance to the plane of the other section, and the weight that gives it is not read"
-            ),
-            End::Other => format!(
-                "they leave the {which} section in a direction that no known end condition gives"
-            ),
-        }
-        };
         let straight = if self.straight {
             "are straight between the two sections"
         } else {
             "are not straight between the two sections, so a plain loft is not the shape of the part"
         };
-        let matching = if self.inside > 0 {
-            format!(
-                "; {} end(s) of the {} edges between the side faces are no end of a curve of their section, so the rule that matches the sections is not known, and another rule gives another shape",
+        let mut text = format!(
+            "the stored side faces {straight}; {}; {}",
+            self.describe_end(0, "first"),
+            self.describe_end(1, "last")
+        );
+        if self.inside > 0 {
+            text.push_str(&format!(
+                "; {} end(s) of the {} edges between the side faces are no end of a curve of their section",
                 self.inside,
                 self.joints.len()
-            )
-        } else {
-            String::new()
-        };
-        format!(
-            "the stored side faces {straight}; {}; {}{matching}",
-            end(self.ends[0], "first"),
-            end(self.ends[1], "last")
-        )
+            ));
+        }
+        if self.shifted > 0 {
+            text.push_str(&format!(
+                "; {} of the {} edges between the side faces do not go to the nearest curve end of the last section",
+                self.shifted,
+                self.joints.len()
+            ));
+        }
+        if self.is_unmatched() {
+            text.push_str(
+                "; the rule that matches the sections is not known, and another rule gives another shape",
+            );
+        }
+        text
+    }
+
+    fn describe_end(&self, end: usize, which: &str) -> String {
+        match self.ends[end] {
+            End::Free => format!("no end condition shapes them at the {which} section"),
+            End::OneDirection => format!(
+                "they leave the {which} section in one direction, which a straight loft and an end condition along that direction both give"
+            ),
+            End::Normal { least, greatest } => {
+                let times = |size: f64| format!("{:.4} to {:.4} times", least / size, greatest / size);
+                let distance = self.distance.map_or_else(String::new, |distance| {
+                    format!("{} the distance between the planes of the sections and ", times(distance))
+                });
+                format!(
+                    "they leave the {which} section normal to its plane, with a derivative of {least:.4} to {greatest:.4} mm, which is {distance}{} the length of the curves of the section, and the weight that gives it is not read",
+                    times(self.outlines[end])
+                )
+            }
+            End::Slanted => format!(
+                "they leave the {which} section in one direction that is not normal to its plane, which an end condition along that direction and two equal sections with no condition there both give"
+            ),
+            End::Other => format!(
+                "they leave the {which} section in directions that differ along it, so its end condition is not known"
+            ),
+        }
     }
 }
 

@@ -1753,7 +1753,8 @@ impl<'a> Reader<'a> {
                         .arg(9)
                         .and_then(Value::as_ref)
                         .and_then(|id| self.part.get(id))
-                        .map(|record| record.name.clone()),
+                        .map(|record| record.name.clone())
+                        .filter(|class| !class.is_empty()),
                 }
             }
             other => self.unmapped(other, &name),

@@ -472,14 +472,15 @@ fn faces_that_leave_the_sections_upright_state_a_normal_end_and_no_plain_loft() 
         assert_eq!(
             section.condition,
             Some(SectionCondition::NormalToProfile {
-                angle: None,
+                angle: Some(Dimension::Literal(Angle::ZERO)),
                 weight: None,
             })
         );
     }
     for part in [
         "a plain loft is not the shape of the part",
-        "leave the first section normal to its plane, with a derivative of 1.0000 to 1.0000",
+        "leave the first section normal to its plane, with a derivative of 20.0000 to 20.0000 mm",
+        "1.0000 to 1.0000 times the distance between the planes of the sections",
     ] {
         assert!(message.contains(part), "{message}");
     }
@@ -505,7 +506,7 @@ fn faces_that_are_not_straight_and_not_normal_state_no_end_condition() {
         .iter()
         .all(|section| section.condition.is_none()));
     assert!(
-        message.contains("in a direction that no known end condition gives"),
+        message.contains("in directions that differ along it, so its end condition is not known"),
         "{message}"
     );
 }
