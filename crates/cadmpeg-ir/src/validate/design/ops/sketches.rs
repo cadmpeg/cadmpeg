@@ -21,64 +21,21 @@ use crate::design::ops::sketch::{
     TextVerticalBox,
 };
 use crate::design::selection::{BoundaryUse, PickTarget, PrincipalEntity, SketchRegion};
-use crate::geometry::InlineCurve;
 use crate::math::Vector3;
 use crate::report::check::Finding;
 
 use super::super::records::{DesignRecords, MemberKey};
-
-/// The shape of an entity's curve, as far as the rules read it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shape {
-    Point,
-    Line,
-    InfiniteLine,
-    Circle,
-    Arc,
-    /// An ellipse, with whether it is bounded.
-    Ellipse(bool),
-    Parabola(bool),
-    Hyperbola(bool),
-    /// A NURBS curve, with whether it is rational, and its pole and knot
-    /// counts.
-    Nurbs {
-        rational: bool,
-        poles: usize,
-        knots: usize,
-    },
-    /// A non-planar curve in a planar sketch.
-    Spatial,
-    Other,
-}
-
-impl Shape {
-    const fn bounded(self) -> bool {
-        matches!(
-            self,
-            Self::Line
-                | Self::Arc
-                | Self::Ellipse(true)
-                | Self::Parabola(true)
-                | Self::Hyperbola(true)
-                | Self::Nurbs { .. }
-                | Self::Spatial
-                | Self::Other
-        )
-    }
-
-    const fn circular(self) -> bool {
-        matches!(self, Self::Circle | Self::Arc)
-    }
-}
+use super::super::sketch_shape::{stated_shape, Shape, Shaped};
 
 /// The ids and curves of one sketch space.
-trait Space: SketchSpace + Sized {
+trait Space: Shaped + Sized {
     const PLANAR: bool;
     const NAME: &'static str;
     fn sketch(id: &Self::Sketch) -> &str;
     fn entity(id: &Self::Entity) -> &str;
     fn constraint(id: &Self::Constraint) -> &str;
-    fn shape(curve: &Self::Curve) -> Shape;
+    /// Whether a sketch of the space holds the curve as one off its plane.
+    fn off_plane(curve: &Self::Curve) -> bool;
     /// Whether the curve is an ellipse whose second radius exceeds its first.
     fn minor_exceeds_major(curve: &Self::Curve) -> bool;
     fn entities<'a>(index: &DesignRecords<'a>) -> &'a [SketchEntity<Self>];
@@ -102,23 +59,8 @@ impl Space for Planar {
         id.as_str()
     }
 
-    fn shape(curve: &PlanarCurve) -> Shape {
-        match curve {
-            PlanarCurve::Point(_) => Shape::Point,
-            PlanarCurve::Line { .. } => Shape::Line,
-            PlanarCurve::InfiniteLine { .. } => Shape::InfiniteLine,
-            PlanarCurve::Circle { .. } => Shape::Circle,
-            PlanarCurve::Arc { .. } => Shape::Arc,
-            PlanarCurve::Ellipse { range, .. } => Shape::Ellipse(range.is_some()),
-            PlanarCurve::Parabola { range, .. } => Shape::Parabola(range.is_some()),
-            PlanarCurve::Hyperbola { range, .. } => Shape::Hyperbola(range.is_some()),
-            PlanarCurve::Nurbs(nurbs) => Shape::Nurbs {
-                rational: nurbs.weights().is_some(),
-                poles: nurbs.control_points().len(),
-                knots: nurbs.knots().len(),
-            },
-            PlanarCurve::Spatial(_) => Shape::Spatial,
-        }
+    fn off_plane(curve: &PlanarCurve) -> bool {
+        matches!(curve, PlanarCurve::Spatial(_))
     }
 
     fn minor_exceeds_major(curve: &PlanarCurve) -> bool {
@@ -157,26 +99,8 @@ impl Space for Spatial {
         id.as_str()
     }
 
-    fn shape(curve: &SpatialCurve) -> Shape {
-        let SpatialCurve::Bounded(curve) = curve else {
-            return Shape::Point;
-        };
-        let bounded = curve.range.is_some();
-        match &curve.carrier {
-            InlineCurve::Line(_) if bounded => Shape::Line,
-            InlineCurve::Line(_) => Shape::InfiniteLine,
-            InlineCurve::Circle(_) if bounded => Shape::Arc,
-            InlineCurve::Circle(_) => Shape::Circle,
-            InlineCurve::Ellipse(_) => Shape::Ellipse(bounded),
-            InlineCurve::Parabola(_) => Shape::Parabola(bounded),
-            InlineCurve::Hyperbola(_) => Shape::Hyperbola(bounded),
-            InlineCurve::Nurbs(nurbs) => Shape::Nurbs {
-                rational: nurbs.weights().is_some(),
-                poles: nurbs.control_points().len(),
-                knots: nurbs.knots().len(),
-            },
-            InlineCurve::Polyline(_) | InlineCurve::Transformed { .. } => Shape::Other,
-        }
+    fn off_plane(_: &SpatialCurve) -> bool {
+        false
     }
 
     fn minor_exceeds_major(_: &SpatialCurve) -> bool {
@@ -223,7 +147,7 @@ impl<'a, S: Space> Entities<'a, S> {
 
     /// The shape of an entity's curve: its free curve or its solved one.
     fn shape(&self, id: &str) -> Option<Shape> {
-        self.by_id.get(id)?.definition.solved_curve().map(S::shape)
+        stated_shape(&self.by_id.get(id)?.definition)
     }
 
     fn form(&self, id: &str) -> Option<&'a EntityForm<S>> {
@@ -278,9 +202,7 @@ fn role_key(role: &DefiningRole) -> String {
 }
 
 fn shape_in<'a, S: Space + 'a>(index: &DesignRecords<'a>, id: &str) -> Option<Shape> {
-    S::entity_by_id(index, id)
-        .and_then(|entity| entity.definition.solved_curve())
-        .map(S::shape)
+    stated_shape(&S::entity_by_id(index, id)?.definition)
 }
 
 /// The stated shape of the sketch entity a pick targets. `None` where the
@@ -603,7 +525,7 @@ fn check_entity<S: Space>(
     }
     match &entity.definition {
         EntityDefinition::Free(curve) => {
-            if S::shape(curve) == Shape::Spatial {
+            if S::off_plane(curve) {
                 refuse(crate::rule!(
                     "design.free-entity-planar-sketch-spatial-curve",
                     "a Free entity of a planar sketch has a Spatial curve"
@@ -626,7 +548,7 @@ fn check_entity<S: Space>(
                     "the entity's solved curve is None; only Derived, Text, BlockInstance, and Native forms omit it"
                 ));
             }
-            if shape == Some(Shape::Spatial) && !derived {
+            if curve.is_some_and(S::off_plane) && !derived {
                 refuse(crate::rule!(
                     "design.planarcurve-spatial-occurs-solved-curve-form",
                     "PlanarCurve::Spatial occurs as the solved curve of a form other than Derived"
@@ -834,7 +756,7 @@ fn check_role<S: Space>(
         );
         return;
     }
-    let holder_shape = holder.definition.solved_curve().map(S::shape);
+    let holder_shape = stated_shape(&holder.definition);
     let derived_unsolved = matches!(
         &holder.definition,
         EntityDefinition::Defined { form, solved: None } if matches!(**form, EntityForm::Derived(_))
@@ -1856,10 +1778,7 @@ fn names_region_curve(
         .is_some_and(|entity| {
             &entity.sketch == sketch
                 && entity.construction != Some(true)
-                && entity
-                    .definition
-                    .solved_curve()
-                    .is_none_or(|c| Planar::shape(c) != Shape::Point)
+                && stated_shape(&entity.definition) != Some(Shape::Point)
         })
 }
 

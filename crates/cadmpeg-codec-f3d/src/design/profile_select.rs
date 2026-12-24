@@ -19,7 +19,7 @@ use crate::design::geometry::ring_assumptions::RingAssumptions;
 use crate::design::geometry::{
     arrangement_region_containing_points, historical_member_points_in_state, point_in_polygon,
     point_on_sketch_curve, profile_loops_are_independent, project_to_sketch,
-    region_containing_points, ProfileGeometryWork,
+    region_containing_points, sketch_entity_endpoints, ProfileGeometryWork,
 };
 use crate::history_records::face_points::FacePoints;
 use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
@@ -2938,13 +2938,15 @@ pub(in crate::design) fn resolve_historical_faces_to_sketch(
                             .find_entity(resolution.entities, &use_.entity)
                             .filter(|e| e.sketch == candidate_sketch.id)
                             .is_some_and(|e| {
-                                let is_circle_or_arc = matches!(
+                                let is_round = matches!(
                                     &e.geometry,
                                     SketchGeometry::Curve(
-                                        PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. }
+                                        PlanarCurve::Circle { .. }
+                                            | PlanarCurve::Arc { .. }
+                                            | PlanarCurve::Ellipse { .. }
                                     )
                                 );
-                                (is_circle_or_arc || face_verts.len() >= 3)
+                                (is_round || face_verts.len() >= 3)
                                     && point_on_sketch_curve(
                                         p2,
                                         &e.geometry,
@@ -5012,7 +5014,11 @@ pub(in crate::design) fn selection_containing_points(
             let on_curve = profile_entities.iter().flatten().any(|entity| {
                 matches!(
                     &entity.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. })
+                    SketchGeometry::Curve(
+                        PlanarCurve::Circle { .. }
+                            | PlanarCurve::Arc { .. }
+                            | PlanarCurve::Ellipse { .. }
+                    )
                 ) && point_on_sketch_curve(p0, &entity.geometry, tolerance)
             });
             if !on_curve {
@@ -7043,9 +7049,9 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                         selections,
                         sketch,
                         &path_resolution,
-                        resolution.sketch_entities,
                         resolution.linear_tolerance,
-                    )
+                        scoped.ctx,
+                    )?
                     .map(ProfileRef::Planar);
                 }
                 match selected {
@@ -7416,9 +7422,9 @@ fn loft_open_sketch_curve_entities(
     selections: &[&crate::records::topology::entity_selection::DesignProfileCurveSelection],
     sketch: &crate::design::sketches::Sketch,
     resolution: &EntitySelectionPathResolution<'_>,
-    sketch_entities: &[crate::design::sketches::SketchEntity],
     linear_tolerance: f64,
-) -> Option<crate::design::profiles::PlanarProfileRef> {
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
     const DEFAULT_OPEN_ENDPOINT_TOLERANCE_CM: f64 = 1.0e-7;
     if selections.iter().any(|selection| {
         selection.reference_lost()
@@ -7426,30 +7432,39 @@ fn loft_open_sketch_curve_entities(
                 .regions()
                 .any(|loops| !matches!(loops.as_slice(), [loop_] if loop_.outer))
     }) {
-        return None;
+        return Ok(None);
     }
-    let (sketch_id, curves) = profile_curve_selection_curves(group, stream, resolution, false)?;
+    let Some((sketch_id, curves)) =
+        profile_curve_selection_curves(group, stream, resolution, false)
+    else {
+        return Ok(None);
+    };
     if sketch_id != sketch.id || curves.is_empty() {
-        return None;
+        return Ok(None);
     }
     if sketch.profiles.iter().any(|loop_uses| {
         curves
             .iter()
             .all(|curve| loop_uses.iter().any(|use_| &use_.entity == curve))
     }) {
-        return None;
+        return Ok(None);
     }
     // Only admit clearly open curves (at least one degree-1 endpoint in 2D, and
     // no intrinsically closed Circle/Ellipse), so failed closed-region picks
     // stay unresolved rather than silently degrading into flat curve lists.
     let mut endpoints = Vec::new();
     for curve_id in &curves {
-        let entity = sketch_entities
+        let Some(entity) = resolution
+            .sketch_entities
             .iter()
-            .find(|entity| entity.sketch == sketch.id && entity.id() == curve_id)?;
-        let endpoints_2d = sketch_curve_endpoints(&entity.geometry)?;
-        endpoints.push(endpoints_2d[0]);
-        endpoints.push(endpoints_2d[1]);
+            .find(|entity| entity.sketch == sketch.id && entity.id() == curve_id)
+        else {
+            return Ok(None);
+        };
+        let Some(ends) = sketch_entity_endpoints(entity, ctx)? else {
+            return Ok(None);
+        };
+        endpoints.extend(ends);
     }
     let tol = if linear_tolerance.is_finite() && linear_tolerance > 0.0 {
         linear_tolerance
@@ -7463,105 +7478,9 @@ fn loft_open_sketch_curve_entities(
             .count()
             == 1
     });
-    has_open_endpoint
+    Ok(has_open_endpoint
         .then(|| crate::design::profiles::PlanarProfileRef::sketch_entities(sketch_id, curves).ok())
-        .flatten()
-}
-
-fn sketch_curve_endpoints(geometry: &SketchGeometry) -> Option<[cadmpeg_ir::math::Point2; 2]> {
-    let SketchGeometry::Curve(curve) = geometry else {
-        return None;
-    };
-    match curve {
-        PlanarCurve::Line { start, end } => Some([start.get(), end.get()]),
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let center = center.get();
-            let r = radius.get();
-            Some([
-                cadmpeg_ir::math::Point2::new(
-                    center.u + r * start.get().cos(),
-                    center.v + r * start.get().sin(),
-                ),
-                cadmpeg_ir::math::Point2::new(
-                    center.u + r * end.get().cos(),
-                    center.v + r * end.get().sin(),
-                ),
-            ])
-        }
-        PlanarCurve::Ellipse {
-            center,
-            major,
-            radii,
-            range: Some([t0, t1]),
-        } => {
-            let c = center.get();
-            let [mu, mv] = major.get();
-            let minor = [-mv, mu];
-            let eval = |t: f64| {
-                cadmpeg_ir::math::Point2::new(
-                    c.u + radii[0].get() * t.cos() * mu + radii[1].get() * t.sin() * minor[0],
-                    c.v + radii[0].get() * t.cos() * mv + radii[1].get() * t.sin() * minor[1],
-                )
-            };
-            Some([eval(t0.get()), eval(t1.get())])
-        }
-        PlanarCurve::Parabola {
-            vertex,
-            axis,
-            focal,
-            range: Some([t0, t1]),
-        } => {
-            let v = vertex.get();
-            let [au, av] = axis.get();
-            let perp = [-av, au];
-            let f = focal.get();
-            let eval = |t: f64| {
-                let x = t * t / (4.0 * f);
-                cadmpeg_ir::math::Point2::new(
-                    v.u + x * au + t * perp[0],
-                    v.v + x * av + t * perp[1],
-                )
-            };
-            Some([eval(t0.get()), eval(t1.get())])
-        }
-        PlanarCurve::Hyperbola {
-            center,
-            major,
-            radii,
-            range: Some([t0, t1]),
-        } => {
-            let c = center.get();
-            let [mu, mv] = major.get();
-            let minor = [-mv, mu];
-            let eval = |t: f64| {
-                cadmpeg_ir::math::Point2::new(
-                    c.u + radii[0].get() * t.cosh() * mu + radii[1].get() * t.sinh() * minor[0],
-                    c.v + radii[0].get() * t.cosh() * mv + radii[1].get() * t.sinh() * minor[1],
-                )
-            };
-            Some([eval(t0.get()), eval(t1.get())])
-        }
-        PlanarCurve::Circle { .. }
-        | PlanarCurve::Ellipse { range: None, .. }
-        | PlanarCurve::Parabola { range: None, .. }
-        | PlanarCurve::Hyperbola { range: None, .. }
-        | PlanarCurve::InfiniteLine { .. }
-        | PlanarCurve::Point(_)
-        | PlanarCurve::Spatial(_) => None,
-        PlanarCurve::Nurbs(nurbs) => {
-            if nurbs.periodic() {
-                None
-            } else {
-                let points = nurbs.control_points();
-                Some([points.first()?.get(), points.last()?.get()])
-            }
-        }
-    }
+        .flatten())
 }
 
 fn unresolved_spatial_section(

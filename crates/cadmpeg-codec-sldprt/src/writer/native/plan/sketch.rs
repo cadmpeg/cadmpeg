@@ -337,21 +337,13 @@ impl<'a> Geometry<'a> {
                 self.arcs.push(Curve::Circle { on, centre });
                 Ok(Operand::Arc(self.arcs.len() - 1))
             }
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => {
-                let at = |angle: f64| {
-                    let (sin, cos) = angle.portable_sin_cos();
-                    frame.place(Point2::new(
-                        center.get().u + radius.get() * cos,
-                        center.get().v + radius.get() * sin,
-                    ))
-                };
+            PlanarCurve::Arc { center, .. } => {
+                let [start, end] = curve
+                    .ends()
+                    .ok_or_else(|| format!("sketch entity {id} ends outside the finite plane"))?
+                    .map(|end| frame.place(end.get()));
                 // A native arc runs counterclockwise in its plane.
-                let mut ends = [(START, at(start.get())), (END, at(end.get()))];
+                let mut ends = [(START, start), (END, end)];
                 if frame.flipped {
                     ends.reverse();
                 }
@@ -395,23 +387,12 @@ impl<'a> Geometry<'a> {
                 center: FinitePoint2::new(place(centre, center.get()))?,
                 radius: *radius,
             },
-            PlanarCurve::Arc {
-                center,
-                radius,
-                start: from,
-                end: to,
-            } => {
-                let stated = |angle: &Angle| {
-                    let (sin, cos) = angle.get().portable_sin_cos();
-                    Point2::new(
-                        center.get().u + radius.get() * cos,
-                        center.get().v + radius.get() * sin,
-                    )
-                };
+            PlanarCurve::Arc { center, .. } => {
+                let [from, to] = curve.ends()?;
                 let centre = place(centre, center.get());
                 let out = |point: Point2| [point.u - centre.u, point.v - centre.v];
-                let [across, up] = out(place(start, stated(from)));
-                let [to_across, to_up] = out(place(end, stated(to)));
+                let [across, up] = out(place(start, from.get()));
+                let [to_across, to_up] = out(place(end, to.get()));
                 PlanarCurve::Arc {
                     center: FinitePoint2::new(centre)?,
                     radius: PositiveLength::new(across.portable_hypot(up))?,

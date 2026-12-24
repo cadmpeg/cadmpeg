@@ -1232,17 +1232,14 @@ impl<'a> PlannedSketch<'a> {
             } => {
                 let (center, radius) = (center.get(), radius.get());
                 let (start, end) = (start.get(), end.get());
-                let at = |angle: f64| {
-                    let (sin, cos) = angle.portable_sin_cos();
-                    frame.point(center.u + radius * cos, center.v + radius * sin)
-                };
+                let [from, to] = curve.ends().ok_or("an end of the arc is not finite")?;
                 let mut span = (end - start).rem_euclid(FULL_TURN);
                 if span == 0.0 {
                     span = FULL_TURN;
                 }
                 let center = point(DefiningRole::Center, frame.point(center.u, center.v));
-                let source_start = point(DefiningRole::Start, at(start));
-                let source_end = point(DefiningRole::End, at(end));
+                let source_start = point(DefiningRole::Start, frame.point(from.u, from.v));
+                let source_end = point(DefiningRole::End, frame.point(to.u, to.v));
                 // A reflection reverses the arc: its source end is Fusion's
                 // counterclockwise start.
                 let (first, start, end) = if frame.sense > 0.0 {
