@@ -47,12 +47,21 @@ fn continuation_distinguishes_absent_79_and_87_byte_forms() {
     ] {
         let (mut bytes, tail) = fixture(2, false, form);
         assert_eq!(bytes.len() - tail, length);
-        for control in [3, 5] {
+        for (control, inside, maximal_u) in [(3, 0, [0.0_f64, 1.0]), (5, 1, [0.25_f64, 0.75])] {
+            for flag in [59, 60] {
+                bytes[tail + flag] = inside;
+            }
+            set_word(&mut bytes, tail + 63, maximal_u[0]);
+            set_word(&mut bytes, tail + 71, maximal_u[1]);
             bytes[tail + crate::layout::rolling_ball_tail_prefix::CONTROL] = control;
             let row = decode(&bytes).remove(0);
             assert_eq!(row.raw_control, control);
             assert_eq!(row.reference_scalar_repeat_bits, repeated);
             assert_eq!(row.scalar_jet, ScalarJet::Absent);
+            // Mismatched inside flag keeps consistent limits.
+            bytes[tail + 59] = 1 - inside;
+            assert_eq!(decode(&bytes).len(), 1);
+            bytes[tail + 59] = inside;
         }
     }
 }

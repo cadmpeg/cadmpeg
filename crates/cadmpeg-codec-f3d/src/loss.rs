@@ -110,13 +110,14 @@ pub(crate) enum F3dLossCode {
     /// to own its feature where the scope names a component without a definition.
     ScopeOwnerUnresolved,
     /// Scopes whose owner collection names no single component: their features
-    /// take the last component stored before them, or the one that owns the
-    /// bodies that they change.
+    /// take the last component stored before them, that of the scope that creates
+    /// the body of their history, or the one that owns the bodies that they change.
     ScopeOwnerPositionAssumed,
     /// Feature kinds whose component is read from the owner collection by the
     /// rule that other kinds settle.
     ScopeOwnerKindAssumed,
-    /// A history output body belongs to another product definition.
+    /// A history output body belongs to another product definition, and no record
+    /// of the scope names it.
     ScopeOutputOwnerMismatch,
     /// Unadmitted or assumed output membership prevents a unique history product owner.
     ScopeOutputOwnerUnresolved,
@@ -353,6 +354,9 @@ pub(crate) enum F3dLossCode {
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
     AssemblyJointStateNative,
+    /// Occurrences without a stated grounding, because their document has a
+    /// pin feature whose occurrence stays native.
+    AssemblyOccurrencePinNative,
     /// A joint feature that its configuration states as active and whose motion
     /// record suppresses the joint. The feature keeps the configured state.
     AssemblyJointSuppressionConflict,
@@ -1213,6 +1217,10 @@ pub(crate) enum F3dLossCode {
     /// A Rib or Web whose nonzero or unevaluated draft angle or root fillet
     /// radius stays in its native options (DR-1250).
     FeatureRibWallFinishNative,
+    /// A Rib or Web with a set wall-control byte or a curve entry with flag `0`,
+    /// whose effect is not established, reads as if the byte were `0` and the
+    /// flag `1` (DR-1250).
+    FeatureRibWallControlAssumed,
     ReplaceFaceFrameAssumed,
     ReplaceFaceIdentityAssumed,
     ReplaceFaceFlaggedPrefixWordAssumed,
@@ -1871,6 +1879,7 @@ impl F3dLossCode {
             Self::AssemblyRigidGroupOriginUnplaced => "assembly.rigid-group-origin-unplaced",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
+            Self::AssemblyOccurrencePinNative => "assembly.occurrence-pin-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
             Self::AssemblyJointSuppressionAssumed => "assembly.joint-suppression-assumed",
             Self::AssemblyTailMarkerAssumed => "assembly.tail-marker-assumed",
@@ -2459,6 +2468,7 @@ impl F3dLossCode {
                 "feature.silhouette-split-prefix-unparsed"
             }
             Self::FeatureRibWallFinishNative => "feature.rib-wall-finish-native",
+            Self::FeatureRibWallControlAssumed => "feature.rib-wall-control-assumed",
             Self::ReplaceFaceFrameAssumed => "feature.replace-face-frame-assumed",
             Self::ReplaceFaceIdentityAssumed => "feature.replace-face-identity-assumed",
             Self::ReplaceFaceFlaggedPrefixWordAssumed => {
@@ -3005,6 +3015,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupOriginUnplaced
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
+            | Self::AssemblyOccurrencePinNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointSuppressionAssumed
             | Self::AssemblyTailMarkerAssumed
@@ -3350,6 +3361,7 @@ impl F3dLossCode {
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
             | Self::FeatureRibWallFinishNative
+            | Self::FeatureRibWallControlAssumed
             | Self::ReplaceFaceFrameAssumed
             | Self::ReplaceFaceIdentityAssumed
             | Self::ReplaceFaceFlaggedPrefixWordAssumed
@@ -4041,6 +4053,7 @@ impl F3dLossCode {
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
             | Self::FeatureRibWallFinishNative
+            | Self::FeatureRibWallControlAssumed
             | Self::ReplaceFaceFrameAssumed
             | Self::ReplaceFaceIdentityAssumed
             | Self::ReplaceFaceFlaggedPrefixWordAssumed
@@ -4146,6 +4159,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupOriginUnplaced
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
+            | Self::AssemblyOccurrencePinNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointSuppressionAssumed
             | Self::AssemblyTailMarkerAssumed
@@ -4552,6 +4566,7 @@ mod tests {
                 "assembly.rigid-group-component-omitted",
                 "assembly.rigid-group-origin-unplaced",
                 "assembly.joint-state-native",
+                "assembly.occurrence-pin-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-suppression-assumed",
                 "assembly.tail-marker-assumed",
@@ -4947,6 +4962,7 @@ mod tests {
                 "feature.combine-tool-external-final-state-assumed",
                 "feature.silhouette-split-prefix-unparsed",
                 "feature.rib-wall-finish-native",
+                "feature.rib-wall-control-assumed",
                 "feature.replace-face-frame-assumed",
                 "feature.replace-face-identity-assumed",
                 "feature.replace-face-flagged-prefix-word-assumed",

@@ -57,6 +57,8 @@ struct Owned {
     partial: bool,
     /// The output body that an `UnStitch` scope consumes.
     consumed: Option<BodyId>,
+    /// The output bodies that a record of the scope names.
+    recorded: Vec<BodyId>,
     /// Whether the owner collection of the scope states the owner.
     stated: bool,
     /// Whether every body that the feature changes is outside the current
@@ -101,6 +103,14 @@ enum StoredOwner {
     Unbound(u32),
     /// None, or one that no record of the stream tells apart.
     Unnamed,
+}
+
+/// Whether an owner collection names a component.
+fn names_component(stored: Option<&StoredOwner>) -> bool {
+    matches!(
+        stored,
+        Some(StoredOwner::Component(_) | StoredOwner::Unbound(_))
+    )
 }
 
 /// The definition that owns every body of one history.
@@ -224,6 +234,7 @@ pub(crate) fn attach(
     let AttachInputs {
         sketches,
         parameters,
+        scope_histories,
         ..
     } = *inputs;
     let components = decode_local_components(scan, &native.design_component_naming_spaces)?;
@@ -279,7 +290,7 @@ pub(crate) fn attach(
         components: &owning_components,
         changed: &changed,
     };
-    let owned = read(native, &sources, parameters, losses)?;
+    let owned = read(native, &sources, parameters, scope_histories, losses)?;
     state(&owned, &mut native.design_parameter_scopes);
     let owned_ids = owned
         .iter()
@@ -365,10 +376,17 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
                 let placed = placed.remove(producer.scope.id.as_str());
                 let outputs = producer
                     .results
+                    .clone()
                     .unwrap_or_else(|| producer.scope.output_bodies.clone());
                 let consumed = consumed_body(native, producer.scope)
                     .filter(|consumed| outputs.iter().any(|body| body != *consumed))
                     .cloned();
+                let recorded = if producer.results.is_some() || producer.history_bindings.is_some()
+                {
+                    outputs.clone()
+                } else {
+                    combine_target(native, producer.scope).unwrap_or_default()
+                };
                 Owned {
                     scope: positions[producer.scope.id.as_str()],
                     id: producer.id,
@@ -378,6 +396,7 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
                     placed,
                     partial: false,
                     consumed,
+                    recorded,
                     stated: false,
                     changes_history: false,
                 }
@@ -385,6 +404,16 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
             .collect::<Vec<_>>();
     features.sort_by(|left, right| left.id.cmp(&right.id));
     features
+}
+
+/// The current body that the target node of a `Combine` scope names.
+fn combine_target(native: &F3dNative, scope: &DesignParameterScope) -> Option<Vec<BodyId>> {
+    let node = scope.combine_operation()?.target_body_node.as_ref()?;
+    stored_results::bound_bodies(
+        scope,
+        std::iter::once(u64::from(node.body_entity_suffix)),
+        &native.design_body_bindings,
+    )
 }
 
 /// The hidden body without an admitted, assumed, or ambiguous component owner
@@ -438,6 +467,7 @@ fn read(
     native: &F3dNative,
     sources: &Sources<'_>,
     parameters: &[Parameter],
+    scope_histories: &HashMap<String, String>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Owned>, CodecError> {
     let mut features = features(native, sources.sketches);
@@ -465,6 +495,8 @@ fn read(
             (position, owner)
         })
         .collect::<HashMap<_, _>>();
+    let history_moved =
+        follow_body_histories(native, sources.components, scope_histories, &mut owners);
     let member_root = crate::ids::archive_product_definition_id();
     let held = sources
         .definitions
@@ -528,11 +560,7 @@ fn read(
         feature.owner = owners.remove(&feature.scope).flatten();
         let scope = &native.design_parameter_scopes[feature.scope];
         let stored = sources.components.get(&scope.id);
-        feature.stated = feature.owner.is_some()
-            && matches!(
-                stored,
-                Some(StoredOwner::Component(_) | StoredOwner::Unbound(_))
-            );
+        feature.stated = feature.owner.is_some() && names_component(stored);
         // A feature whose changed bodies a later feature consumes has no
         // output body. It belongs to the definition that owns the bodies of
         // the history that it changes, unless its scope names the owner or it
@@ -556,18 +584,22 @@ fn read(
             }
         }
         // A feature whose scope states its owner can create and change bodies
-        // of other components: they stay its outputs. A linked scope of a
-        // Reverse Normal keeps the bodies of its own component where it names
-        // any. A joint or a rigid group keeps every output body.
+        // of other components: they stay its outputs, and a loss names those
+        // that the body history alone gives. A linked scope of a Reverse
+        // Normal keeps the bodies of its own component where it names any. A
+        // joint or a rigid group keeps every output body.
         let linked = scope
             .reverse_normal_operation()
             .is_some_and(|operation| operation.link.is_some());
         let follows_outputs = !component_context::is_joint(scope);
         let owner = feature.owner.as_ref().filter(|_| follows_outputs);
-        let owned_bodies = owner.and_then(bodies_of).filter(|owned| {
-            !feature.stated || linked && feature.outputs.iter().any(|body| owned.contains(body))
-        });
-        if let Some(owned_bodies) = owned_bodies {
+        if let Some(owned_bodies) = owner.and_then(bodies_of) {
+            let trimmed = !feature.stated
+                || linked
+                    && feature
+                        .outputs
+                        .iter()
+                        .any(|body| owned_bodies.contains(body));
             // The body that an `UnStitch` consumes keeps its output link and
             // takes no part in the owner of the feature.
             let outputs = feature
@@ -578,6 +610,7 @@ fn read(
             let outside = outputs
                 .iter()
                 .filter(|body| !owned_bodies.contains(*body))
+                .filter(|body| trimmed || !feature.recorded.contains(body))
                 .count();
             // A feature can place its result bodies in another component than
             // the one whose naming space holds its scope. When one product
@@ -629,6 +662,11 @@ fn read(
                         "unadmitted"
                     }
                 )));
+            } else if outside != 0 && !trimmed {
+                losses.push(F3dLossCode::ScopeOutputOwnerMismatch.note(format!(
+                    "Feature {} belongs to the component that its scope names and keeps {} output body link(s) of other components, which only the body history gives.",
+                    feature.id, outside
+                )));
             } else if outside != 0 {
                 losses.push(F3dLossCode::ScopeOutputOwnerMismatch.note(format!(
                     "Feature {} has {} output body link(s) outside its product definition; those links remain native.",
@@ -645,6 +683,13 @@ fn read(
                 .and_then(|sketch| sources.listed.get(sketch));
             feature.owner = listed.cloned();
             continue;
+        }
+        // A feature its body history moved is moved like one its outputs
+        // moved: the inputs it alone consumes follow it.
+        if history_moved.contains(&feature.scope) && !moved.iter().any(|(at, _)| *at == index) {
+            if let Some(owner) = feature.owner.clone() {
+                moved.push((index, owner));
+            }
         }
         let Some((sketch, cluster)) = feature.sketch.clone().zip(feature.owner.clone()) else {
             continue;
@@ -908,6 +953,67 @@ fn unbound_owner(
         )));
     }
     owner.or_else(|| group.cloned())
+}
+
+/// A body's ASM history belongs to one component: the scope that creates the
+/// body (the earliest history state of that history among the feature
+/// scopes) names it, and every later scope that edits the body sits in that
+/// component's timeline. The naming-space position of a scope is only a
+/// record-order bound, and a component edited again after a later component
+/// was created leaves its scopes past that component's naming space. Each
+/// feature scope bound to a history therefore takes the owner of the
+/// history's creating scope when that owner is resolved. A scope whose owner
+/// collection names a component of `stored`, a joint and a rigid group keep
+/// their owner. Returns the positions of the scopes it moved.
+fn follow_body_histories(
+    native: &F3dNative,
+    stored: &HashMap<String, StoredOwner>,
+    bound: &HashMap<String, String>,
+    owners: &mut HashMap<usize, Option<ProductDefinitionId>>,
+) -> BTreeSet<usize> {
+    let mut moved = BTreeSet::new();
+    if bound.is_empty() {
+        return moved;
+    }
+    let mut by_history = BTreeMap::<(&str, &str), Vec<(i64, usize)>>::new();
+    for (position, scope) in native.design_parameter_scopes.iter().enumerate() {
+        let (Some(history), Some(state), Some(stream)) = (
+            bound.get(&scope.id),
+            scope.history_state_id(),
+            native_stream(&scope.id),
+        ) else {
+            continue;
+        };
+        if owners.contains_key(&position) && !component_context::is_joint(scope) {
+            by_history
+                .entry((stream, history.as_str()))
+                .or_default()
+                .push((state, position));
+        }
+    }
+    for scopes in by_history.values_mut() {
+        scopes.sort_unstable();
+        let Some(Some(creator)) = scopes
+            .first()
+            .and_then(|(_, position)| owners.get(position))
+            .cloned()
+        else {
+            continue;
+        };
+        for (_, position) in scopes.iter().skip(1) {
+            if names_component(stored.get(&native.design_parameter_scopes[*position].id)) {
+                continue;
+            }
+            let Some(owner) = owners.get_mut(position) else {
+                continue;
+            };
+            if owner.as_ref().is_some_and(|owner| owner != &creator) {
+                *owner = Some(creator.clone());
+                moved.insert(*position);
+            }
+        }
+    }
+    moved
 }
 
 /// The definition that owns the record `record_index` named `id`: for a scope,
