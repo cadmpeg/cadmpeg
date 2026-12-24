@@ -867,11 +867,14 @@ fn unsupported_pcurve_family_is_reported_and_strict_export_rejects() {
     let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
         .into_parts()
         .0;
-    ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Harmonic(
-        cadmpeg_ir::geometry::pcurve::HarmonicPcurve::try_new(
+    ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::PolarHarmonic(
+        cadmpeg_ir::geometry::pcurve::PolarHarmonicPcurve::try_new(
             cadmpeg_ir::math::Point2::new(0.0, 0.0),
             cadmpeg_ir::math::Point2::new(1.0, 0.0),
             cadmpeg_ir::math::Point2::new(0.0, 1.0),
+            0.0,
+            0.0,
+            0.0,
         )
         .unwrap(),
     );
@@ -885,7 +888,7 @@ fn non_similarity_pcurve_replica_is_reported_and_strict_export_rejects() {
         .into_parts()
         .0;
     // A parabola under an unequal scale is not a similarity replica of one,
-    // and unlike a conic it has no exact spline export.
+    // and the writer states no spline for it.
     ir.geometry.pcurves[0].geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Transformed(
         cadmpeg_ir::geometry::pcurve::PlacedPcurve::try_new(
             Box::new(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Parabola(

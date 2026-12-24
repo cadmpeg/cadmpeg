@@ -4,6 +4,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
+use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{
     PcurveGeometry, PcurveInlineForm, PcurveNurbs, PcurveNurbsPoles,
@@ -6950,6 +6951,9 @@ pub(super) fn native_ref_pcurve_companion(
 
 /// NURBS form the source-less writer states for `geometry` over `range`.
 ///
+/// The form keeps the parameter of the edge, which the rational arc of a conic
+/// does not.
+///
 /// The recursion over a trimmed basis is bounded by the carrier: each pcurve
 /// nesting constructor refuses a chain past
 /// [`MAX_GEOMETRY_NESTING`](cadmpeg_ir::geometry::MAX_GEOMETRY_NESTING).
@@ -6958,70 +6962,32 @@ fn native_pcurve_geometry(
     range: [f64; 2],
 ) -> Result<Cow<'_, PcurveNurbs>, CodecError> {
     match geometry {
-        PcurveGeometry::Line(line_pcurve) => {
-            let origin = line_pcurve.origin().as_raw();
-            let direction = line_pcurve.direction().as_raw();
-            if !range.iter().all(|value| value.is_finite()) || range[0] >= range[1] {
-                return Err(CodecError::NotImplemented(
-                    "source-less F3D line pcurve requires an ordered finite range".into(),
-                ));
-            }
-            PcurveNurbs::from_lanes(
-                1,
-                vec![range[0], range[0], range[1], range[1]],
-                vec![
-                    cadmpeg_ir::math::Point2::new(
-                        origin.u + range[0] * direction.u,
-                        origin.v + range[0] * direction.v,
-                    ),
-                    cadmpeg_ir::math::Point2::new(
-                        origin.u + range[1] * direction.u,
-                        origin.v + range[1] * direction.v,
-                    ),
-                ],
-                None,
-                false,
-            )
-            .map(Cow::Owned)
-            .map_err(|error| CodecError::NotImplemented(error.to_string()))
-        }
-        PcurveGeometry::Circle(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::Ellipse(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::Harmonic(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::Hyperbolic(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::PolarHarmonic(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::PolarNurbs { .. } => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
-        PcurveGeometry::SphericalGreatCircle(_) => Err(CodecError::NotImplemented(
-            "F3D analytic pcurve writing is not supported".into(),
-        )),
+        PcurveGeometry::Line(_) => match geometry.to_nurbs(range, 0) {
+            Ok(nurbs) => Ok(Cow::Owned(nurbs)),
+            Err(SplineFormError::EmptyRange { .. }) => Err(CodecError::NotImplemented(
+                "source-less F3D line pcurve requires an ordered finite range".into(),
+            )),
+            Err(error) => Err(CodecError::NotImplemented(error.to_string())),
+        },
         PcurveGeometry::Nurbs { nurbs } => Ok(Cow::Borrowed(nurbs)),
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
             let parameter_range = trimmed_pcurve.parameter_range();
             let basis = trimmed_pcurve.basis();
             native_pcurve_geometry(basis, parameter_range.endpoints())
         }
-        PcurveGeometry::Parabola(_) => Err(CodecError::NotImplemented(
-            "F3D writing of this exact pcurve family is not implemented".into(),
+        PcurveGeometry::Circle(_)
+        | PcurveGeometry::Ellipse(_)
+        | PcurveGeometry::Harmonic(_)
+        | PcurveGeometry::Hyperbolic(_)
+        | PcurveGeometry::PolarHarmonic(_)
+        | PcurveGeometry::PolarNurbs { .. }
+        | PcurveGeometry::SphericalGreatCircle(_) => Err(CodecError::NotImplemented(
+            "F3D analytic pcurve writing is not supported".into(),
         )),
-        PcurveGeometry::Hyperbola(_) => Err(CodecError::NotImplemented(
-            "F3D writing of this exact pcurve family is not implemented".into(),
-        )),
-        PcurveGeometry::Offset(_) => Err(CodecError::NotImplemented(
-            "F3D writing of this exact pcurve family is not implemented".into(),
-        )),
-        PcurveGeometry::Transformed(_) => Err(CodecError::NotImplemented(
+        PcurveGeometry::Parabola(_)
+        | PcurveGeometry::Hyperbola(_)
+        | PcurveGeometry::Offset(_)
+        | PcurveGeometry::Transformed(_) => Err(CodecError::NotImplemented(
             "F3D writing of this exact pcurve family is not implemented".into(),
         )),
     }

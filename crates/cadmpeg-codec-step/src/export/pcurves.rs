@@ -5,16 +5,13 @@
 use std::borrow::Cow;
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
 };
-use cadmpeg_ir::geometry::placement::compose_2d;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::Edge;
-use cadmpeg_ir::transform::Transform2;
 use cadmpeg_ir::units::FinitePoint2;
 
 /// Relative tolerance for a use range to state the edge range unchanged.
@@ -23,8 +20,8 @@ const EPS_PARAMETER_RANGE_MATCH: f64 = 1.0e-9;
 /// Relative tolerance for two consecutive loop pcurves to meet.
 const EPS_LOOP_JOIN: f64 = 1.0e-6;
 
-/// Relative slack on a conic use that spans one whole period.
-const EPS_CONIC_PERIOD: f64 = 1.0e-9;
+/// The arcs of one turn, the most that a conic use takes.
+const TURN_ARCS: u32 = 4;
 
 pub(super) fn align_line_to_edge(
     line: &LinePcurve,
@@ -92,62 +89,32 @@ pub(super) fn ranges_match(source_range: Option<[f64; 2]>, edge: &Edge) -> bool 
     (source_start - target_start).abs() <= tolerance && (source_end - target_end).abs() <= tolerance
 }
 
-/// A circle or ellipse pcurve under a placement the conic writer cannot bake,
-/// such as the reflection that makes a circle run clockwise, has no plain STEP
-/// conic. It is written as the exact rational quadratic B-spline of the same
-/// arc over the use's parameter range, at most a quarter turn per span, with
-/// the placement applied to its poles (an affine map keeps a rational spline
-/// exact). Each knot is the conic's own parameter at that pole, so the spline
-/// meets the conic at every knot and runs in the same direction; the result
-/// then takes the same edge-range mapping and loop joins as any spline pcurve.
-/// Any other pcurve is left unchanged.
+/// A harmonic pcurve, or a circle or ellipse pcurve under a placement the conic
+/// writer cannot bake, such as the reflection that makes a circle run
+/// clockwise, has no plain STEP conic. It is written as its exact rational
+/// B-spline over the use's parameter range, or over one turn. Each knot is the
+/// parameter of the conic at that pole, so the spline meets the conic at every
+/// knot and runs in the same direction; the result then takes the same
+/// edge-range mapping and loop joins as any spline pcurve. Any other pcurve is
+/// left unchanged.
 pub(super) fn lower_placed_conic(
     geometry: &PcurveGeometry,
     source_range: Option<DirectedParameterRange>,
 ) -> Cow<'_, PcurveGeometry> {
-    let lowered = (|| {
-        let mut transform = Transform2::identity();
-        let mut basis = geometry;
-        while let PcurveGeometry::Transformed(placed) = basis {
-            transform = compose_2d(transform, *placed.transform())?;
-            basis = placed.basis();
-        }
-        let scaled = |axis: Point2, radius: f64| Point2::new(axis.u * radius, axis.v * radius);
-        let (center, x, y) = match basis {
-            PcurveGeometry::Circle(circle) => (
-                circle.center().get(),
-                scaled(circle.x_axis().get(), circle.radius().get()),
-                scaled(circle.y_axis().get(), circle.radius().get()),
-            ),
-            PcurveGeometry::Ellipse(ellipse) => (
-                ellipse.center().get(),
-                scaled(ellipse.x_axis().get(), ellipse.major_radius().get()),
-                scaled(ellipse.y_axis().get(), ellipse.minor_radius().get()),
-            ),
-            _ => return None,
-        };
-        if crate::geometry::pcurve_placement_bakes(geometry) {
-            return None;
-        }
-        let [start, end] = source_range.map_or([0.0, TAU], |range| {
-            let [a, b] = range.endpoints();
-            [a.min(b), a.max(b)]
-        });
-        let span = end - start;
-        if !span.is_finite() || span <= 0.0 || span > TAU * (1.0 + EPS_CONIC_PERIOD) {
-            return None;
-        }
-        let mut nurbs = RationalArc::circular([start, end], [start, end])?
-            .pcurve(center, x, y)
-            .ok()?;
-        nurbs
-            .try_map_control_points_in_place(|pole| {
-                FinitePoint2::new(transform.apply_point(pole.get())).ok_or(())
-            })
-            .ok()?;
-        Some(PcurveGeometry::Nurbs { nurbs })
-    })();
-    lowered.map_or_else(|| Cow::Borrowed(geometry), Cow::Owned)
+    let plain = crate::geometry::pcurve_placement_bakes(geometry)
+        && !matches!(geometry, PcurveGeometry::Harmonic(_));
+    if plain || geometry.harmonic_axes().is_none() {
+        return Cow::Borrowed(geometry);
+    }
+    let range = source_range.map_or([0.0, TAU], |range| {
+        let [a, b] = range.endpoints();
+        [a.min(b), a.max(b)]
+    });
+    geometry
+        .to_nurbs(range, TURN_ARCS)
+        .map_or(Cow::Borrowed(geometry), |nurbs| {
+            Cow::Owned(PcurveGeometry::Nurbs { nurbs })
+        })
 }
 
 /// `SURFACE_CURVE` inherits the 3D curve's parameterization, so a spline

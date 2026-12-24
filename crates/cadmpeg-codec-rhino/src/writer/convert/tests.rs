@@ -15,12 +15,7 @@ fn segment(from: [f64; 2], to: [f64; 2]) -> super::CoedgePcurve {
         )
         .expect("a line pcurve"),
     );
-    let spline = super::super::exact::pcurve_spline(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &line,
-        [0.0, length],
-    )
-    .expect("a line spline");
+    let spline = super::super::exact::pcurve_spline(&line, [0.0, length]).expect("a line spline");
     super::CoedgePcurve {
         id: format!("test:model:pcurve#{from:?}-{to:?}"),
         form: super::PcurveForm::Stated(spline),
@@ -144,4 +139,114 @@ fn trim_direction_on_an_open_edge_is_decided_by_a_clear_margin() {
             .expect("no resource limit"),
         None
     );
+}
+
+/// A trim fits its edge within the fit tolerance of the pcurve record it is
+/// written under, not within that of another pcurve of its coedge.
+#[test]
+fn a_trim_fits_its_edge_within_the_fit_tolerance_of_its_own_record() {
+    use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+    use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PcurveId, VertexId};
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, EdgeEnds, PcurveUse, Sense};
+    use std::collections::HashMap;
+
+    const APART: f64 = 0.01;
+    const FACE_TOLERANCE: f64 = 1e-6;
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let along = Vector3::new(1.0, 0.0, 0.0);
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(origin, Vector3::new(0.0, 0.0, 1.0), along).expect("a plane"),
+    ));
+    let curve = Curve {
+        id: CurveId::mint("test:model:curve#1").expect("identity grammar"),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(origin, along).expect("a line"),
+        )),
+        parameter_range: None,
+        source_object: None,
+    };
+    let ends = EdgeEnds::new(
+        VertexId::mint("test:model:vertex#start").expect("identity grammar"),
+        VertexId::mint("test:model:vertex#end").expect("identity grammar"),
+    );
+    let edge = Edge {
+        id: EdgeId::mint("test:model:edge#1").expect("identity grammar"),
+        carrier: EdgeCarrier::new(Some(curve.id.clone()), Some([0.0, 1.0])).expect("a range"),
+        ends: Some(ends),
+        tolerance: None,
+    };
+    let record = |id: &str, fit: f64| Pcurve {
+        id: PcurveId::mint(id).expect("identity grammar"),
+        geometry: super::exact::pcurve_geometry(splines(&[([0.0, APART], [1.0, APART])]).remove(0))
+            .expect("a pcurve"),
+        metadata: PcurveMetadata::general(
+            None,
+            None,
+            Some(FitTolerance::try_new(fit).expect("a fit tolerance")),
+        ),
+    };
+    let coedge_id = CoedgeId::mint("test:model:coedge#1").expect("identity grammar");
+    let vertices = HashMap::from([
+        ("test:model:vertex#start", (origin, None)),
+        ("test:model:vertex#end", (Point3::new(1.0, 0.0, 0.0), None)),
+    ]);
+    let edges = HashMap::from([(edge.id.as_str(), &edge)]);
+    let curves = HashMap::from([(curve.id.as_str(), &curve)]);
+    let (own, other) = ("test:model:pcurve#own", "test:model:pcurve#other");
+    for (own_fit, other_fit, fits) in [(1e-9, 1.0, false), (1.0, 1e-9, true)] {
+        let records = [record(own, own_fit), record(other, other_fit)];
+        let coedge = Coedge {
+            id: coedge_id.clone(),
+            owner_loop: LoopId::mint("test:model:loop#1").expect("identity grammar"),
+            edge: edge.id.clone(),
+            radial_next: coedge_id.clone(),
+            sense: Sense::Forward,
+            pcurves: records
+                .iter()
+                .map(|record| PcurveUse {
+                    pcurve: record.id.clone(),
+                    isoparametric: None,
+                    parameter_range: None,
+                })
+                .collect(),
+            use_curve: None,
+        };
+        let records = records
+            .iter()
+            .map(|record| (record.id.as_str(), record))
+            .collect::<HashMap<_, _>>();
+        let pcurves = [(
+            coedge_id.as_str().to_owned(),
+            Some(super::CoedgePcurve {
+                id: own.to_owned(),
+                form: segment([0.0, APART], [1.0, APART]).form,
+            }),
+        )];
+        let trims = super::LoopTrims {
+            coedges: &[&coedge],
+            pcurves: &pcurves,
+            surface: "test:model:surface#1",
+            records: &records,
+            edges: &edges,
+            vertices: &vertices,
+            curves: &curves,
+        };
+        assert_eq!(
+            super::trims_fit_edges(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                &plane,
+                FACE_TOLERANCE,
+                &trims,
+            )
+            .expect("no resource limit"),
+            fits,
+            "own fit {own_fit}, other fit {other_fit}"
+        );
+    }
 }

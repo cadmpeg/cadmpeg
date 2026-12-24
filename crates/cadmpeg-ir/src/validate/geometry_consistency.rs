@@ -7,22 +7,24 @@ use std::collections::BTreeMap;
 use crate::document::CadIr;
 use crate::eval::admission::{EvaluationAdmission, ModelEvaluationPass};
 use crate::eval::curve_parameter_near_point;
+use crate::eval::end_order::{EndMisses, EndOrder};
+use crate::eval::finite_or_refusal;
+use crate::eval::foot::pcurve_foot;
 use crate::eval::model_curve_point_by_id;
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point_by_id;
 use crate::eval::nurbs_pcurve_parameter_domain;
-use crate::eval::pcurve_tangent;
 use crate::eval::EvaluationFailure;
 use crate::geometry::{
     pcurve::PcurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use crate::math::{Point3, Vector3};
+use crate::math::Point3;
 use crate::report::{
     check::{Check, Finding},
     Severity,
 };
-use crate::scalar::{ExtendedReal, FiniteReal};
-use crate::topology::{ParameterInterval, Sense};
+use crate::scalar::FiniteReal;
+use crate::topology::Sense;
 use crate::units::{FinitePoint3, FiniteVector3};
 
 use crate::geometry::legacy_cache::FitTolerance;
@@ -1259,17 +1261,10 @@ fn check_edges<'ir>(
         else {
             continue;
         };
-        let mismatch = worse_mismatch(
-            Point3::distance(at_start, start),
-            Point3::distance(at_end, end),
-        );
-        let reversed_mismatch = worse_mismatch(
-            Point3::distance(at_start, end),
-            Point3::distance(at_end, start),
-        );
+        let misses = EndMisses::new([at_start, at_end], [start, end]);
         let open = !crate::eval::curve_endpoints_coincident([at_start, at_end], bound);
-        let along = mismatch <= bound;
-        if open && reversed_mismatch <= bound && !along {
+        if open && misses.within(bound) == Some(EndOrder::Against) {
+            let reversed_mismatch = misses.against;
             super::record_finding(
                 findings,
                 Check::GeometricConsistency,
@@ -1836,9 +1831,7 @@ fn parameter_pairs(starts: &[FiniteReal], ends: &[FiniteReal]) -> Vec<[f64; 2]> 
 }
 
 /// Find a pcurve parameter whose mapped surface point is near a topology
-/// vertex. Newton steps use the pcurve tangent pushed through the surface
-/// partials; a short backtracking search keeps the iteration on the selected
-/// branch of a periodic or rational carrier.
+/// vertex.
 fn mapped_pcurve_parameter_near_point(
     ctx: &DecodeContext<'_>,
     context: &SurfacePcurveContext<'_, '_, impl EvaluationWork>,
@@ -1850,123 +1843,35 @@ fn mapped_pcurve_parameter_near_point(
     if !tolerance.is_finite() || tolerance < 0.0 {
         return Ok(None);
     }
-    let domain = pcurve_geometry
-        .parameter_domain(ctx)?
-        .map(ParameterInterval::from);
-    // A step projects onto the pcurve domain. Without a domain, a step past
-    // the finite range reaches no pcurve point at a finite distance, so the
-    // search ends there.
-    let stepped = |parameter: FiniteReal, step: FiniteReal| match domain {
-        Some(domain) => {
-            Some(domain.project(ExtendedReal::stepped(parameter, FiniteReal::ONE, step)))
-        }
-        None => FiniteReal::new(parameter.get() - step.get()),
-    };
-    // A non-finite pcurve or surface point is evaluated as a finite one is;
-    // the search reads its non-finite distance.
-    let uv_at = |parameter: FiniteReal| match crate::eval::decode::pcurve_uv(
+    let solved = matches!(context.geometry, SurfaceGeometry::Solved(_));
+    let foot = pcurve_foot(
         ctx,
         pcurve_geometry,
-        parameter.get(),
-    ) {
-        Ok(uv) => Ok(Some(uv.get())),
-        Err(failure) => failure.non_finite(),
-    };
-    let point_at = |parameter: FiniteReal| -> Result<Option<Point3>, ResourceLimit> {
-        let Some(uv) = uv_at(parameter)? else {
-            return Ok(None);
-        };
-        let evaluated = if matches!(context.geometry, SurfaceGeometry::Solved(_)) {
-            crate::eval::decode::surface_point(ctx, context.geometry, uv.u, uv.v)
-        } else {
-            context
-                .model
-                .surface_point(ctx, context.surface_id, uv.u, uv.v)
-        };
-        match evaluated {
-            Ok(point) => Ok(Some(point.get())),
-            Err(failure) => failure.non_finite(),
-        }
-    };
-    // Only a Newton step reads the tangent pushed through the partials.
-    let tangent_at = |parameter: FiniteReal| -> Result<Option<Vector3>, ResourceLimit> {
-        let Some(uv) = uv_at(parameter)? else {
-            return Ok(None);
-        };
-        let tangent_uv = match pcurve_tangent(ctx, pcurve_geometry, parameter.get()) {
-            Ok(tangent) => tangent,
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit),
-            Err(
-                EvaluationFailure::NoValue
-                | EvaluationFailure::NonFinite(_)
-                | EvaluationFailure::WorkExhausted,
-            ) => return Ok(None),
-        };
-        let evaluated = if matches!(context.geometry, SurfaceGeometry::Solved(_)) {
-            crate::eval::surface_partials(ctx, context.geometry, uv.u, uv.v)
-        } else {
-            context
-                .model
-                .surface_partials(ctx, context.surface_id, uv.u, uv.v)
-        };
-        let partials = match evaluated {
-            Ok(partials) => partials,
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit),
-            Err(
-                EvaluationFailure::NoValue
-                | EvaluationFailure::NonFinite(_)
-                | EvaluationFailure::WorkExhausted,
-            ) => return Ok(None),
-        };
-        Ok(Some(Vector3::new(
-            partials.du.x * tangent_uv.u + partials.dv.x * tangent_uv.v,
-            partials.du.y * tangent_uv.u + partials.dv.y * tangent_uv.v,
-            partials.du.z * tangent_uv.u + partials.dv.z * tangent_uv.v,
-        )))
-    };
-    let mismatch = |point: Point3| Point3::distance(point, target);
-    let mut parameter = domain.map_or(seed, |domain| {
-        domain.project(ExtendedReal::from_finite(seed))
-    });
-    for _ in 0..32 {
-        let Some(point) = point_at(parameter)? else {
-            return Ok(None);
-        };
-        let error = mismatch(point);
-        if error.is_finite() && error <= tolerance {
-            return Ok(Some(parameter));
-        }
-        let Some(tangent) = tangent_at(parameter)? else {
-            return Ok(None);
-        };
-        let Some(step) = crate::math::solve::projection_step(tangent, point.vector_from(target))
-        else {
-            return Ok(None);
-        };
-        let Some(mut candidate) = stepped(parameter, step) else {
-            return Ok(None);
-        };
-        let Some(candidate_point) = point_at(candidate)? else {
-            return Ok(None);
-        };
-        let mut candidate_error = mismatch(candidate_point);
-        for _ in 0..12 {
-            if candidate_error <= error {
-                break;
-            }
-            // Both parameters lie in the domain, so their midpoint does too.
-            candidate = candidate.midpoint(parameter);
-            let Some(candidate_point) = point_at(candidate)? else {
-                return Ok(None);
-            };
-            candidate_error = mismatch(candidate_point);
-        }
-        if candidate == parameter || !candidate_error.is_finite() || candidate_error >= error {
-            return Ok(None);
-        }
-        parameter = candidate;
-    }
-    Ok(None)
+        target,
+        seed,
+        tolerance,
+        |uv| {
+            finite_or_refusal(if solved {
+                crate::eval::decode::surface_point(ctx, context.geometry, uv.u, uv.v)
+            } else {
+                context
+                    .model
+                    .surface_point(ctx, context.surface_id, uv.u, uv.v)
+            })
+        },
+        |uv| {
+            finite_or_refusal(if solved {
+                crate::eval::surface_partials(ctx, context.geometry, uv.u, uv.v)
+            } else {
+                context
+                    .model
+                    .surface_partials(ctx, context.surface_id, uv.u, uv.v)
+            })
+        },
+    )?;
+    Ok(foot
+        .filter(|foot| foot.distance <= tolerance)
+        .map(|foot| foot.parameters[0]))
 }
 
 fn unique<T>(

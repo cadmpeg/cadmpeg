@@ -199,6 +199,53 @@ fn pcurve_trimmed_stale_range_recovers_the_edge_use_interval() {
     assert_valid(decoded.ir());
 }
 
+/// The knot domain of an untrimmed carrier is no edge trim: the vertices give
+/// the interval, and the coedge use states it.
+#[test]
+fn a_spline_pcurve_past_its_edge_states_the_interval_of_the_edge() {
+    let sheet = include_str!("../../../../tests/fixtures/ap214_sheet.p21");
+    for (poles, expected) in [
+        (
+            "#71=CARTESIAN_POINT('',(-10.,0.));\n#72=CARTESIAN_POINT('',(20.,0.));",
+            Some([1.0, 2.0]),
+        ),
+        (
+            "#71=CARTESIAN_POINT('',(0.,0.));\n#72=CARTESIAN_POINT('',(10.,0.));",
+            None,
+        ),
+    ] {
+        let decoded = decode_source(sheet.replace(
+            "#54=LINE('',#51,#53);",
+            &format!(
+                "#54=B_SPLINE_CURVE_WITH_KNOTS('',1,(#71,#72),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,3.),.UNSPECIFIED.);\n{poles}"
+            ),
+        ));
+        let use_ = decoded
+            .ir()
+            .geometry
+            .coedges
+            .iter()
+            .flat_map(|coedge| &coedge.pcurves)
+            .find(|use_| use_.pcurve.as_str() == "step:data:pcurve#56")
+            .expect("spline pcurve use");
+        let range = use_
+            .parameter_range
+            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
+        match (range, expected) {
+            (Some(range), Some(expected)) => {
+                for (actual, expected) in range.into_iter().zip(expected) {
+                    assert!(
+                        (actual - expected).abs() < EPS_PCURVE_PARAMETERS,
+                        "{range:?}"
+                    );
+                }
+            }
+            (range, expected) => assert_eq!(range, expected),
+        }
+        assert_valid(decoded.ir());
+    }
+}
+
 #[test]
 fn cylindrical_pcurve_coordinates_follow_surface_parameter_units() {
     let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")

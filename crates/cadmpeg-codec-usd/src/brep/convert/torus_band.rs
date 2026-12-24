@@ -12,7 +12,7 @@ use std::f64::consts::TAU;
 
 use super::{
     analytic_pcurve, evaluate, on_axis, periodic_span, projected_pcurve, shifted, whole_turns,
-    Brep, Catalog, ParamMap, Turns,
+    Brep, Catalog, ParamMap, TraceTolerance, Turns,
 };
 use crate::brep::{AnalyticSurface, NurbsCurveRecord, SurfaceKind};
 
@@ -72,7 +72,7 @@ fn loop_run(
             range,
             oriented.orientation,
             &identity,
-            tolerance,
+            TraceTolerance::in_parameters(tolerance),
         )?;
         let start = *traced.points.first()?;
         let at = if oriented.orientation {

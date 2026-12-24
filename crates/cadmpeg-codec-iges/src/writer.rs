@@ -24,14 +24,16 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::end_order::{sense_from_inside, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
+use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsError, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes, SurfaceParameterAxis,
 };
-use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -158,7 +160,6 @@ mod degrade;
 mod dispositions;
 use degrade::{named, naming, Unwritten};
 mod exact;
-mod placed_pcurves;
 mod placement;
 mod rational_support;
 mod shell_groups;
@@ -5018,7 +5019,8 @@ fn pcurve_entity(
     Ok(entity)
 }
 
-/// [`lifted_pcurve`] of the source form of `pcurve`, with its parameter range.
+/// The [`spline_pcurve`] of the source form of `pcurve` in the plane z = 0, with
+/// its parameter range.
 fn lifted_source_pcurve(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
@@ -5031,42 +5033,37 @@ fn lifted_source_pcurve(
             pcurve.id
         ))
     })?;
-    Ok((lifted_pcurve(&pcurve, range)?, range))
+    let nurbs = spline_pcurve(&pcurve, range)?
+        .lift(|point| Point3::new(point.u, point.v, 0.0))
+        .map_err(|error| CodecError::malformed(format_args!("pcurve {}: {error}", pcurve.id)))?;
+    Ok((nurbs, range))
 }
 
-/// The pcurve as a NURBS curve in the plane z = 0. A NURBS or a line keeps
-/// its parameterization; a line over `range` is the degree-1 curve between
-/// its points at the range ends. A circle, an ellipse, or a placement of a
-/// pcurve is stated by [`placed_pcurves::lifted`].
-fn lifted_pcurve(pcurve: &Pcurve, range: FiniteVector<2>) -> Result<NurbsCurve, CodecError> {
-    let malformed =
-        |error: NurbsError| CodecError::malformed(format_args!("pcurve {}: {error}", pcurve.id));
-    match &pcurve.geometry {
-        PcurveGeometry::Nurbs { nurbs } => nurbs
-            .lift(|point| Point3::new(point.u, point.v, 0.0))
-            .map_err(malformed),
-        PcurveGeometry::Line(line) => {
-            let origin = line.origin().as_raw();
-            let direction = line.direction().as_raw();
-            let [start, end] = range.finite_components().map(FiniteReal::get);
-            let at = |parameter: f64| {
-                Point3::new(
-                    origin.u + parameter * direction.u,
-                    origin.v + parameter * direction.v,
-                    0.0,
-                )
-            };
-            NurbsCurve::from_lanes(
-                1,
-                vec![start, start, end, end],
-                vec![at(start), at(end)],
-                None,
-                false,
-            )
-            .map_err(malformed)
-        }
-        geometry => placed_pcurves::lifted(pcurve.id.as_str(), geometry, range, &|point| point),
+/// The pcurve as a NURBS. A NURBS keeps its whole domain; another pcurve is cut
+/// to `range`, and a conic has at most one turn.
+fn spline_pcurve(
+    pcurve: &Pcurve,
+    range: FiniteVector<2>,
+) -> Result<Cow<'_, PcurveNurbs>, CodecError> {
+    if let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry {
+        return Ok(Cow::Borrowed(nurbs));
     }
+    pcurve
+        .geometry
+        .to_nurbs(range.get(), TURN_ARCS)
+        .map(Cow::Owned)
+        .map_err(|error| {
+            let text = format!("pcurve {}: {error}", pcurve.id);
+            match error {
+                SplineFormError::Kind | SplineFormError::Arcs { .. } => {
+                    CodecError::NotImplemented(format!("IGES semantic writer cannot encode {text}"))
+                }
+                SplineFormError::EmptyRange { .. }
+                | SplineFormError::Restriction(_)
+                | SplineFormError::Nurbs(_)
+                | SplineFormError::Placement => CodecError::malformed(text),
+            }
+        })
 }
 
 fn reference_marker(index: usize) -> String {
@@ -5306,37 +5303,26 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         } else {
             (self.natural_end, self.natural_start)
         };
-        let along = pcurve_chain_matches(&mapped, directed_start, directed_end, tolerance);
-        let against = pcurve_chain_matches(&mapped, directed_end, directed_start, tolerance);
-        if along && against {
-            if let Some(natural) = self.closed_chain_runs_along(uses)? {
-                return Ok(if natural {
-                    Sense::Forward
-                } else {
-                    Sense::Reversed
-                });
-            }
+        match EndOrder::of(
+            pcurve_chain_matches(&mapped, directed_start, directed_end, tolerance),
+            pcurve_chain_matches(&mapped, directed_end, directed_start, tolerance),
+        ) {
+            Some(EndOrder::Along) => Ok(traversal),
+            Some(EndOrder::Against) => Ok(traversal.reversed()),
+            Some(EndOrder::Either) => Ok(self.closed_chain_direction(uses)?.unwrap_or(traversal)),
+            None => Err(CodecError::malformed(format_args!(
+                "IGES {} pcurve chain endpoints disagree with its directed support edge",
+                self.owner
+            ))),
         }
-        if along {
-            return Ok(traversal);
-        }
-        if against {
-            return Ok(traversal.reversed());
-        }
-        Err(CodecError::malformed(format_args!(
-            "IGES {} pcurve chain endpoints disagree with its directed support edge",
-            self.owner
-        )))
     }
 
-    /// Whether the one use of a coedge's chain runs along the natural
-    /// direction of its edge, where both ends of the chain meet both ends of
-    /// the edge: whether the chain's model-space point a millionth of its
-    /// range from its start lies nearer the edge's point a millionth of its
-    /// span from its start than the one a millionth of its span from its end.
+    /// The direction of the one use of a coedge's chain relative to the
+    /// natural direction of its edge, where both ends of the chain meet both
+    /// ends of the edge, by a point [`CLOSED_CHAIN_STEP`] inside the chain.
     /// `None` for the uses at a pole, a chain of another number of uses, a
-    /// point that cannot be evaluated, or a point as near both.
-    fn closed_chain_runs_along(&self, uses: &[PcurveUse]) -> Result<Option<bool>, CodecError> {
+    /// point that cannot be evaluated, or a point as near both ends.
+    fn closed_chain_direction(&self, uses: &[PcurveUse]) -> Result<Option<Sense>, CodecError> {
         let ([pcurve_use], Some(coedge)) = (uses, self.coedge) else {
             return Ok(None);
         };
@@ -5394,11 +5380,10 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         else {
             return Ok(None);
         };
-        let (along, against) = (
-            probe.distance(forward.get()),
-            probe.distance(backward.get()),
-        );
-        Ok((along != against).then_some(along < against))
+        Ok(sense_from_inside(
+            probe.get(),
+            [forward.get(), backward.get()],
+        ))
     }
 
     fn map(&self, uses: &[PcurveUse]) -> Result<Vec<(Point3, Point3)>, CodecError> {

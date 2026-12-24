@@ -25,6 +25,8 @@ pub mod evaluator;
 pub mod image;
 mod natural_cubic;
 mod scaling_admitted;
+mod spline_form;
+pub mod trace;
 
 fn finite_axis_is_nonzero(axis: FinitePoint2) -> bool {
     let axis = axis.get();

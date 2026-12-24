@@ -1648,8 +1648,12 @@ carrier itself when the placed carrier keeps the parameterization of the
 replica: an analytic curve or surface under a proper rigid motion, and a NURBS
 carrier, a polyline or a point under any placement the writer admits. In
 parameter space, a line or NURBS pcurve is placed under any affine map and a
-conic pcurve under a proper rigid motion. Every other similarity is written
-as a `CURVE_REPLICA` or `SURFACE_REPLICA` over the written basis. The half-turn
+conic pcurve under a proper rigid motion. A circle or ellipse pcurve under
+another placement, and a pcurve `C + A cos t + B sin t` that is neither, are
+written as the exact rational quadratic `B_SPLINE_CURVE_WITH_KNOTS` over the
+parameter range of the use, with at most a quarter turn in a span. Every other
+similarity is written as a `CURVE_REPLICA` or `SURFACE_REPLICA` over the
+written basis. The half-turn
 of a reversed cone chart is a proper rigid motion and follows the same rule.
 `CARTESIAN_TRANSFORMATION_OPERATOR_3D` states a similarity only. A procedural
 replica under another transform is written as its solved carrier, charged
@@ -2272,7 +2276,9 @@ Strict decode does not refuse this warning, because the relation transfers the
 source data with its verification status. A finite sample set can miss a
 divergent interval or a lower-residual basin. A stale
 finite trim therefore keeps a recovered interval only on the coedge use, and an
-unbounded candidate uses the same witness rule.
+unbounded candidate uses the same witness rule. The coedge use also states the
+recovered interval of an untrimmed carrier when the ends of the carrier's knot
+domain, in the `curve_3d` direction, miss the vertices by more than that bound.
 
 Endpoint search failure or an endpoint residual outside the bound omits the
 optional relation and reports `topology.pcurve-endpoints-discontinuous`.

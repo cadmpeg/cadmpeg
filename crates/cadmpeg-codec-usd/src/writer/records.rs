@@ -11,6 +11,7 @@ use cadmpeg_ir::math::portable::Portable;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::eval::edge_range::{is_full_turn, whole_range};
+use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -19,10 +20,10 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, IncreasingParameterInterval, LoopBoundary,
-    LoopRing, Sense,
+    LoopRing, PcurveUse, Sense,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::reference::ReferenceRule;
@@ -33,7 +34,7 @@ use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, FaceBatch};
 use super::brep::FaceMeshes;
 
 use crate::brep::convert::MAX_ARC_SPANS;
-use crate::brep::nurbs::{harmonic_arc, Nurbs};
+use crate::brep::nurbs::Nurbs;
 use crate::brep::{
     AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, EdgeRecord,
     FaceRecord, Form, Frame, LoopRecord, NurbsCurveRecord, NurbsSurfaceRecord, OrientedEdgeRecord,
@@ -1067,9 +1068,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             self.placed_skipped = true;
             return None;
         }
-        let range = use_
-            .parameter_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
+        let range = use_range(use_, &pcurve.geometry, None);
         let curve = pcurve_nurbs(&pcurve.geometry, range)?.map(|point| chart.apply(point));
         let vertex = self.vertex(&pole.vertex)?;
         let position = *self.brep.vertices.get(vertex)?;
@@ -1110,19 +1109,14 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             return None;
         };
         let pcurve = self.index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
-        // A use with no range runs on the edge's parameter range, in the
-        // coedge direction.
-        let range = use_
-            .parameter_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
-            .or_else(|| {
-                let [start, end] = *self.edge_ranges.get(&coedge.edge)?;
-                Some(if coedge.sense == Sense::Forward {
-                    [start, end]
-                } else {
-                    [end, start]
-                })
-            });
+        let edge_range = self.edge_ranges.get(&coedge.edge).map(|[start, end]| {
+            if coedge.sense == Sense::Forward {
+                [*start, *end]
+            } else {
+                [*end, *start]
+            }
+        });
+        let range = use_range(use_, &pcurve.geometry, edge_range);
         // On a plane, the edge curve in the plane frame is the trim of a
         // placed pcurve.
         if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && (planar || !self.placed) {
@@ -1130,13 +1124,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             return None;
         }
         if planar {
-            if let geometry @ (PcurveGeometry::Circle(_)
-            | PcurveGeometry::Ellipse(_)
-            | PcurveGeometry::Harmonic(_)) = &pcurve.geometry
-            {
-                let (center, a, b) = harmonic(geometry)?;
-                let [start, end] = range.unwrap_or([0.0, std::f64::consts::TAU]);
-                if let Some(analytic) = analytic_pcurve(center, a, b, [start, end]) {
+            if let Some(axes) = pcurve.geometry.harmonic_axes() {
+                let range = range.unwrap_or([0.0, std::f64::consts::TAU]);
+                if let Some(analytic) = analytic_pcurve(axes, range) {
                     self.brep.analytic_pcurves.push(analytic);
                     return Some((Catalog::Analytic, self.brep.analytic_pcurves.len() - 1));
                 }
@@ -1491,41 +1481,10 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
     }
 }
 
-/// The parameter-space center and axes `a`, `b` of a harmonic pcurve
-/// `center + cos t · a + sin t · b`.
-fn harmonic(geometry: &PcurveGeometry) -> Option<([f64; 2], [f64; 2], [f64; 2])> {
-    let pair = |point: cadmpeg_ir::math::Point2| [point.u, point.v];
-    match geometry {
-        PcurveGeometry::Circle(circle) => {
-            let radius = circle.radius().get();
-            Some((
-                pair(circle.center().get()),
-                pair(circle.x_axis().get()).map(|value| value * radius),
-                pair(circle.y_axis().get()).map(|value| value * radius),
-            ))
-        }
-        PcurveGeometry::Ellipse(ellipse) => Some((
-            pair(ellipse.center().get()),
-            pair(ellipse.x_axis().get()).map(|value| value * ellipse.major_radius().get()),
-            pair(ellipse.y_axis().get()).map(|value| value * ellipse.minor_radius().get()),
-        )),
-        PcurveGeometry::Harmonic(harmonic) => Some((
-            pair(harmonic.center().get()),
-            pair(harmonic.cosine().get()),
-            pair(harmonic.sine().get()),
-        )),
-        _ => None,
-    }
-}
-
-/// The analytic record of a harmonic pcurve whose axes are orthogonal, the
-/// first at least as long as the second.
-fn analytic_pcurve(
-    center: [f64; 2],
-    a: [f64; 2],
-    b: [f64; 2],
-    range: [f64; 2],
-) -> Option<AnalyticPcurve> {
+/// The analytic record of the pcurve `center + cos t · a + sin t · b` when its
+/// axes are orthogonal, the first at least as long as the second.
+fn analytic_pcurve(axes: [Point2; 3], range: [f64; 2]) -> Option<AnalyticPcurve> {
+    let [center, a, b] = axes.map(|point| [point.u, point.v]);
     let (length_a, length_b) = (a[0].portable_hypot(a[1]), b[0].portable_hypot(b[1]));
     if !(length_a > 0.0 && length_b > 0.0) {
         return None;
@@ -1731,77 +1690,98 @@ fn export_from<'ir>(
     })
 }
 
-/// The NURBS form of pcurve `geometry` on the directed parameter range
-/// `range`, traversed from its start to its end; on its whole domain when
-/// `range` is `None` or does not lie in the domain.
-pub(super) fn pcurve_nurbs(geometry: &PcurveGeometry, range: Option<[f64; 2]>) -> Option<Nurbs<2>> {
-    match geometry {
-        PcurveGeometry::Nurbs { nurbs } => {
-            let curve = Nurbs::<2> {
-                degree: usize::try_from(nurbs.degree()).ok()?,
-                knots: nurbs.knots().as_slice().to_vec(),
-                points: nurbs
-                    .control_points()
-                    .into_iter()
-                    .map(|point| [point.get().u, point.get().v])
-                    .collect(),
-                weights: nurbs.weights().map_or_else(
-                    || std::iter::repeat_n(1.0, nurbs.control_points().len()).collect(),
-                    |weights| weights.iter().map(|weight| weight.get()).collect(),
-                ),
-            };
-            let range = range.filter(|[start, end]| {
-                curve
-                    .domain()
-                    .is_some_and(|[low, high]| start.min(*end) >= low && start.max(*end) <= high)
-            });
-            match range {
-                None => Some(curve),
-                Some([start, end]) if start < end => {
-                    if Some([start, end]) == curve.domain() {
-                        Some(curve)
-                    } else {
-                        curve.segment(start, end)
-                    }
-                }
-                Some([start, end]) => curve.segment(end, start)?.reversed(),
-            }
-        }
-        PcurveGeometry::Line(line) => {
-            let [start, end] = range?;
-            let origin = line.origin().get();
-            let direction = *line.direction().as_raw();
-            let at = |t: f64| [origin.u + t * direction.u, origin.v + t * direction.v];
-            Some(Nurbs::<2> {
-                degree: 1,
-                knots: vec![0.0, 0.0, 1.0, 1.0],
-                points: vec![at(start), at(end)],
-                weights: vec![1.0, 1.0],
+/// The directed range of `geometry` on which a use runs: the range that it
+/// states, or else `edge`, the range of its edge in the coedge direction. The
+/// range of an edge that leaves the domain of the pcurve is on another
+/// parameter, and the use has no range.
+pub(super) fn use_range(
+    use_: &PcurveUse,
+    geometry: &PcurveGeometry,
+    edge: Option<[f64; 2]>,
+) -> Option<[f64; 2]> {
+    let stated = use_
+        .parameter_range
+        .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
+    stated.or_else(|| {
+        edge.filter(|[start, end]| {
+            bounded_domain(geometry).is_none_or(|[first, last]| {
+                first.min(last) <= start.min(*end) && start.max(*end) <= first.max(last)
             })
-        }
-        geometry @ (PcurveGeometry::Circle(_)
-        | PcurveGeometry::Ellipse(_)
-        | PcurveGeometry::Harmonic(_)) => {
-            let (center, a, b) = harmonic(geometry)?;
-            let [start, end] = range.unwrap_or([0.0, std::f64::consts::TAU]);
-            harmonic_arc(center, a, b, start, end)
-        }
-        PcurveGeometry::Transformed(placed) => {
-            let [[uu, uv, u0], [vu, vv, v0]] = placed.transform().affine_rows();
-            let determinant = uu * vv - uv * vu;
-            if !(determinant.is_finite() && determinant != 0.0) {
-                return None;
-            }
-            let basis = pcurve_nurbs(placed.basis(), range)?;
-            let placed = basis.map(|[u, v]| [uu * u + uv * v + u0, vu * u + vv * v + v0]);
-            placed
-                .points
-                .iter()
-                .flatten()
-                .all(|value| value.is_finite())
-                .then_some(placed)
+        })
+    })
+}
+
+/// The range of the outermost trim of `geometry`, or the domain of its spline.
+fn bounded_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
+    match geometry {
+        PcurveGeometry::Trimmed(trimmed) => Some(trimmed.parameter_range().endpoints()),
+        PcurveGeometry::Transformed(placed) => bounded_domain(placed.basis()),
+        PcurveGeometry::Nurbs { nurbs } => {
+            nurbs_pcurve_parameter_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
+                .map(IncreasingParameterInterval::endpoints)
         }
         _ => None,
+    }
+}
+
+/// The pcurve below the placements and trims of `geometry`, or `None` below a
+/// singular placement.
+fn pcurve_leaf(mut geometry: &PcurveGeometry) -> Option<&PcurveGeometry> {
+    loop {
+        geometry = match geometry {
+            PcurveGeometry::Transformed(placed) => {
+                let [[uu, uv, _], [vu, vv, _]] = placed.transform().affine_rows();
+                let determinant = uu * vv - uv * vu;
+                if !(determinant.is_finite() && determinant != 0.0) {
+                    return None;
+                }
+                placed.basis()
+            }
+            PcurveGeometry::Trimmed(trimmed) => trimmed.basis(),
+            leaf => return Some(leaf),
+        };
+    }
+}
+
+/// The NURBS form of pcurve `geometry` on the directed parameter range
+/// `range`, traversed from its start to its end. Without a range, it is the
+/// range of a trim, the domain of a spline, or one turn. A pcurve with no knots
+/// of its own takes one knot unit for each span.
+pub(super) fn pcurve_nurbs(geometry: &PcurveGeometry, range: Option<[f64; 2]>) -> Option<Nurbs<2>> {
+    let leaf = pcurve_leaf(geometry)?;
+    let [start, end] = range.or_else(|| bounded_domain(geometry)).or_else(|| {
+        let turn = [0.0, std::f64::consts::TAU];
+        geometry.harmonic_axes().map(|_| turn)
+    })?;
+    let nurbs = geometry
+        .to_nurbs([start.min(end), start.max(end)], MAX_ARC_SPANS)
+        .ok()?;
+    let mut knots = nurbs.knots().as_slice().to_vec();
+    if !matches!(leaf, PcurveGeometry::Nurbs { .. }) {
+        let mut joint = 0.0;
+        let mut last = *knots.first()?;
+        for knot in &mut knots {
+            if *knot != last {
+                last = *knot;
+                joint += 1.0;
+            }
+            *knot = joint;
+        }
+    }
+    let points = nurbs.control_points();
+    let curve = Nurbs::<2> {
+        degree: usize::try_from(nurbs.degree()).ok()?,
+        knots,
+        weights: nurbs.weights().map_or_else(
+            || std::iter::repeat_n(1.0, points.len()).collect(),
+            |weights| weights.iter().map(|weight| weight.get()).collect(),
+        ),
+        points: points.iter().map(|point| [point.u, point.v]).collect(),
+    };
+    if start <= end {
+        Some(curve)
+    } else {
+        curve.reversed()
     }
 }
 

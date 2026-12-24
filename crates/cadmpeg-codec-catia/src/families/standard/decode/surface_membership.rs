@@ -2,110 +2,67 @@
 //! Surface point witnesses for standard NURBS membership.
 
 use cadmpeg_core::convert::f64_from_index;
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
 use super::{
     NURBS_SURFACE_BACKTRACK_STEPS, NURBS_SURFACE_MAX_SEEDS, NURBS_SURFACE_MEMBERSHIP_TOLERANCE,
     NURBS_SURFACE_REFINEMENT_ITERATIONS, NURBS_SURFACE_SEEDS_PER_SPAN,
 };
 use crate::nurbs::{nearest_pole_parameters, nurbs_surface_parameter_domain};
+use cadmpeg_ir::eval::decode::nurbs_surface_point;
+use cadmpeg_ir::eval::foot::{rounding_at, surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::{finite_or_refusal, nurbs_surface_partials};
 use cadmpeg_ir::geometry::nurbs::bezier::{homogeneous_spans, split};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::units::FinitePoint2;
 
-fn nurbs_surface_point_distance(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    surface: &NurbsSurface,
-    point: Point3,
-    uv: Point2,
-) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
-    let Some(position) = cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, uv.u, uv.v),
-    )?
-    else {
-        return Ok(None);
-    };
-    let distance = position.distance(point);
-    Ok(distance.is_finite().then_some(distance))
+/// The distance from a surface at which `point` lies on it: the membership
+/// tolerance, or the rounding of coordinates that no longer resolve it.
+pub(super) fn membership_reach(point: Point3) -> f64 {
+    NURBS_SURFACE_MEMBERSHIP_TOLERANCE.max(rounding_at(point))
 }
 
+/// The distance from `point` to the place of `surface` nearest it that a
+/// search from `seed` finds.
 fn refine_nurbs_surface_point(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
     surface: &NurbsSurface,
     point: Point3,
     seed: Point2,
     domains: [[f64; 2]; 2],
-) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
-    let mut parameters = seed;
-    for iteration in 0..NURBS_SURFACE_REFINEMENT_ITERATIONS {
-        if iteration == 0 {
-            let Some(distance) = nurbs_surface_point_distance(ctx, surface, point, parameters)?
-            else {
-                return Ok(None);
-            };
-            if distance <= NURBS_SURFACE_MEMBERSHIP_TOLERANCE {
-                return Ok(Some(distance));
-            }
+) -> Result<Option<f64>, ResourceLimit> {
+    let Some(seed) = FinitePoint2::new(seed) else {
+        return Ok(None);
+    };
+    let search = FootSearch {
+        axes: domains.map(FootAxis::between),
+        steps: NURBS_SURFACE_REFINEMENT_ITERATIONS,
+        trials: NURBS_SURFACE_BACKTRACK_STEPS,
+        reach: membership_reach(point),
+    };
+    let foot = surface_foot(&search, point, seed.coordinates(), |[u, v]| {
+        let (u, v) = (u.get(), v.get());
+        let partials = finite_or_refusal(nurbs_surface_partials(ctx, surface, u, v))?;
+        if let Some(partials) = partials {
+            return Ok(Some(FootJet::from(partials)));
         }
-        let Some(partials) = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::nurbs_surface_partials(ctx, surface, parameters.u, parameters.v),
-        )?
-        else {
-            return Ok(None);
-        };
-        let current = partials.point.distance(point);
-        if !current.is_finite() {
-            return Ok(None);
-        }
-        if current <= NURBS_SURFACE_MEMBERSHIP_TOLERANCE {
-            return Ok(Some(current));
-        }
-        let residual = partials.point.vector_from(point);
-        let Some((u, v)) =
-            cadmpeg_ir::math::solve::least_squares_step(partials.du, partials.dv, residual)
-        else {
-            break;
-        };
-        let step = Point2::new(u.get(), v.get());
-        let mut scale = 1.0;
-        let mut accepted = None;
-        for _ in 0..NURBS_SURFACE_BACKTRACK_STEPS {
-            let candidate = Point2::new(
-                (parameters.u - scale * step.u).clamp(domains[0][0], domains[0][1]),
-                (parameters.v - scale * step.v).clamp(domains[1][0], domains[1][1]),
-            );
-            // Clamping or a stationary least-squares step can leave the same
-            // parameter pair. Re-evaluating it cannot improve this seed.
-            if candidate == parameters {
-                break;
-            }
-            let Some(distance) = nurbs_surface_point_distance(ctx, surface, point, candidate)?
-            else {
-                return Ok(None);
-            };
-            if distance <= current {
-                accepted = Some((candidate, distance));
-                break;
-            }
-            scale *= 0.5;
-        }
-        let Some((candidate, distance)) = accepted else {
-            break;
-        };
-        parameters = candidate;
-        if distance <= NURBS_SURFACE_MEMBERSHIP_TOLERANCE {
-            return Ok(Some(distance));
-        }
-    }
-    nurbs_surface_point_distance(ctx, surface, point, parameters)
+        let point = finite_or_refusal(nurbs_surface_point(ctx, surface, u, v))?;
+        Ok::<_, ResourceLimit>(point.map(|point| FootJet {
+            point,
+            partials: None,
+        }))
+    })?;
+    Ok(foot.map(|foot| foot.distance))
 }
 
 /// Whether the refinement that starts at the pole nearest to `point` reaches
 /// the membership tolerance. A `false` result proves nothing.
 pub(super) fn nearest_pole_witnesses_point(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
     surface: &NurbsSurface,
     point: Point3,
-) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<bool, ResourceLimit> {
     let (Some(seed), Some(domains)) = (
         nearest_pole_parameters(surface, point),
         nurbs_surface_parameter_domain(surface),
@@ -118,15 +75,15 @@ pub(super) fn nearest_pole_witnesses_point(
     );
     Ok(
         refine_nurbs_surface_point(ctx, surface, point, seed, domains)?
-            .is_some_and(|distance| distance <= NURBS_SURFACE_MEMBERSHIP_TOLERANCE),
+            .is_some_and(|distance| distance <= membership_reach(point)),
     )
 }
 
 pub(super) fn nurbs_surface_witness_distance(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
     surface: &NurbsSurface,
     point: Point3,
-) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<Option<f64>, ResourceLimit> {
     let Some(domains) = nurbs_surface_parameter_domain(surface) else {
         return Ok(None);
     };
@@ -161,7 +118,7 @@ pub(super) fn nurbs_surface_witness_distance(
         return Ok(None);
     };
     let mut best: Option<f64> = None;
-    let mut consider = |seed: Point2| -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+    let mut consider = |seed: Point2| -> Result<Option<f64>, ResourceLimit> {
         if let Some(distance) = refine_nurbs_surface_point(ctx, surface, point, seed, domains)? {
             best = Some(best.map_or(distance, |previous| {
                 if previous.total_cmp(&distance).is_le() {
@@ -170,7 +127,7 @@ pub(super) fn nurbs_surface_witness_distance(
                     distance
                 }
             }));
-            if distance <= NURBS_SURFACE_MEMBERSHIP_TOLERANCE {
+            if distance <= membership_reach(point) {
                 return Ok(Some(distance));
             }
         }

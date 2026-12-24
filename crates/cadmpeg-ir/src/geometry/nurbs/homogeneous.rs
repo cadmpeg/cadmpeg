@@ -282,6 +282,13 @@ impl HomogeneousSpline {
         homogeneous_spans(index_from_u32(self.degree), &self.knots, &self.poles)
     }
 
+    /// Whether `range` is the whole of this spline, clamped at both ends.
+    fn is_clamped_over(&self, range: [f64; 2]) -> bool {
+        !self.periodic
+            && self.domain() == range
+            && [self.knots.first(), self.knots.last()] == [Some(&range[0]), Some(&range[1])]
+    }
+
     /// The clamped part of this spline over `range`, which becomes its domain.
     ///
     /// An end of the range within `slack` of a knot, relative to the largest
@@ -566,15 +573,27 @@ impl NurbsCurve {
     /// Refuses a range that has no part of the curve.
     pub fn restricted(&self, range: [f64; 2], slack: f64) -> Result<Self, RestrictionError> {
         let spline = HomogeneousSpline::from(self);
-        let ends = [spline.knots.first(), spline.knots.last()];
-        if !self.periodic()
-            && spline.domain() == range
-            && ends == [Some(&range[0]), Some(&range[1])]
-        {
+        if spline.is_clamped_over(range) {
             return Ok(self.clone());
         }
-        let part = spline.restricted(range, slack)?;
-        Ok(part.into_curve()?)
+        Ok(spline.restricted(range, slack)?.into_curve()?)
+    }
+}
+
+impl PcurveNurbs {
+    /// The clamped part of this pcurve over `range`, as
+    /// [`HomogeneousSpline::restricted`] cuts it. The whole of a clamped pcurve
+    /// is that pcurve.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a range that has no part of the pcurve.
+    pub fn restricted(&self, range: [f64; 2], slack: f64) -> Result<Self, RestrictionError> {
+        let spline = HomogeneousSpline::from(self);
+        if spline.is_clamped_over(range) {
+            return Ok(self.clone());
+        }
+        Ok(spline.restricted(range, slack)?.into_pcurve()?)
     }
 }
 
