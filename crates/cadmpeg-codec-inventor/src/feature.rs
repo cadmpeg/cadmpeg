@@ -6436,8 +6436,6 @@ pub(crate) mod tests {
             ))
             .expect("identity grammar"),
             owner: None,
-            source_ordinal: raw.identity.record_ordinal,
-            closure_ordinal: raw.identity.record_ordinal,
             name: raw.name.clone(),
             expression: String::new(),
             dependencies: Vec::new(),
