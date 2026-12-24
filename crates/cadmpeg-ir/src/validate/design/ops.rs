@@ -190,6 +190,9 @@ fn check_operation(
         }
         FeatureOperation::Combine(combine) => body::check_combine(site, combine, findings),
         FeatureOperation::Split(split) => body::check_split(site, split, findings),
+        FeatureOperation::ReverseBodies(reverse) => {
+            body::check_reverse_bodies(site, reverse, findings);
+        }
         FeatureOperation::TransformBodies(transform) => {
             body::check_transform_bodies(site, transform, findings);
         }
