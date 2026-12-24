@@ -212,8 +212,7 @@ fn link(assembly: &Objects<'_>, embedded: &Objects<'_>, part: &[u8]) -> Option<L
     )
     .ok()?
     .try_inverse_affine()
-    .ok()
-    .filter(Transform::is_proper_rigid)?;
+    .ok()?;
     Some(Link {
         occurrence: occurrence_id(occurrence),
         to_prototype,

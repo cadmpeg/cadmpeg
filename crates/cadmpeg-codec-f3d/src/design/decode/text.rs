@@ -41,6 +41,23 @@ pub(in crate::design::decode) fn fixed_guid_ascii(
     Some((guid, end))
 }
 
+/// The UUID of `text`, whose UTF-16 code units start at `units_at`, without
+/// the enclosing braces of the 38-code-unit spelling, and the byte offset of
+/// its first UUID code unit.
+pub(in crate::design::decode) fn unbraced_guid(
+    text: String,
+    units_at: usize,
+) -> Option<(String, usize)> {
+    match text
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    {
+        Some(inner) if inner.len() == 36 => Some((inner.to_owned(), units_at.checked_add(2)?)),
+        Some(_) => None,
+        None => Some((text, units_at)),
+    }
+}
+
 /// Read a fixed-width relaxed GUID into its native value after code-unit validation.
 pub(in crate::design::decode) fn fixed_relaxed_guid_text(
     bytes: &[u8],

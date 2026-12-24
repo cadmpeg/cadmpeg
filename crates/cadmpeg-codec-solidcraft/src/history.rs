@@ -18,13 +18,11 @@ mod assembly;
 mod bind;
 mod constraints;
 mod expr;
-mod fit;
 mod make;
 pub(crate) mod names;
 mod operations;
 mod sketch;
 
-use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -35,7 +33,7 @@ use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, F
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
-use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, NameTable, TopoName};
@@ -52,12 +50,14 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
+use cadmpeg_ir::design::regions::linear_form::LinearForm;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeReal};
+use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
@@ -66,7 +66,7 @@ use serde_json::{Map, Value};
 use crate::loss::SolidcraftLossCode;
 use constraints::DimensionParameter;
 use expr::{Kind, Scope};
-use sketch::{dot, Frame, V3};
+use sketch::{Frame, V3};
 
 /// What decoding the history gave.
 #[derive(Debug, Default)]
@@ -250,6 +250,9 @@ impl Tally {
         losses
     }
 }
+
+/// A revolve profile within this distance of its axis, in millimetres, is on it.
+pub(crate) const PROFILE_ON_AXIS_MM: f64 = 1.0e-9;
 
 /// How far past a full turn a revolve angle may round and still be one.
 const FULL_TURN_ROUNDING: f64 = 1.0e-12;
@@ -626,7 +629,8 @@ fn unit_of(kind: Kind, declared: Option<&str>) -> Option<Unit> {
         Kind::Angle => UnitSymbol::Rad,
         Kind::Unitless => return None,
     };
-    expr::single_unit(declared.and_then(expr::symbol).unwrap_or(default))
+    let symbol = declared.and_then(expr::symbol).unwrap_or(default);
+    Some(Unit::from(symbol))
 }
 
 fn value_kind(kind: Kind) -> ValueKind {
@@ -637,49 +641,29 @@ fn value_kind(kind: Kind) -> ValueKind {
     })
 }
 
-/// A native expression must carry text, so a lone reference goes in `unplaced`.
-fn source_expression(text: &str, references: &BTreeSet<String>) -> Result<Expression, CodecError> {
+/// The source text `text`, which reads the parameters `references`.
+fn source_expression(text: &str, references: &BTreeSet<String>) -> Expression {
+    let reference = |name: &str| ParameterRef {
+        target: RefTarget::Parameter(make::parameter_id(name)),
+        through: None,
+    };
     let word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut tokens = Vec::new();
-    let mut literal = String::new();
-    let mut rest = text;
-    while let Some(first) = rest.chars().next() {
-        let length = if word(first) {
-            rest.find(|c| !word(c)).unwrap_or(rest.len())
-        } else {
-            first.len_utf8()
-        };
-        let (token, tail) = rest.split_at(length);
-        if references.contains(token) {
-            if !literal.is_empty() {
-                tokens.push(ExpressionToken::Text(std::mem::take(&mut literal)));
-            }
-            tokens.push(ExpressionToken::Reference(ParameterRef {
-                target: RefTarget::Parameter(make::parameter_id(token)),
-                through: None,
-            }));
-        } else {
-            literal.push_str(token);
-        }
-        rest = tail;
-    }
-    if !literal.is_empty() {
-        tokens.push(ExpressionToken::Text(literal));
-    }
-    let mut unplaced = Vec::new();
-    if matches!(tokens.as_slice(), [ExpressionToken::Reference(_)]) {
-        if let Some(ExpressionToken::Reference(reference)) = tokens.pop() {
-            tokens.push(ExpressionToken::Text(text.to_owned()));
-            unplaced.push(reference);
+    let mut placed = Vec::new();
+    let mut at = 0;
+    while let Some(start) = text[at..].find(word).map(|offset| at + offset) {
+        at = text[start..]
+            .find(|c| !word(c))
+            .map_or(text.len(), |offset| start + offset);
+        if references.contains(&text[start..at]) {
+            placed.push((start..at, reference(&text[start..at])));
         }
     }
-    Ok(Expression::Source {
-        dialect: ExpressionDialect::Native(
-            make::text("solidcraft").ok_or_else(|| malformed("the dialect name is blank"))?,
-        ),
-        tokens,
-        unplaced,
-    })
+    Expression::source(
+        ExpressionDialect::Native(cadmpeg_core::nonblank_const!("solidcraft")),
+        text,
+        placed,
+        references.iter().map(|name| reference(name)),
+    )
 }
 
 impl Walk<'_, '_> {
@@ -794,7 +778,7 @@ impl Walk<'_, '_> {
                 },
                 definition: ParameterDefinition::Expression(match node {
                     Some(node) => Expression::Neutral(Neutral(node)),
-                    None => source_expression(text, &references)?,
+                    None => source_expression(text, &references),
                 }),
                 value: if let Some(integer) = integer {
                     Some(ParameterValue::Integer(integer))
@@ -831,12 +815,9 @@ impl Walk<'_, '_> {
                     "definition",
                     Exactness::Inferred,
                 )?;
-                ParameterDefinition::Expression(match NonNegativeReal::new(parameter.value) {
-                    Some(value) => Expression::Neutral(Neutral(Node::Number {
-                        value,
-                        unit: unit.clone(),
-                    })),
-                    None => source_expression(&parameter.value.to_string(), &BTreeSet::new())?,
+                ParameterDefinition::Expression(match Node::stored(parameter.value, unit.clone()) {
+                    Some(literal) => Expression::Neutral(Neutral(literal)),
+                    None => source_expression(&parameter.value.to_string(), &BTreeSet::new()),
                 })
             };
             self.ir.design.parameters.push(DesignParameter {
@@ -1023,13 +1004,6 @@ fn linked_length(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<L
     bind::length_link(scope, expr, stored).or_else(|| make::length(stored))
 }
 
-fn between<Q>(start: Limit<Q>, end: Limit<Q>) -> Span<Q> {
-    Span::Between {
-        start: Box::new(start),
-        end: Box::new(end),
-    }
-}
-
 fn extrude(
     record: &Value,
     scope: &Scope,
@@ -1093,21 +1067,17 @@ fn extrude(
     let span = if symmetric {
         match distance {
             Some(distance) => {
-                // A per-side distance is stored as the total, so only a
-                // positive total names the parameter that was stored.
-                let amount = if total && distance > 0.0 {
-                    linked_length(scope, distance_expr?, distance)?
+                let measure = if total {
+                    SymmetricMeasure::Total
                 } else {
-                    let total_length = if total { distance } else { 2.0 * distance };
-                    make::length(total_length.abs())?
+                    SymmetricMeasure::PerSide
                 };
-                Span::Symmetric {
-                    amount: Some(amount),
-                    measure: Some(SymmetricMeasure::Total),
-                    limit: None,
-                }
+                Span::symmetric(
+                    linked_length(scope, distance_expr?, distance.abs())?,
+                    measure,
+                )
             }
-            None => between(termination()?, termination()?),
+            None => Span::between(termination()?, termination()?),
         }
     } else if let Some(second) = second {
         let second = second?;
@@ -1145,18 +1115,18 @@ fn extrude(
                 } else {
                     return None;
                 }
-                between(
+                Span::between(
                     Limit::Amount(linked_length(scope, distance2, start_abs)?),
                     Limit::Amount(linked_length(scope, distance_expr?, end_abs)?),
                 )
             }
-            None => between(
+            None => Span::between(
                 Limit::Amount(linked_length(scope, distance2, second.abs())?),
                 termination()?,
             ),
         }
     } else {
-        between(Limit::AtOrigin, termination()?)
+        Span::one_side(termination()?)
     };
     Some(FeatureOperation::Extrude(Box::new(Extrude {
         profile: operations::profile(record, sketch)?,
@@ -1266,75 +1236,99 @@ fn revolve(
         return None;
     }
     let (origin, axis) = revolve_axis(record.get("axis")?, frame, body, points)?;
-    // The sweep leaves the profile along the sketch normal: the rotation
-    // axis is the axis or its reverse, whichever turns the profile's centre
-    // toward the normal.
-    let profile_points: Vec<V3> = points
-        .iter()
-        .flatten()
-        .filter(|point| point.id != "origin")
-        .map(|point| frame.world(point.pos))
-        .collect();
-    let count = profile_points.iter().fold(0.0, |count, _| count + 1.0);
-    if count == 0.0 {
-        return None;
+    let direction = make::unit3(axis)?;
+    let toward_normal = LinearForm::toward_normal(
+        &make::frame_value(frame)?,
+        make::point3(origin)?.get(),
+        *direction.as_raw(),
+    );
+    let ranges = profile_ranges(record, body, points, toward_normal)?;
+    let mut reversed = turns_from_normal(&ranges);
+    let mut angle = scope.eval_json(record.get("angle")?, Kind::Angle)?;
+    let second = record.get("angle2").filter(|value| !value.is_null());
+    if angle < 0.0 && second.is_none() {
+        reversed = !reversed;
+        angle = -angle;
     }
-    let centre = profile_points.iter().fold([0.0; 3], |sum, point| {
-        [
-            sum[0] + point[0] / count,
-            sum[1] + point[1] / count,
-            sum[2] + point[2] / count,
-        ]
-    });
-    let length = dot(axis, axis).sqrt();
-    if length.is_nan() || length <= 0.0 {
-        return None;
-    }
-    let unit = [axis[0] / length, axis[1] / length, axis[2] / length];
-    let offset = [
-        centre[0] - origin[0],
-        centre[1] - origin[1],
-        centre[2] - origin[2],
-    ];
-    let along = dot(offset, unit);
-    let radial = [
-        offset[0] - unit[0] * along,
-        offset[1] - unit[1] * along,
-        offset[2] - unit[2] * along,
-    ];
-    let rotation = if dot(cross(unit, radial), frame.normal()) < 0.0 {
-        [-unit[0], -unit[1], -unit[2]]
-    } else {
-        unit
-    };
-    let angle = scope.eval_json(record.get("angle")?, Kind::Angle)?;
     let turn = |angle: f64| {
         (angle > 0.0 && angle <= TAU + FULL_TURN_ROUNDING)
             .then(|| make::angle(angle.min(TAU)))
             .flatten()
     };
     let span = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
-        Span::Symmetric {
-            amount: Some(turn(angle)?),
-            measure: Some(SymmetricMeasure::Total),
-            limit: None,
-        }
-    } else if let Some(second) = record.get("angle2").filter(|value| !value.is_null()) {
+        Span::symmetric(turn(angle)?, SymmetricMeasure::Total)
+    } else if let Some(second) = second {
         let second = scope.eval_json(second, Kind::Angle)?;
-        between(Limit::Amount(turn(second)?), Limit::Amount(turn(angle)?))
+        Span::between(Limit::Amount(turn(second)?), Limit::Amount(turn(angle)?))
     } else {
-        between(Limit::AtOrigin, Limit::Amount(turn(angle)?))
+        Span::one_side(Limit::Amount(turn(angle)?))
     };
     Some(FeatureOperation::Revolve(Box::new(Revolve {
         profile: operations::profile(record, sketch)?,
         loops: operations::loop_nesting(record),
-        axis: Some(make::axis(origin, rotation)?),
+        axis: Some(make::axis(
+            origin,
+            if reversed { axis.map(|c| -c) } else { axis },
+        )?),
         span: Some(span),
         fit: None,
         output: make::output(record, bodies),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
+}
+
+/// Whether a positive turn about an axis moves the centre of a profile against
+/// the normal of its sketch, where `ranges` holds the least and the greatest
+/// value of [`LinearForm::toward_normal`] on each curve that bounds the
+/// profile. The sum of these values has the sign of the side of the centre. A
+/// centre on the axis turns toward the normal.
+pub(crate) fn turns_from_normal(ranges: &[[f64; 2]]) -> bool {
+    ranges.iter().flatten().sum::<f64>() < -PROFILE_ON_AXIS_MM
+}
+
+/// The least and the greatest value that `form` has on each curve that bounds
+/// the profiles of a revolve. `None` where no curve has them.
+fn profile_ranges(
+    record: &Value,
+    sketch: &Value,
+    points: &[Option<sketch::SketchPoint>],
+    form: LinearForm,
+) -> Option<Vec<[f64; 2]>> {
+    let loops = record.pointer("/profiles/loops").and_then(Value::as_array);
+    let chosen = loops.map(|loops| {
+        loops
+            .iter()
+            .filter_map(Value::as_array)
+            .flatten()
+            .filter_map(|curve| curve.get("curve").unwrap_or(curve).as_str())
+            .collect::<BTreeSet<_>>()
+    });
+    let bounds = |curve: &Value| {
+        let flag = |name: &str| curve.get(name).and_then(Value::as_bool) == Some(true);
+        match &chosen {
+            Some(chosen) => curve
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| chosen.contains(id)),
+            None => !flag("construction") && !flag("centerline") && !flag("infinite"),
+        }
+    };
+    let curves = sketch.get("curves")?.as_array()?;
+    let ranges = curves
+        .iter()
+        .filter(|curve| bounds(curve))
+        .filter_map(|curve| {
+            let geometry = sketch::curve_geometry(curve, points);
+            geometry
+                .and_then(|geometry| form.range(&geometry))
+                .or_else(|| {
+                    let points = sketch::point_list(curve, points)?;
+                    form.hull(points.into_iter().map(|[u, v]| Point2 { u, v }))
+                })
+        })
+        .collect::<Vec<_>>();
+    (!ranges.is_empty()).then_some(ranges)
 }
 
 /// A placement whose z axis is `axis` and whose origin is `origin`.

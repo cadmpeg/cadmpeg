@@ -11,7 +11,7 @@ use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::flange::{Flange, FlangeKind};
-use super::operands::{self, boolean, enumeration, same, sheet, PlateForm};
+use super::operands::{self, enumeration, same, sheet, PlateForm};
 use super::projection::{self, Members};
 use super::refusal::{require, PlateRefusal, Refuse};
 use super::style::Style;
@@ -34,8 +34,6 @@ const INTERNAL_CM_TO_MM: f64 = 10.0;
 
 /// Plate slots that the contour form requires null.
 const RESERVED_SLOTS: [usize; 3] = [5, 6, 14];
-/// Plate slots and the bend slots that repeat them.
-const BEND_SHARED: [(usize, usize); 5] = [(7, 0), (4, 3), (10, 4), (11, 7), (15, 9)];
 /// Plate slots and the corner slots that repeat them.
 const CORNER_SHARED: [(usize, usize); 4] = [(9, 0), (12, 3), (0, 4), (15, 6)];
 
@@ -416,28 +414,15 @@ pub(crate) fn operands<'a>(
         ContourRefusal::PartOperation,
     )?;
     require(
-        property(slots[0]).is_some_and(|selection| {
-            selection.identity.type_id.as_str()
-                == crate::pmdc::type_id_string(crate::feature::PLATE_PROFILE_SELECTION_TYPE)
-                && matches!(
-                    selection.kind,
-                    PmDcFeaturePropertyKind::ProfileSelection { value: 0, .. }
-                )
-        }),
+        operands::profile_selection(property(slots[0])),
         ContourRefusal::ProfileSelection,
     )?;
     require(
-        matches!(
-            property(slots[7]).map(|p| &p.kind),
-            Some(PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::EdgeCollection,
-                items,
-            }) if items.references().is_empty()
-        ),
+        operands::empty_edge_collection(property(slots[7])),
         ContourRefusal::EdgeCollection,
     )?;
     require(
-        feature_dimensions(property(slots[8])),
+        operands::feature_dimensions(property(slots[8])),
         ContourRefusal::FeatureDimensions,
     )?;
     require(
@@ -445,9 +430,7 @@ pub(crate) fn operands<'a>(
         ContourRefusal::CornerControl,
     )?;
     require(
-        property(slots[13])
-            .and_then(sheet)
-            .is_some_and(|kind| matches!(kind, SheetMetalProperty::PlateControl { value: 0 })),
+        operands::plate_control(property(slots[13])),
         ContourRefusal::PlateControl,
     )?;
     let Some(SheetMetalProperty::ContourAttachment {
@@ -469,9 +452,7 @@ pub(crate) fn operands<'a>(
         return Err(ContourRefusal::AttachmentControl);
     };
     require(
-        [*control, *first_option, *second_option]
-            .iter()
-            .all(|&reference| property(reference).and_then(boolean) == Some(false)),
+        operands::all_false([*control, *first_option, *second_option], &property),
         ContourRefusal::AttachmentBoolean,
     )?;
     require(
@@ -524,7 +505,7 @@ pub(crate) fn operands<'a>(
         .and_then(|v| NonNegativeLength::try_from(v).ok())
         .refuse(ContourRefusal::Radius)?;
     require(
-        bend_repeats(plate, bend, *thickness, *radius, &property),
+        operands::collection_bend(plate, bend, *radius, *thickness, &property),
         ContourRefusal::Bend,
     )?;
     require(
@@ -556,46 +537,6 @@ fn plate_side(property: Option<&PmDcFeatureProperty>) -> Option<PlateSide> {
     }
 }
 
-fn feature_dimensions(property: Option<&PmDcFeatureProperty>) -> bool {
-    matches!(
-        property.map(|p| &p.kind),
-        Some(PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::FeatureDimensions,
-            ..
-        })
-    )
-}
-
-/// Whether the 11-property bend repeats the plate operands, the attachment
-/// thickness in slot 2, and the attachment radius in slot 1.
-fn bend_repeats<'a>(
-    plate: &PmDcFeature,
-    bend: &PmDcFeature,
-    thickness: PmDcReference,
-    radius: PmDcReference,
-    property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> bool {
-    let p = plate.properties.references();
-    let b = bend.properties.references();
-    b.len() == PlateForm::Collection.bend_count()
-        && plate.identity.segment_token == bend.identity.segment_token
-        && BEND_SHARED
-            .iter()
-            .all(|&(left, right)| same(p[left], b[right]))
-        && same(b[1], radius)
-        && same(b[2], thickness)
-        && b[5].index() == 0
-        && feature_dimensions(property(b[6]))
-        && matches!(
-            property(b[8]).and_then(sheet),
-            Some(SheetMetalProperty::BendControl {
-                value: 6,
-                state: Some(1)
-            })
-        )
-        && property(b[10]).and_then(boolean) == Some(true)
-}
-
 /// Whether the seven-property corner repeats the plate corner control,
 /// attachment selection, profile selection, and result collection.
 fn corner_repeats<'a>(
@@ -612,7 +553,7 @@ fn corner_repeats<'a>(
             .all(|&(left, right)| same(p[left], c[right]))
         && c[1].index() == 0
         && c[5].index() == 0
-        && feature_dimensions(property(c[2]))
+        && operands::feature_dimensions(property(c[2]))
 }
 
 /// The plate, bend, and corner records of `members`.

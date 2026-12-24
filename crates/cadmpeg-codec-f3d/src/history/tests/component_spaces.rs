@@ -186,7 +186,7 @@ fn historical_recipe_join_unions_fragments_without_raw_selector_equality() {
             token: "rim".into(),
             token_integer: 0,
             discriminator: 0,
-            design_references: references,
+            design_references: references.into(),
             ordinal: 0,
         }
     };

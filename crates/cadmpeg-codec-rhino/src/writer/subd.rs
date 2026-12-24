@@ -640,8 +640,7 @@ fn reflect_symmetry(plane: [f64; 4]) -> Result<Vec<u8>, CodecError> {
     super::crc_chunk_with_direct(ANONYMOUS, &symmetry, &direct)
 }
 
-/// `cage` with its vertices placed by `transform`, the placement of the body
-/// that holds it.
+/// `cage` placed by `transform`, the placement of the body that holds it.
 pub(super) fn placed(
     cage: &SubdCage,
     transform: Option<Transform>,
@@ -649,27 +648,9 @@ pub(super) fn placed(
     let Some(transform) = transform else {
         return Ok(Cow::Borrowed(cage));
     };
-    let points = cage
-        .vertices()
-        .iter()
-        .map(|vertex| {
-            transform.apply_point(vertex.point().get()).ok_or_else(|| {
-                CodecError::NotImplemented(
-                    "a cage vertex leaves the finite range under the body placement".into(),
-                )
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut placed = cage.clone();
-    placed
-        .edit_vertices(|vertices| {
-            for (vertex, point) in vertices.iter_mut().zip(points) {
-                vertex.set_point(point);
-            }
-            Ok(())
-        })
-        .map_err(|error| CodecError::NotImplemented(error.to_string()))?;
-    Ok(Cow::Owned(placed))
+    crate::subd::placed(cage, transform)
+        .map(Cow::Owned)
+        .map_err(|error| CodecError::NotImplemented(error.to_string()))
 }
 
 /// The control-net bounding box as `ON_BoundingBox` writes it: the minimum

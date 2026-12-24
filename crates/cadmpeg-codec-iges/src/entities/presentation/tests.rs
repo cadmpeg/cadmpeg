@@ -5,6 +5,7 @@ use crate::test_support::{
     assert_lossless, code_count, code_has_text, decode, directory_target, iges_arena, record_where,
     reports_text, source_tag,
 };
+use cadmpeg_test_support::appearance::shown_color;
 use std::collections::BTreeMap;
 
 use crate::global::GlobalTable;
@@ -393,8 +394,8 @@ fn decode_applies_standard_body_color_and_face_color_override() {
         .find(|body| body.id.as_str() == "iges:model:body#D11")
         .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
     assert_eq!(
-        body.color,
-        Some(cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0).expect("valid color"))
+        shown_color(result.ir(), &body.id),
+        cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0)
     );
     assert_eq!(body.visible, Some(true));
     let face = result
@@ -405,8 +406,8 @@ fn decode_applies_standard_body_color_and_face_color_override() {
         .find(|face| face.id.as_str() == "iges:model:face#D11:D9")
         .unwrap();
     assert_eq!(
-        face.color,
-        Some(cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0).expect("valid color"))
+        shown_color(result.ir(), &face.id),
+        cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0)
     );
     assert!(result
         .ir()

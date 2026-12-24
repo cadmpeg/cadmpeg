@@ -360,7 +360,7 @@
               "namespace": "nx"
             }
           },
-          "message": "parasolid#0 states 1 edge(s) whose trim limits bind to no range of their curve; each edge keeps its curve without a parameter range.",
+          "message": "parasolid#0 1 edge(s) state trim limits that bind to no range of their curve; each edge keeps its curve without a parameter range",
           "severity": "warning"
         },
         {

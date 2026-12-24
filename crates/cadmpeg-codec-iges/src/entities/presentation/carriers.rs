@@ -7,12 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::AppearanceBinding;
-use cadmpeg_ir::attributes::{AttributeValue, SourceAttribute};
-use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, AttributeId, IdentityKey, LayerId};
-use cadmpeg_ir::presentation::{CarrierRef, PresentationItem, PresentationLayer};
+use cadmpeg_ir::ids::{AppearanceId, IdentityKey, LayerId};
+use cadmpeg_ir::presentation::carriers::{CarrierRef, UsedCarriers, WireCarriers};
+use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{Color, ShellMember};
+use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
 use super::super::geometry::SourceSequences;
@@ -44,39 +43,15 @@ pub(super) fn state(
     ctx: &DecodeContext<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let used = UsedCarriers::of(ir);
-    let mut carriers = Vec::new();
-    for curve in &ir.geometry.curves {
-        let shown = !used.curves.contains(curve.id.as_str());
-        if let Some(sequence) = sources
+    let used = UsedCarriers::of(&ir.geometry, WireCarriers::Free);
+    let carriers = CarrierRef::all(&ir.geometry).filter_map(|(carrier, source)| {
+        let shown = !used.contains(carrier);
+        let sequence = sources
             .sequences
-            .curve(&curve.id)
-            .filter(|_| shown || is_iges_source(curve.source_object.as_ref()))
-        {
-            carriers.push((CarrierRef::Curve(curve.id.clone()), sequence, shown));
-        }
-    }
-    for surface in &ir.geometry.surfaces {
-        let shown = !used.surfaces.contains(surface.id.as_str());
-        if let Some(sequence) = sources
-            .sequences
-            .surface(&surface.id)
-            .filter(|_| shown || is_iges_source(surface.source_object.as_ref()))
-        {
-            carriers.push((CarrierRef::Surface(surface.id.clone()), sequence, shown));
-        }
-    }
-    for point in &ir.geometry.points {
-        let shown = !used.points.contains(point.id.as_str());
-        if let Some(sequence) = sources
-            .sequences
-            .point(&point.id)
-            .filter(|_| shown || is_iges_source(point.source_object.as_ref()))
-        {
-            carriers.push((CarrierRef::Point(point.id.clone()), sequence, shown));
-        }
-    }
-
+            .carrier(carrier)
+            .filter(|_| shown || is_iges_source(source))?;
+        Some((carrier, sequence, shown))
+    });
     let mut levels: BTreeMap<i64, Vec<PresentationItem>> = BTreeMap::new();
     for body in &ir.geometry.bodies {
         if let Some(entry) = sources
@@ -124,15 +99,10 @@ pub(super) fn state(
         }
         if let Some(label) = entity_label(entry) {
             ctx.charge_entities(1, "iges_geometry_presentation")?;
-            ir.model.attributes.push(SourceAttribute {
-                id: AttributeId::compose(
-                    &cadmpeg_ir::identity_namespace!("iges", "model", "attribute"),
-                    carrier.key(),
-                ),
-                target: carrier.attribute_target().into(),
-                name: "name".to_owned(),
-                values: vec![Some(AttributeValue::String(label.to_owned()))],
-            });
+            ir.model.attributes.push(carrier.name_attribute(
+                &cadmpeg_ir::identity_namespace!("iges", "model", "attribute"),
+                label,
+            ));
         }
         if !shown || entry.status.is_physically_dependent() {
             continue;
@@ -144,21 +114,13 @@ pub(super) fn state(
             }
             continue;
         };
-        super::appearance(ir, appearance.clone(), None, color, ctx)?;
+        super::appearance(&mut ir.model, appearance.clone(), None, color, ctx)?;
         ctx.charge_entities(1, "iges_geometry_presentation")?;
-        ir.model.appearance_bindings.push(AppearanceBinding {
-            id: AppearanceBindingId::compose(
-                &cadmpeg_ir::identity_namespace!("iges", "model", "appearance-binding"),
-                carrier.key(),
-            ),
-            target: carrier.appearance_target().into(),
+        ir.model.appearance_bindings.push(carrier.binding(
+            &cadmpeg_ir::identity_namespace!("iges", "model", "appearance-binding"),
             appearance,
-            precedence: None,
-            source_entity_id: None,
-            visible: (!visible).then_some(false),
-            channels: BTreeMap::new(),
-            native_ref: None,
-        });
+            (!visible).then_some(false),
+        ));
     }
     if hidden_without_color > 0 {
         losses.push(IgesLossCode::FreeGeometryBlankStatusNotStated.note(format!(
@@ -416,56 +378,4 @@ fn entity_label(entry: &DirectoryEntry) -> Option<&str> {
         .ok()
         .map(str::trim)
         .filter(|label| !label.is_empty())
-}
-
-/// The carriers that faces, coedges, and the edges and vertices of face
-/// topology name. A wire edge or free vertex of a shell is the topology of a
-/// free carrier, so its curve or point stays free.
-struct UsedCarriers<'a> {
-    curves: BTreeSet<&'a str>,
-    surfaces: BTreeSet<&'a str>,
-    points: BTreeSet<&'a str>,
-}
-
-impl<'a> UsedCarriers<'a> {
-    fn of(ir: &'a CadIr) -> Self {
-        let geometry = &ir.geometry;
-        let mut wire_edges = BTreeSet::new();
-        let mut free_vertices = BTreeSet::new();
-        for member in geometry.shells.iter().flat_map(|shell| &shell.members) {
-            match member {
-                ShellMember::WireEdge { id } => wire_edges.insert(id.as_str()),
-                ShellMember::FreeVertex { id } => free_vertices.insert(id.as_str()),
-                ShellMember::Subd { .. } => false,
-            };
-        }
-        let mut curves = BTreeSet::new();
-        for edge in &geometry.edges {
-            if wire_edges.contains(edge.id.as_str()) {
-                continue;
-            }
-            if let Some(curve) = edge.curve() {
-                curves.insert(curve.as_str());
-            }
-        }
-        for coedge in &geometry.coedges {
-            if let Some(use_curve) = &coedge.use_curve {
-                curves.insert(use_curve.curve.as_str());
-            }
-        }
-        Self {
-            curves,
-            surfaces: geometry
-                .faces
-                .iter()
-                .map(|face| face.surface.as_str())
-                .collect(),
-            points: geometry
-                .vertices
-                .iter()
-                .filter(|vertex| !free_vertices.contains(vertex.id.as_str()))
-                .map(|vertex| vertex.point.as_str())
-                .collect(),
-        }
-    }
 }

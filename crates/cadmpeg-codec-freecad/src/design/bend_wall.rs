@@ -20,7 +20,7 @@ use super::feature::ReadFeature;
 use super::operand::{Links, ReadSelection};
 use super::operation::ReadOperation;
 use super::v11::sketches::StoredSketch;
-use super::{placed, property, ObjectRecord, PropertyRecord};
+use super::{property, ObjectRecord, PropertyRecord};
 use crate::topology_transfer::TopologyOccurrence;
 
 /// The scalar properties that a wall states as dimensions.
@@ -726,7 +726,8 @@ impl<'a> StoredShapes<'a> {
     /// The surface of face `id`, in model coordinates.
     pub(super) fn surface(&self, id: &str) -> Option<Cow<'a, SolvedSurfaceGeometry>> {
         let face = self.faces.get(id)?;
-        placed::surface(self.surfaces.get(face.surface.as_str())?)
+        let surface = self.surfaces.get(face.surface.as_str())?;
+        surface.geometry.solved()?.flattened()
     }
 
     /// Compares `wall` with the shape of `object`, and states which end of its

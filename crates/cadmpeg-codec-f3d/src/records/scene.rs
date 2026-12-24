@@ -2,6 +2,7 @@
 //! Native display-override pose record definitions.
 
 use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Serialize};
 
 /// Instance name of the occurrence-placement record that places the root component.
@@ -10,7 +11,6 @@ pub(crate) const ROOT_INSTANCE_NAME: &[u8] = b"rootInstance";
 // resource-cap: MAX_PATH_ELEMENTS = 2
 pub(crate) const MAX_PATH_ELEMENTS: usize = 1024;
 const EPS_SCENE_ORTHONORMAL: f64 = 1e-6;
-const EPS_SCENE_DETERMINANT: f64 = 1e-6;
 
 pub(crate) fn valid_path_length(count: usize) -> bool {
     count < MAX_PATH_ELEMENTS && count.is_multiple_of(2)
@@ -32,29 +32,14 @@ impl TryFrom<[[f64; 4]; 4]> for SceneTransform {
     type Error = &'static str;
 
     fn try_from(matrix: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
-        if !matrix.iter().flatten().all(|value| value.is_finite())
-            || matrix[3] != [0.0, 0.0, 0.0, 1.0]
-        {
-            return Err("scene transform requires a finite affine matrix");
+        let transform = Transform::from_matrix(matrix)
+            .ok_or("scene transform requires a finite affine matrix")?;
+        if transform.rigid_deviation() > EPS_SCENE_ORTHONORMAL {
+            return Err("scene transform rotation must be orthonormal");
         }
-        for column in 0..3 {
-            for other in 0..=column {
-                let dot = (0..3)
-                    .map(|row| matrix[row][column] * matrix[row][other])
-                    .sum::<f64>();
-                let expected = if column == other { 1.0 } else { 0.0 };
-                if (dot - expected).abs() > EPS_SCENE_ORTHONORMAL {
-                    return Err("scene transform rotation must be orthonormal");
-                }
-            }
-        }
-        let determinant = matrix[0][0]
-            * (matrix[1][1] * matrix[2][2] - matrix[1][2] * matrix[2][1])
-            - matrix[0][1] * (matrix[1][0] * matrix[2][2] - matrix[1][2] * matrix[2][0])
-            + matrix[0][2] * (matrix[1][0] * matrix[2][1] - matrix[1][1] * matrix[2][0]);
-        if (determinant - 1.0).abs() > EPS_SCENE_DETERMINANT {
-            return Err("scene transform rotation must have determinant one");
-        }
+        transform
+            .nearest_rigid(EPS_SCENE_ORTHONORMAL)
+            .ok_or("scene transform rotation must have determinant one")?;
         Ok(Self(matrix))
     }
 }
