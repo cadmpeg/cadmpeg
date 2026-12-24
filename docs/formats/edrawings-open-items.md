@@ -131,8 +131,24 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### EDR-4065. Unmapped node user options and `configname` text slot
 
-**Question.** What do the `mbd_comp_name`, `showbits0`, `componentdescription`, and `defaulttransmission` user-option fields and the `configname` text slot of an instance node control?
+**Question.** What do the `showbits0` and `defaulttransmission` user-option fields and the `configname` text slot of an instance node control?
 
-**Known.** `edrawings.md` §3.9.1 and §3.11 document these fields on tree nodes in `edrawings:hsf-18-00` and `edrawings:hsf-19-00`. The scene builder reads only `name`, `defaultvisibility`, and `defaultcolor` from node user options and ignores all other keys and the `configname` slot.
+**Known.** `edrawings.md` §3.9.1 and §3.9.2 document the user-option fields on tree nodes. `componentdescription`, `componentreference`, `refconfigname`, `mbd_comp_name`, `fulldescriptionname`, `display name`, `hx3d_type`, `__step/productname`, `__step/productid`, and `defaultdisplaymode` are emitted as `SourceAttribute` records, and `axislineseg` binds hole markers to their occurrence. The decoder does not apply `showbits0`, `defaulttransmission`, or the `configname` slot.
 
-**Need.** Save assemblies with a changed component description, a changed transparency/transmission, a non-default configuration name, and changed `showbits0` or MBD component-name settings, one change per save. Compare the node user-option records and `configname` text slots.
+**Need.** Save assemblies with a changed transparency/transmission, a non-default configuration name, and changed `showbits0` settings, one change per save. Compare the node user-option records and `configname` text slots.
+
+### EDR-5300. Annotation dimension categories and face bindings
+
+**Question.** What exact annotation classes do the numeric `annotdimcategory` codes (`1`, `2`, `4`) represent, and how does `faceids` map to `swfaceid` shell attributes after coplanar face merging?
+
+**Known.** `dim_annot` child segments store `annotdimcategory=1:`, `annotdimcategory=2:`, and `annotdimcategory=4:0:` alongside `entitytype`, `faceids`, and `edgeendpts`. The decoder does not infer dimension kinds from `annotdimcategory` and targets the owning product definition while retaining `faceids` in `native_options`.
+
+**Need.** Save parts with one linear dimension, one reference dimension, one radial dimension, one angular dimension, one surface finish symbol, one datum, one geometric tolerance, and one note attached to a planar face, one change per save. Compare `annotdimcategory`, `entitytype`, `faceids`, and the matching `swfaceid` shell attributes.
+
+### EDR-5301. Narrow user-option code page
+
+**Question.** Which Windows code page encodes non-ASCII bytes in narrow `U` user-option records such as `massprops` `material=`?
+
+**Known.** `U` carries no code-page marker. Narrow `U` records contain non-ASCII bytes from Western European and East Asian locales; `0x16` carries UTF-16LE. The decoder assumes Latin-1 for narrow `U` and charges `edrawings/property.encoding-assumed` when a byte is `0x80` or above.
+
+**Need.** Save the same part with a non-ASCII material name under two distinct system locales and compare the `U` record bytes and the header metadata for any locale indicator.

@@ -8,11 +8,14 @@
 //! product definitions, and occurrences ([`emit`]). The stream stores display
 //! meshes only, so every body is a faceted B-rep.
 
+mod annotations;
 mod emit;
 mod shape;
 mod structure;
 mod tree;
 mod walk;
+
+pub(crate) use annotations::apply_package_extras;
 
 use std::collections::BTreeSet;
 
@@ -126,14 +129,8 @@ pub(crate) fn decode_body(
             )),
         )?);
     }
-    let annotation_objects = tree.annotation_object_count();
-    if annotation_objects > 0 {
-        losses.push(EdrawingsLossCode::AnnotationNotTransferred.note(format!(
-            "{annotation_objects} geometry and image side objects, the 2D annotation of the model, were read and not \
-             transferred (EDR-18)"
-        )));
-    }
     let transferred = emit::emit(ctx, &tree, &structure, ir, losses, given_up)?;
+    annotations::apply(ctx, &tree, ir, losses)?;
     ir.finalize();
     Ok(Ok(transferred))
 }

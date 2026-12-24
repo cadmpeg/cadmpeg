@@ -88,6 +88,9 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
             Err((cause, error)) => given_up.push(give_up_model(ctx, &package, cause, error)?),
         }
     }
+    if !ctx.container_only() {
+        crate::hsf::apply_package_extras(ctx, package.archive(), &mut ir, &mut losses)?;
+    }
     let mut source_fidelity = SourceFidelity::for_root(root);
     for part in given_up {
         losses.push(part.commit(ctx, &mut ir, &mut source_fidelity)?);

@@ -110,6 +110,11 @@ impl<'a> Package<'a> {
             .ok_or_else(|| CodecError::malformed("the eModel member escapes the package"))
     }
 
+    /// The opened archive snapshot.
+    pub(crate) fn archive(&self) -> &ArchiveSnapshot<'a> {
+        &self.archive
+    }
+
     /// Number of members.
     pub(crate) fn member_count(&self) -> usize {
         self.archive.entries().len()

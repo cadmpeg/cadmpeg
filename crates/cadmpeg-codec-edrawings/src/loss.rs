@@ -65,6 +65,31 @@ pub(crate) enum EdrawingsLossCode {
     StructureDisplayStatesDropped,
     /// An instance left no occurrence because none of its bodies was built.
     StructureOccurrenceDropped,
+    /// A narrow user option carries non-ASCII bytes whose code page is not
+    /// stated; Latin-1 decoding was assumed.
+    PropertyEncodingAssumed,
+    /// An attachment declared in the package manifest could not be embedded.
+    AttachmentNotTransferred,
+    /// A sketch picture carrier had no usable embedded image payload.
+    SketchBitmapNotTransferred,
+    /// Named views, annotation views, or zoom matrices have no neutral IR type.
+    SavedViewsDropped,
+    /// Global or segment cameras have no neutral IR type.
+    CamerasDropped,
+    /// Section plane records have no neutral IR type.
+    SectionPlanesDropped,
+    /// Review segments, comments, or markup archive members have no neutral IR
+    /// type.
+    MarkupsDropped,
+    /// Exploded view states have no neutral IR type in this decoder.
+    ExplodedStatesDropped,
+    /// Animation timelines have no neutral IR type.
+    AnimationsDropped,
+    /// Mass properties for configurations other than the primary one have no
+    /// separate target in the neutral model.
+    MassPropertiesConfigDropped,
+    /// Text side objects were not transferred as names or annotations.
+    TextNotTransferred,
 }
 }
 
@@ -91,6 +116,17 @@ impl EdrawingsLossCode {
             Self::StructureSubassemblyPlacementAssumed => "structure.subassembly-placement-assumed",
             Self::StructureDisplayStatesDropped => "structure.display-states-dropped",
             Self::StructureOccurrenceDropped => "structure.occurrence-dropped",
+            Self::PropertyEncodingAssumed => "property.encoding-assumed",
+            Self::AttachmentNotTransferred => "attachment.not-transferred",
+            Self::SketchBitmapNotTransferred => "annotation.sketch-bitmap-dropped",
+            Self::SavedViewsDropped => "annotation.saved-views-dropped",
+            Self::CamerasDropped => "annotation.cameras-dropped",
+            Self::SectionPlanesDropped => "annotation.section-planes-dropped",
+            Self::MarkupsDropped => "annotation.markups-dropped",
+            Self::ExplodedStatesDropped => "annotation.exploded-states-dropped",
+            Self::AnimationsDropped => "annotation.animations-dropped",
+            Self::MassPropertiesConfigDropped => "property.mass-properties-config-dropped",
+            Self::TextNotTransferred => "annotation.text-dropped",
         }
     }
 
@@ -115,7 +151,18 @@ impl EdrawingsLossCode {
             | Self::AnnotationNotTransferred
             | Self::StructureSubassemblyPlacementAssumed
             | Self::StructureDisplayStatesDropped
-            | Self::StructureOccurrenceDropped => Severity::Warning,
+            | Self::StructureOccurrenceDropped
+            | Self::PropertyEncodingAssumed
+            | Self::AttachmentNotTransferred
+            | Self::SketchBitmapNotTransferred
+            | Self::SavedViewsDropped
+            | Self::CamerasDropped
+            | Self::SectionPlanesDropped
+            | Self::MarkupsDropped
+            | Self::ExplodedStatesDropped
+            | Self::AnimationsDropped
+            | Self::MassPropertiesConfigDropped
+            | Self::TextNotTransferred => Severity::Warning,
         }
     }
 
@@ -126,17 +173,29 @@ impl EdrawingsLossCode {
             Self::ModelNoGeometry | Self::ModelShellInvalid | Self::GeometryDegenerateTriangles => {
                 LossTaxonomy::GeometryNotTransferred
             }
-            Self::ModelObjectInvalid | Self::StructureVisibilityInferred => {
-                LossTaxonomy::DecodeDiagnostic
-            }
+            Self::ModelObjectInvalid
+            | Self::StructureVisibilityInferred
+            | Self::PropertyEncodingAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryReconstructedFromMesh
             | Self::GeometryOpenBody
             | Self::GeometryBodyReversed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::StructurePlacementInvalid
             | Self::StructureSubassemblyPlacementAssumed
             | Self::StructureOccurrenceDropped => LossTaxonomy::AssemblyPlacementsNotTransferred,
-            Self::AnnotationNotTransferred => LossTaxonomy::ObjectRecordsUntransferred,
-            Self::StructureDisplayStatesDropped => LossTaxonomy::AttributesNotTransferred,
+            Self::AnnotationNotTransferred
+            | Self::SavedViewsDropped
+            | Self::CamerasDropped
+            | Self::SectionPlanesDropped
+            | Self::MarkupsDropped
+            | Self::ExplodedStatesDropped
+            | Self::AnimationsDropped => LossTaxonomy::ObjectRecordsUntransferred,
+            Self::StructureDisplayStatesDropped | Self::TextNotTransferred => {
+                LossTaxonomy::AttributesNotTransferred
+            }
+            Self::AttachmentNotTransferred | Self::SketchBitmapNotTransferred => {
+                LossTaxonomy::AssetNotTransferred
+            }
+            Self::MassPropertiesConfigDropped => LossTaxonomy::PhysicsNotTransferred,
             Self::AppearanceFaceColourReduced => LossTaxonomy::AppearanceReduced,
             Self::AppearanceOverrideDropped => LossTaxonomy::MaterialNotTransferred,
             Self::StreamTrailingBytes => LossTaxonomy::RecordNotTyped,
@@ -199,6 +258,17 @@ mod tests {
                 "structure.subassembly-placement-assumed",
                 "structure.display-states-dropped",
                 "structure.occurrence-dropped",
+                "property.encoding-assumed",
+                "attachment.not-transferred",
+                "annotation.sketch-bitmap-dropped",
+                "annotation.saved-views-dropped",
+                "annotation.cameras-dropped",
+                "annotation.section-planes-dropped",
+                "annotation.markups-dropped",
+                "annotation.exploded-states-dropped",
+                "annotation.animations-dropped",
+                "property.mass-properties-config-dropped",
+                "annotation.text-dropped",
             ]
         );
     }

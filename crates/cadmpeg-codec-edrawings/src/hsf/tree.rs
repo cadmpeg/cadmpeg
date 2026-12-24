@@ -493,6 +493,7 @@ impl<'a> SegmentTree<'a> {
     }
 
     /// Counts reopened side-object scopes holding image or geometry primitives.
+    #[cfg(test)]
     pub(super) fn annotation_object_count(&self) -> usize {
         self.reopened
             .values()
