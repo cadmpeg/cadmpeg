@@ -204,6 +204,8 @@ impl<'a> Objects<'a> {
                 hole_bodies.insert(record.id.clone(), ids.to_vec());
             }
         }
+        let mut revolutions = revolution_inputs(histories, lanes, part_version);
+        revolutions.add_walked_axes(histories, lanes, witnessed.exact_profiles);
         Ok(Self {
             hole_bodies,
             body_moves: move_body_translations(histories, lanes),
@@ -230,7 +232,7 @@ impl<'a> Objects<'a> {
             held,
             unread: HashSet::new(),
             profiles: adjacent_extrusion_profiles(histories, lanes),
-            revolutions: revolution_inputs(histories, lanes, part_version),
+            revolutions,
             witnessed,
             split_lines: split_line_projections(histories, lanes),
             sweeps,

@@ -2162,10 +2162,14 @@ pub(crate) fn decode_mesh_container(
                 entries: attribute
                     .groups
                     .iter()
-                    .map(|(key, guid)| crate::records::mesh::DesignMeshFaceGroup {
-                        key: *key,
-                        guid: guid.to_owned(),
-                    })
+                    .zip(&triangle_groups)
+                    .map(
+                        |((key, guid), group)| crate::records::mesh::DesignMeshFaceGroup {
+                            key: *key,
+                            guid: guid.to_owned(),
+                            unused: group.triangles.is_empty(),
+                        },
+                    )
                     .collect(),
             })
         });
@@ -3234,9 +3238,9 @@ mod tests {
             metadata
                 .entries
                 .iter()
-                .map(|entry| entry.key)
+                .map(|entry| (entry.key, entry.unused))
                 .collect::<Vec<_>>(),
-            [0, 1]
+            [(0, false), (1, false)]
         );
         assert_malformed(decode_mesh_container(&container_with_registry_and_groups(
             &TWO_TRIANGLE_VERTICES,
@@ -3925,9 +3929,9 @@ mod tests {
             metadata
                 .entries
                 .iter()
-                .map(|entry| (entry.key, entry.guid.as_str()))
+                .map(|entry| (entry.key, entry.guid.as_str(), entry.unused))
                 .collect::<Vec<_>>(),
-            [(0, GROUP_A), (1, GROUP_B)]
+            [(0, GROUP_A, false), (1, GROUP_B, true)]
         );
     }
 

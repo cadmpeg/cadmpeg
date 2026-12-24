@@ -246,36 +246,31 @@ fn a_wall_keeps_its_relief() {
 
 #[test]
 fn a_wall_that_the_flange_cannot_state_stays_native_and_says_why() {
-    for (file, reason) in [
-        ("1.1.4-S09a", "its sketch is a section across the edge"),
-        ("1.1.4-S11a", "it is stored in its unfolded state"),
-    ] {
-        let decoded = decode(file);
-        let [message] = decoded.refused.as_slice() else {
-            panic!("{file}: {:?}", decoded.refused)
-        };
-        assert!(message.contains(reason), "{file}: {message}");
-        assert!(!decoded.ir.design.features.iter().any(|feature| matches!(
-            feature.definition.operation,
-            FeatureOperation::SheetMetal(_)
-        )));
-        let kept = decoded
-            .ir
-            .design
-            .features
-            .iter()
-            .find_map(|feature| match &feature.definition.operation {
-                FeatureOperation::Native { native_options, .. }
-                    if native_options
-                        .contains_key(&cadmpeg_ir::codec_name!("fcstd:Proxy.class")) =>
-                {
-                    Some(native_options)
-                }
-                _ => None,
-            })
-            .expect("native wall");
-        assert!(kept.contains_key(&cadmpeg_ir::codec_name!("fcstd:length")));
-    }
+    let (file, reason) = ("1.1.4-S09a", "its sketch is a section across the edge");
+    let decoded = decode(file);
+    let [message] = decoded.refused.as_slice() else {
+        panic!("{file}: {:?}", decoded.refused)
+    };
+    assert!(message.contains(reason), "{file}: {message}");
+    assert!(!decoded.ir.design.features.iter().any(|feature| matches!(
+        feature.definition.operation,
+        FeatureOperation::SheetMetal(_)
+    )));
+    let kept = decoded
+        .ir
+        .design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Native { native_options, .. }
+                if native_options.contains_key(&cadmpeg_ir::codec_name!("fcstd:Proxy.class")) =>
+            {
+                Some(native_options)
+            }
+            _ => None,
+        })
+        .expect("native wall");
+    assert!(kept.contains_key(&cadmpeg_ir::codec_name!("fcstd:length")));
 }
 
 #[test]

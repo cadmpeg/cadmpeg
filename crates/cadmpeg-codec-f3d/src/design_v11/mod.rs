@@ -192,6 +192,9 @@ pub(crate) struct Projected {
     pub(crate) marks: Vec<exactness::Mark>,
     pub(crate) member_scopes: Vec<(String, states::Scope)>,
     pub(crate) bound_move_faces: BTreeSet<FeatureId>,
+    /// The second readings of the extrusions with a limit face that the input
+    /// state can lack.
+    pub(crate) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
     /// Whether the source holds stored states that the walk skipped because
     /// the decode's demand does not read them.
     pub(crate) states_omitted: bool,
@@ -212,6 +215,7 @@ pub(crate) struct Projected {
 /// remove them from `native_incomplete`. A feature in `incomplete` stays
 /// incomplete.
 pub(crate) use body::restate_split_tool_faces;
+pub(crate) use extrude::absent_limit::{take as take_absent_limits, AbsentLimit};
 pub(crate) use sketch::restate_derivation_sources as restate_sketch_derivation_sources;
 pub(crate) use stored::consumed::Restated;
 pub(crate) fn restate_incomplete(
@@ -703,6 +707,7 @@ pub(crate) fn project_with_states(
     let mut unwalked = Vec::new();
     let mut projected_features = Vec::new();
     let mut bound_move_faces = BTreeSet::new();
+    let mut absent_limits = BTreeMap::new();
     for (prefix, (definition, mut projected)) in scopes {
         let Span {
             definitions: spanned,
@@ -835,6 +840,7 @@ pub(crate) fn project_with_states(
         incomplete.extend(body_projected.incomplete);
         native_incomplete.extend(body_projected.native);
         bound_move_faces.extend(body_projected.bound_move_faces);
+        absent_limits.extend(body_projected.absent_limits);
         sketches.append(scope_sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
@@ -1025,6 +1031,7 @@ pub(crate) fn project_with_states(
                 &mut marks,
                 losses,
             )?;
+            take_absent_limits(&mut ir.design, &mut absent_limits, &mut marks, losses);
             projection
                 .restated
                 .note(losses, &mut incomplete, &mut cleared);
@@ -1068,6 +1075,7 @@ pub(crate) fn project_with_states(
         marks,
         member_scopes,
         bound_move_faces,
+        absent_limits,
         states_omitted,
         modeling_history_omitted,
         incomplete,
@@ -1170,6 +1178,28 @@ pub(crate) struct StateTailsIndex<'a> {
     thread_results: HashMap<(&'a str, u32), &'a DesignParameterScope>,
     entries: Vec<(&'a str, u32, &'a DesignParameterScope)>,
     timelines: &'a [DesignFeatureTimeline],
+    contexts: states::Tails<'a>,
+}
+
+/// The tail of each derive context that links no scope: it stores no state.
+fn unlinked_derive_tails(
+    timelines: &[DesignFeatureTimeline],
+) -> impl Iterator<Item = ((&str, u64), states::Tail<'_>)> {
+    timelines.iter().flat_map(|timeline| {
+        let stream = crate::ids::native_stream(timeline.id()).unwrap_or(crate::ids::DEFAULT_STREAM);
+        timeline.unlinked_derives().map(move |record| {
+            (
+                (stream, record),
+                states::Tail {
+                    state: None,
+                    previous: None,
+                    flags: None,
+                    history: None,
+                    linked: &[],
+                },
+            )
+        })
+    })
 }
 
 impl<'a> StateTailsIndex<'a> {
@@ -1217,12 +1247,14 @@ impl<'a> StateTailsIndex<'a> {
             derived,
             thread_results,
             entries,
+            contexts: unlinked_derive_tails(&records.design_feature_timelines).collect(),
             timelines: &records.design_feature_timelines,
         }
     }
 
     pub(crate) fn tails(&self, histories: &'a HashMap<String, String>) -> states::Tails<'a> {
-        let mut out = states::Tails::with_capacity(self.entries.len());
+        let mut out = self.contexts.clone();
+        out.reserve(self.entries.len());
         for &(stream, record_index, scope) in &self.entries {
             let key = (stream, u64::from(record_index));
             let result = self
@@ -1295,7 +1327,20 @@ fn paste_tails<'a>(timelines: &'a [DesignFeatureTimeline], tails: &mut states::T
     }
 }
 
+/// The stored tail of each design scope record and of each derive context that
+/// links no scope.
 pub(crate) fn state_tails<'a>(
+    records: &'a Records,
+    histories: Option<&'a HashMap<String, String>>,
+) -> states::Tails<'a> {
+    let mut tails = scope_tails(records, histories);
+    for (key, tail) in unlinked_derive_tails(&records.design_feature_timelines) {
+        tails.entry(key).or_insert(tail);
+    }
+    tails
+}
+
+fn scope_tails<'a>(
     records: &'a Records,
     histories: Option<&'a HashMap<String, String>>,
 ) -> states::Tails<'a> {

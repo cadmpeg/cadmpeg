@@ -209,6 +209,28 @@ impl Part21 {
         self.get(id).filter(|instance| instance.name == name)
     }
 
+    /// The instance numbers that a parameter refers to and that no instance
+    /// holds, each with the first instance that refers to it.
+    pub(crate) fn missing_references(&self) -> BTreeMap<u32, u32> {
+        let mut missing = BTreeMap::new();
+        for instance in self.instances.values() {
+            let parts = instance.parts.iter().map(|(_, args)| args.as_slice());
+            let mut open: Vec<&[Value]> = parts.chain([instance.args.as_slice()]).collect();
+            while let Some(values) = open.pop() {
+                for value in values {
+                    match value {
+                        Value::Ref(id) if !self.instances.contains_key(id) => {
+                            missing.entry(*id).or_insert(instance.id);
+                        }
+                        Value::List(items) | Value::Typed(_, items) => open.push(items),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        missing
+    }
+
     /// Whether the header names the Alibre schema.
     pub(crate) fn is_alibre(&self) -> bool {
         self.schemas.iter().any(|name| name == "ALIBRE_SCHEMA")
@@ -844,6 +866,21 @@ mod tests {
             assert!(reads(ctx, &records(MAX_INSTANCE_PARAMETERS)));
             assert!(!reads(ctx, &records(MAX_INSTANCE_PARAMETERS + 1)));
         });
+    }
+
+    #[test]
+    fn a_reference_to_no_instance_is_listed_once() {
+        let part = with_ctx(|ctx| {
+            parse(
+                ctx,
+                b"DATA;#1=A(#2,(#8,T(#9)));#2=B(#9);#3=(C(#7) D(#1));ENDSEC;",
+            )
+            .unwrap()
+        });
+        assert_eq!(
+            part.missing_references(),
+            BTreeMap::from([(7, 3), (8, 1), (9, 1)])
+        );
     }
 
     #[test]
