@@ -615,7 +615,7 @@ mod tests {
         let bow = [[0.0, 0.0], [2.0, 2.0], [2.0, 0.0], [0.0, 2.0]];
         assert!(encloses(bow, [0.25, 1.0]));
         assert!(!encloses(bow, [1.0, 0.25]));
-        assert!(!encloses([] as [[f64; 2]; 0], [0.0, 0.0]));
+        assert!(!encloses(square.into_iter().take(0), [0.0, 0.0]));
     }
 
     #[test]

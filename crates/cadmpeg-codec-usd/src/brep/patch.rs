@@ -331,7 +331,7 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
             faces.push(vec![curves.clone()]);
         }
     }
-    for index in 0..oriented.len() {
+    for (index, curves) in oriented.iter().enumerate() {
         if depth(index) % 2 == 1 {
             let parent = nesting
                 .around(index)
@@ -339,7 +339,7 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
                 .find(|holder| depth(**holder) + 1 == depth(index))
                 .ok_or_else(|| format!("trim loop {index} has no holding loop"))?;
             if let Some(slot) = slots[*parent] {
-                faces[slot].push(oriented[index].clone());
+                faces[slot].push(curves.clone());
             }
         }
     }

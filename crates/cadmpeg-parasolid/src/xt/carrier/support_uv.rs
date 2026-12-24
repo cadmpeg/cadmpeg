@@ -331,12 +331,14 @@ fn linear_pcurve_geometry(
 ) -> Result<PcurveGeometry, cadmpeg_core::CodecError> {
     let mut controls = controls.to_vec();
     unwrap_lane(periods, &mut controls);
-    let mut points = Vec::with_capacity(controls.len());
-    for control in controls {
-        points.push(FinitePoint2::new(control).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("control_points contains a non-finite point")
-        })?);
-    }
+    let points = controls
+        .into_iter()
+        .map(|control| {
+            FinitePoint2::new(control).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("control_points contains a non-finite point")
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let knots = cadmpeg_ir::geometry::nurbs::KnotVector::new(linear_knots(parameters))?;
     let nurbs = cadmpeg_ir::geometry::pcurve::PcurveNurbs::new(
         1,

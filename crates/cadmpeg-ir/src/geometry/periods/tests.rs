@@ -144,6 +144,17 @@ fn a_use_that_leaves_a_pole_keeps_its_angle() {
     }
 }
 
+/// The seam of a whole sphere runs from one pole to the other and back a turn
+/// away.
+#[test]
+fn a_use_from_pole_to_pole_leaves_a_pole() {
+    let mut walk = LoopWalk::on(&sphere());
+    walk.step([[TAU, -FRAC_PI_2], [TAU, FRAC_PI_2]]);
+    let back = [[0.0, FRAC_PI_2], [0.0, -FRAC_PI_2]];
+    assert!(walk.through_pole(back));
+    assert_eq!(walk.step(back).shift, [0.0, 0.0]);
+}
+
 #[test]
 fn a_use_along_a_pole_joins_the_uses_beside_it() {
     let mut walk = LoopWalk::on(&sphere());

@@ -167,12 +167,13 @@ impl LoopWalk {
     /// Whether the loop goes through a pole from the last use to a use from
     /// `start` to `end`.
     #[must_use]
-    pub fn through_pole(&self, [start, end]: [[f64; 2]; 2]) -> bool {
+    pub fn through_pole(&self, ends: [[f64; 2]; 2]) -> bool {
         let (Some(form), Some(last)) = (self.form, self.last) else {
             return false;
         };
-        let pole = |point: [f64; 2]| form.is_pole(point[1]);
-        pole(last[1]) && pole(start) && !pole(last[0]) && !pole(end)
+        // A use from one pole to the other does not run along either.
+        let along = |[from, to]: [[f64; 2]; 2]| form.is_pole(from[1].midpoint(to[1]));
+        form.is_pole(last[1][1]) && form.is_pole(ends[0][1]) && !along(last) && !along(ends)
     }
 
     /// Goes along the use from `start` to `end`, moved by `shift`.
