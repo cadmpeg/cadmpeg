@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Timeline group records (f3d.md §3.1 "A timeline group has type GUID").
 
-use std::collections::HashMap;
-
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -116,27 +114,19 @@ pub(crate) fn decode(
             continue;
         };
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
-        let frames = match crate::metastream::primary_record_frames(&meta, bytes.len()) {
-            Ok(frames) => frames,
+        let index = match crate::metastream::RecordIndex::new(bytes, &meta) {
+            Ok(index) => index,
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(_) => continue,
         };
-        let by_record = frames
-            .iter()
-            .map(|frame| (frame.entity_id, frame))
-            .collect::<HashMap<_, _>>();
         for (tag, row) in rows {
             let flags = trailing_flags(row);
             for &entity in row.entities.values() {
                 let group = flags
-                    .zip(by_record.get(&entity))
-                    .and_then(|(flags, frame)| {
-                        let record = bytes.get(frame.start..frame.member_end)?;
-                        if !crate::metastream::indexed_header_selects(record, tag, entity) {
-                            return None;
-                        }
-                        let (ordinal, members, label) = parse(record, flags)?;
-                        let offset = u64::try_from(frame.start).ok()?;
+                    .zip(index.record(entity, tag))
+                    .and_then(|(flags, record)| {
+                        let (ordinal, members, label) = parse(record.members, flags)?;
+                        let offset = u64::try_from(record.frame.start).ok()?;
                         DesignTimelineGroup::try_new(
                             super::text::design_record_id(
                                 &bulk_entry.name,

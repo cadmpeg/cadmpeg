@@ -635,6 +635,26 @@ fn an_extrude_to_a_face_that_no_vector_names_keeps_the_reference_of_its_lane() {
     assert!(boss.unread("the offset of an extrude from its face"));
 }
 
+/// The lanes of an extrude can agree on its second end alone.
+#[test]
+fn a_second_end_without_a_first_one_charges_its_unread_offset_sense() {
+    let boss = boss(&[("D2", "3mm")], None, |objects, record| {
+        let mut spec = end_spec(None, Some(false), None);
+        spec.second = Some(SecondEnd::Read(Termination::Face {
+            condition: FaceCondition::OffsetFromFace,
+            reference: FaceReference::Canonical("face".into()),
+            selection: None,
+            walked: None,
+            identity: "face".into(),
+        }));
+        objects.end_specs.insert(record.to_owned(), spec);
+    });
+    let options = &boss.extrude.native_options;
+    assert!(options.contains_key(&cadmpeg_ir::codec_name!("sldprt:second_face_offset")));
+    assert!(boss.noted(SldprtLossCode::DesignExtrudeOffsetSenseUnread));
+    assert!(boss.unread("the sense of an extrude's offset from its face"));
+}
+
 /// A face of another document of the assembly is a pick in the context of that assembly, by the
 /// identity that the document gives it. It is not looked up in this part.
 #[test]
@@ -1339,6 +1359,35 @@ fn the_caps_still_confirm_the_first_side_over_a_stored_travel() {
     assert!(!boss.noted(SldprtLossCode::FeatureExtrudeReversalAssumed));
 }
 
+/// The `Profile` of an extrude names a feature object. The index of a layer
+/// is no such name; the same id on a second object leaves it unresolved.
+#[test]
+fn a_layer_index_does_not_hide_the_profile_that_an_extrude_names() {
+    let profile = |beside: &str| {
+        let (ir, native, _) = fixture(
+            format!(
+                r#"<Keywords Name="Block"><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><{beside} Name="Beside" id="8"/><Extrusion Name="Boss" Type="BossExtrude" id="7" Profile="8"><Dimension Name="D1">10</Dimension></Extrusion></Keywords>"#
+            )
+            .as_bytes(),
+        );
+        let datums = Datums::default();
+        let read = Read::new(
+            &native.feature_histories,
+            &native.feature_input_lanes,
+            &datums,
+            &datums,
+            Hops::default(),
+            objects(&native.feature_histories, &native.feature_input_lanes),
+            ir.tolerances,
+        );
+        let named = |name| read.record_of_name(name).unwrap();
+        read.profile(named("Boss"))
+            .map(|profile| profile == named("Sketch1").id)
+    };
+    assert_eq!(profile("Layer"), Some(true));
+    assert_eq!(profile("Feature"), None);
+}
+
 /// The solid is the active configuration's: the direction of an extrude in
 /// another is the one that its lane states.
 #[test]
@@ -1375,7 +1424,7 @@ fn the_solid_settles_no_direction_of_a_configuration() {
             &datums,
             Hops::default(),
             objects,
-            ir.tolerances.angular.get(),
+            ir.tolerances,
         )
     };
     let id =

@@ -83,7 +83,8 @@ fn text_extrusion_tokens(wrappers: usize) -> Vec<String> {
 /// The binary form of `text_extrusion_tokens`.
 fn binary_extrusion_bytes(wrappers: usize) -> Vec<u8> {
     let mut bytes = vec![6];
-    bytes.extend_from_slice(&[0; 24]);
+    bytes.extend_from_slice(&[0; 16]);
+    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
     for _ in 0..wrappers {
         bytes.push(8);
         bytes.extend_from_slice(&0.0_f64.to_le_bytes());

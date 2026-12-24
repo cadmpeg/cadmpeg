@@ -152,33 +152,28 @@ fn generic_compound_prefix_is_a_weak_container_signal() {
     assert!(!looks_like_sldprt(&ctx, &prefix).expect("probe"));
 }
 
+fn are_sldprt(paths: &[&str]) -> bool {
+    compound_paths_are_sldprt(|test| paths.iter().any(|path| test(path)))
+}
+
 #[test]
 fn compound_paths_identify_a_part_by_information_stream_or_header_and_features() {
-    assert!(compound_paths_are_sldprt([
-        "Contents",
-        "ISolidWorksInformation"
-    ]));
-    assert!(compound_paths_are_sldprt([
+    assert!(are_sldprt(&["Contents", "ISolidWorksInformation"]));
+    assert!(are_sldprt(&[
         "Header2",
         "Contents",
         "Contents/Config-3-ResolvedFeatures",
     ]));
-    assert!(compound_paths_are_sldprt([
-        "header2",
-        "contents/x-resolvedfeatures",
-    ]));
-    assert!(!compound_paths_are_sldprt(["Header2", "Contents/Config-0"]));
-    assert!(!compound_paths_are_sldprt([
-        "Contents/Config-0-ResolvedFeatures"
-    ]));
-    assert!(!compound_paths_are_sldprt([
+    assert!(are_sldprt(&["header2", "contents/x-resolvedfeatures",]));
+    assert!(!are_sldprt(&["Header2", "Contents/Config-0"]));
+    assert!(!are_sldprt(&["Contents/Config-0-ResolvedFeatures"]));
+    assert!(!are_sldprt(&[
         "Other/Header2",
         "Contents/-ResolvedFeatures",
     ]));
-    assert!(!compound_paths_are_sldprt([
-        "Header2",
-        "Other/Config-0-ResolvedFeatures",
-    ]));
+    assert!(!are_sldprt(
+        &["Header2", "Other/Config-0-ResolvedFeatures",]
+    ));
 }
 
 /// The block marker alone does not identify a native file: the outer header
@@ -284,27 +279,15 @@ fn compound_detection_distinguishes_solidworks_and_generic_signals() {
         Confidence::High
     );
 
-    let paths = |names: &[&str]| {
-        names
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect::<Vec<_>>()
-    };
-    assert!(super::compound_paths_identify_solidworks(&paths(&[
+    assert!(are_sldprt(&[
         "Contents",
         "Contents/Config-0",
         "Header2",
         "_MO_VERSION_7000",
         "_MO_VERSION_7000/History",
-    ])));
-    assert!(!super::compound_paths_identify_solidworks(&paths(&[
-        "Header2",
-        "_MO_VERSION_",
-    ])));
-    assert!(!super::compound_paths_identify_solidworks(&paths(&[
-        "Contents/Header2",
-        "_MO_VERSION_7000",
-    ])));
+    ]));
+    assert!(!are_sldprt(&["Header2", "_MO_VERSION_",]));
+    assert!(!are_sldprt(&["Contents/Header2", "_MO_VERSION_7000",]));
 
     let generic_compound_document = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
     assert_eq!(

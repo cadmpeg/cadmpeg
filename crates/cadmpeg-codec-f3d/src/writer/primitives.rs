@@ -226,10 +226,7 @@ pub(super) fn projects(
 
 pub(super) fn normalized_face_sense_to_native(desired: Sense, carrier_flipped: bool) -> Sense {
     if carrier_flipped {
-        match desired {
-            Sense::Forward => Sense::Reversed,
-            Sense::Reversed => Sense::Forward,
-        }
+        desired.reversed()
     } else {
         desired
     }

@@ -3,11 +3,12 @@
 
 #![allow(clippy::default_trait_access)]
 
+use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, RegionId, SurfaceId};
+use cadmpeg_ir::ids::{AppearanceId, CurveId, ProceduralCurveId, RegionId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::Region;
@@ -20,8 +21,8 @@ use crate::test_support::has_loss;
 use crate::{StepSchema, StepWriteOptions};
 
 use super::round_trips::cylinder_surface_doc;
-use crate::test_support::appearance::{bare_appearance, bare_binding};
 use crate::test_support::exchange::{decode_source, written_step};
+use cadmpeg_test_support::appearance::{bare_appearance, bare_binding, in_one_instance};
 
 /// A one-face document whose single edge has no attributed curve, so the writer
 /// must omit that edge and record a loss.
@@ -358,7 +359,10 @@ fn writer_reports_edge_loop_without_a_continuous_ordering() {
 #[test]
 fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
     use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
-    use cadmpeg_ir::tessellation::{TessellationTextureAssignment, TessellationTriangleGroup};
+    use cadmpeg_ir::tessellation::{
+        ColorAddressing, MeshColors, TessellationTextureAssignment, TessellationTriangleGroup,
+        TextureCoordinateAddressing, TextureCoordinates,
+    };
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let texture = AssetId::mint("synthetic:test:asset#0").expect("identity grammar");
@@ -401,7 +405,24 @@ fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
             texture,
             triangles: vec![0],
         }])
-        .expect("valid texture assignments"),
+        .expect("valid texture assignments")
+        .with_texture_coordinates(vec![TextureCoordinates {
+            name: cadmpeg_core::text::NonBlankString::new("st").expect("a name"),
+            addressing: TextureCoordinateAddressing::Vertex,
+            values: vec![
+                cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                    0.0, 0.5
+                ))
+                .expect("finite coordinates");
+                3
+            ],
+        }])
+        .expect("one coordinate pair per vertex")
+        .with_colors(Some(MeshColors {
+            addressing: ColorAddressing::Triangle,
+            values: vec![cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0).expect("a colour")],
+        }))
+        .expect("one colour per triangle"),
     );
 
     let report = written_step(&ir, StepSchema::Ap242Edition3).1;
@@ -416,6 +437,14 @@ fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
             })
             .count(),
         2
+    );
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code == StepLossCode::TessellationMetadataReduced.kind()
+                && loss.message.ends_with("texture coordinates, colors")
+        }),
+        "{:#?}",
+        report.losses
     );
 }
 
@@ -559,9 +588,6 @@ fn writer_reports_hidden_body_without_step_item() {
 
 #[test]
 fn writer_reports_dangling_appearance_binding() {
-    use cadmpeg_ir::appearance::AppearanceTarget;
-    use cadmpeg_ir::ids::AppearanceId;
-
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let binding = "test:model:appearance-binding#dangling";
     let appearance = AppearanceId::mint("test:model:appearance#missing").expect("identity grammar");
@@ -581,9 +607,6 @@ fn writer_reports_dangling_appearance_binding() {
 
 #[test]
 fn writer_reports_appearance_without_base_color() {
-    use cadmpeg_ir::appearance::AppearanceTarget;
-    use cadmpeg_ir::ids::AppearanceId;
-
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let appearance =
         AppearanceId::mint("test:model:appearance#colorless").expect("identity grammar");
@@ -606,9 +629,6 @@ fn writer_reports_appearance_without_base_color() {
 }
 
 fn duplicate_target_style_ir(body_target: bool, reverse: bool, same_color: bool) -> CadIr {
-    use cadmpeg_ir::appearance::AppearanceTarget;
-    use cadmpeg_ir::ids::AppearanceId;
-
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let target = if body_target {
         AppearanceTarget::Body(ir.geometry.bodies[0].id.clone())
@@ -649,29 +669,27 @@ fn duplicate_target_style_ir(body_target: bool, reverse: bool, same_color: bool)
 }
 
 #[test]
-fn writer_rejects_order_dependent_duplicate_target_styles() {
+fn the_first_of_two_bindings_colours_its_target() {
     for (body_target, target_kind) in [(true, "body"), (false, "face")] {
-        let (forward_output, forward_report) = written_step(
-            &duplicate_target_style_ir(body_target, false, false),
-            StepSchema::Ap214,
-        );
-        let (reverse_output, reverse_report) = written_step(
-            &duplicate_target_style_ir(body_target, true, false),
-            StepSchema::Ap214,
-        );
-        assert_eq!(forward_output, reverse_output);
-        for report in [forward_report, reverse_report] {
-            assert_eq!(report.losses.len(), 1, "unexpected losses: {report:?}");
-            let loss = &report.losses[0];
-            assert_eq!(
-                loss.code,
-                StepLossCode::AppearanceBindingTargetConflict.kind()
+        for reverse in [false, true] {
+            let (output, report) = written_step(
+                &duplicate_target_style_ir(body_target, reverse, false),
+                StepSchema::Ap214,
             );
-            assert!(loss.message.contains(target_kind));
-            assert!(loss.message.contains("test:model:binding#red"));
-            assert!(loss.message.contains("test:model:binding#blue"));
+            let (written, other, reported) = if reverse {
+                ("('',0.,0.,1.)", "('',1.,0.,0.)", "test:model:binding#red")
+            } else {
+                ("('',1.,0.,0.)", "('',0.,0.,1.)", "test:model:binding#blue")
+            };
+            assert!(output.contains(&format!("COLOUR_RGB{written}")), "{output}");
+            assert!(!output.contains(&format!("COLOUR_RGB{other}")));
+            assert_eq!(report.losses.len(), 1, "unexpected losses: {report:?}");
+            assert!(has_loss(
+                &report.losses,
+                StepLossCode::AppearanceBindingTargetConflict.kind(),
+                &[target_kind, reported]
+            ));
         }
-        assert!(!forward_output.contains("STYLED_ITEM"));
     }
 
     let (equivalent_output, equivalent_report) = written_step(
@@ -680,6 +698,67 @@ fn writer_rejects_order_dependent_duplicate_target_styles() {
     );
     assert!(equivalent_report.losses.is_empty(), "{equivalent_report:?}");
     assert_eq!(equivalent_output.matches("STYLED_ITEM").count(), 1);
+}
+
+/// The display colour of a body stands before the appearance bound to it, and
+/// keeps the name of that appearance.
+#[test]
+fn a_display_colour_stands_before_a_bound_appearance() {
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let appearance = AppearanceId::mint("test:model:appearance#glass").expect("identity grammar");
+    ir.model.appearances.push(bare_appearance(
+        appearance.clone(),
+        Some("glass"),
+        cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0),
+    ));
+    ir.model.appearance_bindings.push(bare_binding(
+        "test:model:binding#glass",
+        AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()),
+        appearance,
+    ));
+    ir.geometry.bodies[0].color = cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 0.5);
+
+    let (output, report) = written_step(&ir, StepSchema::Ap214);
+    assert!(report.losses.is_empty(), "{report:?}");
+    assert!(output.contains("COLOUR_RGB('glass',0.2,0.4,0.6)"));
+    assert!(output.contains("SURFACE_STYLE_TRANSPARENT(0.5)"));
+}
+
+/// A binding on one placed instance of a body does not colour the body.
+#[test]
+fn a_binding_on_one_instance_does_not_colour_the_body() {
+    let mut ir = duplicate_target_style_ir(true, false, false);
+    let body = ir.geometry.bodies[0].id.clone();
+    ir.model.appearance_bindings[0].target = in_one_instance(AppearanceTarget::Body(body));
+
+    let (output, report) = written_step(&ir, StepSchema::Ap214);
+    assert!(output.contains("COLOUR_RGB('',0.,0.,1.)"));
+    assert!(!output.contains("COLOUR_RGB('',1.,0.,0.)"));
+    assert_eq!(report.losses.len(), 1, "unexpected losses: {report:?}");
+    assert!(has_loss(
+        &report.losses,
+        StepLossCode::AppearanceBindingInstanceOmitted.kind(),
+        &["test:model:binding#red"]
+    ));
+}
+
+/// A definition colours the bodies it owns where nothing nearer does.
+#[test]
+fn an_appearance_of_a_definition_colours_its_bodies() {
+    let mut ir = duplicate_target_style_ir(true, false, false);
+    cadmpeg_ir::examples::add_document_root(&mut ir);
+    ir.geometry.faces[0].color = cadmpeg_ir::topology::Color::new(0.0, 1.0, 0.0, 1.0);
+    let definition = ir.model.product_definitions[0].id.clone();
+    ir.model.appearance_bindings.truncate(1);
+    ir.model.appearance_bindings[0].target = AppearanceTarget::Definition(definition).into();
+
+    let (output, _) = written_step(&ir, StepSchema::Ap214);
+    assert_eq!(
+        output.matches("STYLED_ITEM").count(),
+        ir.geometry.faces.len()
+    );
+    assert!(output.contains("COLOUR_RGB('',1.,0.,0.)"));
+    assert!(output.contains("COLOUR_RGB('',0.,1.,0.)"));
 }
 
 #[test]
@@ -893,7 +972,6 @@ fn ap203e1_does_not_emit_invisibility_entities() {
 #[test]
 fn ap203e1_reports_hidden_appearance_visibility_loss() {
     use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
-    use cadmpeg_ir::ids::AppearanceId;
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let appearance = AppearanceId::mint("test:model:appearance#hidden").expect("identity grammar");

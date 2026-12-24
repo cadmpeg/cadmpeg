@@ -448,3 +448,223 @@ fn localized_extrude_scopes_validate_by_canonical_name_frame_length() {
     });
     assert!(findings.is_empty(), "{findings:?}");
 }
+
+/// A legacy prologue that stores its operation at the frame offset `operation`.
+fn legacy_shifted(
+    operation: u64,
+    direction_face_extend_values: [u32; 2],
+    side_extents: [u64; 2],
+    side_extent_discriminators: [u32; 2],
+    extent: DesignExtrudeExtent,
+) -> DesignExtrudePrologue {
+    let operation = FRAME_START + operation;
+    DesignExtrudePrologue::LegacyShifted {
+        operation_prefix_marker_offset: None,
+        operation: DesignExtrudeOperation::Cut,
+        operation_offset: operation,
+        direction_face_extend_values,
+        side_extent_discriminators,
+        side_extent_discriminator_offsets: side_extents.map(|offset| FRAME_START + offset),
+        extent: Some(extent),
+        distance_tail: None,
+        direction_face_extend_offsets: [operation + 4, operation + 8],
+        direction_reversed: false,
+        direction_reversed_offset: operation + 12,
+        solid_operation: true,
+        solid_operation_offset: operation + 13,
+        start: DesignExtrudeStart::ProfilePlane,
+        start_offset: operation + 14,
+    }
+}
+
+const FRAME_START: u64 = 100;
+
+/// Whether the native check accepts an Extrude scope of these classes that
+/// stores `prologue` and a table of `references` at the offset `reference_count`.
+fn frame_is_valid(
+    [class_tag, paired_class_tag]: [&str; 2],
+    reference_count: u64,
+    references: u32,
+    prologue: DesignExtrudePrologue,
+) -> bool {
+    use crate::records::decal::DesignRecordHeader;
+    use crate::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
+    use crate::records::identity::ReferenceRun;
+
+    const RECORD: u32 = 10;
+    let stream = "f3d:Design/BulkStream.dat";
+    let members = (101..=100 + references).collect::<Vec<_>>();
+    let mut scope = DesignParameterScope::empty(
+        &format!("{stream}:design-parameter-scope#{RECORD}"),
+        DesignFeatureKind::Extrude,
+        RECORD,
+    );
+    scope.class_tag = class_tag.to_owned().try_into().unwrap();
+    scope.paired_class_tag = paired_class_tag.to_owned().try_into().unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.byte_offset = FRAME_START;
+            draft.reference_count_offset = FRAME_START + reference_count;
+            draft.reference_members = ReferenceRun::unlocated(members.clone());
+            draft.layout_fixture_references();
+            draft.frame_length = reference_count + u64::from(references) * 11 + 103;
+            draft.paired_byte_offset = FRAME_START + draft.frame_length;
+            draft.feature_ordinal_offset = draft.paired_byte_offset - 77;
+            draft.payload = DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+                extrude_prologue: Some(prologue),
+                ..DesignExtrudeScope::default()
+            }));
+        })
+        .unwrap();
+    let mut native = crate::native::F3dNative::default();
+    for record_index in std::iter::once(RECORD).chain(members) {
+        native.design_record_headers.push(DesignRecordHeader {
+            id: format!("{stream}:design-record-header#{record_index}"),
+            record_index,
+            class_tag: "256".to_owned().try_into().unwrap(),
+            byte_offset: u64::from(record_index),
+        });
+    }
+    native.design_parameter_scopes.push(scope);
+    super::findings_of(&native, |ctx, findings| {
+        super::super::parameter_scopes::validate_parameter_scopes(ctx, findings).unwrap();
+    })
+    .iter()
+    .all(|finding| finding.message != "Fusion Design parameter scope has an invalid paired frame")
+}
+
+#[test]
+fn every_class_pair_of_the_two_face_target_frame_is_valid() {
+    let prologue = DesignExtrudePrologue::ShiftedReferenceAware {
+        operation: DesignExtrudeOperation::Join,
+        operation_offset: 127,
+        direction_face_extend_values: [2, 1],
+        side_extent_discriminators: [2, 0],
+        side_extent_discriminator_offsets: [216, 388],
+        extent: DesignExtrudeExtent::TwoSidedToFaces,
+        direction_face_extend_offsets: [131, 135],
+        direction_reversed: false,
+        direction_reversed_offset: 139,
+        solid_operation: true,
+        solid_operation_offset: 140,
+        start: DesignExtrudeStart::ProfilePlane,
+        start_offset: 141,
+    };
+    for classes in [
+        ["357", "258"],
+        ["275", "262"],
+        ["361", "262"],
+        ["397", "262"],
+        ["349", "266"],
+    ] {
+        assert!(frame_is_valid(classes, 292, 13, prologue), "{classes:?}");
+        assert!(!frame_is_valid(classes, 292, 12, prologue), "{classes:?}");
+        assert!(!frame_is_valid(classes, 291, 13, prologue), "{classes:?}");
+    }
+    assert!(!frame_is_valid(["397", "258"], 292, 13, prologue));
+}
+
+#[test]
+fn the_class_338_frame_shifts_its_two_side_extents_by_ten_bytes() {
+    let prologue = |sides| {
+        legacy_shifted(
+            27,
+            [2, 0],
+            sides,
+            [1, 1],
+            DesignExtrudeExtent::TwoSidedDistance,
+        )
+    };
+    assert!(frame_is_valid(
+        ["338", "262"],
+        282,
+        10,
+        prologue([165, 188])
+    ));
+    assert!(!frame_is_valid(
+        ["338", "261"],
+        282,
+        10,
+        prologue([165, 188])
+    ));
+    assert!(!frame_is_valid(
+        ["338", "262"],
+        282,
+        9,
+        prologue([165, 188])
+    ));
+}
+
+#[test]
+fn a_compact_distance_frame_can_hold_any_number_of_its_seven_slots() {
+    let prologue = |first| {
+        legacy_shifted(
+            26,
+            [1, 2],
+            [first, first + 4],
+            [1, 0],
+            DesignExtrudeExtent::OneSidedDistance,
+        )
+    };
+    for present in 0..=7 {
+        let first = 75 + 10 * present;
+        assert!(
+            frame_is_valid(["304", "261"], first + 146, 8, prologue(first)),
+            "{present} slots"
+        );
+    }
+    assert!(!frame_is_valid(["304", "261"], 80 + 146, 8, prologue(80)));
+    assert!(!frame_is_valid(["304", "261"], 155 + 146, 8, prologue(155)));
+}
+
+#[test]
+fn a_shifted_frame_takes_the_extents_after_each_run_of_present_slots() {
+    let valid = |reference_count, sides| {
+        frame_is_valid(
+            ["304", "261"],
+            reference_count,
+            8,
+            legacy_shifted(
+                27,
+                [1, 2],
+                sides,
+                [1, 0],
+                DesignExtrudeExtent::OneSidedDistance,
+            ),
+        )
+    };
+    for sides in [[106, 110], [116, 130], [126, 140]] {
+        assert!(valid(262, sides), "{sides:?}");
+        assert!(!valid(261, sides), "{sides:?}");
+    }
+    assert!(!valid(262, [126, 139]));
+    assert!(!valid(262, [136, 150]));
+}
+
+#[test]
+fn a_two_sided_shifted_frame_takes_each_extent_of_the_decoder() {
+    for (sides, extent) in [
+        ([1, 1], DesignExtrudeExtent::TwoSidedDistance),
+        ([1, 4], DesignExtrudeExtent::TwoSidedDistanceThroughAll),
+        ([4, 4], DesignExtrudeExtent::TwoSidedThroughAll),
+        ([2, 0], DesignExtrudeExtent::TwoSidedToFaces),
+    ] {
+        for (offsets, reference_count, valid) in [
+            ([155, 178], 300, true),
+            ([155, 178], 283, true),
+            ([166, 181], 283, true),
+            ([166, 181], 300, false),
+        ] {
+            assert_eq!(
+                frame_is_valid(
+                    ["304", "261"],
+                    reference_count,
+                    9,
+                    legacy_shifted(27, [2, 0], offsets, sides, extent),
+                ),
+                valid,
+                "{sides:?} at {offsets:?} before the table at {reference_count}"
+            );
+        }
+    }
+}

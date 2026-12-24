@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
-use cadmpeg_core::decode::InspectOptions;
+use cadmpeg_core::decode::{u64_from_index, InspectOptions};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
 
@@ -14,7 +14,9 @@ use crate::test_support::{
     assembly_file, cube_file, cube_stream, text_file, transmit_file, wire_file,
 };
 use crate::XtCodec;
-use cadmpeg_parasolid::test_support::transmit::TRANSFERABLE_WIRE_TEXT;
+use cadmpeg_parasolid::test_support::transmit::{
+    finish_transmit_stream, general_acorn_and_wire_stream, ShellVertexCase, TRANSFERABLE_WIRE_TEXT,
+};
 
 fn decode(bytes: &[u8]) -> Result<DecodeResult, DecodeFailure> {
     XtCodec.decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -36,6 +38,17 @@ fn a_binary_cube_file_decodes_to_one_closed_body() {
         .losses
         .iter()
         .all(|loss| loss.code != XtLossCode::GeometryFramedWithoutCarriers.kind()));
+}
+
+#[test]
+fn the_entity_limit_counts_the_geometry_of_a_transmit_file() {
+    let decoded = decode(&cube_file()).unwrap();
+    let mut options = DecodeOptions::default();
+    options.policy.limits.max_entities = u64_from_index(decoded.ir().geometry.entity_count() - 1);
+    assert!(matches!(
+        XtCodec.decode(&mut Cursor::new(cube_file()), &options),
+        Err(DecodeFailure::Codec(CodecError::ResourceLimit(_)))
+    ));
 }
 
 #[test]
@@ -151,14 +164,50 @@ fn a_text_file_on_an_unestablished_base_charges_the_stopped_stream() {
     assert!(stopped[0].message.contains("no established field lists"));
 }
 
-#[test]
-fn a_binary_file_with_an_unframed_bare_stream_charges_the_conversion_at_its_node() {
+/// The bare-binary transmit header of a stream with the direct schema 13006
+/// and no user fields.
+fn bare_header() -> Vec<u8> {
     let token = b"SCH_1_13006";
     let mut stream = b"B".to_vec();
     stream.extend_from_slice(&0_u32.to_le_bytes());
     stream.extend_from_slice(&u32::try_from(token.len()).unwrap().to_le_bytes());
     stream.extend_from_slice(token);
     stream.extend_from_slice(&0_u32.to_le_bytes());
+    stream
+}
+
+#[test]
+fn a_bare_binary_file_inspects_with_the_layers_and_schema_that_it_decodes_with() {
+    let mut stream = bare_header();
+    stream.extend_from_slice(&1_u16.to_le_bytes());
+    stream.extend_from_slice(&1_i16.to_le_bytes());
+    for format in ["binary", "other"] {
+        let file = transmit_file(format, "\n", &stream);
+        let summary = XtCodec
+            .inspect(&mut Cursor::new(&file), &InspectOptions::default())
+            .unwrap();
+        let decoded = decode(&file).unwrap();
+        let source = decoded.ir().source.as_ref().unwrap();
+        assert_eq!(summary.dialects(), source.dialects());
+        assert_eq!(
+            summary.dialects().unwrap().primary().dialect(),
+            &XT_TRANSMIT_BINARY
+        );
+        let entry = summary
+            .entries
+            .iter()
+            .find(|entry| entry.name == "stream")
+            .unwrap();
+        assert_eq!(
+            entry.attributes.get("parasolid_schema").map(String::as_str),
+            Some("SCH_1_13006")
+        );
+    }
+}
+
+#[test]
+fn a_binary_file_with_an_unframed_bare_stream_charges_the_conversion_at_its_node() {
+    let mut stream = bare_header();
     let node = stream.len();
     stream.extend_from_slice(&29_u16.to_le_bytes());
     stream.extend_from_slice(&3_i16.to_le_bytes());
@@ -515,6 +564,107 @@ fn written_support_lanes_decode_as_the_intersection_pcurves() {
             assert!((read.v - written.v).abs() <= POSITION_TOLERANCE);
         }
     }
+}
+
+#[test]
+fn acorn_shell_vertex_keeps_only_shell_owned_vertices() {
+    let file = transmit_file(
+        "binary",
+        "\n",
+        &finish_transmit_stream(general_acorn_and_wire_stream(
+            ShellVertexCase::SharedBodyList,
+        )),
+    );
+    let decoded = decode(&file).expect("general body with shell-owned free vertices decodes");
+    let model = &decoded.ir().geometry;
+    assert_eq!(model.bodies.len(), 1);
+    assert_eq!(
+        model.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::General
+    );
+    assert_eq!(model.shells.len(), 3);
+    assert_eq!(model.vertices.len(), 4);
+    assert_eq!(model.edges.len(), 1);
+    let shell0_free = model.shells[0].free_vertices().collect::<Vec<_>>();
+    let shell1_free = model.shells[1].free_vertices().collect::<Vec<_>>();
+    assert_eq!(shell0_free.len(), 1);
+    assert_eq!(shell1_free.len(), 1);
+    assert_ne!(shell0_free[0], shell1_free[0]);
+    assert_eq!(model.shells[2].free_vertices().count(), 0);
+    assert_eq!(
+        model.shells[2].wire_edges().collect::<Vec<_>>(),
+        [&model.edges[0].id]
+    );
+    for (vertex_id, expected) in [
+        (shell0_free[0], cadmpeg_ir::math::Point3::new(0.0, 3.0, 0.0)),
+        (shell1_free[0], cadmpeg_ir::math::Point3::new(0.0, 4.0, 0.0)),
+    ] {
+        let vertex = model
+            .vertices
+            .iter()
+            .find(|vertex| &vertex.id == vertex_id)
+            .expect("free vertex");
+        let point = model
+            .points
+            .iter()
+            .find(|point| point.id == vertex.point)
+            .expect("free vertex point");
+        assert!(point.position().get().distance(expected) < 1.0e-9);
+    }
+    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+    assert!(
+        validation.is_ok(),
+        "unexpected validation findings: {:?}",
+        validation.findings
+    );
+}
+
+#[test]
+fn free_vertex_referenced_by_edge_is_still_refused() {
+    for case in [
+        ShellVertexCase::ShellOwnedEdgeVertex,
+        ShellVertexCase::BodyOwnedEdgeVertex,
+    ] {
+        let file = transmit_file(
+            "binary",
+            "\n",
+            &finish_transmit_stream(general_acorn_and_wire_stream(case)),
+        );
+        let decoded = decode(&file).expect("decode returns IR for validation");
+        let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+        assert!(
+            !validation.is_ok()
+                && validation.findings.iter().any(|finding| {
+                    finding
+                        .message
+                        .contains("free vertex is also referenced by an edge")
+                }),
+            "case {case:?}: {:?}",
+            validation.findings
+        );
+    }
+}
+
+#[test]
+fn null_owner_free_vertex_chain_is_kept() {
+    let file = transmit_file(
+        "binary",
+        "\n",
+        &finish_transmit_stream(general_acorn_and_wire_stream(
+            ShellVertexCase::NullOwnerChain,
+        )),
+    );
+    let decoded = decode(&file).expect("null-owner free vertex chain decodes");
+    let model = &decoded.ir().geometry;
+    assert_eq!(model.shells.len(), 2);
+    assert_eq!(model.shells[0].free_vertices().count(), 2);
+    assert_eq!(model.shells[1].wire_edges().count(), 1);
+    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate neutral");
+    assert!(
+        validation.is_ok(),
+        "unexpected validation findings: {:?}",
+        validation.findings
+    );
 }
 
 mod mesh_body;

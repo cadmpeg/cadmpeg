@@ -7,7 +7,6 @@ type HashMap<K, V> = std::collections::HashMap<K, V, FastBuildHasher>;
 type HashSet<T> = std::collections::HashSet<T, FastBuildHasher>;
 
 mod locations;
-mod ring_order;
 use crate::brep::location_identity::LocationIdentityError;
 use locations::{Located, Locations};
 
@@ -31,17 +30,18 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
-use cadmpeg_ir::tessellation::{Meshed, Tessellation};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+use cadmpeg_ir::topology::edge_balance::EdgeBalance;
+use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, ShellMember, Vertex,
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell,
+    ShellMember, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::NonzeroPoint2;
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::SourceObjectAssociation;
 
 use crate::brep::{
@@ -56,7 +56,9 @@ use cadmpeg_ir::report::loss::LossNote;
 const EMPTY_SHELL: &str = "FreeCAD shell has no faces and no wire edges";
 
 const EPS_TOPOLOGY_TRANSFER_GEOMETRY: f64 = 1.0e-9;
-const EPS_TOPOLOGY_TRANSFER_DEGENERATE: f64 = 1.0e-10;
+/// The largest deviation of a location from a similarity. An error `e` in the
+/// length of an axis is a deviation of `2e`.
+const EPS_LOCATION_SIMILARITY: f64 = 2.0e-10;
 const EPS_TOPOLOGY_TRANSFER_EXACT_GEOMETRY: f64 = 1.0e-12;
 const EPS_TOPOLOGY_TRANSFER_KNOT_ENDPOINT: f64 = 1.0e-12;
 
@@ -161,7 +163,7 @@ pub(crate) fn transfer(
         losses,
     );
     let coedges = &mut ir.geometry.coedges[starts.coedges..];
-    close_radial_rings(coedges);
+    radial_rings::link(coedges);
     let referenced_pcurves = referenced_pcurve_ids(coedges);
     retain_suffix(&mut ir.geometry.pcurves, starts.pcurves, |pcurve| {
         referenced_pcurves.contains(&pcurve.id)
@@ -601,7 +603,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                         index.to_string(),
                     ))
                     .map_err(|error| CodecError::malformed(error.to_string()))?,
-                    cadmpeg_ir::tessellation::TessellationMesh::from_checked_list_lanes(
+                    TessellationMesh::from_checked_list_lanes(
                         triangulation.nodes().to_vec(),
                         triangulation.triangles().to_vec(),
                         triangulation.normals().map(<[_]>::to_vec),
@@ -775,12 +777,12 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 .iter()
                 .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Shell)
             {
-                let added = self.append_shell(ctx, ir, &region_id, child, transform, reversed)?;
+                let added = self.append_shell(ir, &region_id, child, transform, reversed)?;
                 shells.extend(added);
             }
         } else {
             let added =
-                self.append_shell_shape(ctx, ir, &region_id, shape_index, transform, reversed)?;
+                self.append_shell_shape(ir, &region_id, shape_index, transform, reversed)?;
             shells.extend(added);
         }
         if !shells.is_empty() {
@@ -802,7 +804,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
 
     fn append_shell(
         &mut self,
-        ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         region: &RegionId,
         shell_use: &TextShapeUse,
@@ -811,7 +812,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
     ) -> Result<Vec<ShellId>, CodecError> {
         let transform = self.compose(parent, self.location(shell_use.location)?)?;
         self.append_shell_shape(
-            ctx,
             ir,
             region,
             shell_use.shape,
@@ -822,7 +822,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
 
     fn append_shell_shape(
         &mut self,
-        ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         region: &RegionId,
         shape_index: usize,
@@ -843,7 +842,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 self.note_zero_area_face(child, transform)?;
                 face_uses.push(child);
             }
-            let components = self.face_components(ctx, &face_uses, transform)?;
+            let components = self.face_components(&face_uses, transform)?;
             let mut shell_ids = Vec::new();
             for (component_index, component) in components.iter().enumerate() {
                 let component_id = if component_index == 0 {
@@ -962,20 +961,20 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         Ok(vec![shell_id])
     }
 
+    /// The positions of `face_uses` in the groups that share placed edges or
+    /// vertices. No face is one empty group.
     fn face_components(
         &self,
-        ctx: &DecodeContext<'_>,
         face_uses: &[&TextShapeUse],
         parent: Located,
     ) -> Result<Vec<Vec<usize>>, CodecError> {
         if face_uses.is_empty() {
             return Ok(vec![Vec::new()]);
         }
-        let mut connectivity = Vec::new();
-        for face_use in face_uses {
+        let mut shared = Vec::new();
+        for (position, face_use) in face_uses.iter().enumerate() {
             let face_transform = self.compose(parent, self.location(face_use.location)?)?;
             let face = self.shape(face_use.shape)?;
-            let mut keys = HashSet::default();
             for wire_use in face
                 .children
                 .iter()
@@ -993,8 +992,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                         edge_use.shape,
                         self.compose(self.body_scope, edge_transform)?,
                     );
-                    let key = format!("edge:{}", edge_key.0);
-                    keys.insert(key);
+                    shared.push((position, edge_key));
                     let edge = self.shape(edge_use.shape)?;
                     for vertex_use in edge.children.iter().filter(|child| {
                         self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Vertex
@@ -1005,15 +1003,13 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                             vertex_use.shape,
                             self.compose(self.body_scope, vertex_transform)?,
                         );
-                        let key = format!("vertex:{}", vertex_key.0);
-                        keys.insert(key);
+                        shared.push((position, vertex_key));
                     }
                 }
             }
-            connectivity.push(keys);
         }
-
-        connected_components(ctx, &connectivity)
+        let labels = disjoint_set::labels(face_uses.len(), shared);
+        Ok(disjoint_set::groups(&labels))
     }
 
     fn append_face(
@@ -1049,18 +1045,31 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             .map(|index| {
                 let triangulation = index.resolve(self.tables.triangulations)?;
                 let index = index.index();
-                let mut vertices = Vec::new();
-                for point in triangulation.nodes() {
-                    vertices.push(face_transform.transform.apply_point(point.get()).ok_or_else(|| {
+                let mesh = TessellationMesh::from_checked_list_lanes(
+                    triangulation.nodes().to_vec(),
+                    triangulation.triangles().to_vec(),
+                    triangulation.normals().map(<[_]>::to_vec),
+                )?;
+                let id = TessellationId::mint(crate::native::model_id(
+                    "tessellation",
+                    &self.payload.id,
+                    format!("{index}@{face_key}"),
+                ))
+                .map_err(CodecError::malformed)?;
+                let mesh = Tessellation::from_parts(id, mesh, Vec::new())
+                    .map_err(|error| {
+                        CodecError::malformed(format_args!("invalid triangulation: {error}"))
+                    })?
+                    .with_admitted_chordal_deflection(Some(triangulation.deflection))
+                    .placed(face_transform.transform)
+                    .map_err(|error| {
                         CodecError::malformed(format_args!(
-                            "placed triangulation node for face {} contains a non-finite coordinate",
+                            "triangulation of face {}: {error}",
                             face_use.shape
                         ))
-                    })?);
-                }
-                let triangles = triangulation.triangles().to_vec();
+                    })?;
                 let scale = uniform_scale(face_transform.transform)?;
-                Ok::<_, CodecError>((index, triangulation, vertices, triangles, scale))
+                Ok::<_, CodecError>((index, triangulation, mesh, scale))
             })
             .transpose()?;
         // A left-handed OCCT frame turns the neutral surface normal around, so
@@ -1080,8 +1089,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 trimmed_layers,
                 surface_transform.transform,
             )?
-        } else if let Some((index, triangulation, vertices, triangles, deflection_scale)) =
-            &located_triangulation
+        } else if let Some((index, triangulation, mesh, deflection_scale)) = &located_triangulation
         {
             let key = format!("triangulation:{index}@{occurrence_key}");
             let id = SurfaceId::mint(crate::native::model_id("surface", &self.payload.id, &key))
@@ -1096,8 +1104,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     id: SurfaceId::mint(id.as_str().to_owned()).map_err(CodecError::malformed)?,
                     geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(
                         PolygonalSurface::from_admitted_scaled_deflection(
-                            vertices.clone(),
-                            triangles.clone(),
+                            mesh.vertices(),
+                            triangulation.triangles().to_vec(),
                             triangulation.deflection,
                             *deflection_scale,
                         )
@@ -1110,56 +1118,19 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         } else {
             return Ok(None);
         };
-        if let Some((index, triangulation, vertices, triangles, deflection_scale)) =
-            located_triangulation
-        {
+        if let Some((index, _, mesh, _)) = located_triangulation {
             self.emitted_triangulations.insert(index);
-            let tessellation_key = format!("{index}@{face_key}");
             let faces =
                 vec![FaceId::mint(face_id.as_str().to_owned()).map_err(CodecError::malformed)?];
-            // An unshaded mesh is stated by absence, not by an empty lane.
-            let normals = if let Some(native_normals) = triangulation.normals() {
-                let mut normals = Vec::new();
-                for normal in native_normals {
-                    normals.push(transform_normalized_vector(face_transform.transform, normal.get()).ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "placed triangulation normal for face {face_key} contains a non-finite component"
-                        ))
-                    })?);
-                }
-                Some(normals)
-            } else {
-                None
-            };
             ir.model.tessellations.push(
-                Tessellation::from_parts(
-                    cadmpeg_ir::tessellation::TessellationId::mint(crate::native::model_id("tessellation", &self.payload.id, &tessellation_key))
-                        .map_err(|error| CodecError::malformed(error.to_string()))?,
-                    cadmpeg_ir::tessellation::TessellationMesh::from_checked_list_lanes(
-                        vertices, triangles, normals,
-                    )?,
-                    Vec::new(),
-                )
-                .map_err(|error| {
-                    CodecError::malformed(format_args!("invalid triangulation: {error}"))
-                })?
-                .with_of(match self.current_body.as_ref() {
+                mesh.with_of(match self.current_body.as_ref() {
                     Some(body) => Meshed::Body {
-                        body: BodyId::mint(body.as_str().to_owned()).map_err(CodecError::malformed)?,
+                        body: BodyId::mint(body.as_str().to_owned())
+                            .map_err(CodecError::malformed)?,
                         faces,
                     },
                     None => Meshed::Unresolved,
                 })
-                .with_admitted_chordal_deflection(Some(
-                    triangulation
-                        .deflection
-                        .scaled(deflection_scale)
-                        .ok_or_else(|| {
-                            CodecError::malformed(format_args!(
-                                "invalid triangulation deflection: chordal_deflection must be finite and non-negative"
-                            ))
-                        })?,
-                ))
                 .with_source_object(Some(self.source_association()?)),
             );
         }
@@ -1252,7 +1223,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 .iter()
                 .map(|(edge, use_sense)| edge.oriented_ends(*use_sense))
                 .collect::<Vec<_>>();
-            let ring = ring_order::traversal_order(&ends)
+            let ring = loop_order(&ends)
+                .unwrap_or_else(|_| (0..ends.len()).collect())
                 .into_iter()
                 .map(|position| coedge_ids[position].clone())
                 .collect();
@@ -1983,9 +1955,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     }
                     kind.unwrap_or(BodyKind::General)
                 }
-                TextShapeKind::Wire | TextShapeKind::Edge => BodyKind::Wire,
+                TextShapeKind::Wire | TextShapeKind::Edge | TextShapeKind::Vertex => BodyKind::Wire,
                 TextShapeKind::Shell | TextShapeKind::Face => BodyKind::Sheet,
-                TextShapeKind::Vertex => BodyKind::General,
                 TextShapeKind::Compound | TextShapeKind::CompSolid => {
                     for child in &shape.children {
                         pending.push((
@@ -2005,14 +1976,12 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         Ok(shared)
     }
 
-    /// Whether the shell under `index` is closed: every non-degenerate edge
-    /// occurrence of its faces' wires is used as often forward as reversed,
-    /// in the orientation its face and wire give it. An edge where two parts
-    /// of the boundary touch bounds four faces, two each way.
-    /// An occurrence is an edge shape at its composed face, wire, and edge
+    /// Whether the faces of the shell under `index` close at every
+    /// non-degenerate edge occurrence of their wires, each used in the
+    /// orientation its face and wire give it. An occurrence is an edge shape at its composed face, wire, and edge
     /// location, so one shape placed at two locations is two edges.
     fn shell_closed(&self, index: usize, shell: Located) -> Result<bool, CodecError> {
-        let mut uses = HashMap::<OccurrenceKey, [u32; 2]>::default();
+        let mut uses = EdgeBalance::default();
         for face_use in &self.shape(index)?.children {
             let face_transform = self.compose(shell, self.location(face_use.location)?)?;
             let face_reversed = is_reversed(face_use.orientation);
@@ -2035,21 +2004,20 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     {
                         let edge_transform =
                             self.compose(wire_transform, self.location(edge_use.location)?)?;
-                        let sense = usize::from(is_reversed(edge_use.orientation) ^ wire_reversed);
-                        let count = &mut uses
-                            .entry(OccurrenceKey::new(edge_use.shape, edge_transform))
-                            .or_default()[sense];
-                        *count = count.checked_add(1).ok_or_else(|| {
-                            CodecError::malformed("shell edge use count overflows u32")
-                        })?;
+                        let reversed = is_reversed(edge_use.orientation) ^ wire_reversed;
+                        uses.add(
+                            OccurrenceKey::new(edge_use.shape, edge_transform),
+                            if reversed {
+                                Sense::Reversed
+                            } else {
+                                Sense::Forward
+                            },
+                        );
                     }
                 }
             }
         }
-        Ok(!uses.is_empty()
-            && uses
-                .values()
-                .all(|&[forward, reversed]| forward > 0 && forward == reversed))
+        Ok(uses.closes() == Some(true))
     }
 
     fn shape(&self, index: usize) -> Result<&TextTShape, CodecError> {
@@ -2132,56 +2100,6 @@ fn normalize_pcurve_parameter_range(
         }
     }
     Some(range)
-}
-
-/// Partition faces into the classes of the transitive "shares a key" relation.
-///
-/// Components are ordered by their lowest face index, and each lists its faces
-/// in ascending order.
-fn connected_components(
-    ctx: &DecodeContext<'_>,
-    connectivity: &[HashSet<String>],
-) -> Result<Vec<Vec<usize>>, CodecError> {
-    let mut parent = ctx.alloc_filled(
-        connectivity.len(),
-        0_usize,
-        "freecad connected-component parent",
-    )?;
-    for (face, slot) in parent.iter_mut().enumerate() {
-        *slot = face;
-    }
-    let mut first_face_by_key = HashMap::<&str, usize>::default();
-    for (face, keys) in connectivity.iter().enumerate() {
-        for key in keys {
-            match first_face_by_key.entry(key.as_str()) {
-                std::collections::hash_map::Entry::Occupied(first) => {
-                    disjoint_set::union_to_least(&mut parent, *first.get(), face);
-                }
-                std::collections::hash_map::Entry::Vacant(first) => {
-                    first.insert(face);
-                }
-            }
-        }
-    }
-    let mut component_by_root = ctx.alloc_filled(
-        connectivity.len(),
-        None::<usize>,
-        "freecad connected-component index",
-    )?;
-    let mut components = Vec::<Vec<usize>>::new();
-    for face in 0..connectivity.len() {
-        let root = disjoint_set::root(&mut parent, face);
-        let component = if let Some(component) = component_by_root[root] {
-            component
-        } else {
-            let component = components.len();
-            components.push(Vec::new());
-            component_by_root[root] = Some(component);
-            component
-        };
-        components[component].push(face);
-    }
-    Ok(components)
 }
 
 /// The pcurve placed onto its support's parameter frame.
@@ -2421,36 +2339,14 @@ pub(crate) fn pcurve_geometry(
     })
 }
 
-fn ensure_similarity(transform: Transform) -> Result<(), CodecError> {
-    uniform_scale(transform).map(|_| ())
-}
-
+/// The uniform scale of a B-rep location. A mirrored location has one.
 fn uniform_scale(transform: Transform) -> Result<cadmpeg_ir::scalar::PositiveReal, CodecError> {
-    let columns = transform.linear_columns();
-    let scale = cadmpeg_ir::scalar::PositiveReal::new(columns[0].norm()).ok_or_else(|| {
-        CodecError::Malformed("B-rep location is not a finite similarity transform".into())
-    })?;
-    let lengths = columns.map(|column| column.norm());
-    let units = columns.map(cadmpeg_ir::units::FiniteVector3::unit_nonzero);
-    if lengths.iter().any(|length| {
-        !length.is_finite()
-            || (*length / scale.get() - 1.0).abs() > EPS_TOPOLOGY_TRANSFER_DEGENERATE
-    }) || units.iter().any(Option::is_none)
-        || units[0]
-            .zip(units[1])
-            .is_some_and(|(a, b)| a.dot(b).abs() > EPS_TOPOLOGY_TRANSFER_DEGENERATE)
-        || units[0]
-            .zip(units[2])
-            .is_some_and(|(a, b)| a.dot(b).abs() > EPS_TOPOLOGY_TRANSFER_DEGENERATE)
-        || units[1]
-            .zip(units[2])
-            .is_some_and(|(a, b)| a.dot(b).abs() > EPS_TOPOLOGY_TRANSFER_DEGENERATE)
-    {
-        return Err(CodecError::Malformed(
-            "B-rep location is not a finite similarity transform".into(),
-        ));
-    }
-    Ok(scale)
+    transform
+        .similarity(EPS_LOCATION_SIMILARITY)
+        .map(|similarity| similarity.scale)
+        .ok_or_else(|| {
+            CodecError::Malformed("B-rep location is not a finite similarity transform".into())
+        })
 }
 
 /// `geometry` placed by `transform`. `None` when it has no solved geometry.
@@ -2458,7 +2354,7 @@ fn transform_curve(
     geometry: &CurveGeometry,
     transform: Transform,
 ) -> Result<Option<CurveGeometry>, CodecError> {
-    ensure_similarity(transform)?;
+    uniform_scale(transform)?;
     let Some(basis) = geometry.solved().cloned() else {
         return Ok(None);
     };
@@ -2474,7 +2370,7 @@ fn transform_surface(
     geometry: &SurfaceGeometry,
     transform: Transform,
 ) -> Result<SurfaceGeometry, CodecError> {
-    ensure_similarity(transform)?;
+    uniform_scale(transform)?;
     let solved = geometry.solved().ok_or_else(|| {
         cadmpeg_core::CodecError::NotImplemented("carrier has no solved geometry".into())
     })?;
@@ -2498,10 +2394,6 @@ fn place_polyline_samples(
         )),
     })?;
     Ok(())
-}
-
-fn transform_normalized_vector(transform: Transform, vector: Vector3) -> Option<FiniteVector3> {
-    UnitVector3::normalized_nonzero(transform.apply_vector(vector)?).map(FiniteVector3::from)
 }
 
 fn occurrence_label(shape: usize, transform: Located) -> String {
@@ -2779,25 +2671,6 @@ fn sense(reversed: bool) -> Sense {
         Sense::Reversed
     } else {
         Sense::Forward
-    }
-}
-
-fn close_radial_rings(coedges: &mut [Coedge]) {
-    let mut by_edge: HashMap<EdgeId, Vec<usize>> = HashMap::default();
-    for (index, coedge) in coedges.iter().enumerate() {
-        if !by_edge.contains_key(&coedge.edge) {
-            let key = coedge.edge.clone();
-            by_edge.insert(key, Vec::new());
-        }
-        if let Some(indices) = by_edge.get_mut(&coedge.edge) {
-            indices.push(index);
-        }
-    }
-    for indices in by_edge.values() {
-        if let [first, second] = indices.as_slice() {
-            coedges[*first].radial_next = coedges[*second].id.clone();
-            coedges[*second].radial_next = coedges[*first].id.clone();
-        }
     }
 }
 
@@ -3124,9 +2997,6 @@ pub(crate) mod tests;
 
 #[cfg(test)]
 mod admission_tests;
-
-#[cfg(test)]
-mod face_connectivity_tests;
 
 #[cfg(test)]
 mod numerical_range_tests;

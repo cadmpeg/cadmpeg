@@ -488,6 +488,10 @@ class-data chunk, zero or more class-userdata chunks, and the class-end chunk.
 After the class reader consumes its known fields, unread bytes through the
 class-data boundary are skipped. A class UUID selects the class grammar; it
 does not supply a common grammar for classes outside the built-in registry.
+A null wrapper, in an object record as elsewhere, holds only the class UUID
+chunk with the nil UUID, without class-data or class-end chunks. A wrapper with
+the nil UUID and further chunks has the ordinary wrapper order; its class is
+unknown.
 
 ### 6.5 Object-type filter bitfield
 
@@ -2954,6 +2958,13 @@ Present tagged items occur in ascending item-ID order. The terminator follows
 the last item.
 
 The effective display state is object visibility combined with layer visibility.
+The decoder states the two apart. The `visible` flag of a body, a mesh, or the
+binding of a free carrier is the object's flag, and is false where an instance
+reference that the object is decoded through is hidden by its own flag or its
+layer. The layer's flag is the `visible` flag of the presentation layer that
+lists the item. Objects that share a UUID and differ in their display are on no
+presentation layer, and the `visible` flag of an object with a shared UUID is
+also false where its own layer is hidden.
 Each color, material, linetype, plot color, and plot weight uses the object
 value only when its selector selects the object; otherwise it uses the layer or
 document value.
@@ -3845,7 +3856,9 @@ identity by walking each directed loop ring and by joining both uses of an
 edge, with `reversed-3D` selecting which trim endpoint corresponds to each
 edge endpoint. It then averages the incident C3 endpoints for the vertex
 position. The decoder applies this same endpoint-equivalence rule. An edge
-with no trim uses its C3 endpoints as independent vertex positions.
+with no trim uses its C3 endpoints as independent vertex positions. Such an
+endpoint shares a vertex only with another endpoint of these edges at the same
+position. It never joins a vertex of a trim.
 
 The face, loop, and trim bounds are cached source boxes. The source reader
 fills missing trim and loop boxes from the C2 curves after topology loading;
@@ -6124,6 +6137,15 @@ with each listed index. Duplicate group indexes produce no links for that index
 and a `presentation.record-dropped` loss. A missing or nil serialized group ID
 is not a source identity; CADIR keys that record by its archive index and leaves
 `source_uuid` unset.
+
+CADIR decision: where several records of one presentation table give the same
+identity key, no record owns that key. Each of these records gets the suffix
+`-source-offset-<offset>-record-<position>`, with the offset in 16 hexadecimal
+digits and the position in the table in 6 decimal digits, and keeps the stored
+key in `source_uuid` and `archive_index`. CADIR records one
+`container.duplicate-record-resolved` diagnostic for the table. The rule applies
+to groups, materials, lights, linetypes, hatch patterns, dimension styles,
+embedded images, texture mappings, and text styles.
 
 The light class UUID is
 `85A08513-F383-11D3-BFE7-0010830122F0`. A light table record is:

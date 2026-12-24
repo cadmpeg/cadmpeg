@@ -534,6 +534,40 @@ pub(super) fn check_sheet_metal(
                 }
             }
         }
+        SheetMetalKind::CornerRelief { corners, .. } => {
+            if corners.is_empty() {
+                error(
+                    findings,
+                    site.entity,
+                    crate::rule!(
+                        "design.cornerrelief-corners-empty",
+                        "CornerRelief.corners is empty"
+                    ),
+                );
+            }
+            for [first, second] in corners {
+                for selection in [first, second] {
+                    check_one(
+                        site,
+                        "CornerRelief.corners",
+                        "edge",
+                        selection,
+                        picks::is_edge,
+                        findings,
+                    );
+                }
+                if picks::named(first).is_some() && picks::named(first) == picks::named(second) {
+                    error(
+                        findings,
+                        site.entity,
+                        crate::rule!(
+                            "design.cornerrelief-corner-two-selections-one",
+                            "a CornerRelief corner's two selections are one"
+                        ),
+                    );
+                }
+            }
+        }
         SheetMetalKind::ExtendWall { edge, .. } => {
             check_one(
                 site,

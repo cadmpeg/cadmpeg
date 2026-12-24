@@ -372,7 +372,7 @@ fn presentation_dimensions_use_direct_operands_with_measurement_proofs() {
     ))
     .expect("synthetic tangent dimension");
     assert!(matches!(
-        crate::design::dimensions::presentation_dimension_definition("stream", &frame(vec![operand(306), operand(331)]), &projected, &tangent_span, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter:d4").expect("identity grammar"), 1.0e-6),
+        crate::design::dimensions::presentation_dimension_definition("stream", &frame(vec![operand(306), operand(331)]), &projected, super::driving(&tangent_span, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter:d4").expect("identity grammar")), 1.0e-6),
         Some(SketchConstraintDefinition::Distance { entities, .. })
             if entities.len() == 2
     ));
@@ -387,12 +387,12 @@ fn presentation_dimensions_use_direct_operands_with_measurement_proofs() {
     ))
     .expect("synthetic tangent radius dimension");
     assert!(matches!(
-        crate::design::dimensions::presentation_dimension_definition("stream", &frame(vec![operand(796)]), &projected, &tangent_radius, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter:d16").expect("identity grammar"), 1.0e-6),
+        crate::design::dimensions::presentation_dimension_definition("stream", &frame(vec![operand(796)]), &projected, super::driving(&tangent_radius, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter:d16").expect("identity grammar")), 1.0e-6),
         Some(SketchConstraintDefinition::Radius { entity, .. })
             if entity.as_str() == "generated:test:entity#796"
     ));
     assert!(matches!(
-        crate::design::dimensions::presentation_dimension_definition("stream", &frame(vec![operand(782), operand(796)]), &projected, &tangent_radius, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter:d16").expect("identity grammar"), 1.0e-6),
+        crate::design::dimensions::presentation_dimension_definition("stream", &frame(vec![operand(782), operand(796)]), &projected, super::driving(&tangent_radius, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter:d16").expect("identity grammar")), 1.0e-6),
         Some(SketchConstraintDefinition::Distance { entities, .. })
             if entities.len() == 2
     ));
@@ -410,11 +410,13 @@ fn presentation_dimensions_use_direct_operands_with_measurement_proofs() {
             "stream",
             &frame(vec![operand(782), operand(796)]),
             &projected,
-            &ambiguous_tangent,
-            &cadmpeg_ir::design::ids::ParameterId::mint(
-                "synthetic:test:id#parameter:d16_ambiguous"
-            )
-            .expect("identity grammar"),
+            super::driving(
+                &ambiguous_tangent,
+                &cadmpeg_ir::design::ids::ParameterId::mint(
+                    "synthetic:test:id#parameter:d16_ambiguous"
+                )
+                .expect("identity grammar")
+            ),
             1.0e-6
         )
         .is_none()
@@ -433,9 +435,11 @@ fn presentation_dimensions_use_direct_operands_with_measurement_proofs() {
         "stream",
         &frame(vec![operand(1061), operand(1075)]),
         &projected,
-        &point_distance,
-        &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter:d32")
-            .expect("identity grammar"),
+        super::driving(
+            &point_distance,
+            &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter:d32")
+                .expect("identity grammar"),
+        ),
         1.0e-6,
     );
     assert!(matches!(
@@ -1406,7 +1410,7 @@ fn diagonal_annotation_point_dimension_takes_its_payload_orientation() {
         crate::design::dimensions::oriented_annotation_point_dimension(
             frame,
             [&first, second],
-            (&parameter(kind), &parameter_id),
+            super::driving(&parameter(kind), &parameter_id),
             0.0,
         )
     };
@@ -1434,7 +1438,7 @@ fn diagonal_annotation_point_dimension_takes_its_payload_orientation() {
     let same_point = crate::design::dimensions::oriented_annotation_point_dimension(
         &horizontal,
         [&first, &first],
-        (&parameter("Linear Dimension-2"), &parameter_id),
+        super::driving(&parameter("Linear Dimension-2"), &parameter_id),
         f64::INFINITY,
     );
     assert!(same_point.is_none());

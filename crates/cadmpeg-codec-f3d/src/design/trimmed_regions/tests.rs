@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::design::sketches::SketchGeometry;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::{Angle, Length};
+use std::f64::consts::PI;
+
+fn id(name: &str) -> SketchEntityId {
+    SketchEntityId::mint(format!("f3d:model:sketch-entity#{name}")).unwrap()
+}
+
+fn line(name: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
+    let geometry =
+        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap();
+    SketchEntity::new(id(name), sketch(), geometry)
+}
+
+fn sketch() -> SketchId {
+    SketchId::mint("f3d:model:sketch#1").unwrap()
+}
+
+fn usage(name: &str, range: [f64; 2]) -> SketchProfileBoundaryUse {
+    SketchProfileBoundaryUse {
+        entity: id(name),
+        parameter_range: DirectedParameterRange::new(range).unwrap(),
+        reversed: false,
+    }
+}
+
+const NO_HOLES: &[Vec<SketchProfileBoundaryUse>] = &[];
+
+/// A square of side 10 whose line `cut` ends `gap` short of the bottom.
+fn square(gap: f64) -> Vec<SketchEntity> {
+    vec![
+        line("bottom", (0.0, 0.0), (10.0, 0.0)),
+        line("right", (10.0, 0.0), (10.0, 10.0)),
+        line("top", (10.0, 10.0), (0.0, 10.0)),
+        line("left", (0.0, 10.0), (0.0, 0.0)),
+        line("cut", (5.0, 10.0), (5.0, gap)),
+    ]
+}
+
+fn left_half() -> Vec<SketchProfileBoundaryUse> {
+    vec![
+        usage("bottom", [0.0, 0.5]),
+        SketchProfileBoundaryUse {
+            reversed: true,
+            ..usage("cut", [0.0, 1.0])
+        },
+        usage("top", [0.5, 1.0]),
+        usage("left", [0.0, 1.0]),
+    ]
+}
+
+#[test]
+fn the_tolerance_of_the_document_cuts_what_the_neutral_one_leaves_whole() {
+    let entities = square(6.0e-5);
+    let region = |tolerance: f64| {
+        TrimmedRegions::within(tolerance).region(&entities, &sketch(), &left_half(), NO_HOLES)
+    };
+    assert_eq!(region(1.0e-6), None);
+    let region = region(1.0e-4).expect("the coarser tolerance closes the ring");
+    let cut = region
+        .outer
+        .iter()
+        .filter(|usage| usage.fragment.is_some())
+        .map(|usage| usage.entity.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(cut, vec![id("bottom"), id("top")]);
+}
+
+#[test]
+fn the_neutral_tolerance_comes_first() {
+    // At the coarser tolerance `short` cuts the bottom too, and the bottom use
+    // is two of its three pieces.
+    let mut entities = square(0.0);
+    entities.push(line("short", (7.0, 10.0), (7.0, 6.0e-5)));
+    let right_half = [
+        usage("bottom", [0.5, 1.0]),
+        usage("right", [0.0, 1.0]),
+        usage("top", [0.0, 0.5]),
+        usage("cut", [0.0, 1.0]),
+    ];
+    let region = TrimmedRegions::within(1.0e-4)
+        .region(&entities, &sketch(), &right_half, NO_HOLES)
+        .expect("the right half");
+    let bottom = region
+        .outer
+        .iter()
+        .filter(|usage| usage.entity == id("bottom"))
+        .map(|usage| usage.fragment.map(|piece| (piece.index, piece.count)))
+        .collect::<Vec<_>>();
+    assert_eq!(bottom, vec![Some((1, 2))]);
+}
+
+#[test]
+fn a_clockwise_arc_bounds_the_side_that_it_runs_along() {
+    // The arc runs from (1, 0) through (0, -1) to (-1, 0).
+    let arc = SketchGeometry::arc(
+        Point2::new(0.0, 0.0),
+        Length::new(1.0).unwrap(),
+        Angle::new(0.0).unwrap(),
+        Angle::new(-PI).unwrap(),
+    )
+    .unwrap();
+    let entities = [
+        SketchEntity::new(id("arc"), sketch(), arc),
+        line("chord", (-1.0, 0.0), (1.0, 0.0)),
+    ];
+    let ring = [usage("arc", [0.0, -PI]), usage("chord", [0.0, 1.0])];
+    let region = TrimmedRegions::within(1.0e-6)
+        .region(&entities, &sketch(), &ring, NO_HOLES)
+        .expect("the lower half of the disc");
+    let uses = region
+        .outer
+        .iter()
+        .map(|usage| (usage.entity.clone(), usage.reversed))
+        .collect::<Vec<_>>();
+    // Counterclockwise: along the neutral arc, then back along the chord.
+    assert_eq!(uses.len(), 2);
+    assert!(uses.contains(&(id("arc"), Some(false))));
+    assert!(uses.contains(&(id("chord"), Some(true))));
+}

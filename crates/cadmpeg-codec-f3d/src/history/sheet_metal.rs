@@ -2,6 +2,9 @@
 //! The sheet-metal facts that only the faces of a feature's state show.
 
 use super::{edge_flange, hem_gap_forms};
+use crate::history_records::states::{
+    effective_scope_previous_history_state_id, histories_of_scope,
+};
 use crate::history_records::AsmHistory;
 use crate::ids::native_stream;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
@@ -9,6 +12,7 @@ use crate::records::feature::sheet_metal::edge::DesignEdgeFlangeScope;
 use crate::records::feature::sheet_metal::{DesignEdgeFlangeOperation, DesignHemOperation};
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
+use std::collections::HashMap;
 
 /// Give each corner flange its inside bend radius, and each gap-and-length hem
 /// that stores no form the form that its bends show.
@@ -17,8 +21,10 @@ pub(crate) fn bind(
     edges: &[DesignEdgeOperand],
     settings: &[DesignSheetMetalSettings],
     histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
 ) {
     for scope in scopes {
+        let histories = histories_of_scope(&scope.id, scope_histories, histories);
         let radius = scope
             .edge_flange_operation()
             .and_then(|operation| radius(scope, operation, edges, settings, histories));
@@ -93,7 +99,7 @@ fn form(
     let operand = edge_operand(scope, operation.edge_operand_record_index(), edges)?;
     let slot = crate::design::edge_resolve::resolved_hem_edge_slot(
         operand,
-        crate::history_records::states::effective_scope_previous_history_state_id(scope, histories),
+        effective_scope_previous_history_state_id(scope, histories),
     )?;
     hem_gap_forms::hem_gap_length_form_for_scope(scope, slot, histories)
 }

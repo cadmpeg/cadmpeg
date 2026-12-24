@@ -19,7 +19,7 @@ use crate::geometry::SolvedCurveGeometry;
 use crate::ids::{CurveId, EdgeId, VertexId};
 use crate::math::Point3;
 use crate::scalar::PositiveLength;
-use crate::topology::{Edge, EdgeCarrier, EdgeEnds, Sense};
+use crate::topology::{Edge, EdgeCarrier, EdgeEnds};
 use crate::units::binding_allowance;
 
 /// The ranges [`open_edge_ranges`] states, and what a writer reports for them.
@@ -60,10 +60,7 @@ impl EdgeRangePlan {
         }
         for coedge in &mut geometry.coedges {
             if self.exchanged.contains(&coedge.edge) {
-                coedge.sense = match coedge.sense {
-                    Sense::Forward => Sense::Reversed,
-                    Sense::Reversed => Sense::Forward,
-                };
+                coedge.sense = coedge.sense.reversed();
             }
         }
         for vertex in &mut geometry.vertices {

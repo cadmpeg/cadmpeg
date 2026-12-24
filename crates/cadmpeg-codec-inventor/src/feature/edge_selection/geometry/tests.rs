@@ -98,6 +98,22 @@ fn matched_edge_revision_geometry_is_independent_of_the_active_edge() {
     ));
     records.push(attribute(22, 20, "INV_NMX_GEN_TAG", &[1, 44, -1, 3, 0, 10]));
     assert!(selected(&records, &selectors, &names, 44).is_empty());
+
+    records.retain(|record| record.index != 20);
+    let mut revision = records[0].clone();
+    revision.index = 20;
+    revision.tokens.with_mut(|tokens| {
+        tokens[4] = Token::Double(1.0 + 1.0e-10);
+    });
+    records.push(revision);
+    assert_eq!(
+        selected(&records, &selectors, &names, 44)[&55].end.as_raw(),
+        &Point3::new(110.0, 0.0, 0.0)
+    );
+
+    records.retain(|record| record.index != 20);
+    records.push(records[0].clone());
+    assert!(selected(&records, &selectors, &names, 44).is_empty());
 }
 
 const FRAC_1_SQRT_2: f64 = std::f64::consts::FRAC_1_SQRT_2;
