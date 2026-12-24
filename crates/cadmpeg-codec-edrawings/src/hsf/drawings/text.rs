@@ -16,6 +16,8 @@ const SIZE_UNIT_OBJECT: u8 = 0;
 const ALIGN_LEFT_BASELINE: u8 = 0xa5;
 /// Mask bits skipped as byte-extension flags in HSF colour masks.
 const COLOUR_EXTENSION_MASK: u32 = 0x0080_8080;
+/// Minimum baseline or direction vector length (mm) for text rotation.
+const MIN_DIRECTION_LEN: f64 = 1.0e-12;
 /// Face colour slot bit.
 const SLOT_FACE: u32 = 0x01;
 /// Line colour slot bit.
@@ -44,9 +46,8 @@ pub(super) fn decode_text_strict(encoding: Option<u8>, bytes: &[u8]) -> Option<S
             if !bytes.len().is_multiple_of(2) {
                 return None;
             }
-            let units = bytes
-                .chunks_exact(2)
-                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]));
+            let mut view = View::over_retained(bytes);
+            let units = std::iter::from_fn(|| view.u16_le());
             char::decode_utf16(units)
                 .collect::<Result<String, _>>()
                 .ok()
@@ -55,11 +56,9 @@ pub(super) fn decode_text_strict(encoding: Option<u8>, bytes: &[u8]) -> Option<S
             if !bytes.len().is_multiple_of(4) {
                 return None;
             }
-            bytes
-                .chunks_exact(4)
-                .map(|quad| {
-                    char::from_u32(u32::from_le_bytes([quad[0], quad[1], quad[2], quad[3]]))
-                })
+            let mut view = View::over_retained(bytes);
+            std::iter::from_fn(|| view.u32_le())
+                .map(char::from_u32)
                 .collect()
         }
         Some(10) => std::str::from_utf8(bytes).ok().map(str::to_owned),
@@ -166,7 +165,7 @@ pub(super) fn text_rotation(
             if let Some(pts) = read_xy_f32(region.points) {
                 if let [p0, p1, ..] = pts.as_slice() {
                     if let Some([dx, dy]) = transform.vector_mm(p1[0] - p0[0], p1[1] - p0[1]) {
-                        if f64::hypot(dx, dy) > 1.0e-12 {
+                        if f64::hypot(dx, dy) > MIN_DIRECTION_LEN {
                             return Some(dy.atan2(dx));
                         }
                     }
@@ -176,7 +175,7 @@ pub(super) fn text_rotation(
     }
     let base = font_rotation_rad?;
     let [dx, dy] = transform.vector_mm(base.cos(), base.sin())?;
-    (f64::hypot(dx, dy) > 1.0e-12).then(|| dy.atan2(dx))
+    (f64::hypot(dx, dy) > MIN_DIRECTION_LEN).then(|| dy.atan2(dx))
 }
 
 /// Parses an RGB colour map (`0x0c`) payload when `format == 0`.

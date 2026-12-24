@@ -33,10 +33,12 @@ const MIN_LENGTH_SQ: f64 = 1.0e-24;
 const MIN_SPAN_RAD: f64 = 1.0e-12;
 /// Relative tolerance comparing two 2D points for equality.
 const POINT_EQ_TOL: f64 = 1.0e-12;
+/// Relative tolerance for testing collinearity of three circle/arc points.
+const COLLINEAR_TOLERANCE: f64 = 1.0e-12;
 /// Minimum bit width allowed for quantized poly-polyline unpacking.
-const MIN_QUANT_BITS: u8 = 2;
+const LOWEST_QUANT_BITS: u8 = 2;
 /// Maximum bit width allowed for quantized poly-polyline unpacking.
-const MAX_QUANT_BITS: u8 = 31;
+const HIGHEST_QUANT_BITS: u8 = 31;
 
 /// Row-vector 2D affine `[a, b, c, d, tx, ty]` in metres:
 /// `x' = x * a + y * c + tx`, `y' = x * b + y * d + ty`.
@@ -286,7 +288,7 @@ pub(super) fn decode_poly_polyline(
 
 /// Unpacks one quantized coordinate sample matching HSF 32-bit LE MSB-first packing.
 fn unpack_sample(bytes: &[u8], i: u64, width: u8, bits: u8, bounds: [f32; 2]) -> Option<f32> {
-    if !(MIN_QUANT_BITS..=MAX_QUANT_BITS).contains(&bits) {
+    if !(LOWEST_QUANT_BITS..=HIGHEST_QUANT_BITS).contains(&bits) {
         return None;
     }
     let max = (1_u64 << bits) - 1;
@@ -296,14 +298,12 @@ fn unpack_sample(bytes: &[u8], i: u64, width: u8, bits: u8, bounds: [f32; 2]) ->
         let pos = i.checked_mul(u64::from(bits))?;
         let at = usize::try_from((pos / 32) * 4).ok()?;
         let offset = u32::try_from(pos % 32).ok()?;
-        let word = u64::from(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+        let word = u64::from(View::u32_le_at(bytes, at)?);
         if offset + u32::from(bits) <= 32 {
             (word >> (32 - offset - u32::from(bits))) & max
         } else {
             let tail = offset + u32::from(bits) - 32;
-            let next = u64::from(u32::from_le_bytes(
-                bytes.get(at + 4..at + 8)?.try_into().ok()?,
-            ));
+            let next = u64::from(View::u32_le_at(bytes, at + 4)?);
             ((word << tail) | (next >> (32 - tail))) & max
         }
     };
@@ -415,8 +415,8 @@ fn decode_poly_polyline_batch(
                 2 => f64::from(*axis_slices[1].first()?),
                 _ => f64::from(*axis_slices[1].get(part)?),
             };
-            if axes[2] == 0 {
-                let _ = val_iter.next()?;
+            if axes[2] == 0 && val_iter.next().is_none() {
+                return None;
             }
             pts.push(transform.point_mm(x, y)?);
         }
@@ -468,7 +468,7 @@ fn circumcircle_2d(p0: [f64; 2], p1: [f64; 2], p2: [f64; 2]) -> Option<([f64; 2]
     let by = p2[1] - p0[1];
     let d = 2.0 * (ax * by - ay * bx);
     let scale = f64::hypot(ax, ay) * f64::hypot(bx, by);
-    if !d.is_finite() || scale <= 0.0 || d.abs() <= scale * 1.0e-12 {
+    if !d.is_finite() || scale <= 0.0 || d.abs() <= scale * COLLINEAR_TOLERANCE {
         return None;
     }
     let a2 = ax * ax + ay * ay;

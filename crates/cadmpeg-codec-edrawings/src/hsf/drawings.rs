@@ -316,6 +316,15 @@ struct Hyperlink {
     label: Option<String>,
 }
 
+/// Accumulated outputs of walking one `2dmodel` subtree.
+#[derive(Default)]
+struct Collected2d {
+    curves: Vec<(DrawingCurve, CurveStyleKey, Option<String>)>,
+    texts: Vec<CollectedText>,
+    links: Vec<Hyperlink>,
+    assets: Vec<AssetId>,
+}
+
 /// Accumulation buffers and loss counters for one drawing emit pass.
 struct Collector<'a, 't> {
     tree: &'t SegmentTree<'a>,
@@ -454,7 +463,6 @@ impl<'a, 't> Collector<'a, 't> {
         let mut direction = None;
         let mut x_direction = None;
         let mut clip = None;
-        let mut mat = Affine2D::identity();
         for record in &seg.records {
             match record.kind {
                 RecordKind::ModellingMatrix(m) => {
@@ -474,13 +482,9 @@ impl<'a, 't> Collector<'a, 't> {
                             direction = Some(zv);
                         }
                     }
-                    if let Some(a) = Affine2D::from_hsf(&m) {
-                        mat = a;
-                    }
                 }
                 RecordKind::ClipRegion(span) => {
                     // Clip region points are already in sheet coordinates.
-                    let _ = mat;
                     clip = decode_clip(self.tree, span, Affine2D::identity());
                 }
                 _ => {}
@@ -492,24 +496,20 @@ impl<'a, 't> Collector<'a, 't> {
     /// Walks a `2dmodel` segment subtree, collecting curves, texts, style keys,
     /// embedded assets, and hyperlinks. Returns the segment's final style state
     /// so reopened side objects bound by `q` after `)` inherit it.
-    #[allow(clippy::too_many_arguments)]
     fn walk_2d(
         &mut self,
         seg_id: SegmentId,
         is_2d_root: bool,
         apply_root_matrix: bool,
         inherited: &StyleState,
-        curves: &mut Vec<(DrawingCurve, CurveStyleKey, Option<String>)>,
-        texts: &mut Vec<CollectedText>,
-        links: &mut Vec<Hyperlink>,
-        assets: &mut Vec<AssetId>,
+        out: &mut Collected2d,
     ) -> StyleState {
         let Some(segment) = self.tree.segment(seg_id) else {
             return inherited.clone();
         };
         let mut style = inherited.clone();
-        let prev_links_len = links.len();
-        let prev_texts_len = texts.len();
+        let prev_links_len = out.links.len();
+        let prev_texts_len = out.texts.len();
         if segment.name.starts_with(PREFIX_LAYER) {
             style.layer = Some(segment.name.clone());
             self.record_layer_visibility(&segment.name, seg_id);
@@ -524,7 +524,7 @@ impl<'a, 't> Collector<'a, 't> {
                         indexed_name(s_part, PREFIX_SHEET),
                         indexed_name(v_part, PREFIX_VIEW),
                     ) {
-                        links.push(Hyperlink {
+                        out.links.push(Hyperlink {
                             target_sheet: si,
                             target_view: vi,
                             label: None,
@@ -585,13 +585,18 @@ impl<'a, 't> Collector<'a, 't> {
                     style.text_align = decode_alignment(byte);
                 }
                 other => {
-                    self.consume_content_record(other, &style, curves, texts, assets);
+                    self.consume_content_record(
+                        other,
+                        &style,
+                        &mut out.curves,
+                        &mut out.texts,
+                        &mut out.assets,
+                    );
                 }
             }
         }
         for &child in &segment.children {
-            let child_style =
-                self.walk_2d(child, false, true, &style, curves, texts, links, assets);
+            let child_style = self.walk_2d(child, false, true, &style, out);
             child_styles.insert(child, child_style);
         }
         for (slot_id, closed) in active_reopen {
@@ -644,15 +649,21 @@ impl<'a, 't> Collector<'a, 't> {
                         obj_style.text_align = decode_alignment(byte);
                     }
                     other => {
-                        self.consume_content_record(other, &obj_style, curves, texts, assets);
+                        self.consume_content_record(
+                            other,
+                            &obj_style,
+                            &mut out.curves,
+                            &mut out.texts,
+                            &mut out.assets,
+                        );
                     }
                 }
             }
         }
-        if links.len() > prev_links_len && texts.len() > prev_texts_len {
-            let label = texts[prev_texts_len].text.trim().to_owned();
+        if out.links.len() > prev_links_len && out.texts.len() > prev_texts_len {
+            let label = out.texts[prev_texts_len].text.trim().to_owned();
             if !label.is_empty() {
-                for link in &mut links[prev_links_len..] {
+                for link in &mut out.links[prev_links_len..] {
                     if link.label.is_none() {
                         link.label = Some(label.clone());
                     }
@@ -1087,27 +1098,16 @@ pub(super) fn emit(
 
         // Emit borderview0 (first borderview) as Template geometry; border texts go on sheet.
         if let Some(&(_, border_seg)) = borderviews.first() {
-            let mut b_curves = Vec::new();
-            let mut b_texts = Vec::new();
-            let mut b_links = Vec::new();
-            let mut b_assets = Vec::new();
+            let mut border = Collected2d::default();
             if let Some(seg_2d) = tree.child_named(border_seg, SEG_2DMODEL) {
-                collector.walk_2d(
-                    seg_2d,
-                    true,
-                    true,
-                    &StyleState::default(),
-                    &mut b_curves,
-                    &mut b_texts,
-                    &mut b_links,
-                    &mut b_assets,
-                );
+                collector.walk_2d(seg_2d, true, true, &StyleState::default(), &mut border);
             }
-            if !b_curves.is_empty() || !b_assets.is_empty() {
+            if !border.curves.is_empty() || !border.assets.is_empty() {
                 let tid = collector.alloc_drawing();
-                let mut curve_geoms: Vec<DrawingCurveGeometry> = Vec::with_capacity(b_curves.len());
-                let mut curve_meta = Vec::with_capacity(b_curves.len());
-                for (curve, key, layer) in b_curves {
+                let mut curve_geoms: Vec<DrawingCurveGeometry> =
+                    Vec::with_capacity(border.curves.len());
+                let mut curve_meta = Vec::with_capacity(border.curves.len());
+                for (curve, key, layer) in border.curves {
                     curve_geoms.push(curve.geometry);
                     curve_meta.push((key, layer));
                 }
@@ -1124,11 +1124,11 @@ pub(super) fn emit(
                     }),
                 );
                 drawing.name = segment_display_name(tree, border_seg);
-                drawing.assets = b_assets;
+                drawing.assets = border.assets;
                 collector.drawings.push(drawing);
                 template_id = Some(tid);
             }
-            collector.emit_texts(&sheet_id, b_texts, 1.0, None);
+            collector.emit_texts(&sheet_id, border.texts, 1.0, None);
         }
 
         // Emit each view<M>.
@@ -1143,32 +1143,20 @@ pub(super) fn emit(
                 Some(s) => collector.inspect_3dmodel(s),
                 None => (None, None, None, None),
             };
-            let mut v_curves = Vec::new();
-            let mut v_texts = Vec::new();
-            let mut v_links = Vec::new();
-            let mut v_assets = Vec::new();
+            let mut v_out = Collected2d::default();
             if let Some(s2) = seg_2d {
-                collector.walk_2d(
-                    s2,
-                    true,
-                    false,
-                    &StyleState::default(),
-                    &mut v_curves,
-                    &mut v_texts,
-                    &mut v_links,
-                    &mut v_assets,
-                );
+                collector.walk_2d(s2, true, false, &StyleState::default(), &mut v_out);
             }
             let vid = collector.alloc_drawing();
-            let mut curves = Vec::with_capacity(v_curves.len());
-            let mut curve_meta = Vec::with_capacity(v_curves.len());
-            for (curve, key, layer) in v_curves {
+            let mut curves = Vec::with_capacity(v_out.curves.len());
+            let mut curve_meta = Vec::with_capacity(v_out.curves.len());
+            for (curve, key, layer) in v_out.curves {
                 curves.push(curve);
                 curve_meta.push((key, layer));
             }
             collector.emit_curve_styles_and_layers(&vid, &curve_meta);
             let scale_f64 = scale_opt.unwrap_or(1.0);
-            collector.emit_texts(&vid, v_texts, scale_f64, rot_opt);
+            collector.emit_texts(&vid, v_out.texts, scale_f64, rot_opt);
 
             let vname = segment_display_name(tree, view_seg);
             if let Some(n) = &vname {
@@ -1192,12 +1180,12 @@ pub(super) fn emit(
             };
             let mut v_drawing = Drawing::new(vid.clone(), DrawingDefinition::View(Box::new(view)));
             v_drawing.name = vname;
-            v_drawing.assets = v_assets;
+            v_drawing.assets = v_out.assets;
             let vec_pos = collector.drawings.len();
             collector.drawings.push(v_drawing);
             view_index.insert((sheet_idx, view_idx), (vec_pos, vid.clone()));
-            if !v_links.is_empty() {
-                pending_links.push(((sheet_idx, view_idx), v_links));
+            if !v_out.links.is_empty() {
+                pending_links.push(((sheet_idx, view_idx), v_out.links));
             }
 
             let rotation = rot_opt.and_then(nonzero_angle);

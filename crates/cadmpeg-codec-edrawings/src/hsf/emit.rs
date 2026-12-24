@@ -706,6 +706,7 @@ pub(super) fn emit(
     }
     if single {
         display_states_dropped(structure, losses);
+        // discarded-value: bodies were already emitted; return value only suppresses model.no-geometry.
         let _ = super::drawings::emit(tree, structure, ir, losses);
         return finish(ctx, ir, &mut admitted);
     }
@@ -845,6 +846,7 @@ pub(super) fn emit(
             lead(&inferred_visibility)
         )));
     }
+    // discarded-value: bodies were already emitted; return value only suppresses model.no-geometry.
     let _ = super::drawings::emit(tree, structure, ir, losses);
     finish(ctx, ir, &mut admitted)
 }
