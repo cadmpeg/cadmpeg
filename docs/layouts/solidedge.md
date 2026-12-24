@@ -1579,7 +1579,7 @@ Unstated regions:
 
 ## `drawing_curve_table`
 
-Spec §14.6 · layout: byte offsets · size: 206 B
+Spec §14.6 · layout: byte offsets · size: 90 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/drawing.rs`
@@ -1595,12 +1595,67 @@ Parsed by:
 | 52 | 8 | `x_direction_x` | `f64` | little | spec | The view curve table |
 | 60 | 8 | `x_direction_y` | `f64` | little | spec | The view curve table |
 | 68 | 8 | `x_direction_z` | `f64` | little | spec | The view curve table |
-| 202 | 4 | `count` | `u32` | little | spec | The view curve table |
+| 86 | 4 | `entry_count` | `u32` | little | spec | the `u32` count of prefix entries |
 
 Unstated regions:
 
 - `0..4` (4 B): Unresolved prefix.
-- `76..202` (126 B): Unresolved fields.
+- `76..86` (10 B): Unresolved fields.
+
+## `drawing_curve_table_entry`
+
+Spec §14.6 · layout: byte offsets · size: 33 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 33 | `content` | `bytes[33]` | little | spec | Each prefix entry has 33 bytes |
+
+## `drawing_curve_group_list`
+
+Spec §14.6 · layout: byte offsets · size: 5 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 1 | 4 | `group_count` | `u32` | little | spec | The curve group list follows the prefix entries |
+
+Unstated regions:
+
+- `0..1` (1 B): Unresolved byte.
+
+## `drawing_curve_group`
+
+Spec §14.6 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 4 | `marker` | `u32` | little | spec | A curve group starts with · value `4294967295` |
+| 8 | 4 | `count` | `u32` | little | spec | A curve group starts with |
+
+Unstated regions:
+
+- `0..4` (4 B): Unresolved group reference.
+
+## `drawing_curve_group_tail`
+
+Spec §14.6 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first` | `u32` | little | spec | Two zero words and a pair count follow |
+| 4 | 4 | `second` | `u32` | little | spec | Two zero words and a pair count follow |
+| 8 | 4 | `pair_count` | `u32` | little | spec | Two zero words and a pair count follow |
 
 ## `drawing_curve_line`
 

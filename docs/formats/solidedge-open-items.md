@@ -294,14 +294,20 @@ selector and the scope of the projection preference.
 
 ### DR-1255. Drawing curve selectors and table ownership
 
-**Question.** Which selectors store weights, closed spline forms, secondary
-curve styles, whole-curve display state and indirect view ownership?
+**Question.** Which nonzero values can the spline weight word have, which fields
+store closed spline forms, and what separates selectors 2 and 3 and the undrawn
+values 0, 4, 10 and 11?
 
 **Known.** Primary tables store lines, full and segmented conics, circular arcs
 and polynomial splines. A secondary counted list stores silhouette curves,
-model face identifiers and trailing selectors. Hidden secondary lines have
-a distinct flag. Direct class-qualified view references select candidate owners.
-Auxiliary words, secondary selectors and indirect ownership remain unresolved. Selector 6 stores display bytes and interval limits; further clipping within a displayed line interval remains unresolved.
+model face identifiers and trailing selectors. A typed relation from the view
+table to the drawing view selects the owner. The word 1 after the poles of a
+spline precedes one weight for each pole. Selector 1 selects visible edges
+and selectors 2 and 3 select hidden edges. Selectors 4, 10 and 11 select
+undrawn curves. Selector 6 stores one display byte for each interval, with the
+same values, and the interval limits. Display byte 0 selects an undrawn
+interval; another drawn curve can lie on it. The trailing secondary selectors
+remain unresolved.
 The final selector is the whole-curve display candidate: `drawing_curve_line.flag`,
 `drawing_arc.flag`, `drawing_curve_circle.flag2` and
 `drawing_spline_tail.flag3` in the layout table. The candidate comparison has
@@ -317,13 +323,11 @@ The final selector is the whole-curve display candidate: `drawing_curve_line.fla
 
 The 16 curves under investigation comprise 12 lines and four splines with
 selector 4. The other four selector-4 curves are lines. The unmatched
-selector-6 curve is a displayed line interval. For the spline candidates,
+selector-6 curve is a line interval with display byte 0. For the spline candidates,
 `drawing_spline_tail.flag` is 0, `polynomial` is 1, `flag2` is 1 and
 `closed` is 0 in all four unmatched and all 20 matched splines. These fields
 do not separate the two groups. Selector 4 separates the unmatched whole
-curves, but the hidden-edge and suppressed-display meanings remain unresolved.
-The decoder retains its assumed undrawn state until a controlled display
-change establishes the selector meaning.
+curves.
 
 **Need.** Keep geometry fixed and change hidden-edge display, whole-curve
 suppression, line style and width separately. Compare the final selector
@@ -335,11 +339,11 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-1272. View-table prefix boundaries
 
-**Question.** Which prefix fields select the start of the counted curve sequence?
+**Question.** What do the prefix entries, the group reference and the lists after each curve group of a view table store?
 
-**Known.** The view-table layout has an unresolved region after the two orientation vectors and before the curve count. An extended prefix ends with an all-ones sentinel. The decoder uses this sentinel as an assumed boundary when the fixed count cannot fit the remaining bytes. The curve grammar includes lines, conics, arcs and polynomial splines. The secondary sequence adds two selector bytes to each curve record.
+**Known.** Ten unresolved bytes follow the two orientation vectors. A `u32` count and entries of 33 bytes follow, then one unresolved byte and the `u32` group count. Each curve group stores a `u32` reference, an all-ones marker, the primary records, the secondary records, two zero words, a counted list of `u32` pairs and a zero word. The group reference is a small ordinal or all ones. A counted list of unresolved records follows the last group.
 
-**Need.** Keep the model and view orientation fixed. Change the view display mode and model reference separately. Compare the prefix fields and the boundaries of both curve sequences.
+**Need.** Use an assembly drawing with two parts. Keep the view orientation fixed. Change the view display mode, hide one part and add one part in separate saves. Compare the prefix entries, the group references and the pairs with the part occurrences and the model edge identifiers.
 
 ### DR-3812. Drawing annotation placement and background text
 

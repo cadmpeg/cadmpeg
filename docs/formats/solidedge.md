@@ -3143,8 +3143,8 @@ views, charge `drawing.dimension-view-unread`.
 
 ### 14.6. View curve tables
 
-The view curve table stores a counted sequence of variable-size records in
-`CLSID_ViewTable`. The layout tables define the count and record fields.
+The view curve table stores a counted list of curve groups in
+`CLSID_ViewTable`. The layout tables define the counts and record fields.
 The prefix stores three model-box half-extents in model axes, then two
 three-component vectors in model axes: direction from the model toward the
 viewer and view X direction. Each vector has unit length and the vectors
@@ -3152,60 +3152,98 @@ are orthogonal. The decoder accepts length error and absolute dot product
 up to 1e-9. It transfers both vectors to the drawing view. An absent,
 truncated or invalid block charges `drawing.view-direction-unread` and
 `drawing.view-x-direction-unread`.
+
+After the vectors, 10 unresolved bytes precede the `u32` count of prefix entries.
+Each prefix entry has 33 bytes. Its fields remain unresolved.
+The curve group list follows the prefix entries: one unresolved byte and the
+`u32` group count. A part view has one group. An assembly view can have one
+group for each part occurrence.
+
+A curve group starts with an unresolved `u32` group reference, an all-ones
+`u32` marker and the `u32` primary record count. The primary records follow,
+then the `u32` secondary record count and the secondary records.
+Two zero words and a pair count follow, then eight bytes for each pair and one
+zero word. The next group starts at the next byte. The zero words and the pairs
+remain unresolved. A nonzero value in one of these words before the last group
+ends the readable sequence.
+
 Each primary record ends with its u32 model identifier.
 A line record has kind `0x67`, origin coordinates, unit direction, start and
 end parameters, one flag byte and a model identifier. Its endpoints are the
 origin plus the unit direction times each parameter. The unsegmented line record has a fixed length. A secondary counted
 sequence follows the primary sequence. Each secondary entry has a curve
 record and two selector bytes. These bytes can resemble extra line scalars
-when the count and entry boundaries are ignored. Secondary line flag 2
-selects hidden geometry. The model identifier can name a face for a silhouette.
+when the count and entry boundaries are ignored. The model identifier can name a face for a silhouette.
 
 Kind `0x73` stores an ellipse: centre, major radius, major-axis rotation in
-radians, minor/major ratio and flags. Ratio 1 selects a circle. Form 0 or 1
-selects a complete curve. Full conic parameters start at zero and end at one
-turn.
+radians, minor/major ratio and flags. Ratio 1 selects a circle. Its byte
+42 is the final curve selector. Selector 6 selects one arc for each interval,
+and each other value selects a complete curve. Full conic parameters start at
+zero and end at one turn.
 Kind `0x74` stores the same conic fields, a flag, start and end parameters,
 a flag and a model identifier. The conic-header flag selects clockwise
 travel for zero and counterclockwise travel for one. An end parameter across
 the zero-angle boundary is unwrapped in that direction. The intermediate
 parameter selects the circular arc sweep.
 
-Kind `0x7f` stores a pole count, pairs of pole coordinates, an auxiliary word,
-a knot count and expanded double knots. The tail stores an auxiliary double,
+Kind `0x7f` stores a pole count, pairs of pole coordinates, a `u32` weight
+word, the weights, a knot count and expanded double knots. A zero weight word
+selects a polynomial spline without weights. Weight word 1 precedes one
+positive double weight for each pole. The decoder reads another nonzero word
+in the same way and charges `drawing.curve-assumed`. The tail stores an auxiliary double,
 flags, order, polynomial selector, closed selector and model identifier.
-Degree is order minus one. Polynomial selector 1 selects unweighted poles.
-Other weight forms remain unread. The closed selector selects the periodic
+Degree is order minus one. The tail selector `polynomial` is 1 in both weight
+forms. Another selector value remains unread. The closed selector selects the periodic
 NURBS admission route with an assumption loss.
 Coordinates and lengths use view-local metres before placement and scale.
 IR drawing curves use millimetres.
 
-A class-qualified direct reference from a drawing view can select a curve
-table. If that reference is absent and document counts match, the decoder
-pairs tables and drawing views in object-index order. This route charges
-`drawing.curve-owner-assumed`. A decoded view direction or X direction must
-equal the corresponding table vector before curves attach. Unequal counts
-or vectors leave the curves unattached and charge `drawing.curve-owner-unread`.
-The decoder charges an ownership assumption for the direct route. An unknown
-kind ends the readable sequence because its record length is unresolved.
+A `CLSID_JDraftTypedRelation` (§14.4) with a source of class
+`CLSID_ViewTable` and a target of class `CLSID_JDrawingView3d` selects the
+curve table of that view. When no unique relation names the view, a
+class-qualified direct reference from the drawing view can select the table,
+and the decoder charges an ownership assumption. If both are absent and
+document counts match, the decoder pairs tables and drawing views in
+object-index order. This route charges `drawing.curve-owner-assumed`. A decoded
+view direction or X direction must equal the corresponding table vector before
+curves attach. Unequal counts or vectors leave the curves unattached and charge
+`drawing.curve-owner-unread`.
+
+Curves attach also when the view position or scale is unread. The view fields
+charge their own loss codes.
+
+A record of unknown kind or invalid content does not state a usable length. The
+decoder skips it when
+an offset in the following 4096 bytes starts the other declared records of the
+group and the group then reads to its end. A record or a group header must
+follow the offset: a further record of the same list, a secondary record after
+the primary list, or the next group header with its marker and a primary count
+that fits the remaining bytes. Zero words alone are not sufficient.
+`drawing.curve-unread` counts the skipped records. When no such offset exists, that record ends the readable
+sequence.
 The remaining declared entries are counted as skipped. Auxiliary fields and selector semantics charge an assumption loss. Model edge identifiers have no IR drawing curve
 identity field and produce a separate loss.
 
-The final curve selector precedes the model identifier. Selector 6 replaces
-the identifier with a segment count, display bytes, internal parameter
-boundaries and the identifier. The count is at least two. Display byte zero
-selects a drawn interval. A line uses its
-stored start and end parameters. An arc uses its angular limits. A spline
-uses its active knot interval. Each interval retains its display state. For lines, arcs and splines,
-selector 4 retains the complete curve with an assumed undrawn state under
-`drawing.curve-assumed`.
+The final curve selector precedes the model identifier. It has the same values
+in primary and secondary records:
+
+| Selector | Display |
+|---:|---|
+| 1 | drawn, visible edge |
+| 2, 3 | drawn, hidden edge |
+| 4, 10, 11 | not drawn |
+| 6 | one selector for each interval |
+
+The difference between 2 and 3 and the reasons for 4, 10 and 11 remain
+unresolved. The decoder charges `drawing.curve-assumed`. Selector 6 replaces
+the identifier with a segment count, one display byte for each interval,
+internal parameter boundaries and the identifier. The count is at least two. A
+display byte has the values of the table, or zero for an interval that is not
+drawn. A line uses its stored start and end parameters. An arc uses its angular limits.
+A spline uses its active knot interval. An undrawn curve or interval keeps its
+geometry with an undrawn state.
 Spline intervals use knot insertion at both boundaries and retain their
 polynomial geometry.
-
-An extended prefix ends with a four-byte all-ones sentinel before the curve
-count. When the fixed count cannot fit the remaining bytes, the decoder uses
-the first following sentinel as the assumed count boundary and charges
-`drawing.curve-assumed`. The prefix contents remain unresolved.
 
 When display segments are unread and the base curve record is readable,
 the decoder retains that geometry and record boundary. This fallback charges

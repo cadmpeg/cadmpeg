@@ -3674,7 +3674,7 @@ anchor = "The edge broker stores"
 [[record]]
 name = "drawing_curve_table"
 kind = "byte"
-size = 206
+size = 90
 section = "14.6"
 anchor = "The view curve table"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
@@ -3749,15 +3749,107 @@ anchor = "The view curve table"
 
 [[record.gap]]
 offset = 76
-size = 126
+size = 10
 note = "Unresolved fields."
 
 [[record.field]]
-name = "count"
-offset = 202
+name = "entry_count"
+offset = 86
 type = "u32"
 source = "spec"
-anchor = "The view curve table"
+anchor = "the `u32` count of prefix entries"
+
+[[record]]
+name = "drawing_curve_table_entry"
+kind = "byte"
+size = 33
+section = "14.6"
+anchor = "Each prefix entry has 33 bytes"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.field]]
+name = "content"
+offset = 0
+type = "bytes[33]"
+source = "spec"
+anchor = "Each prefix entry has 33 bytes"
+
+[[record]]
+name = "drawing_curve_group_list"
+kind = "byte"
+size = 5
+section = "14.6"
+anchor = "The curve group list follows the prefix entries"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 0
+size = 1
+note = "Unresolved byte."
+
+[[record.field]]
+name = "group_count"
+offset = 1
+type = "u32"
+source = "spec"
+anchor = "The curve group list follows the prefix entries"
+
+[[record]]
+name = "drawing_curve_group"
+kind = "byte"
+size = 12
+section = "14.6"
+anchor = "A curve group starts with"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 0
+size = 4
+note = "Unresolved group reference."
+
+[[record.field]]
+name = "marker"
+offset = 4
+type = "u32"
+value = 0xFFFFFFFF
+source = "spec"
+anchor = "A curve group starts with"
+
+[[record.field]]
+name = "count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "A curve group starts with"
+
+[[record]]
+name = "drawing_curve_group_tail"
+kind = "byte"
+size = 12
+section = "14.6"
+anchor = "Two zero words and a pair count follow"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.field]]
+name = "first"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "Two zero words and a pair count follow"
+
+[[record.field]]
+name = "second"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "Two zero words and a pair count follow"
+
+[[record.field]]
+name = "pair_count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "Two zero words and a pair count follow"
 
 [[record]]
 name = "drawing_curve_line"
