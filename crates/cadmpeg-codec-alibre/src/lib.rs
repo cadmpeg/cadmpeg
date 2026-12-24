@@ -28,12 +28,15 @@ mod faces;
 #[doc(hidden)]
 pub mod fuzz;
 mod history;
+mod loft_shape;
 mod loss;
 mod merge;
 mod parameter_stream;
 mod part21;
 mod radius_law;
 mod selections;
+mod stored_body;
+mod sweep_shape;
 
 use cadmpeg_container::compound::CompoundPrefixProbe;
 use cadmpeg_core::decode::{DecodeContext, View};
